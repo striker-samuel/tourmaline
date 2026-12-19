@@ -12090,6 +12090,7 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     // Rewind the pass cursor once with the queries, never between the
     // editor's scene, inline world and UI recording rounds.
     BeginGpuPassCapture(currentFrame_);
+    stageClaimed_[currentFrame_] = 0;
     // GPU frame timer: whole command buffer (all rendergraph passes).
     if (timestampPools_[currentFrame_] != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commandBuffers[currentFrame_],
@@ -14886,9 +14887,53 @@ void smvk::RenderGraph::EmitBarriers(void* cmdOpaque,
 // (raster stages write through CommandBuffer::WriteStageTimestamp) and
 // used natively for the async-stream stage around the C chain. Null =
 // timestamps unsupported (the stage timers stay inert all frame).
+// The swapchain resets fixed query pairs once per acquired image. Several
+// graphs can then record against the same flight. Give each stage to its
+// first writer and accept its end only in the graph that started it.
+// Per-pass timestamps have their own append-only allocation.
+struct FixedStageQueries {
+    uint32_t* claimed = nullptr;
+    uint32_t active = 0;
+    constexpr bool Take(uint32_t stage, bool begin) {
+        static_assert(smvk::kGpuStageCount <= 32);
+        if (!claimed || stage >= smvk::kGpuStageCount)
+            return false;
+        const uint32_t bit = 1u << stage;
+        if (begin) {
+            if (*claimed & bit)
+                return false;
+            *claimed |= bit;
+            active |= bit;
+        } else {
+            if (!(active & bit))
+                return false;
+            active &= ~bit;
+        }
+        return true;
+    }
+};
+static_assert([] {
+    uint32_t claimed = 0;
+    FixedStageQueries scene{&claimed}, isolated{&claimed};
+    if (!scene.Take(0, true) || isolated.Take(0, false) || !scene.Take(0, false))
+        return false;
+    if (scene.Take(0, false) || isolated.Take(0, true) || isolated.Take(0, false))
+        return false;
+    if (!isolated.Take(1, true) || !isolated.Take(1, false))
+        return false;
+    claimed = 0;
+    return isolated.Take(0, true) && isolated.Take(0, false);
+}());
 struct StageTimerCtx {
     VkQueryPool pool = VK_NULL_HANDLE;
     bool supported = false;
+    FixedStageQueries slots;
+    void Write(VkCommandBuffer cmd, uint32_t stage, bool begin) {
+        if (!slots.Take(stage, begin))
+            return;
+        vkCmdWriteTimestamp(
+            cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 2 + 2 * stage + (begin ? 0 : 1));
+    }
 };
 struct PrimitiveCountCtx {
     uint32_t* meshWritten = nullptr;
@@ -15015,6 +15060,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         auto* stSwap = static_cast<VulkanSwapchain*>(fb.swapchain->GetVulkanOpaque());
         if (stSwap && stSwap->StageTimersSupported()) {
             stageTimerCtx.pool = stSwap->TimestampPool(fb.frameIndex);
+            stageTimerCtx.slots.claimed = &stSwap->stageClaimed_[fb.frameIndex];
             stageTimerCtx.supported = stageTimerCtx.pool != VK_NULL_HANDLE;
         }
     }
@@ -15278,15 +15324,9 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                 // Optick GPU events, not to these queries).
                 if (stageTimerCtxPtr != nullptr) {
                     if (asyncChainIdx == 0)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            2 + 2 * kGpuStageEvsmBlur);
+                        stageTimerCtx.Write(dstCmd, kGpuStageEvsmBlur, true);
                     if (asyncChainIdx < kGpuAsyncPassMaxTimers)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            2 + 2 * (kGpuStageAsyncPassBase + asyncChainIdx));
+                        stageTimerCtx.Write(dstCmd, kGpuStageAsyncPassBase + asyncChainIdx, true);
                 }
             } else
                 dstCmd = splitCB;
@@ -15735,15 +15775,9 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                 // CB above); this pass's OWN pair ends here (cap-guarded).
                 if (stageTimerCtxPtr != nullptr) {
                     if (lastAsync)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            3 + 2 * kGpuStageEvsmBlur);
+                        stageTimerCtx.Write(dstCmd, kGpuStageEvsmBlur, false);
                     if (asyncChainIdx < kGpuAsyncPassMaxTimers)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            3 + 2 * (kGpuStageAsyncPassBase + asyncChainIdx));
+                        stageTimerCtx.Write(dstCmd, kGpuStageAsyncPassBase + asyncChainIdx, false);
                 }
                 VK_CHECK(vkEndCommandBuffer(dstCmd));
                 VkSemaphoreSubmitInfo pWait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -15921,10 +15955,7 @@ void smvk::CommandBuffer::WriteStageTimestamp(uint32_t stageTimer, bool begin) {
     // BOTTOM for both: begin fires after prior commands (the stage's
     // start), end after the stage's work — the delta is the stage's GPU
     // cost on a serialized frame.
-    vkCmdWriteTimestamp(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
-                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                        ctx->pool,
-                        2 + 2 * stageTimer + (begin ? 0 : 1));
+    ctx->Write(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), stageTimer, begin);
 }
 void smvk::CommandBuffer::BeginPrimitiveCount(uint32_t slot) {
     if (primitiveCountOpaque_ == nullptr)

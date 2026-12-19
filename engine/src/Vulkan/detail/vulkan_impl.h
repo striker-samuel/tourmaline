@@ -1750,6 +1750,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     std::vector<smvk::GpuPassTiming> lastGpuPasses_;
 
     double lastPresentWaitMs_ = 0.0;
+    uint32_t stageClaimed_[smvk::limits::MaxFramesInFlight]{};
     void CreateTimestampPools();
     void DestroyTimestampPools();
 
