@@ -424,19 +424,34 @@ void ApplyForwardPlusDecals(FrameUniforms frame, float2 pix, float3 worldPos,
     if (tileIdx >= (uint) MAX_FP_TILES)
         return;
 
-    // perTile (clamped to the shader capacity) only bounds the walk; the
-    // ROW STRIDE is the desc's decalMaxPerTile — the same value the C++
-    // allocation and the cull's decal writeback index with (see
-    // forwardplus.cs.hlsl), so producer and consumer always agree on the
-    // row layout whatever the configured maximum.
+    // The cull uses the same row for indices or a visibility mask. Read
+    // set bits in ascending projector order to preserve material blending.
     const uint perTile = min(frame.decalMaxPerTile, (uint) MAX_FP_DECALS_PER_TILE);
     const uint stride = max(frame.decalMaxPerTile, 1u);
-    const uint listCount = min(frame.decalTileCounts.Get().counts[tileIdx], perTile);
+    const uint header = frame.decalTileCounts.Get().counts[tileIdx];
+    uint words = header >> 16;
+    const bool packedDecals = words != 0u;
+    const uint listCount = min(header & 0xffffu, packedDecals ? decalCount : perTile);
+    uint bits = 0, base = 0;
 
     [loop]
     for (uint s = 0u; s < listCount; ++s)
     {
-        uint di = decalTileIdxBuf.Get().indices[tileIdx * stride + s];
+        uint di;
+        if (packedDecals)
+        {
+            if (bits == 0u)
+            {
+                uint word = firstbitlow(words);
+                words &= words - 1u;
+                bits = decalTileIdxBuf.Get().indices[tileIdx * stride + word];
+                base = word << 5;
+            }
+            di = base + firstbitlow(bits);
+            bits &= bits - 1u;
+        }
+        else
+            di = decalTileIdxBuf.Get().indices[tileIdx * stride + s];
         if (di >= decalCount)
             continue;
         ForwardPlusDecal D = decalBuf.Get().decals[di];

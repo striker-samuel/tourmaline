@@ -554,20 +554,22 @@ void mainCS(uint3 groupId : SV_GroupID)
     // probes need no leg of their own: they ride the light leg above as
     // type-2 entries (position = center, range = influence + fade).
     uint decalCount = min(frame.decalCount, (uint)MAX_FP_DECALS);
-    // decalPerTile is the WRITE gate (the shader-side per-tile capacity,
-    // MAX_FP_DECALS_PER_TILE). The ROW STRIDE is the desc's
-    // decalMaxPerTile — the SAME value the C++ allocation
-    // (tiles * maxDecalsPerTile) and the shading consumer
-    // (default_lit_body.hlsli ApplyForwardPlusDecals) index with, so
-    // producer and consumer address the same rows whatever the desc.
-    // (The old code used the CLAMPED value here while the consumer used
-    // the raw one — a desc beyond 16 made the two sides read different
-    // rows.)
+    // Keep direct indices for small sets. When those could overflow, a
+    // 256-decal visibility mask fits in eight words of the same tile row.
+    // The high half of the count names nonempty words, so untouched words
+    // never need clearing. Custom rows too small for a mask stay bounded.
     uint decalPerTile = min(frame.decalMaxPerTile, (uint)MAX_FP_DECALS_PER_TILE);
     const uint decalStride = max(frame.decalMaxPerTile, 1u);
-    uint dcount = 0;
+    const bool packDecals = decalCount > decalPerTile && ((decalCount + 31u) >> 5) <= decalPerTile;
+    uint dcount = 0, decalWords = 0, decalBits = 0;
     for (uint di = 0; di < decalCount; ++di)
     {
+        if (packDecals && (di & 31u) == 0u)
+        {
+            if (decalBits != 0u)
+                frame.decalTileIndices.Get().indices[tileIdx * decalStride + (di >> 5) - 1u] = decalBits;
+            decalBits = 0u;
+        }
         ForwardPlusDecal D = frame.decals.Get().decals[di];
         float radius = max(D.bounds.w, 0.0f);
         if (radius <= 0.0f)
@@ -594,15 +596,18 @@ void mainCS(uint3 groupId : SV_GroupID)
         if (dOutside)
             continue;
 
-        // Row stride is the desc's decalMaxPerTile (matches the
-        // builder's tiles * maxDecalsPerTile allocation and the
-        // consumer); decalPerTile only gates how many entries are
-        // written into the row.
-        if (dcount < decalPerTile)
+        if (packDecals)
+        {
+            decalWords |= 1u << (di >> 5);
+            decalBits |= 1u << (di & 31u);
+        }
+        else if (dcount < decalPerTile)
             frame.decalTileIndices.Get().indices[tileIdx * decalStride + dcount] = di;
         dcount++;
     }
-    frame.decalTileCounts.Get().counts[tileIdx] = dcount;
+    if (decalBits != 0u)
+        frame.decalTileIndices.Get().indices[tileIdx * decalStride + ((decalCount - 1u) >> 5)] = decalBits;
+    frame.decalTileCounts.Get().counts[tileIdx] = dcount | (decalWords << 16);
 
     // ---- Cull GI volumes into the per-tile bitmask ----
     // A volume reaches a tile when the bounding sphere of its

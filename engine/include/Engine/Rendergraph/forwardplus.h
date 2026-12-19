@@ -142,9 +142,9 @@ static constexpr uint32_t kForwardPlusProbeTileSlots = 8;
 // rejects instead (the shader-side FpTileLightSlots clamp stays as
 // defense in depth). Must stay in sync with common.hlsli.
 static constexpr uint32_t kForwardPlusMaxTileSortSlots = 32;
-// Per-tile decal-list WRITE gate (shader MAX_FP_DECALS_PER_TILE): the
-// cull writes at most this many entries per tile row; the row STRIDE is
-// the desc's maxDecalsPerTile on both the producer and the consumer.
+// Maximum words per tile row. Direct indices for small sets, or one
+// visibility bit per projector when the set exceeds the direct capacity.
+// The count's high 16 bits identify populated mask words in that case.
 // Must stay in sync with common.hlsli.
 static constexpr uint32_t kForwardPlusMaxDecalsPerTile = 16;
 
@@ -362,10 +362,9 @@ struct ForwardPlusDesc {
     // (same sorted-insertion capacity) — Create() rejects beyond.
     uint32_t maxFogPerTile = 16;
     // Decals share the light tiling (same tile size / tile counts): the
-    // cull pass fills parallel per-tile decal index lists in the same
-    // dispatch. maxDecalsPerTile is the ROW STRIDE (the write gate is
-    // the shader's MAX_FP_DECALS_PER_TILE); capped at
-    // kForwardPlusMaxDecalsPerTile — Create() rejects beyond.
+    // cull pass fills parallel index lists or masks in one dispatch.
+    // Row stride in uint32_t words. At least eight guarantees room
+    // for all 256 projectors. Create rejects strides over 16.
     uint32_t maxDecals = 256;
     uint32_t maxDecalsPerTile = 16;
     const char* name = "forwardplus";
