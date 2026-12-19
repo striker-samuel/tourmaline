@@ -368,9 +368,7 @@ void EditorApp::RestorePrefabPreview() {
     m_prefab.parentApplied.clear();
     m_prefab.parentWitness = nullptr;
 }
-void EditorApp::ClosePrefabWorld() {
-    // Unsaved temporary source edits NEVER enter the parent .tour.
-    RestorePrefabPreview();
+void EditorApp::DetachSecondaryRenderer() {
     m_prefabRendererRenderable = false;
     if (!m_prefabComposeLogical.empty()) {
         m_rendergraph->FreeImageView(m_prefabComposeLogical);
@@ -383,6 +381,13 @@ void EditorApp::ClosePrefabWorld() {
         m_prefabRenderer.reset();
     }
     m_prefabRendererValid = false;
+
+    m_labRendered = false;
+}
+void EditorApp::ClosePrefabWorld() {
+    // Unsaved temporary source edits NEVER enter the parent .tour.
+    RestorePrefabPreview();
+    DetachSecondaryRenderer();
     m_prefabAnimationPreview = false;
     m_prefabAnimationPlaying = false;
     m_prefabAnimationTime = 0.0f;
@@ -670,6 +675,15 @@ bool EditorApp::PrefabSetTRS(uint32_t node,
     return true;
 }
 void EditorApp::UpdatePrefabBoundary(float dt) {
+    if (!m_prefabRequestedPath.empty() || m_prefabRequestClose ||
+        !m_fullPrefabRequestedPath.empty())
+        SetParticleLab(false);
+    if (!m_desktop.control.lab && m_labWorld) {
+        DetachSecondaryRenderer();
+        m_labWorld.reset();
+        m_prefabRectFresh = false;
+        m_prefabCanvasSize = {};
+    }
     ProcessFullPrefabNavigation();
     m_prefabRendererRenderable = false;
     if (m_prefabRequestClose) {
@@ -687,6 +701,10 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         m_prefabRequestedPath.clear();
         if (!m_prefab.dirty)
             (void)LoadPrefabWorld(path);
+    }
+    if (m_desktop.control.lab) {
+        UpdateLabBoundary(dt);
+        return;
     }
     if (!m_prefab.world || !m_showPrefabWindow)
         return;
@@ -756,6 +774,9 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         timing.presentationDeltaSeconds = dt;
         m_prefabRenderer->SetNextRenderTiming(timing);
     }
+    SizeSecondaryView();
+}
+void EditorApp::SizeSecondaryView() {
     const float width = m_prefabRectMax.x - m_prefabRectMin.x;
     const float height = m_prefabRectMax.y - m_prefabRectMin.y;
     if (width < 48 || height < 48)
@@ -787,10 +808,11 @@ void EditorApp::RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) 
     frame.swapExtent = extent;
     frame.layer = tour::LayerRect::Full();
     m_prefabRenderer->RenderLayerInto(frame);
+    m_labRendered = m_labWorld != nullptr;
 }
 
 void EditorApp::RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView) {
-    if (!m_prefabRenderer || !m_prefabRendererValid ||
+    if ((m_labWorld && !m_labRendered) || !m_prefabRenderer || !m_prefabRendererValid ||
         m_prefabRenderer->InlineTargetView().empty() || !m_prefabRectFresh)
         return;
     const ImVec2 fb = ImGui::GetIO().DisplaySize;
@@ -828,6 +850,8 @@ void EditorApp::RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView) {
 }
 
 void EditorApp::DrawPrefabWindow() {
+    if (m_desktop.control.lab || m_labWorld)
+        return;
     if (!m_showPrefabWindow) {
         m_prefabRectFresh = false;
         return;

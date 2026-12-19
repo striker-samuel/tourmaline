@@ -325,22 +325,23 @@ void InstallCrashHandler() {
 namespace {
 
 void PrintUsage(const char* prog) {
-    std::cout << "Usage: " << (prog ? prog : "Editor")
-              << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--procedural <project-asset-guid>] [--terrain-preview <terrain-dir>]"
-                 " [--terrain-view <x,z,distance,yaw,pitch>] [--content-dir <dir>] [--strict]\n"
-              << "  --project is REQUIRED: the editor never picks a project\n"
-              << "  itself — EditorLauncher.exe owns selection (recents +\n"
-              << "  New/Browse) and spawns this exe with --project.\n"
-              << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
-              << "  as the open dialog: .tour replays the authored scene,\n"
-              << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
-              << "  content and the editor is the importer). Cooked paks run\n"
-              << "  in the App (the editor is the WYSIWYG authoring tool;\n"
-              << "  pak opens are refused).\n"
-              << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
-              << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
-              << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
+    std::cout
+        << "Usage: " << (prog ? prog : "Editor")
+        << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
+           " [--procedural <project-asset-guid>] [--particle-lab] [--terrain-preview <terrain-dir>]"
+           " [--terrain-view <x,z,distance,yaw,pitch>] [--content-dir <dir>] [--strict]\n"
+        << "  --project is REQUIRED: the editor never picks a project\n"
+        << "  itself — EditorLauncher.exe owns selection (recents +\n"
+        << "  New/Browse) and spawns this exe with --project.\n"
+        << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
+        << "  as the open dialog: .tour replays the authored scene,\n"
+        << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
+        << "  content and the editor is the importer). Cooked paks run\n"
+        << "  in the App (the editor is the WYSIWYG authoring tool;\n"
+        << "  pak opens are refused).\n"
+        << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
+        << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
+        << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
 }
 
 } // namespace
@@ -402,6 +403,7 @@ int main(int argc, const char* argv[]) {
     std::string contentDir;
     const char* scenePath = nullptr;
     const char* proceduralGuid = nullptr;
+    bool particleLab = false;
     std::string terrainPreview;
     std::optional<std::array<float, 5>> terrainView;
     const char* outPak = nullptr;
@@ -417,6 +419,8 @@ int main(int argc, const char* argv[]) {
             scenePath = argv[++i];
         } else if (std::strncmp(a, "--scene=", 8) == 0) {
             scenePath = a + 8;
+        } else if (std::strcmp(a, "--particle-lab") == 0) {
+            particleLab = true;
         } else if (std::strcmp(a, "--procedural") == 0 && i + 1 < argc) {
             proceduralGuid = argv[++i];
         } else if (std::strcmp(a, "--terrain-preview") == 0 && i + 1 < argc) {
@@ -529,6 +533,8 @@ int main(int argc, const char* argv[]) {
         app.SetTerrainPreview(terrainPreview, terrainView);
     if (proceduralGuid)
         app.SetBootProcedural(proceduralGuid);
+    if (particleLab)
+        app.SetParticleLab(true);
     if (scenePath) {
         // Same dispatch as the open dialog (OpenAnySceneFile): .tour
         // files replay through the tour-open path instead of failing the

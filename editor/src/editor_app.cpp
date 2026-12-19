@@ -372,11 +372,15 @@ bool EditorApp::Initialize() {
         }
     }
 
+    m_desktop.Attach(GetWindow());
+    if (m_desktop.control.lab)
+        SetParticleLab(true);
     Log("Tourmaline Editor ready. File > Open scene... to load a scene.");
     return true;
 }
 
 void EditorApp::Shutdown() {
+    m_desktop.Detach();
     StopGamePlay(); // game state dies before authored scene
     if (m_scatterDepthTicket != 0) {
         WaitForDeviceIdle();
@@ -425,6 +429,7 @@ void EditorApp::Shutdown() {
     // The secondary .tour world and its renderer share the RHI:
     // tear them down before device resources and ImGui are destroyed.
     ClosePrefabWorld();
+    m_labWorld.reset();
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
     DropLegacyStageTexture();

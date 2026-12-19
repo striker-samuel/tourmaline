@@ -146,7 +146,7 @@ void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
     // Preserve surface-brush emitter indices. Preview rows use the remaining
     // slots and the same fixed-step simulation, before viewport recording.
     const ProceduralFrame* preview = nullptr;
-    if (lit && m_proceduralGraph.show) {
+    if (lit && (m_proceduralGraph.show || m_proceduralGraph.previewInLab)) {
         std::optional<glm::vec2> wind;
         std::optional<float> height;
         using Wind = tour::worldchannels::WindChannel;

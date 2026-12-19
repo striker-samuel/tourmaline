@@ -95,6 +95,7 @@
 #include <Engine/Placement/placement_terrain.h>
 
 #include "editor_audio_graph.h"
+#include "editor_desktop.h"
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_procedural_graph.h"
@@ -412,6 +413,7 @@ class EditorApp : public tour::App {
         m_previewTerrain = std::move(path);
         m_previewView = view;
     }
+    void SetParticleLab(bool enabled);
     void SetBootProcedural(const std::string& guid) {
         m_bootProcedural = guid;
     }
@@ -2454,6 +2456,19 @@ class EditorApp : public tour::App {
     void RequestOpenPrefab(const std::string& path);
     bool LoadPrefabWorld(const std::string& path);
     void ClosePrefabWorld();
+    Desktop m_desktop;
+    void UpdateDesktop();
+    void DetachSecondaryRenderer();
+    void SizeSecondaryView();
+    void UpdateLabBoundary(float dt);
+    void PresentLab(float dt, glm::vec3 eye, glm::vec3 forward, glm::vec3 up);
+    void DrawLabView();
+    tour::LinearPtr<tour::World> m_labWorld;
+    bool m_labFailed = false, m_labRendered = false;
+    float m_labTime = 0;
+    uint64_t m_labTick = 0;
+    bool m_showViewTools = false, m_showTerrainTools = false, m_showTileTools = false;
+    void DrawViewTools();
     void UpdatePrefabBoundary(float dt);
     void RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent);
     void DrawPrefabWindow();

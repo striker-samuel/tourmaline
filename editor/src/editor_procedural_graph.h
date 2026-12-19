@@ -14,6 +14,11 @@ struct ProjectSources;
 class ProceduralGraphEditor {
   public:
     bool show = false;
+    bool previewInLab = false;
+    void Advance(float dt);
+    void Restart();
+    const tour::ProceduralFrame* LiveFrame() const;
+    float PreviewDistance() const;
     bool Dirty() const;
     bool Focused() const;
     void BindProject(ProjectSources sources);

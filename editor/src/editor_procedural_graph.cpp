@@ -360,6 +360,23 @@ struct ProceduralGraphEditor::State {
     }
 };
 
+void ProceduralGraphEditor::Advance(float dt) {
+    if (state_ && state_->animate && (show || previewInLab))
+        state_->sample.seconds += dt;
+}
+void ProceduralGraphEditor::Restart() {
+    if (state_) {
+        state_->sample.seconds = 0;
+        state_->Restart();
+    }
+}
+float ProceduralGraphEditor::PreviewDistance() const {
+    return state_ ? state_->distance : 10.f;
+}
+const tour::ProceduralFrame* ProceduralGraphEditor::LiveFrame() const {
+    return state_ && state_->liveInputs && state_->program && state_->live ? &state_->frame
+                                                                           : nullptr;
+}
 void ProceduralGraphEditor::ParkPreview() {
     if (state_) {
         state_->feedback.clear();
@@ -373,7 +390,7 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
                                                                  size_t available,
                                                                  std::optional<glm::vec2> worldWind,
                                                                  std::optional<float> ground) {
-    if (!show || !state_ || !state_->live || !state_->program)
+    if ((!show && !previewInLab) || !state_ || !state_->live || !state_->program)
         return nullptr;
     auto& s = *state_;
     auto& frame = s.frame;
@@ -391,7 +408,6 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
         if (ground)
             inputs.height = *ground;
     }
-    s.liveInputs = inputs;
     const auto center = eye + forward * s.distance;
     const tour::ProceduralFrame::Body body{center, right * inputs.speed, s.bodyRadius};
     if (!frame.Append(
@@ -411,6 +427,7 @@ const tour::ProceduralFrame* ProceduralGraphEditor::BuildPreview(glm::vec3 eye,
     }
     for (size_t i = 0; i < frame.spriteCount; ++i)
         frame.sprites[i].tail.x = float(s.generation);
+    s.liveInputs = inputs;
     s.feedback = s.useWorld && worldWind ? "Lit viewport using world wind."
                                          : "Lit viewport using test wind.";
     if (program.HasSurfaces())
@@ -549,8 +566,6 @@ void ProceduralGraphEditor::Draw() {
         ImGui::End();
         return;
     }
-    if (s.animate)
-        s.sample.seconds += ImGui::GetIO().DeltaTime;
     ImGui::SetNextItemWidth(110.f);
     if (ImGui::BeginCombo("##add", "Add")) {
         if (ImGui::Selectable("Field"))

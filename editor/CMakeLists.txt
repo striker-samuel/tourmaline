@@ -15,6 +15,9 @@ file(GLOB_RECURSE EDITOR_SOURCES CONFIGURE_DEPENDS
 )
 
 add_executable(Editor ${EDITOR_SOURCES})
+if(WIN32)
+    target_link_libraries(Editor PRIVATE comctl32)
+endif()
 
 # Keep shipped presets separate from edits in the user's asset directory.
 add_custom_command(TARGET Editor POST_BUILD

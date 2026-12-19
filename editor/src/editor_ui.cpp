@@ -901,12 +901,17 @@ void EditorApp::DropLegacyStageTexture() {
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
-    if (ImGui::BeginMainMenuBar()) {
+    if (m_desktop.BeginFrame(ImGui::IsPopupOpen(
+            nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))) {
+        DrawMenuBar();
+        m_desktop.Publish();
+    } else if (ImGui::BeginMainMenuBar()) {
         DrawMenuBar();
         ImGui::EndMainMenuBar();
     }
     // A normal floating project configuration window must not be
     // nested in ImGui's main menu-bar window stack.
+    DrawViewTools();
     DrawProjectExportWindow();
     DrawImportWindow();
     DrawIntersectionToolsWindow();
@@ -945,7 +950,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // the rendered viewport rects stay in lockstep. The dockspace
     // occupies the remaining space above the status strip; moving its
     // Viewport window changes the GPU render rectangle on the next frame.
-    const float menuBarH = ImGui::GetFrameHeight();
+    const float menuBarH = m_desktop.Active() ? 0.f : ImGui::GetFrameHeight();
     const float toolbarH = m_uiMode ? DrawToolTabs(menuBarH) : 0.0f;
     m_menuH = menuBarH + toolbarH;
     const float menuH = m_menuH; // panels/viewport math use the combined offset
@@ -965,131 +970,137 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // the offscreen image lane (see the Viewport window below) - the
     // editor's rendergraph still presents only the primary swapchain.
     const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
-    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-    ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + menuH), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(
-        ImVec2(ImGui::GetIO().DisplaySize.x, std::max(1.0f, vh - menuH - kEditorStatusH)),
-        ImGuiCond_Always);
-    const ImGuiWindowFlags hostFlags =
-        ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoBackground | (m_uiMode ? 0 : ImGuiWindowFlags_NoInputs);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    const bool hostVisible = ImGui::Begin("##TourmalineDockHost", nullptr, hostFlags);
-    if (hostVisible) {
-        const ImGuiID dockId = ImGui::GetID("TourmalineDockspace");
-        // Build once, only for a new user or an explicit reset.
-        // Existing ImGui .ini nodes win over the compiled defaults.
-        if (m_uiMode && (m_dockResetRequested || !ImGui::DockBuilderGetNode(dockId))) {
-            ImGui::DockBuilderRemoveNode(dockId);
-            ImGui::DockBuilderAddNode(
-                dockId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
-            ImGui::DockBuilderSetNodePos(dockId, ImVec2(mainPos.x, mainPos.y + menuH));
-            ImGui::DockBuilderSetNodeSize(
-                dockId,
-                ImVec2(ImGui::GetIO().DisplaySize.x, std::max(1.0f, vh - menuH - kEditorStatusH)));
-            ImGuiID center = dockId;
-            ImGuiID left =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.24f, nullptr, &center);
-            ImGuiID right =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
-            ImGuiID bottom =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
-            ImGuiID leftUpper =
-                ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.54f, nullptr, &left);
-            ImGuiID mapNode =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.38f, nullptr, &center);
-            ImGui::DockBuilderDockWindow("Viewport", center);
-            ImGui::DockBuilderDockWindow("World Map", mapNode);
-            ImGui::DockBuilderDockWindow("Outliner", leftUpper);
-            ImGui::DockBuilderDockWindow("Assets", left);
-            ImGui::DockBuilderDockWindow("Console", bottom);
-            ImGui::DockBuilderDockWindow("Overrides", left);
-            ImGui::DockBuilderDockWindow("Inspector", right);
-            ImGui::DockBuilderDockWindow("Material", right);
-            // The Reference panel gets a dock HOME in the default tree
-            // (the right column, tabbed with Inspector/Material). It
-            // starts hidden now (m_showReferencePanel), but the builder
-            // assignment lands in the window SETTINGS - DockBuilder-
-            // DockWindow docks never-created windows through their
-            // settings - so the first View > Panels open lands DOCKED
-            // instead of a floating window over the viewport stage.
-            ImGui::DockBuilderDockWindow("Reference", right);
-            ImGui::DockBuilderFinish(dockId);
-            m_dockResetRequested = false;
-        }
-        // Never paint an opaque dockspace background over the swapchain
-        // scene. Tool windows keep their normal opaque backgrounds.
-        ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        // Submitting KeepAliveOnly while panels are hidden preserves
-        // dock assignments, even if the user toggles fullscreen with I.
-        ImGui::DockSpace(dockId,
-                         ImVec2(0.0f, 0.0f),
-                         m_uiMode ? ImGuiDockNodeFlags_PassthruCentralNode
-                                  : ImGuiDockNodeFlags_KeepAliveOnly);
-        ImGui::PopStyleColor();
-        // When a right-edge dock is squeezed to an unusable strip,
-        // close its tabs on release. The View menu can reopen them;
-        // their dock assignments remain saved by ImGui.
-        static bool rightDockWasMouseDown = false;
-        const bool rightDockMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-        if (m_uiMode && rightDockWasMouseDown && !rightDockMouseDown) {
-            ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
-            ImGuiWindow* material = ImGui::FindWindowByName("Material");
-            ImGuiWindow* reference = ImGui::FindWindowByName("Reference");
-            ImGuiDockNode* rightDock = inspector && inspector->DockNode
-                                           ? inspector->DockNode
-                                           : (material ? material->DockNode : nullptr);
-            if (rightDock && rightDock->IsLeafNode() && rightDock->Size.x > 0.0f &&
-                rightDock->Size.x < 96.0f &&
-                rightDock->Pos.x + rightDock->Size.x >=
-                    mainPos.x + ImGui::GetIO().DisplaySize.x - 3.0f) {
-                if (inspector && inspector->DockNode == rightDock)
-                    m_showInspectorPanel = false;
-                if (material && material->DockNode == rightDock)
-                    m_showMaterialPanel = false;
-                if (reference && reference->DockNode == rightDock)
-                    m_showReferencePanel = false;
+    m_desktop.Layout(m_uiMode, int(menuH), int(kEditorStatusH));
+    const bool compare = m_desktop.control.lab && m_uiMode && m_vpLayout == 0;
+    if (!compare) {
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImVec2(mainPos.x + m_desktop.Left(), mainPos.y + menuH),
+                                ImGuiCond_Always);
+        ImGui::SetNextWindowSize(
+            ImVec2(ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right(),
+                   std::max(1.0f, vh - menuH - kEditorStatusH)),
+            ImGuiCond_Always);
+        const ImGuiWindowFlags hostFlags =
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoBackground | (m_uiMode ? 0 : ImGuiWindowFlags_NoInputs);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        const bool hostVisible = ImGui::Begin("##TourmalineDockHost", nullptr, hostFlags);
+        if (hostVisible) {
+            const ImGuiID dockId = ImGui::GetID("TourmalineDockspace");
+            // Build once, only for a new user or an explicit reset.
+            // Existing ImGui .ini nodes win over the compiled defaults.
+            if (m_uiMode && (m_dockResetRequested || !ImGui::DockBuilderGetNode(dockId))) {
+                ImGui::DockBuilderRemoveNode(dockId);
+                ImGui::DockBuilderAddNode(
+                    dockId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
+                ImGui::DockBuilderSetNodePos(dockId, ImVec2(mainPos.x, mainPos.y + menuH));
+                ImGui::DockBuilderSetNodeSize(
+                    dockId,
+                    ImVec2(ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right(),
+                           std::max(1.0f, vh - menuH - kEditorStatusH)));
+                ImGuiID center = dockId;
+                ImGuiID left =
+                    ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.24f, nullptr, &center);
+                ImGuiID right =
+                    ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
+                ImGuiID bottom =
+                    ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
+                ImGuiID leftUpper =
+                    ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.54f, nullptr, &left);
+                ImGuiID mapNode =
+                    ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.38f, nullptr, &center);
+                ImGui::DockBuilderDockWindow("Viewport", center);
+                ImGui::DockBuilderDockWindow("World Map", mapNode);
+                ImGui::DockBuilderDockWindow("Outliner", leftUpper);
+                ImGui::DockBuilderDockWindow("Assets", left);
+                ImGui::DockBuilderDockWindow("Console", bottom);
+                ImGui::DockBuilderDockWindow("Overrides", left);
+                ImGui::DockBuilderDockWindow("Inspector", right);
+                ImGui::DockBuilderDockWindow("Material", right);
+                // The Reference panel gets a dock HOME in the default tree
+                // (the right column, tabbed with Inspector/Material). It
+                // starts hidden now (m_showReferencePanel), but the builder
+                // assignment lands in the window SETTINGS - DockBuilder-
+                // DockWindow docks never-created windows through their
+                // settings - so the first View > Panels open lands DOCKED
+                // instead of a floating window over the viewport stage.
+                ImGui::DockBuilderDockWindow("Reference", right);
+                ImGui::DockBuilderFinish(dockId);
+                m_dockResetRequested = false;
+            }
+            // Never paint an opaque dockspace background over the swapchain
+            // scene. Tool windows keep their normal opaque backgrounds.
+            ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            // Submitting KeepAliveOnly while panels are hidden preserves
+            // dock assignments, even if the user toggles fullscreen with I.
+            ImGui::DockSpace(dockId,
+                             ImVec2(0.0f, 0.0f),
+                             m_uiMode ? ImGuiDockNodeFlags_PassthruCentralNode
+                                      : ImGuiDockNodeFlags_KeepAliveOnly);
+            ImGui::PopStyleColor();
+            // When a right-edge dock is squeezed to an unusable strip,
+            // close its tabs on release. The View menu can reopen them;
+            // their dock assignments remain saved by ImGui.
+            static bool rightDockWasMouseDown = false;
+            const bool rightDockMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+            if (m_uiMode && rightDockWasMouseDown && !rightDockMouseDown) {
+                ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+                ImGuiWindow* material = ImGui::FindWindowByName("Material");
+                ImGuiWindow* reference = ImGui::FindWindowByName("Reference");
+                ImGuiDockNode* rightDock = inspector && inspector->DockNode
+                                               ? inspector->DockNode
+                                               : (material ? material->DockNode : nullptr);
+                if (rightDock && rightDock->IsLeafNode() && rightDock->Size.x > 0.0f &&
+                    rightDock->Size.x < 96.0f &&
+                    rightDock->Pos.x + rightDock->Size.x >=
+                        mainPos.x + ImGui::GetIO().DisplaySize.x - 3.0f) {
+                    if (inspector && inspector->DockNode == rightDock)
+                        m_showInspectorPanel = false;
+                    if (material && material->DockNode == rightDock)
+                        m_showMaterialPanel = false;
+                    if (reference && reference->DockNode == rightDock)
+                        m_showReferencePanel = false;
+                }
+            }
+            rightDockWasMouseDown = rightDockMouseDown;
+            // THE DEGENERATE-LAYOUT SELF-HEAL (the squeezed-central-node
+            // bug): ImGui persists dock splits as ABSOLUTE pixel SizeRefs.
+            // A layout authored in a large window (maximized on a big
+            // monitor) loads in a smaller one with every side panel keeping
+            // its absolute width - ImGui's sizing policy gives non-central
+            // children their explicit size and hands the central node the
+            // REMAINDER (imgui.cpp DockNodeTreeUpdatePosSize rule 3), so the
+            // central node (the Viewport's home) absorbs the whole deficit
+            // and collapses to a ~24-64 px sliver. The live view then floors
+            // at its 64 px minimum target and composites into a sliver rect:
+            // "the docked viewport doesn't render". Heal ONCE, early in the
+            // session and never mid-drag: rebuild the compiled default
+            // layout (the proven View > Reset workspace path), loudly. The
+            // saved panel arrangement is deliberately NOT preserved - a
+            // layout that starves the viewport below usability is broken
+            // state, not a preference.
+            if (m_uiMode && !m_dockResetRequested && !m_dockLayoutHealed && m_frameCounter < 600 &&
+                !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                if (ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockId);
+                    central && central->Size.x >= 1.0f &&
+                    (central->Size.x < 240.0f || central->Size.y < 160.0f)) {
+                    m_dockLayoutHealed = true;
+                    m_dockResetRequested = true;
+                    Log("Workspace: the saved dock layout squeezes the "
+                        "viewport stage below usable size (central node " +
+                        std::to_string(int(central->Size.x)) + "x" +
+                        std::to_string(int(central->Size.y)) +
+                        " px) - rebuilding the default layout (View > "
+                        "Reset workspace to customize)");
+                }
             }
         }
-        rightDockWasMouseDown = rightDockMouseDown;
-        // THE DEGENERATE-LAYOUT SELF-HEAL (the squeezed-central-node
-        // bug): ImGui persists dock splits as ABSOLUTE pixel SizeRefs.
-        // A layout authored in a large window (maximized on a big
-        // monitor) loads in a smaller one with every side panel keeping
-        // its absolute width - ImGui's sizing policy gives non-central
-        // children their explicit size and hands the central node the
-        // REMAINDER (imgui.cpp DockNodeTreeUpdatePosSize rule 3), so the
-        // central node (the Viewport's home) absorbs the whole deficit
-        // and collapses to a ~24-64 px sliver. The live view then floors
-        // at its 64 px minimum target and composites into a sliver rect:
-        // "the docked viewport doesn't render". Heal ONCE, early in the
-        // session and never mid-drag: rebuild the compiled default
-        // layout (the proven View > Reset workspace path), loudly. The
-        // saved panel arrangement is deliberately NOT preserved - a
-        // layout that starves the viewport below usability is broken
-        // state, not a preference.
-        if (m_uiMode && !m_dockResetRequested && !m_dockLayoutHealed && m_frameCounter < 600 &&
-            !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockId);
-                central && central->Size.x >= 1.0f &&
-                (central->Size.x < 240.0f || central->Size.y < 160.0f)) {
-                m_dockLayoutHealed = true;
-                m_dockResetRequested = true;
-                Log("Workspace: the saved dock layout squeezes the "
-                    "viewport stage below usable size (central node " +
-                    std::to_string(int(central->Size.x)) + "x" +
-                    std::to_string(int(central->Size.y)) +
-                    " px) - rebuilding the default layout (View > "
-                    "Reset workspace to customize)");
-            }
-        }
+        ImGui::End();
+        ImGui::PopStyleVar();
     }
-    ImGui::End();
-    ImGui::PopStyleVar();
-
     m_dockViewportHovered = false;
     // Drop mouse ownership at release, even if the pointer has left
     // the window. Mouse-down inside the canvas starts a captured orbit.
@@ -1099,7 +1110,18 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // A hidden dock tab must not retain the previous live-view capture.
     // DrawLiveViewStage may set this again only for a visible viewport.
     m_wysiwygLiveRectFresh = false;
-    if (m_uiMode) {
+    if (compare) {
+        const float width = ImGui::GetIO().DisplaySize.x - m_desktop.Left() - m_desktop.Right();
+        m_dockViewportRect = {mainPos.x + m_desktop.Left(),
+                              mainPos.y + menuH + 26,
+                              std::max(1.f, (width - 6) * .5f),
+                              std::max(1.f, vh - menuH - kEditorStatusH - 26)};
+        m_dockStageDetached = m_worldMapVisible = false;
+        m_ecotopes.deactivate();
+        m_dockViewportVisible = true;
+        DrawLabView();
+        DrawStatusBar();
+    } else if (m_uiMode) {
         // Render the live scene as a normal ImGui image in BOTH docked
         // and detached windows. The old main-swapchain composite ran
         // before ImGui and was subsequently covered by dock-node/window
@@ -1108,6 +1130,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         // list obeys normal dock/tab clipping and Z-order. Non-live modes
         // retain their legacy direct-to-swapchain rendering when docked.
         m_dockViewportVisible = false;
+        if (m_desktop.control.lab)
+            m_prefabRectFresh = false;
         m_dockStageDetached = false;
         if (m_showViewportPanel) {
             ImGui::SetNextWindowBgAlpha(0.0f);
@@ -1130,8 +1154,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                         ImGui::GetWindowViewport()->ID != ImGui::GetMainViewport()->ID;
                     const ImVec2 mouse = ImGui::GetMousePos();
                     m_dockViewportHovered = ImGui::IsWindowHovered() && mouse.x >= pos.x &&
-                                            mouse.x < pos.x + avail.x && mouse.y >= pos.y &&
-                                            mouse.y < pos.y + avail.y;
+                                            mouse.x < pos.x + m_dockViewportRect.w &&
+                                            mouse.y >= pos.y && mouse.y < pos.y + avail.y;
                     if (m_dockViewportHovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                                                   ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
                                                   ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
@@ -1931,558 +1955,90 @@ void EditorApp::DrawImportWindow() {
     ImGui::End();
 }
 
-void EditorApp::DrawMenuBar() {
-    if (ImGui::BeginMenu("File")) {
-        // Project first (Unity/Unreal style): a project folder owns
-        // content/, paks/, gi/ and its own .tourmaline/ cache. Imports
-        // land in it and the editor shows them
-        // pipeline — no manual staging.
-        if (ImGui::MenuItem(
-                "New / Open Project...", nullptr, false, !m_cookRunning && !m_bakeRunning)) {
-            std::string picked;
-            if (NativePickFolder(picked) && !picked.empty())
-                NewProjectOrOpen(picked);
-        }
-        if (!m_projectRoot.empty()) {
-            if (ImGui::MenuItem("New scene...", nullptr, false, !m_cookRunning))
-                CreateSceneAsset(
-                    (std::filesystem::path(m_projectRoot) / "content" / "scenes").generic_string());
-            if (ImGui::MenuItem("Import asset...", nullptr, false, !m_cookRunning))
-                m_showImportWindow = true;
-            ImGui::TextDisabled("project: %s", m_projectName.c_str());
-            ImGui::Separator();
-        }
-        // Single entry point: native dialog (.gltf/.glb/.tour, in C:/),
-        // dispatched by extension (tours replay into the stack; paks are
-        // refused — they run in the App).
-        // The source history agent is optional and entirely local. This
-        // command only opens its browser UI; the editor remains usable
-        // if the offline service is not installed or running.
-        if (ImGui::MenuItem("Browse source asset history...")) {
-            constexpr const char* kHistoryUrl = "http://127.0.0.1:8765/";
-            if (!SDL_OpenURL(kHistoryUrl)) {
-                ImGui::SetClipboardText(kHistoryUrl);
-                Log("Asset history: could not open browser; URL copied to clipboard.");
+void EditorApp::DrawViewTools() {
+    if (m_showViewTools) {
+        if (ImGui::Begin("Grid and snapping", &m_showViewTools)) {
+            {
+                float cell = m_gridSize;
+                if (ImGui::DragFloat("Grid cell (m)", &cell, 0.05f, 0.05f, 50.0f))
+                    m_gridSize = std::max(cell, 0.05f);
+                ImGui::SetItemTooltip("Also the Shift-drag translate snap step.");
+                int ext = int(m_gridExtent);
+                if (ImGui::DragInt("Grid half-extent (cells)", &ext, 1, 2, 512))
+                    m_gridExtent = uint32_t(std::clamp(ext, 2, 512));
             }
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Open file...", nullptr, false, !m_cookRunning && !m_bakeRunning)) {
-            std::string picked;
-            if (NativeOpenFile(picked) && !picked.empty())
-                OpenAnySceneFile(picked);
-        }
-        if (ImGui::MenuItem("Add scene reference...",
-                            nullptr,
-                            false,
-                            m_world != nullptr && !m_cookRunning && !m_bakeRunning)) {
-            // File browser pick (.gltf/.tour; the name defaults to the
-            // path stem, the reference binds into its own namespace).
-            std::string picked;
-            if (NativeOpenFile(picked) && !picked.empty())
-                AddSceneReference(picked, {});
-        }
-        if (!m_fullPrefabParentSnapshot.empty()) {
             ImGui::Separator();
-            if (ImGui::MenuItem("Save prefab && return to scene"))
-                RequestReturnFromPrefab(true);
-            if (ImGui::MenuItem("Discard prefab edits && return"))
-                RequestReturnFromPrefab(false);
-            ImGui::Separator();
-        }
-        if (ImGui::MenuItem("Save tour...",
-                            nullptr,
-                            false,
-                            m_world != nullptr && !m_cookRunning && !m_bakeRunning)) {
-            // The startup document is transient; an explicit Save tour
-            // should offer a permanent project asset, not its temp path.
-            const std::string saveDefault =
-                !m_startupTempTour.empty() && TourTarget() == m_startupTempTour
-                    ? (std::filesystem::path(m_projectRoot) / "content" / "scenes" /
-                       "New Scene.tour")
-                          .string()
-                    : TourTarget();
-            std::snprintf(m_savePathBuf, sizeof(m_savePathBuf), "%s", saveDefault.c_str());
-#ifdef _WIN32
-            std::string target;
-            if (NativeSaveTourFile(target, m_savePathBuf) && !target.empty()) {
-                if (SaveTourTo(target))
-                    Log("Tour saved: " + target);
+            {
+                float gs = m_gizmoScale;
+                if (ImGui::SliderFloat("Gizmo size", &gs, 0.02f, 0.3f, "%.3f"))
+                    m_gizmoScale = std::clamp(gs, 0.02f, 0.3f);
+                ImGui::SetItemTooltip("Screen-size factor of the camera distance (default 0.07, "
+                                      "half the original 0.14).");
+                ImGui::DragFloat("Rotate snap (deg)", &m_snapRotateDeg, 1.0f, 1.0f, 90.0f);
+                ImGui::DragFloat("Scale snap", &m_snapScaleStep, 0.01f, 0.01f, 1.0f);
+                ImGui::TextDisabled("Shift while dragging = snap "
+                                    "(translate: grid cell)");
             }
-#else
-            m_showSaveDialog = true;
-#endif
+            ImGui::Separator();
         }
-        if (ImGui::MenuItem("Save tour incremental",
-                            "Ctrl+Alt+S",
-                            false,
-                            m_world != nullptr && !m_cookRunning && !m_bakeRunning))
-            ModalSaveIncremental();
-        if (ImGui::MenuItem("Build / Export...",
-                            "Ctrl+Shift+C",
-                            false,
-                            !m_projectRoot.empty() && !m_cookRunning && !m_bakeRunning))
-            ModalExportProject();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Close scene",
-                            nullptr,
-                            false,
-                            m_world != nullptr && !m_cookRunning && !m_bakeRunning))
-            CloseScene();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Quit")) {
-            if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() ||
-                m_stateGraph.Dirty() || m_audioGraph.Dirty() || m_projectExportDirty)
-                m_showExitPrompt = true;
-            else
-                RequestClose();
-        }
-        ImGui::EndMenu();
+        ImGui::End();
     }
-    if (ImGui::BeginMenu("Create")) {
-        // Editor-authored punctual lights (point/spot): appended as world
-        // nodes with pool definitions (undoable), persisted as
-        // createLight/setLightAttr tour verbs so cooks replay them.
-        const bool canCreate = m_world != nullptr;
-        if (ImGui::MenuItem("Point light", nullptr, false, canCreate))
-            DraftCreateLight(false);
-        if (ImGui::MenuItem("Spot light", nullptr, false, canCreate))
-            DraftCreateLight(true);
-        if (ImGui::MenuItem("Spatial Volume", nullptr, false, canCreate))
-            DraftCreateSpatialVolume();
-        if (ImGui::MenuItem("Draw Spatial Volume Box", nullptr, m_volumeBrushArmed, canCreate)) {
-            m_volumeBrushArmed = !m_volumeBrushArmed;
-            m_volumeBrushDragging = false;
-            m_volumeBrushStage = 0;
-        }
-        if (ImGui::MenuItem("Convex volume (GI)", nullptr, false, canCreate))
-            DraftCreateGiVolume();
-        if (ImGui::MenuItem("Cubemap capture (pinned)", nullptr, false, canCreate))
-            DraftCreateCubemap();
-        if (ImGui::MenuItem("Camera", nullptr, false, canCreate))
-            DraftCreateCamera();
-        if (ImGui::MenuItem("Audio source", nullptr, false, canCreate)) {
-            // An emitter association (the AudioSource node type): a
-            // plain transform + the node-local ::tour::SceneAudioSource
-            // payload (volume/spatial distances + sound slots —
-            // asset refs, never playing voices). Persisted as
-            // createAudioSource + tabulated setAudioAttr/
-            // addAudioSound lines; the emitter POSE resolves from
-            // the node's global transform at use.
-            DraftCreateAudioSource();
-        }
-        if (ImGui::MenuItem("Audio room", nullptr, false, canCreate)) {
-            // An environmental-reverb volume (docs/audio_graph.md):
-            // a transform whose box is the room (the givolume
-            // placement convention) + the node-local SceneAudioRoom
-            // payload. Persisted as createNode -at audioRoom +
-            // tabulated setAudioRoomAttr lines; a GI volume may
-            // ALSO carry a room (one placement, two associations —
-            // the inspector's Enable button attaches it).
-            DraftCreateAudioRoom();
-        }
-        if (ImGui::MenuItem("Locator", nullptr, false, canCreate)) {
-            // A named bare transform (no mesh/light/pool) — a game
-            // code anchor: spawn points, trigger zones, patrol
-            // markers. Tour: createNode -at transform; the runtime
-            // finds it by NAME (::tour::findNodeByName).
-            DraftCreateLocator();
-        }
-        if (ImGui::MenuItem("Terrain...", nullptr, false, canCreate)) {
-            // Seed the dialog defaults (name, material) once per open.
-            std::snprintf(
-                m_terrainNameBuf, sizeof(m_terrainNameBuf), "%s", UniqueTerrainName().c_str());
-            m_terrainMat = UINT32_MAX;
-            m_showTerrainDialog = true;
-        }
-        if (ImGui::MenuItem("Placement graph", nullptr, false, canCreate)) {
-            // (The toolbar's old "New graph" button — creation belongs
-            // here, the bar keeps the live overlays/actions.)
-            m_placement.pushUndo();
-            m_placement.addGraph("");
-            MarkPlacementDirty();
-        }
-        if (ImGui::MenuItem("Image...", nullptr, false, canCreate)) {
-            // Maya file node: an image definition (path + sampling
-            // settings) held OUTSIDE the DAG — editor-only state until
-            // a material uses it.
-            std::string picked;
-            if (NativeOpenFile(picked, true) && !picked.empty())
-                AddImageDef(picked);
-        }
-        // NOTE: cook assets (.gicook/.lmcook) are intentionally NOT
-        // menu-creatable: they are an internal consequence of baking
-        // (RecordBakeAssetsFromCook mints/updates them per scene).
-        if (!canCreate)
-            ImGui::TextDisabled("open a scene first");
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Edit")) {
-        if (ImGui::MenuItem("Command Palette...", "Ctrl+K"))
-            m_commandPaletteRequest = true;
-        ImGui::Separator();
-        const std::string ul = UndoLabel();
-        const std::string rl = RedoLabel();
-        if (ImGui::MenuItem(("Undo " + ul).c_str(), "Ctrl+Z", false, !ul.empty()))
-            Undo();
-        if (ImGui::MenuItem(("Redo " + rl).c_str(), "Ctrl+Shift+Z", false, !rl.empty()))
-            Redo();
-        ImGui::Separator();
-        // Del-key twin (modal registry 'Del'): deletes the editor-created
-        // content in the selection (created lights, terrain groups);
-        // imports/references are refused with a log (ids must stay
-        // stable — hide those instead).
-        if (ImGui::MenuItem("Delete selection",
-                            "Del",
-                            false,
-                            m_world && (m_selected != UINT32_MAX || !m_selection.empty()) &&
-                                !m_cookRunning))
-            ModalDelete();
-        // Ctrl+D twin (modal registry 'Ctrl+D'): fresh Creates seeded
-        // from the LIVE state of every selected duplicable node
-        // (lights/cameras/cubemaps/GI volumes/transforms under the same
-        // parent); imports/terrain are refused with a log.
-        if (ImGui::MenuItem("Duplicate selection",
-                            "Ctrl+D",
-                            false,
-                            m_world && (m_selected != UINT32_MAX || !m_selection.empty()) &&
-                                !m_cookRunning))
-            ModalDuplicate();
-        if (ImGui::MenuItem("Hide / unhide selection",
-                            "Ctrl+H",
-                            false,
-                            m_world && !m_selection.empty() && !m_cookRunning))
-            ModalToggleVisibility();
-        ImGui::Separator();
-        // Collapse the stack to the current state: superseded per-node /
-        // per-attr edits drop (their LAST occurrence already carries the
-        // live state), the redo tail clears, the .tour lightens. Creates
-        // and terrain paint stamps stay (structure / ordered bake). NOT
-        // undoable — same contract as Maya's delete-history.
-        if (ImGui::MenuItem(("Coalesce history (" + std::to_string(UndoDepth()) + " cmds)").c_str(),
-                            nullptr,
-                            false,
-                            UndoDepth() > 1)) {
-            const size_t dropped = CoalesceHistory();
-            Log("Coalesced history: " + std::to_string(UndoDepth()) + " commands kept, " +
-                std::to_string(dropped) + " dropped (redo tail cleared).");
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Keeps only the last edit per node/attr "
-                              "channel — the surviving state — so the tour replays "
-                              "identically from fewer commands.");
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Geometry")) {
-        if (ImGui::MenuItem("Intersection curves / seam bake..."))
-            m_showIntersectionToolsPanel = true;
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Mode")) {
-        // vi-style modal operation: the ACTIVE mode's keymap interprets
-        // keys (editor_modal.cpp); 1-4 switch modes from any mode.
-        const struct {
-            EditorMode m;
-            const char* key;
-            const char* hint;
-        } modes[] = {
-            {EditorMode::Layout, "1", "object editing: gizmos, selection"},
-            {EditorMode::Lighting, "2", "sun/env + lightmap views"},
-            {EditorMode::Test, "3", "cook, run in App, debug views"},
-            {EditorMode::Profile, "4", "perf (stub)"},
-        };
-        for (const auto& e : modes)
-            if (ImGui::MenuItem(EditorModeName(e.m), e.key, m_mode == e.m))
-                SetMode(e.m);
-        ImGui::Separator();
-        ImGui::TextDisabled("Modal (vi-style): the active mode interprets");
-        ImGui::TextDisabled("keys; the viewport legend shows the mode line.");
-        ImGui::Separator();
-#if defined(TOURMALINE_EDITOR_GAME_LINKED)
-        if (ImGui::MenuItem(
-                "Run linked game code", nullptr, false, m_world && !m_gameSession.Active()))
-            m_gamePlayRequest = true;
-        if (ImGui::MenuItem("Stop linked game code", nullptr, false, m_gameSession.Active()))
-            m_gamePlayRequest = false;
-#else
-        ImGui::TextDisabled("Game entry: not statically linked");
-#endif
-        ImGui::EndMenu();
-    }
-    // DCC actions belong in the application menu, not the Assets grid.
-    // A multi-selection must never silently operate on just its last item.
-    if (ImGui::BeginMenu("DCC")) {
-        const bool oneAsset = m_assetsSelSet.size() == 1 && !m_assetsSel.empty() &&
-                              m_assetsSelSet.front() == m_assetsSel &&
-                              std::filesystem::is_regular_file(m_assetsSel);
-        if (oneAsset)
-            ImGui::TextDisabled("%s",
-                                std::filesystem::path(m_assetsSel).filename().string().c_str());
-        else
-            ImGui::TextDisabled("Select exactly one file in Assets");
-        ImGui::Separator();
-        if (ImGui::MenuItem("Open in DCC", nullptr, false, oneAsset))
-            OpenAssetInDcc(m_assetsSel);
-        if (ImGui::MenuItem("Link DCC source...", nullptr, false, oneAsset))
-            LinkAssetToDcc(m_assetsSel);
-        if (ImGui::MenuItem("Publish glTF", nullptr, false, oneAsset && !m_dccPublishRunning))
-            PublishAssetFromDcc(m_assetsSel);
-        if (ImGui::MenuItem("Unlink DCC source", nullptr, false, oneAsset))
-            UnlinkAssetFromDcc(m_assetsSel);
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Window")) {
-        ImGui::MenuItem("Import Asset", nullptr, &m_showImportWindow);
-        ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-        ImGui::MenuItem(
-            "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
-        ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
-        ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
-        ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);
-        ImGui::MenuItem("Console", nullptr, &m_showConsolePanel);
-        ImGui::MenuItem("Overrides", nullptr, &m_showOverridesPanel);
-        ImGui::MenuItem("Inspector", nullptr, &m_showInspectorPanel);
-        ImGui::MenuItem("Material", nullptr, &m_showMaterialPanel);
-        ImGui::Separator();
-        if (ImGui::MenuItem("Reset dock layout")) {
-            m_dockResetRequested = true;
-            m_showViewportPanel = true;
-            m_showWorldMapPanel = true;
-            m_showOutlinerPanel = true;
-            m_showReferencePanel = true;
-            m_showAssetsPanel = true;
-            m_showConsolePanel = true;
-            m_showOverridesPanel = true;
-            m_showInspectorPanel = true;
-            m_showMaterialPanel = true;
-        }
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("View")) {
-        ImGui::TextDisabled("Debug views: F1..F6, F8..F11. P parents"
-                            " the selection; Z toggles wireframe in Layout.");
-        // Shading: the GI tri-view (the bake workflow's three looks),
-        // ONE block — the old F1/F2 pair ("Unlit"/"Lit") duplicated
-        // these (same ViewMode targets; the tri-view adds the ambient
-        // split below). Unlit (albedo) = pure albedo; Fully Lit
-        // renders the baked GI sources (world field + convex volumes
-        // + cubemaps); Realtime Lit = the analytic look (direct sun +
-        // sky IBL, no bake). The latter two both ride the Lit frame;
-        // the difference is the ambient source (SetAmbientMode All vs
-        // SkyIbl, driven every frame with the debug views).
-        if (ImGui::MenuItem("Unlit (albedo)", "F2", ActiveViewMode() == ViewMode::Unlit))
-            ActiveViewMode() = ViewMode::Unlit;
-        if (ImGui::MenuItem(
-                "Fully Lit (with GI)", "F1", ActiveViewMode() == ViewMode::Lit && m_litView == 0))
-            ModalViewLit();
-        if (ImGui::MenuItem(
-                "Realtime Lit", nullptr, ActiveViewMode() == ViewMode::Lit && m_litView == 1)) {
-            ActiveViewMode() = ViewMode::Lit;
-            m_litView = 1;
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Meshlets", "F3", ActiveViewMode() == ViewMode::Meshlets))
-            ModalViewMeshlets();
-        if (ImGui::MenuItem(
-                "Shadow cascade coverage", "F4", ActiveViewMode() == ViewMode::Cascades))
-            ActiveViewMode() = ViewMode::Cascades;
-        if (ImGui::MenuItem("LODs", "F5", ActiveViewMode() == ViewMode::Lods))
-            ActiveViewMode() = ViewMode::Lods;
-        if (ImGui::MenuItem("Vertex colors", "F6", ActiveViewMode() == ViewMode::VertexColors))
-            ActiveViewMode() = ViewMode::VertexColors;
-        if (ImGui::MenuItem("Parallax (POM)", "F11", ActiveViewMode() == ViewMode::Pom))
-            ActiveViewMode() = ViewMode::Pom;
-        if (ImGui::MenuItem(
-                "Baked irradiance", "F8", ActiveViewMode() == ViewMode::Baked, m_world != nullptr))
-            ModalViewBaked();
-
-        // The retained engine visualizers inspect the actual deferred-
-        // shadow tile lists (which also consume Forward+ lights). Their
-        // GPU reads are available only in DS_DEBUG_VIZ builds, and only
-        // the Live Lit viewport runs the full renderer.
+    if (m_showTileTools) {
+        if (ImGui::Begin("Viewport diagnostics", &m_showTileTools)) {
+            // The retained engine visualizers inspect the actual deferred-
+            // shadow tile lists (which also consume Forward+ lights). Their
+            // GPU reads are available only in DS_DEBUG_VIZ builds, and only
+            // the Live Lit viewport runs the full renderer.
 #if defined(DS_DEBUG_VIZ)
-        if (ImGui::BeginMenu("Light tile diagnostics (Live Lit)")) {
-            const char* modes[] = {
-                "Off",
-                "Approximate count (phase 2)",
-                "Accurate count (phase 3)",
-                "Final light count (phase 4)",
-                "Overestimate (approx - accurate)",
-                "Cull stage (selected light)",
-                "List membership (selected light)",
-                "Visibility (selected light)",
-            };
-            int mode = int(m_dsTileVizMode);
-            if (ImGui::Combo("Tile visualization", &mode, modes, 8)) {
-                m_dsTileVizMode = tour::DsDebugViz(mode);
+            {
+                const char* modes[] = {
+                    "Off",
+                    "Approximate count (phase 2)",
+                    "Accurate count (phase 3)",
+                    "Final light count (phase 4)",
+                    "Overestimate (approx - accurate)",
+                    "Cull stage (selected light)",
+                    "List membership (selected light)",
+                    "Visibility (selected light)",
+                };
+                int mode = int(m_dsTileVizMode);
+                if (ImGui::Combo("Tile visualization", &mode, modes, 8)) {
+                    m_dsTileVizMode = tour::DsDebugViz(mode);
+                    if (mode != 0) {
+                        ActiveViewMode() = ViewMode::Lit;
+                        m_litView = 0;
+                    }
+                }
                 if (mode != 0) {
-                    ActiveViewMode() = ViewMode::Lit;
-                    m_litView = 0;
+                    ImGui::Checkbox("Overlay on lit", &m_dsTileVizOverlay);
+                    if (mode >= 1 && mode <= 4)
+                        ImGui::SliderInt("Count heat ceiling",
+                                         &m_dsTileVizCountCeil,
+                                         1,
+                                         int(smvk::kDsMaxLightsPerTile));
+                    if (mode >= 5)
+                        ImGui::InputInt("Sorted light index", &m_dsTileVizLight);
+                    m_dsTileVizLight = std::max(0, m_dsTileVizLight);
+                    ImGui::TextDisabled("Requires deferred shadows; Live Lit viewport.");
+                    ImGui::TextDisabled("Light index is phase-1 sorted, not outliner order.");
+                    ImGui::TextDisabled("Diagnostic readout, not measured GPU time.");
                 }
             }
-            if (mode != 0) {
-                ImGui::Checkbox("Overlay on lit", &m_dsTileVizOverlay);
-                if (mode >= 1 && mode <= 4)
-                    ImGui::SliderInt("Count heat ceiling",
-                                     &m_dsTileVizCountCeil,
-                                     1,
-                                     int(smvk::kDsMaxLightsPerTile));
-                if (mode >= 5)
-                    ImGui::InputInt("Sorted light index", &m_dsTileVizLight);
-                m_dsTileVizLight = std::max(0, m_dsTileVizLight);
-                ImGui::TextDisabled("Requires deferred shadows; Live Lit viewport.");
-                ImGui::TextDisabled("Light index is phase-1 sorted, not outliner order.");
-                ImGui::TextDisabled("Diagnostic readout, not measured GPU time.");
-            }
-            ImGui::EndMenu();
-        }
 #else
-        if (ImGui::BeginMenu("Light tile diagnostics (unavailable)")) {
-            ImGui::TextDisabled("Build with -DTOURMALINE_DS_VIZ=ON");
-            ImGui::TextDisabled("and compile the corresponding shaders.");
-            ImGui::EndMenu();
-        }
+            {
+                ImGui::TextDisabled("Build with -DTOURMALINE_DS_VIZ=ON");
+                ImGui::TextDisabled("and compile the corresponding shaders.");
+            }
 #endif
-        if (ActiveViewMode() == ViewMode::Meshlets) {
-            const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
-            ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+            if (ActiveViewMode() == ViewMode::Meshlets) {
+                const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
+                ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+            }
         }
-        ImGui::Separator();
-        if (ImGui::MenuItem(
-                "Isolate Selected", "Ctrl+1", m_isolateVisibility.active(), m_world != nullptr))
-            ModalIsolateSelect();
-        ImGui::SetItemTooltip("Temporarily show only selected nodes and "
-                              "their descendants. Ctrl+1 again (or with no selection) "
-                              "restores authored visibility; not saved to the scene.");
-        if (ImGui::MenuItem("Wireframe (hidden-line)", "Z (Layout)", m_wireframeAll))
-            ModalWireframeToggle();
-        ImGui::SetItemTooltip("Line polygon mode over the Fill depth"
-                              "prepass — lines never draw over the objects in front.");
-        ImGui::Separator();
-        // Frame-time histogram (View menu only; F12 stays unbound — a
-        // debugger breakpoint hotkey): the shared profiler state + a
-        // separate full-width bottom strip drawn at the end of DrawUI.
-        // Zero cost while disabled.
-        if (ImGui::MenuItem(
-                "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
-            ModalFrameHistogramToggle();
-        ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
-                              " frames): a full-width horizontal bucket graph pinned to the"
-                              " bottom of the viewport, with avg/p50/p95/p99/max.");
-        ImGui::Separator();
-        if (ImGui::MenuItem("Single viewport", "V", m_vpLayout == 0) && m_vpLayout != 0)
-            ModalVpLayoutToggle();
-        if (ImGui::MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) && m_vpLayout != 1)
-            ModalVpLayoutToggle();
-        if (ImGui::BeginMenu("Panels")) {
-            ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-            ImGui::MenuItem(
-                "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
-            ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
-            ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
-            ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);
-            ImGui::MenuItem("Console", nullptr, &m_showConsolePanel);
-            ImGui::MenuItem("Overrides", nullptr, &m_showOverridesPanel);
-            ImGui::MenuItem("Inspector", nullptr, &m_showInspectorPanel);
-            ImGui::MenuItem("Material", nullptr, &m_showMaterialPanel);
-            ImGui::EndMenu();
-        }
-        if (ImGui::MenuItem("Reset dock layout")) {
-            m_dockResetRequested = true;
-            // A reset restores the default workspace, including closed tools.
-            m_showViewportPanel = true;
-            m_showWorldMapPanel = true;
-            m_showOutlinerPanel = true;
-            m_showAssetsPanel = true;
-            m_showConsolePanel = true;
-            m_showOverridesPanel = true;
-            m_showInspectorPanel = true;
-            m_showMaterialPanel = true;
-        }
-        ImGui::SetItemTooltip("Restore the default Viewport, Outliner, "
-                              "Assets, Console, Overrides, Inspector and Material positions.");
-        ImGui::Separator();
-        ImGui::MenuItem("Ground grid", nullptr, &m_showGrid);
-        {
-            float cell = m_gridSize;
-            if (ImGui::DragFloat("Grid cell (m)", &cell, 0.05f, 0.05f, 50.0f))
-                m_gridSize = std::max(cell, 0.05f);
-            ImGui::SetItemTooltip("Also the Shift-drag translate snap step.");
-            int ext = int(m_gridExtent);
-            if (ImGui::DragInt("Grid half-extent (cells)", &ext, 1, 2, 512))
-                m_gridExtent = uint32_t(std::clamp(ext, 2, 512));
-        }
-        ImGui::Separator();
-        {
-            float gs = m_gizmoScale;
-            if (ImGui::SliderFloat("Gizmo size", &gs, 0.02f, 0.3f, "%.3f"))
-                m_gizmoScale = std::clamp(gs, 0.02f, 0.3f);
-            ImGui::SetItemTooltip("Screen-size factor of the camera distance (default 0.07, "
-                                  "half the original 0.14).");
-            ImGui::DragFloat("Rotate snap (deg)", &m_snapRotateDeg, 1.0f, 1.0f, 90.0f);
-            ImGui::DragFloat("Scale snap", &m_snapScaleStep, 0.01f, 0.01f, 1.0f);
-            ImGui::TextDisabled("Shift while dragging = snap "
-                                "(translate: grid cell)");
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("UV0", "F9", ActiveViewMode() == ViewMode::Uv0))
-            ActiveViewMode() = ViewMode::Uv0;
-        if (ImGui::MenuItem("UV1 (lightmap)", "F10", ActiveViewMode() == ViewMode::Uv1))
-            ActiveViewMode() = ViewMode::Uv1;
-        ImGui::Separator();
-        if (ImGui::MenuItem(("UV inset: " + std::string(SecondViewName(m_secondView))).c_str(),
-                            "Shift+F5 (LIGHTING)"))
-            ModalUvInsetCycle();
-        ImGui::Separator();
-        if (ImGui::MenuItem(
-                "Translate gizmo", "W (Layout/Lighting)", m_gizmoMode == GizmoMode::Translate))
-            m_gizmoMode = GizmoMode::Translate;
-        if (ImGui::MenuItem(
-                "Rotate gizmo", "E (Layout/Lighting)", m_gizmoMode == GizmoMode::Rotate))
-            m_gizmoMode = GizmoMode::Rotate;
-        if (ImGui::MenuItem("Scale gizmo", "R (Layout/Lighting)", m_gizmoMode == GizmoMode::Scale))
-            m_gizmoMode = GizmoMode::Scale;
-        ImGui::Separator();
-        if (ImGui::MenuItem("Classic Transpose line (object only)", nullptr, m_transposeEnabled) &&
-            !m_transposeDrag) {
-            m_transposeEnabled = !m_transposeEnabled;
-            m_transposeOwner = UINT32_MAX;
-        }
-        if (m_transposeEnabled && ImGui::MenuItem("Reset Transpose line") && !m_transposeDrag)
-            m_transposeOwner = UINT32_MAX;
-        ImGui::Separator();
-        if (ImGui::MenuItem("Selection radial...", "Q"))
-            m_showSelRadial = true;
-        if (ImGui::MenuItem("Select: Mesh", "Q > 1", m_selMode == SelMode::Mesh)) {
-            m_selMode = SelMode::Mesh;
-            ClearSubSelection();
-        }
-        if (ImGui::MenuItem("Select: Face", "Q > 2", m_selMode == SelMode::Face)) {
-            m_selMode = SelMode::Face;
-            ClearSubSelection();
-        }
-        if (ImGui::MenuItem("Select: Vertex", "Q > 3", m_selMode == SelMode::Vertex)) {
-            m_selMode = SelMode::Vertex;
-            ClearSubSelection();
-        }
-        ImGui::TextDisabled("mode: %s (highlight only)", SelModeName(m_selMode));
-        ImGui::Separator();
-        if (ImGui::MenuItem("Frame selection", "F (Layout/Lighting)"))
-            FrameSelection();
-        if (ImGui::MenuItem("Frame all", "Shift+F (Layout/Lighting)"))
-            FrameAll();
-        // The old floating UV editor is retired; UV0/UV1 use the
-        // current viewport modes and the integrated inset.
-        ImGui::Separator();
-        if (ImGui::BeginMenu("Node Editor")) {
-            ImGui::MenuItem("State machine", nullptr, &m_stateGraph.show);
-            ImGui::MenuItem("Procedural", nullptr, &m_proceduralGraph.show);
-            ImGui::MenuItem("Placement", nullptr, &m_placement.showGraph);
-            ImGui::MenuItem("Particle sources", nullptr, &m_showParticleSourcePanel);
-            ImGui::MenuItem("Scene plugs", nullptr, &m_showPlugGraph);
-            ImGui::MenuItem("Audio", nullptr, &m_audioGraph.show);
-            ImGui::EndMenu();
-        }
-        if (ImGui::BeginMenu("Terrain preview", m_world && LiveViewViewport() >= 0)) {
+        ImGui::End();
+    }
+    if (m_showTerrainTools && m_world && LiveViewViewport() >= 0) {
+        if (ImGui::Begin("Terrain preview", &m_showTerrainTools)) {
             if (!m_world->terrainSource.hasTerrain) {
                 ImGui::TextDisabled("Select the folder containing terrain.meta");
                 bool water = m_runConfig.terrainWaterLevel.has_value();
@@ -2500,7 +2056,7 @@ void EditorApp::DrawMenuBar() {
                                      10000.f,
                                      "%.2f m",
                                      ImGuiSliderFlags_AlwaysClamp);
-                if (ImGui::MenuItem("Load terrain folder...")) {
+                if (ImGui::Button("Load terrain folder...")) {
                     std::string folder;
                     if (NativePickFolder(folder) && !folder.empty()) {
                         SetTerrainPreview(std::move(folder), std::nullopt);
@@ -2542,28 +2098,544 @@ void EditorApp::DrawMenuBar() {
                 if (ImGui::Button("From camera"))
                     m_previewView.reset();
             }
-            ImGui::EndMenu();
         }
-        ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
-        if (ImGui::MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
+        ImGui::End();
+    }
+}
+void EditorApp::DrawMenuBar() {
+    if (m_desktop.BeginMenu("File")) {
+        // Project first (Unity/Unreal style): a project folder owns
+        // content/, paks/, gi/ and its own .tourmaline/ cache. Imports
+        // land in it and the editor shows them
+        // pipeline — no manual staging.
+        if (m_desktop.MenuItem(
+                "New / Open Project...", nullptr, false, !m_cookRunning && !m_bakeRunning)) {
+            std::string picked;
+            if (NativePickFolder(picked) && !picked.empty())
+                NewProjectOrOpen(picked);
+        }
+        if (!m_projectRoot.empty()) {
+            if (m_desktop.MenuItem("New scene...", nullptr, false, !m_cookRunning))
+                CreateSceneAsset(
+                    (std::filesystem::path(m_projectRoot) / "content" / "scenes").generic_string());
+            if (m_desktop.MenuItem("Import asset...", nullptr, false, !m_cookRunning))
+                m_showImportWindow = true;
+            m_desktop.TextDisabled("project: %s", m_projectName.c_str());
+            m_desktop.Separator();
+        }
+        // Single entry point: native dialog (.gltf/.glb/.tour, in C:/),
+        // dispatched by extension (tours replay into the stack; paks are
+        // refused — they run in the App).
+        // The source history agent is optional and entirely local. This
+        // command only opens its browser UI; the editor remains usable
+        // if the offline service is not installed or running.
+        if (m_desktop.MenuItem("Browse source asset history...")) {
+            constexpr const char* kHistoryUrl = "http://127.0.0.1:8765/";
+            if (!SDL_OpenURL(kHistoryUrl)) {
+                ImGui::SetClipboardText(kHistoryUrl);
+                Log("Asset history: could not open browser; URL copied to clipboard.");
+            }
+        }
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Open file...", nullptr, false, !m_cookRunning && !m_bakeRunning)) {
+            std::string picked;
+            if (NativeOpenFile(picked) && !picked.empty())
+                OpenAnySceneFile(picked);
+        }
+        if (m_desktop.MenuItem("Add scene reference...",
+                               nullptr,
+                               false,
+                               m_world != nullptr && !m_cookRunning && !m_bakeRunning)) {
+            // File browser pick (.gltf/.tour; the name defaults to the
+            // path stem, the reference binds into its own namespace).
+            std::string picked;
+            if (NativeOpenFile(picked) && !picked.empty())
+                AddSceneReference(picked, {});
+        }
+        if (!m_fullPrefabParentSnapshot.empty()) {
+            m_desktop.Separator();
+            if (m_desktop.MenuItem("Save prefab && return to scene"))
+                RequestReturnFromPrefab(true);
+            if (m_desktop.MenuItem("Discard prefab edits && return"))
+                RequestReturnFromPrefab(false);
+            m_desktop.Separator();
+        }
+        if (m_desktop.MenuItem("Save tour...",
+                               nullptr,
+                               false,
+                               m_world != nullptr && !m_cookRunning && !m_bakeRunning)) {
+            // The startup document is transient; an explicit Save tour
+            // should offer a permanent project asset, not its temp path.
+            const std::string saveDefault =
+                !m_startupTempTour.empty() && TourTarget() == m_startupTempTour
+                    ? (std::filesystem::path(m_projectRoot) / "content" / "scenes" /
+                       "New Scene.tour")
+                          .string()
+                    : TourTarget();
+            std::snprintf(m_savePathBuf, sizeof(m_savePathBuf), "%s", saveDefault.c_str());
+#ifdef _WIN32
+            std::string target;
+            if (NativeSaveTourFile(target, m_savePathBuf) && !target.empty()) {
+                if (SaveTourTo(target))
+                    Log("Tour saved: " + target);
+            }
+#else
+            m_showSaveDialog = true;
+#endif
+        }
+        if (m_desktop.MenuItem("Save tour incremental",
+                               "Ctrl+Alt+S",
+                               false,
+                               m_world != nullptr && !m_cookRunning && !m_bakeRunning))
+            ModalSaveIncremental();
+        if (m_desktop.MenuItem("Build / Export...",
+                               "Ctrl+Shift+C",
+                               false,
+                               !m_projectRoot.empty() && !m_cookRunning && !m_bakeRunning))
+            ModalExportProject();
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Close scene",
+                               nullptr,
+                               false,
+                               m_world != nullptr && !m_cookRunning && !m_bakeRunning))
+            CloseScene();
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Quit")) {
+            if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() ||
+                m_stateGraph.Dirty() || m_audioGraph.Dirty() || m_projectExportDirty)
+                m_showExitPrompt = true;
+            else
+                RequestClose();
+        }
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("Create")) {
+        // Editor-authored punctual lights (point/spot): appended as world
+        // nodes with pool definitions (undoable), persisted as
+        // createLight/setLightAttr tour verbs so cooks replay them.
+        const bool canCreate = m_world != nullptr;
+        if (m_desktop.MenuItem("Point light", nullptr, false, canCreate))
+            DraftCreateLight(false);
+        if (m_desktop.MenuItem("Spot light", nullptr, false, canCreate))
+            DraftCreateLight(true);
+        if (m_desktop.MenuItem("Spatial Volume", nullptr, false, canCreate))
+            DraftCreateSpatialVolume();
+        if (m_desktop.MenuItem("Draw Spatial Volume Box", nullptr, m_volumeBrushArmed, canCreate)) {
+            m_volumeBrushArmed = !m_volumeBrushArmed;
+            m_volumeBrushDragging = false;
+            m_volumeBrushStage = 0;
+        }
+        if (m_desktop.MenuItem("Convex volume (GI)", nullptr, false, canCreate))
+            DraftCreateGiVolume();
+        if (m_desktop.MenuItem("Cubemap capture (pinned)", nullptr, false, canCreate))
+            DraftCreateCubemap();
+        if (m_desktop.MenuItem("Camera", nullptr, false, canCreate))
+            DraftCreateCamera();
+        if (m_desktop.MenuItem("Audio source", nullptr, false, canCreate)) {
+            // An emitter association (the AudioSource node type): a
+            // plain transform + the node-local ::tour::SceneAudioSource
+            // payload (volume/spatial distances + sound slots —
+            // asset refs, never playing voices). Persisted as
+            // createAudioSource + tabulated setAudioAttr/
+            // addAudioSound lines; the emitter POSE resolves from
+            // the node's global transform at use.
+            DraftCreateAudioSource();
+        }
+        if (m_desktop.MenuItem("Audio room", nullptr, false, canCreate)) {
+            // An environmental-reverb volume (docs/audio_graph.md):
+            // a transform whose box is the room (the givolume
+            // placement convention) + the node-local SceneAudioRoom
+            // payload. Persisted as createNode -at audioRoom +
+            // tabulated setAudioRoomAttr lines; a GI volume may
+            // ALSO carry a room (one placement, two associations —
+            // the inspector's Enable button attaches it).
+            DraftCreateAudioRoom();
+        }
+        if (m_desktop.MenuItem("Locator", nullptr, false, canCreate)) {
+            // A named bare transform (no mesh/light/pool) — a game
+            // code anchor: spawn points, trigger zones, patrol
+            // markers. Tour: createNode -at transform; the runtime
+            // finds it by NAME (::tour::findNodeByName).
+            DraftCreateLocator();
+        }
+        if (m_desktop.MenuItem("Terrain...", nullptr, false, canCreate)) {
+            // Seed the dialog defaults (name, material) once per open.
+            std::snprintf(
+                m_terrainNameBuf, sizeof(m_terrainNameBuf), "%s", UniqueTerrainName().c_str());
+            m_terrainMat = UINT32_MAX;
+            m_showTerrainDialog = true;
+        }
+        if (m_desktop.MenuItem("Placement graph", nullptr, false, canCreate)) {
+            // (The toolbar's old "New graph" button — creation belongs
+            // here, the bar keeps the live overlays/actions.)
+            m_placement.pushUndo();
+            m_placement.addGraph("");
+            MarkPlacementDirty();
+        }
+        if (m_desktop.MenuItem("Image...", nullptr, false, canCreate)) {
+            // Maya file node: an image definition (path + sampling
+            // settings) held OUTSIDE the DAG — editor-only state until
+            // a material uses it.
+            std::string picked;
+            if (NativeOpenFile(picked, true) && !picked.empty())
+                AddImageDef(picked);
+        }
+        // NOTE: cook assets (.gicook/.lmcook) are intentionally NOT
+        // menu-creatable: they are an internal consequence of baking
+        // (RecordBakeAssetsFromCook mints/updates them per scene).
+        if (!canCreate)
+            m_desktop.TextDisabled("open a scene first");
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("Edit")) {
+        if (m_desktop.MenuItem("Command Palette...", "Ctrl+K"))
+            m_commandPaletteRequest = true;
+        m_desktop.Separator();
+        const std::string ul = UndoLabel();
+        const std::string rl = RedoLabel();
+        if (m_desktop.MenuItem(("Undo " + ul).c_str(), "Ctrl+Z", false, !ul.empty()))
+            Undo();
+        if (m_desktop.MenuItem(("Redo " + rl).c_str(), "Ctrl+Shift+Z", false, !rl.empty()))
+            Redo();
+        m_desktop.Separator();
+        // Del-key twin (modal registry 'Del'): deletes the editor-created
+        // content in the selection (created lights, terrain groups);
+        // imports/references are refused with a log (ids must stay
+        // stable — hide those instead).
+        if (m_desktop.MenuItem("Delete selection",
+                               "Del",
+                               false,
+                               m_world && (m_selected != UINT32_MAX || !m_selection.empty()) &&
+                                   !m_cookRunning))
+            ModalDelete();
+        // Ctrl+D twin (modal registry 'Ctrl+D'): fresh Creates seeded
+        // from the LIVE state of every selected duplicable node
+        // (lights/cameras/cubemaps/GI volumes/transforms under the same
+        // parent); imports/terrain are refused with a log.
+        if (m_desktop.MenuItem("Duplicate selection",
+                               "Ctrl+D",
+                               false,
+                               m_world && (m_selected != UINT32_MAX || !m_selection.empty()) &&
+                                   !m_cookRunning))
+            ModalDuplicate();
+        if (m_desktop.MenuItem("Hide / unhide selection",
+                               "Ctrl+H",
+                               false,
+                               m_world && !m_selection.empty() && !m_cookRunning))
+            ModalToggleVisibility();
+        m_desktop.Separator();
+        // Collapse the stack to the current state: superseded per-node /
+        // per-attr edits drop (their LAST occurrence already carries the
+        // live state), the redo tail clears, the .tour lightens. Creates
+        // and terrain paint stamps stay (structure / ordered bake). NOT
+        // undoable — same contract as Maya's delete-history.
+        if (m_desktop.MenuItem(
+                ("Coalesce history (" + std::to_string(UndoDepth()) + " cmds)").c_str(),
+                nullptr,
+                false,
+                UndoDepth() > 1)) {
+            const size_t dropped = CoalesceHistory();
+            Log("Coalesced history: " + std::to_string(UndoDepth()) + " commands kept, " +
+                std::to_string(dropped) + " dropped (redo tail cleared).");
+        }
+        if (!m_desktop.Active() && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Keeps only the last edit per node/attr "
+                              "channel — the surviving state — so the tour replays "
+                              "identically from fewer commands.");
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("Geometry")) {
+        if (m_desktop.MenuItem("Intersection curves / seam bake..."))
+            m_showIntersectionToolsPanel = true;
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("Mode")) {
+        // vi-style modal operation: the ACTIVE mode's keymap interprets
+        // keys (editor_modal.cpp); 1-4 switch modes from any mode.
+        const struct {
+            EditorMode m;
+            const char* key;
+            const char* hint;
+        } modes[] = {
+            {EditorMode::Layout, "1", "object editing: gizmos, selection"},
+            {EditorMode::Lighting, "2", "sun/env + lightmap views"},
+            {EditorMode::Test, "3", "cook, run in App, debug views"},
+            {EditorMode::Profile, "4", "perf (stub)"},
+        };
+        for (const auto& e : modes)
+            if (m_desktop.MenuItem(EditorModeName(e.m), e.key, m_mode == e.m))
+                SetMode(e.m);
+        m_desktop.Separator();
+        m_desktop.TextDisabled("Modal (vi-style): the active mode interprets");
+        m_desktop.TextDisabled("keys; the viewport legend shows the mode line.");
+        m_desktop.Separator();
+#if defined(TOURMALINE_EDITOR_GAME_LINKED)
+        if (m_desktop.MenuItem(
+                "Run linked game code", nullptr, false, m_world && !m_gameSession.Active()))
+            m_gamePlayRequest = true;
+        if (m_desktop.MenuItem("Stop linked game code", nullptr, false, m_gameSession.Active()))
+            m_gamePlayRequest = false;
+#else
+        m_desktop.TextDisabled("Game entry: not statically linked");
+#endif
+        m_desktop.EndMenu();
+    }
+    // DCC actions belong in the application menu, not the Assets grid.
+    // A multi-selection must never silently operate on just its last item.
+    if (m_desktop.BeginMenu("DCC")) {
+        std::error_code fileError;
+        const bool oneAsset = m_assetsSelSet.size() == 1 && !m_assetsSel.empty() &&
+                              m_assetsSelSet.front() == m_assetsSel &&
+                              std::filesystem::is_regular_file(m_assetsSel, fileError);
+        if (oneAsset)
+            m_desktop.TextDisabled("%s",
+                                   std::filesystem::path(m_assetsSel).filename().string().c_str());
+        else
+            m_desktop.TextDisabled("Select exactly one file in Assets");
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Open in DCC", nullptr, false, oneAsset))
+            OpenAssetInDcc(m_assetsSel);
+        if (m_desktop.MenuItem("Link DCC source...", nullptr, false, oneAsset))
+            LinkAssetToDcc(m_assetsSel);
+        if (m_desktop.MenuItem("Publish glTF", nullptr, false, oneAsset && !m_dccPublishRunning))
+            PublishAssetFromDcc(m_assetsSel);
+        if (m_desktop.MenuItem("Unlink DCC source", nullptr, false, oneAsset))
+            UnlinkAssetFromDcc(m_assetsSel);
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("Window")) {
+        if (m_desktop.MenuItem("Particle lab", nullptr, m_desktop.control.lab))
+            SetParticleLab(!m_desktop.control.lab);
+        if (m_desktop.Active()) {
+            if (m_desktop.MenuItem("Scene tree"))
+                m_desktop.ShowTree();
+            if (m_desktop.BeginMenu("Dock workspace")) {
+                if (m_desktop.MenuItem("Left", nullptr, m_desktop.Side() == Desktop::Dock::Left))
+                    m_desktop.SetDock(Desktop::Dock::Left);
+                if (m_desktop.MenuItem("Right", nullptr, m_desktop.Side() == Desktop::Dock::Right))
+                    m_desktop.SetDock(Desktop::Dock::Right);
+                if (m_desktop.MenuItem(
+                        "Float", nullptr, m_desktop.Side() == Desktop::Dock::Floating))
+                    m_desktop.SetDock(Desktop::Dock::Floating);
+                if (m_desktop.MenuItem("Hide"))
+                    m_desktop.Hide();
+                m_desktop.EndMenu();
+            }
+            m_desktop.Separator();
+        }
+        m_desktop.MenuItem("Import Asset", nullptr, &m_showImportWindow);
+        m_desktop.MenuItem("Viewport", nullptr, &m_showViewportPanel);
+        m_desktop.MenuItem(
+            "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
+        m_desktop.MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
+        m_desktop.MenuItem("Reference", nullptr, &m_showReferencePanel);
+        m_desktop.MenuItem("Assets", nullptr, &m_showAssetsPanel);
+        m_desktop.MenuItem("Console", nullptr, &m_showConsolePanel);
+        m_desktop.MenuItem("Overrides", nullptr, &m_showOverridesPanel);
+        m_desktop.MenuItem("Inspector", nullptr, &m_showInspectorPanel);
+        m_desktop.MenuItem("Material", nullptr, &m_showMaterialPanel);
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Reset dock layout")) {
+            m_dockResetRequested = true;
+            m_showViewportPanel = true;
+            m_showWorldMapPanel = true;
+            m_showOutlinerPanel = true;
+            m_showReferencePanel = true;
+            m_showAssetsPanel = true;
+            m_showConsolePanel = true;
+            m_showOverridesPanel = true;
+            m_showInspectorPanel = true;
+            m_showMaterialPanel = true;
+        }
+        m_desktop.EndMenu();
+    }
+    if (m_desktop.BeginMenu("View")) {
+        m_desktop.TextDisabled("Debug views: F1..F6, F8..F11. P parents"
+                               " the selection; Z toggles wireframe in Layout.");
+        // Shading: the GI tri-view (the bake workflow's three looks),
+        // ONE block — the old F1/F2 pair ("Unlit"/"Lit") duplicated
+        // these (same ViewMode targets; the tri-view adds the ambient
+        // split below). Unlit (albedo) = pure albedo; Fully Lit
+        // renders the baked GI sources (world field + convex volumes
+        // + cubemaps); Realtime Lit = the analytic look (direct sun +
+        // sky IBL, no bake). The latter two both ride the Lit frame;
+        // the difference is the ambient source (SetAmbientMode All vs
+        // SkyIbl, driven every frame with the debug views).
+        if (m_desktop.MenuItem("Unlit (albedo)", "F2", ActiveViewMode() == ViewMode::Unlit))
+            ActiveViewMode() = ViewMode::Unlit;
+        if (m_desktop.MenuItem(
+                "Fully Lit (with GI)", "F1", ActiveViewMode() == ViewMode::Lit && m_litView == 0))
+            ModalViewLit();
+        if (m_desktop.MenuItem(
+                "Realtime Lit", nullptr, ActiveViewMode() == ViewMode::Lit && m_litView == 1)) {
+            ActiveViewMode() = ViewMode::Lit;
+            m_litView = 1;
+        }
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Meshlets", "F3", ActiveViewMode() == ViewMode::Meshlets))
+            ModalViewMeshlets();
+        if (m_desktop.MenuItem(
+                "Shadow cascade coverage", "F4", ActiveViewMode() == ViewMode::Cascades))
+            ActiveViewMode() = ViewMode::Cascades;
+        if (m_desktop.MenuItem("LODs", "F5", ActiveViewMode() == ViewMode::Lods))
+            ActiveViewMode() = ViewMode::Lods;
+        if (m_desktop.MenuItem("Vertex colors", "F6", ActiveViewMode() == ViewMode::VertexColors))
+            ActiveViewMode() = ViewMode::VertexColors;
+        if (m_desktop.MenuItem("Parallax (POM)", "F11", ActiveViewMode() == ViewMode::Pom))
+            ActiveViewMode() = ViewMode::Pom;
+        if (m_desktop.MenuItem(
+                "Baked irradiance", "F8", ActiveViewMode() == ViewMode::Baked, m_world != nullptr))
+            ModalViewBaked();
+
+        m_desktop.MenuItem("Viewport diagnostics...", nullptr, &m_showTileTools);
+        m_desktop.Separator();
+        if (m_desktop.MenuItem(
+                "Isolate Selected", "Ctrl+1", m_isolateVisibility.active(), m_world != nullptr))
+            ModalIsolateSelect();
+        if (!m_desktop.Active())
+            ImGui::SetItemTooltip("Temporarily show only selected nodes and "
+                                  "their descendants. Ctrl+1 again (or with no selection) "
+                                  "restores authored visibility; not saved to the scene.");
+        if (m_desktop.MenuItem("Wireframe (hidden-line)", "Z (Layout)", m_wireframeAll))
+            ModalWireframeToggle();
+        if (!m_desktop.Active())
+            ImGui::SetItemTooltip("Line polygon mode over the Fill depth"
+                                  "prepass — lines never draw over the objects in front.");
+        m_desktop.Separator();
+        // Frame-time histogram (View menu only; F12 stays unbound — a
+        // debugger breakpoint hotkey): the shared profiler state + a
+        // separate full-width bottom strip drawn at the end of DrawUI.
+        // Zero cost while disabled.
+        if (m_desktop.MenuItem(
+                "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
+            ModalFrameHistogramToggle();
+        if (!m_desktop.Active())
+            ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
+                                  " frames): a full-width horizontal bucket graph pinned to the"
+                                  " bottom of the viewport, with avg/p50/p95/p99/max.");
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Single viewport", "V", m_vpLayout == 0) && m_vpLayout != 0)
+            ModalVpLayoutToggle();
+        if (m_desktop.MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) &&
+            m_vpLayout != 1)
+            ModalVpLayoutToggle();
+        if (m_desktop.BeginMenu("Panels")) {
+            m_desktop.MenuItem("Viewport", nullptr, &m_showViewportPanel);
+            m_desktop.MenuItem(
+                "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
+            m_desktop.MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
+            m_desktop.MenuItem("Reference", nullptr, &m_showReferencePanel);
+            m_desktop.MenuItem("Assets", nullptr, &m_showAssetsPanel);
+            m_desktop.MenuItem("Console", nullptr, &m_showConsolePanel);
+            m_desktop.MenuItem("Overrides", nullptr, &m_showOverridesPanel);
+            m_desktop.MenuItem("Inspector", nullptr, &m_showInspectorPanel);
+            m_desktop.MenuItem("Material", nullptr, &m_showMaterialPanel);
+            m_desktop.EndMenu();
+        }
+        if (m_desktop.MenuItem("Reset dock layout")) {
+            m_dockResetRequested = true;
+            // A reset restores the default workspace, including closed tools.
+            m_showViewportPanel = true;
+            m_showWorldMapPanel = true;
+            m_showOutlinerPanel = true;
+            m_showAssetsPanel = true;
+            m_showConsolePanel = true;
+            m_showOverridesPanel = true;
+            m_showInspectorPanel = true;
+            m_showMaterialPanel = true;
+        }
+        if (!m_desktop.Active())
+            ImGui::SetItemTooltip("Restore the default Viewport, Outliner, "
+                                  "Assets, Console, Overrides, Inspector and Material positions.");
+        m_desktop.Separator();
+        m_desktop.MenuItem("Ground grid", nullptr, &m_showGrid);
+        m_desktop.MenuItem("Grid and snapping...", nullptr, &m_showViewTools);
+        if (m_desktop.MenuItem("UV0", "F9", ActiveViewMode() == ViewMode::Uv0))
+            ActiveViewMode() = ViewMode::Uv0;
+        if (m_desktop.MenuItem("UV1 (lightmap)", "F10", ActiveViewMode() == ViewMode::Uv1))
+            ActiveViewMode() = ViewMode::Uv1;
+        m_desktop.Separator();
+        if (m_desktop.MenuItem(("UV inset: " + std::string(SecondViewName(m_secondView))).c_str(),
+                               "Shift+F5 (LIGHTING)"))
+            ModalUvInsetCycle();
+        m_desktop.Separator();
+        if (m_desktop.MenuItem(
+                "Translate gizmo", "W (Layout/Lighting)", m_gizmoMode == GizmoMode::Translate))
+            m_gizmoMode = GizmoMode::Translate;
+        if (m_desktop.MenuItem(
+                "Rotate gizmo", "E (Layout/Lighting)", m_gizmoMode == GizmoMode::Rotate))
+            m_gizmoMode = GizmoMode::Rotate;
+        if (m_desktop.MenuItem(
+                "Scale gizmo", "R (Layout/Lighting)", m_gizmoMode == GizmoMode::Scale))
+            m_gizmoMode = GizmoMode::Scale;
+        m_desktop.Separator();
+        if (m_desktop.MenuItem(
+                "Classic Transpose line (object only)", nullptr, m_transposeEnabled) &&
+            !m_transposeDrag) {
+            m_transposeEnabled = !m_transposeEnabled;
+            m_transposeOwner = UINT32_MAX;
+        }
+        if (m_transposeEnabled && m_desktop.MenuItem("Reset Transpose line") && !m_transposeDrag)
+            m_transposeOwner = UINT32_MAX;
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Selection radial...", "Q"))
+            m_showSelRadial = true;
+        if (m_desktop.MenuItem("Select: Mesh", "Q > 1", m_selMode == SelMode::Mesh)) {
+            m_selMode = SelMode::Mesh;
+            ClearSubSelection();
+        }
+        if (m_desktop.MenuItem("Select: Face", "Q > 2", m_selMode == SelMode::Face)) {
+            m_selMode = SelMode::Face;
+            ClearSubSelection();
+        }
+        if (m_desktop.MenuItem("Select: Vertex", "Q > 3", m_selMode == SelMode::Vertex)) {
+            m_selMode = SelMode::Vertex;
+            ClearSubSelection();
+        }
+        m_desktop.TextDisabled("mode: %s (highlight only)", SelModeName(m_selMode));
+        m_desktop.Separator();
+        if (m_desktop.MenuItem("Frame selection", "F (Layout/Lighting)"))
+            FrameSelection();
+        if (m_desktop.MenuItem("Frame all", "Shift+F (Layout/Lighting)"))
+            FrameAll();
+        // The old floating UV editor is retired; UV0/UV1 use the
+        // current viewport modes and the integrated inset.
+        m_desktop.Separator();
+        if (m_desktop.BeginMenu("Node Editor")) {
+            if (m_desktop.MenuItem("Particle lab", nullptr, m_desktop.control.lab))
+                SetParticleLab(!m_desktop.control.lab);
+            m_desktop.MenuItem("State machine", nullptr, &m_stateGraph.show);
+            m_desktop.MenuItem("Procedural", nullptr, &m_proceduralGraph.show);
+            m_desktop.MenuItem("Placement", nullptr, &m_placement.showGraph);
+            m_desktop.MenuItem("Particle sources", nullptr, &m_showParticleSourcePanel);
+            m_desktop.MenuItem("Scene plugs", nullptr, &m_showPlugGraph);
+            m_desktop.MenuItem("Audio", nullptr, &m_audioGraph.show);
+            m_desktop.EndMenu();
+        }
+        m_desktop.MenuItem(
+            "Terrain preview...", nullptr, &m_showTerrainTools, m_world && LiveViewViewport() >= 0);
+        m_desktop.MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
+        if (m_desktop.MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
+            if (m_desktop.control.lab)
+                SetParticleLab(false);
             if (m_showPrefabWindow && m_prefab.dirty)
                 m_prefab.error = "Save or Revert unsaved prefab edits before closing.";
             else
                 m_showPrefabWindow = !m_showPrefabWindow;
         }
-        if (ImGui::MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
+        if (m_desktop.MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
             m_showReferencesPanel = !m_showReferencesPanel;
-        if (ImGui::MenuItem("Path editor...", nullptr, m_showPathsPanel))
+        if (m_desktop.MenuItem("Path editor...", nullptr, m_showPathsPanel))
             m_showPathsPanel = !m_showPathsPanel;
-        ImGui::Separator();
-        ImGui::MenuItem("Selection wire overlay", nullptr, &m_wireOverlay);
-        if (ImGui::MenuItem("Light gizmos", "L", m_showLightGizmos))
+        m_desktop.Separator();
+        m_desktop.MenuItem("Selection wire overlay", nullptr, &m_wireOverlay);
+        if (m_desktop.MenuItem("Light gizmos", "L", m_showLightGizmos))
             m_showLightGizmos = !m_showLightGizmos;
-        if (ImGui::MenuItem("GI volume boxes", nullptr, m_showGiVolumeGizmos))
+        if (m_desktop.MenuItem("GI volume boxes", nullptr, m_showGiVolumeGizmos))
             m_showGiVolumeGizmos = !m_showGiVolumeGizmos;
-        if (ImGui::MenuItem("Audio room boxes", nullptr, m_showAudioRoomGizmos))
+        if (m_desktop.MenuItem("Audio room boxes", nullptr, m_showAudioRoomGizmos))
             m_showAudioRoomGizmos = !m_showAudioRoomGizmos;
-        if (ImGui::MenuItem("Cubemap capture markers", nullptr, m_showCubemapGizmos))
+        if (m_desktop.MenuItem("Cubemap capture markers", nullptr, m_showCubemapGizmos))
             m_showCubemapGizmos = !m_showCubemapGizmos;
         // GI VISUALIZATION CLUSTER — ONE entry: the probe-viz window
         // owns every probe/density toggle (overlay on/off, octahedra
@@ -2571,9 +2643,9 @@ void EditorApp::DrawMenuBar() {
         // The individual items used to live here too — that was the
         // duplicated-entries state; the window is the single control
         // surface for this cluster now.
-        if (ImGui::MenuItem("GI probe viz...", nullptr, m_showGiVizWindow))
+        if (m_desktop.MenuItem("GI probe viz...", nullptr, m_showGiVizWindow))
             m_showGiVizWindow = !m_showGiVizWindow;
-        if (ImGui::IsItemHovered())
+        if (!m_desktop.Active() && ImGui::IsItemHovered())
             ImGui::SetTooltip("Legend + controls: the probe overlay,\n"
                               "octahedra markers, labels, density previews,\n"
                               "sizes/distances, and the probe counts (in level /\n"
@@ -2582,9 +2654,9 @@ void EditorApp::DrawMenuBar() {
         // view mode (F1) — the active viewport in Lit renders through the
         // engine's full pipeline. Every other mode (F2 Unlit, F3..) is
         // the editor's own approximation pass, exactly as before.)
-        if (ImGui::MenuItem("Camera frustums", nullptr, m_showCameraGizmos))
+        if (m_desktop.MenuItem("Camera frustums", nullptr, m_showCameraGizmos))
             m_showCameraGizmos = !m_showCameraGizmos;
-        ImGui::Separator();
+        m_desktop.Separator();
         {
             // Convex GI volume preview (LIGHTING 'J'): off/wire/
             // solid/probes/lattice (the probe mode draws the dense
@@ -2593,24 +2665,24 @@ void EditorApp::DrawMenuBar() {
             // defs' would-be grids as instanced 3D spheres —
             // location/density BEFORE any bake).
             const char* cvNames[5] = {"Off", "Wireframe", "Solid", "Probes", "Lattice (pre-bake)"};
-            if (ImGui::BeginCombo("GI volumes (J)", cvNames[m_giVolumePreviewMode])) {
+            if (m_desktop.BeginMenu("GI volumes (J)")) {
                 for (int i = 0; i < 5; ++i)
-                    if (ImGui::Selectable(cvNames[i], m_giVolumePreviewMode == i))
+                    if (m_desktop.MenuItem(cvNames[i], nullptr, m_giVolumePreviewMode == i))
                         m_giVolumePreviewMode = i;
-                ImGui::EndCombo();
+                m_desktop.EndMenu();
             }
         }
-        if (ImGui::MenuItem("Workspace panels", "I", m_uiMode))
+        if (m_desktop.MenuItem("Workspace panels", "I", m_uiMode))
             ModalUiToggle();
-        if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))
+        if (m_desktop.MenuItem("Cook & bake window", nullptr, m_showCookWindow))
             m_showCookWindow = !m_showCookWindow;
-        ImGui::EndMenu();
+        m_desktop.EndMenu();
     }
 
-    if (ImGui::BeginMenu("Options")) {
-        if (ImGui::MenuItem("Open Options...", nullptr, m_showRenderSettingsPanel))
+    if (m_desktop.BeginMenu("Options")) {
+        if (m_desktop.MenuItem("Open Options...", nullptr, m_showRenderSettingsPanel))
             m_showRenderSettingsPanel = true;
-        ImGui::EndMenu();
+        m_desktop.EndMenu();
     }
 
     if (m_showSaveDialog) {
