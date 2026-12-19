@@ -1,11 +1,93 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-#include "../app/src/SnowRun.h"
+#include "../app/src/MountainDescent.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
 
+static void TestDescent() {
+    const auto config = nlohmann::json::parse(R"({
+        "origin":[0,629,0], "length":1200,
+        "side":192, "count":1, "spacing":25, "halfRateDistance":10,
+        "balls":[{"lane":-4,"advance":-6,"radius":0.8,"bounce":0.3,"sink":0.20},
+                 {"lane":0,"advance":0,"radius":1.55,"bounce":0.07,"sink":0.28},
+                 {"lane":4,"advance":6,"radius":1,"bounce":0.2,"sink":0.24}],
+        "camera":{"source":"statemachine 1\nentry Follow\nstate Follow\nstate Finish\nparam arrived trigger\ntransition Follow Finish arrived fired\n",
+        "shots":{"Follow":{"offset":[2,4,18]}, "Finish":{"offset":[-9,4,14]}}}
+    })");
+    auto data = config;
+    data["lateral"] = std::vector<float>(80, 0);
+    app::bistro::MountainDescent run(data);
+    auto raised = [](float x, float z) { return 548.f + .18f * x + .21f * z; };
+    assert(run.Height(6, -32, raised) == raised(6, -32));
+    run.bumps.heightCm = 48;
+    const float expected = run.bumps.At({1.5f, -8.f}).height;
+    assert(expected > 0 && run.Height(6, -32, raised) == raised(6, -32) + expected);
+    run.bumps.heightCm = 0;
+    auto ground = [&](float, float z) {
+        const float s = -z;
+        const float top = run.summit.y - .98f * run.snowEnd;
+        const float crest = (s - 700.f) / 22.f;
+        return s < run.snowEnd ? run.summit.y - .98f * s
+                               : top - (top - 29) * (s - run.snowEnd) / (run.length - run.snowEnd) +
+                                     10 * std::exp(-crest * crest);
+    };
+    bool done = false;
+    int cuts = 0;
+    float air = 0;
+    for (int tick = 0; tick < 120 * 90 && !done; ++tick) {
+        done = run.Step(ground);
+        air = std::max(air, run.motion.airHeight);
+        const auto frame = run.Frame(app::bistro::SnowRun::Step, 16.f / 9, ground);
+        cuts += frame.cut;
+        assert(frame.eye.y >= run.Height(frame.eye.x, frame.eye.z, ground));
+        for (size_t i = 0; i < run.subjects.size(); ++i) {
+            const auto& ball = run.subjects[i];
+            assert(ball.center.y >= ground(ball.center.x, ball.center.z));
+            assert(std::abs(glm::length(run.bodies[i].rotation) - 1) < 1.e-4f);
+            if (i)
+                assert(glm::distance(ball.center, run.subjects[i - 1].center) >
+                       ball.radius + run.subjects[i - 1].radius);
+        }
+    }
+    std::fprintf(stderr,
+                 "descent station=%.2f water=%d cuts=%d air=%.2f y=%.2f\n",
+                 run.station,
+                 int(run.motion.arrived),
+                 cuts,
+                 air,
+                 run.subjects[1].center.y);
+    assert(done && run.motion.arrived && run.station >= run.length && air > 1);
+    assert(cuts == 2 && run.Shot() == "Finish");
+    for (const auto& body : run.bodies)
+        assert(body.waterAge > 0 && !body.tick.half);
+    run.Reset();
+    run.Step(ground);
+    assert(run.station == 24 && !run.motion.arrived && run.Shot() == "Follow");
+    assert(run.Frame(0, 1, ground).cut);
+}
+
+static void TestTickLod() {
+    app::TickLod even, odd;
+    for (unsigned tick = 0; tick < 120; ++tick) {
+        const auto a = even.Advance(tick, 0, 110 * 110, 100);
+        const auto b = odd.Advance(tick, 1, 110 * 110, 100);
+        assert((a > 0) != (b > 0));
+        if (tick)
+            assert(a + b == 2);
+    }
+    // The full and half bands overlap. Crossing the near edge must
+    // consume the last deferred tick regardless of the stagger phase.
+    assert(even.Advance(120, 0, 90 * 90, 100) == 2 && even.half);
+    assert(even.Advance(121, 0, 90 * 90, 100) == 0);
+    assert(even.Advance(122, 0, 79 * 79, 100) == 2 && !even.half);
+    assert(even.Advance(123, 0, 90 * 90, 100) == 1 && !even.half);
+    assert(even.Advance(124, 0, 150 * 150, 0) == 1 && !even.half);
+}
+
 int main() {
+    TestTickLod();
+    TestDescent();
     using app::bistro::SnowRun;
     const tour::SurfaceBumps bumps{18};
     assert(bumps.At({0, std::numeric_limits<float>::quiet_NaN()}).height == 0);

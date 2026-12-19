@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 
-def grade(source, target):
+def grade(source, target, descent=False):
     """Cut the run in a copy of the heightfield, with raised banks over the patch rim."""
     if source.resolve() == target.resolve():
         raise ValueError("the snow variant needs a separate output directory")
@@ -28,6 +28,8 @@ def grade(source, target):
     target.mkdir(parents=True, exist_ok=True)
     for path in [source / "terrain.meta", *source.glob("[hm]_??_??.png")]:
         shutil.copyfile(path, target / path.name)
+    if descent:
+        return grade_descent(target)
     # Centre and grade match app/src/SnowIsland.h. The run lies inside
     # height tile (1, 1). Samples are at texel centres, including at the seam.
     tile = target / "h_01_01.png"
@@ -49,8 +51,203 @@ def grade(source, target):
     Image.fromarray(rgba).save(tile)
 
 
+def grade_descent(target):
+    """Sculpt a downhill corridor from the northern summit to open sea."""
+    meta = dict(line.split("=", 1) for line in (target / "terrain.meta").read_text().splitlines())
+    base, span = float(meta["baseY"]), float(meta["range"])
+    x0, y0, z0 = -366., 4167., -4829.
+    length, grade, side, count = 9350., .98, 192, 13
+    end = count * side
+    if base + span < y0 + 80:
+        raise ValueError("the summit needs at least 4247 m of height range")
+
+    def ease(t):
+        t = np.clip(t, 0, 1)
+        return t*t*(3-2*t)
+
+    # The course bends around the summit then crosses ridges and a beach.
+    def route(s):
+        return (x0 + 29*np.sin(s/205)*ease(s/250) +
+                ease((s-end)/730)*(139*np.sin(s/470) + 52*np.sin(s/215)))
+
+    def profile(s):
+        u, tail = np.maximum(0, s-end), length-end
+        decay = 810 * (1-np.exp(-tail/810))
+        m = (y0 - end*grade - 29 - grade*decay) / (tail-decay)
+        lower = y0 - end*grade - m*u - (grade-m)*810*(1-np.exp(-u/810))
+        lower += 8*np.sin(u/138)*np.sin(u/310)*ease((tail-u)/540)
+        for crest in (3600, 4450, 5500, 7010, 8510):
+            lower += 8*np.exp(-((s-crest)/48)**2)
+        return np.where(s < end, y0 - grade*s, lower)
+
+    # Coordinate grids stay local to each H tile, including the seam at -10 km.
+    for tz in (0, 1):
+        for tx in (1, 2):
+            file = target / f"h_{tx:02}_{tz:02}.png"
+            with Image.open(file) as im:
+                rgba = np.array(im)
+            coords = (np.arange(1024) + .5) * (10000 / 1024) - 20000
+            s = z0 - (coords[:, None] + tz*10000)
+            x = coords + tx*10000
+            lateral = np.abs(x - route(s))
+            original = base + (rgba[..., 0].astype(float)*256 + rgba[..., 1]) * (span/65535)
+            # Round off the ridge behind the start, then feather the run
+            # into the mountain. Break up both shoulders outside the lanes.
+            back = np.minimum(s, 0)
+            cap = 18 * (1 - np.exp(back/18)) - .003 * back**2
+            ridge = profile(s) + cap + grade*back
+            ripple = np.sin(s/53 + x/41) + .36*np.sin(s/21 - x/15)
+            # Cross-slope ribs and long swells in the actual 16-bit heights.
+            # Fade them out before the shore so all lanes enter open water.
+            ribs = (4.8*np.sin(s/49 + x/73) + 2.3*np.sin(s/24 - x/31)
+                    + 1.1*np.cos(s/12 + x/17) + .62*np.sin(s/8 - x/11))
+            intensity = 1 - .78*ease((s-end)/540)
+            bed = ridge + ribs*intensity*ease((length-s)/600)
+            rim = ease((lateral - 20 - 6*ripple)/82)
+            bed += (12 + 6*ripple)*rim*ease((length-s)/300)
+            bed -= ease((lateral-88)/150)*(42 + 15*ripple)*ease((end-s)/300)
+            w = ease((s+290)/260) * ease((length+550-s)/300) * ease((490-lateral)/369)
+            h = original + (bed-original)*w
+            q = np.clip(np.rint((h-base)*65535/span),0,65535).astype(np.uint16)
+            rgba[..., 0], rgba[..., 1] = q >> 8, q & 255
+            Image.fromarray(rgba).save(file)
+    # Keep procedurally placed buildings clear of the course.
+    for tz in range(5,16):
+        for tx in (19,20):
+            file = target / f"m_{tx:02}_{tz:02}.png"
+            with Image.open(file) as im:
+                rgba = np.array(im)
+            coords = (np.arange(256)+.5)*(1000/256)-20000
+            s = z0 - (coords[:, None] + tz*1000)
+            rgba[..., 1][np.abs(coords+tx*1000 - route(s)) < 165] = 0
+            Image.fromarray(rgba).save(file)
+    return dict(origin=[x0,y0,z0], length=length, side=side, count=count,
+                spacing=25, lateral=route(np.arange(0,length+501,25)).round(4).tolist())
+
+
+def camera_settings(out):
+    """Editable shot parameters and the same graph format as the editor."""
+    graph = """statemachine 1
+entry Reveal
+state Reveal
+state Chase
+state Track
+state Overhead
+state Low
+state Reverse
+state Flight
+state Coast
+state Splash
+param age float 0
+param speed float 0
+param airHeight float 0
+param remaining float 100000
+param arrived trigger
+transition * Splash arrived fired
+transition Reveal Chase speed > 8
+transition Chase Coast remaining < 620
+transition Track Coast remaining < 620
+transition Overhead Coast remaining < 620
+transition Low Coast remaining < 620
+transition Reverse Coast remaining < 620
+transition Flight Coast remaining < 620
+transition Chase Flight airHeight > 1.2
+transition Track Flight airHeight > 1.2
+transition Chase Track age > 6.5
+transition Track Overhead age > 4
+transition Overhead Low age > 4.5
+transition Low Reverse age > 5
+transition Reverse Chase age > 3.5
+transition Flight Overhead age > 3.8
+"""
+    (out / "Descent.statemachine").write_text(graph, encoding="utf-8")
+
+    # Rig-wide pullback and independently eased start/end booms. Metres
+    # are in the travel frame (right, up, behind), positive Z follows.
+    def shot(start, end, seconds, fov, lead=0, hold=1.6):
+        return dict(offset=start, endOffset=end, moveSeconds=seconds, fovY=fov,
+                    lead=lead, speedPullback=.04, minHold=hold)
+
+    shots = dict(
+        Reveal=shot([-118, 36, 128], [-45, 28, 102], 4, 51, 10, 3.8),
+        Chase=shot([14, 14, 62], [-9, 10, 50], 6.5, 52, 7, 3.5),
+        Track=shot([87, 25, 55], [72, 26, -27], 4, 42, 8, 2.5),
+        Overhead=shot([-55, 134, 53], [-24, 98, 21], 4.5, 49, 12),
+        Low=shot([-25, 6, 43], [18, 8, 57], 5, 54, 6),
+        Reverse=shot([-22, 16, -61], [27, 24, -77], 3.5, 45),
+        Flight=shot([-81, 26, 74], [-61, 43, 35], 3.8, 47, 9),
+        Coast=shot([42, 54, 113], [-17, 15, 58], 9, 52, 9),
+        Splash=shot([46, 22, 53], [-22, 11, 51], 4.5, 49))
+    return dict(graph="Descent.statemachine", clearance=1.8, distanceScale=1., shots=shots)
+
+
+# Base colour, perceptual roughness, impact restitution, snow penetration.
+# Steel uses maps for the metal, oxide, polished scratches and pits.
+FINISHES = {
+    "SnowBall": ([.76, .83, .94], .88, .18, .24),
+    "WornSteel": ([1., 1., 1.], 1., .07, .28),
+    "Rubber": ([.032, .046, .069], .82, .41, .18),
+    "Enamel": ([.02, .28, .68], .23, .14, .24),
+    "Resin": ([.94, .64, .045], .37, .30, .20),
+    "Clay": ([.46, .065, .035], .91, .04, .26),
+    "Jade": ([.025, .48, .33], .30, .19, .23),
+}
+
+
+def downhill_balls():
+    """Three lead balls and four staggered rows. Use one mesh per finish."""
+    balls = []
+
+    def add(finish, lane, advance, radius):
+        _, _, bounce, sink = FINISHES[finish]
+        balls.append(dict(finish=finish, lane=lane, advance=advance,
+                          radius=radius, bounce=bounce, sink=sink))
+
+    add("SnowBall", -4, 0, .86)
+    add("WornSteel", 0, 0, 1.55)
+    add("SnowBall", 4, 0, 1.06)
+    rng = np.random.default_rng(815)
+    finishes = list(FINISHES)[2:]
+    for row, advance in enumerate((-14, -7, 7, 14)):
+        for col in range(5):
+            lane = 6 * (col - 2) + (row % 2 - .5) * 2 + rng.uniform(-.7, .7)
+            add(finishes[(col + row * 2) % 5], round(lane, 3),
+                round(advance + rng.uniform(-1.3, 1.3), 3), round(rng.uniform(.65, 1.72), 3))
+    return balls
+
+
+def worn_steel(folder):
+    """Sample a 3D field on a sphere to avoid a longitude seam at the UV wrap."""
+    y, x = np.mgrid[0:256, 0:512]
+    a, b = (x + .5) * np.pi/256, (y + .5) * np.pi/256
+    p = np.array([np.sin(b)*np.cos(a), np.cos(b), np.sin(b)*np.sin(a)])
+    rng = np.random.default_rng(7404)
+    grime = np.zeros_like(a)
+    for freq in (5, 12, 24, 61, 127, 249):
+        for _ in range(4):
+            direction = rng.normal(size=3)
+            wave = (p * direction[:, None, None]).sum(axis=0)
+            grime += np.sin(wave * freq + rng.uniform(0, 6.28)) / freq**.36
+    oxide = np.clip((grime - .31) * 4, 0, 1)
+    pit = np.clip((-grime - .46) * 3, 0, 1)
+    # A scuffed diagonal wear band and lathe marks catch the moving highlight.
+    axis = .86*p[1] + .51*p[2]
+    band = np.clip((.14 - np.abs(axis - .22 + .023*grime))*70, 0, 1)
+    scratches = np.maximum(0, np.cos(370*axis + 2.6*grime))**14
+    polish = np.maximum(band*.8, scratches*.7)
+    oxide *= 1 - polish
+    steel = np.array([182, 191, 199]) + (38*polish - 78*pit)[..., None]
+    color = steel + (np.array([121, 55, 21]) - steel)*oxide[..., None]
+    rough = np.clip(.34 + .5*oxide + .36*pit - .2*polish, .13, .96)
+    orm = np.stack((1 - .38*pit, rough, .97 - .93*oxide), axis=-1)
+    for name, pixels in (("Steel", color), ("SteelORM", 255*orm)):
+        Image.fromarray(pixels.clip(0, 255).astype(np.uint8)).save(folder / (name + ".png"))
+
+
 def sphere(folder):
-    """Single opaque surface with painted stripes to make rolling visible."""
+    """Single opaque surface with a shared topology for each finish."""
+    name = folder.name
+    base, roughness, _, _ = FINISHES[name]
     folder.mkdir(parents=True, exist_ok=True)
     n = 64
     j, i = np.mgrid[0:n+1, 0:2*n+1]
@@ -61,6 +258,10 @@ def sphere(folder):
     color = np.tile(np.array([1., .14, .025, 1.], dtype="<f4"), (len(v), 1))
     color[np.abs(v[:, 1]) < .29] = [.024, .085, .20, 1.]
     color[np.abs(np.abs(v[:, 1]) - .29) < .055] = [1., .92, .68, 1.]
+    if name != "SnowBall":
+        color[:] = 1.
+        if name != "WornSteel":
+            color[np.abs(v[:, 1] + .23) < .09, :3] = .14
     a = (j * (2*n+1) + i)[:-1, :-1]
     b = a + 2*n+1
     indices = np.concatenate((np.stack((a, a+1, b), -1)[1:],
@@ -73,41 +274,56 @@ def sphere(folder):
                               count=len(array), type=kind))
         data.extend(array.tobytes())
     accessors[0].update(min=[-1]*3, max=[1]*3)
-    material = dict(name="Powder", pbrMetallicRoughness=dict(
-        baseColorFactor=[.76, .83, .94, 1.], metallicFactor=0, roughnessFactor=.88))
+    pbr = dict(baseColorFactor=[*base, 1.], metallicFactor=0, roughnessFactor=roughness)
+    material = dict(name="Powder" if name == "SnowBall" else name, pbrMetallicRoughness=pbr)
     primitive = dict(attributes=dict(POSITION=0, NORMAL=1, TEXCOORD_0=2, COLOR_0=3),
                      indices=4, material=0)
     gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])],
                 nodes=[dict(name="Ball", mesh=0)], meshes=[dict(primitives=[primitive])],
-                materials=[material], buffers=[dict(uri="SnowBall.bin", byteLength=len(data))],
+                materials=[material], buffers=[dict(uri=name + ".bin", byteLength=len(data))],
                 bufferViews=views, accessors=accessors)
-    (folder / "SnowBall.bin").write_bytes(data)
-    (folder / "SnowBall.gltf").write_text(json.dumps(gltf), encoding="utf-8")
+    if name == "WornSteel":
+        worn_steel(folder)
+        pbr.update(metallicFactor=1, baseColorTexture=dict(index=0),
+                   metallicRoughnessTexture=dict(index=1))
+        material["occlusionTexture"] = dict(index=1)
+        gltf.update(textures=[dict(source=0), dict(source=1)],
+                    images=[dict(uri="Steel.png"), dict(uri="SteelORM.png")])
+    (folder / (name + ".bin")).write_bytes(data)
+    (folder / (name + ".gltf")).write_text(json.dumps(gltf), encoding="utf-8")
 
 
 def build(args):
     out = args.out.resolve()
     content = out / "content"
     shell = content / "models/BistroShell"
-    ball = content / "models/SnowBall"
-    grade(args.terrain, out / "terrain")
+    descent = grade(args.terrain, out / "terrain", args.descent)
     shell.mkdir(parents=True, exist_ok=True)
     for path in args.shell.glob("BistroShell.*"):
         shutil.copyfile(path, shell / path.name)
-    sphere(ball)
     zones = json.loads(args.zones.read_text(encoding="utf-8"))
-    for key in ("bistros", "navigation"):
+    for key in ("bistros", "navigation", "descent"):
         zones.pop(key, None)
-    zones["snowBumpsCm"] = 18
+    zones["snowBumpsCm"] = 48 if descent else 18
+    if descent:
+        descent["camera"] = camera_settings(out)
+        descent["balls"] = downhill_balls()
+        descent["halfRateDistance"] = 85.
+        zones["descent"] = descent
     zones["daylight"].update(sunAzimuth=72, sunElevation=32, sunColor=[1., .91, .80],
                              manualExposure=.000079, bloomIntensity=.04, skyIntensity=2650,
                              skyColor=[.41, .64, 1.], fogColor=[.53, .68, .86], fogDensity=.00018)
+    if descent:
+        zones["daylight"].update(sunAzimuth=110, manualExposure=.000071)
     (out / "zones.json").write_text(json.dumps(zones, indent=2), encoding="utf-8")
     tour = out / "SnowIsland.tour"
     lines = ['reference -root -n 0 -source "models/BistroShell/BistroShell.geometry" '
              '-name "SnowIsland";']
-    for i, x in enumerate((-879, -875, -871)):
-        lines.append('source -n 0 -p "models/SnowBall/SnowBall.geometry" '
+    balls = descent["balls"] if descent else [dict(finish="SnowBall")] * 3
+    for i, ball in enumerate(balls):
+        x = -879 + 4*i
+        name = ball["finish"]
+        lines.append(f'source -n 0 -p "models/{name}/{name}.geometry" '
                      f'-name "Roll{i}" -resident -t {x} 3265 -113 0 0 0;')
     tour.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -115,7 +331,10 @@ def build(args):
         executable = name + (".exe" if os.name == "nt" else "")
         subprocess.run([args.bin.resolve() / executable, *params], cwd=args.bin, check=True)
 
-    run("Import", ball / "SnowBall.gltf")
+    for name in dict.fromkeys(b["finish"] for b in balls):
+        folder = content / "models" / name
+        sphere(folder)
+        run("Import", folder / (name + ".gltf"))
     run("Cook", content, "--tour", tour, "--lods", "off", "--lightmap", "off")
     run("Pak", content, "--tour", tour, "--terrain", out / "terrain",
         "--out-pak", out / "SnowIsland.pak")
@@ -130,6 +349,10 @@ def play(args):
                TOURMALINE_AUTO_EXPOSURE="0", TOURMALINE_DDGI="0", TOURMALINE_AA="off",
                TOURMALINE_BENCH_OUTPUT="3840x2160", TOURMALINE_RENDER_SCALE="0.75",
                TOURMALINE_CAM_POS="-874,3270,-106", TOURMALINE_CAM_FWD="-.06,-.45,-.89")
+    zones = json.loads((out / "zones.json").read_text(encoding="utf-8"))
+    if "descent" in zones:
+        x, y, z = zones["descent"]["origin"]
+        env["TOURMALINE_CAM_POS"] = f"{x},{y+10},{z+10}"
     subprocess.run([app, "--pak", out / "SnowIsland.pak", "--lean"], cwd=app.parent,
                    env=env, check=True)
 
@@ -138,6 +361,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--play", action="store_true", help="play an existing local build")
+    parser.add_argument("--descent", action="store_true", help="generate the cinematic summit-to-sea run")
     parser.add_argument("--terrain", type=Path)
     parser.add_argument("--zones", type=Path)
     parser.add_argument("--shell", type=Path)

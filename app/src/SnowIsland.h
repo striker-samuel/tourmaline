@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "SnowRun.h"
+#include "MountainDescent.h"
 
 #include <Engine/App/Element.h>
 #include <Engine/App/world.h>
 #include <Engine/Renderer/WorldRenderer.h>
+#include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/WorldFields/SurfaceCompression.h>
 #include <algorithm>
 #include <array>
@@ -18,19 +19,25 @@
 
 namespace app::bistro {
 
-// The terrain generator grades one sloping landing and embeds its edges in
-// the banks. Only this patch needs centimetre-scale dynamic displacement.
+// The short test uses a standalone landing. The descent applies compression
+// directly to the streamed terrain, following the lead sphere with detail.
 class SnowIsland final : public tour::IAppElement {
   public:
     SnowIsland(tour::WorldRenderer& renderer,
                std::shared_ptr<tour::World*> world,
                bool fixedStep,
-               const tour::SurfaceBumps& bumps)
-        : renderer_(renderer), world_(std::move(world)), fixedStep_(fixedStep), bumps_(bumps) {}
+               const tour::SurfaceBumps& bumps,
+               const nlohmann::json& descent)
+        : renderer_(renderer), world_(std::move(world)), fixedStep_(fixedStep), bumps_(bumps),
+          descentConfig_(descent) {}
     const char* ElementName() const override {
         return "SnowIsland";
     }
     void onRender(tour::ElementFrame&) override {}
+    void onResize(smvk::Extent2D extent) override {
+        if (extent.width && extent.height)
+            aspect_ = float(extent.width) / extent.height;
+    }
 
     void onUpdate(float dt) override {
         if (!*world_)
@@ -42,6 +49,10 @@ class SnowIsland final : public tour::IAppElement {
         // Accumulate in ticks so an irregular viewport cadence generates
         // exactly the same contacts as a fixed-rate benchmark.
         ticks_ += fixedStep_ ? 2. : std::clamp(double(dt), 0., .05) * 120.;
+        if (descent_) {
+            Follow(world);
+            return;
+        }
         bool moved = false;
         while (ticks_ >= 1.) {
             ticks_ -= 1.;
@@ -84,6 +95,131 @@ class SnowIsland final : public tour::IAppElement {
 
   private:
     static constexpr glm::dvec3 center_{-875, 3260, -125};
+    void Follow(tour::World& world) {
+        auto& run = *descent_;
+        auto ground = [&](float x, float z) {
+            return smvk::terrain::SampleHeight(world.terrainSource.hfield, x, z);
+        };
+        int steps = 0;
+        while (ticks_ >= 1.) {
+            ticks_ -= 1.;
+            ++steps;
+            if (run.Step(ground)) {
+                const auto arrived = std::count_if(run.bodies.begin(),
+                                                   run.bodies.end(),
+                                                   [](const auto& b) { return b.waterAge >= 0; });
+                std::fprintf(
+                    stderr, "[Descent] loop water=%zu/%zu\n", size_t(arrived), run.bodies.size());
+                run.Reset();
+                for (auto* tile : slopeTiles_) {
+                    tile->Reset();
+                }
+                tracks_ = {};
+                run.Step(ground);
+            }
+        }
+        if (!steps)
+            return;
+        auto& scene = world.m_hierarchy;
+        unsigned halfRate = 0;
+        for (size_t i = 0; i < run.subjects.size(); ++i) {
+            const auto& sphere = run.subjects[i];
+            auto& body = run.bodies[i];
+            halfRate += body.tick.half;
+            if (body.entered) {
+                renderer_.SpawnParticleBurst(
+                    sphere.center, {540, 820, 1100}, 9.f * sphere.radius, .12f, 1.3f, 48);
+                body.entered = false;
+            }
+            StampTrack(run, i);
+            auto model =
+                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(sphere.radius));
+            model[3] = glm::vec4(sphere.center, 1);
+            scene.localTransform[nodes_[i]] = model;
+            tour::markAsChanged(scene, int(nodes_[i]));
+        }
+        tour::recalculateGlobalTransforms(scene);
+        renderer_.SetTerrainDetailFocus(run.subjects[1].center, bumps_.heightCm);
+        const auto frame = run.Frame(steps * SnowRun::Step, aspect_, ground);
+        renderer_.CameraPositioner().lookAt(
+            frame.eye, frame.target, tour::ResolveLookAtUp(frame.eye, frame.target));
+        renderer_.SetSceneFovY(frame.fovY);
+        if (frame.cut) {
+            renderer_.NotifyCameraCut();
+            std::fprintf(stderr,
+                         "[Descent] t=%.2f shot=%s station=%.1f speed=%.1f air=%.2f y=%.1f "
+                         "eye=(%.1f,%.1f,%.1f) half=%u/%zu\n",
+                         run.elapsed,
+                         run.Shot().data(),
+                         run.station,
+                         run.motion.speed,
+                         run.motion.airHeight,
+                         run.subjects[1].center.y,
+                         frame.eye.x,
+                         frame.eye.y,
+                         frame.eye.z,
+                         halfRate,
+                         run.subjects.size());
+        }
+    }
+
+    // Sweep one texture stamp between consecutive contact points, even if
+    // the renderer consumes several fixed ticks. Repeat across patch edges.
+    struct Track {
+        glm::vec2 point{};
+        int shoulder = -1;
+        bool active = false;
+    };
+    void StampTrack(const MountainDescent& run, size_t i) {
+        const auto& sphere = run.subjects[i];
+        const float u = run.summit.z - sphere.center.z;
+        auto& track = tracks_[i];
+        if (u >= run.snowEnd || run.bodies[i].air > .2f || !run.group[i].Sink()) {
+            track.active = false;
+            return;
+        }
+        const glm::vec2 p(sphere.center.x - run.summit.x + .5f * run.side, u);
+        const auto prev = track.active ? track.point : p;
+        const float distance = glm::length(p - prev);
+        if (track.active && distance < .15f)
+            return;
+        const auto mid = .5f * (p + prev);
+        const auto axis = distance > .001f ? (p - prev) / distance : glm::vec2(0, 1);
+        const float depth = run.group[i].Sink();
+        const float width = 2 * std::sqrt(depth * (2 * sphere.radius - depth));
+        const int shoulder = int(p.y / 1.6f);
+        const bool deposit = shoulder != track.shoulder;
+        const int first = std::max(0, int((prev.y - 2) / run.side));
+        const int last = std::min(run.count - 1, int((p.y + 2) / run.side));
+        for (int j = first; j <= last; ++j) {
+            auto* tile = slopeTiles_[j];
+            // Views that did not submit the previous frame may still own
+            // their queued stamps. Never overwrite an in-flight batch.
+            if (tile->Pending(0).count + 1u + deposit > tour::SurfaceCompression::MaxStamps)
+                continue;
+            const auto& d = tile->Surface();
+            auto pos = [&](glm::vec2 local) {
+                return d.origin + glm::dquat(d.rotation) *
+                                      glm::dvec3(local.x, 0, (j + 1) * run.side - local.y);
+            };
+            const auto heading = d.rotation * glm::vec3(axis.x, 0, -axis.y);
+            if (!tile->StampTexture(
+                    groove_, pos(mid), heading, {width, distance * 1.2f + width}, depth))
+                throw std::runtime_error("invalid descent track");
+            if (deposit) {
+                const auto edge =
+                    p + glm::vec2(axis.y, -axis.x) * ((shoulder & 1) ? .62f : -.62f) * width;
+                if (!tile->StampTexture(clumps_[(shoulder + i) % clumps_.size()],
+                                        pos(edge),
+                                        heading,
+                                        {.64f * width, 1.8f},
+                                        -.65f * depth,
+                                        shoulder & 1))
+                    throw std::runtime_error("invalid descent shoulder");
+            }
+        }
+        track = {p, shoulder, true};
+    }
     void Stamp(size_t i) {
         const auto& p = rolls_[i].bottom;
         const float radius = SnowRun::Balls[i].radius;
@@ -141,6 +277,17 @@ class SnowIsland final : public tour::IAppElement {
             }
             clumps_[i] = palette->Add("clump" + std::to_string(i), 32, 32, mask);
         }
+        if (descent_) {
+            std::array<uint8_t, 32 * 32> mask{};
+            for (int j = 0; j < 32; ++j)
+                for (int i = 0; i < 32; ++i) {
+                    const float x = (i - 15.5f) / 15.5f;
+                    const float end = std::min(1.f, std::min(j, 31 - j) / 3.f);
+                    mask[j * 32 + i] = uint8_t(255 * (1 - x * x) * end);
+                }
+            groove_ = palette->Add("groove", 32, 32, mask);
+            return palette;
+        }
         std::array<uint8_t, 192 * 192> drift{};
         for (int y = 0; y < 192; ++y)
             for (int x = 0; x < 192; ++x) {
@@ -157,21 +304,25 @@ class SnowIsland final : public tour::IAppElement {
     }
 
     void Bind(tour::World& world) {
-        // Cooked static pages strip names. Match exactly the three reserved
+        // Cooked static pages strip names. Match only the reserved
         // spawn points, never an arbitrary nearby mesh or the placement shell.
         auto& scene = world.m_hierarchy;
         tour::SurfaceCompressionDesc desc;
-        for (size_t i = 0; i < SnowRun::Balls.size(); ++i) {
-            const auto spawn = glm::vec3(center_) + glm::vec3(SnowRun::Balls[i].lane, 5, 12);
+        if (!descentConfig_.is_null())
+            descent_ = std::make_unique<MountainDescent>(descentConfig_);
+        const auto size = descent_ ? descent_->group.size() : SnowRun::Balls.size();
+        for (size_t i = 0; i < size; ++i) {
+            const auto spawn = glm::vec3(center_) + glm::vec3(4.f * float(i) - 4, 5, 12);
             const auto it =
                 std::find_if(world.drawItems.begin(), world.drawItems.end(), [&](const auto& item) {
                     return glm::length(glm::vec3(scene.globalTransform[item.node][3]) - spawn) <
                            .01f;
                 });
             if (it == world.drawItems.end() || scene.hierarchy[it->node].parent != -1)
-                throw std::runtime_error("snow island requires the three cooked ball roots");
+                throw std::runtime_error("snow island is missing a cooked ball root");
             nodes_[i] = it->node;
-            desc.material = it->material;
+            if (!descent_ && i == 0)
+                desc.material = it->material;
         }
         desc.width = 64;
         desc.texels = 512;
@@ -181,6 +332,25 @@ class SnowIsland final : public tour::IAppElement {
         desc.maxRise = .26f + bumps_.heightCm * .01f;
         desc.palette = PowderPalette();
         desc.tessellation = tour::SurfaceTessellation::AdaptiveMesh;
+        if (descent_) {
+            descent_->bumps = bumps_;
+            const auto& run = *descent_;
+            desc.width = run.side;
+            desc.maxDepth = .48f;
+            desc.tessellation = tour::SurfaceTessellation::Terrain;
+            desc.rotation = {1, 0, 0, 0};
+            for (int i = 0; i < run.count; ++i) {
+                desc.texels = 512;
+                desc.origin = {run.summit.x - .5 * run.side, 0, run.summit.z - (i + 1) * run.side};
+                desc.id = tour::SurfaceCompression::Id + i;
+                auto* tile = renderer_.CreateSurfaceCompression(desc);
+                if (!tile)
+                    throw std::runtime_error("could not create summit snow patch");
+                slopeTiles_.push_back(tile);
+            }
+            snow_ = slopeTiles_.front();
+            return;
+        }
         desc.collision = true;
         snow_ = renderer_.CreateSurfaceCompression(desc);
         if (!snow_)
@@ -197,11 +367,16 @@ class SnowIsland final : public tour::IAppElement {
     bool fixedStep_;
     tour::SurfaceCompression* snow_ = nullptr;
     std::array<tour::StampPalette::Id, 8> clumps_{};
-    tour::StampPalette::Id drift_{};
+    tour::StampPalette::Id drift_{}, groove_{};
     const tour::SurfaceBumps& bumps_;
+    const nlohmann::json& descentConfig_;
+    std::unique_ptr<MountainDescent> descent_;
+    std::vector<tour::SurfaceCompression*> slopeTiles_;
+    float aspect_ = 16.f / 9.f;
+    std::array<Track, MountainDescent::MaxBalls> tracks_{};
     std::array<SnowRun, 3> rolls_{};
     std::array<int, 3> nextClump_{};
-    std::array<tour::NodeId, 3> nodes_{};
+    std::array<tour::NodeId, MountainDescent::MaxBalls> nodes_{};
     double ticks_ = 0;
     unsigned tick_ = 0;
 };

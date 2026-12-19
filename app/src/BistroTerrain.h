@@ -22,6 +22,7 @@ struct TerrainPlacement {
     tour::PlacementSystem::LayerBinding layer;
     tour::PlacementWorldRuntime runtime;
     tour::SurfaceBumps snowBumps{18};
+    nlohmann::json descent;
 
     void Attach(tour::World& world,
                 tour::WorldRenderer& renderer,
@@ -126,7 +127,8 @@ struct TerrainPlacement {
         env.fogQuality = 1;
         env.fogDensity = 0.000115f;
         if (!zoneMap.empty()) {
-            const auto map = InstallValley(scene, zoneMap);
+            auto map = InstallValley(scene, zoneMap);
+            descent = std::move(map.descent);
             world.terrainSource.basalt = map.basalt;
             snowBumps.heightCm = map.snowBumpsCm;
             renderer.SeedAtmosphere(map.air);

@@ -1159,8 +1159,11 @@ int RunPakApp(PakAppConfig cfg) {
         app.AddElement(element);
         element.reset();
         if (cfg.run.snowIsland)
-            app.AddElement(std::make_shared<bistro::SnowIsland>(
-                renderer, worldHandle, cfg.cli.benchFrames > 0, terrainPlacement->snowBumps));
+            app.AddElement(std::make_shared<bistro::SnowIsland>(renderer,
+                                                                worldHandle,
+                                                                cfg.cli.benchFrames > 0,
+                                                                terrainPlacement->snowBumps,
+                                                                terrainPlacement->descent));
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

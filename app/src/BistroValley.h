@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <glm/gtc/matrix_transform.hpp>
 #include <map>
@@ -87,6 +88,7 @@ struct ValleyMap {
     tour::AtmosphereSettings air;
     bool basalt = false;
     uint8_t snowBumpsCm = 18;
+    nlohmann::json descent;
     std::optional<Navigation> navigation;
 };
 
@@ -191,10 +193,14 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
                      look.volumetricDensity);
     }
     result.basalt = map.value("basalt", false);
+    if (map.contains("descent"))
+        result.descent = map.at("descent");
     if (map.contains("snowBumpsCm")) {
         const auto& cm = map.at("snowBumpsCm");
-        if (!cm.is_number_integer() || cm < 0 || cm > 22)
-            throw std::runtime_error("snowBumpsCm must be a whole number from 0 to 22");
+        const int limit = result.descent.is_null() ? 22 : 80;
+        if (!cm.is_number_integer() || cm < 0 || cm > limit)
+            throw std::runtime_error("snowBumpsCm must be a whole number from 0 to " +
+                                     std::to_string(limit));
         result.snowBumpsCm = cm.get<uint8_t>();
     }
     if (map.contains("navigation")) {
@@ -218,7 +224,23 @@ inline ValleyMap InstallValley(tour::TransformHierarchy& scene, const std::strin
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error("cannot open valley map " + path);
-    return InstallValleySettings(scene, nlohmann::json::parse(input));
+    auto result = InstallValleySettings(scene, nlohmann::json::parse(input));
+    if (!result.descent.is_null()) {
+        auto& camera = result.descent.at("camera");
+        const std::filesystem::path graph(camera.at("graph").get<std::string>());
+        if (graph.has_parent_path() || graph.has_root_name() ||
+            graph.extension() != ".statemachine")
+            throw std::runtime_error("expected a sibling camera .statemachine");
+        std::ifstream file(std::filesystem::path(path).parent_path() / graph,
+                           std::ios::binary | std::ios::ate);
+        if (!file || file.tellg() <= 0 || file.tellg() > 1048576)
+            throw std::runtime_error("missing or oversized cinematic camera graph");
+        std::string source(size_t(file.tellg()), '\0');
+        if (!file.seekg(0).read(source.data(), std::streamsize(source.size())))
+            throw std::runtime_error("cannot read camera graph");
+        camera["source"] = std::move(source);
+    }
+    return result;
 }
 
 } // namespace app::bistro
