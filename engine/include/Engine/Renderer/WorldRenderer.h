@@ -1982,6 +1982,8 @@ class WorldRenderer : public IRenderer {
     // Call after the world is attached. The world owns the result until
     // SurfaceCompression::Id is unregistered or the world is destroyed.
     SurfaceCompression* CreateSurfaceCompression(const SurfaceCompressionDesc& desc);
+    StampDecals* CreateStampDecals(std::shared_ptr<const StampPalette> palette,
+                                   uint32_t capacity = 64);
     const WorldRendererSettings& Settings() const noexcept {
         return m_settings;
     }
@@ -2627,6 +2629,7 @@ class WorldRenderer : public IRenderer {
     // borrowed = the host's live pointer (kept alive by the host).
     tour::World* m_world = nullptr;
     CompressionViews m_compression;
+    StampDecalView m_stampDecals;
     std::unique_ptr<CompressionViews> m_compressionMirror;
     void UpdateFootprintDemo();
     glm::dvec2 m_footprintHeading{};
@@ -3537,7 +3540,11 @@ class WorldRenderer : public IRenderer {
     bool DecalsActive() const {
         return m_decalsEnabled && m_passes.forwardPlusCull &&
                m_viewportResources.forwardPlus.Valid() && !m_resources.decalsBuffer.empty() &&
-               m_world && !m_world->decalLocations.empty();
+               m_world && (!m_world->decalLocations.empty() || ActiveStampDecals());
+    }
+    StampDecals* ActiveStampDecals() const {
+        return m_world && m_world->channels ? m_world->channels->Get<StampDecals>(StampDecals::Id)
+                                            : nullptr;
     }
     // Re-derives the GPU decal list from the WORLD's decal entities
     // (decalForNode -> decalLocations -> WorldPage decals pool; textures

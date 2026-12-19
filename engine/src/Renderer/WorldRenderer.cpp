@@ -10205,8 +10205,10 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
 
 uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
     m_decalFrameCount = 0;
-    if (!DecalsActive())
+    if (!DecalsActive()) {
+        m_stampDecals.Append(*m_context, *m_rendergraph, nullptr, {});
         return 0;
+    }
     // Optick: the per-frame decal re-derivation (URI resolution,
     // the node-ordered walk, the record upload) — bounded but was
     // entirely unprofiled.
@@ -10216,13 +10218,17 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
     // memory must not escape the update (ResetFrameArena at frame start).
     auto& scratch = smvk::FrameArena();
     const size_t rowCount = m_world->m_hierarchy.tables.decals.size();
-    if (rowCount == 0)
+    const auto* stamps = ActiveStampDecals();
+    const auto stampCount = stamps ? stamps->Count() : 0u;
+    if (!rowCount && !stampCount) {
+        m_stampDecals.Append(*m_context, *m_rendergraph, nullptr, {});
         return 0;
+    }
 
     // The scene table's storage order is not node order. Sort an arena
     // copy, preserving the deterministic FP_MAX_DECALS selection.
-    auto* decalRows = static_cast<::tour::DecalRow*>(
-        scratch.Allocate(sizeof(::tour::DecalRow) * rowCount, alignof(::tour::DecalRow)));
+    auto* decalRows = static_cast<::tour::DecalRow*>(scratch.Allocate(
+        sizeof(::tour::DecalRow) * std::max<size_t>(1, rowCount), alignof(::tour::DecalRow)));
     std::uninitialized_copy(m_world->m_hierarchy.tables.decals.begin(),
                             m_world->m_hierarchy.tables.decals.end(),
                             decalRows);
@@ -10272,7 +10278,7 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
         return bindless;
     };
 
-    const size_t gpuCapacity = std::min<size_t>(rowCount, FP_MAX_DECALS);
+    const size_t gpuCapacity = std::min<size_t>(rowCount + stampCount, FP_MAX_DECALS);
     auto* gpu = static_cast<smvk::ForwardPlusDecal*>(scratch.Allocate(
         sizeof(smvk::ForwardPlusDecal) * gpuCapacity, alignof(smvk::ForwardPlusDecal)));
     size_t gpuCount = 0;
@@ -10340,6 +10346,9 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
                                           yaw));
     }
 
+    // Authored decals retain priority under both global and per-tile caps.
+    gpuCount += m_stampDecals.Append(
+        *m_context, *m_rendergraph, stamps, {gpu + gpuCount, gpuCapacity - gpuCount});
     if (gpuCount != 0) {
         constexpr size_t DECAL_FRAME_STRIDE = sizeof(smvk::ForwardPlusDecal) * FP_MAX_DECALS;
         // Cull reads the decal buffer in compute; Main samples it in
@@ -17021,9 +17030,22 @@ SurfaceCompression* WorldRenderer::CreateSurfaceCompression(const SurfaceCompres
     return SurfaceCompression::Create(*m_world->channels, desc);
 }
 
+StampDecals* WorldRenderer::CreateStampDecals(std::shared_ptr<const StampPalette> palette,
+                                              uint32_t capacity) {
+    if (!m_world || !m_passes.forwardPlusCull || !m_decalsEnabled || !palette || !capacity ||
+        capacity > StampDecals::MaxCount)
+        return nullptr;
+    if (!m_world->channels)
+        m_world->channels =
+            std::make_unique<worldchannels::WorldChannels>(m_activeMapId ? m_activeMapId : 1);
+    return StampDecals::Create(*m_world->channels, std::move(palette), capacity);
+}
+
 // Opt-in camera-relative test fixture. It never writes a package or level.
 void WorldRenderer::UpdateFootprintDemo() {
     const auto mode = m_headlessPins.footprintDemo;
+    const bool audit = mode == FootprintDemo::Audit || mode == FootprintDemo::MeshAudit;
+    const bool project = mode == FootprintDemo::Pom || mode == FootprintDemo::Normal;
     if (!m_world)
         return;
     if (m_frameCounter == 1) {
@@ -17036,8 +17058,11 @@ void WorldRenderer::UpdateFootprintDemo() {
         desc.width = 4;
         desc.origin = {center.x - 2, eye.y - 1.45, center.y - 2};
         const bool multi = mode == FootprintDemo::Views || mode == FootprintDemo::Mirror;
-        desc.collision = multi || mode == FootprintDemo::Audit;
-        if (multi || mode == FootprintDemo::Palette || mode == FootprintDemo::Audit) {
+        desc.collision = multi || audit;
+        if (mode == FootprintDemo::Mesh || mode == FootprintDemo::MeshAudit || multi)
+            desc.tessellation = SurfaceTessellation::AdaptiveMesh;
+        if (multi || project || mode == FootprintDemo::Palette || mode == FootprintDemo::Mesh ||
+            audit) {
             // Fixture only. Game assets can supply the same R8 planes from a decoded image.
             auto palette = std::make_shared<StampPalette>();
             std::array<uint8_t, 32 * 64> sole{};
@@ -17057,10 +17082,19 @@ void WorldRenderer::UpdateFootprintDemo() {
             if (!palette->Add("boot", 32, 64, sole) || !palette->Add("impact", 3, 3, impact))
                 return;
             desc.palette = palette;
-            if (mode == FootprintDemo::Palette)
+            if (mode == FootprintDemo::Palette || mode == FootprintDemo::Mesh)
                 desc.texels = 512;
+            if (project) {
+                // A flat receiver with the same material for matched captures.
+                // Projecting onto existing scene meshes needs no patch.
+                desc.texels = 2;
+                if (!CreateStampDecals(palette)) {
+                    std::fprintf(stderr, "[Compression] projector unavailable\n");
+                    return;
+                }
+            }
         }
-        if (mode == FootprintDemo::Audit)
+        if (audit)
             desc.origin.y += .2;
         const auto& world = static_cast<const tour::World&>(*m_world);
         float score = -1.e9f;
@@ -17134,7 +17168,7 @@ void WorldRenderer::UpdateFootprintDemo() {
             }
         }
     }
-    if (mode == FootprintDemo::Audit) {
+    if (audit) {
         // Keep the entire sequence after the benchmark's ten warmup frames.
         if (m_frameCounter == 22)
             surface->Reset();
@@ -17162,6 +17196,22 @@ void WorldRenderer::UpdateFootprintDemo() {
     const auto heel = center + m_footprintHeading * (0.44 * double(step) - 1.64) +
                       side * (step % 2 ? 0.13 : -0.13);
     const auto heading = m_footprintHeading + side * (step % 2 ? .14 : -.14);
+    if (project) {
+        StampDecalStyle style;
+        if (mode == FootprintDemo::Normal)
+            style.relief = StampRelief::Normal;
+        auto* decals = ActiveStampDecals();
+        if (!decals || !decals->Project(d.palette->Find("boot"),
+                                        {heel.x, d.origin.y, heel.y},
+                                        {0, 1, 0},
+                                        {heading.x, 0, heading.y},
+                                        {.135f, .32f},
+                                        .042f,
+                                        step % 2 == 0,
+                                        style))
+            std::fprintf(stderr, "[Compression] projector rejected\n");
+        return;
+    }
     const bool accepted = d.palette ? surface->StampTexture(d.palette->Find("boot"),
                                                             {heel.x, d.origin.y, heel.y},
                                                             {heading.x, 0, heading.y},
@@ -17239,8 +17289,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
 
     m_frameCounter += 1;
-    if (m_headlessPins.footprintDemo == FootprintDemo::Audit && m_compression.Active() &&
-        m_frameCounter >= 14 && m_frameCounter <= 25) {
+    if ((m_headlessPins.footprintDemo == FootprintDemo::Audit ||
+         m_headlessPins.footprintDemo == FootprintDemo::MeshAudit) &&
+        m_compression.Active() && m_frameCounter >= 14 && m_frameCounter <= 25) {
         // The previous command buffer has now been submitted. Blocking
         // readback is restricted to this test mode.
         const auto* field = m_world && m_world->channels
@@ -17727,6 +17778,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     static size_t sHitchLastPipelines = 0;
     // Decal + env-zone ring uploads BEFORE UpdateFrameUniforms: it
     // reads their live counts/addresses into FrameUniforms.
+    if (m_headlessPins.footprintDemo != FootprintDemo::Off)
+        UpdateFootprintDemo();
     (void)UpdateDecals(fb.frameIndex);
     UpdateEnvTiles(fb.frameIndex);
     const auto hitchEnv = hitchTick();
@@ -17969,8 +18022,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
          (m_ambientMode == AmbientMode::SsProbes && m_passes.forwardPlusPrepass)) &&
         m_context->SupportsRayQueries() && m_world;
-    if (m_headlessPins.footprintDemo != FootprintDemo::Off)
-        UpdateFootprintDemo();
     m_compression.Sync(*m_context,
                        *m_rendergraph,
                        m_world,
@@ -22294,7 +22345,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   m_renderViews.Get(mainRenderView),
                                   gpuSceneGiReady,
                                   m_prevViewProjValid && !m_cameraCutThisFrame);
-        if (ready && m_headlessPins.footprintDemo == FootprintDemo::Audit)
+        if (ready && (m_headlessPins.footprintDemo == FootprintDemo::Audit ||
+                      m_headlessPins.footprintDemo == FootprintDemo::MeshAudit))
             m_compression.AuditRay(*m_context, *m_rendergraph);
         if (m_compressionMirror && internalPlanarCapture) {
             m_compressionMirror->Sync(*m_context, *m_rendergraph, m_world, true, needRayScene);
@@ -25145,6 +25197,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         decalRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         decalRead.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
         mainPass.AddBufferHint(m_resources.decalsLogical, decalRead);
+        m_stampDecals.Hint(mainPass);
     }
     // Probe entries live in the shared light tile lists: under DS the main
     // fragment shader still samples them for specular IBL, so the tile
@@ -27371,7 +27424,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (m_passes.directionalShadows &&
         (m_frameCounter % 60u == 0u ||
-         (m_headlessPins.footprintDemo == FootprintDemo::Audit && m_frameCounter <= 25)))
+         ((m_headlessPins.footprintDemo == FootprintDemo::Audit ||
+           m_headlessPins.footprintDemo == FootprintDemo::MeshAudit) &&
+          m_frameCounter <= 25)))
         SMVK_TRACE_LOG("[CascadeDepth] eligible=%d reused=0x%x valid=0x%x counted=%d\n",
                        int(cacheableCascades),
                        reuseTiles,

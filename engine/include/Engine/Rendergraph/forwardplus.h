@@ -282,6 +282,10 @@ static_assert(sizeof(ForwardPlusDecal) % 16 == 0);
 static constexpr int32_t kDecalFlag_Albedo = 1 << 0;
 static constexpr int32_t kDecalFlag_Normal = 1 << 1;
 static constexpr int32_t kDecalFlag_Material = 1 << 2; // rough/metal targets
+// Packed R8 pressure projector. material.xy = atlas address, w = packed
+// dimensions. emissive.xy carry the byte offset and relief depth in metres.
+static constexpr int32_t kDecalFlag_Pressure = 1 << 3;
+static constexpr int32_t kDecalFlag_Parallax = 1 << 4;
 
 // Builds a decal from a placement frame: center + projection axis (points
 // from the decal toward the surface) + up hint (texture V direction),

@@ -65,6 +65,9 @@ class StampPalette {
   private:
     friend class SurfaceCompression;
     friend class SurfaceCompressionGpu;
+    friend struct StampPaletteStorage;
+    friend class StampDecals;
+    friend class StampDecalView;
     struct Map {
         glm::vec4 axes{};
         uint32_t first = 0, width = 0, height = 0, pad = 0;

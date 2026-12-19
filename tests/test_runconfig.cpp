@@ -68,6 +68,17 @@ int main() {
         SetVar(key, "palette");
         Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Palette,
               "footprints.palette");
+        SetVar(key, "mesh");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Mesh,
+              "footprints.mesh");
+        SetVar(key, "mesh-audit");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::MeshAudit,
+              "footprints.mesh-audit");
+        SetVar(key, "pom");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Pom, "footprints.pom");
+        SetVar(key, "normal");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Normal,
+              "footprints.normal");
         SetVar(key, "views");
         Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Views,
               "footprints.views");

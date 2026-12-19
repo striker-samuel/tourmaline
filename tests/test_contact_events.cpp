@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/Scene/contact_events.h>
+#include <Engine/WorldFields/StampDecals.h>
 #include <cassert>
 #include <iostream>
 
@@ -131,5 +132,33 @@ int main() {
         assert(textured->StampTexture(dot, {5, 0, 0}, {0, 0, -1}, {1.5f, 1.5f}, .1f));
     assert(!footprint->Stamp(channels, right, {0, 0, -1}, {2, 2}, .2f));
     assert(textured->Rejected() == 1 && textured->LocalVertex(2, 2).y == 0);
+    // A projector layer works without a compression field and shares the
+    // original palette. Overflow replaces only the oldest mark.
+    worldchannels::WorldChannels standalone(88);
+    assert(!StampDecals::Create(standalone, palette, 0));
+    assert(!StampDecals::Create(standalone, palette, StampDecals::MaxCount + 1));
+    auto* decals = StampDecals::Create(standalone, palette, 2);
+    assert(decals && !StampDecals::Create(standalone, palette));
+    const glm::vec3 normal(0, 2, 0), forward(0, 1, -3);
+    const glm::vec2 size(.14f, .32f);
+    assert(!decals->Project(bad, {}, normal, forward, size, .04f));
+    assert(!decals->Project(right, {}, normal, normal, size, .04f));
+    assert(!decals->Project(right, {}, {}, forward, size, .04f));
+    assert(!decals->Project(right, {}, normal, forward, size, -1));
+    assert(decals->Project(dot, {}, normal, forward, size, .04f));
+    assert(decals->Project(right, {1, 0, 0}, normal, forward, size, .04f, true));
+    assert(decals->Project(
+        left, {2, 0, 0}, normal, forward, size, .04f, false, {.relief = StampRelief::Normal}));
+    int seen = 0;
+    decals->ForEach([&](const StampDecals::Entry& e) {
+        assert(e.forward == glm::vec3(0, 0, -1) && e.normal == glm::vec3(0, 1, 0));
+        assert(e.slot == (seen ? left : right).slot && e.mirror == !seen);
+        assert(e.style.relief == (seen ? StampRelief::Normal : StampRelief::Parallax));
+        ++seen;
+        assert(e.centre.x == seen);
+    });
+    assert(seen == 2 && decals->Count() == 2);
+    decals->Reset();
+    assert(!decals->Count() && standalone.Unregister(StampDecals::Id));
     std::cout << "PASS packed collections, Jolt contacts, rotated collision and reset\n";
 }

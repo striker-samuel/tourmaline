@@ -400,6 +400,7 @@ plColor *= EvaluateLightFunction(
 // + tile list pointers; decalCount > 0 implies the cull dispatch ran and
 // the lists are fresh (see forwardplus.cs.hlsl).
 // -------------------------------------------------------------------------
+#include "stamp_decal.hlsli"
 void ApplyForwardPlusDecals(FrameUniforms frame, float2 pix, float3 worldPos,
     float3 geomN, inout float3 baseColor, inout float3 N,
     inout float metallic, inout float roughness, inout float3 emissive)
@@ -460,6 +461,12 @@ void ApplyForwardPlusDecals(FrameUniforms frame, float2 pix, float3 worldPos,
         const float depthFade = 1.0f - smoothstep(fadeStart, 1.0f, abs(lp.z));
 
         const float2 uv = lp.xy * 0.5f + 0.5f;
+        [branch] if ((D.material.z & FP_DECAL_PRESSURE) != 0)
+        {
+            ApplyStampDecal(D, uv, normalize(frame.cameraPos - worldPos), faceFade * depthFade,
+                            baseColor, N, roughness);
+            continue;
+        }
 
         float4 albedoS = float4(1.0f, 1.0f, 1.0f, 1.0f);
         if (D.material.x >= 0)

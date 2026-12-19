@@ -4,12 +4,26 @@
 #include <Engine/RHI/swapchain.h>
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/renderview.h>
+#include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/WorldFields/StampDecals.h>
 #include <Engine/WorldFields/SurfaceCompression.h>
 #include <optional>
 
 namespace tour {
 struct CompressionPrograms;
+class StampDecalView {
+  public:
+    size_t Append(smvk::ResourceManager&,
+                  smvk::RenderGraph&,
+                  const StampDecals*,
+                  std::span<smvk::ForwardPlusDecal>);
+    void Hint(smvk::RenderPass&) const;
+
+  private:
+    std::shared_ptr<StampPaletteStorage> atlas_;
+    smvk::LogicalBufferHandle logical_{};
+};
 // Each renderer imports the shared physical field into its own frame graph.
 // The field is an independent opaque mesh. An optional BLAS owns a reserved
 // position and index range for ray queries and DDGI hit-normal reconstruction.
@@ -64,7 +78,7 @@ class SurfaceCompressionGpu {
     std::array<smvk::Holder<smvk::BufferHandle>, smvk::limits::MaxFramesInFlight> contacts_;
     std::array<smvk::LogicalBufferHandle, smvk::limits::MaxFramesInFlight> contactLogical_{};
     std::shared_ptr<CompressionPrograms> programs_;
-    smvk::ShaderProgram lit_, gbuffer_, reflection_;
+    smvk::ShaderProgram lit_, gbuffer_, reflection_, depth_, velocity_;
     SurfaceCompressionDesc desc_;
     uint64_t address_[2]{};
     uint64_t version_ = 0, epoch_ = 0, shadowRevision_ = 0;

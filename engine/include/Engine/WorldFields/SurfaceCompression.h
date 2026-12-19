@@ -17,6 +17,7 @@ namespace tour {
 struct SurfaceCompressionStorage;
 class SurfaceCompressionGpu;
 inline constexpr worldchannels::ChannelId DefaultCompressionId = 0x53555246434f4d50ull;
+enum class SurfaceTessellation : uint8_t { Indexed, AdaptiveMesh };
 
 struct SurfaceCompressionDesc {
     glm::dvec3 origin{}; // world position of the local (0,0,0) corner, metres
@@ -29,6 +30,9 @@ struct SurfaceCompressionDesc {
     glm::quat rotation{1, 0, 0, 0}; // local XZ plane, compression along local -Y
     std::shared_ptr<const StampPalette> palette;
     bool collision = false; // opt in to a synchronous collision grid
+    // Tessellate only displaced regions at sample resolution. Falls back
+    // to the full indexed grid on devices without mesh shader support.
+    SurfaceTessellation tessellation = SurfaceTessellation::Indexed;
 };
 
 // One local overlay per channel. Enqueue on the game thread before rendering.

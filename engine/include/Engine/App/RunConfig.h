@@ -44,7 +44,19 @@ namespace tour {
 enum class OnOffPin { Off, On };
 enum class AaPin { Off, Msaa2x, Smaa1x, SmaaT2x, Msaa2xCustom };
 enum class AoPin { None, Ssao, Sao, Cortao };
-enum class FootprintDemo { Off, Flat, Walk, Audit, Views, Mirror, Palette };
+enum class FootprintDemo {
+    Off,
+    Flat,
+    Walk,
+    Audit,
+    Views,
+    Mirror,
+    Palette,
+    Mesh,
+    MeshAudit,
+    Pom,
+    Normal
+};
 
 struct RunConfig {
     // Empty preserves the working-directory layout. Only launch paths and loose

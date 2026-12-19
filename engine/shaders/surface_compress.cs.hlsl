@@ -4,7 +4,7 @@
 
 // One writer per texel. R32F in row-major storage allows a vertex fetch by
 // address without a sampled/storage descriptor or a filtering requirement.
-struct Depths { float metres[1024 * 1024]; };
+struct Depths { float metres[1024 * 1024 + 128 * 128]; };
 struct StampMap { float4 axes; uint first, width, height, pad; };
 struct Contacts { float4 stamps[64]; StampMap maps[64]; };
 struct Palette { uint words[1024 * 1024]; };
@@ -38,27 +38,39 @@ float StampPressure(StampMap stamp, float2 delta) {
     return lerp(lerp(ReadPressure(top+a.x), ReadPressure(top+b.x), t.x),
                 lerp(ReadPressure(bottom+a.x), ReadPressure(bottom+b.x), t.x), t.y);
 }
+// One occupancy word per group follows the depth grid. Empty tiles stay
+// coarse until the first nonzero displacement. A reset rebuilds both.
+groupshared uint occupied;
 [numthreads(8,8,1)]
-void mainCS(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= pc.side)) return;
-    uint index = id.y * pc.side + id.x;
-    float2 p = (float2(id.xy) + 0.5f) * pc.spacing;
-    float d = 0.0f;
-    [branch] if (!pc.clear) d = pc.history.Get().metres[index];
-    for (uint i = 0; i < pc.count; ++i) {
-        float4 stamp = pc.contacts.Get().stamps[i];
-        float2 delta = p - stamp.xy;
-        float weight = saturate(1.0f - dot(delta, delta) / (stamp.z * stamp.z));
-        [branch] if (pc.mapped && all(abs(delta) <= stamp.z)) {
-            StampMap map = pc.contacts.Get().maps[i];
-            if (map.width) weight = StampPressure(map, delta);
+void mainCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
+    if (lane == 0) occupied = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (all(id.xy < pc.side)) {
+        uint index = id.y * pc.side + id.x;
+        float2 p = (float2(id.xy) + 0.5f) * pc.spacing;
+        float d = 0.0f;
+        [branch] if (!pc.clear) d = pc.history.Get().metres[index];
+        for (uint i = 0; i < pc.count; ++i) {
+            float4 stamp = pc.contacts.Get().stamps[i];
+            float2 delta = p - stamp.xy;
+            float weight = saturate(1.0f - dot(delta, delta) / (stamp.z * stamp.z));
+            [branch] if (pc.mapped && all(abs(delta) <= stamp.z)) {
+                StampMap map = pc.contacts.Get().maps[i];
+                if (map.width) weight = StampPressure(map, delta);
+            }
+            d = max(d, stamp.w * weight);
         }
-        d = max(d, stamp.w * weight);
+        pc.destination.Get().metres[index] = d;
+        // The RT mesh shares the raster triangulation. Only interior Y moves.
+        if (pc.baseVertex != 0xffffffffu) {
+            uint vertex = (id.y + 1u) * (pc.side + 2u) + id.x + 1u;
+            pc.positions.Get().xyz[3u * vertex + 1u] = -d;
+        }
+        if (d > 0) InterlockedOr(occupied, 1u);
     }
-    pc.destination.Get().metres[index] = d;
-    // The RT mesh shares the raster triangulation. Only interior Y moves.
-    if (pc.baseVertex != 0xffffffffu) {
-        uint vertex = (id.y + 1u) * (pc.side + 2u) + id.x + 1u;
-        pc.positions.Get().xyz[3u * vertex + 1u] = -d;
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) {
+        uint offset = pc.side * pc.side + group.y * ((pc.side + 7u) / 8u) + group.x;
+        pc.destination.Get().metres[offset] = float(occupied);
     }
 }

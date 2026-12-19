@@ -44,6 +44,62 @@ Set `snow.id` to a unique nonzero channel ID for each additional patch and
 local X and Z from zero to `width`. Place a wall by rotating local +Y toward
 the camera. When stamping a wall, supply a forward vector along the wall.
 
+### Choose the representation
+
+The same boot ID works for either path. Choose geometry when the footprint
+must affect the depth buffer, a shadow or a contact probe. Use a projector
+for visual detail on an existing opaque StandardLit mesh. The game can use
+both in one world. There is no automatic distance switch.
+
+| Choice | What changes | Main cost |
+| --- | --- | --- |
+| `SurfaceTessellation::Indexed` (default) | Full regular grid | Rasterizing the entire patch |
+| `SurfaceTessellation::AdaptiveMesh` | Same displacement, dense triangles near dents | Number of occupied blocks, plus a small mesh dispatch over the patch |
+| `StampRelief::Parallax` | View-dependent relief, normal, tint and roughness | Projected area and ray steps |
+| `StampRelief::Normal` | Normal, tint and roughness | Projected area and mask taps |
+
+Set `snow.tessellation = tour::SurfaceTessellation::AdaptiveMesh` and choose
+`snow.texels` **before** creating a geometry patch. A four-metre patch at
+512² has 7.8 mm sample spacing. The mesh shader subdivides the base plane
+before fetching vertex displacement. It preserves the authored sample
+resolution. Increasing the mask resolution alone cannot add geometric detail.
+Devices without enabled mesh shaders use the full indexed grid.
+
+For visual stamps, create one world-owned projector layer. For example,
+the following takes a Jolt contact from a tagged receiver and projects
+the selected palette mask into a 6 cm thick box.
+
+```cpp
+auto* tracks = renderer.CreateStampDecals(stamps, 64);
+if (!tracks)
+    return false;
+
+// Keep tracks for subsequent contact events.
+tour::StampDecalStyle style;
+style.relief = tour::StampRelief::Parallax; // or Normal
+style.reach = .03f;
+style.roughness = .9f;
+style.tint = {.68f, .65f, .60f};
+return tracks->Project(boot, hit.point, hit.normal, travelDirection,
+                       {.135f, .32f}, .04f, leftFoot, style);
+```
+
+The world channel `surface.stamp_decals` holds one palette and a bounded
+list of 1–256 projectors. `Reset()` clears it. Adding to a full layer
+replaces its oldest entry. The existing Forward+ budget is shared with
+authored decals. Authored decals take priority. The most recent stamp
+entries fill remaining frame slots, with up to 16 total decals per tile.
+Projectors work in world space. Keep `reach` small to avoid projecting
+onto other nearby surfaces. The target set filters the source ray query.
+The projector itself covers front-facing fragments inside its box.
+
+Parallax occlusion mapping marches 5–18 steps in the pressure mask and
+interpolates the first crossing. Near grazing angles it fades the offset
+while retaining material detail. Both decal modes derive a normal from
+the pressure gradient. They leave the silhouette, prepass depth, motion
+geometry, collision, shadow maps and ray geometry unchanged. The simplified
+planar capture shader does not evaluate the main view's tiled decals.
+
 ### Palette format and cost
 
 The first image row is the toe. A value of 0 leaves the surface alone and
@@ -164,10 +220,19 @@ contacts and starts a fresh epoch. Contacts after reset apply over zero.
   the update and maintain independent visibility and history. After losing
   the last renderer, only a collision-enabled patch can restore its depth
   from the CPU grid. Removing the channel or restarting loses the marks.
-- A 256² patch uses 512 KiB for the two grids, 1,585,176 bytes for the 32-bit
-  index buffer and 3 KiB of contacts and mask metadata per used flight. The
-  optional CPU collision grid adds 256 KiB. The regular grid has 132,098
-  triangles. Resolution affects raster cost even on idle frames.
+- A 256² patch uses 512 KiB for the two depth grids, 8 KiB for their block
+  occupancy and 3 KiB of contacts and mask metadata per used flight. The
+  optional CPU collision grid adds 256 KiB. Indexed raster adds 1,585,176
+  bytes of indices for 132,098 triangles.
+- In adaptive mode each mesh workgroup covers up to 8×8 cells. Occupied
+  blocks, their one-block normal halo and partial boundary blocks use the
+  exact indexed triangulation. Flat blocks emit two triangles or a centre
+  fan that subdivides only the edges touching dense neighbours. The
+  occupancy words are written alongside the depth grid. All raster passes
+  use the same subdivision. Motion can rely on current occupancy because
+  depths only increase until a reset invalidates history. The adaptive path
+  saves the raster index allocation. It retains full-resolution history
+  and, when enabled, collision and ray geometry.
 - With a live ray-query scene, shadow-casting patches reserve position and
   index ranges in the geometry heap. The writer also updates vertex heights.
   Each changed patch refits its BLAS and the shared TLAS on the graphics
@@ -210,14 +275,19 @@ camera. It writes no scene data. Use `--bench-passes` separately to inspect
 the writer, depth, motion and shadow costs. Add `--bench_turn=180` to cross the
 visibility boundary. The first ten frames are warmup.
 
-Use `palette` for eight alternating prints with a 32×64 tread on a 512²
-patch. Use `views` with `TOURMALINE_CAM_FWD=-0.93,-0.37,0` for a 256² floor
+Use `palette` and `mesh` for eight alternating prints with a 32×64 tread on
+the same 512² patch. The log reports `tessellation=adaptive-mesh` when the
+mesh shader runs. Use `TOURMALINE_MESH=0` to exercise the indexed fallback.
+Use `pom` and `normal` for the same tread projected onto a flat 2² receiver
+with the same material. The small patch exists only to match the demo's
+base surface. Game projections require no patch. Use `views` with
+`TOURMALINE_CAM_FWD=-0.93,-0.37,0` for a 256² floor
 and 96² vertical wall sharing the boot and impact masks. Three Jolt probes
 dent the wall on frame 18. The two view states should record two writers
 on that frame and one per subsequent footfall. Use `mirror` to inspect the
 raw planar capture. These modes use the same graphics submission.
 
-Use `audit` for correctness only. It raises the patch by 20 cm to clear
+Use `audit` or `mesh-audit` for correctness only. The test raises the patch by 20 cm to clear
 the floor and blocks for GPU readback of frames 13–24.
 Expect zero mismatched texels, a centre peak of 0.12475586 m after frame 14,
 no change on the weaker contact at frame 18, zero after reset at frame 22
@@ -227,7 +297,44 @@ at one grid vertex with the raster depth when ray queries are active.
 The diagnostic prints cascade reuse alongside the results. A static camera and
 `TOURMALINE_MOTION_DUMP` can isolate velocity on the contact and reset frames.
 
-## Sponza_10 palette and ray geometry checks
+## Sponza_10 geometry and decal comparison
+
+The static aisle camera ran on an RTX 5070 Ti at 2880×1620 internal
+resolution, scaled to 3840×2160 with bilinear tonemapping. Live DDGI and
+PCF were enabled, AA was off and presentation was immediate. The numbers
+are medians of three 180-frame Release runs per mode after a priming run.
+The percentiles are medians of per-run loop percentiles.
+
+| Same eight boot prints | CPU ms | GPU ms | Mean frame ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Indexed 512² | 0.465 | 6.511 | 6.968 | 7.660 | 7.879 |
+| Adaptive mesh 512² | 0.418 | 5.403 | 5.827 | 6.674 | 6.949 |
+| Forward+ parallax | 0.469 | 4.871 | 5.280 | 5.936 | 6.198 |
+| Forward+ normal | 0.482 | 4.918 | 5.323 | 6.045 | 6.311 |
+
+Adaptive tessellation saved 1.14 ms per frame on this sparsely marked
+patch. The largest absolute difference between the two 4K geometry
+captures was one 8-bit value per RGB channel. Both geometry cases built
+the same full-resolution ray mesh. At higher stamp coverage the number
+of dense groups increases, reducing the potential saving.
+
+On the third footfall, both geometry modes peaked at 28.31 internal
+pixels of motion. The maximum difference between their motion vectors
+was under 0.005 pixels. The static-camera parallax case reported zero.
+With the ten warmup frames, use `--bench 9` to read back that step from
+the preceding submission. Keep these blocking dumps out of performance
+runs. Both the adaptive and forced indexed audit runs passed all 12
+collision and ray comparisons. The Vulkan validation runs reported no
+errors and the same ten unconsumed output warnings.
+
+The two projector runs use a flat receiver and measure whole frame time.
+Removing the fixture completely exposes different floor geometry and
+material shading. Subtracting that baseline would misstate the cost of a
+decal. The small gap between the two projector modes is within the spread
+of the normal-mode runs. Larger screen coverage or overlapping projectors
+can make the extra parallax samples more expensive.
+
+## Sponza_10 palette and ray geometry checks at c908c4d7
 
 The static aisle camera above used an RTX 5070 Ti, live DDGI, PCF,
 immediate present, AA off and bilinear tonemap scaling from 2880×1620 to
