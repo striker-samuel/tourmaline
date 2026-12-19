@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_controls.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 
@@ -64,8 +65,8 @@ void EditorApp::DrawAssetsPanel() {
     // GUID (assets.db); click selects, double-click enters folders /
     // opens scenes; Import + Rescan ride the header.
     if (m_projectRoot.empty()) {
-        ImGui::TextDisabled("Assets: open a project first (File > New / "
-                            "Open Project...).");
+        controls::Note("Assets: open a project first (File > New / "
+                       "Open Project...).");
         return;
     }
     namespace fs = std::filesystem;
@@ -86,11 +87,13 @@ void EditorApp::DrawAssetsPanel() {
         m_assetsFilter = 0;
         clearAssetSelection();
     };
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::BeginChild("##assets_root",
                       ImVec2(0, 0),
                       false,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
+#endif
     // Navigation state heal: home = <root>/content, but the project
     // root itself is also a valid browsing location.
     std::error_code ec;
@@ -106,12 +109,18 @@ void EditorApp::DrawAssetsPanel() {
     // the browsed dir, .gltf/.glb run the full import. A drop outside
     // the panel drops with a log (nothing silently swallowed).
     if (m_pendingDropX >= 0.0f) {
+#ifdef EDITOR_NATIVE_TOOLS
+        const auto bounds = m_workspace.Body(Workspace::Assets);
+        if (m_pendingDropX >= bounds.x && m_pendingDropX < bounds.x + bounds.w &&
+            m_pendingDropY >= bounds.y && m_pendingDropY < bounds.y + bounds.h)
+#else
         const ImVec2 wp = ImGui::GetWindowPos();
         const ImVec2 ws = ImGui::GetWindowSize();
         const ImVec2 vp = ImGui::GetMainViewport()->Pos;
         const float dx = vp.x + m_pendingDropX;
         const float dy = vp.y + m_pendingDropY;
         if (dx >= wp.x && dx < wp.x + ws.x && dy >= wp.y && dy < wp.y + ws.y)
+#endif
             HandleDroppedFiles(m_pendingDropFiles);
         else if (!m_pendingDropFiles.empty())
             Log("Drop: landed outside the asset browser (" +
@@ -124,6 +133,7 @@ void EditorApp::DrawAssetsPanel() {
 
     // Header controls live in this non-scrolling root.  Wrap every
     // action when the dock gets narrow instead of spilling into the grid.
+#ifndef EDITOR_NATIVE_TOOLS
     auto SameLineIfFits = [](const char* nextLabel) {
         const ImGuiStyle& style = ImGui::GetStyle();
         const float width =
@@ -150,6 +160,96 @@ void EditorApp::DrawAssetsPanel() {
         return "..." + shown;
     };
 
+#endif
+#ifdef EDITOR_NATIVE_TOOLS
+    auto& form = controls::Form();
+    if (native::Menu("Browse",
+                     ProjectRelativePath(m_assetsDir).empty()
+                         ? m_projectName.c_str()
+                         : ProjectRelativePath(m_assetsDir).c_str())) {
+        if (native::Item("Project root"))
+            navigateAssetDirectory(m_projectRoot);
+        if (native::Item("Up one folder", false, !ProjectRelativePath(m_assetsDir).empty())) {
+            const std::string rel = ProjectRelativePath(m_assetsDir);
+            const size_t slash = rel.find_last_of('/');
+            navigateAssetDirectory(
+                (slash == std::string::npos)
+                    ? m_projectRoot
+                    : (fs::path(m_projectRoot) / rel.substr(0, slash)).generic_string());
+        }
+        if (native::Item("Import..."))
+            m_showImportWindow = true;
+        if (native::Item("Rescan project")) {
+            smvk::cache::RescanStats stats;
+            std::string rerr;
+            if (m_assetDb.RescanProject(stats, rerr))
+                Log("Asset rescan: " + std::to_string(stats.adopted) + " adopted, " +
+                    std::to_string(stats.moved) + " re-pointed, " + std::to_string(stats.derived) +
+                    " derived, " + std::to_string(stats.missing) + " missing.");
+            else
+                Log("Asset rescan failed: " + rerr);
+        }
+        native::Category("Create in this folder");
+        if (native::Item("New Scene (.tour)", false, !m_cookRunning))
+            CreateSceneAsset(m_assetsDir);
+        if (native::Item("New Folder"))
+            CreateAssetFolder(m_assetsDir);
+
+        // Authoring-only .shape documents. The importer/runtime draw
+        // paths are intentionally separate from this source creation.
+        {
+            native::Category("Procedural shapes");
+            for (tour::ShapeKind kind : {tour::ShapeKind::Spline,
+                                         tour::ShapeKind::PointCloud,
+                                         tour::ShapeKind::Plane,
+                                         tour::ShapeKind::Box,
+                                         tour::ShapeKind::Sphere,
+                                         tour::ShapeKind::Cylinder,
+                                         tour::ShapeKind::Cone}) {
+                const char* name = tour::ShapeKindName(kind);
+                if (!native::Item(name))
+                    continue;
+                const fs::path dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "shapes");
+                const fs::path target = UniqueAssetCreatePath(dir, name, ".shape");
+                std::error_code ec;
+                fs::create_directories(dir, ec);
+                if (ec || target.empty()) {
+                    Log("Could not create shape asset directory");
+                    continue;
+                }
+                std::ofstream output(target, std::ios::binary);
+                output << tour::SerializeShapeAsset(tour::DefaultShapeAsset(kind));
+                output.close();
+                if (!output) {
+                    Log("Could not write shape asset: " + target.generic_string());
+                    continue;
+                }
+                Log("Created shape source: " + target.generic_string());
+            }
+        }
+        if (native::Item("New GI Volume Asset (.givolume)"))
+            CreateGivolumeAsset(m_assetsDir);
+        if (native::Item("New Texture (from image)...")) {
+            std::string picked;
+            if (NativeOpenFile(picked, true) && !picked.empty())
+                CreateTextureAsset(picked, m_assetsDir);
+        }
+        native::EndMenu();
+    }
+    const char* filters[7] = {"All items",
+                              "Meshes",
+                              "Materials",
+                              "Animations",
+                              "GI bakes",
+                              "Lightmap cooks",
+                              "GI volumes"};
+
+    if (form.Choice("Collection", &m_assetsFilter, std::vector<std::string>(filters, filters + 7)))
+        clearAssetSelection();
+    static char filter[180] = {};
+    form.Filter("Filter", filter, sizeof filter);
+
+#else
     // ---- header row 1: navigation breadcrumb (wrapping) ------------
     ImGui::BeginDisabled(ProjectRelativePath(m_assetsDir).empty());
     if (ImGui::SmallButton("^ Up")) {
@@ -315,6 +415,7 @@ void EditorApp::DrawAssetsPanel() {
                 Log("Asset rescan failed: " + rerr);
         }
     }
+#endif
     // Selection actions (Open = scene files only; paks run in the App).
     static const auto isOpenable = [](const std::string& p) {
         std::string e = fs::path(p).extension().string();
@@ -322,6 +423,7 @@ void EditorApp::DrawAssetsPanel() {
             c = char(std::tolower((unsigned char)c));
         return smvk::assets::IsMeshSourceExtension(e) || e == ".tour";
     };
+#ifndef EDITOR_NATIVE_TOOLS
     {
         const bool selFile = !m_assetsSel.empty() && fs::is_regular_file(fs::path(m_assetsSel), ec);
         SameLineIfFits("Open");
@@ -437,6 +539,7 @@ void EditorApp::DrawAssetsPanel() {
         }
     }
 
+#endif
     // ---- scrollable grid --------------------------------------------
     // Defer tile-context deletes until after the grid child has ended:
     // OpenPopup() and BeginPopupModal() must run at the same popup depth.
@@ -458,6 +561,7 @@ void EditorApp::DrawAssetsPanel() {
         std::snprintf(renameName, sizeof(renameName), "%s", filename.c_str());
         openRename = true;
     }; // the multi-set delete request
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
     // The grid alone fills the remaining height, so toolbar rows never
     // compete with tiles. IMPORTANT: obtain dl after BeginChild; using
@@ -473,6 +577,7 @@ void EditorApp::DrawAssetsPanel() {
         drawNewAssetMenu();
         ImGui::EndPopup();
     }
+#endif
     // Registered GUID map (assets.db) for badges + tooltips. The rows
     // also feed the bake-asset collections below (kept in scope: the
     // collection branch reads them).
@@ -789,6 +894,286 @@ void EditorApp::DrawAssetsPanel() {
     });
     std::sort(files.begin(), files.end(), byName);
 
+#ifdef EDITOR_NATIVE_TOOLS
+    std::vector<native::Row> rows;
+    auto rowKey = [](const Entry& e) {
+        return e.back           ? std::string("back")
+               : e.vfilter >= 0 ? "collection/" + std::to_string(e.vfilter)
+                                : e.abs.Str();
+    };
+    auto append = [&](const Entry& e) {
+        auto path = e.abs.Str(), name = e.name.Str();
+        const auto found = guidByAbs.find(path);
+        if (!e.back && filter[0] &&
+            std::search(name.begin(),
+                        name.end(),
+                        filter,
+                        filter + std::strlen(filter),
+                        [](unsigned char a, unsigned char b) {
+                            return std::tolower(a) == std::tolower(b);
+                        }) == name.end())
+            return;
+        const auto type = e.back           ? "Up"
+                          : e.vfilter >= 0 ? "Collection"
+                          : e.dir          ? "Folder"
+                          : e.gltf         ? "Model"
+                                           : fs::path(path).extension().string();
+        if (m_assetsSelSet.size() > 1 &&
+            std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), path) != m_assetsSelSet.end())
+            name = "[+] " + name;
+        rows.push_back({rowKey(e), {name, type, found == guidByAbs.end() ? "" : found->second}});
+    };
+    for (const auto& e : dirs)
+        append(e);
+    for (const auto& e : files)
+        append(e);
+    const auto count = rows.size();
+    if (!renameTarget.empty()) {
+        form.Note("Renaming may break path-based references.");
+        form.Edit("Name", renameName, sizeof renameName, nullptr);
+        if (form.Action("Rename")) {
+            std::string result, err;
+            if (RenameBrowserAsset(renameTarget, m_projectRoot, renameName, result, err)) {
+                const auto retarget = [&](std::string& path) {
+                    if (path == renameTarget)
+                        path = result;
+                    else if (path.size() > renameTarget.size() &&
+                             path.compare(0, renameTarget.size(), renameTarget) == 0 &&
+                             path[renameTarget.size()] == '/')
+                        path = result + path.substr(renameTarget.size());
+                };
+                retarget(m_assetsSel);
+                retarget(m_assetsAnchor);
+                retarget(m_assetsDir);
+                retarget(m_assetsExpandGltf);
+                for (auto& path : m_assetsSelSet)
+                    retarget(path);
+                m_assetInspectPath.clear();
+                m_assetInspectMat.reset();
+                m_assetInspectMesh.reset();
+                m_assetInspectGiCook.reset();
+                m_assetInspectLmCook.reset();
+                if (m_assetDb.IsOpen()) {
+                    smvk::cache::RescanStats stats;
+                    std::string dbErr;
+                    if (!m_assetDb.RescanProject(stats, dbErr))
+                        Log("Rename: asset DB rescan failed: " + dbErr);
+                }
+                Log("Renamed asset to '" + result + "'.");
+                renameTarget.clear();
+
+            } else {
+                Log("Rename: " + err);
+            }
+        }
+        if (form.Action("Cancel"))
+            renameTarget.clear();
+    }
+    form.Note("%zu items    %zu selected", count, m_assetsSelSet.size());
+    const auto action = form.List("Directory",
+                                  {{"Name", 172}, {"Type", 72}, {"Project GUID", 245}},
+                                  std::move(rows),
+                                  0,
+                                  false,
+                                  m_assetsSel);
+    auto showEntry = [&](const Entry& e) {
+        const auto key = rowKey(e);
+        const bool chosen = action.key == key;
+        if (chosen && action.dropped &&
+            native::SceneDrop(action,
+                              m_workspace.Stage().x,
+                              m_workspace.Stage().y,
+                              m_workspace.Stage().w,
+                              m_workspace.Stage().h)) {
+            if (e.dragMesh && m_world && !m_cookRunning)
+                AddSceneReference(e.abs.Str(), {}, true);
+            if (e.dragMaterial && m_world)
+                AssignMaterialAsset(e.abs.Str());
+        }
+        const bool clicked = chosen && action.changed &&
+                             (!action.context || std::find(m_assetsSelSet.begin(),
+                                                           m_assetsSelSet.end(),
+                                                           e.abs.Str()) == m_assetsSelSet.end());
+        const bool dbl = chosen && action.activate;
+        if (clicked && !e.back && e.vfilter < 0) {
+            const bool ctrl = action.ctrl;
+            const bool shift = action.shift;
+            m_assetsSel = e.abs.Str();
+            if (e.back) {
+                // Navigation-only; handled on double-click below.
+            } else if (ctrl) {
+                // Toggle; the anchor moves (the next shift ranges
+                // from HERE).
+                auto it = std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs.Str());
+                if (it != m_assetsSelSet.end())
+                    m_assetsSelSet.erase(it);
+                else
+                    m_assetsSelSet.push_back(e.abs.Str());
+                m_assetsAnchor = e.abs.Str();
+            } else if (shift && !m_assetsAnchor.empty()) {
+                // The anchor..entry range over the display order.
+                const auto span = [&](const Entry& en) {
+                    return en.abs.Str() == e.abs.Str() || en.abs.Str() == m_assetsAnchor;
+                };
+                auto collectRange = [&](const std::vector<Entry>& v) {
+                    auto first = std::find_if(v.begin(), v.end(), span);
+                    if (first == v.end())
+                        return;
+                    auto last = std::find_if(v.rbegin(), v.rend(), span).base();
+                    for (auto it = first; it != last; ++it)
+                        if (!(it->back || it->vfilter >= 0)
+                            // chrome never ranges in
+                            && std::find(m_assetsSelSet.begin(),
+                                         m_assetsSelSet.end(),
+                                         it->abs.Str()) == m_assetsSelSet.end())
+                            m_assetsSelSet.push_back(it->abs.Str());
+                };
+                // Clear the non-range picks? Shift-select ADDS the
+                // range to the set (the ctrl-picks survive — the
+                // standard additive model).
+                collectRange(dirs);
+                collectRange(files);
+            } else {
+                m_assetsSelSet = {e.abs.Str()};
+                m_assetsAnchor = e.abs.Str();
+            }
+        }
+        if (dbl) {
+            if (e.vfilter >= 0) {
+                // ENTER THE CANON COLLECTION VIEW (the virtual
+                // folder): the filter combo and the tile are the same
+                // knob.
+                m_assetsFilter = e.vfilter;
+                clearAssetSelection();
+            } else {
+                if (!e.back) {
+                    m_assetsSel = e.abs.Str();
+                    m_assetsSelSet = {e.abs.Str()};
+                    m_assetsAnchor = e.abs.Str();
+                }
+                if (e.back) {
+                    // Leave the expanded glTF folder or collection view.
+                    m_assetsExpandGltf.clear();
+                    m_assetsFilter = 0;
+                    clearAssetSelection();
+                } else if (e.gltf) {
+                    // A glTF with a manifest: open the FOLDER (the derived
+                    // assets) — never the scene (the .tour references the
+                    // .mesh asset; the glTF is the container/source).
+                    m_assetsExpandGltf = e.abs.Str();
+                    clearAssetSelection();
+                } else if (e.dir) {
+                    navigateAssetDirectory(e.abs.Str());
+                } else if (isOpenable(e.abs.Str())) {
+                    if (!m_cookRunning)
+                        OpenAnySceneFile(e.abs.Str());
+                    else
+                        Log("Assets: a cook is running - wait for it "
+                            "to finish.");
+                }
+            }
+        }
+        // Drag-and-drop sources (mesh -> viewport adds a scene
+        // reference; material -> the selection assigns it).
+        // (The canon VIRTUAL FOLDERS never drag — chrome.)
+
+        if (e.back || e.vfilter >= 0)
+            return;
+        if (chosen && action.context)
+            native::Context(key.c_str());
+        if (native::Menu(key.c_str(), nullptr, true)) {
+            std::string guid;
+            if (m_assetDb.IsOpen())
+                m_assetDb.GuidForPath(e.abs.Str(), guid);
+            if (native::Item("Copy GUID", false, !guid.empty()))
+                native::Clipboard(guid.c_str());
+            if (native::Item("Open", false, isOpenable(e.abs.Str()) && !m_cookRunning))
+                OpenAnySceneFile(e.abs.Str());
+            auto isMeshAsset = [](const std::string& path) {
+                return fs::path(path).extension() == ".mesh";
+            };
+            if (native::Item("Add to scene",
+                             false,
+                             m_world && !m_cookRunning && (isMeshAsset(e.abs.Str()) || e.gltf))) {
+                std::string target = e.abs.Str();
+                if (e.gltf && !isMeshAsset(target)) {
+                    // Resolve the container's first derived geometry.
+                    smvk::assets::AssetManifest man;
+                    std::string merr;
+                    if (smvk::assets::LoadAssetManifest(target, man, merr)) {
+                        const std::string base = fs::path(target).parent_path().generic_string();
+                        for (const auto& e : man.entries) {
+                            if (e.kind == smvk::assets::AssetKind::Geometry) {
+                                target = (fs::path(base) / e.file).generic_string();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (isMeshAsset(target) || target != e.abs.Str()) {
+                    if (AddSceneReference(target, {}, true))
+                        Log("Assets: added geometry asset '" + target + "' (asset bind).");
+                } else {
+                    Log("Assets: '" + m_assetsSel +
+                        "' has no derived mesh yet — reimport it first.");
+                }
+            }
+            // DCC link resolves manifest-derived tiles to their source.
+            std::error_code dccEc;
+            if (fs::is_regular_file(e.abs.Str(), dccEc) && !dccEc) {
+                const std::string assetExt = fs::path(e.abs.Str()).extension().string();
+                if (native::Item("Reimport",
+                                 false,
+                                 !m_cookRunning &&
+                                     (smvk::assets::IsMeshSourceFile(fs::path(e.abs.Str())) ||
+                                      assetExt == ".texture")))
+                    ReimportAsset(e.abs.Str());
+                if (assetExt == ".tour" &&
+                    native::Item("Edit in main editor", false, m_fullPrefabParentSnapshot.empty()))
+                    RequestFullPrefabEdit(e.abs.Str());
+                if (native::Item("Open in DCC"))
+                    OpenAssetInDcc(e.abs.Str());
+                if (native::Item("Link DCC source..."))
+                    LinkAssetToDcc(e.abs.Str());
+                if (native::Item("Publish glTF", false, !m_dccPublishRunning))
+                    PublishAssetFromDcc(e.abs.Str());
+                if (native::Item("Unlink DCC source"))
+                    UnlinkAssetFromDcc(e.abs.Str());
+            }
+            if (native::Item("Rename", false, !m_cookRunning && m_assetsSelSet.size() <= 1))
+                requestRename(e.abs.Str());
+            // MULTI-AWARE: deleting a tile that sits in a multi-
+            // selection (>1) requests the WHOLE set (one confirm,
+            // every plan executes); a single/unselected tile keeps
+            // the single flow.
+            const bool inSet =
+                std::find(m_assetsSelSet.begin(), m_assetsSelSet.end(), e.abs.Str()) !=
+                m_assetsSelSet.end();
+            if (native::Item(m_assetsSelSet.size() > 1 && inSet ? "Delete (selection)"
+                                                                : "Delete")) {
+                m_assetsSel = e.abs.Str();
+                if (inSet && m_assetsSelSet.size() > 1)
+                    tileDeleteMulti = true;
+                else
+                    tileDeleteRequested = e.abs.Str();
+            }
+            native::EndMenu();
+        }
+    };
+    for (auto& e : dirs)
+        showEntry(e);
+    for (auto& e : files)
+        showEntry(e);
+    if (action.rename && m_assetsSelSet.size() == 1)
+        requestRename(m_assetsSelSet.front());
+    if (action.remove) {
+        if (m_assetsSelSet.size() > 1)
+            tileDeleteMulti = true;
+        else
+            tileDeleteRequested = m_assetsSel;
+    }
+
+#else
     const float tileW = 96.0f, tileH = 104.0f, iconS = 56.0f;
     int cols = std::max(1, int(ImGui::GetContentRegionAvail().x / tileW));
     int col = 0;
@@ -1132,6 +1517,7 @@ void EditorApp::DrawAssetsPanel() {
         else if (!m_assetsSel.empty())
             tileDeleteRequested = m_assetsSel;
     }
+#endif
     // THE DEFERRED OPEN: the request records the plans + the flag
     // from the tile-menu / key paths (deeper or mid-close scopes);
     // the OPEN itself lives INSIDE DrawAssetDeleteModal, on the line
@@ -1142,6 +1528,7 @@ void EditorApp::DrawAssetsPanel() {
         RequestAssetDelete(m_assetsSelSet.data(), m_assetsSelSet.size());
     else if (!tileDeleteRequested.empty())
         RequestAssetDelete(&tileDeleteRequested, 1);
+#ifndef EDITOR_NATIVE_TOOLS
     DrawAssetDeleteModal();
     // Popup is hosted at the same ID depth on every frame (outside
     // the grid child), including the context-menu request frame.
@@ -1203,6 +1590,7 @@ void EditorApp::DrawAssetsPanel() {
         ImGui::EndPopup();
     }
     ImGui::EndChild(); // ##assets_root (non-scrolling header)
+#endif
 }
 
 // THE delete request — ONE method, targets* + targetCount: the

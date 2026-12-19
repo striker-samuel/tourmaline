@@ -25,7 +25,8 @@ struct Selection {
     bool changed = false, activate = false, context = false, ctrl = false, shift = false;
     int column = -1;
     int dropX = 0, dropY = 0;
-    bool dropped = false;
+    bool dropped = false, rename = false, remove = false;
 };
+bool SceneDrop(const Selection&, int x, int y, int width, int height);
 } // namespace editor::native
 #endif

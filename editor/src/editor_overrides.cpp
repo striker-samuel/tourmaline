@@ -12,6 +12,7 @@
 // rule's value (later locals are never clobbered).
 
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "editor_scene_graph_layout.h"
 
 #include <algorithm>
@@ -1033,26 +1034,32 @@ void EditorApp::DrawOverridesPanel() {
         return;
     }
     // ---- add form: one compact row ----
-    ImGui::PushID("ovrAdd");
+    controls::Push("ovrAdd");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(240.0f);
-    ImGui::InputTextWithHint("##pattern",
-                             "regex (e.g. Building_.*)",
-                             m_overridePatternBuf,
-                             sizeof(m_overridePatternBuf));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("ECMAScript regex over node names (regex_search). One rule "
-                          "matches many nodes — the point of wide overrides.");
+#endif
+    controls::Edit("regex (e.g. Building_.*)", m_overridePatternBuf, sizeof(m_overridePatternBuf));
+    controls::Hint("ECMAScript regex over node names (regex_search). One rule "
+                   "matches many nodes — the point of wide overrides.");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(130.0f);
+#endif
     const char* kAttrs = "Visibility\0Material\0NoLightmap\0DitherCloseup\0Static\0Volumetric "
                          "shadow\0Bake lightmaps\0Ignore SDF bake\0Typed plug...\0";
-    ImGui::Combo("##attr", &m_overrideAttrSel, kAttrs);
+    controls::Choice("Attribute##attr", &m_overrideAttrSel, kAttrs);
     if (m_overrideAttrSel == 1) {
         // Material value picker (world slots, like the Inspector combo).
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(160.0f);
+#endif
         std::string preview = "mat." + std::to_string(m_overrideMatSel);
-        if (ImGui::BeginCombo("##mat", preview.c_str())) {
+        if (controls::Menu("Material##mat", preview.c_str())) {
             const uint32_t count = uint32_t(m_world->materialLocations.size());
             for (uint32_t i = 0; i < count; ++i) {
                 const auto& loc = m_world->materialLocations[i];
@@ -1062,40 +1069,46 @@ void EditorApp::DrawOverridesPanel() {
                 std::snprintf(
                     item, sizeof(item), "%u: %s", i, uri.empty() ? "(unnamed)" : uri.c_str());
                 const bool sel = (int(i) == m_overrideMatSel);
-                if (ImGui::Selectable(item, sel))
+                if (controls::MenuItem(item, sel))
                     m_overrideMatSel = int(i);
-                if (sel)
-                    ImGui::SetItemDefaultFocus();
             }
-            ImGui::EndCombo();
+            controls::EndMenu();
         }
     } else if (m_overrideAttrSel == 8) {
         using namespace tour::plugs;
         m_overridePlugSel = std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1);
         const Descriptor& selected = kDescriptors[m_overridePlugSel];
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(175.0f);
-        if (ImGui::BeginCombo("##plug", selected.path.data())) {
+#endif
+        if (controls::Menu("##plug", selected.path.data())) {
             for (size_t k = 0; k < std::size(kDescriptors); ++k) {
                 const Descriptor& d = kDescriptors[k];
                 const std::string label = std::string(d.nodeType) + ": " + std::string(d.path);
-                if (ImGui::Selectable(label.c_str(), int(k) == m_overridePlugSel))
+                if (controls::MenuItem(label.c_str(), int(k) == m_overridePlugSel))
                     m_overridePlugSel = int(k);
             }
-            ImGui::EndCombo();
+            controls::EndMenu();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(130.0f);
+#endif
         const Descriptor& active = kDescriptors[m_overridePlugSel];
         switch (active.kind) {
         case Kind::Boolean:
-            ImGui::Checkbox("##plugBool", &m_overridePlugBool);
+            controls::Check("Value##plugBool", &m_overridePlugBool);
             break;
         case Kind::Number:
-            ImGui::InputFloat("##plugNumber", &m_overridePlugNumber, 0, 0, "%.4g");
+            controls::Float("Plug value", &m_overridePlugNumber);
             break;
         case Kind::String:
-            ImGui::InputText("##plugString", m_overridePlugString, sizeof(m_overridePlugString));
+            controls::Edit("Value##plugString", m_overridePlugString, sizeof(m_overridePlugString));
             break;
         }
     } else {
@@ -1104,32 +1117,38 @@ void EditorApp::DrawOverridesPanel() {
         // "on = visible", stored inverted (the rule flag is the
         // legacy hidden bit) at the Add below.
         const char* flagLabel = "On";
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::Checkbox(flagLabel, &m_overrideFlagVal);
-        if (ImGui::IsItemHovered()) {
+#endif
+        controls::Check(flagLabel, &m_overrideFlagVal);
+        {
             if (m_overrideAttrSel == 0)
-                ImGui::SetTooltip("VISIBILITY on: matched nodes "
-                                  "render. Off: matched nodes hide.");
+                controls::Hint("VISIBILITY on: matched nodes "
+                               "render. Off: matched nodes hide.");
             else if (m_overrideAttrSel == 2)
-                ImGui::SetTooltip("NoLightmap on: matched nodes "
-                                  "bake probe/sky-lit (excluded from the atlas).");
+                controls::Hint("NoLightmap on: matched nodes "
+                               "bake probe/sky-lit (excluded from the atlas).");
             else
-                ImGui::SetTooltip("On: matched nodes enable the selected flag.");
+                controls::Hint("On: matched nodes enable the selected flag.");
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
+#endif
     {
         // Live match preview (before local-skip).
         const int n = CountOverrideMatches(m_overridePatternBuf);
         if (m_overridePatternBuf[0] == '\0')
-            ImGui::TextDisabled("no pattern");
+            controls::Note("no pattern");
         else if (n < 0)
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "bad regex");
+            controls::Note("bad regex");
         else
-            ImGui::TextDisabled("%d match(es)", n);
+            controls::Note("%d match(es)", n);
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Add rule")) {
+#endif
+    if (controls::Button("Add rule")) {
         const OverrideAttr attrs[] = {OverrideAttr::Visibility,
                                       OverrideAttr::Material,
                                       OverrideAttr::NoLightmap,
@@ -1168,32 +1187,38 @@ void EditorApp::DrawOverridesPanel() {
         if (added)
             m_overridePatternBuf[0] = '\0';
     }
-    ImGui::PopID();
+    controls::Pop();
 
     // Typed source -> destination scene plug wiring (Maya-style
     // connectAttr). The graph rejects mismatched types and cycles.
-    ImGui::SeparatorText("Plug connections");
-    if (ImGui::Button("Edit scene plug graph..."))
+    controls::Heading("Plug connections");
+    if (controls::Button("Edit scene plug graph..."))
         m_showPlugGraph = true;
-    if (ImGui::TreeNode("Connect attributes")) {
+    if (controls::Fold("Connect attributes")) {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputInt("Source node", &m_connectSourceNode);
+#endif
+        controls::Integer("Source node", &m_connectSourceNode);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputInt("Destination node", &m_connectDestNode);
+#endif
+        controls::Integer("Destination node", &m_connectDestNode);
         const auto choose = [](const char* id, int& selected) {
             using namespace tour::plugs;
             selected = std::clamp(selected, 0, int(std::size(kDescriptors)) - 1);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SetNextItemWidth(250.0f);
-            if (ImGui::BeginCombo(id, kDescriptors[selected].path.data())) {
+#endif
+            if (controls::Menu(id, kDescriptors[selected].path.data())) {
                 for (size_t i = 0; i < std::size(kDescriptors); ++i)
-                    if (ImGui::Selectable(kDescriptors[i].path.data(), int(i) == selected))
+                    if (controls::MenuItem(kDescriptors[i].path.data(), int(i) == selected))
                         selected = int(i);
-                ImGui::EndCombo();
+                controls::EndMenu();
             }
         };
         choose("Source plug", m_connectSourcePlug);
         choose("Destination plug", m_connectDestPlug);
-        if (ImGui::Button("Connect")) {
+        if (controls::Button("Connect")) {
             using namespace tour::plugs;
             if (m_connectSourceNode < 0 || m_connectDestNode < 0 || !m_world ||
                 uint32_t(m_connectSourceNode) >= m_world->m_hierarchy.hierarchy.size() ||
@@ -1208,37 +1233,102 @@ void EditorApp::DrawOverridesPanel() {
                 ConnectScenePlugs(e);
             }
         }
-        ImGui::TreePop();
     }
     int connectionIndex = 0;
     for (const auto& link : m_plugGraph.Connections()) {
-        ImGui::PushID(connectionIndex++);
-        ImGui::Text("%u.%s -> %u.%s",
-                    link.source.node,
-                    link.source.plug.c_str(),
-                    link.destination.node,
-                    link.destination.plug.c_str());
+        controls::Push(connectionIndex++);
+        controls::Note("%u.%s -> %u.%s",
+                       link.source.node,
+                       link.source.plug.c_str(),
+                       link.destination.node,
+                       link.destination.plug.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Disconnect")) {
+#endif
+        if (controls::Button("Disconnect")) {
             const auto destination = link.destination;
             m_plugGraph.Disconnect(destination);
             m_plugCanvas.selectedLink = -1;
             AutosaveTour();
-            ImGui::PopID();
+            controls::Pop();
             break;
         }
-        ImGui::PopID();
+        controls::Pop();
     }
 
     if (m_overrideRules.empty()) {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextDisabled("No wide rules. Example: pattern \"Tree.*\" + Visibility/Hide "
-                            "hides every tree in this shot without touching the source.");
-        ImGui::TextDisabled("Precedence: source asset < rules top-to-bottom (later wins) < "
-                            "per-node local edits (Inspector).");
+#endif
+        controls::Note("No wide rules. Example: pattern \"Tree.*\" + Visibility/Hide "
+                       "hides every tree in this shot without touching the source.");
+        controls::Note("Precedence: source asset < rules top-to-bottom (later wins) < "
+                       "per-node local edits (Inspector).");
         return;
     }
 
+#ifdef EDITOR_NATIVE_TOOLS
+    auto& f = controls::Form();
+    std::vector<native::Row> rules;
+    for (auto& rule : m_overrideRules) {
+        rules.push_back(
+            {std::to_string(rule.id),
+             {rule.enabled ? "On" : "Off",
+              rule.attr == OverrideAttr::Plug ? rule.plug
+                                              : std::string(tour::OverrideAttrName(rule.attr)),
+              rule.pattern,
+              std::to_string(rule.lastMatches),
+              std::to_string(rule.applied.size())}});
+    }
+    static uint32_t selected = 0;
+    auto e =
+        f.List("Rules",
+               {{"Use", 36}, {"Attribute", 106}, {"Pattern", 140}, {"Match", 55}, {"Wrote", 55}},
+               std::move(rules),
+               6,
+               false,
+               std::to_string(selected));
+    if (e.changed)
+        selected = uint32_t(std::stoul(e.key));
+    auto it = std::find_if(m_overrideRules.begin(), m_overrideRules.end(), [&](const auto& r) {
+        return selected == r.id;
+    });
+    if (it != m_overrideRules.end()) {
+        auto& r = *it;
+        f.Push(std::to_string(r.id));
+        bool en = r.enabled;
+        if (f.Check("Enabled", &en, nullptr))
+            SetOverrideEnabled(r.id, en);
+        char pattern[256]{};
+        std::snprintf(pattern, sizeof pattern, "%s", r.pattern.c_str());
+        if (f.Edit("Pattern", pattern, sizeof pattern, nullptr))
+            RetargetOverrideRule(r.id, pattern);
+        if (!r.lastError.empty())
+            f.Note("%s", r.lastError.c_str());
+        if (r.attr == OverrideAttr::Plug) {
+            using tour::plugs::Kind;
+            if (r.value.kind == Kind::Number)
+                f.Note("Value %.6g", r.value.number);
+            else
+                f.Note("Value %s",
+                       r.value.kind == Kind::Boolean ? (r.value.boolean ? "on" : "off")
+                                                     : r.value.text.c_str());
+        } else if (r.attr == OverrideAttr::Material)
+            f.Note("Material %u", r.materialWorld);
+        else {
+            bool value = r.attr == OverrideAttr::Visibility ? !r.flag : r.flag;
+            if (f.Check("Value", &value, nullptr))
+                SetOverrideFlag(r.id, !r.flag);
+        }
+        if (it != m_overrideRules.begin() && f.Action("Move up"))
+            MoveOverrideRule(selected, -1);
+        else if (std::next(it) != m_overrideRules.end() && f.Action("Move down"))
+            MoveOverrideRule(selected, 1);
+        else if (f.Action("Delete rule"))
+            DeleteOverrideRule(selected);
+        f.Pop();
+    }
+#else
     // ---- rule table (precedence order: later rows win) ----
     const float footerH = 30.0f;
     const float tableH = std::max(ImGui::GetContentRegionAvail().y - footerH, 60.0f);
@@ -1354,12 +1444,15 @@ void EditorApp::DrawOverridesPanel() {
         ImGui::EndTable();
     }
     // Footer.
-    if (ImGui::SmallButton("Reapply all"))
+#endif
+    if (controls::Button("Reapply all"))
         ReapplyAllOverrides();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::TextDisabled("%zu rule(s) — later rows win over earlier ones; local edits "
-                        "(Inspector) win over rules; deleting restores captured values.",
-                        m_overrideRules.size());
+#endif
+    controls::Note("%zu rule(s) — later rows win over earlier ones; local edits "
+                   "(Inspector) win over rules; deleting restores captured values.",
+                   m_overrideRules.size());
 }
 
 } // namespace editor

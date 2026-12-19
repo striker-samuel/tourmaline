@@ -1319,6 +1319,19 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         // (the EVSM consolidation); the branch's registry entry for it
         // is dropped here. The World Map panel (#153) keeps its own
         // Begin/End block above until it migrates to the registry.
+#ifdef EDITOR_NATIVE_TOOLS
+        auto panel = [&](Workspace::Tool id, bool& show, auto draw) {
+            if (m_workspace.Draw(id) &&
+                native::Begin(Workspace::Labels[id], &show, 560, 760, 0, m_workspace.Body(id))) {
+                (this->*draw)();
+                native::End();
+            }
+        };
+        panel(Workspace::Assets, m_showAssetsPanel, &EditorApp::DrawAssetsPanel);
+        panel(Workspace::Overrides, m_showOverridesPanel, &EditorApp::DrawOverridesPanel);
+        panel(Workspace::Reference, m_showReferencePanel, &EditorApp::DrawReferencePanel);
+        DrawAssetDeleteModal();
+#else
         EditorActions uiActions{
             [this](const EditCmd& cmd) { Do(cmd); },
             [this](EditVerb verb, uint32_t node, const glm::mat4& before, bool activated) {
@@ -1327,7 +1340,6 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             [this]() { FinishDrag(); }};
         EditorContext uiContext{m_selected, uiActions};
         PanelRegistry panels(m_workspace);
-#ifndef _WIN32
         panels.Register(
             "Outliner",
             m_showOutlinerPanel,
@@ -1336,25 +1348,21 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
                 ImGui::SetItemTooltip("Show image, material and editor camera rows.");
             });
-#endif
         panels.Register(
             "Reference", m_showReferencePanel, [this](EditorContext&) { DrawReferencePanel(); });
         panels.Register("Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); });
-#ifndef _WIN32
         panels.Register(
             "Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); });
-#endif
         panels.Register(
             "Overrides", m_showOverridesPanel, [this](EditorContext&) { DrawOverridesPanel(); });
         if (!nativeInspector)
             panels.Register(
                 "Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); });
-#ifndef _WIN32
         panels.Register(
             "Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); });
-#endif
         panels.DrawAll(uiContext);
 
+#endif
         DrawStatusBar(); // pinned editor chrome, never docked
     } // m_uiMode
 

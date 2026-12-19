@@ -3,6 +3,7 @@
 // Engine CPU-reference scene renderer: the editor is a client, not the
 // owner of the tracer. The renderer consumes a fixed, detached snapshot.
 #include "editor_app.h"
+#include "editor_controls.h"
 
 #include <Engine/App/world_page.h>
 #include <Engine/GI/bake.h>
@@ -123,6 +124,11 @@ void EditorApp::StartReferenceRender() {
 }
 
 void EditorApp::DrawReferencePanel() {
+#ifdef EDITOR_NATIVE_TOOLS
+    static std::vector<uint8_t> pixels;
+    static uint64_t stamp = 0;
+    static int width = 0, height = 0;
+#endif
     if (m_referenceRunning && m_referenceJob.valid() &&
         m_referenceJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         m_referenceRunning = false;
@@ -134,7 +140,13 @@ void EditorApp::DrawReferencePanel() {
                 namespace fs = std::filesystem;
                 std::error_code ec;
                 fs::create_directories(fs::path(m_referencePath).parent_path(), ec);
-                const auto png = frame.ToRgba8(m_referenceJobExposure);
+                auto png = frame.ToRgba8(m_referenceJobExposure);
+#ifdef EDITOR_NATIVE_TOOLS
+                width = int(frame.width);
+                height = int(frame.height);
+                pixels = png;
+                ++stamp;
+#endif
                 const bool saved = !png.empty() && stbi_write_png(m_referencePath.c_str(),
                                                                   int(frame.width),
                                                                   int(frame.height),
@@ -153,39 +165,45 @@ void EditorApp::DrawReferencePanel() {
             m_referenceStatus = std::string("Reference failed: ") + e.what();
         }
     }
-    ImGui::TextWrapped("CPU scene reference (Embree + GI BSDF). "
-                       "Uses a snapshot of the current editor world and active viewport camera.");
+    controls::Note("CPU scene reference (Embree + GI BSDF). "
+                   "Uses a snapshot of the current editor world and active viewport camera.");
     if (!m_world) {
-        ImGui::TextDisabled("Open a scene to render.");
+        controls::Note("Open a scene to render.");
         return;
     }
-    ImGui::SliderInt("Resolution", &m_referenceResolution, 64, 1024, "%d px");
-    ImGui::SliderInt("Samples/pixel", &m_referenceSpp, 1, 256);
-    ImGui::SliderInt("Bounces", &m_referenceBounces, 0, 8);
-    ImGui::DragFloat("Exposure", &m_referenceExposure, 0.0001f, 0.000001f, 1.0f, "%.5f");
+    controls::Integer("Resolution", &m_referenceResolution, 64, 1024);
+    controls::Integer("Samples/pixel", &m_referenceSpp, 1, 256);
+    controls::Integer("Bounces", &m_referenceBounces, 0, 8);
+    controls::Float("Exposure", &m_referenceExposure, 0.0001f, 0.000001f, 1.0f);
     if (m_referenceRunning) {
-        if (ImGui::Button("Cancel reference render")) {
+        if (controls::Button("Cancel reference render")) {
             CancelReferenceRender();
             m_referenceStatus = "Reference render cancelled";
         }
-        ImGui::ProgressBar(float(m_referenceRows.load(std::memory_order_relaxed)) /
-                               float(std::max(m_referenceResolution, 1)),
-                           ImVec2(-1, 0));
-    } else if (ImGui::Button("Render scene reference"))
+        controls::Progress(float(m_referenceRows.load(std::memory_order_relaxed)) /
+                           float(std::max(m_referenceResolution, 1)));
+    } else if (controls::Button("Render scene reference"))
         StartReferenceRender();
-    ImGui::TextWrapped("%s", m_referenceStatus.c_str());
+    controls::Note("%s", m_referenceStatus.c_str());
     if (m_referenceHaveImage && !m_referencePath.empty()) {
+#ifdef EDITOR_NATIVE_TOOLS
+        if (!pixels.empty())
+            controls::Form().Image("Reference", pixels.data(), width, height, 520, stamp);
+#else
         const ImTextureID texture = AssetSidecarThumb(m_referencePath);
         if (texture) {
             const float w = std::max(1.0f, ImGui::GetContentRegionAvail().x);
             ImGui::Image(texture, ImVec2(w, w));
         }
-        ImGui::TextWrapped("%s", m_referencePath.c_str());
+#endif
+        controls::Note("%s", m_referencePath.c_str());
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::TextDisabled("Reference limits: static geometry, no normal maps, "
-                        "no refractive glass, no authored shader hooks or post-FX. "
-                        "GPU image and CPU image require matching exposure to compare.");
+#endif
+    controls::Note("Reference limits: static geometry, no normal maps, "
+                   "no refractive glass, no authored shader hooks or post-FX. "
+                   "GPU image and CPU image require matching exposure to compare.");
 }
 
 } // namespace editor

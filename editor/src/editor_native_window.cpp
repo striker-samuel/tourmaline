@@ -627,6 +627,13 @@ void FrameEnd() {
             t->form.End();
         }
 }
+bool SceneDrop(const Selection& e, int x, int y, int width, int height) {
+    POINT p{e.dropX, e.dropY};
+    if (WindowFromPoint(p) != owner)
+        return false;
+    ScreenToClient(owner, &p);
+    return p.x >= x && p.y >= y && p.x < x + width && p.y < y + height;
+}
 void* Owner() {
     return current ? current->h : owner;
 }

@@ -13,6 +13,7 @@
 
 #include "editor_app.h"
 #include "editor_attr_ui.h"
+#include "editor_controls.h"
 
 #include <algorithm>
 #include <cctype>
@@ -679,25 +680,27 @@ bool EditorApp::ReloadReferencesViaTemp() {
 void EditorApp::DrawReferencesPanel() {
     if (!m_showReferencesPanel)
         return;
-    ImGui::SetNextWindowSize(ImVec2(870, 470), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Reference editor", &m_showReferencesPanel)) {
-        ImGui::End();
+    if (!controls::Start("Reference editor", &m_showReferencesPanel, 940, 690)) {
         return;
     }
     // Add = a file browser (a .tour pick — mesh sources are refused as
     // references; the name defaults to the path stem — Maya-style
     // namespaces apply at bind time).
-    if (ImGui::Button("Add reference...")) {
+    if (controls::Button("Add reference...")) {
         std::string picked;
         if (NativeOpenFile(picked) && !picked.empty())
             AddSceneReference(picked, {});
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::TextDisabled(
+#endif
+    controls::Note(
         "%zu reference(s)%s", m_references.size(), m_gltfPath.empty() ? " (no scene open)" : "");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::TextDisabled("read-only trees; edits layer ON TOP (visibility/"
-                        "TRS/attrs) — root namespace = this tour");
+#endif
+    controls::Note("read-only trees; edits layer ON TOP (visibility/"
+                   "TRS/attrs) — root namespace = this tour");
     // Mutating actions rebind the world (reload): never inside the row
     // loop — collect and apply after the table.
     int pendingRemove = -1;
@@ -705,6 +708,70 @@ void EditorApp::DrawReferencesPanel() {
     bool pendingToggleVal = false;
     int pendingReplace = -1;
     int pendingReload = -1;
+#ifdef EDITOR_NATIVE_TOOLS
+    std::vector<native::Row> rows;
+    for (size_t i = 0; i < m_references.size(); ++i) {
+        const auto& r = m_references[i];
+        const uint32_t ph = RefPlaceholderNode(i);
+        const char* status = r.root                                 ? "Source"
+                             : !r.enabled                           ? "Hidden"
+                             : !RefSourceResolves(r.source, r.guid) ? "Missing"
+                             : ph == UINT32_MAX                     ? "Unbound"
+                                                                    : "Loaded";
+        rows.push_back(
+            {std::to_string(i),
+             {r.name,
+              status,
+              r.source,
+              r.guid,
+              std::to_string(ph != UINT32_MAX && m_world ? RefSubtreeSize(m_world->m_hierarchy, ph)
+                                                         : 0)}});
+    }
+    static int selection = 0;
+    auto& form = controls::Form();
+    auto event = form.List(
+        "References",
+        {{"Namespace", 140}, {"Status", 80}, {"Source", 295}, {"GUID", 244}, {"Nodes", 70}},
+        std::move(rows),
+        9,
+        false,
+        std::to_string(selection));
+    if (event.changed)
+        selection = std::stoi(event.key);
+    selection = std::clamp(selection, 0, std::max(0, int(m_references.size()) - 1));
+    if (size_t(selection) < m_references.size()) {
+        size_t i = size_t(selection);
+        const auto& r = m_references[i];
+        form.Push(r.name + "/" + r.source);
+        auto ph = RefPlaceholderNode(i);
+        if (i < m_refResolved.size())
+            form.Note("%s", m_refResolved[i].c_str());
+        if (!r.root) {
+            bool enabled = r.enabled;
+            if (form.Check("Enabled", &enabled, nullptr)) {
+                pendingToggle = selection;
+                pendingToggleVal = enabled;
+            }
+            if (RefExt(r.source) == "tour" && RefSourceResolves(r.source, r.guid) &&
+                form.Action("Edit prefab")) {
+                auto path = i < m_refResolved.size() ? m_refResolved[i] : "";
+                if (path.empty())
+                    path = (std::filesystem::path(m_projectRoot) / r.source).string();
+                RequestOpenPrefab(path);
+            }
+            if (ph != UINT32_MAX && (form.Action("Select in scene") || event.activate))
+                SetSelection(ph);
+            if (form.Action("Reload"))
+                pendingReload = selection;
+            if (form.Action("Replace..."))
+                pendingReplace = selection;
+            if (form.Action("Remove"))
+                pendingRemove = selection;
+        }
+        form.Pop();
+    }
+
+#else
     if (ImGui::BeginTable("##refed",
                           6,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders |
@@ -799,6 +866,7 @@ void EditorApp::DrawReferencesPanel() {
         }
         ImGui::EndTable();
     }
+#endif
     if (pendingRemove >= 0)
         RemoveSceneReferenceAt(size_t(pendingRemove));
     if (pendingToggle >= 0)
@@ -838,16 +906,20 @@ void EditorApp::DrawReferencesPanel() {
     // Failed reference commands (from the last bind): a partially-
     // broken reference must never take the scene down — it lands here.
     if (!m_refIssues.empty()) {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
-                           "%zu reference issue(s) from the last bind:",
-                           m_refIssues.size());
+#endif
+        controls::Note("%zu reference issue(s) from the last bind:", m_refIssues.size());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::BeginChild("##refissues", ImVec2(0, 120), true);
+#endif
         for (const std::string& issue : m_refIssues)
-            ImGui::BulletText("%s", issue.c_str());
+            controls::Note("%s", issue.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::EndChild();
+#endif
     }
-    ImGui::End();
+    controls::End();
 }
 
 void EditorApp::DrawReferenceSection(uint32_t node) {

@@ -707,16 +707,10 @@ bool EditorApp::UpdateNativeTools(bool show, bool blocked) {
         t.materialForm.End();
     }
     const bool sun = m_nonDagSel.valid && m_nonDagSel.kind == NonDagKind::Sun;
-    const bool nodePage = m_world && m_assetsSel.empty() &&
-                          (!m_nonDagSel.valid || sun || m_materialFocus != UINT32_MAX);
-    if (!nodePage) {
-        if (GetWindowLongPtrW(t.inspector.window, GWL_STYLE) & WS_VISIBLE)
-            ShowWindow(t.inspector.window, SW_HIDE);
-        return false;
-    }
     if (place(t.inspector, Workspace::Inspector, m_showInspectorPanel)) {
         t.form.Begin(m_world.get(),
-                     m_worldSelected                 ? (uint64_t(3) << 32)
+                     !m_assetsSel.empty()            ? std::hash<std::string>{}(m_assetsSel)
+                     : m_worldSelected               ? (uint64_t(3) << 32)
                      : m_materialFocus != UINT32_MAX ? (uint64_t(2) << 32) | m_materialFocus
                      : sun                           ? (uint64_t(1) << 32) | m_envCurrent
                                                      : m_selected);

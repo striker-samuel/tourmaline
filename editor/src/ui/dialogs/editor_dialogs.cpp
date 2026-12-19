@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_controls.h"
 #include "modal_bindings.h"
 #include "system_modal.h"
 
@@ -137,6 +138,14 @@ void EditorApp::DialogClose() {
     m_dialogUp = false;
 }
 bool EditorApp::DialogBegin(const char* title, const ImVec2& size) {
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!native::BeginModal(title, m_dialogUp, int(size.x), 410)) {
+        if (!m_dialogUp)
+            m_assetsDeletePending.clear();
+        return false;
+    }
+    return true;
+#else
     // A REAL ImGui modal now (OpenPopup + BeginPopupModal — the
     // centralized dialog controller the delete-confirm flows
     // through): the POPUP STACK owns the layering (every later
@@ -175,9 +184,14 @@ bool EditorApp::DialogBegin(const char* title, const ImVec2& size) {
         return false;
     }
     return true;
+#endif
 }
 void EditorApp::DialogEnd() {
+#ifdef EDITOR_NATIVE_TOOLS
+    native::End();
+#else
     ImGui::EndPopup();
+#endif
 }
 
 void EditorApp::DrawAssetDeleteModal() {
@@ -206,36 +220,38 @@ void EditorApp::DrawAssetDeleteModal() {
     if (count == 1) {
         const AssetDeletePlan& plan = m_assetsDeletePending[0];
         const std::string rel = ProjectRelativePath(plan.target);
-        ImGui::Text("Delete '%s'?", (rel.empty() ? plan.target.c_str() : rel.c_str()));
+        controls::Note("Delete '%s'?", (rel.empty() ? plan.target.c_str() : rel.c_str()));
         if (plan.isDir) {
-            ImGui::TextDisabled("a folder with %zu entr%s (recursive)",
-                                plan.entryCount,
-                                plan.entryCount == 1 ? "y" : "ies");
+            controls::Note("a folder with %zu entr%s (recursive)",
+                           plan.entryCount,
+                           plan.entryCount == 1 ? "y" : "ies");
         }
         if (!plan.also.empty()) {
-            ImGui::TextDisabled("+ %zu more file(s) (sidecar/derived)", plan.also.size());
+            controls::Note("+ %zu more file(s) (sidecar/derived)", plan.also.size());
         }
         for (const std::string& note : plan.notes)
-            ImGui::TextDisabled("%s", note.c_str());
+            controls::Note("%s", note.c_str());
     } else {
-        ImGui::Text("Delete %zu assets?", count);
+        controls::Note("Delete %zu assets?", count);
         size_t shown = 0;
         for (const AssetDeletePlan& plan : m_assetsDeletePending) {
             if (shown++ >= 8) {
-                ImGui::TextDisabled("  ... (%zu more)", count - 8);
+                controls::Note("  ... (%zu more)", count - 8);
                 break;
             }
             const std::string rel = ProjectRelativePath(plan.target);
-            ImGui::BulletText("%s%s",
-                              (rel.empty() ? plan.target.c_str() : rel.c_str()),
-                              plan.isDir ? " (folder, recursive)" : "");
+            controls::Note("%s%s",
+                           (rel.empty() ? plan.target.c_str() : rel.c_str()),
+                           plan.isDir ? " (folder, recursive)" : "");
             if (!plan.also.empty())
-                ImGui::TextDisabled("    + %zu sidecar/derived", plan.also.size());
+                controls::Note("    + %zu sidecar/derived", plan.also.size());
         }
     }
-    ImGui::TextDisabled("References to deleted assets may become unresolved.");
+    controls::Note("References to deleted assets may become unresolved.");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    if (ImGui::Button("Delete", ImVec2(120, 0))) {
+#endif
+    if (controls::Button("Delete")) {
         size_t okCount = 0, fileCount = 0;
         for (const AssetDeletePlan& plan : m_assetsDeletePending) {
             std::string err;
@@ -291,8 +307,10 @@ void EditorApp::DrawAssetDeleteModal() {
         DialogEnd();
         return; // the confirm pass ends here (no Cancel row this frame)
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(120, 0))) {
+#endif
+    if (controls::Button("Cancel")) {
         m_assetsDeletePending.clear();
         DialogClose();
     }

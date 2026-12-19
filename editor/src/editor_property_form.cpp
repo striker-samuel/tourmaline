@@ -133,6 +133,14 @@ struct PropertyForm::Impl {
             case NM_RETURN:
                 Activate(Selected(h), true);
                 break;
+            case LVN_KEYDOWN: {
+                auto key = reinterpret_cast<NMLVKEYDOWN*>(header)->wVKey;
+                event.remove = key == VK_DELETE;
+                event.rename = key == VK_F2;
+                if (key == VK_ESCAPE && palette)
+                    PostMessageW(GetParent(GetParent(h)), WM_CLOSE, 0, 0);
+                break;
+            }
             case LVN_COLUMNCLICK:
                 event.column = action.iSubItem;
                 break;

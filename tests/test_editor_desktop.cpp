@@ -229,9 +229,39 @@ int main() {
         auto& page = *editor::PropertyForm::Current();
         page.Progress(.25f);
         page.Readonly("log", "Test\nSecond line", true);
+        char filter[64]{};
+        auto list = [&]() {
+            page.Filter("Search", filter, sizeof filter);
+            return page.List(
+                "actions", {{"Name", 200}}, {{"one", {"First"}}, {"two", {"Second"}}}, 5, true);
+        };
+        REQUIRE(!list().changed);
         page.Swatch("Color", 0x112233);
         native::End();
         native::FrameEnd();
+        auto formControl = FindWindowExW(dialog, nullptr, L"STATIC", nullptr);
+        auto listControl = FindWindowExW(formControl, nullptr, WC_LISTVIEWW, nullptr);
+        auto search = FindWindowExW(formControl, nullptr, L"EDIT", nullptr);
+        while (search && (GetWindowLongPtrW(search, GWL_STYLE) & ES_READONLY))
+            search = FindWindowExW(formControl, search, L"EDIT", nullptr);
+        REQUIRE(listControl && search && ListView_GetItemCount(listControl) == 2);
+        auto sync = [&]() {
+            native::FrameStart(false);
+            if (!native::BeginModal("Task", modal, 600, 400))
+                return native::Selection{};
+            auto event = list();
+            native::End();
+            native::FrameEnd();
+            return event;
+        };
+        SetWindowTextW(search, L"input");
+        SendMessageW(search, WM_KEYDOWN, VK_DOWN, 0);
+        sync();
+        REQUIRE(std::string(filter) == "input");
+        SendMessageW(search, WM_KEYDOWN, VK_RETURN, 0);
+        auto chosen = sync();
+        REQUIRE(chosen.activate && chosen.key == "two");
+        REQUIRE(!sync().activate);
         SendMessageW(dialog, WM_CLOSE, 0, 0);
         native::FrameStart(false);
         REQUIRE(!native::BeginModal("Task", modal, 600, 400) && !modal);

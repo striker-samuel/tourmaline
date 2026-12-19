@@ -61,6 +61,17 @@ The task window displays the worker log. Only tasks that support background
 work offer **Run in background**. Closing a progress window never cancels a
 running worker.
 
+## Browsing and inspecting assets
+
+The Assets tab shows a searchable Windows list. **Browse** changes folders,
+creates assets and rescans the project. Double-click to enter a folder or
+open a scene. Right-click a file for commands including copying its GUID,
+reimporting, editing in a DCC tool, renaming and deleting. Select more than
+one file with Ctrl or Shift. Drag a mesh or material onto the viewport to
+add a reference or assign the material. The inspector follows selection.
+Use the Reference tab for CPU rendering and the Reference editor for
+scene links. The Overrides tab shows rule order and affected nodes.
+
 ## Graph tools
 
 The six graph editors share a Direct2D canvas and DirectWrite text on
@@ -72,8 +83,9 @@ Shift-click to extend the selection. Use **+ Box** to group nodes or
 **+ Note** to start a draft. Right-click a title to edit it in the
 property page. Apply the draft to store it in the graph.
 
-The Windows migration is in progress. The asset browser, world map,
-some dialogs and viewport overlays still use the shared ImGui renderer.
+The Windows migration is in progress. The world map, component and path
+tables, prefab and material preview windows and viewport overlays still use
+the shared ImGui renderer.
 Other platforms keep the existing UI.
 
 Run `ctest --test-dir out/build/x64-Release -R editor_desktop_tests --output-on-failure`

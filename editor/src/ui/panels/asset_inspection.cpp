@@ -14,6 +14,8 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_controls.h"
+#include "editor_plot.h"
 #include "modal_bindings.h"
 
 #include <algorithm>
@@ -117,70 +119,85 @@ void EditorApp::DrawAssetGenericPage() {
         }
     }
     const auto& preview = m_assetGenericPreview;
-    ImGui::TextWrapped("%s", path.filename().string().c_str());
-    ImGui::TextDisabled("%s", m_assetsSel.c_str());
+    controls::Note("%s", path.filename().string().c_str());
+    controls::Note("%s", ProjectRelativePath(m_assetsSel).c_str());
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::Text("Type: %s",
-                preview.isDirectory
-                    ? "Directory"
-                    : (path.extension().empty() ? "File" : path.extension().string().c_str()));
+#endif
+    controls::Note("Type: %s",
+                   preview.isDirectory
+                       ? "Directory"
+                       : (path.extension().empty() ? "File" : path.extension().string().c_str()));
     if (preview.readOk && !preview.isDirectory)
-        ImGui::Text("Size: %llu bytes", static_cast<unsigned long long>(preview.fileSize));
+        controls::Note("Size: %llu bytes", static_cast<unsigned long long>(preview.fileSize));
     if (!preview.error.empty())
-        ImGui::TextWrapped("%s", preview.error.c_str());
+        controls::Note("%s", preview.error.c_str());
     if (preview.isDirectory) {
-        ImGui::TextDisabled("Double-click in Assets to open this folder.");
+        controls::Note("Double-click in Assets to open this folder.");
         return;
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     if (path.extension() == ".tour" && preview.readOk) {
-        if (ImGui::Button("Edit as prefab world..."))
+        if (controls::Button("Edit as prefab world..."))
             RequestOpenPrefab(path.string());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::TextDisabled("Opens a separate live-edit world");
+#endif
+        controls::Note("Opens a separate live-edit world");
     }
     if (!preview.readOk)
         return;
     if (m_animationInspectDoc || !m_animationInspectError.empty()) {
-        ImGui::SeparatorText("Animation clips");
+        controls::Heading("Animation clips");
         if (!m_animationInspectError.empty()) {
-            ImGui::TextWrapped("Cannot parse animation: %s", m_animationInspectError.c_str());
-            if (ImGui::Button("Retry loading animation")) {
+            controls::Note("Cannot parse animation: %s", m_animationInspectError.c_str());
+            if (controls::Button("Retry loading animation")) {
                 m_animationInspectError.clear();
                 m_animationInspectDoc.reset();
             }
             return;
         }
         const auto& doc = *m_animationInspectDoc;
-        ImGui::Text("Source skeleton: %s",
-                    doc.source.empty() ? "(not specified)" : doc.source.c_str());
-        ImGui::Text("%zu clips", doc.clips.size());
+        controls::Note("Source skeleton: %s",
+                       doc.source.empty() ? "(not specified)" : doc.source.c_str());
+        controls::Note("%zu clips", doc.clips.size());
         for (const auto& warning : m_animationInspectWarnings)
-            ImGui::TextWrapped("Warning: %s", warning.c_str());
+            controls::Note("Warning: %s", warning.c_str());
         if (doc.clips.empty()) {
-            ImGui::TextDisabled("This animation file contains no clips.");
+            controls::Note("This animation file contains no clips.");
             return;
         }
         m_animationInspectClip = std::clamp(m_animationInspectClip, 0, int(doc.clips.size()) - 1);
+#ifdef EDITOR_NATIVE_TOOLS
+        std::vector<std::string> clips;
+        for (auto& c : doc.clips)
+            clips.push_back(c.name.empty() ? "Unnamed clip " + std::to_string(clips.size() + 1)
+                                           : c.name);
+        if (controls::Form().Choice("Clip", &m_animationInspectClip, clips))
+            m_animationInspectTrack = 0;
+#else
         if (ImGui::BeginListBox("##animationClips",
                                 ImVec2(-1, std::min(170.0f, 30.0f * doc.clips.size() + 8.0f)))) {
             for (int i = 0; i < int(doc.clips.size()); ++i) {
                 const auto& clip = doc.clips[size_t(i)];
-                ImGui::PushID(i);
+                controls::Push(i);
                 const std::string name =
                     clip.name.empty() ? "Unnamed clip " + std::to_string(i + 1) : clip.name;
                 if (ImGui::Selectable(name.c_str(), i == m_animationInspectClip)) {
                     m_animationInspectClip = i;
                     m_animationInspectTrack = 0;
                 }
-                ImGui::PopID();
+                controls::Pop();
             }
             ImGui::EndListBox();
         }
+#endif
         const auto& clip = doc.clips[size_t(m_animationInspectClip)];
-        ImGui::Text("Duration: %.3f s  |  %.1f FPS", clip.duration, clip.fps);
-        ImGui::Text("%zu tracks", clip.tracks.size());
-        if (ImGui::Button("Preview clip in prefab world")) {
+        controls::Note("Duration: %.3f s  |  %.1f FPS", clip.duration, clip.fps);
+        controls::Note("%zu tracks", clip.tracks.size());
+        if (controls::Button("Preview clip in prefab world")) {
             size_t previewCluster = 0;
             bool hasSkeleton = false;
             if (m_prefab.world) {
@@ -207,17 +224,45 @@ void EditorApp::DrawAssetGenericPage() {
                 m_prefab.world->pages[previewCluster]->SetAnimClip(clip);
                 m_showPrefabWindow = true;
             } else {
-                ImGui::OpenPopup("##animationPreviewHelp");
+#ifdef EDITOR_NATIVE_TOOLS
+                Log("Open a prefab with a skinned mesh and matching skeleton first.");
+#else
+                controls::Context("##animationPreviewHelp");
+#endif
             }
         }
-        if (ImGui::BeginPopup("##animationPreviewHelp")) {
-            ImGui::TextWrapped("Open a .tour prefab with a skinned mesh "
-                               "and skeleton first (select its .tour asset and choose "
-                               "'Edit as prefab world...'). Then preview this clip. "
-                               "The clip joint IDs must match the prefab source skeleton.");
-            ImGui::EndPopup();
+#ifdef EDITOR_NATIVE_TOOLS
+        controls::Hint(
+            "Open a prefab with a skinned mesh and matching skeleton to preview the clip.");
+#else
+        if (controls::OpenContext("##animationPreviewHelp")) {
+            controls::Note("Open a .tour prefab with a skinned mesh "
+                           "and skeleton first (select its .tour asset and choose "
+                           "'Edit as prefab world...'). Then preview this clip. "
+                           "The clip joint IDs must match the prefab source skeleton.");
+            controls::CloseContext();
         }
-        ImGui::TextDisabled("Read-only tracks; select a clip to preview.");
+#endif
+        controls::Note("Read-only tracks; select a clip to preview.");
+#ifdef EDITOR_NATIVE_TOOLS
+        std::vector<native::Row> tracks;
+        for (const auto& track : clip.tracks) {
+            tracks.push_back({std::to_string(tracks.size()),
+                              {std::to_string(track.joint) + " " + track.name,
+                               track.channel == tour::Channel::Rotate  ? "Rotate"
+                               : track.channel == tour::Channel::Scale ? "Scale"
+                                                                       : "Translate",
+                               std::to_string(track.keys.size()),
+                               track.spline == tour::Spline::Step     ? "Step"
+                               : track.spline == tour::Spline::Linear ? "Linear"
+                                                                      : "Catmull-Rom"}});
+        }
+        controls::Form().List(
+            "Tracks",
+            {{"Joint", 110}, {"Channel", 80}, {"Keys", 50}, {"Interpolation", 92}},
+            std::move(tracks),
+            7);
+#else
         if (ImGui::BeginTable("##animationTracks",
                               4,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -232,13 +277,13 @@ void EditorApp::DrawAssetGenericPage() {
                 const auto& track = clip.tracks[i];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::Text("%u %s", track.joint, track.name.c_str());
+                controls::Note("%u %s", track.joint, track.name.c_str());
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(track.channel == tour::Channel::Rotate  ? "Rotate"
                                        : track.channel == tour::Channel::Scale ? "Scale"
                                                                                : "Translate");
                 ImGui::TableNextColumn();
-                ImGui::Text("%zu", track.keys.size());
+                controls::Note("%zu", track.keys.size());
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(track.spline == tour::Spline::Step     ? "Step"
                                        : track.spline == tour::Spline::Linear ? "Linear"
@@ -246,13 +291,14 @@ void EditorApp::DrawAssetGenericPage() {
             }
             ImGui::EndTable();
         }
+#endif
         if (m_prefabAnimationPreview && m_prefabAnimationSource == path.string()) {
-            ImGui::TextDisabled("Playback controls are in the Prefab World pane.");
+            controls::Note("Playback controls are in the Prefab World pane.");
         }
         return;
     }
     if (!preview.isText) {
-        ImGui::TextDisabled("Binary or non-UTF-8 file (metadata only).");
+        controls::Note("Binary or non-UTF-8 file (metadata only).");
         return;
     }
     if (path.extension() == ".shape") {
@@ -272,10 +318,11 @@ void EditorApp::DrawAssetGenericPage() {
                 shapeError = "Shape file exceeds the 64 KiB inspector limit.";
         }
         if (!shapeLoaded) {
-            ImGui::TextWrapped("Shape parse error: %s", shapeError.c_str());
+            controls::Note("Shape parse error: %s", shapeError.c_str());
             return;
         }
-        ImGui::Text("Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
+        controls::Note(
+            "Shape: %s%s", tour::ShapeKindName(shape.kind), shapeDirty ? " (unsaved)" : "");
         // Lightweight CPU preview, intentionally independent of the
         // Vulkan scene: usable before line/point draw pipelines exist.
         // Project onto a fixed oblique view (X + 0.4 Z, Y - 0.3 Z).
@@ -283,10 +330,15 @@ void EditorApp::DrawAssetGenericPage() {
             tour::ShapeGeometry geometry;
             std::string tessError;
             if (tour::TessellateShape(shape, geometry, tessError) && !geometry.vertices.empty()) {
+#ifdef EDITOR_NATIVE_TOOLS
+                constexpr float width = 440, height = 180;
+                ImVec2 origin{};
+#else
                 const float width =
                     std::max(80.0f, std::min(ImGui::GetContentRegionAvail().x, 440.0f));
                 const float height = 180.0f;
                 const ImVec2 origin = ImGui::GetCursorScreenPos();
+#endif
                 const size_t maxScan = std::min(geometry.vertices.size(), size_t(200000));
                 float minX = 1e30f, maxX = -1e30f, minY = 1e30f, maxY = -1e30f;
                 auto project = [](const tour::ShapePoint& p) {
@@ -306,11 +358,16 @@ void EditorApp::DrawAssetGenericPage() {
                     return ImVec2(origin.x + width * 0.5f + (p.x - (minX + maxX) * 0.5f) * scale,
                                   origin.y + height * 0.5f - (p.y - (minY + maxY) * 0.5f) * scale);
                 };
+#ifdef EDITOR_NATIVE_TOOLS
+                native::Plot plot{int(width), int(height)};
+                auto* draw = &plot;
+#else
                 ImDrawList* draw = ImGui::GetWindowDrawList();
                 draw->AddRectFilled(origin,
                                     ImVec2(origin.x + width, origin.y + height),
                                     IM_COL32(25, 28, 34, 255),
                                     5.0f);
+#endif
                 const ImU32 tint = IM_COL32(110, 205, 220, 255);
                 if (geometry.topology == tour::ShapeGeometry::Topology::Points) {
                     for (size_t i = 0; i < std::min(geometry.vertices.size(), size_t(2048)); ++i)
@@ -331,64 +388,88 @@ void EditorApp::DrawAssetGenericPage() {
                         draw->AddLine(c, a, tint);
                     }
                 }
+#ifdef EDITOR_NATIVE_TOOLS
+                plot.Present("Shape");
+#else
                 ImGui::Dummy(ImVec2(width, height));
+#endif
             } else if (!tessError.empty())
-                ImGui::TextDisabled("Preview: %s", tessError.c_str());
+                controls::Note("Preview: %s", tessError.c_str());
         }
         if (shape.kind == tour::ShapeKind::Spline)
-            shapeDirty |= ImGui::Checkbox("Closed", &shape.closed);
+            shapeDirty |= controls::Check("Closed", &shape.closed);
         int segments = static_cast<int>(shape.segments);
-        if (ImGui::SliderInt("Segments", &segments, 1, 256)) {
+        if (controls::Integer("Segments", &segments, 1, 256)) {
             shape.segments = static_cast<uint32_t>(segments);
             shapeDirty = true;
         }
         if (shape.kind == tour::ShapeKind::Sphere || shape.kind == tour::ShapeKind::Cylinder ||
             shape.kind == tour::ShapeKind::Cone) {
-            shapeDirty |= ImGui::DragFloat("Radius", &shape.radius, 0.02f, 0.01f, 10000.0f);
+            shapeDirty |= controls::Float("Radius", &shape.radius, 0.02f, 0.01f, 10000.0f);
             if (shape.kind != tour::ShapeKind::Sphere)
-                shapeDirty |= ImGui::DragFloat("Height", &shape.height, 0.02f, 0.01f, 10000.0f);
+                shapeDirty |= controls::Float("Height", &shape.height, 0.02f, 0.01f, 10000.0f);
         }
         if (shape.kind == tour::ShapeKind::Spline || shape.kind == tour::ShapeKind::PointCloud) {
-            ImGui::Text("Control points: %zu", shape.points.size());
-            if (ImGui::Button("Add point") && shape.points.size() < 100000) {
+            controls::Note("Control points: %zu", shape.points.size());
+            if (controls::Button("Add point") && shape.points.size() < 100000) {
                 shape.points.push_back(shape.points.empty() ? tour::ShapePoint{}
                                                             : shape.points.back());
                 shapeDirty = true;
             }
+#ifdef EDITOR_NATIVE_TOOLS
+            static int page = 0;
+            int pages = int((shape.points.size() + 15) / 16);
+            page = std::clamp(page, 0, std::max(0, pages - 1));
+            if (pages > 1) {
+                controls::Integer("Point page", &page, 0, pages - 1);
+                controls::Note("Page %d of %d", page + 1, pages);
+            }
+            for (size_t i = size_t(page) * 16;
+                 i < std::min(shape.points.size(), size_t(page + 1) * 16);
+                 ++i) {
+                controls::Note("Point %zu", i);
+#else
             if (shape.points.size() > 256)
-                ImGui::TextDisabled("Showing first 256 points (of %zu).", shape.points.size());
+                controls::Note("Showing first 256 points (of %zu).", shape.points.size());
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::BeginChild("##shape_points", ImVec2(0, 220), true);
+#endif
             const size_t shown = std::min(shape.points.size(), size_t(256));
             for (size_t i = 0; i < shown; ++i) {
-                ImGui::PushID(static_cast<int>(i));
+#endif
+                controls::Push(static_cast<int>(i));
                 float xyz[3] = {shape.points[i].x, shape.points[i].y, shape.points[i].z};
-                if (ImGui::DragFloat3("XYZ", xyz, 0.02f)) {
+                if (controls::Vector("XYZ", xyz, 3, 0.02f)) {
                     shape.points[i] = {xyz[0], xyz[1], xyz[2]};
                     shapeDirty = true;
                 }
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SameLine();
+#endif
                 const bool canRemove =
                     shape.points.size() >
                     (shape.kind == tour::ShapeKind::PointCloud ? 1u : (shape.closed ? 3u : 2u));
-                ImGui::BeginDisabled(!canRemove);
-                if (ImGui::SmallButton("X")) {
+                controls::Disable(!canRemove);
+                if (controls::Button("X")) {
                     shape.points.erase(shape.points.begin() + static_cast<std::ptrdiff_t>(i));
                     shapeDirty = true;
-                    ImGui::EndDisabled();
-                    ImGui::PopID();
+                    controls::Enable();
+                    controls::Pop();
                     break;
                 }
-                ImGui::EndDisabled();
-                ImGui::PopID();
+                controls::Enable();
+                controls::Pop();
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::EndChild();
+#endif
         }
         std::string validation;
         const bool valid = tour::ValidShape(shape, validation);
         if (!valid)
-            ImGui::TextWrapped("Invalid shape: %s", validation.c_str());
-        ImGui::BeginDisabled(!shapeDirty || !valid);
-        if (ImGui::Button("Save shape")) {
+            controls::Note("Invalid shape: %s", validation.c_str());
+        controls::Disable(!shapeDirty || !valid);
+        if (controls::Button("Save shape")) {
             // Only this authored source file is written; no cooked
             // geometry or GPU resource is modified by the inspector.
             std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -402,11 +483,13 @@ void EditorApp::DrawAssetGenericPage() {
                 Log("Failed to save shape: " + path.generic_string());
             }
         }
-        ImGui::EndDisabled();
+        controls::Enable();
         if (shape.kind != tour::ShapeKind::Spline && shape.kind != tour::ShapeKind::PointCloud) {
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::BeginDisabled(!valid || shapeDirty);
-            if (ImGui::Button("Export OBJ...")) {
+#endif
+            controls::Disable(!valid || shapeDirty);
+            if (controls::Button("Export OBJ...")) {
                 std::string obj, exportError;
                 const fs::path destination =
                     UniqueAssetCreatePath(path.parent_path(), path.stem().string(), ".obj");
@@ -422,10 +505,12 @@ void EditorApp::DrawAssetGenericPage() {
                     Log("OBJ export failed: " + exportError);
                 }
             }
-            ImGui::EndDisabled();
+            controls::Enable();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Revert")) {
+#endif
+        if (controls::Button("Revert")) {
             shapeLoaded = tour::ParseShapeAsset(preview.text, shape, shapeError);
             shapeDirty = false;
         }
@@ -435,11 +520,20 @@ void EditorApp::DrawAssetGenericPage() {
         ::tour::SpriteSet sheet;
         std::string parseError;
         if (!::tour::ParseSpriteSetText(preview.text, sheet, parseError)) {
-            ImGui::TextWrapped("SpriteSet error: %s", parseError.c_str());
+            controls::Note("SpriteSet error: %s", parseError.c_str());
         } else {
-            ImGui::Text("Texture: %s (%u x %u)", sheet.texture.c_str(), sheet.width, sheet.height);
-            ImGui::Text(
+            controls::Note(
+                "Texture: %s (%u x %u)", sheet.texture.c_str(), sheet.width, sheet.height);
+            controls::Note(
                 "%zu sprites / %zu animations", sheet.sprites.size(), sheet.animations.size());
+#ifdef EDITOR_NATIVE_TOOLS
+            const float scale = 360.f / float(std::max(sheet.width, sheet.height));
+            native::Plot plot{std::max(1, int(sheet.width * scale)),
+                              std::max(1, int(sheet.height * scale))};
+            auto* draw = &plot;
+            ImVec2 origin{};
+            std::vector<native::Row> sprites;
+#else
             const float width = std::min(360.0f, ImGui::GetContentRegionAvail().x);
             const float scale = width / float(sheet.width);
             const float height = float(sheet.height) * scale;
@@ -447,14 +541,29 @@ void EditorApp::DrawAssetGenericPage() {
             ImDrawList* draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(
                 origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(28, 31, 37, 255));
+#endif
             for (const auto& sprite : sheet.sprites) {
                 const auto& r = sprite.rect;
                 const ImVec2 a(origin.x + r.x * scale, origin.y + r.y * scale);
                 const ImVec2 b(a.x + r.width * scale, a.y + r.height * scale);
                 draw->AddRect(a, b, IM_COL32(120, 220, 170, 255));
+#ifdef EDITOR_NATIVE_TOOLS
+                char box[90], pivot[64];
+                std::snprintf(box, sizeof box, "%u,%u %ux%u", r.x, r.y, r.width, r.height);
+                std::snprintf(pivot, sizeof pivot, "%.2f, %.2f", sprite.pivotX, sprite.pivotY);
+                sprites.push_back({sprite.name, {sprite.name, box, pivot}});
+#else
                 if (r.width * scale >= 40)
                     draw->AddText(a, IM_COL32(235, 240, 245, 255), sprite.name.c_str());
+#endif
             }
+#ifdef EDITOR_NATIVE_TOOLS
+            plot.Present("Atlas");
+            controls::Form().List("Sprites",
+                                  {{"Sprite", 110}, {"Rectangle", 114}, {"Pivot", 90}},
+                                  std::move(sprites),
+                                  7);
+#else
             ImGui::Dummy(ImVec2(width, height));
             if (ImGui::BeginTable("##sprites",
                                   3,
@@ -467,38 +576,45 @@ void EditorApp::DrawAssetGenericPage() {
                 for (const auto& sprite : sheet.sprites) {
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(sprite.name.c_str());
+                    controls::Note("%s", sprite.name.c_str());
                     ImGui::TableNextColumn();
-                    ImGui::Text("%u,%u %ux%u",
-                                sprite.rect.x,
-                                sprite.rect.y,
-                                sprite.rect.width,
-                                sprite.rect.height);
+                    controls::Note("%u,%u %ux%u",
+                                   sprite.rect.x,
+                                   sprite.rect.y,
+                                   sprite.rect.width,
+                                   sprite.rect.height);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%.2f, %.2f", sprite.pivotX, sprite.pivotY);
+                    controls::Note("%.2f, %.2f", sprite.pivotX, sprite.pivotY);
                 }
                 ImGui::EndTable();
             }
+#endif
         }
     }
-    if (path.extension() == ".audiograph" && ImGui::Button("Edit audio graph..."))
+    if (path.extension() == ".audiograph" && controls::Button("Edit audio graph..."))
         m_audioGraph.Open({m_assetDb, m_projectRoot}, path);
-    if (path.extension() == ".procedural" && ImGui::Button("Edit procedural graph..."))
+    if (path.extension() == ".procedural" && controls::Button("Edit procedural graph..."))
         m_proceduralGraph.OpenSource(path.generic_string());
     if (path.extension() == ".statemachine") {
-        if (ImGui::Button("Edit state machine graph...")) {
+        if (controls::Button("Edit state machine graph...")) {
             if (!m_stateGraph.show || m_stateGraph.Path() != path.string())
                 m_stateGraph.Open(path.string());
             m_stateGraph.show = true;
         }
         if (m_stateGraph.Dirty() && m_stateGraph.Path() == path.string())
-            ImGui::TextDisabled("This graph has unsaved edits in the graph window.");
+            controls::Note("This graph has unsaved edits in the graph window.");
     }
-    ImGui::TextDisabled("Text preview (read-only)%s", preview.truncated ? " - first 64 KiB" : "");
+    controls::Note("Text preview (read-only)%s", preview.truncated ? " - first 64 KiB" : "");
+#ifdef EDITOR_NATIVE_TOOLS
+    controls::Form().Readonly("Text preview", preview.text);
+#else
     ImGui::BeginChild(
         "##assettextpreview", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::TextUnformatted(preview.text.c_str(), preview.text.c_str() + preview.text.size());
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::EndChild();
+#endif
+#endif
 }
 
 void EditorApp::DrawAssetReadonlyPage() {
@@ -601,39 +717,42 @@ void EditorApp::DrawAssetReadonlyPage() {
         smvk::assets::TextureAsset& t = *m_assetInspectTex;
         const TextureSourceInfo& info = m_assetInspectTexInfo;
         const bool infoOk = m_assetInspectTexInfoOk;
-        ImGui::Text("Texture asset: '%s'",
-                    t.name.empty() ? std::filesystem::path(m_assetsSel).stem().string().c_str()
-                                   : t.name.c_str());
-        ImGui::TextDisabled("guid %s", t.guid.c_str());
-        ImGui::TextDisabled("source %s (%s)",
-                            t.source.c_str(),
-                            infoOk ? (info.isKtx2 ? "KTX2" : "LDR image") : "not probeable");
+        controls::Note("Texture asset: '%s'",
+                       t.name.empty() ? std::filesystem::path(m_assetsSel).stem().string().c_str()
+                                      : t.name.c_str());
+        controls::Note("guid %s", t.guid.c_str());
+        controls::Note("source %s (%s)",
+                       t.source.c_str(),
+                       infoOk ? (info.isKtx2 ? "KTX2" : "LDR image") : "not probeable");
         if (infoOk)
-            ImGui::TextDisabled(
+            controls::Note(
                 "%ux%u%s",
                 info.width,
                 info.height,
                 info.isKtx2 ? ""
                             : (info.components ? (info.components == 4 ? " RGBA" : " RGB") : ""));
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (infoOk && info.isKtx2) {
             // The .ktx2 pre-decided these in its header — read-only rows.
-            ImGui::TextDisabled("colorSpace: %s (from the .ktx2 header)",
-                                info.srgb ? "sRGB" : "linear");
-            ImGui::TextDisabled("format: %s (vkFormat %u)",
-                                info.bcn ? "BCn block-compressed"
-                                         : (info.vkFormat == 37
-                                                ? "rgba8"
-                                                : (info.vkFormat == 43 ? "rgba8 sRGB" : "other")),
-                                info.vkFormat);
+            controls::Note("colorSpace: %s (from the .ktx2 header)", info.srgb ? "sRGB" : "linear");
+            controls::Note("format: %s (vkFormat %u)",
+                           info.bcn ? "BCn block-compressed"
+                                    : (info.vkFormat == 37
+                                           ? "rgba8"
+                                           : (info.vkFormat == 43 ? "rgba8 sRGB" : "other")),
+                           info.vkFormat);
             if (info.basis)
-                ImGui::TextDisabled("payload: Basis-family (the cook "
-                                    "transcodes to per-semantic BCn)");
-            ImGui::TextDisabled("mip levels: %u (the .ktx2 chain)", info.mipLevels);
+                controls::Note("payload: Basis-family (the cook "
+                               "transcodes to per-semantic BCn)");
+            controls::Note("mip levels: %u (the .ktx2 chain)", info.mipLevels);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::Separator();
-            ImGui::TextWrapped("The KTX2 source carries its own encoding: "
-                               "colorSpace, format and mip levels are read-only. The "
-                               "sampler rows still apply.");
+#endif
+            controls::Note("The KTX2 source carries its own encoding: "
+                           "colorSpace, format and mip levels are read-only. The "
+                           "sampler rows still apply.");
         } else {
             // LDR source: the import settings ARE the authoring (the
             // sampler rows below are shared with KTX2 sources).
@@ -641,8 +760,10 @@ void EditorApp::DrawAssetReadonlyPage() {
             {
                 const char* items[] = {"sRGB (color)", "linear (data)"};
                 int cs = t.colorspace == 1 ? 1 : 0;
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::Combo("colorSpace##texasset", &cs, items, 2)) {
+#endif
+                if (controls::Choice("colorSpace##texasset", &cs, items, 2)) {
                     t.colorspace = cs;
                     changed = true;
                 }
@@ -655,16 +776,20 @@ void EditorApp::DrawAssetReadonlyPage() {
                                        "bc5 (RG)",
                                        "bc7 (RGBA hq)"};
                 int fmt = std::clamp(t.format, 0, 5);
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::Combo("format##texasset", &fmt, items, 6)) {
+#endif
+                if (controls::Choice("format##texasset", &fmt, items, 6)) {
                     t.format = fmt;
                     changed = true;
                 }
             }
             {
                 int mips = t.mipLevels;
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::InputInt("mip levels (0 = auto)##texasset", &mips, 1, 1)) {
+#endif
+                if (controls::Integer("Mip levels (0 = auto)##texasset", &mips)) {
                     t.mipLevels = std::clamp(mips, 0, 32);
                     changed = true;
                 }
@@ -684,8 +809,10 @@ void EditorApp::DrawAssetReadonlyPage() {
         {
             const char* items[] = {"linear", "nearest"};
             int f = t.filter != 0 ? 1 : 0;
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::Combo("filter##texassetsmp", &f, items, 2)) {
+#endif
+            if (controls::Choice("filter##texassetsmp", &f, items, 2)) {
                 t.filter = f;
                 std::string serr;
                 if (smvk::assets::SaveTextureAsset(m_assetsSel, t, serr))
@@ -694,8 +821,10 @@ void EditorApp::DrawAssetReadonlyPage() {
             }
             const char* wraps[] = {"repeat", "clamp", "mirror"};
             int w = std::clamp(t.wrap, 0, 2);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::Combo("wrap##texassetsmp", &w, wraps, 3)) {
+#endif
+            if (controls::Choice("wrap##texassetsmp", &w, wraps, 3)) {
                 t.wrap = w;
                 std::string serr;
                 if (smvk::assets::SaveTextureAsset(m_assetsSel, t, serr))
@@ -703,85 +832,109 @@ void EditorApp::DrawAssetReadonlyPage() {
                         std::filesystem::path(m_assetsSel).filename().string() + " (sampler).");
             }
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextWrapped("Materials reference this asset by file name: "
-                           "tex.baseColor=<name>.texture in a .material (the import "
-                           "routes through these settings). The cook embeds the "
-                           "converted payload as KTX2 in the pak.");
+#endif
+        controls::Note("Materials reference this asset by file name: "
+                       "tex.baseColor=<name>.texture in a .material (the import "
+                       "routes through these settings). The cook embeds the "
+                       "converted payload as KTX2 in the pak.");
         return;
     }
-    ImGui::TextDisabled("Asset (read-only) - edits happen on scenes");
+    controls::Note("Asset (read-only) - edits happen on scenes");
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     if (m_assetInspectMat) {
         const smvk::assets::MaterialAsset& m = *m_assetInspectMat;
-        ImGui::Text("Material: '%s'", m.name.c_str());
-        ImGui::TextDisabled("guid %s", m.guid.c_str());
+        controls::Note("Material: '%s'", m.name.c_str());
+        controls::Note("guid %s", m.guid.c_str());
         const glm::vec4& bc = m.info.baseColorFactor;
+#ifdef EDITOR_NATIVE_TOOLS
+        controls::Form().Swatch("Base color", glm::packUnorm4x8(glm::vec4(glm::vec3(bc), 1.f)));
+#else
         ImGui::ColorEdit4("Base color##ro",
                           const_cast<float*>(&bc.x),
                           ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoPicker |
                               ImGuiColorEditFlags_NoAlpha);
-        ImGui::TextDisabled(
+#endif
+        controls::Note(
             "metallic: %.2f  roughness: %.2f", m.info.metallicFactor, m.info.roughnessFactor);
         const glm::vec3& em = m.info.emissiveFactor;
+#ifdef EDITOR_NATIVE_TOOLS
+        controls::Form().Swatch("Emissive", glm::packUnorm4x8(glm::vec4(glm::vec3(em), 1.f)));
+#else
         ImGui::ColorEdit3("Emissive##ro",
                           const_cast<float*>(&em.x),
                           ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoPicker);
+#endif
         const char* alpha = (m.info.alphaMode == tour::AlphaMode::Mask)    ? "mask"
                             : (m.info.alphaMode == tour::AlphaMode::Blend) ? "blend"
                                                                            : "opaque";
-        ImGui::TextDisabled("alpha: %s (%.2f cutoff)  %s",
-                            alpha,
-                            m.info.alphaCutoff,
-                            m.info.doubleSided ? "double-sided" : "single-sided");
+        controls::Note("alpha: %s (%.2f cutoff)  %s",
+                       alpha,
+                       m.info.alphaCutoff,
+                       m.info.doubleSided ? "double-sided" : "single-sided");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::Text("Textures");
+#endif
+        controls::Note("Textures");
         auto tex = [&](const char* slot, const smvk::assets::MaterialAsset::TexRef& t) {
-            ImGui::TextDisabled("%-18s %s", slot, t.path.empty() ? "-" : t.path.c_str());
+            controls::Note("%-18s %s", slot, t.path.empty() ? "-" : t.path.c_str());
         };
         tex("baseColor", m.baseColor);
         tex("metallicRoughness", m.metallicRoughness);
         tex("normal", m.normalTex);
         tex("occlusion", m.occlusion);
         tex("emissive", m.emissiveTex);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextDisabled("Assign: drag onto a viewport (selection) or "
-                            "use a scene's material override.");
+#endif
+        controls::Note("Assign: drag onto a viewport (selection) or "
+                       "use a scene's material override.");
     } else if (m_assetInspectMesh) {
         const smvk::assets::MeshAsset& k = *m_assetInspectMesh;
-        ImGui::Text("Mesh: '%s'", std::filesystem::path(m_assetsSel).stem().string().c_str());
+        controls::Note("Mesh: '%s'", std::filesystem::path(m_assetsSel).stem().string().c_str());
         uint64_t tris = 0, verts = 0;
         for (const auto& g : k.geometry) {
             verts += g.positions.size();
             tris += g.indices.size() / 3;
         }
-        ImGui::TextDisabled("%u nodes, %u instances, %zu blobs, "
-                            "%llu verts, %llu tris",
-                            uint32_t(k.nodes.size()),
-                            uint32_t(k.instances.size()),
-                            k.geometry.size(),
-                            (unsigned long long)verts,
-                            (unsigned long long)tris);
+        controls::Note("%u nodes, %u instances, %zu blobs, "
+                       "%llu verts, %llu tris",
+                       uint32_t(k.nodes.size()),
+                       uint32_t(k.instances.size()),
+                       k.geometry.size(),
+                       (unsigned long long)verts,
+                       (unsigned long long)tris);
         uint32_t lights = uint32_t(k.lights.size());
         uint32_t cams = uint32_t(k.cameras.size());
-        ImGui::TextDisabled("%u light(s), %u camera(s)", lights, cams);
+        controls::Note("%u light(s), %u camera(s)", lights, cams);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::Text("NodeLinks (first 32)");
+#endif
+        controls::Note("NodeLinks (first 32)");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::BeginChild("##meshnodes", ImVec2(0, 0), true);
+#endif
         const size_t n = std::min(k.nodes.size(), size_t(32));
         for (size_t i = 0; i < n; ++i) {
-            ImGui::TextDisabled("%2zu p%-4d %s",
-                                i,
-                                k.nodes[i].parent,
-                                k.names[i].empty() ? "(node)" : k.names[i].c_str());
+            controls::Note("%2zu p%-4d %s",
+                           i,
+                           k.nodes[i].parent,
+                           k.names[i].empty() ? "(node)" : k.names[i].c_str());
         }
         if (k.nodes.size() > n)
-            ImGui::TextDisabled("... (%zu more)", k.nodes.size() - n);
+            controls::Note("... (%zu more)", k.nodes.size() - n);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::EndChild();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::TextDisabled("Drop onto a viewport to add a scene "
-                            "reference; the tour binds it by GUID.");
-        if (m_world && !m_cookRunning && ImGui::Button("Add to scene")) {
+#endif
+        controls::Note("Drop onto a viewport to add a scene "
+                       "reference; the tour binds it by GUID.");
+        if (m_world && !m_cookRunning && controls::Button("Add to scene")) {
             if (AddSceneReference(m_assetsSel, {}, true))
                 Log("Assets: added geometry asset '" + m_assetsSel + "' (asset bind).");
         }
@@ -790,88 +943,96 @@ void EditorApp::DrawAssetReadonlyPage() {
         // that fills the blob is the follow-up — this page only reports
         // WHAT would bake and WHERE the result points.
         const smvk::cook::GiCookAsset& c = *m_assetInspectGiCook;
-        ImGui::Text("GI cook: '%s'", c.name.c_str());
-        ImGui::TextDisabled("guid %s", c.guid.c_str());
-        ImGui::TextDisabled("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
-        ImGui::TextDisabled("convex volumes: %s   (the world-field "
-                            "flag is retired with the octree)",
-                            c.giVolumes ? "on" : "off");
+        controls::Note("GI cook: '%s'", c.name.c_str());
+        controls::Note("guid %s", c.guid.c_str());
+        controls::Note("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
+        controls::Note("convex volumes: %s   (the world-field "
+                       "flag is retired with the octree)",
+                       c.giVolumes ? "on" : "off");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (c.blobGuid.empty()) {
-            ImGui::TextDisabled("blob: unbaked (no result yet)");
+            controls::Note("blob: unbaked (no result yet)");
         } else {
             const bool stale = smvk::cook::GiCookBlobStale(c);
-            ImGui::TextDisabled("blob: %s (%s)%s",
-                                c.blobGuid.c_str(),
-                                c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
-                                stale ? "  STALE (settings changed)" : "  fresh");
+            controls::Note("blob: %s (%s)%s",
+                           c.blobGuid.c_str(),
+                           c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
+                           stale ? "  STALE (settings changed)" : "  fresh");
         }
     } else if (m_assetInspectLmCook) {
         // Lightmap cook asset (settings + blob result): same contract —
         // the atlas bake that fills the blob is the follow-up.
         const smvk::cook::LightmapCookAsset& c = *m_assetInspectLmCook;
-        ImGui::Text("Lightmap cook: '%s'", c.name.c_str());
-        ImGui::TextDisabled("guid %s", c.guid.c_str());
-        ImGui::TextDisabled("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
-        ImGui::TextDisabled("density: %.3f m/texel  lobes: %u", c.lmMetersPerTexel, c.lmLobes);
-        ImGui::TextDisabled(
+        controls::Note("Lightmap cook: '%s'", c.name.c_str());
+        controls::Note("guid %s", c.guid.c_str());
+        controls::Note("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
+        controls::Note("density: %.3f m/texel  lobes: %u", c.lmMetersPerTexel, c.lmLobes);
+        controls::Note(
             "atlas width: %u  rays: %u  proxy: %d", c.lmAtlasWidth, c.lmRays, c.lmProxyRes);
         if (c.lmExcludeSmall > 0.0f || !c.lmExcludeKw.empty()) {
-            ImGui::TextDisabled(
+            controls::Note(
                 "exclude: small < %.3f  kw: '%s'", c.lmExcludeSmall, c.lmExcludeKw.c_str());
         }
-        ImGui::TextDisabled("sun: az %.1f el %.1f int %.0f  sky %.0f",
-                            c.sunAzimuth,
-                            c.sunElevation,
-                            c.sunIntensity,
-                            c.skyIntensity);
+        controls::Note("sun: az %.1f el %.1f int %.0f  sky %.0f",
+                       c.sunAzimuth,
+                       c.sunElevation,
+                       c.sunIntensity,
+                       c.skyIntensity);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (c.blobGuid.empty()) {
-            ImGui::TextDisabled("blob: unbaked (no result yet)");
+            controls::Note("blob: unbaked (no result yet)");
         } else {
             const bool stale = smvk::cook::LightmapCookBlobStale(c);
-            ImGui::TextDisabled("blob: %s (%s)%s",
-                                c.blobGuid.c_str(),
-                                c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
-                                stale ? "  STALE (settings changed)" : "  fresh");
+            controls::Note("blob: %s (%s)%s",
+                           c.blobGuid.c_str(),
+                           c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
+                           stale ? "  STALE (settings changed)" : "  fresh");
         }
     } else if (m_assetInspectCubemap) {
         const smvk::cook::CubemapAsset& c = *m_assetInspectCubemap;
-        ImGui::Text("Cubemap: '%s'", c.name.c_str());
-        ImGui::TextDisabled("guid %s", c.guid.c_str());
-        ImGui::TextDisabled("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
-        ImGui::TextDisabled("capture: %s  size: %d  rays: %d",
-                            c.capture.empty() ? "(scene stem)" : c.capture.c_str(),
-                            c.size,
-                            c.rays);
+        controls::Note("Cubemap: '%s'", c.name.c_str());
+        controls::Note("guid %s", c.guid.c_str());
+        controls::Note("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
+        controls::Note("capture: %s  size: %d  rays: %d",
+                       c.capture.empty() ? "(scene stem)" : c.capture.c_str(),
+                       c.size,
+                       c.rays);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (c.blobGuid.empty()) {
-            ImGui::TextDisabled("blob: unbaked (no result yet)");
+            controls::Note("blob: unbaked (no result yet)");
         } else {
             const bool stale = smvk::cook::CubemapBlobStale(c);
-            ImGui::TextDisabled("blob: %s (%s)%s",
-                                c.blobGuid.c_str(),
-                                c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
-                                stale ? "  STALE (settings changed)" : "  fresh");
+            controls::Note("blob: %s (%s)%s",
+                           c.blobGuid.c_str(),
+                           c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
+                           stale ? "  STALE (settings changed)" : "  fresh");
         }
     } else if (m_assetInspectGivolume) {
         const smvk::cook::GivolumeAsset& c = *m_assetInspectGivolume;
-        ImGui::Text("GI volume: '%s'", c.name.c_str());
-        ImGui::TextDisabled("guid %s", c.guid.c_str());
-        ImGui::TextDisabled("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
-        ImGui::TextDisabled("node: %u  priority: %u", c.node, c.priority);
+        controls::Note("GI volume: '%s'", c.name.c_str());
+        controls::Note("guid %s", c.guid.c_str());
+        controls::Note("scene: %s", c.scene.empty() ? "(unbound)" : c.scene.c_str());
+        controls::Note("node: %u  priority: %u", c.node, c.priority);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (c.blobGuid.empty()) {
-            ImGui::TextDisabled("blob: unbaked (no result yet)");
+            controls::Note("blob: unbaked (no result yet)");
         } else {
             const bool stale = smvk::cook::GivolumeBlobStale(c);
-            ImGui::TextDisabled("blob: %s (%s)%s",
-                                c.blobGuid.c_str(),
-                                c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
-                                stale ? "  STALE (settings changed)" : "  fresh");
+            controls::Note("blob: %s (%s)%s",
+                           c.blobGuid.c_str(),
+                           c.blobPath.empty() ? "no path" : c.blobPath.c_str(),
+                           stale ? "  STALE (settings changed)" : "  fresh");
         }
     } else {
-        ImGui::TextDisabled("(asset load failed - see the console)");
+        controls::Note("(asset load failed - see the console)");
     }
 }
 
@@ -883,9 +1044,11 @@ void EditorApp::DrawImportableTexturePage() {
     // wrap) from here on. A project is required (the .texture lands
     // beside the source, adopted into the assetdb).
     namespace fs = std::filesystem;
-    ImGui::Text("Texture source: '%s'", fs::path(m_assetsSel).filename().string().c_str());
-    ImGui::TextDisabled("%s", m_assetsSel.c_str());
+    controls::Note("Texture source: '%s'", fs::path(m_assetsSel).filename().string().c_str());
+    controls::Note("%s", ProjectRelativePath(m_assetsSel).c_str());
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     // Probe on selection change (cached like the asset pages).
     if (m_assetInspectPath != m_assetsSel) {
         m_assetInspectPath = m_assetsSel;
@@ -903,30 +1066,32 @@ void EditorApp::DrawImportableTexturePage() {
     }
     if (m_assetInspectTexInfoOk) {
         const TextureSourceInfo& info = m_assetInspectTexInfo;
-        ImGui::TextDisabled("%ux%u %s",
-                            info.width,
-                            info.height,
-                            info.isKtx2 ? "KTX2 (settings read-only at import)"
-                                        : (info.components == 4 ? "RGBA" : "RGB"));
-        ImGui::TextWrapped("Importing wraps this source in a .texture "
-                           "asset: import settings (colorSpace, format, mip levels, "
-                           "filter, wrap) %s, identity (.meta + assetdb), and "
-                           "materials reference it as tex.<slot>=<name>.texture.",
-                           info.isKtx2 ? "read from the .ktx2 header (it pre-decided them)"
-                                       : "you author in the Inspector after the import");
+        controls::Note("%ux%u %s",
+                       info.width,
+                       info.height,
+                       info.isKtx2 ? "KTX2 (settings read-only at import)"
+                                   : (info.components == 4 ? "RGBA" : "RGB"));
+        controls::Note("Importing wraps this source in a .texture "
+                       "asset: import settings (colorSpace, format, mip levels, "
+                       "filter, wrap) %s, identity (.meta + assetdb), and "
+                       "materials reference it as tex.<slot>=<name>.texture.",
+                       info.isKtx2 ? "read from the .ktx2 header (it pre-decided them)"
+                                   : "you author in the Inspector after the import");
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
-    ImGui::BeginDisabled(m_projectRoot.empty());
-    if (ImGui::Button("Import as .texture")) {
+#endif
+    controls::Disable(m_projectRoot.empty());
+    if (controls::Button("Import as .texture")) {
         // The .texture lands beside the source (same dir — the copy in
         // CreateTextureAsset is a no-op for an in-project file).
         const std::string dir = fs::path(m_assetsSel).parent_path().generic_string();
         CreateTextureAsset(m_assetsSel, dir);
     }
-    ImGui::EndDisabled();
-    if (m_projectRoot.empty() && ImGui::IsItemHovered())
-        ImGui::SetTooltip("Open or create a project first (File > New / "
-                          "Open Project...).");
+    controls::Enable();
+    if (m_projectRoot.empty())
+        controls::Hint("Open or create a project first (File > New / "
+                       "Open Project...).");
 }
 
 // DCC edits the authoring file; the explicit build stage exports
