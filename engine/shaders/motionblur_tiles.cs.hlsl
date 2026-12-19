@@ -11,10 +11,8 @@
 // one texel per tile, xy = velocity in UV).
 //
 // Phase B (motionblur_tiledilate.cs.hlsl) max-filters this map over the
-// 5x5 tile neighborhood; the gather (motionblur.frag.hlsl) then lets any
-// pixel adopt the tile velocity when it beats its own, so revealed
-// background streaks with the foreground that vacated it instead of
-// staying sharp around silhouettes (CoD:AW-style tile dilation).
+// 5x5 tile neighborhood. The gather checks for matching motion within
+// the shutter span before extending a silhouette into its background.
 //
 // Tile size MUST match kMotionBlurTilePixels (16) in
 // Engine/Rendergraph/motionblur.h and [numthreads] here.

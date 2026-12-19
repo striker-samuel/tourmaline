@@ -9,10 +9,8 @@
 // ~+-40px reach, matching the default 24px blur clamp (larger radii
 // still streak, just with the closer rings' velocities).
 //
-// The gather (motionblur.frag.hlsl) point-Loads this map per pixel and
-// adopts the tile velocity when it beats the pixel's own — the CoD:AW
-// tile-dilation trick that makes background around moving silhouettes
-// streak instead of popping sharp.
+// The gather uses the dilated maximum to check the shutter endpoints.
+// Only nearby motion can extend a silhouette into adjacent pixels.
 //
 // C++ mirror: smvk::MotionBlurTileDilatePush in motionblur.h (16 bytes).
 

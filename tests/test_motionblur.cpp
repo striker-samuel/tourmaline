@@ -14,10 +14,8 @@
 //   2. Tile dilation (phase B): the 5x5 neighborhood max propagates the
 //      mover's velocity two tiles out, no further; the longest neighbor
 //      wins.
-//   3. Gather: a still background pixel inside a dilated fast tile
-//      adopts the tile velocity (the CoD:AW fix for sharp halos around
-//      moving silhouettes), while a pixel whose own velocity beats the
-//      tile keeps its own (clamped to maxRadius).
+//   3. Gather: a moving silhouette extends only as far as the shutter
+//      allows. Unrelated background and faster pixels keep their own blur.
 //   4. IGN (Jimenez 2014, CoD:AW): deterministic, in [0,1), well
 //      distributed; the (i + ign)/n - 0.5 tap phase keeps every tap
 //      inside [-0.5, +0.5) and the box average unbiased on flat fields.
@@ -160,14 +158,28 @@ float Gather(const Image& img,
              bool hasTile,
              Vec2 tilePx,
              uint32_t n,
-             float maxRadius) {
+             float maxRadius,
+             Vec2 endpointA = {},
+             Vec2 endpointB = {}) {
     Vec2 v = ownPx;
     float len = v.Len();
     if (hasTile) {
         const float tileLen = tilePx.Len();
-        if (tileLen > len) {
-            v = tilePx;
-            len = tileLen;
+        if (tileLen > len + .5f && maxRadius > 0) {
+            auto projected = [&](Vec2 velocity) {
+                return (velocity.x * tilePx.x + velocity.y * tilePx.y) / tileLen;
+            };
+            const float reach =
+                std::max(std::abs(projected(endpointA)), std::abs(projected(endpointB)));
+            if (std::isfinite(reach)) {
+                const float t =
+                    std::clamp(((reach - len) / (tileLen - len) - .55f) / .35f, 0.f, 1.f);
+                const float support = t * t * (3.f - 2.f * t);
+                const float sign = projected(ownPx) < 0.f ? -1.f : 1.f;
+                v.x += (sign * tilePx.x - v.x) * support;
+                v.y += (sign * tilePx.y - v.y) * support;
+                len = v.Len();
+            }
         }
     }
     if (len < 0.5f || n == 1 || maxRadius <= 0.0f)
@@ -256,10 +268,16 @@ void TestGatherBackgroundAdoptsTile() {
     constexpr float kRadius = 24.0f;
     const Vec2 tilePx{16.0f, 0.0f};
     // Pixel just left of the step, tile velocity carries it across.
-    const float blurred = Gather(img, 31, 32, Vec2{}, true, tilePx, kTaps, kRadius);
+    const float blurred = Gather(img, 31, 32, Vec2{}, true, tilePx, kTaps, kRadius, {}, tilePx);
     const float sharp = Gather(img, 31, 32, Vec2{}, false, Vec2{}, kTaps, kRadius);
     Check(sharp == 0.0f, "motionblur.no-tile-still-pixel-sharp");
     Check(blurred > 0.1f && blurred < 0.9f, "motionblur.background-adopts-tile-velocity");
+    Check(Gather(img, 31, 32, {}, true, tilePx, kTaps, kRadius) == sharp,
+          "motionblur.distant-mover-leaves-horizon-sharp");
+    Check(Gather(img, 31, 32, {}, true, tilePx, kTaps, kRadius, {0, 16}, {0, -16}) == sharp,
+          "motionblur.cross-motion-does-not-smear-horizon");
+    Check(Gather(img, 31, 32, {}, true, tilePx, kTaps, kRadius, {-16, 0}, {}) == blurred,
+          "motionblur.opposite-endpoint-reaches-background");
     // Adoption == running the same gather with the tile velocity as own.
     const float asOwn = Gather(img, 31, 32, tilePx, false, Vec2{}, kTaps, kRadius);
     Check(std::abs(blurred - asOwn) < 1e-6f, "motionblur.tile-adoption-equivalent");

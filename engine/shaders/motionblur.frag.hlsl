@@ -67,25 +67,35 @@ PSOut mainPS(PSIn IN)
     float2 vPx = vUv / max(mp.texelSize, float2(1e-6, 1e-6));
     float lenPx = length(vPx);
 
-    // Tile dilation (CoD:AW): the dilated tile map carries the max
-    // velocity of the 5x5 tile neighborhood (jitter-stripped + scaled
-    // by phase A, same domain as vUv). Adopting it when it beats the
-    // pixel's own makes revealed background streak with the foreground
-    // that vacated it, instead of staying sharp around silhouettes.
+    // A tile maximum proposes a streak direction. Its source may be two
+    // tiles away, beyond the shutter span. Check for matching motion at
+    // either endpoint before extending a foreground silhouette across sky.
     if (mp.tileVelTextureIndex != 0xffffffff)
     {
         Texture2D tileVel = textures[NonUniformResourceIndex(mp.tileVelTextureIndex)];
-        int2 tileId = clamp(int2(floor(IN.uv * mp.tileScale)), int2(0, 0),
+        // Phase A uses fixed 16x16 groups, including the partial edge tile.
+        int2 tileId = clamp(int2(IN.uv / mp.texelSize) / 16, int2(0, 0),
             int2(mp.tileScale) - 1);
         float2 vTileUv = tileVel.Load(int3(tileId, 0)).xy;
         if (isfinite(vTileUv.x + vTileUv.y))
         {
             float2 vTilePx = vTileUv / max(mp.texelSize, float2(1e-6, 1e-6));
             float lenTilePx = length(vTilePx);
-            if (lenTilePx > lenPx)
+            [branch] if (lenTilePx > lenPx + 0.5f && mp.maxRadiusPx > 0.0f)
             {
-                vPx = vTilePx;
-                lenPx = lenTilePx;
+                float2 axis = vTilePx / lenTilePx;
+                float2 halfSpan = 0.5f * min(mp.maxRadiusPx, lenTilePx) * axis * mp.texelSize;
+                float2 a = motionTex.SampleLevel(smp, IN.uv - halfSpan, 0).rg - mp.jitterDelta;
+                float2 b = motionTex.SampleLevel(smp, IN.uv + halfSpan, 0).rg - mp.jitterDelta;
+                float2 project = axis * mp.velocityScale / mp.texelSize;
+                float reach = max(abs(dot(a, project)), abs(dot(b, project)));
+                float support = smoothstep(0.55f, 0.9f, (reach - lenPx) / (lenTilePx - lenPx));
+                // The shutter is symmetric, so align opposite signs before blending.
+                if (isfinite(reach))
+                {
+                    vPx = lerp(vPx, dot(vPx, vTilePx) < 0.f ? -vTilePx : vTilePx, support);
+                    lenPx = length(vPx);
+                }
             }
         }
     }

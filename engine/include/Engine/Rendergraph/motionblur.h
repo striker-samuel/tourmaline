@@ -20,9 +20,8 @@
 // style): a compute phase reduces each 16x16 tile to its max-length
 // velocity (motionblur_tiles.cs.hlsl), a second dilates the max over the
 // 5x5 tile neighborhood (motionblur_tiledilate.cs.hlsl), and the gather
-// adopts the tile velocity when it beats the pixel's own — revealed
-// background streaks with the foreground that vacated it instead of
-// staying sharp around silhouettes. Taps are phase-offset by Call of
+// checks for a faster mover within the local shutter span before
+// extending a silhouette. Taps are phase-offset by Call of
 // Duty interleaved gradient noise (Jimenez 2014) so low tap counts read
 // as grain, not banding. The vector is scaled (shutter strength),
 // clamped to maxRadiusPx, then sampleCount box taps centered on the
@@ -91,7 +90,7 @@ struct MotionBlurPush {
     float jitterDeltaX = 0.0f;
     float jitterDeltaY = 0.0f;
     // Tile-map texel count (xy as floats): pixel -> tile point lookup
-    // (floor(uv * tileScale), clamped). Zero when tiles are off.
+    // (pixel / 16, clamped to tile extents). Zero when tiles are off.
     float tileScaleX = 0.0f;
     float tileScaleY = 0.0f;
 };
@@ -492,7 +491,7 @@ struct MotionBlur {
     //   MotionBlurTileDilate - one thread per tile, max over the 5x5 tile
     //                          neighborhood into the dilated tile map.
     // The gather (AddMotionBlurPass) point-loads the dilated map and
-    // adopts its velocity where it beats the pixel's own. Barriers come
+    // tests motion at the shutter endpoints. Barriers come
     // from the image hints (read: compute/ShaderReadOnly, write:
     // compute/General - same lifecycle as the EVSM blur ping-pong).
     // Returns the LAST pass (the gather depends on its output).
