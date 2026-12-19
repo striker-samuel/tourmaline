@@ -787,6 +787,7 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     geometry.grassAddress = 0;
     geometry.grassCount = 0;
     geometry.drawAddress = 0;
+    geometry.deformationAddress = 0;
     geometry.input = {};
     geometry.output = {};
     geometry.draws = {};
@@ -940,7 +941,12 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     rt.Update(ctx, flight, wanted);
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
-    const float radius = reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f;
+    const auto focus = geometry.deformationFocus;
+    const auto detailEye = focus ? glm::vec3(*focus) : eye;
+    // Keep the diameter below one leaf so the four-leaf bound still holds.
+    const float radius =
+        focus ? std::min(58.f, unit * .47f)
+              : (reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f);
     glm::vec4 planes[6];
     ExtractFrustumPlanes(vp, planes);
     std::vector<lod::Tree> trees;
@@ -980,10 +986,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 const float pixels = step <= pitch ? 0.f : focal * error / distance;
                 // Keep the finest parent stable before local relief fades in.
                 // This feeds the usual morph and 2:1 balancing, even on flat ground.
-                const auto offset = glm::clamp(eye, lo, hi) - eye;
+                const auto offset = glm::clamp(detailEye, lo, hi) - detailEye;
                 const float horizontal = glm::length(glm::vec2(offset.x, offset.z));
                 return std::max(pixels,
-                                lod::RefinementPixels(unit, span, radius, distance, horizontal));
+                                lod::RefinementPixels(
+                                    unit, span, radius, focus ? horizontal : distance, horizontal));
             });
         }
     }
@@ -1001,7 +1008,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             const bool atlasEdge =
                 blocksPerAxis > 64 &&
                 (x == 0 || z == 0 || x + span == lod::Cells || z + span == lod::Cells);
-            const float pad = radius > 0.f && span == 1 ? lod::ReliefBound : 0.f;
+            const float pad = radius > 0.f && span == 1 ? (focus ? 4.f : lod::ReliefBound) : 0.f;
             const glm::vec3 lo(b.min.x + x * unit,
                                (atlasEdge ? b.min.y : node.lo - kSkirtDepth) - pad,
                                b.min.z + z * unit);
@@ -1015,7 +1022,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                   lod::Side | (span << 8) | (edges << 16),
                                   glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f)};
             const auto first = uint32_t(patches.size());
-            const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
+            auto delta = glm::clamp(detailEye, lo, hi) - detailEye;
+            if (focus)
+                delta.y = 0.f;
             if (span == 1 && glm::dot(delta, delta) < radius * radius) {
                 const float step = size / lod::Quads;
                 for (unsigned j = 0; j < lod::Quads; ++j) {
@@ -1280,11 +1289,12 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
             float snowLine = 0.f;
-            uint32_t padding[2]{};
+            uint64_t deformationAddress = 0;
         };
         static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
                       offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48 &&
-                      offsetof(Header, snowLine) == 52);
+                      offsetof(Header, snowLine) == 52 &&
+                      offsetof(Header, deformationAddress) == 56);
         const Header header{address,
                             indirect ? geometry.drawAddress : 0,
                             indirect ? 5u * groups : 0u,
@@ -1292,7 +1302,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                             0,
                             detail->reliefSlots,
                             detail->reliefReady ? reliefMode : 0u,
-                            snowLine};
+                            snowLine,
+                            geometry.deformationAddress};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)

@@ -9,6 +9,7 @@
 #include <Engine/WorldFields/StampDecals.h>
 #include <Engine/WorldFields/SurfaceCompression.h>
 #include <optional>
+#include <vector>
 
 namespace tour {
 struct CompressionPrograms;
@@ -88,6 +89,7 @@ class SurfaceCompressionGpu {
 };
 
 struct World;
+struct TerrainGeometry;
 class CompressionViews {
   public:
     using Pass = SurfaceCompressionGpu::Pass;
@@ -102,6 +104,8 @@ class CompressionViews {
                  bool compatible,
                  bool historyValid);
     void Hint(smvk::RenderPass&, Pass) const;
+    void BindTerrain(smvk::ResourceManager&, smvk::RenderGraph&, uint32_t flight, TerrainGeometry&);
+    void HintTerrain(smvk::RenderPass&) const;
     void Draw(smvk::CommandBuffer&,
               const IRenderer::PushConstants&,
               Pass,
@@ -143,6 +147,14 @@ class CompressionViews {
         bool attached = false, casts = false, hasRay = false;
     };
     std::map<worldchannels::ChannelId, Entry> views_;
+    struct TerrainTable {
+        smvk::Holder<smvk::BufferHandle> gpu;
+        smvk::LogicalBufferHandle logical{};
+        size_t capacity = 0;
+    };
+    std::array<TerrainTable, smvk::limits::MaxFramesInFlight> terrainTables_{};
+    std::vector<smvk::LogicalBufferHandle> terrainReads_;
+    std::vector<std::byte> terrainBytes_;
     std::shared_ptr<CompressionPrograms> programs_;
     smvk::Holder<smvk::ShaderModuleHandle> auditCs_;
     smvk::ShaderProgram auditProgram_;

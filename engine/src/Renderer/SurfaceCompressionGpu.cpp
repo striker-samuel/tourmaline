@@ -5,6 +5,7 @@
 #include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/terrain.h>
 #include <Engine/Utils/shader_library.h>
 #include <cstring>
 
@@ -238,6 +239,8 @@ struct SurfaceCompressionStorage {
                 return false;
         }
         device = &ctx;
+        if (desc.tessellation == SurfaceTessellation::Terrain)
+            return true;
         mesh =
             desc.tessellation == SurfaceTessellation::AdaptiveMesh && smvk::SupportsMeshShaders();
         if (mesh)
@@ -349,7 +352,7 @@ bool SurfaceCompressionGpu::Attach(smvk::ResourceManager& ctx,
             }
             address_[i] = ctx.GetBufferDeviceAddress(resident->fields[i]);
         }
-        if (!resident->mesh) {
+        if (!resident->mesh && surface.Surface().tessellation != SurfaceTessellation::Terrain) {
             indexLogical_ = graph.AddExternalBuffer(resident->indices, "Compression grid");
             if (indexLogical_.empty()) {
                 ReleaseImports(graph);
@@ -393,7 +396,8 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
     }
     // Keep an existing field alive when a view temporarily lacks a matching
     // raster variant. Its next compatible frame consumes any queued contacts.
-    if (!compatible || lit.shaderCount != 2 || gbuffer.shaderCount != 2 ||
+    const bool terrain = field->Surface().tessellation == SurfaceTessellation::Terrain;
+    if (!compatible || (!terrain && (lit.shaderCount != 2 || gbuffer.shaderCount != 2)) ||
         !programs_->InitPrograms(ctx)) {
         if (wasCaster)
             ++shadowRevision_;
@@ -526,6 +530,10 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
     current_ = view.slot;
     epoch_ = view.epoch;
     version_ = view.version;
+    if (terrain) {
+        active_ = true;
+        return true;
+    }
     lit_ = lit;
     gbuffer_ = gbuffer;
     reflection_ = reflection;
@@ -547,7 +555,7 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
 }
 
 bool SurfaceCompressionGpu::Intersects(const smvk::RenderView& view, bool shadow) const {
-    if (!active_)
+    if (!active_ || desc_.tessellation == SurfaceTessellation::Terrain)
         return false;
     const auto basis = glm::mat3_cast(desc_.rotation);
     const auto h = .5f * glm::vec3(desc_.width, desc_.maxDepth + desc_.maxRise, desc_.width);
@@ -566,7 +574,8 @@ bool SurfaceCompressionGpu::Intersects(const smvk::RenderView& view, bool shadow
 }
 
 void SurfaceCompressionGpu::Hint(smvk::RenderPass& pass, Pass kind) const {
-    if (!active_ || (kind == Pass::Shadow && !casts_))
+    if (!active_ || desc_.tessellation == SurfaceTessellation::Terrain ||
+        (kind == Pass::Shadow && !casts_))
         return;
     const auto read =
         Access(storage_->mesh ? smvk::PipelineStageBit_Mesh : smvk::PipelineStageBit_Vertex,
@@ -643,7 +652,8 @@ void CompressionViews::Sync(smvk::ResourceManager& ctx,
     if (world && world->channels)
         world->channels->ForEach<SurfaceCompression>([&](SurfaceCompression& patch) {
             const auto& d = patch.Surface();
-            const auto* mat = world->GetMaterial(d.material);
+            const bool terrain = d.tessellation == SurfaceTessellation::Terrain;
+            const auto* mat = terrain ? nullptr : world->GetMaterial(d.material);
             auto& e = views_[d.id];
             if (!programs_)
                 programs_ = std::make_shared<CompressionPrograms>();
@@ -654,7 +664,7 @@ void CompressionViews::Sync(smvk::ResourceManager& ctx,
             const bool ok = eligible && mat && mat->alphaMode == AlphaMode::Opaque &&
                             mat->shadingModel == ShadingModel::DefaultLit &&
                             world->ShaderFamilyOf(d.material) == MaterialShaderFamily::StandardLit;
-            e.attached = ok && e.gpu.Attach(ctx, graph, patch, ray && e.casts);
+            e.attached = (terrain || ok) && e.gpu.Attach(ctx, graph, patch, ray && e.casts);
             bool hasRay = e.attached && e.gpu.ray_;
             if (hasRay != e.hasRay || (hasRay && e.gpu.replaced_))
                 ++rayRevision_;
@@ -704,17 +714,19 @@ bool CompressionViews::Prepare(smvk::ResourceManager& ctx,
                                bool historyValid) {
     bool ok = true;
     for (auto& [id, e] : views_) {
-        ok &= e.gpu.Prepare(ctx,
-                            graph,
-                            fb,
-                            e.field,
-                            lit,
-                            gbuffer,
-                            reflection,
-                            view,
-                            compatible && e.attached,
-                            historyValid,
-                            e.casts);
+        ok &= e.gpu.Prepare(
+            ctx,
+            graph,
+            fb,
+            e.field,
+            lit,
+            gbuffer,
+            reflection,
+            view,
+            (compatible || e.field->Surface().tessellation == SurfaceTessellation::Terrain) &&
+                e.attached,
+            historyValid,
+            e.casts);
         visible_ |= e.gpu.Visible();
         needsMotion_ |= e.gpu.Visible() && e.gpu.NeedsMotion();
         if (e.gpu.ShadowChanged()) {
@@ -724,6 +736,79 @@ bool CompressionViews::Prepare(smvk::ResourceManager& ctx,
     }
     return ok;
 }
+// Only fields overlapping the refinement disc need to be visible to the
+// terrain shader. Keep the table per flight and import every transitive BDA.
+void CompressionViews::BindTerrain(smvk::ResourceManager& ctx,
+                                   smvk::RenderGraph& graph,
+                                   uint32_t flight,
+                                   TerrainGeometry& geometry) {
+    terrainReads_.clear();
+    geometry.deformationAddress = 0;
+    if (!geometry.deformationFocus || flight >= terrainTables_.size())
+        return;
+    struct Row {
+        glm::vec2 origin;
+        float width;
+        uint32_t side;
+        uint64_t depths, padding;
+    };
+    struct Header {
+        glm::vec4 focus;
+        uint32_t count, padding[3];
+    };
+    static_assert(sizeof(Row) == 32 && offsetof(Row, depths) == 16 && sizeof(Header) == 32 &&
+                  offsetof(Header, count) == 16);
+    Header header{};
+    header.focus = *geometry.deformationFocus;
+    const glm::vec2 centre(header.focus.x, header.focus.z);
+    terrainBytes_.resize(sizeof(Header));
+    for (const auto& [id, e] : views_) {
+        const auto& g = e.gpu;
+        if (!g.Active() || g.desc_.tessellation != SurfaceTessellation::Terrain)
+            continue;
+        const auto& d = g.desc_;
+        const glm::vec2 origin(d.origin.x, d.origin.z);
+        const auto delta = glm::clamp(centre, origin, origin + d.width) - centre;
+        if (glm::dot(delta, delta) > 58.f * 58.f)
+            continue;
+        const Row row{origin, d.width, d.texels, g.address_[g.current_], 0};
+        const auto offset = terrainBytes_.size();
+        terrainBytes_.resize(offset + sizeof(row));
+        std::memcpy(terrainBytes_.data() + offset, &row, sizeof(row));
+        ++header.count;
+        terrainReads_.push_back(g.depthLogical_[g.current_]);
+    }
+    std::memcpy(terrainBytes_.data(), &header, sizeof(header));
+    auto& dst = terrainTables_[flight];
+    if (dst.logical.empty() || dst.capacity < terrainBytes_.size()) {
+        if (!dst.logical.empty()) {
+            graph.FreeBuffer(dst.logical);
+            dst.logical = {};
+        }
+        dst.capacity = sizeof(Header) + views_.size() * sizeof(Row);
+        dst.gpu =
+            ctx.CreateBuffer(dst.capacity, smvk::BufferType_Storage, "Terrain deformation table");
+        if (dst.gpu.empty())
+            return;
+        dst.logical = graph.AddExternalBuffer(dst.gpu, "Terrain deformation table");
+        if (dst.logical.empty())
+            return;
+    }
+    ctx.UploadDataToBuffer(dst.gpu,
+                           terrainBytes_.data(),
+                           terrainBytes_.size(),
+                           smvk::PipelineStageBit_Vertex,
+                           smvk::AccessFlags::ShaderRead);
+    geometry.deformationAddress = ctx.GetBufferDeviceAddress(dst.gpu);
+    terrainReads_.push_back(dst.logical);
+}
+
+void CompressionViews::HintTerrain(smvk::RenderPass& pass) const {
+    const auto read = Access(smvk::PipelineStageBit_Vertex, smvk::AccessFlags::ShaderRead);
+    for (auto handle : terrainReads_)
+        pass.AddBufferHint(handle, read);
+}
+
 void CompressionViews::Hint(smvk::RenderPass& pass, Pass kind) const {
     for (auto& [id, e] : views_)
         if (kind == Pass::Shadow || kind == Pass::Reflection || e.gpu.Visible())

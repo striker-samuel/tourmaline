@@ -17,6 +17,26 @@ int main() {
             ++failures;
     };
     {
+        wc::WorldChannels channels(42);
+        tour::SurfaceCompressionDesc terrain;
+        terrain.tessellation = tour::SurfaceTessellation::Terrain;
+        terrain.origin = {-462., 0., -5021.};
+        terrain.width = 192;
+        terrain.texels = 512;
+        terrain.collision = true;
+        check(!tour::SurfaceCompression::Create(channels, terrain),
+              "terrain fields cannot register planar collision");
+        terrain.collision = false;
+        terrain.rotation = glm::angleAxis(.4f, glm::vec3(1, 0, 0));
+        check(!tour::SurfaceCompression::Create(channels, terrain),
+              "terrain fields must use world XZ");
+        terrain.rotation = {1, 0, 0, 0};
+        auto* field = tour::SurfaceCompression::Create(channels, terrain);
+        check(field && field->StampAt({-366., 4110., -4925.}, 1.f, .2f) &&
+                  field->Pending(0).count == 1 && glm::vec2(field->Contacts()[0]) == glm::vec2(96),
+              "terrain fields use terrain material and ignore contact altitude");
+    }
+    {
         using Field = tour::SurfaceCompression;
         wc::WorldChannels registry(11, {.world = wc::Resolution::Half});
         tour::SurfaceCompressionDesc desc;

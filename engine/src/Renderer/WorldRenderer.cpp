@@ -17018,13 +17018,20 @@ uint64_t WorldRenderer::ComputeTaskMeshTotalGroups(const tour::State& gfx) const
 }
 
 SurfaceCompression* WorldRenderer::CreateSurfaceCompression(const SurfaceCompressionDesc& desc) {
-    if (!m_world || !m_passes.forwardPlusPrepass || !m_gpuSceneRasterEnabled)
+    if (!m_world)
         return nullptr;
-    const auto* mat = static_cast<const tour::World&>(*m_world).GetMaterial(desc.material);
-    if (!mat || mat->alphaMode != AlphaMode::Opaque ||
-        mat->shadingModel != ShadingModel::DefaultLit ||
-        m_world->ShaderFamilyOf(desc.material) != MaterialShaderFamily::StandardLit)
-        return nullptr;
+    if (desc.tessellation == SurfaceTessellation::Terrain) {
+        if (!m_passes.terrain)
+            return nullptr;
+    } else {
+        if (!m_passes.forwardPlusPrepass || !m_gpuSceneRasterEnabled)
+            return nullptr;
+        const auto* mat = static_cast<const tour::World&>(*m_world).GetMaterial(desc.material);
+        if (!mat || mat->alphaMode != AlphaMode::Opaque ||
+            mat->shadingModel != ShadingModel::DefaultLit ||
+            m_world->ShaderFamilyOf(desc.material) != MaterialShaderFamily::StandardLit)
+            return nullptr;
+    }
     if (!m_world->channels)
         m_world->channels =
             std::make_unique<worldchannels::WorldChannels>(m_activeMapId ? m_activeMapId : 1);
@@ -22434,6 +22441,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   m_renderViews.Get(mainRenderView),
                                   gpuSceneGiReady,
                                   m_prevViewProjValid && !m_cameraCutThisFrame);
+        if (terrainActive && m_terrainGeometry.deformationFocus)
+            m_compression.BindTerrain(*m_context, *m_rendergraph, fb.frameIndex, m_terrainGeometry);
         if (ready && (m_headlessPins.footprintDemo == FootprintDemo::Audit ||
                       m_headlessPins.footprintDemo == FootprintDemo::MeshAudit))
             m_compression.AuditRay(*m_context, *m_rendergraph);
@@ -23289,6 +23298,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
             pass.AddBufferHint(m_terrainGeometry.input, read);
         }
+        if (m_terrainGeometry.deformationAddress)
+            m_compression.HintTerrain(pass);
         auto& frame = m_rendergraph->PassFrameData<TerrainDepthFrame>(pass);
         frame = {&m_terrain,
                  &m_terrainGeometry,
@@ -25015,6 +25026,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const uint64_t mainSkinBda = fc.skinDeformedBda;
     const uint32_t mainSkinBase = fc.skinDeformedBase;
     const bool mainSkinValid = fc.skinDeformedValid;
+    if (terrainActive && m_terrainGeometry.deformationAddress)
+        m_compression.HintTerrain(mainPass);
     if (terrainActive && !m_terrainGeometry.input.empty()) {
         smvk::BufferSyncRequest read{};
         read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;

@@ -7,6 +7,7 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_grain.hlsli"
+#include "terrain_deformation.hlsli"
 
 struct VSOut
 {
@@ -70,6 +71,13 @@ float3 TerrainDisplacement(TerrainPatch leaf, float3 world)
 {
     float radius = min(42.0f, leaf.region.z * 0.4f);
     float dist = length(world - pcT.frameUniforms.Get().cameraPos.xyz);
+    float4 focus = 0;
+    [branch] if (pcT.deformationAddress != 0)
+    {
+        focus = vk::RawBufferLoad<float4>(pcT.deformationAddress);
+        radius = min(58.0f, leaf.region.z * .47f);
+        dist = length(world.xz - focus.xz);
+    }
     float fade = 1.0f - smoothstep(radius * 0.55f, radius, dist);
     fade *= smoothstep(0.15f, 1.3f, world.y - pcT.waterLevel);
     uint edges = leaf.grid >> 16u;
@@ -80,6 +88,16 @@ float3 TerrainDisplacement(TerrainPatch leaf, float3 world)
     if (edges & 8u) fade *= saturate(16.0f - g.y);
     [branch] if (fade <= 0.0f)
         return 0;
+    [branch] if (pcT.deformationAddress != 0)
+    {
+        // Use the same bilinear height samples as the rolling solver.
+        // Fade the correction back to the original stitched triangles.
+        float2 uv = (world.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
+        float bed = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
+        float3 delta = TerrainBumps(world.xz,focus.w) - TerrainCompression(pcT.deformationAddress,world.xz);
+        delta.x += bed - world.y;
+        return fade * delta;
+    }
     float3 a = TerrainGrain(world.xz, 0, 7.1f, float2(0.96f, -0.28f));
     float3 b = TerrainGrain(world.xz, 0, 2.3f, float2(0.28f, 0.96f));
     return fade * (0.17f * float3(a.x, a.yz / 7.1f) + 0.10f * float3(b.x, b.yz / 2.3f));

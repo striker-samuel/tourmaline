@@ -17,7 +17,9 @@ namespace tour {
 struct SurfaceCompressionStorage;
 class SurfaceCompressionGpu;
 inline constexpr worldchannels::ChannelId DefaultCompressionId = 0x53555246434f4d50ull;
-enum class SurfaceTessellation : uint8_t { Indexed, AdaptiveMesh };
+// Terrain fields store vertical displacement in world XZ. The terrain
+// renderer supplies the geometry, material and visibility.
+enum class SurfaceTessellation : uint8_t { Indexed, AdaptiveMesh, Terrain };
 
 struct SurfaceCompressionDesc {
     glm::dvec3 origin{}; // world position of the local (0,0,0) corner, metres
@@ -86,7 +88,7 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
             !std::isfinite(desc.width) || desc.width < 0.01f || desc.width > 65536.f ||
             !std::isfinite(desc.maxDepth) || desc.maxDepth <= 0 || desc.maxDepth > desc.width ||
             !std::isfinite(desc.maxRise) || desc.maxRise < 0 || desc.maxRise > desc.width ||
-            desc.material == UINT32_MAX)
+            (desc.material == UINT32_MAX && desc.tessellation != SurfaceTessellation::Terrain))
             return nullptr;
         for (int i = 0; i < 3; ++i)
             if (!std::isfinite(desc.origin[i]) || std::abs(desc.origin[i]) > 1.e9)
@@ -95,6 +97,9 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
         if (!desc.id || !std::isfinite(q) || q < 1.e-6f)
             return nullptr;
         desc.rotation /= q;
+        if (desc.tessellation == SurfaceTessellation::Terrain &&
+            (desc.rotation != glm::quat(1, 0, 0, 0) || desc.collision))
+            return nullptr;
         desc.texels = worldchannels::ScaleCells(desc.texels, scale);
         desc.resolution = scale;
         if (desc.texels < 2)

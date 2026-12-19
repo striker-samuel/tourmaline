@@ -58,6 +58,10 @@ struct TerrainGeometry {
     uint64_t grassAddress = 0;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
+    // Alternate refinement centre for a moving subject. W is the firm
+    // surface bump amplitude in metres. Only the main view uses this.
+    std::optional<glm::vec4> deformationFocus;
+    uint64_t deformationAddress = 0;
     uint64_t address = 0;
     uint32_t count = 0;
     [[nodiscard]] bool HasGround() const {

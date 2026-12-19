@@ -1982,6 +1982,11 @@ class WorldRenderer : public IRenderer {
     // Call after the world is attached. The world owns the result until
     // SurfaceCompression::Id is unregistered or the world is destroyed.
     SurfaceCompression* CreateSurfaceCompression(const SurfaceCompressionDesc& desc);
+    void SetTerrainDetailFocus(std::optional<glm::vec3> position, uint8_t bumpHeightCm = 0) {
+        m_terrainGeometry.deformationFocus.reset();
+        if (position)
+            m_terrainGeometry.deformationFocus.emplace(*position, float(bumpHeightCm) * .01f);
+    }
     StampDecals* CreateStampDecals(std::shared_ptr<const StampPalette> palette,
                                    uint32_t capacity = 64);
     const WorldRendererSettings& Settings() const noexcept {

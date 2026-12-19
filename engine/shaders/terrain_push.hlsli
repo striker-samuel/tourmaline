@@ -42,7 +42,8 @@ struct TerrainPushBlock
     GPU_PTR_READ(TerrainGrassBatches) grass;
 #endif
     uint4 reliefSlots;
-    uint4 reliefSettings; // x = terrain detail mode, y = asuint(snow line in metres)
+    uint2 reliefSettings; // x = terrain detail mode, y = asuint(snow line in metres)
+    uint64_t deformationAddress; // optional per-flight terrain displacement table
     GPU_PTR_READ(FrameUniforms) frameUniforms;
     GPU_PTR_READ(LightBuffer) bLights;
     GPU_PTR_READ(MaterialsBuffer) bMats;
