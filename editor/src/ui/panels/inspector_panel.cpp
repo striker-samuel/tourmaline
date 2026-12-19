@@ -18,6 +18,7 @@
 #include "editor_transform_trs.h"
 #include "modal_bindings.h"
 #include "ui/inspector/section_registry.h"
+#include <Engine/Scene/node_collections.h>
 
 #include <algorithm>
 #include <cstring>
@@ -182,6 +183,24 @@ void EditorApp::DrawInspector() {
     const attr::ScopedOverrideLabels highlightedProperties(&provenance);
     if (m_selection.size() > 1)
         ImGui::TextDisabled("multi-select: %zu nodes (primary #%u)", m_selection.size(), node);
+    if (ImGui::TreeNode("Node collection")) {
+        static char group[96] = "";
+        static std::string status;
+        if (ImGui::InputText("Collection name", group, sizeof(group)))
+            status.clear();
+        if (ImGui::Button("Copy selection as collection")) {
+            const auto nodes = m_selection.empty() ? std::span<const uint32_t>(&node, 1)
+                                                   : std::span<const uint32_t>(m_selection);
+            const auto text = tour::NodeCollections::Author(scene, group, nodes, status);
+            if (!text.empty()) {
+                ImGui::SetClipboardText(text.c_str());
+                status = "Copied. Paste into your game's collection file.";
+            }
+        }
+        if (!status.empty())
+            ImGui::TextWrapped("%s", status.c_str());
+        ImGui::TreePop();
+    }
     // NodeLinks breadcrumb from the root to the selected node.
     std::vector<uint32_t> ancestry;
     int current = int(node);
@@ -319,7 +338,7 @@ void EditorApp::DrawInspector() {
         ImGui::Separator();
         const char* tname = li->type == ::tour::SceneLight::Type::Directional ? "Directional (sun)"
                             : li->type == ::tour::SceneLight::Type::Spot      ? "Spot"
-                                                                        : "Point";
+                                                                              : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
         {
             uint32_t emitMask = li->layerMask;
@@ -907,9 +926,7 @@ void EditorApp::DrawInspector() {
              EditVerb::AttachTriggerVolume,
              tour::FindTriggerVolume(scene, node) != nullptr},
             {"GI Volume", EditVerb::AttachGiVolume, FindGiVolume(scene, node) != nullptr},
-            {"Audio Room",
-             EditVerb::AttachAudioRoom,
-             tour::FindAudioRoom(scene, node) != nullptr},
+            {"Audio Room", EditVerb::AttachAudioRoom, tour::FindAudioRoom(scene, node) != nullptr},
         };
         bool any = false;
         for (const ComponentChoice& choice : choices) {

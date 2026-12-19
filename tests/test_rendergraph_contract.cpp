@@ -459,7 +459,9 @@ int main() {
     // 8. Hardware ray-query RHI input and opt-in defaults (CPU-only).
     // The backend consumes exactly one 3x4 row-major VkTransformMatrixKHR,
     // and the world shader reuses the existing 56-byte contact push block.
-    Check(sizeof(smvk::RayTracingInstance) == 112, "contract.rt-instance-size");
+    Check(sizeof(smvk::RayTracingInstance) == 116 &&
+              offsetof(smvk::RayTracingInstance, updatable) == 112,
+          "contract.rt-instance-size");
     Check(offsetof(smvk::RayTracingInstance, transform) == 16,
           "contract.rt-instance-transform-offset");
     Check(offsetof(smvk::RayTracingInstance, opacityMode) == 64, "contract.omm-input-offset");

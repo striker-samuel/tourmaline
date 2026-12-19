@@ -1,47 +1,151 @@
 # Persistent surface compression
 
-The first implementation of [the surface field proposal](https://github.com/striker-samuel/tourmaline/pull/339)
-renders a horizontal, opaque patch over a world. Each contact depresses its
-geometry in metres. The field persists through camera cuts, off-screen updates
-and clean frames. The patch has its own mesh and does not change the terrain
-heightfield, collision, navmesh or ray-tracing acceleration structures.
+Each patch is an opaque mesh on a separate world channel. Patches can face
+any direction and share a palette of pressure masks. A contact depresses the
+mesh along its local negative Y axis. Depth persists across camera cuts,
+off-screen updates and clean frames. The original
+[surface field proposal](https://github.com/striker-samuel/tourmaline/pull/339)
+also discusses a graph compiler. This implementation uses a fixed update shader.
 
 ## Game code
 
-Call `CreateSurfaceCompression` once after attaching the world. Supply the world
+Call `CreateSurfaceCompression` for each patch after attaching the world. Supply the world
 index of an opaque DefaultLit material from the StandardLit shader family.
 The renderer needs GPU Scene raster programs and the Forward+ prepass. Place
 the base surface high enough above other geometry to accommodate the full
 depression. The outside rim stays at the undeformed height.
 
 ```cpp
+// bootR8 and pawR8 are decoded, single-channel linear image bytes.
+auto stamps = std::make_shared<tour::StampPalette>();
+auto boot = stamps->Add("boot", 32, 64, bootR8);
+auto paw = stamps->Add("paw", 32, 32, pawR8);
+if (!boot || !paw)
+    return false;
+
 tour::SurfaceCompressionDesc snow;
-snow.origin = {-2.0, 0.1, -2.0}; // minimum X, rest Y, minimum Z
+snow.origin = {-2.0, 0.1, -2.0}; // world position of the local origin
 snow.width = 4.0f;
 snow.maxDepth = 0.08f;
 snow.texels = 256;
 snow.material = snowMaterialIndex;
+snow.palette = stamps;
+snow.collision = true;
 auto* patch = renderer.CreateSurfaceCompression(snow);
-if (patch) {
-    // Left heel at (0, 0) in XZ, walking toward -Z.
-    if (!patch->StampFootprint({0, 0}, {0, -1}, true, 0.28f, 0.04f))
+if (!patch)
+    return false;
+
+// Centre, toe direction, width and length, depth, mirror left-to-right.
+return patch->StampTexture(boot, {0, .1, 0}, {0, 0, -1}, {.135f, .32f}, .04f, true);
+```
+
+Set `snow.id` to a unique nonzero channel ID for each additional patch and
+`snow.rotation` to its local-to-world quaternion. The undeformed surface spans
+local X and Z from zero to `width`. Place a wall by rotating local +Y toward
+the camera. When stamping a wall, supply a forward vector along the wall.
+
+### Palette format and cost
+
+The first image row is the toe. A value of 0 leaves the surface alone and
+255 requests full pressure. The shader and CPU collision grid bilinearly
+sample the same mask. To select a rectangle from an atlas, pass a subspan
+starting at its first byte and the source row pitch in bytes as the last
+argument to `Add`. The palette copies the data. A caller can release the
+source image immediately.
+
+Entries are append-only. Resolve a name once with `stamps->Find("boot")` or
+save the ID from `Add`. IDs belong to one palette and remain valid across
+appends. Save names in assets and resolve them at load time. Empty names,
+duplicates, invalid layouts and capacity failures return an invalid ID.
+Each palette supports 256 masks up to 1024×1024, with a combined 4 MiB limit
+including padding to four bytes per entry. Four samples fit in each GPU word.
+The first textured write uploads the packed palette. Patches on the same
+device share the upload. Populate the palette before play to avoid a fresh
+upload after adding entries.
+
+### Authored sets and point contacts
+
+In the editor, select nodes, open **Inspector → Node collection**, enter a
+name and choose **Copy selection as collection**. Paste the result into text
+owned by the game. The editor prefers UUIDs and checks that every selection
+resolves uniquely. A cook that strips names requires UUIDs. The game supplies
+the text to `NodeCollections::Load`. A file can contain multiple sections.
+
+```ini
+[Feet]
+uuid=00112233445566778899aabbccddeeff
+name=RightFoot
+[Ground]
+name=LandingPad
+```
+
+Keep the sets and contact tracker alive for the lifetime of the hierarchy.
+Load after creating the patches. Update after propagating node transforms
+and before rendering. The particle call and error handler below belong to
+the host game.
+
+```cpp
+#include <Engine/Scene/contact_events.h>
+
+tour::NodeCollections groups(world.m_hierarchy);
+std::string error;
+if (!groups.Load(collectionText, error))
+    throw std::runtime_error(error);
+auto& feet = groups["Feet"];
+tour::ContactEvents contacts(&groups["Ground"], world.channels.get());
+
+// Each frame. Only start a new print on touchdown.
+for (const auto& hit : contacts.Update(feet, .3f)) {
+    if (hit.phase != tour::ContactEvent::Phase::Begin)
+        continue;
+    emitDust(hit.point, hit.normal);
+    if (hit.surface && !hit.Stamp(*world.channels, boot, travelDirection,
+                                  {.135f, .32f}, .04f, hit.source == leftFoot))
         reportRejectedFootprint();
 }
 ```
+
+- `feet.Add(handle)` and `feet.Remove(handle)` change membership between
+  updates. A generic `NodeSet` stores a sorted 32-bit slot and generation per
+  member. `Contains` and `ForEach` skip retired handles. `Prune` releases stale
+  entries. Loading replaces only named sets and keeps references valid.
+  Unknown or ambiguous identities reject the whole document.
+- `Update` casts each locator's local -Y by default. It returns a borrowed
+  span valid until the next update. Events include the world point, incoming
+  unit direction, outward normal, distance, source, hit node or patch ID and
+  phase. `Move` defaults to 2.5 cm from the last reported point. Removal or
+  separation emits `End`. A changed target ends the old contact first.
+- `contacts.Probe(origin, direction, reach)` returns one optional closest
+  hit without tracking a locator. Jolt tests only the target set's authored
+  boxes, spheres and capsules plus patches with `collision` enabled. Pass
+  `nullptr` for either unused input. The cost scales with tagged locators
+  times tagged targets and world channels. Patch tests walk only the cells
+  crossed by the clipped ray. Keep target sets local for large worlds.
+- A patch hit can use `hit.Stamp(*world.channels, radius, depth)` for a
+  radial dent or the palette overload shown above. An ended contact or a
+  replacement patch with the same ID rejects the stamp. For a separate
+  scene collider, send the hit point directly to the intended patch with
+  `StampAt` or `StampTexture`.
+- Collision is an opt-in CPU grid for these queries. Accepted stamps update
+  the affected cells immediately. This leaves rigid-body simulation, terrain
+  heightfields and the navmesh unchanged.
+
+### Queue and lifetime
 
 The world owns the pointer until channel removal or world destruction.
 Creation returns null for an invalid descriptor, an unsupported material or
 a duplicate channel. GPU resources are allocated on first use. Check the
 renderer log for allocation or shader failures. The registry name is
-`surface.compression`. Its sample count follows the world's resolution profile
+`surface.compression` for the default ID. Its sample count follows the world's resolution profile
 unless `resolution` selects Full, Half or Quarter. Each sample represents the
 centre of a cell. The resolved side must be at least two samples, the requested
 side at most 1024. The renderer rejects origins too large to represent the
 half-cell rim or full depression in float coordinates.
 
-Serialize calls on the frame thread before rendering. `Stamp(xz, radius, depth)`
-takes metres. `StampFootprint` places up to 16 contacts atomically. It normalizes
-the XZ direction and mirrors the arch for the other foot. A full queue rejects
+Serialize calls on the frame thread before rendering. A texture mask or
+radial `StampAt` uses one contact. `StampFootprintAt` places up to 16 radial
+contacts atomically to make a procedural sole. The horizontal helpers
+`Stamp` and `StampFootprint` accept XZ positions in metres. A full queue rejects
 new work and increments `Rejected()`. The queue holds 64 contacts. Disjoint and
 zero-depth contacts succeed without consuming capacity. `Reset()` discards queued
 contacts and starts a fresh epoch. Contacts after reset apply over zero.
@@ -50,17 +154,26 @@ contacts and starts a fresh epoch. Contacts after reset apply over zero.
 
 - The graphics queue runs `SurfaceCompress` on initialization, reset and contact
   frames. A texel takes the maximum of its previous depth and each contact's
-  depth times `saturate(1 - distance² / radius²)`. Depth is clamped at enqueue.
+  depth times the mask pressure or `saturate(1 - distance² / radius²)` for a
+  radial contact. Depth is clamped at enqueue.
   Repeated steps cannot dig past the maximum. No stamp history is replayed.
 - Two persistent R32F storage buffers hold the current and previous grid. A
   submitted update retires only its frozen queue prefix. The CPU submission
   receipt tracks successful queue submission. Render graph buffer dependencies
   order the GPU reads and writes. Views recording the same framebuffer share
-  the update. The field lives while a renderer retains its GPU storage.
-  Removing the channel, losing the last renderer or restarting loses the marks.
+  the update and maintain independent visibility and history. After losing
+  the last renderer, only a collision-enabled patch can restore its depth
+  from the CPU grid. Removing the channel or restarting loses the marks.
 - A 256² patch uses 512 KiB for the two grids, 1,585,176 bytes for the 32-bit
-  index buffer and up to 1 KiB of contacts per used flight. The regular grid
-  has 132,098 triangles. Resolution affects raster cost even on idle frames.
+  index buffer and 3 KiB of contacts and mask metadata per used flight. The
+  optional CPU collision grid adds 256 KiB. The regular grid has 132,098
+  triangles. Resolution affects raster cost even on idle frames.
+- With a live ray-query scene, shadow-casting patches reserve position and
+  index ranges in the geometry heap. The writer also updates vertex heights.
+  Each changed patch refits its BLAS and the shared TLAS on the graphics
+  queue. Static geometry retains its existing acceleration structures.
+  Ray hits use the material factors without a separate textured shading
+  vertex stream. Allow for heap, acceleration structure and scratch memory.
 - Prepass, G-buffer, opaque shading, planar capture, raster shadows and motion
   use the same displaced vertices. The caster revision invalidates cached
   directional depth. Local and EVSM shadow passes disable preservation on
@@ -73,7 +186,7 @@ contacts and starts a fresh epoch. Contacts after reset apply over zero.
 
 ## Reproduce the checks
 
-Build the Ninja Release `Benchmark` and `WorldChannelsTests` targets. The
+Build the Ninja Release `Benchmark`, `ContactEventsTests` and `WorldChannelsTests` targets. The
 following camera uses the Sponza_10 cook. Set `$project` to its absolute
 `.tapp` path and run from the Release build directory in a fresh shell.
 
@@ -97,13 +210,52 @@ camera. It writes no scene data. Use `--bench-passes` separately to inspect
 the writer, depth, motion and shadow costs. Add `--bench_turn=180` to cross the
 visibility boundary. The first ten frames are warmup.
 
-Use `audit` for correctness only. It blocks for GPU readback of frames 13–24.
+Use `palette` for eight alternating prints with a 32×64 tread on a 512²
+patch. Use `views` with `TOURMALINE_CAM_FWD=-0.93,-0.37,0` for a 256² floor
+and 96² vertical wall sharing the boot and impact masks. Three Jolt probes
+dent the wall on frame 18. The two view states should record two writers
+on that frame and one per subsequent footfall. Use `mirror` to inspect the
+raw planar capture. These modes use the same graphics submission.
+
+Use `audit` for correctness only. It raises the patch by 20 cm to clear
+the floor and blocks for GPU readback of frames 13–24.
 Expect zero mismatched texels, a centre peak of 0.12475586 m after frame 14,
-no change on the weaker contact at frame 18 and zero after reset at frame 22.
-The diagnostic prints cascade reuse alongside the oracle. A static camera and
+no change on the weaker contact at frame 18, zero after reset at frame 22
+and a rotated and mirrored boot at frame 23. `CompressionAudit` checks the
+full collision grid against the GPU and `CompressionRay` compares a ray hit
+at one grid vertex with the raster depth when ray queries are active.
+The diagnostic prints cascade reuse alongside the results. A static camera and
 `TOURMALINE_MOTION_DUMP` can isolate velocity on the contact and reset frames.
 
-## Initial Sponza_10 measurements
+## Sponza_10 palette and ray geometry checks
+
+The static aisle camera above used an RTX 5070 Ti, live DDGI, PCF,
+immediate present, AA off and bilinear tonemap scaling from 2880×1620 to
+3840×2160. Values are medians of three 180-frame Release runs after a
+priming run. The percentile columns are medians of per-run loop percentiles.
+
+| Case | CPU ms | GPU ms | Mean frame ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Disabled | 0.424 | 5.040 | 5.459 | 6.174 | 6.389 |
+| Procedural sole, 256² | 0.439 | 5.800 | 6.247 | 6.982 | 7.208 |
+| Palette boot, 512² | 0.469 | 6.462 | 6.936 | 7.590 | 8.069 |
+
+The larger patch grid has four times as many samples. These timings include
+the cost of drawing the grid and updating ray geometry. A separate GPU trace
+measured a median of 0.156 ms for the 512² writer including refits on the
+six footfalls after warmup. Clean frames skipped the writer.
+
+The 12 readbacks matched all 65,536 collision samples per frame with DDGI
+on and off. With DDGI on, the frame 23 ray hit measured 0.07775807 m against
+0.07775793 m of raster displacement. Vulkan synchronization validation
+reported no errors and ten unconsumed shader output warnings per run.
+The floor and vertical wall shared one write per changed patch across the
+main and reflected views. Both showed the same three wall impacts. Separate
+editor windows and local-light shadow images remain unverified. Small bright
+slivers in the surrounding reflection also appeared on an unstamped floor
+without the wall, even with the reflection draw limit raised to 4096.
+
+## Initial Sponza_10 measurements at 3a6d68eb
 
 The Release benchmark used an RTX 5070 Ti (driver 617.42), GPU Scene task/mesh
 for the scene, indexed draws for the patch, live DDGI, PCF, immediate present
@@ -132,6 +284,5 @@ following clean frame and reset. The weaker overlap stayed below 0.004
 pixels. A separate 420-frame turning run recorded three off-screen updates.
 Vulkan synchronization validation reported no errors in the PCF and EVSM
 checks. Both the disabled and enabled runs reported the same ten warnings
-about unconsumed shader outputs. These checks cover one viewport. Concurrent
-viewports, planar mirrors and local-light shadow images still need visual
-verification.
+about unconsumed shader outputs. These initial measurements covered one
+viewport before the palette, collision and ray geometry work.

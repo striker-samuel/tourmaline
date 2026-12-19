@@ -2626,7 +2626,8 @@ class WorldRenderer : public IRenderer {
     // SOURCE contract): owned = the moved-in source result (below),
     // borrowed = the host's live pointer (kept alive by the host).
     tour::World* m_world = nullptr;
-    SurfaceCompressionGpu m_compression;
+    CompressionViews m_compression;
+    std::unique_ptr<CompressionViews> m_compressionMirror;
     void UpdateFootprintDemo();
     glm::dvec2 m_footprintHeading{};
     // Persistent, per-flight scene database — no render consumer yet.
@@ -5761,6 +5762,7 @@ class WorldRenderer : public IRenderer {
         uint64_t materials = 0, materialTopology = 0, registry = 0, textures = 0;
         bool micromaps = false;
         uint64_t acceleration = 0;
+        uint64_t compression = 0;
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};

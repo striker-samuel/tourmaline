@@ -65,6 +65,15 @@ int main() {
         SetVar(key, "audit");
         Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Audit,
               "footprints.audit");
+        SetVar(key, "palette");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Palette,
+              "footprints.palette");
+        SetVar(key, "views");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Views,
+              "footprints.views");
+        SetVar(key, "mirror");
+        Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Mirror,
+              "footprints.mirror");
         SetVar(key, "0");
         Check(tour::RunConfig::Parse().footprintDemo == tour::FootprintDemo::Off,
               "footprints.zero");

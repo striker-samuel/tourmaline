@@ -60,6 +60,7 @@
 #include <Engine/Rendergraph/stencil_bits.h>
 #include <Engine/Rendergraph/tonemap.h>
 #include <Engine/Rendergraph/ui.h>
+#include <Engine/Scene/contact_events.h>
 #include <Engine/core.h>
 #include <Engine/debug_log.h> // SMVK_TRACE_LOG ([exposure] dashboards)
 #include <Engine/platform.h>  // readFile (exe-relative SPV loads)
@@ -11736,9 +11737,12 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                         msaa,
                                         f.gpuCascade.ready);
     if (f.batchIndex + 1u == f.batchCount && self->m_compression.Active() &&
-        f.casterViewIndex != UINT32_MAX &&
-        self->m_compression.Intersects(self->m_renderViews.Get(f.casterViewIndex), true))
-        self->m_compression.Draw(cmd, f.cascadePC, SurfaceCompressionGpu::Pass::Shadow, msaa);
+        f.casterViewIndex != UINT32_MAX)
+        self->m_compression.Draw(cmd,
+                                 f.cascadePC,
+                                 SurfaceCompressionGpu::Pass::Shadow,
+                                 msaa,
+                                 &self->m_renderViews.Get(f.casterViewIndex));
     if (f.placementCascade != UINT32_MAX) {
         auto& programs = self->m_placementSurfaceMaterial != UINT32_MAX
                              ? self->m_placementSurfaceDraw
@@ -11778,9 +11782,12 @@ void WorldRenderer::RecordShadowCaster(smvk::CommandBuffer& cmd,
                                     f.casterViewIndex,
                                     /*skipFiltered=*/false,
                                     msaa);
-    if (self->m_compression.Active() && f.casterViewIndex != UINT32_MAX &&
-        self->m_compression.Intersects(self->m_renderViews.Get(f.casterViewIndex), true))
-        self->m_compression.Draw(cmd, f.pc, SurfaceCompressionGpu::Pass::Shadow, msaa);
+    if (self->m_compression.Active() && f.casterViewIndex != UINT32_MAX)
+        self->m_compression.Draw(cmd,
+                                 f.pc,
+                                 SurfaceCompressionGpu::Pass::Shadow,
+                                 msaa,
+                                 &self->m_renderViews.Get(f.casterViewIndex));
     if (f.tsEnd)
         cmd.WriteStageTimestamp(stage, /*begin=*/false);
 }
@@ -12136,7 +12143,7 @@ void WorldRenderer::RecordMotion(smvk::CommandBuffer& cmd,
     cmd.WriteStageTimestamp(smvk::kGpuStageMotion, /*begin=*/false);
 }
 struct CompressionFrame {
-    SurfaceCompressionGpu* gpu;
+    CompressionViews* gpu;
     IRenderer::PushConstants pc;
     SurfaceCompressionGpu::Pass kind;
 };
@@ -12284,8 +12291,9 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             &planar.terrainNearProgram,
             &planar.terrainFarProgram);
     }
-    if (self->m_compression.Intersects(f.cullView))
-        self->m_compression.Draw(cmd, f.pc, SurfaceCompressionGpu::Pass::Reflection);
+    auto& patches = self->m_compressionMirror ? *self->m_compressionMirror : self->m_compression;
+    if (patches.Active())
+        patches.Draw(cmd, f.pc, SurfaceCompressionGpu::Pass::Reflection, {}, &f.cullView);
     cmd.BindStaticVertexFmt();
     if (f.placementSlice != UINT32_MAX) {
         // The mirrored camera flips winding. Use its own indirect lists,
@@ -17027,6 +17035,33 @@ void WorldRenderer::UpdateFootprintDemo() {
         SurfaceCompressionDesc desc;
         desc.width = 4;
         desc.origin = {center.x - 2, eye.y - 1.45, center.y - 2};
+        const bool multi = mode == FootprintDemo::Views || mode == FootprintDemo::Mirror;
+        desc.collision = multi || mode == FootprintDemo::Audit;
+        if (multi || mode == FootprintDemo::Palette || mode == FootprintDemo::Audit) {
+            // Fixture only. Game assets can supply the same R8 planes from a decoded image.
+            auto palette = std::make_shared<StampPalette>();
+            std::array<uint8_t, 32 * 64> sole{};
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 32; ++x) {
+                    const float v = (y + .5f) / 64.f;
+                    const float u = (x - 15.5f) / 16.f;
+                    const float arch = std::max(0.f, 1.f - std::abs(v - .59f) * 7.f);
+                    const float edge =
+                        1.f - std::pow((v - .5f) * 2.1f, 6.f) -
+                        std::pow((u - .2f * arch) / (.92f - .19f * v - .26f * arch), 2.f);
+                    const float tread = ((y + int(std::abs(u) * 4)) % 11) < 4 ? .33f : 1.f;
+                    sole[y * 32 + x] = uint8_t(255.f * std::clamp(edge * 4.f, 0.f, 1.f) * tread *
+                                               (1 - .65f * arch));
+                }
+            const std::array<uint8_t, 9> impact{0, 80, 0, 150, 255, 150, 0, 80, 0};
+            if (!palette->Add("boot", 32, 64, sole) || !palette->Add("impact", 3, 3, impact))
+                return;
+            desc.palette = palette;
+            if (mode == FootprintDemo::Palette)
+                desc.texels = 512;
+        }
+        if (mode == FootprintDemo::Audit)
+            desc.origin.y += .2;
         const auto& world = static_cast<const tour::World&>(*m_world);
         float score = -1.e9f;
         for (uint32_t i = 0; i < world.materialLocations.size(); ++i) {
@@ -17055,6 +17090,27 @@ void WorldRenderer::UpdateFootprintDemo() {
                      desc.origin.y,
                      desc.origin.z,
                      desc.material);
+        if (multi) {
+            smvk::PlanarReflectionSettings mirror{};
+            mirror.receiverPlane = {0, 1, 0, -float(desc.origin.y)};
+            mirror.receiverCenter = glm::vec3(center.x, desc.origin.y, center.y);
+            mirror.receiverRadius = 3;
+            mirror.f0 = 1;
+            mirror.strength = .32f;
+            SetPlanarReflectionSettings(mirror);
+            // A second view owns independent visibility and history, but
+            // joins the first view's submission and shares its field writes.
+            m_compressionMirror = std::make_unique<CompressionViews>();
+            const glm::vec3 forward(m_footprintHeading.x, 0, m_footprintHeading.y);
+            const glm::vec3 right(-forward.z, 0, forward.x);
+            desc.rotation = glm::quat_cast(glm::mat3(right, -forward, {0, -1, 0}));
+            desc.id = SurfaceCompression::Id + 1;
+            desc.width = 1.5f;
+            desc.texels = 96;
+            desc.origin = eye + glm::dvec3(3.35f * forward - .75f * right + glm::vec3(0, .25f, 0));
+            if (!CreateSurfaceCompression(desc))
+                std::fprintf(stderr, "[Compression] second patch unavailable\n");
+        }
     }
     if (mode == FootprintDemo::Flat || !m_world->channels || m_footprintHeading == glm::dvec2{})
         return;
@@ -17063,10 +17119,32 @@ void WorldRenderer::UpdateFootprintDemo() {
         return;
     const auto& d = surface->Surface();
     const glm::dvec2 center(d.origin.x + 2, d.origin.z + 2);
+    if (m_compressionMirror && m_frameCounter == 18) {
+        auto* wall = m_world->channels->Get<SurfaceCompression>(SurfaceCompression::Id + 1);
+        if (wall) {
+            const auto& p = wall->Surface();
+            ContactEvents probes(nullptr, m_world->channels.get());
+            for (float x : {.39f, .75f, 1.11f}) {
+                const auto from = glm::vec3(p.origin) + p.rotation * glm::vec3(x, .3f, x);
+                auto event = probes.Probe(from, p.rotation * glm::vec3(0, -1, 0), .5f);
+                if (!event || event->surface != p.id ||
+                    !event->Stamp(
+                        *m_world->channels, p.palette->Find("impact"), {0, 1, 0}, {.4f, .4f}, .12f))
+                    std::fprintf(stderr, "[Compression] locator missed the second patch\n");
+            }
+        }
+    }
     if (mode == FootprintDemo::Audit) {
         // Keep the entire sequence after the benchmark's ten warmup frames.
         if (m_frameCounter == 22)
             surface->Reset();
+        if (m_frameCounter == 23 && !surface->StampTexture(d.palette->Find("boot"),
+                                                           d.origin + glm::dvec3(2, 0, 2),
+                                                           {1, 0, -.5f},
+                                                           {.4f, .75f},
+                                                           .1f,
+                                                           true))
+            std::fprintf(stderr, "[Compression] audit texture rejected\n");
         if (m_frameCounter == 14 || m_frameCounter == 18) {
             if (!surface->Stamp(center, 0.25f, m_frameCounter == 14 ? 0.125f : 0.05f))
                 std::fprintf(stderr, "[Compression] audit stamp rejected\n");
@@ -17084,7 +17162,14 @@ void WorldRenderer::UpdateFootprintDemo() {
     const auto heel = center + m_footprintHeading * (0.44 * double(step) - 1.64) +
                       side * (step % 2 ? 0.13 : -0.13);
     const auto heading = m_footprintHeading + side * (step % 2 ? .14 : -.14);
-    if (!surface->StampFootprint(heel, heading, step % 2 == 0))
+    const bool accepted = d.palette ? surface->StampTexture(d.palette->Find("boot"),
+                                                            {heel.x, d.origin.y, heel.y},
+                                                            {heading.x, 0, heading.y},
+                                                            {.135f, .32f},
+                                                            .042f,
+                                                            step % 2 == 0)
+                                    : surface->StampFootprint(heel, heading, step % 2 == 0);
+    if (!accepted)
         std::fprintf(stderr, "[Compression] demo stamp rejected\n");
 }
 
@@ -17173,7 +17258,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const float expected = num >= 14 && num < 22
                                            ? SurfaceCompression::ReferenceDepth(p, 0, {&stamp, 1})
                                            : 0.f;
-                errors += !(std::abs(depths[i] - expected) < 1.e-6f);
+                const float collision = -field->LocalVertex(i % n + 1, i / n + 1).y;
+                errors += !(std::abs(depths[i] - collision) < 2.e-6f) ||
+                          (num < 23 && !(std::abs(depths[i] - expected) < 1.e-6f));
+            }
+            if (auto ray = m_compression.ReadRay(*m_context)) {
+                const float expected = depths[(n / 2) * n + n / 2];
+                errors += !(std::abs(*ray - expected) < 1.e-4f);
+                std::fprintf(stderr,
+                             "[CompressionRay] frame=%llu ray=%.8f raster=%.8f\n",
+                             (unsigned long long)num,
+                             *ray,
+                             expected);
             }
             std::fprintf(stderr,
                          "[CompressionAudit] frame=%llu peak=%.8f texels=%u mismatches=%u\n",
@@ -17873,6 +17969,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
          (m_ambientMode == AmbientMode::SsProbes && m_passes.forwardPlusPrepass)) &&
         m_context->SupportsRayQueries() && m_world;
+    if (m_headlessPins.footprintDemo != FootprintDemo::Off)
+        UpdateFootprintDemo();
+    m_compression.Sync(*m_context,
+                       *m_rendergraph,
+                       m_world,
+                       m_passes.forwardPlusPrepass && m_gpuSceneRasterEnabled,
+                       needRayScene);
     static const bool s_impostorEnabled = [] {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
         return e && std::strcmp(e, "1") == 0;
@@ -17890,7 +17993,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_world->materialTextureRegistryRevision,
                                       m_context->NonCubeTextureBindingRevision(),
                                       m_opacityMicromapsEnabled,
-                                      m_context->RayTracingWorldRevision()}
+                                      m_context->RayTracingWorldRevision(),
+                                      m_compression.RayRevision()}
                      : RaySceneInputs{};
     const bool raySceneHit =
         m_rayTracingCacheValid && m_rayTracingInputs == rayInputs && !s_impostorEnabled &&
@@ -18049,6 +18153,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                          impostorSwapCount,
                          s_impostorRadius);
         }
+        m_compression.ForEachRay([&](smvk::RayTracingInstance inst, uint32_t material) {
+            packMaterial(inst, static_cast<const World&>(*m_world).GetMaterial(material));
+            // No UV stream is allocated for this position-only BLAS.
+            inst.pbr[2] = inst.pbr[3] = 0;
+            rtInstances.push_back(inst);
+        });
         // StaticVertexFmt describes storage, not mobility. Use actual
         // transforms; topology revisions invalidate byte-identical candidates
         // when pages or bindings are replaced.
@@ -18059,6 +18169,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool allowTlasRefit = m_rayTracingCacheValid && m_rayTracingInputs.world == m_world &&
                                     m_rayTracingInputs.topology == rayInputs.topology &&
                                     m_rayTracingInputs.geometry == rayInputs.geometry &&
+                                    m_rayTracingInputs.compression == rayInputs.compression &&
                                     m_rayTracingInputs.acceleration == rayInputs.acceleration &&
                                     m_context->RayTracingWorldReady();
         const bool changed =
@@ -22169,22 +22280,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_gpuSceneTaskMeshPlan.graphics.skinValid = fc.skinDeformedValid ? 1u : 0u;
     }
 
-    // Independent dense surface. It has no static BLAS, merged bounds or
-    // temporal meshlet masks. Publish before any shadow cache lookup.
-    if (m_headlessPins.footprintDemo != FootprintDemo::Off)
-        UpdateFootprintDemo();
-    auto* compression = m_world && m_world->channels
-                            ? m_world->channels->Get<SurfaceCompression>(SurfaceCompression::Id)
-                            : nullptr;
-    if (compression || m_compression.HasStorage() || m_compression.ShadowChanged()) {
-        const auto* material = compression ? static_cast<const tour::World&>(*m_world).GetMaterial(
-                                                 compression->Surface().material)
-                                           : nullptr;
-        const bool compatible = material && material->alphaMode == AlphaMode::Opaque &&
-                                material->shadingModel == ShadingModel::DefaultLit &&
-                                m_world->ShaderFamilyOf(compression->Surface().material) ==
-                                    MaterialShaderFamily::StandardLit &&
-                                m_passes.forwardPlusPrepass && gpuSceneGiReady;
+    if (m_compression.Active()) {
         const auto& lit = gpuSceneGiReady && gpuSceneGiVariant
                               ? m_gpuSceneRasterGiPrograms[gpuSceneGiVariant]
                               : m_gpuSceneRasterProgram;
@@ -22192,14 +22288,27 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_compression.Prepare(*m_context,
                                   *m_rendergraph,
                                   fb,
-                                  compression,
                                   lit,
                                   m_gpuSceneRasterGbufferProgram,
                                   m_viewportResources.planarReflections.captureProgram,
                                   m_renderViews.Get(mainRenderView),
-                                  compatible,
-                                  m_prevViewProjValid && !m_cameraCutThisFrame,
-                                  material && material->castsShadows);
+                                  gpuSceneGiReady,
+                                  m_prevViewProjValid && !m_cameraCutThisFrame);
+        if (ready && m_headlessPins.footprintDemo == FootprintDemo::Audit)
+            m_compression.AuditRay(*m_context, *m_rendergraph);
+        if (m_compressionMirror && internalPlanarCapture) {
+            m_compressionMirror->Sync(*m_context, *m_rendergraph, m_world, true, needRayScene);
+            if (!m_compressionMirror->Prepare(*m_context,
+                                              *m_rendergraph,
+                                              fb,
+                                              lit,
+                                              m_gpuSceneRasterGbufferProgram,
+                                              m_viewportResources.planarReflections.captureProgram,
+                                              m_renderViews.Get(planarView),
+                                              gpuSceneGiReady,
+                                              m_prevViewProjValid && !m_cameraCutThisFrame))
+                std::fprintf(stderr, "[Compression] mirror view unavailable\n");
+        }
         if (!ready) {
             m_validCascadeDepth = 0;
             if (m_frameCounter == 1 || m_frameCounter % 120 == 0)
@@ -24411,8 +24520,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         f.pc.mainRenderView = planarView;
         f.pc.renderViewIndex = planarView;
         f.cullView = m_renderViews.Get(planarView);
-        if (m_compression.Intersects(f.cullView))
-            m_compression.Hint(pass, SurfaceCompressionGpu::Pass::Reflection);
+        auto& patches = m_compressionMirror ? *m_compressionMirror : m_compression;
+        patches.Hint(pass, SurfaceCompressionGpu::Pass::Reflection);
+        if (patches.Active() && ddgiRecorded)
+            for (auto& volume : m_ddgiVolumes)
+                volume.AddMainReadHints(pass, m_ddgiWriteSlot ^ 1u);
+        if (patches.Active() && f.pc.numCascades && !EvsmActive() && m_passes.directionalShadows &&
+            m_viewportResources.directionalShadows.Valid() && f.pc.cascadeBuffer) {
+            smvk::ImageSyncRequest read{};
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
+            read.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
+            pass.AddImageHint(m_viewportResources.directionalShadows.logicalView, read);
+        } else
+            f.pc.numCascades = 0;
         f.eye = planarEye;
         f.maxDistance = planarSettings->maxDistance;
         f.maxDraws = planarSettings->maxDraws;
@@ -27015,6 +27136,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const uint32_t tonemapDebugView = TonemapDebugViewId(m_debugView);
         // Layer write: confined to the element's rect (Load preserves
         // sibling layers for sub-rects; full-swap keeps Clear).
+        if (m_headlessPins.footprintDemo == FootprintDemo::Mirror && internalPlanarCapture) {
+            sceneHdrView = internalPlanarCapture->logicalView;
+            sceneHdrBindless = internalPlanarCapture->bindlessIndex;
+        }
         auto& tonemapPass = m_viewportResources.tonemap.AddTonemapPass(
             *m_rendergraph,
             sceneHdrView,

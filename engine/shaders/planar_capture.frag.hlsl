@@ -2,12 +2,20 @@
 // SPDX-License-Identifier: MIT
 #include "light.hlsli"
 #include "common.hlsli"
+#ifdef SURFACE_CAPTURE
+#include "environment.hlsli"
+#include "shadows.hlsli"
+#include "ddgi_sample.hlsli"
+#endif
 
-// Pairs with default.vert. No main-view tile lists, shadow maps, fog,
-// specular, SSR, GI, or post-processing. Alpha is coverage, not opacity.
+// Pairs with default.vert and the displaced surface vertex shader.
+// No main-view tile lists, fog, specular, SSR or post-processing.
 struct PSIn {
     [[vk::location(0)]] float4 color : COLOR0;
     [[vk::location(1)]] float2 uv : TEXCOORD0;
+#ifdef SURFACE_CAPTURE
+    [[vk::location(2)]] float3 worldPos : TEXCOORD1;
+#endif
     [[vk::location(3)]] float3 normal : TEXCOORD2;
     [[vk::location(7)]] nointerpolation uint meshMaterial : TEXCOORD5;
     [[vk::location(10)]] nointerpolation uint lightLayerMask : TEXCOORD9;
@@ -52,7 +60,26 @@ float4 mainPS(PSIn IN) : SV_Target0 {
         Texture2D t = textures[NonUniformResourceIndex(uint(mat.tex2.x))];
         emissive *= t.Sample(samplers[0], IN.uv).rgb;
     }
-    float3 radiance = base.rgb * (mat.ambient.rgb +
+    float3 ambient = mat.ambient.rgb;
+#ifdef SURFACE_CAPTURE
+    // Sample the existing world-space field. The reflected view cannot
+    // borrow screen-space visibility or the main camera's tile lists.
+    FrameUniforms frame = pc.frameUniforms.Get();
+    const DdgiParams probes = frame.ddgiParams.Get();
+    float3 indirect = EvaluateIrradiance(N, frame.env);
+    if (probes.enabled != 0u) {
+        float weight = DdgiOuterWeight(probes, frame.cameraPos, IN.worldPos);
+        if (weight > 0.f) {
+            DdgiSampleResult sample = DdgiSampleIrradiance(
+                probes, frame.cameraPos, IN.worldPos, N, N, N, false).diffuse;
+            indirect = lerp(indirect, sample.irradiance, saturate(weight * sample.valid * probes.strength));
+        }
+    }
+    ambient += indirect / 3.14159265f;
+    if (pc.numCascades > 0 && sun.shadow_map_index >= 0)
+        energy *= GetShadowFactorCascadedFromPC(pc.comparisonSamplerId, IN.worldPos, N, sun);
+#endif
+    float3 radiance = base.rgb * (ambient +
         energy * (saturate(dot(N, L)) / 3.14159265f)) + emissive;
     return float4(SanitizeHdr(radiance), 1.0f);
 }

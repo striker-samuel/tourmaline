@@ -95,6 +95,13 @@ class WorldChannels {
     template <typename T> T* Get(ChannelId id) const noexcept {
         return dynamic_cast<T*>(Find(id));
     }
+    // Registry order is stable, including when a channel is replaced.
+    // The callback must not remove channels during traversal.
+    template <typename T, typename F> void ForEach(F&& visit) const {
+        for (const auto& [id, channel] : channels_)
+            if (auto* typed = dynamic_cast<T*>(channel.get()))
+                visit(*typed);
+    }
     bool Unregister(ChannelId id) {
         auto it = channels_.find(id);
         if (it == channels_.end())

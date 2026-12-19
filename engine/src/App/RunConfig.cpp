@@ -876,9 +876,16 @@ RunConfig RunConfig::Parse() {
             c.footprintDemo = FootprintDemo::Flat;
         else if (std::strcmp(v, "audit") == 0)
             c.footprintDemo = FootprintDemo::Audit;
+        else if (std::strcmp(v, "views") == 0)
+            c.footprintDemo = FootprintDemo::Views;
+        else if (std::strcmp(v, "mirror") == 0)
+            c.footprintDemo = FootprintDemo::Mirror;
+        else if (std::strcmp(v, "palette") == 0)
+            c.footprintDemo = FootprintDemo::Palette;
         else if (std::strcmp(v, "0") != 0)
             std::fprintf(stderr,
-                         "[RunConfig] TOURMALINE_FOOTPRINTS expects flat, walk, audit or 0\n");
+                         "[RunConfig] TOURMALINE_FOOTPRINTS expects flat, walk, palette, audit, "
+                         "views, mirror or 0\n");
     }
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
         c.ssrStencilView = std::atoi(v);
@@ -1005,9 +1012,12 @@ void RunConfig::Log() const {
     if (footprintDemo != FootprintDemo::Off)
         std::fprintf(stderr,
                      " FOOTPRINTS=%s",
-                     footprintDemo == FootprintDemo::Walk   ? "walk"
-                     : footprintDemo == FootprintDemo::Flat ? "flat"
-                                                            : "audit");
+                     footprintDemo == FootprintDemo::Walk      ? "walk"
+                     : footprintDemo == FootprintDemo::Flat    ? "flat"
+                     : footprintDemo == FootprintDemo::Views   ? "views"
+                     : footprintDemo == FootprintDemo::Mirror  ? "mirror"
+                     : footprintDemo == FootprintDemo::Palette ? "palette"
+                                                               : "audit");
     if (ssr)
         std::fprintf(stderr, " SSR=%s", onOffStr(*ssr));
     if (ddgiShadowLift)

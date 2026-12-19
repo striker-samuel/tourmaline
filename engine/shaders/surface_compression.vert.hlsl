@@ -6,7 +6,7 @@
 
 struct SurfaceDepths { float metres[1024 * 1024]; };
 struct SurfacePush {
-    float4x4 unused;
+    float4x4 rotation;
     GPU_PTR_READ(FrameUniforms) uniforms;
     uint64_t unusedLights, unusedMaterials, unusedCascades;
     uint material;
@@ -53,7 +53,8 @@ VSOut mainVS(uint vertex : SV_VertexID) {
     // One vertex per texel centre, surrounded by an undeformed rim. All
     // passes rasterize the very same triangulation, including silhouettes.
     float2 local = clamp(float2(v) - 0.5f, 0.0f, float(n));
-    float3 pos = surface.originSpacing.xyz + float3(local.x * spacing, -d, local.y * spacing);
+    float3x3 basis = (float3x3)surface.rotation;
+    float3 pos = surface.originSpacing.xyz + mul(basis,float3(local.x * spacing, -d, local.y * spacing));
     if (surface.projection == 1u) {
         o.pos = mul(surface.views.Get().views[surface.view].m_viewProjectionMatrix, float4(pos, 1));
         o.pos.z = max(o.pos.z, 0.0f);
@@ -65,7 +66,7 @@ VSOut mainVS(uint vertex : SV_VertexID) {
         o.pos = mul(surface.uniforms.Get().viewProj, float4(pos, 1));
     if (surface.velocity != 0u) {
         float prior = border ? 0.0f : surface.previous.Get().metres[i];
-        pos.y = surface.originSpacing.y - prior;
+        pos = surface.originSpacing.xyz + mul(basis,float3(local.x * spacing, -prior, local.y * spacing));
         o.prevClip = mul(surface.uniforms.Get().prevViewProj, float4(pos, 1));
         return o;
     }
@@ -80,8 +81,8 @@ VSOut mainVS(uint vertex : SV_VertexID) {
     o.uv = local / float(n);
     o.worldPos = pos;
     o.cameraRelativePos = pos - surface.uniforms.Get().cameraPos;
-    o.normal = normalize(float3(slope.x, 1.0f, slope.y));
-    o.tangent = float4(normalize(float3(1.0f, -slope.x, 0.0f)), -1.0f);
+    o.normal = normalize(mul(basis,float3(slope.x, 1.0f, slope.y)));
+    o.tangent = float4(normalize(mul(basis,float3(1.0f, -slope.x, 0.0f))), -1.0f);
     o.lmChunk = 0xffffffffu;
     o.meshMaterial = surface.material;
     o.lightLayerMask = 0xffffffffu;

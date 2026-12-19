@@ -1091,6 +1091,9 @@ target_link_libraries(WorldChannelsTests PRIVATE engine)
 set_target_properties(WorldChannelsTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME world_channels_tests COMMAND WorldChannelsTests)
+add_executable(ContactEventsTests test_contact_events.cpp)
+target_link_libraries(ContactEventsTests PRIVATE engine)
+add_test(NAME contact_events_tests COMMAND ContactEventsTests)
 
 # Shared representation metadata and multi-reader scene change contracts.
 add_executable(SceneRepresentationTests test_scene_representation.cpp)

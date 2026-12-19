@@ -1248,6 +1248,16 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
         VkDeviceAddress address = 0;
     };
     RtMaterialBuffer rtMaterial_{};
+    // Retained only for worlds with deformable BLAS. The graphics queue
+    // serializes scratch reuse across refits and subsequent ray consumers.
+    RtMaterialBuffer rtRefitScratch_{}, rtRefitInstances_{};
+    uint32_t rtRefitCount_ = 0;
+    struct RtRefitGeometry {
+        uint32_t baseVertex, primitives, index;
+        VkAccelerationStructureGeometryKHR geometry;
+    };
+    std::vector<RtRefitGeometry> rtRefit_;
+    void ClearRefitBuffers();
     bool rtWorldReady_ = false;
 
     // Resources – one local shard per thread, no pool locks (see pool.h).

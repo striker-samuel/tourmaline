@@ -144,6 +144,9 @@ struct CommandBuffer final {
     void SetStencilReference(uint32_t frontAndBackReference);
 
     void Dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
+    // Bracket compute writes to a reserved position range. Graphics queue only.
+    void BeginRayGeometryUpdate();
+    void RefitRayGeometry(uint32_t baseVertex);
 
     // Indirect compute dispatch consuming a VkDispatchIndirectCommand
     // (3 uints: groupCountX/Y/Z) produced by an earlier compute pass

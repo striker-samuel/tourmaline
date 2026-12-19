@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include <Engine/App/world.h>
 #include <Engine/Renderer/SurfaceCompressionGpu.h>
+#include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Utils/shader_library.h>
@@ -13,13 +15,17 @@ struct CompressPush {
     uint32_t side, count;
     float spacing;
     uint32_t clear;
+    uint64_t positions;
+    uint32_t baseVertex, mapped;
+    uint64_t atlas;
 };
 struct VertexTail {
     uint64_t depths, previous;
     glm::vec4 originSpacing;
     uint32_t side, projection, velocity, reserved;
 };
-static_assert(sizeof(CompressPush) == 40 && offsetof(CompressPush, contacts) == 16 &&
+static_assert(sizeof(CompressPush) == 64 && offsetof(CompressPush, atlas) == 56 &&
+              offsetof(CompressPush, positions) == 40 && offsetof(CompressPush, contacts) == 16 &&
               offsetof(CompressPush, side) == 24 && offsetof(CompressPush, spacing) == 32);
 static_assert(sizeof(VertexTail) == 48 && offsetof(VertexTail, originSpacing) == 16 &&
               offsetof(VertexTail, side) == 32 && offsetof(VertexTail, velocity) == 40);
@@ -38,7 +44,11 @@ void RecordWriter(smvk::CommandBuffer& cmd,
     cmd.BindComputePipeline(*f.program);
     cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::Compute);
     const auto groups = (f.push.side + 7) / 8;
+    if (f.push.positions)
+        cmd.BeginRayGeometryUpdate();
     cmd.Dispatch(groups, groups, 1);
+    if (f.push.positions)
+        cmd.RefitRayGeometry(f.push.baseVertex);
 }
 smvk::BufferSyncRequest Access(smvk::PipelineStage stage, smvk::AccessFlags access) {
     smvk::BufferSyncRequest r{};
@@ -47,6 +57,13 @@ smvk::BufferSyncRequest Access(smvk::PipelineStage stage, smvk::AccessFlags acce
     return r;
 }
 } // namespace
+
+// One immutable upload per palette revision across patches and camera views.
+struct StampPaletteStorage {
+    smvk::Holder<smvk::BufferHandle> pixels;
+    const smvk::ResourceManager* device = nullptr;
+    size_t bytes = 0;
+};
 
 // Both physical buffers live across flights. All writes and all vertex reads
 // use the graphics queue. The imported buffer timeline orders each overwrite
@@ -59,7 +76,73 @@ struct SurfaceCompressionStorage {
     } published, pending;
     std::shared_ptr<const bool> receipt;
     uint32_t indexCount = 0;
-    const smvk::ResourceManager* device = nullptr;
+    smvk::ResourceManager* device = nullptr;
+    smvk::StaticMeshAllocation allocation{};
+    uint64_t positions = 0;
+    bool rayDirty = false;
+    ~SurfaceCompressionStorage() {
+        if (allocation.vertexAllocation)
+            smvk::DeferFreeStaticMeshRanges(
+                device, allocation.vertexAllocation, allocation.indexAllocation, 0);
+    }
+
+    static std::vector<uint32_t> Grid(uint32_t n) {
+        const uint32_t stride = n + 2;
+        std::vector<uint32_t> grid;
+        grid.reserve(6 * (n + 1) * (n + 1));
+        for (uint32_t z = 0; z <= n; ++z)
+            for (uint32_t x = 0; x <= n; ++x) {
+                const uint32_t i = z * stride + x;
+                grid.insert(grid.end(), {i, i + stride, i + 1, i + 1, i + stride, i + stride + 1});
+            }
+        return grid;
+    }
+    bool AllocateRay(const SurfaceCompression& patch) {
+        if (positions)
+            return true;
+        auto& heap = smvk::staticVertexFmtHeap;
+        if (!heap.m_staticVertexBlock.Valid() || !heap.m_staticIndexBlock.Valid())
+            return false;
+        const auto n = patch.Surface().texels;
+        const auto count = (n + 2) * (n + 2);
+        const auto addr = device->GetBufferDeviceAddress(heap.m_staticVertexPosBuffer);
+        if (!addr)
+            return false;
+        std::vector<glm::vec3> vertices;
+        static_assert(sizeof(glm::vec3) == 12);
+        vertices.reserve(count);
+        for (uint32_t z = 0; z <= n + 1; ++z)
+            for (uint32_t x = 0; x <= n + 1; ++x)
+                vertices.push_back(patch.LocalVertex(x, z));
+        const auto grid = Grid(n);
+        auto& a = allocation;
+        a.vertexAllocation = heap.m_staticVertexBlock.Allocate(count, 4, a.vertexBase);
+        if (!a.vertexAllocation)
+            return false;
+        a.indexAllocation = heap.m_staticIndexBlock.Allocate(grid.size() * 4, 4, a.indexByteOffset);
+        if (!a.indexAllocation) {
+            smvk::FreeStaticMeshRangesNow(a.vertexAllocation, 0, 0);
+            a = {};
+            return false;
+        }
+        device->UploadDataToBuffer(heap.m_staticVertexPosBuffer,
+                                   vertices.data(),
+                                   vertices.size() * 12,
+                                   smvk::PipelineStageBit_Compute,
+                                   smvk::AccessFlags::ShaderRead,
+                                   0,
+                                   a.vertexBase * 12);
+        device->UploadDataToBuffer(heap.m_staticIndexBuffer,
+                                   grid.data(),
+                                   grid.size() * 4,
+                                   smvk::PipelineStageBit_Compute,
+                                   smvk::AccessFlags::ShaderRead,
+                                   0,
+                                   a.indexByteOffset);
+        positions = addr + a.vertexBase * 12;
+        rayDirty = true;
+        return true;
+    }
 
     bool Allocate(smvk::ResourceManager& ctx, uint32_t n) {
         for (auto& field : fields) {
@@ -69,16 +152,8 @@ struct SurfaceCompressionStorage {
                 return false;
         }
         // Shared vertices at texel centres plus a zero-depth perimeter.
-        const uint32_t stride = n + 2;
-        indexCount = 6 * (n + 1) * (n + 1);
-        std::vector<uint32_t> grid;
-        grid.reserve(indexCount);
-        for (uint32_t z = 0; z <= n; ++z) {
-            for (uint32_t x = 0; x <= n; ++x) {
-                const uint32_t i = z * stride + x;
-                grid.insert(grid.end(), {i, i + stride, i + 1, i + 1, i + stride, i + stride + 1});
-            }
-        }
+        auto grid = Grid(n);
+        indexCount = uint32_t(grid.size());
         const auto bytes = grid.size() * sizeof(uint32_t);
         indices = ctx.CreateBuffer(bytes, smvk::BufferType_Index, "Compression grid");
         if (indices.empty())
@@ -93,28 +168,33 @@ struct SurfaceCompressionStorage {
     }
 };
 
-bool SurfaceCompressionGpu::InitPrograms(smvk::ResourceManager& ctx) {
-    if (writer_.shaderCount)
+struct CompressionPrograms {
+    smvk::Holder<smvk::ShaderModuleHandle> vs_, cs_, motion_, mirror_;
+    smvk::ShaderProgram writer_, depth_, velocity_;
+    bool InitPrograms(smvk::ResourceManager& ctx) {
+        if (writer_.shaderCount)
+            return true;
+        cs_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_compress.cs.hlsl.spv"),
+                                     "SurfaceCompress");
+        vs_ =
+            ctx.CreateShaderModule(tour::Read("content/shaders/surface_compression.vert.hlsl.spv"),
+                                   "SurfaceCompressionVS");
+        motion_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_motion.frag.hlsl.spv"),
+                                         "SurfaceMotionFS");
+        if (cs_.empty() || vs_.empty() || motion_.empty())
+            return false;
+        const smvk::Shader cs{
+            .module = cs_, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
+        const smvk::Shader vs{
+            .module = vs_, .entryPoint = "mainVS", .stage = smvk::ShaderStage::Vertex};
+        const smvk::Shader ps{
+            .module = motion_, .entryPoint = "mainPS", .stage = smvk::ShaderStage::Fragment};
+        writer_ = {.shaders = {cs}, .shaderCount = 1};
+        depth_ = {.shaders = {vs}, .shaderCount = 1};
+        velocity_ = {.shaders = {vs, ps}, .shaderCount = 2};
         return true;
-    cs_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_compress.cs.hlsl.spv"),
-                                 "SurfaceCompress");
-    vs_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_compression.vert.hlsl.spv"),
-                                 "SurfaceCompressionVS");
-    motion_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_motion.frag.hlsl.spv"),
-                                     "SurfaceMotionFS");
-    if (cs_.empty() || vs_.empty() || motion_.empty())
-        return false;
-    const smvk::Shader cs{
-        .module = cs_, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
-    const smvk::Shader vs{
-        .module = vs_, .entryPoint = "mainVS", .stage = smvk::ShaderStage::Vertex};
-    const smvk::Shader ps{
-        .module = motion_, .entryPoint = "mainPS", .stage = smvk::ShaderStage::Fragment};
-    writer_ = {.shaders = {cs}, .shaderCount = 1};
-    depth_ = {.shaders = {vs}, .shaderCount = 1};
-    velocity_ = {.shaders = {vs, ps}, .shaderCount = 2};
-    return true;
-}
+    }
+};
 
 void SurfaceCompressionGpu::ReleaseImports(smvk::RenderGraph& graph) {
     for (auto& logical : depthLogical_) {
@@ -125,7 +205,69 @@ void SurfaceCompressionGpu::ReleaseImports(smvk::RenderGraph& graph) {
     if (!indexLogical_.empty())
         graph.FreeBuffer(indexLogical_);
     indexLogical_ = {};
+    if (!positionsLogical_.empty())
+        graph.FreeBuffer(positionsLogical_);
+    positionsLogical_ = {};
+    if (!atlasLogical_.empty())
+        graph.FreeBuffer(atlasLogical_);
+    atlasLogical_ = {};
+    atlas_.reset();
     storage_.reset();
+}
+
+bool SurfaceCompressionGpu::Attach(smvk::ResourceManager& ctx,
+                                   smvk::RenderGraph& graph,
+                                   SurfaceCompression& surface,
+                                   bool ray) {
+    auto* field = &surface;
+    auto resident = field->resident_.lock();
+    replaced_ = !resident || storage_ != resident;
+    if (replaced_) {
+        if (!resident) {
+            resident = std::make_shared<SurfaceCompressionStorage>();
+            if (!resident->Allocate(ctx, field->Surface().texels))
+                return false;
+            // A collision-enabled channel survives detaching the last renderer.
+            // Rehydrate from its current grid. Reapplying any queued contacts
+            // is idempotent under the maximum-depth rule.
+            field->RetirePrefix();
+            if (!field->collision_.empty() && field->first_ != 0) {
+                ctx.UploadDataToBuffer(resident->fields[0],
+                                       field->collision_.data(),
+                                       field->collision_.size() * sizeof(float),
+                                       smvk::PipelineStageBit_Compute |
+                                           smvk::PipelineStageBit_Vertex,
+                                       smvk::AccessFlags::ShaderRead);
+                resident->published = {1, field->epoch_, 0};
+            }
+            field->resident_ = resident;
+        }
+        if (resident->device != &ctx)
+            return false;
+        ReleaseImports(graph);
+        storage_ = resident;
+        for (uint32_t i = 0; i < 2; ++i) {
+            depthLogical_[i] = graph.AddExternalBuffer(resident->fields[i], "Compression depth");
+            if (depthLogical_[i].empty()) {
+                ReleaseImports(graph);
+                return false;
+            }
+            address_[i] = ctx.GetBufferDeviceAddress(resident->fields[i]);
+        }
+        indexLogical_ = graph.AddExternalBuffer(resident->indices, "Compression grid");
+        if (indexLogical_.empty()) {
+            ReleaseImports(graph);
+            return false;
+        }
+    }
+
+    ray_ = ray && resident->AllocateRay(surface);
+    if (ray && !ray_)
+        std::fprintf(stderr, "[Compression] ray geometry allocation failed\n");
+    if (ray_ && positionsLogical_.empty())
+        positionsLogical_ = graph.AddExternalBuffer(
+            smvk::staticVertexFmtHeap.m_staticVertexPosBuffer, "Deformable positions");
+    return !ray_ || !positionsLogical_.empty();
 }
 
 bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
@@ -154,39 +296,14 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
     }
     // Keep an existing field alive when a view temporarily lacks a matching
     // raster variant. Its next compatible frame consumes any queued contacts.
-    if (!compatible || lit.shaderCount != 2 || gbuffer.shaderCount != 2 || !InitPrograms(ctx)) {
+    if (!compatible || lit.shaderCount != 2 || gbuffer.shaderCount != 2 ||
+        !programs_->InitPrograms(ctx)) {
         if (wasCaster)
             ++shadowRevision_;
         return false;
     }
-    auto resident = field->resident_.lock();
-    const bool replaced = !resident || storage_ != resident;
-    if (replaced) {
-        if (!resident) {
-            resident = std::make_shared<SurfaceCompressionStorage>();
-            if (!resident->Allocate(ctx, field->Surface().texels))
-                return false;
-            field->resident_ = resident;
-        }
-        if (resident->device != &ctx)
-            return false;
-        ReleaseImports(graph);
-        storage_ = resident;
-        for (uint32_t i = 0; i < 2; ++i) {
-            depthLogical_[i] = graph.AddExternalBuffer(resident->fields[i], "Compression depth");
-            if (depthLogical_[i].empty()) {
-                ReleaseImports(graph);
-                return false;
-            }
-            address_[i] = ctx.GetBufferDeviceAddress(resident->fields[i]);
-        }
-        indexLogical_ = graph.AddExternalBuffer(resident->indices, "Compression grid");
-        if (indexLogical_.empty()) {
-            ReleaseImports(graph);
-            return false;
-        }
-    }
-
+    const bool replaced = replaced_;
+    auto resident = storage_;
     auto& r = *resident;
     if (r.receipt && *r.receipt) {
         r.published = r.pending;
@@ -195,16 +312,49 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
     // A second view of this submission shares the frozen update. A different
     // unsubmitted recording was abandoned, so retry its original prefix.
     const bool shared = r.receipt && r.receipt == fb.submission;
-    if (!shared)
+    if (!shared && r.receipt) {
+        r.rayDirty = true;
         r.receipt.reset();
+    }
     desc_ = field->Surface();
     const auto batch = field->Pending(r.published.epoch);
-    if (!shared && batch.Dirty()) {
+    if (!shared && (batch.Dirty() || (ray_ && r.rayDirty))) {
         const auto flight = fb.frameIndex;
         auto& contacts = contacts_[flight];
         auto& logical = contactLogical_[flight];
+        const auto& palette = desc_.palette;
+        const bool mapped = palette && std::any_of(field->stampMaps_.begin(),
+                                                   field->stampMaps_.begin() + batch.count,
+                                                   [](const auto& map) { return map.width != 0; });
+        if (mapped) {
+            auto atlas = palette->storage_.lock();
+            if (!atlas || atlas->bytes != palette->SizeBytes() || atlas->device != &ctx) {
+                atlas = std::make_shared<StampPaletteStorage>();
+                atlas->bytes = palette->SizeBytes();
+                atlas->device = &ctx;
+                atlas->pixels =
+                    ctx.CreateBuffer(atlas->bytes, smvk::BufferType_Storage, "Stamp palette");
+                if (atlas->pixels.empty() || !ctx.GetBufferDeviceAddress(atlas->pixels))
+                    return false;
+                ctx.UploadDataToBuffer(atlas->pixels,
+                                       palette->atlas_.data(),
+                                       atlas->bytes,
+                                       smvk::PipelineStageBit_Compute,
+                                       smvk::AccessFlags::ShaderRead);
+                palette->storage_ = atlas;
+            }
+            if (atlas != atlas_ || atlasLogical_.empty()) {
+                if (!atlasLogical_.empty())
+                    graph.FreeBuffer(atlasLogical_);
+                atlas_ = atlas;
+                atlasLogical_ = graph.AddExternalBuffer(atlas->pixels, "Stamp palette");
+                if (atlasLogical_.empty())
+                    return false;
+            }
+        }
+        constexpr size_t contactBytes = SurfaceCompression::MaxStamps * sizeof(glm::vec4);
         if (logical.empty()) {
-            contacts = ctx.CreateBuffer(SurfaceCompression::MaxStamps * sizeof(glm::vec4),
+            contacts = ctx.CreateBuffer(contactBytes + sizeof(field->stampMaps_),
                                         smvk::BufferType_Storage,
                                         "Surface contacts");
             if (contacts.empty())
@@ -219,6 +369,14 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
                                    field->Contacts().size_bytes(),
                                    smvk::PipelineStageBit_Compute,
                                    smvk::AccessFlags::ShaderRead);
+        if (mapped)
+            ctx.UploadDataToBuffer(contacts,
+                                   field->stampMaps_.data(),
+                                   batch.count * sizeof(StampPalette::Map),
+                                   smvk::PipelineStageBit_Compute,
+                                   smvk::AccessFlags::ShaderRead,
+                                   0,
+                                   contactBytes);
         if (!fb.submission)
             fb.submission = std::make_shared<bool>(false);
         const uint32_t src = r.published.slot, dst = src ^ 1u;
@@ -228,20 +386,31 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
             pass.AddBufferHint(depthLogical_[src], read);
         if (batch.count)
             pass.AddBufferHint(logical, read);
+        if (mapped)
+            pass.AddBufferHint(atlasLogical_, read);
         pass.AddBufferHint(depthLogical_[dst],
                            Access(smvk::PipelineStageBit_Compute, smvk::AccessFlags::ShaderWrite));
+        if (ray_)
+            pass.AddBufferHint(
+                positionsLogical_,
+                Access(smvk::PipelineStageBit_Compute, smvk::AccessFlags::ShaderWrite));
         auto& frame = graph.PassFrameData<WriterFrame>(pass);
-        frame = {&writer_,
+        frame = {&programs_->writer_,
                  {address_[src],
                   address_[dst],
                   ctx.GetBufferDeviceAddress(contacts),
                   desc_.texels,
                   batch.count,
                   desc_.width / desc_.texels,
-                  uint32_t(batch.clear)}};
+                  uint32_t(batch.clear),
+                  ray_ ? r.positions : 0,
+                  ray_ ? uint32_t(r.allocation.vertexBase) : UINT32_MAX,
+                  uint32_t(mapped),
+                  mapped ? ctx.GetBufferDeviceAddress(atlas_->pixels) : 0}};
         pass.SetRecordFn(&RecordWriter);
         r.pending = {r.published.version + 1, batch.epoch, dst};
         r.receipt = fb.submission;
+        r.rayDirty = !ray_;
         field->TrackSubmission(batch, fb.submission);
     }
     const auto view = r.receipt ? r.pending : r.published;
@@ -263,9 +432,17 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
     lit_ = lit;
     gbuffer_ = gbuffer;
     reflection_ = reflection;
-    if (reflection_.shaderCount == 2)
-        reflection_.shaders[0] = depth_.shaders[0];
-    lit_.shaders[0] = gbuffer_.shaders[0] = depth_.shaders[0];
+    if (reflection_.shaderCount == 2) {
+        if (programs_->mirror_.empty())
+            programs_->mirror_ = ctx.CreateShaderModule(
+                tour::Read("content/shaders/surface_reflection.frag.hlsl.spv"),
+                "SurfaceReflection");
+        if (programs_->mirror_.empty())
+            return false;
+        reflection_.shaders[0] = programs_->depth_.shaders[0];
+        reflection_.shaders[1].module = programs_->mirror_;
+    }
+    lit_.shaders[0] = gbuffer_.shaders[0] = programs_->depth_.shaders[0];
     casts_ = castShadows;
     active_ = true;
     visible_ = Intersects(mainView);
@@ -275,8 +452,11 @@ bool SurfaceCompressionGpu::Prepare(smvk::ResourceManager& ctx,
 bool SurfaceCompressionGpu::Intersects(const smvk::RenderView& view, bool shadow) const {
     if (!active_)
         return false;
-    const glm::vec3 half = 0.5f * glm::vec3(desc_.width, desc_.maxDepth, desc_.width);
-    const glm::vec3 center = glm::vec3(desc_.origin) + glm::vec3(half.x, -half.y, half.z);
+    const auto basis = glm::mat3_cast(desc_.rotation);
+    const auto h = .5f * glm::vec3(desc_.width, desc_.maxDepth, desc_.width);
+    const auto center = glm::vec3(desc_.origin) + basis * glm::vec3(h.x, -h.y, h.z);
+    const auto half =
+        glm::abs(basis[0]) * h.x + glm::abs(basis[1]) * h.y + glm::abs(basis[2]) * h.z;
     // Shadow vertices squash against the near plane. Reject only against
     // the four side planes so an upstream caster can still shadow a receiver.
     for (unsigned i = 0; i < (shadow ? 4u : 6u); ++i) {
@@ -308,11 +488,11 @@ void SurfaceCompressionGpu::Draw(smvk::CommandBuffer& cmd,
     const bool shadow = pass == Pass::Shadow;
     const bool velocity = pass == Pass::Velocity;
     const bool reflected = pass == Pass::Reflection;
-    auto& program = velocity                ? velocity_
+    auto& program = velocity                ? programs_->velocity_
                     : reflected             ? reflection_
                     : pass == Pass::Main    ? lit_
                     : pass == Pass::Gbuffer ? gbuffer_
-                                            : depth_;
+                                            : programs_->depth_;
     if (reflected && program.shaderCount != 2)
         return;
     const smvk::DepthSettings depth{.depthFunc = shadow ? smvk::CompareOp::LessEqual
@@ -328,6 +508,8 @@ void SurfaceCompressionGpu::Draw(smvk::CommandBuffer& cmd,
                            smvk::RasterSettings{.cullMode = smvk::CullMode::None});
     auto pc = base;
     pc.materialId = desc_.material;
+    const auto rotation = glm::mat4_cast(desc_.rotation);
+    std::memcpy(pc.model, &rotation, sizeof(rotation));
     const VertexTail tail{address_[current_],
                           address_[previous_],
                           {glm::vec3(desc_.origin), desc_.width / desc_.texels},
@@ -344,5 +526,170 @@ void SurfaceCompressionGpu::Draw(smvk::CommandBuffer& cmd,
 bool SurfaceCompressionGpu::ReadDepths(smvk::ResourceManager& ctx, std::span<float> out) const {
     return active_ && out.size() == size_t(desc_.texels) * desc_.texels &&
            ctx.DownloadDataFromBuffer(storage_->fields[current_], out.data(), out.size_bytes());
+}
+void CompressionViews::Sync(smvk::ResourceManager& ctx,
+                            smvk::RenderGraph& graph,
+                            const World* world,
+                            bool eligible,
+                            bool ray) {
+    visible_ = needsMotion_ = shadowChanged_ = false;
+    for (auto& [id, e] : views_)
+        e.field = nullptr;
+    if (world && world->channels)
+        world->channels->ForEach<SurfaceCompression>([&](SurfaceCompression& patch) {
+            const auto& d = patch.Surface();
+            const auto* mat = world->GetMaterial(d.material);
+            auto& e = views_[d.id];
+            if (!programs_)
+                programs_ = std::make_shared<CompressionPrograms>();
+            e.gpu.programs_ = programs_;
+            e.field = &patch;
+            e.material = d.material;
+            e.casts = mat && mat->castsShadows;
+            const bool ok = eligible && mat && mat->alphaMode == AlphaMode::Opaque &&
+                            mat->shadingModel == ShadingModel::DefaultLit &&
+                            world->ShaderFamilyOf(d.material) == MaterialShaderFamily::StandardLit;
+            e.attached = ok && e.gpu.Attach(ctx, graph, patch, ray && e.casts);
+            bool hasRay = e.attached && e.gpu.ray_;
+            if (hasRay != e.hasRay || (hasRay && e.gpu.replaced_))
+                ++rayRevision_;
+            e.hasRay = hasRay;
+            if (hasRay) {
+                const auto& storage = *e.gpu.storage_;
+                const auto& a = storage.allocation;
+                auto& inst = e.ray;
+                inst.firstIndex = uint32_t(a.indexByteOffset / 4);
+                inst.indexCount = storage.indexCount;
+                inst.baseVertex = int32_t(a.vertexBase);
+                inst.vertexCount = (d.texels + 2) * (d.texels + 2);
+                inst.updatable = 1;
+                const auto basis = glm::mat3_cast(d.rotation);
+                for (int i = 0; i < 3; ++i) {
+                    for (int j = 0; j < 3; ++j)
+                        inst.transform[i * 4 + j] = basis[j][i];
+                    inst.transform[i * 4 + 3] = float(d.origin[i]);
+                }
+            }
+        });
+    std::erase_if(views_, [&](auto& kv) {
+        auto& e = kv.second;
+        if (e.field)
+            return false;
+        if (e.hasRay)
+            ++rayRevision_;
+        if (e.gpu.casts_) {
+            shadowChanged_ = true;
+            ++shadowRevision_;
+        }
+        e.gpu.ReleaseImports(graph);
+        for (auto& l : e.gpu.contactLogical_)
+            if (!l.empty())
+                graph.FreeBuffer(l);
+        return true;
+    });
+}
+bool CompressionViews::Prepare(smvk::ResourceManager& ctx,
+                               smvk::RenderGraph& graph,
+                               smvk::Framebuffer& fb,
+                               const smvk::ShaderProgram& lit,
+                               const smvk::ShaderProgram& gbuffer,
+                               const smvk::ShaderProgram& reflection,
+                               const smvk::RenderView& view,
+                               bool compatible,
+                               bool historyValid) {
+    bool ok = true;
+    for (auto& [id, e] : views_) {
+        ok &= e.gpu.Prepare(ctx,
+                            graph,
+                            fb,
+                            e.field,
+                            lit,
+                            gbuffer,
+                            reflection,
+                            view,
+                            compatible && e.attached,
+                            historyValid,
+                            e.casts);
+        visible_ |= e.gpu.Visible();
+        needsMotion_ |= e.gpu.Visible() && e.gpu.NeedsMotion();
+        if (e.gpu.ShadowChanged()) {
+            ++shadowRevision_;
+            shadowChanged_ = true;
+        }
+    }
+    return ok;
+}
+void CompressionViews::Hint(smvk::RenderPass& pass, Pass kind) const {
+    for (auto& [id, e] : views_)
+        if (kind == Pass::Shadow || kind == Pass::Reflection || e.gpu.Visible())
+            e.gpu.Hint(pass, kind);
+}
+void CompressionViews::Draw(smvk::CommandBuffer& cmd,
+                            const IRenderer::PushConstants& pc,
+                            Pass pass,
+                            smvk::MSAASettings msaa,
+                            const smvk::RenderView* view) {
+    for (auto& [id, e] : views_)
+        if (view ? e.gpu.Intersects(*view, pass == Pass::Shadow) : e.gpu.Visible())
+            e.gpu.Draw(cmd, pc, pass, msaa);
+}
+bool CompressionViews::ReadDepths(smvk::ResourceManager& ctx, std::span<float> out) const {
+    auto it = views_.find(SurfaceCompression::Id);
+    return it != views_.end() && it->second.gpu.ReadDepths(ctx, out);
+}
+void CompressionViews::AuditRay(smvk::ResourceManager& ctx, smvk::RenderGraph& graph) {
+    auto it = views_.find(SurfaceCompression::Id);
+    if (it == views_.end() || !it->second.hasRay || !ctx.RayTracingWorldReady())
+        return;
+    if (auditLogical_.empty()) {
+        auditCs_ = ctx.CreateShaderModule(tour::Read("content/shaders/surface_audit.cs.hlsl.spv"),
+                                          "SurfaceAudit");
+        auditResult_ =
+            ctx.CreateBuffer(sizeof(float), smvk::BufferType_Storage, "Surface ray depth");
+        if (auditCs_.empty() || auditResult_.empty())
+            return;
+        auditLogical_ = graph.AddExternalBuffer(auditResult_, "Surface ray depth");
+        const smvk::Shader cs{
+            .module = auditCs_, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
+        auditProgram_ = {.shaders = {cs}, .shaderCount = 1};
+    }
+    if (auditLogical_.empty())
+        return;
+    struct Push {
+        uint64_t output;
+        float x, y, z;
+        uint32_t pad;
+    };
+    static_assert(sizeof(Push) == 24 && offsetof(Push, x) == 8);
+    struct Frame {
+        smvk::ShaderProgram* program;
+        Push push;
+    };
+    auto& pass = graph.AddComputePass("SurfaceAudit");
+    pass.AddBufferHint(it->second.gpu.positionsLogical_,
+                       Access(smvk::PipelineStageBit_Compute, smvk::AccessFlags::ShaderRead));
+    pass.AddBufferHint(auditLogical_,
+                       Access(smvk::PipelineStageBit_Compute, smvk::AccessFlags::ShaderWrite));
+    const auto& d = it->second.field->Surface();
+    const float centre = (d.texels / 2 + .5f) * d.width / d.texels;
+    graph.PassFrameData<Frame>(pass) = {&auditProgram_,
+                                        {ctx.GetBufferDeviceAddress(auditResult_),
+                                         float(d.origin.x) + centre,
+                                         float(d.origin.y),
+                                         float(d.origin.z) + centre,
+                                         0}};
+    pass.SetRecordFn(
+        [](smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
+            const auto& f = fc.rg->FrameData().Get<Frame>(pd.frameSlot);
+            cmd.BindComputePipeline(*f.program);
+            cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::Compute);
+            cmd.Dispatch(1, 1, 1);
+        });
+}
+std::optional<float> CompressionViews::ReadRay(smvk::ResourceManager& ctx) const {
+    float depth = 0;
+    if (auditLogical_.empty() || !ctx.DownloadDataFromBuffer(auditResult_, &depth, sizeof(depth)))
+        return {};
+    return depth;
 }
 } // namespace tour

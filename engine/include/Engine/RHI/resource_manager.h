@@ -57,8 +57,10 @@ struct RayTracingInstance {
     // pbr.w = ((metallic slot + 1) << 2) | channel. Zero omits a map.
     std::array<float, 4> albedoEmissive{1.0f, 1.0f, 1.0f, 0.0f};
     std::array<float, 4> pbr{0.0f, 1.0f, 0.0f, 0.0f};
+    // Opaque, fixed topology, position-only changes on the graphics queue.
+    uint32_t updatable = 0;
 };
-static_assert(sizeof(RayTracingInstance) == 112);
+static_assert(sizeof(RayTracingInstance) == 116);
 
 // True when the device was created with VK_EXT_mesh_shader enabled
 // (taskShader + meshShader features, probed, never required). Gates the
