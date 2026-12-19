@@ -54,7 +54,7 @@ template <class T> bool Parse(const std::string& text, T& v) {
     auto result = std::from_chars(text.data(), end, v);
     return result.ec == std::errc{} && result.ptr == end && std::isfinite(v);
 }
-std::string Decimal(float v) {
+template <class T> std::string Decimal(T v) {
     char buf[64]{};
     if (v == 0)
         return "0";
@@ -77,9 +77,9 @@ struct PropertyForm::Impl {
         ~Row() {
             if (control && type != Kind::Caption)
                 RemoveWindowSubclass(control, Input, 1);
-            if (control)
+            if (IsWindow(control))
                 DestroyWindow(control);
-            if (label)
+            if (IsWindow(label))
                 DestroyWindow(label);
         }
     };
@@ -93,7 +93,7 @@ struct PropertyForm::Impl {
     std::vector<std::string> scopes;
     std::unordered_set<std::string> expanded;
     std::unordered_map<std::string, std::unique_ptr<Row>> rows;
-    std::unordered_map<std::string, std::string> commits;
+    std::unordered_map<std::string, std::string> commits, queuedActions;
     std::unordered_map<std::string, unsigned> occurrence;
     int Scale(int v) const {
         return MulDiv(v, int(GetDpiForWindow(parent)), 96);
@@ -124,7 +124,10 @@ struct PropertyForm::Impl {
                     SetFocus(next);
                 return 0;
             }
-            if (row.type == Kind::Text || row.type == Kind::Number || row.type == Kind::Mask) {
+            if (row.type == Kind::Multiline && w == VK_RETURN && GetKeyState(VK_CONTROL) >= 0)
+                return DefSubclassProc(h, m, w, l);
+            if (row.type == Kind::Text || row.type == Kind::Multiline || row.type == Kind::Number ||
+                row.type == Kind::Mask) {
                 if (w == VK_RETURN || w == VK_ESCAPE) {
                     if (w == VK_ESCAPE) {
                         Set(h, row.value);
@@ -147,7 +150,8 @@ struct PropertyForm::Impl {
                 }
             }
         }
-        if (m == WM_CHAR && (w == VK_TAB || w == VK_RETURN || w == VK_ESCAPE))
+        if (m == WM_CHAR &&
+            (w == VK_TAB || (w == VK_RETURN && row.type != Kind::Multiline) || w == VK_ESCAPE))
             return 0;
         if (m == WM_NCDESTROY) {
             RemoveWindowSubclass(h, Input, id);
@@ -164,7 +168,9 @@ struct PropertyForm::Impl {
                 auto& r = *reinterpret_cast<Row*>(p);
                 int code = HIWORD(w);
                 if (code == BN_CLICKED && (r.type == Kind::Action || r.type == Kind::Boolean))
-                    f.commits[r.key] = "click";
+                    // A click that moved focus out of an edit must see the
+                    // committed value even when Save precedes that field on the page.
+                    (f.commits.empty() ? f.commits : f.queuedActions)[r.key] = "click";
                 else if (r.type == Kind::Choice && code == CBN_SELCHANGE)
                     f.commits[r.key] = std::to_string(SendMessageW(r.control, CB_GETCURSEL, 0, 0));
                 else if (code == EN_CHANGE)
@@ -248,7 +254,8 @@ struct PropertyForm::Impl {
         auto key = raw + "#" + std::to_string(occurrence[raw]++);
         auto& slot = rows[key];
         bool create = !slot;
-        const bool pair = type != Kind::Action && type != Kind::Caption && type != Kind::Boolean;
+        const bool pair = type != Kind::Multiline && label[0] != '#' && type != Kind::Action &&
+                          type != Kind::Caption && type != Kind::Boolean;
         std::string name(label);
         if (auto pos = name.find("##"); pos != std::string::npos)
             name.resize(pos);
@@ -285,9 +292,13 @@ struct PropertyForm::Impl {
                     L"BUTTON", WS_TABSTOP | (type == Kind::Boolean ? BS_CHECKBOX : BS_PUSHBUTTON));
             else if (type == Kind::Choice)
                 row.control = add(L"COMBOBOX", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL);
+            else if (type == Kind::Multiline)
+                row.control = add(L"EDIT",
+                                  WS_TABSTOP | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
+                                      ES_WANTRETURN | ES_AUTOVSCROLL);
             else
                 row.control = add(L"EDIT", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL);
-            if (!pair && type != Kind::Caption)
+            if (type == Kind::Action || type == Kind::Boolean)
                 Set(row.control, name);
             if (type != Kind::Caption)
                 SetWindowSubclass(row.control, Input, 1, DWORD_PTR(&row));
@@ -301,7 +312,12 @@ struct PropertyForm::Impl {
         if (bool(IsWindowEnabled(row.control)) != enable)
             EnableWindow(row.control, enable);
         int x = Scale(8 + indent * 10), w = std::max(1, width - x - Scale(8)), h = step - Scale(4);
+        if (type == Kind::Multiline)
+            h = step * 7;
         const bool stack = pair && w < Scale(240);
+        if (type == Kind::Multiline)
+            SendMessageW(
+                row.control, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(4, 4));
         if (type == Kind::Caption && !create && row.shown == name && row.rect.right == w) {
             h = row.rect.bottom;
         } else if (type == Kind::Caption) {
@@ -403,6 +419,7 @@ void PropertyForm::Begin(const void* document, uint64_t key) {
             f.Help(*row, nullptr);
         f.rows.clear();
         f.commits.clear();
+        f.queuedActions.clear();
         f.expanded.clear();
         f.document = document;
         f.page = key;
@@ -432,6 +449,7 @@ void PropertyForm::End() {
             ++it;
     }
     f.commits.clear();
+    f.queuedActions.swap(f.commits);
     SCROLLINFO info{sizeof(info),
                     SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
                     0,
@@ -483,11 +501,14 @@ bool PropertyForm::Action(const char* label, const char* hint) {
     std::string value;
     return impl->Value(r, value);
 }
-bool PropertyForm::Group(const char* name) {
+bool PropertyForm::Disabled() const {
+    return impl->depth != 0;
+}
+bool PropertyForm::Group(const char* name, bool initial) {
     auto key = impl->Key(name);
-    bool open = impl->expanded.contains(key);
+    bool open = impl->expanded.contains(key) != initial;
     if (Action(((open ? "-  " : "+  ") + std::string(name)).c_str())) {
-        if (open)
+        if (open != initial)
             impl->expanded.erase(key);
         else
             impl->expanded.insert(key);
@@ -538,12 +559,29 @@ bool PropertyForm::Choice(const char* label,
     }
     return changed;
 }
-bool PropertyForm::Edit(const char* label, char* value, size_t capacity, const char* hint) {
-    auto& r = impl->Add(Kind::Text, label, hint);
+bool PropertyForm::Edit(const char* label,
+                        char* value,
+                        size_t capacity,
+                        const char* hint,
+                        bool multiline) {
+    auto& r = impl->Add(multiline ? Kind::Multiline : Kind::Text, label, hint);
     SendMessageW(r.control, EM_SETLIMITTEXT, capacity - 1, 0);
     std::string text;
-    if (!impl->InputValue(r, value, text) || text.size() >= capacity || text == value)
+    std::string display(value);
+    if (multiline && display != r.value) {
+        display.clear();
+        for (const char* c = value; *c; ++c) {
+            if (*c == '\n' && (c == value || c[-1] != '\r'))
+                display += '\r';
+            display += *c;
+        }
+    }
+    if (!impl->InputValue(r, display, text))
         return false;
+    if (multiline)
+        std::erase(text, '\r');
+    if (text.size() >= capacity || text == value)
+        return impl->changed = false;
     std::memcpy(value, text.c_str(), text.size() + 1);
     return true;
 }
@@ -575,6 +613,15 @@ bool PropertyForm::Integer(const char* label, int* value, int lo, int hi, const 
     *value = n;
     return impl->changed = changed;
 }
+bool PropertyForm::Real(const char* label, double* value) {
+    auto& r = impl->Add(Kind::Text, label, nullptr);
+    std::string text;
+    double n;
+    if (!impl->InputValue(r, Decimal(*value), text) || !Parse(text, n) || n == *value)
+        return impl->changed = false;
+    *value = n;
+    return true;
+}
 bool PropertyForm::Number(const char* label,
                           float* value,
                           float speed,
@@ -602,7 +649,9 @@ bool PropertyForm::Vector(const char* label,
                           const char* hint) {
     bool edited = false;
     for (int i = 0; i < count; ++i) {
-        std::string axis = std::string(label) + " " + (count == 4 ? "RGBA" : "XYZ")[i];
+        std::string axis(label);
+        axis.insert(std::min(axis.size(), axis.find("##")),
+                    std::string(" ") + (count == 4 ? "RGBA" : "XYZ")[i]);
         edited |= Number(axis.c_str(), value + i, speed, lo, hi, hint);
     }
     return impl->changed = edited;

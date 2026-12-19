@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_audio_graph.h"
+#include "editor_controls.h"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -171,23 +172,23 @@ bool AudioGraphEditor::Save(const ProjectSources& project) {
     }
 }
 bool AudioGraphEditor::Draw(const ProjectSources& project) {
-    ImGui::SetNextWindowSize({1100, 700}, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Audio graph", &show)) {
-        ImGui::End();
+    if (!controls::Start("Audio graph", &show, 1180, 760, 354)) {
         return false;
     }
-    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool focused = controls::Focused();
     if (!error.empty())
-        ImGui::TextWrapped("%s", error.c_str());
+        controls::Note("%s", error.c_str());
     if (guid.empty()) {
-        ImGui::TextWrapped("Choose an .audiograph in Assets and click Edit audio graph.");
-        ImGui::End();
+        controls::Note("Choose an .audiograph in Assets and click Edit audio graph.");
+        controls::End();
         return focused;
     }
-    if (ImGui::Button("Save"))
+    if (controls::Button("Save"))
         Save(project);
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Discard & reload")) {
+#endif
+    if (controls::Button("Discard & reload")) {
         try {
             auto text = ReadAudioSource(project.Resolve(guid, ".audiograph"));
             if (Parse(text, true))
@@ -196,15 +197,17 @@ bool AudioGraphEditor::Draw(const ProjectSources& project) {
             error = e.what();
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::Text("%s%s", label.c_str(), dirty ? " *" : "");
+#endif
+    controls::Note("%s%s", label.c_str(), dirty ? " *" : "");
     auto doc = AudioTopology(graph);
-    ImGui::BeginDisabled(sourceEdited);
-    const auto event = graphui::DrawCanvas(
-        doc, canvas, "##audio-canvas", {-1, ImGui::GetContentRegionAvail().y * .53f});
+    controls::Disable(sourceEdited);
+    const auto event =
+        graphui::DrawCanvas(doc, canvas, "##audio-canvas", {-1, graphui::AvailableHeight() * .53f});
     if (event.moved)
         dirty = true;
-    const bool remove = canvas.selectedLink > 0 && ImGui::Button("Disconnect");
+    const bool remove = canvas.selectedLink > 0 && controls::Button("Disconnect");
     if (event.connect || remove) {
         // Only rewrite the affected edge. Keep cues, automation and node fields as authored.
         auto next = doc;
@@ -240,16 +243,17 @@ bool AudioGraphEditor::Draw(const ProjectSources& project) {
             Parse(body, false);
         }
     }
-    ImGui::EndDisabled();
-    ImGui::SeparatorText("Nodes, routing, parameters and cues");
-    if (ImGui::Button("Apply source"))
+    controls::Enable();
+    controls::Heading("Nodes, routing, parameters and cues");
+    if (controls::Button("Apply source"))
         Parse(source.data(), false);
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::TextDisabled("Apply valid source edits to resume wiring.");
-    if (ImGui::InputTextMultiline(
-            "##source", source.data(), source.size(), {-1, -1}, ImGuiInputTextFlags_AllowTabInput))
+#endif
+    controls::Note("Apply valid source edits to resume wiring.");
+    if (controls::Edit("##source", source.data(), source.size(), true))
         dirty = sourceEdited = true;
-    ImGui::End();
+    controls::End();
     return focused;
 }
 } // namespace editor

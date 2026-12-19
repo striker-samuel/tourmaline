@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_desktop.h"
+#include "editor_graph_canvas.h"
 #include "editor_property_form.h"
 #include "editor_workspace.h"
 #include <Windows.h>
@@ -123,10 +124,13 @@ int main() {
         REQUIRE(form.Attach(owner));
         float value = 1;
         bool flag = false;
+        float savedValue = 0;
         int choice = 0;
         auto update = [&](unsigned node) {
             form.Begin(window, node);
             form.Push("camera");
+            if (form.Action("Save"))
+                savedValue = value;
             bool edited = form.Number("Near", &value, .1f, .01f, 10, "Clip distance");
             form.Check("Lock", &flag, nullptr);
             form.Combo("Type", &choice, "Perspective\0Ortho\0", nullptr);
@@ -161,6 +165,64 @@ int main() {
         SetWindowTextW(edit, L"2.5");
         SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
         REQUIRE(!update(1) && value == 10);
+        edit = FindWindowExW(owner, nullptr, L"Edit", nullptr);
+        auto save = FindWindowExW(owner, nullptr, L"Button", L"Save");
+        REQUIRE(edit && save);
+        SetWindowTextW(edit, L"3.5");
+        SendMessageW(owner, WM_COMMAND, MAKEWPARAM(0, EN_KILLFOCUS), LPARAM(edit));
+        SendMessageW(save, BM_CLICK, 0, 0);
+        REQUIRE(update(1) && value == 3.5f && savedValue == 0);
+        REQUIRE(!update(1) && savedValue == 3.5f);
+    }
+    {
+        namespace native = editor::native;
+        using namespace editor::graphui;
+        native::Attach(window);
+        bool show = true;
+        tour::Document graph;
+        graph.nodes[1] = {1, "Emitter", {{"out", "float", tour::PortDirection::Output}}};
+        graph.nodes[2] = {2, "Sprites", {{"in", "float", tour::PortDirection::Input}}};
+        CanvasState canvas;
+        canvas.positions = {{1, {30, 40}}, {2, {400, 40}}};
+        int undo = 0;
+        HWND host{};
+        auto frame = [&]() {
+            native::FrameStart(false);
+            if (!native::Begin("Graph", &show, 920, 540, 280, {0, 0, 920, 540}))
+                return false;
+            host = HWND(native::Owner());
+            DrawCanvas(graph, canvas, "test", {-1, -1}, [&]() { ++undo; });
+            native::End();
+            native::FrameEnd();
+            return true;
+        };
+        REQUIRE(frame() && host);
+        HWND surface = FindWindowExW(host, nullptr, L"Tourmaline.Tool", nullptr);
+        HWND view = FindWindowExW(surface, nullptr, L"Tourmaline.Canvas", nullptr);
+        REQUIRE(surface && view);
+        auto clickCanvas = [&](int x, int y) {
+            SendMessageW(view, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+            SendMessageW(view, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        };
+        clickCanvas(80, 85);
+        REQUIRE(frame() && frame() && canvas.selectedNode == 1);
+        auto clickTool = [&](const wchar_t* text) {
+            HWND h = FindWindowExW(surface, nullptr, L"Button", text);
+            if (!h)
+                return false;
+            SendMessageW(h, BM_CLICK, 0, 0);
+            return frame();
+        };
+        REQUIRE(clickTool(L"+ Box") && canvas.annotations.size() == 1 && undo == 1);
+        REQUIRE(clickTool(L"Isolate") && canvas.hidden.contains(2));
+        REQUIRE(frame() && clickTool(L"Show all") && canvas.hidden.empty());
+        REQUIRE(clickTool(L"Simple") && canvas.Mode(1) == Plugs::Simple);
+        REQUIRE(clickTool(L"+ Note") && canvas.editBox == -2);
+        REQUIRE(canvas.annotations.size() == 1 && undo == 1);
+        SendMessageW(host, WM_CLOSE, 0, 0);
+        REQUIRE(!frame() && !show);
+        native::Detach();
+        REQUIRE(!IsWindow(host) && !IsWindow(view));
     }
     workspace.Detach();
     REQUIRE(!FindWindowExW(owner, nullptr, WC_TABCONTROLW, nullptr));

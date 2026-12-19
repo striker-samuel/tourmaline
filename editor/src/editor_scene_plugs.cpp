@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "editor_scene_graph_layout.h"
 
 namespace editor {
@@ -27,15 +28,13 @@ bool EditorApp::ConnectScenePlugs(const tour::plugs::Connection& link) {
 
 void EditorApp::DrawPlugGraph() {
     using namespace tour::plugs;
-    ImGui::SetNextWindowSize({1100, 680}, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Scene plug graph", &m_showPlugGraph)) {
-        ImGui::End();
+    if (!controls::Start("Scene plug graph", &m_showPlugGraph, 1180, 760, 354)) {
         return;
     }
-    m_imguiFocusInPlacementGraph |= ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    m_imguiFocusInPlacementGraph |= controls::Focused();
     if (!m_world) {
-        ImGui::TextDisabled("Open a scene to connect its attributes.");
-        ImGui::End();
+        controls::Note("Open a scene to connect its attributes.");
+        controls::End();
         return;
     }
     auto& canvas = m_plugCanvas;
@@ -54,29 +53,31 @@ void EditorApp::DrawPlugGraph() {
             node + 1, graphui::CanvasPosition{float(index % 3) * 490, float(index / 3) * 460});
         canvas.hidden.erase(node + 1);
     };
-    if (ImGui::Button("Add selection")) {
+    if (controls::Button("Add selection")) {
         for (auto node : m_selection)
             add(node);
         add(m_selected);
         canvas.fit = true;
         AutosaveTour();
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
+#endif
     if (canvas.selectedNode > 0 && !ids.contains(uint32_t(canvas.selectedNode - 1))) {
-        if (ImGui::Button("Remove from graph")) {
+        if (controls::Button("Remove from graph")) {
             canvas.positions.erase(canvas.selectedNode);
             canvas.Select();
             AutosaveTour();
         }
     } else if (canvas.selectedLink > 0 && size_t(canvas.selectedLink) <= edges.size()) {
-        if (ImGui::Button("Disconnect")) {
+        if (controls::Button("Disconnect")) {
             const auto destination = edges[canvas.selectedLink - 1].destination;
             m_plugGraph.Disconnect(destination);
             canvas.Select();
             AutosaveTour();
         }
     } else
-        ImGui::TextDisabled("Add Outliner nodes to wire their available attributes.");
+        controls::Note("Add Outliner nodes to wire their available attributes.");
     for (auto node : ids)
         if (!canvas.positions.contains(node + 1))
             add(node);
@@ -114,6 +115,6 @@ void EditorApp::DrawPlugGraph() {
     // on actual plug endpoints, as a scene node may feed another of its plugs.
     if (event.connect)
         ConnectScenePlugs({{event.from - 1, event.output}, {event.to - 1, event.input}});
-    ImGui::End();
+    controls::End();
 }
 } // namespace editor

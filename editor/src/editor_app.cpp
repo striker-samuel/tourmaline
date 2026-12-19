@@ -45,6 +45,7 @@
 #include <source_import/gltf.h>
 #include <stb_image_write.h> // PNG writers (probe previews)
 
+#include "editor_native_window.h"
 #include <Engine/ImGui/crystal_fusion_style.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath: font independent of working dir
 #include <SDL3/SDL_rect.h>
@@ -375,6 +376,7 @@ bool EditorApp::Initialize() {
     }
 
 #ifdef _WIN32
+    native::Attach(GetWindow());
     if (!m_desktop.Attach(GetWindow()) || !m_workspace.Attach(GetWindow()) || !InitNativeTools()) {
         Log("Failed to initialize the native editor workspace.");
         return false;
@@ -388,6 +390,7 @@ bool EditorApp::Initialize() {
 
 void EditorApp::Shutdown() {
 #ifdef _WIN32
+    native::Detach();
     m_nativeTools.reset();
 #endif
     m_workspace.Detach();

@@ -38,6 +38,7 @@
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/Profile/profile.h>
 
+#include "editor_native_window.h"
 #include <Engine/Asset/spriteset.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath (staged export scripts)
 #include <SDL3/SDL_misc.h>       // SDL_OpenURL: launch the local asset history UI
@@ -902,6 +903,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
     const bool blocked =
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+
+#ifdef _WIN32
+    native::FrameStart(blocked);
+#endif
     if (m_desktop.BeginFrame(blocked)) {
         DrawMenuBar();
         m_desktop.Publish();
@@ -1389,6 +1394,9 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     if (tour::profiler::FrameHistogramEnabled())
         tour::profiler::DrawFrameHistogramUi();
     DrawCommandPalette();
+#ifdef _WIN32
+    native::FrameEnd();
+#endif
 }
 
 void EditorApp::DrawCommandPalette() {

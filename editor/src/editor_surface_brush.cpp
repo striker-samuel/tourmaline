@@ -5,6 +5,7 @@
 // placement graphs. New brush input only targets heightfields and the
 // screen-depth scatter mask.
 #include "editor_app.h"
+#include "editor_controls.h"
 #include "editor_ecotope.h"
 #include "editor_scene_graph_layout.h"
 #include <Engine/Graph/procedural_frame.h>
@@ -173,18 +174,16 @@ void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
 }
 
 void EditorApp::DrawParticleSourcePanel() {
-    ImGui::SetNextWindowSize(ImVec2(980.0f, 720.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Particle Sources", &m_showParticleSourcePanel)) {
-        ImGui::End();
+    if (!controls::Start("Particle Sources", &m_showParticleSourcePanel, 1180, 760, 354)) {
         return;
     }
 
-    m_imguiFocusInPlacementGraph |= ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    m_imguiFocusInPlacementGraph |= controls::Focused();
     auto& canvas = m_particleCanvas;
     auto& graph = m_particleSourceGraph;
-    if (ImGui::BeginCombo("##source-add", "Add", ImGuiComboFlags_WidthFitPreview)) {
+    if (controls::Menu("##source-add", "Add")) {
         auto add = [&](const char* label, const char* type) {
-            if (!ImGui::Selectable(label))
+            if (!controls::MenuItem(label))
                 return;
             const auto id = type ? graph.AddSource(type) : graph.AddFilter();
             if (type)
@@ -197,12 +196,14 @@ void EditorApp::DrawParticleSourcePanel() {
         add("Terrain points", tour::kHeightfield);
         add("Placement points", tour::kPlacement);
         add("Height filter", nullptr);
-        ImGui::EndCombo();
+        controls::EndMenu();
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::TextDisabled("Points to filters to emitter. Saved with the current scene.");
+#endif
+    controls::Note("Points to filters to emitter. Saved with the current scene.");
     auto event = graphui::DrawCanvas(
-        graph.topology, canvas, "##particle-canvas", {-1, ImGui::GetContentRegionAvail().y * .5f});
+        graph.topology, canvas, "##particle-canvas", {-1, graphui::AvailableHeight() * .5f});
     if (graphui::FinishLayoutEdit(event, canvas))
         AutosaveTour();
     if (event.connect) {
@@ -224,7 +225,7 @@ void EditorApp::DrawParticleSourcePanel() {
         } else
             Log("Particle connection rejected. Check for cycles and duplicate links.");
     }
-    if (canvas.selectedLink >= 0 && ImGui::Button("Disconnect")) {
+    if (canvas.selectedLink >= 0 && controls::Button("Disconnect")) {
         graph.topology.links.erase(canvas.selectedLink);
         canvas.Select();
         AutosaveTour();
@@ -234,10 +235,10 @@ void EditorApp::DrawParticleSourcePanel() {
         auto& attrs = selected->second;
         const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
         bool edited = false;
-        ImGui::SeparatorText("Inspector");
+        controls::Heading("Inspector");
         if (type == tour::kPainted || type == tour::kHeightfield || type == tour::kPlacement) {
-            edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
-            if (ImGui::Button("Insert height filter")) {
+            edited |= controls::Integer("Source selector (-1 = all)", &attrs.selector);
+            if (controls::Button("Insert height filter")) {
                 const uint32_t source = selected->first;
                 const uint32_t filter = m_particleSourceGraph.AddFilter();
                 for (auto link = m_particleSourceGraph.topology.links.begin();
@@ -254,33 +255,34 @@ void EditorApp::DrawParticleSourcePanel() {
                 edited = true;
             }
         } else if (type == tour::kHeightFilter) {
-            edited |= ImGui::DragFloat("Minimum world Y", &attrs.minY, 0.1f);
-            edited |= ImGui::DragFloat("Maximum world Y", &attrs.maxY, 0.1f);
+            edited |= controls::Float("Minimum world Y", &attrs.minY, 0.1f);
+            edited |= controls::Float("Maximum world Y", &attrs.maxY, 0.1f);
         } else if (type == tour::kEmitter) {
             int renderMode = int(attrs.renderMode);
-            if (ImGui::Combo("Particle render type", &renderMode, "Billboard\0Mesh instances\0")) {
+            if (controls::Choice(
+                    "Particle render type", &renderMode, "Billboard\0Mesh instances\0")) {
                 attrs.renderMode = uint32_t(renderMode);
                 edited = true;
             }
             if (attrs.renderMode == tour::kMeshRender) {
                 int meshBin = int(attrs.meshId);
-                if (ImGui::SliderInt(
+                if (controls::Integer(
                         "Mesh prototype bin", &meshBin, 0, int(smvk::kMeshParticlesMaxBins) - 1)) {
                     attrs.meshId = uint32_t(meshBin);
                     edited = true;
                 }
-                ImGui::TextDisabled("Uses prototypes registered by GPU Placement.");
+                controls::Note("Uses prototypes registered by GPU Placement.");
             }
-            edited |= ImGui::DragFloat("Total spawn rate (/s)", &attrs.rate, 0.1f, 0.0f, 500.0f);
-            edited |= ImGui::DragFloat("Start size (m)", &attrs.sizeStart, 0.01f, 0.001f, 5.0f);
-            edited |= ImGui::DragFloat("End size (m)", &attrs.sizeEnd, 0.01f, 0.001f, 8.0f);
-            edited |= ImGui::DragFloat("Lifetime (s)", &attrs.lifetime, 0.1f, 0.1f, 20.0f);
-            edited |= ImGui::DragFloat("Wind speed", &attrs.speed, 0.01f, 0.0f, 10.0f);
-            edited |= ImGui::ColorEdit3("Dust tint", &attrs.color.x);
+            edited |= controls::Float("Total spawn rate (/s)", &attrs.rate, 0.1f, 0.0f, 500.0f);
+            edited |= controls::Float("Start size (m)", &attrs.sizeStart, 0.01f, 0.001f, 5.0f);
+            edited |= controls::Float("End size (m)", &attrs.sizeEnd, 0.01f, 0.001f, 8.0f);
+            edited |= controls::Float("Lifetime (s)", &attrs.lifetime, 0.1f, 0.1f, 20.0f);
+            edited |= controls::Float("Wind speed", &attrs.speed, 0.01f, 0.0f, 10.0f);
+            edited |= controls::Vector("Dust tint", &attrs.color.x, 3, .01f, 0, 1);
         }
         if (edited)
             AutosaveTour();
-        if (selected->first > 2 && ImGui::Button("Remove selected node")) {
+        if (selected->first > 2 && controls::Button("Remove selected node")) {
             canvas.positions.erase(selected->first);
             graph.Remove(selected->first);
             canvas.Select(1);
@@ -289,9 +291,9 @@ void EditorApp::DrawParticleSourcePanel() {
     }
 
     if (!m_particleSourceError.empty())
-        ImGui::TextWrapped("Preview: %s", m_particleSourceError.c_str());
-    ImGui::TextDisabled("Scatter placement supplies candidates to this graph.");
-    ImGui::End();
+        controls::Note("Preview: %s", m_particleSourceError.c_str());
+    controls::Note("Scatter placement supplies candidates to this graph.");
+    controls::End();
 }
 
 void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {

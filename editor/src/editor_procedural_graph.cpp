@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_procedural_graph.h"
+#include "editor_controls.h"
 #include "editor_graph_canvas.h"
 #include "editor_project_sources.h"
 #include <Engine/Graph/procedural_frame.h>
@@ -138,15 +139,15 @@ struct ProceduralGraphEditor::State {
         auto& doc = graph.topology;
         uint32_t id = uint32_t(canvas.selectedNode);
         if (doc.links.contains(uint32_t(canvas.selectedLink))) {
-            if (ImGui::Button("Disconnect")) {
+            if (controls::Button("Disconnect")) {
                 doc.links.erase(uint32_t(canvas.selectedLink));
                 canvas.selectedLink = -1;
                 Change();
             }
         } else if (doc.nodes.contains(id)) {
             const auto& spec = Graph::Lookup(doc.nodes.at(id).type);
-            ImGui::Text("%s  #%u", spec.type, id);
-            if (ImGui::Button("Remove node")) {
+            controls::Note("%s  #%u", spec.type, id);
+            if (controls::Button("Remove node")) {
                 std::erase_if(doc.links, [&](const auto& pair) {
                     return pair.second.from == id || pair.second.to == id;
                 });
@@ -162,12 +163,14 @@ struct ProceduralGraphEditor::State {
                 for (const auto& [lid, l] : doc.links) {
                     if (l.to != id || l.input != "source")
                         continue;
-                    ImGui::Text("Source #%u", l.from);
+                    controls::Note("Source #%u", l.from);
+#ifndef EDITOR_NATIVE_TOOLS
                     ImGui::SameLine();
-                    ImGui::PushID(int(lid));
-                    if (ImGui::SmallButton("Unlink"))
+#endif
+                    controls::Push(int(lid));
+                    if (controls::Button("Unlink"))
                         removed = lid;
-                    ImGui::PopID();
+                    controls::Pop();
                 }
                 if (removed) {
                     doc.links.erase(removed);
@@ -175,11 +178,11 @@ struct ProceduralGraphEditor::State {
                 }
             }
             auto& attr = graph.attrs.at(id);
-            ImGui::PushID(int(id));
+            controls::Push(int(id));
             if (spec.op == Graph::Op::GpuMeshInstances) {
                 if (!attr.mesh) {
-                    ImGui::TextUnformatted("Wind-responsive tuft");
-                    if (ImGui::Button("Use detail mesh")) {
+                    controls::Note("%s", "Wind-responsive tuft");
+                    if (controls::Button("Use detail mesh")) {
                         attr.mesh = Graph::MeshData{{{-.32f, -.04f, -.22f},
                                                      {.32f, -.04f, -.22f},
                                                      {0, -.04f, .36f},
@@ -187,31 +190,26 @@ struct ProceduralGraphEditor::State {
                                                     {0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0}};
                         Change();
                     }
-                } else if (ImGui::Button("Use grass tuft")) {
+                } else if (controls::Button("Use grass tuft")) {
                     attr.mesh.reset();
                     Change();
-                } else if (ImGui::TreeNode("Mesh vertices")) {
+                } else if (controls::Fold("Mesh vertices")) {
                     int j = 0;
                     for (auto& xyz : attr.mesh->positions) {
-                        ImGui::PushID(j++);
+                        controls::Push(j++);
+#ifndef EDITOR_NATIVE_TOOLS
                         ImGui::SetNextItemWidth(-1);
-                        if (ImGui::DragFloat3("##vertex",
-                                              xyz.data(),
-                                              .002f,
-                                              -1,
-                                              1,
-                                              "%.3f",
-                                              ImGuiSliderFlags_AlwaysClamp))
+#endif
+                        if (controls::Vector("##vertex", xyz.data(), 3, .002f, -1, 1))
                             Change(false);
-                        ImGui::PopID();
+                        controls::Pop();
                     }
-                    ImGui::TreePop();
                 }
             }
             if (spec.op == Graph::Op::Parameter) {
                 char name[64]{};
                 std::snprintf(name, sizeof(name), "%s", attr.name.c_str());
-                if (ImGui::InputText("Name", name, sizeof(name))) {
+                if (controls::Edit("Name", name, sizeof(name))) {
                     attr.name = name;
                     Change();
                 }
@@ -222,139 +220,146 @@ struct ProceduralGraphEditor::State {
                         return pair.second.to == id && pair.second.input == p.name;
                     });
                 if (link != doc.links.end()) {
-                    ImGui::Text("%s  <-  #%u", p.name, link->second.from);
+                    controls::Note("%s  <-  #%u", p.name, link->second.from);
+#ifndef EDITOR_NATIVE_TOOLS
                     ImGui::SameLine();
-                    ImGui::PushID(p.name);
-                    if (ImGui::SmallButton("Unlink")) {
+#endif
+                    controls::Push(p.name);
+                    if (controls::Button("Unlink")) {
                         doc.links.erase(link);
                         Change();
                     }
-                    ImGui::PopID();
+                    controls::Pop();
                     continue;
                 }
                 float& v = attr.values.at(p.name);
-                if (ImGui::DragFloat(p.name,
-                                     &v,
-                                     std::max(.001f, std::abs(v) * .005f),
-                                     p.low,
-                                     p.high,
-                                     "%.4g",
-                                     ImGuiSliderFlags_AlwaysClamp))
+                if (controls::Float(
+                        p.name, &v, std::max(.001f, std::abs(v) * .005f), p.low, p.high))
                     Change(false);
             }
-            ImGui::PopID();
+            controls::Pop();
         } else {
-            ImGui::TextWrapped("Click an output then an input to connect. Select a node or wire to "
-                               "edit it. Middle drag pans. Scroll to zoom.");
+            controls::Note("Click an output then an input to connect. Select a node or wire to "
+                           "edit it. Middle drag pans. Scroll to zoom.");
         }
     }
     void Preview() {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (!program) {
-            ImGui::TextWrapped("%s", diagnostic.c_str());
+            controls::Note("%s", diagnostic.c_str());
             return;
         }
-        ImGui::TextWrapped("%zu instructions, %zu emitters, %zu fields",
-                           program->InstructionCount(),
-                           program->SpriteCount(),
-                           program->FieldCount());
+        controls::Note("Instructions %zu    Emitters %zu    Fields %zu",
+                       program->InstructionCount(),
+                       program->SpriteCount(),
+                       program->FieldCount());
         if (program->HasSurfaces())
-            ImGui::Text(
+            controls::Note(
                 "%zu mesh streams, %zu foam streams", program->MeshCount(), program->FoamCount());
-        if (ImGui::Checkbox("Live GPU preview", &live))
+        if (controls::Check("Live GPU preview", &live))
             Restart();
         if (live) {
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::SmallButton("Restart"))
+#endif
+            if (controls::Button("Restart"))
                 Restart();
-            ImGui::TextWrapped("%s",
-                               feedback.empty() ? "Open a perspective Lit viewport to preview."
-                                                : feedback.c_str());
-            ImGui::Checkbox("Use world wind and height", &useWorld);
+            controls::Note("%s",
+                           feedback.empty() ? "Open a perspective Lit viewport to preview."
+                                            : feedback.c_str());
+            controls::Check("Use world wind and height", &useWorld);
             if (program->HasSurfaces())
-                ImGui::Combo(
+                controls::Choice(
                     "Binding", &previewSlot, "Meadow\0Heath\0Wetland\0Alpine\0Whole map\0");
             if (program->FieldCount() && !program->SpriteCount() &&
-                ImGui::Checkbox("Show tracer sprites", &tracers))
+                controls::Check("Show tracer sprites", &tracers))
                 Restart();
             if (program->FieldCount() || program->SpriteCount()) {
-                ImGui::DragFloat(
-                    "Distance", &distance, .1f, 1.f, 100.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::DragFloat("Body radius",
-                                 &bodyRadius,
-                                 .05f,
-                                 .1f,
-                                 20.f,
-                                 "%.1f m",
-                                 ImGuiSliderFlags_AlwaysClamp);
+                controls::Float("Distance", &distance, .1f, 1.f, 100.f);
+                controls::Float("Body radius", &bodyRadius, .05f, .1f, 20.f);
             }
         }
-        if (!ImGui::CollapsingHeader("Test inputs", ImGuiTreeNodeFlags_DefaultOpen))
+        if (!controls::Fold("Test inputs", true))
             return;
-        if (ImGui::TreeNodeEx("Shared parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (controls::Fold("Shared parameters", true)) {
             for (auto& [id, a] : graph.attrs) {
                 if (a.name.empty())
                     continue;
-                ImGui::PushID(int(id));
+                controls::Push(int(id));
                 auto& v = a.values.at("value");
+#ifdef EDITOR_NATIVE_TOOLS
+                const bool stack = false;
+#else
                 const float room = ImGui::GetContentRegionAvail().x -
                                    ImGui::CalcTextSize(a.name.c_str()).x -
                                    ImGui::GetStyle().ItemInnerSpacing.x;
                 const bool stack = room < 6.f * ImGui::GetFontSize();
                 if (stack)
-                    ImGui::TextWrapped("%s", a.name.c_str());
+                    controls::Note("%s", a.name.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
                 ImGui::SetNextItemWidth(stack ? -1.f : std::min(room, ImGui::CalcItemWidth()));
-                if (ImGui::DragFloat(stack ? "##value" : a.name.c_str(),
-                                     &v,
-                                     std::max(.001f, std::abs(v) * .005f),
-                                     -1e6f,
-                                     1e6f,
-                                     "%.4g",
-                                     ImGuiSliderFlags_AlwaysClamp)) {
+#endif
+#endif
+                if (controls::Float(stack ? "##value" : a.name.c_str(),
+                                    &v,
+                                    std::max(.001f, std::abs(v) * .005f),
+                                    -1e6f,
+                                    1e6f)) {
                     program->SetParameter(a.name, v);
                     dirty = true;
                     status.clear();
                 }
-                ImGui::PopID();
+                controls::Pop();
             }
-            ImGui::TreePop();
         }
-        ImGui::Checkbox("Animate time", &animate);
-        ImGui::DragFloat("Seconds", &sample.seconds, .02f);
-        ImGui::SliderFloat("Weight", &sample.weight, 0, 1);
-        ImGui::DragFloat2("Wind XZ", &sample.wind.x, .05f, -32, 32);
-        ImGui::DragFloat("Speed", &sample.speed, .1f, 0, 200);
-        ImGui::DragFloat("Ground Y", &sample.height, 1);
+        controls::Check("Animate time", &animate);
+        controls::Float("Seconds", &sample.seconds, .02f);
+        controls::Float("Weight", &sample.weight, .01f, 0, 1);
+        controls::Float("Wind X", &sample.wind.x, .05f, -32, 32);
+        controls::Float("Wind Z", &sample.wind.y, .05f, -32, 32);
+        controls::Float("Speed", &sample.speed, .1f, 0, 200);
+        controls::Float("Ground Y", &sample.height, 1);
         // Keep the diagnostics in sync with what was submitted to the viewport.
         auto inputs = live && liveInputs ? *liveInputs : sample;
         const auto out = program->Evaluate(inputs);
         size_t i = 0;
         for (const auto& route : program->Routes()) {
             const auto& result = out.outputs[i++];
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::Separator();
-            ImGui::Text("Producer #%u to #%u", route.producerId, route.rendererId);
+#endif
+            controls::Note("Producer #%u to #%u", route.producerId, route.rendererId);
             if (route.Surface()) {
-                ImGui::TextWrapped("%s, %.2f %s",
-                                   route.producer == Graph::Op::Shoreline ? "Foam ribbon"
-                                   : route.mesh                           ? "Detail mesh"
-                                                                          : "Grass tuft",
-                                   result.surface.shape.x,
-                                   route.producer == Graph::Op::Shoreline ? "m wide" : "scale");
+                controls::Note("%s, %.2f %s",
+                               route.producer == Graph::Op::Shoreline ? "Foam ribbon"
+                               : route.mesh                           ? "Detail mesh"
+                                                                      : "Grass tuft",
+                               result.surface.shape.x,
+                               route.producer == Graph::Op::Shoreline ? "m wide" : "scale");
             } else if (route.producer == Graph::Op::BodyMotion) {
-                ImGui::Text("Trail %.2f m   Bend %.3f",
-                            std::min(18.f, sample.speed * result.field.trailSeconds),
-                            result.field.grassBend);
+                controls::Note("Trail %.2f m   Bend %.3f",
+                               std::min(18.f, sample.speed * result.field.trailSeconds),
+                               result.field.grassBend);
             } else {
                 const auto v = result.box.velocity;
-                ImGui::Text("%.1f sprites/s   Aspect %.1f",
-                            result.box.rate * sample.weight,
-                            result.sprites.aspect);
-                ImGui::Text("Velocity %.1f  %.1f  %.1f", v.x, v.y, v.z);
-                ImGui::PushID(int(i));
+                controls::Note("%.1f sprites/s   Aspect %.1f",
+                               result.box.rate * sample.weight,
+                               result.sprites.aspect);
+                controls::Note("Velocity %.1f  %.1f  %.1f", v.x, v.y, v.z);
+                controls::Push(int(i));
+#ifdef EDITOR_NATIVE_TOOLS
+                controls::Note("Tint    %.2f   %.2f   %.2f",
+                               result.sprites.tint.r,
+                               result.sprites.tint.g,
+                               result.sprites.tint.b);
+#else
                 ImGui::ColorButton(
                     "Tint",
                     {result.sprites.tint.r, result.sprites.tint.g, result.sprites.tint.b, 1});
-                ImGui::PopID();
+#endif
+                controls::Pop();
             }
         }
     }
@@ -550,6 +555,15 @@ void ProceduralGraphEditor::Draw() {
     if (!state_)
         state_ = std::make_shared<State>();
     auto& s = *state_;
+#ifdef EDITOR_NATIVE_TOOLS
+    if (!controls::Start("Procedural graph", &show, 1250, 805, 356)) {
+        s.focus = false;
+        return;
+    }
+    s.focus = controls::Focused();
+    if (s.dirty)
+        controls::Note("Unsaved changes");
+#else
     const auto* screen = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(
         {std::min(1080.f, screen->WorkSize.x), std::min(740.f, screen->WorkSize.y)},
@@ -561,25 +575,30 @@ void ProceduralGraphEditor::Draw() {
             {1, 0});
     const bool visible =
         ImGui::Begin("Procedural graph", &show, s.dirty ? ImGuiWindowFlags_UnsavedDocument : 0);
-    s.focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    s.focus = controls::Focused();
     if (!visible) {
-        ImGui::End();
+        controls::End();
         return;
     }
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(110.f);
-    if (ImGui::BeginCombo("##add", "Add")) {
-        if (ImGui::Selectable("Field"))
+#endif
+    if (controls::Menu("##add", "Add")) {
+        if (controls::MenuItem("Field"))
             s.AddPair("BodyMotion", "LocalWind");
-        if (ImGui::Selectable("Sprites"))
+        if (controls::MenuItem("Sprites"))
             s.AddPair("CameraBox", "GpuSprites");
-        if (ImGui::Selectable("Mesh"))
+        if (controls::MenuItem("Mesh"))
             s.AddPair("TerrainScatter", "GpuMeshInstances");
-        if (ImGui::Selectable("Foam"))
+        if (controls::MenuItem("Foam"))
             s.AddPair("Shoreline", "FoamRibbon");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        if (ImGui::BeginMenu("Node")) {
+#endif
+        if (controls::MenuCategory("Node")) {
             for (const auto& schema : State::Graph::Schemas()) {
-                if (ImGui::Selectable(schema.type)) {
+                if (controls::MenuItem(schema.type)) {
                     try {
                         const auto id = State::NextId(s.graph.topology.nodes);
                         s.graph.Add(id, schema.type);
@@ -592,50 +611,73 @@ void ProceduralGraphEditor::Draw() {
                     }
                 }
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::EndMenu();
+#endif
         }
-        ImGui::EndCombo();
+        controls::EndMenu();
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    ImGui::BeginDisabled(s.dirty);
-    if (ImGui::Button("New graph")) {
+#endif
+    controls::Disable(s.dirty);
+    if (controls::Button("New graph")) {
         s.Reset({}, "");
         s.dirty = false;
         s.diagnostic.clear();
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Project assets...")) {
+#endif
+    if (controls::Button("Project assets...")) {
         s.choices.clear();
         if (project_ && project_->db.All(s.choices, s.status)) {
             std::erase_if(s.choices, [&](const auto& row) {
                 return std::filesystem::path(row.path).extension() != ".procedural" ||
                        !project_->Contains(project_->db.ResolvePath(row.path));
             });
-            ImGui::OpenPopup("Choose procedural");
+            controls::Context("Choose procedural");
         }
     }
-    if (ImGui::BeginPopup("Choose procedural")) {
+    if (controls::OpenContext("Choose procedural")) {
         if (s.choices.empty())
-            ImGui::TextDisabled("No registered graphs. Create one or open it in Assets.");
+            controls::Category("No registered graphs. Create one or open it in Assets.");
         for (const auto& row : s.choices) {
-            ImGui::PushID(row.guid.c_str());
-            if (ImGui::Selectable(row.path.c_str(), row.guid == s.opened))
+            controls::Push(row.guid.c_str());
+            if (controls::MenuItem(row.path.c_str(), row.guid == s.opened))
                 Open(row.guid);
-            ImGui::PopID();
+            controls::Pop();
         }
-        ImGui::EndPopup();
+        controls::CloseContext();
     }
-    ImGui::EndDisabled();
+    controls::Enable();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Save"))
+#endif
+    if (controls::Button("Save"))
         Save();
     if (s.dirty) {
+#ifdef EDITOR_NATIVE_TOOLS
+        if (controls::Button("Discard edits") && native::Confirm("Discard unsaved graph edits?")) {
+            if (s.opened.empty())
+                s = State{};
+            else {
+                const auto guid = s.opened;
+                s.dirty = false;
+                Open(guid);
+                if (!s.status.empty())
+                    s.dirty = true;
+            }
+        }
+#else
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Discard edits"))
+#endif
+        if (controls::Button("Discard edits"))
             ImGui::OpenPopup("Discard graph edits?");
         if (ImGui::BeginPopupModal(
                 "Discard graph edits?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            if (ImGui::Button("Discard")) {
+            if (controls::Button("Discard")) {
                 if (s.opened.empty())
                     s = State{};
                 else {
@@ -647,41 +689,70 @@ void ProceduralGraphEditor::Draw() {
                 }
                 ImGui::CloseCurrentPopup();
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
+#endif
+            if (controls::Button("Cancel"))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+#endif
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(-1);
+#endif
+#ifdef EDITOR_NATIVE_TOOLS
+    if (s.opened.empty())
+        controls::Edit("New asset name", s.assetName, sizeof s.assetName);
+    else {
+        controls::Note("%s", s.label.c_str());
+        controls::Hint("Project GUID %s", s.opened.c_str());
+        if (controls::Button("Copy GUID"))
+            controls::Copy(s.opened.c_str());
+    }
+#else
     if (s.opened.empty())
         ImGui::InputTextWithHint(
             "##name", "New project asset name", s.assetName, sizeof(s.assetName));
     else {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(-110.f);
+#endif
         ImGui::LabelText("##asset", "%s", s.label.c_str());
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Project GUID %s", s.opened.c_str());
+        controls::Hint("Project GUID %s", s.opened.c_str());
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Copy GUID"))
-            ImGui::SetClipboardText(s.opened.c_str());
+#endif
+        if (controls::Button("Copy GUID"))
+            controls::Copy(s.opened.c_str());
     }
+#endif
     if (!s.status.empty())
-        ImGui::TextWrapped("%s", s.status.c_str());
-    const auto event =
-        graphui::DrawCanvas(s.graph.topology, s.canvas, "##procedural", ImVec2(-305, -1));
+        controls::Note("%s", s.status.c_str());
+    const auto event = graphui::DrawCanvas(s.graph.topology, s.canvas, "##procedural", {-305, -1});
     if (event.moved)
         s.dirty = true;
     if (event.connect)
         s.Connect(event);
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::BeginChild("##inspector", {0, 0}, true)) {
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
+    if (ImGui::BeginChild("##inspector", {0, 0}, true))
+#endif
+    {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::PushItemWidth(125.f);
+#endif
         s.Selection();
         s.Preview();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::PopItemWidth();
+#endif
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::EndChild();
-    ImGui::End();
+#endif
+    controls::End();
 }
 } // namespace editor

@@ -8,6 +8,9 @@
 #include <tuple>
 
 namespace editor::graphui {
+constexpr uint32_t Rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
 using Direction = tour::PortDirection;
 using Drag = CanvasState::Drag;
 
@@ -65,7 +68,7 @@ void CanvasState::SetPlugs(Plugs mode) {
     pendingFrom = -1;
 }
 
-ImU32 PlugColor(std::string_view type) {
+uint32_t PlugColor(std::string_view type) {
     // Shared channel names keep their colors across graph adapters.
     static constexpr std::string_view types[] = {"float",
                                                  "field",
@@ -82,21 +85,21 @@ ImU32 PlugColor(std::string_view type) {
                                                  "contours",
                                                  "bool",
                                                  "string"};
-    static constexpr ImU32 palette[] = {IM_COL32(105, 203, 255, 255),
-                                        IM_COL32(120, 226, 139, 255),
-                                        IM_COL32(252, 199, 92, 255),
-                                        IM_COL32(242, 146, 222, 255),
-                                        IM_COL32(163, 221, 94, 255),
-                                        IM_COL32(213, 156, 255, 255),
-                                        IM_COL32(255, 154, 95, 255),
-                                        IM_COL32(75, 222, 206, 255),
-                                        IM_COL32(202, 160, 255, 255),
-                                        IM_COL32(255, 139, 123, 255),
-                                        IM_COL32(250, 220, 116, 255),
-                                        IM_COL32(118, 216, 193, 255),
-                                        IM_COL32(103, 225, 249, 255),
-                                        IM_COL32(255, 136, 153, 255),
-                                        IM_COL32(240, 191, 99, 255)};
+    static constexpr uint32_t palette[] = {Rgba(105, 203, 255, 255),
+                                           Rgba(120, 226, 139, 255),
+                                           Rgba(252, 199, 92, 255),
+                                           Rgba(242, 146, 222, 255),
+                                           Rgba(163, 221, 94, 255),
+                                           Rgba(213, 156, 255, 255),
+                                           Rgba(255, 154, 95, 255),
+                                           Rgba(75, 222, 206, 255),
+                                           Rgba(202, 160, 255, 255),
+                                           Rgba(255, 139, 123, 255),
+                                           Rgba(250, 220, 116, 255),
+                                           Rgba(118, 216, 193, 255),
+                                           Rgba(103, 225, 249, 255),
+                                           Rgba(255, 136, 153, 255),
+                                           Rgba(240, 191, 99, 255)};
     static_assert(std::size(types) == std::size(palette));
     for (size_t i = 0; i < std::size(types); ++i)
         if (types[i] == type)
@@ -107,32 +110,32 @@ ImU32 PlugColor(std::string_view type) {
     return palette[hash % std::size(palette)];
 }
 namespace {
-constexpr ImU32 selected = IM_COL32(255, 215, 112, 255);
-constexpr ImU32 ink = IM_COL32(238, 242, 248, 255);
-constexpr ImU32 colors[] = {IM_COL32(72, 134, 173, 255),
-                            IM_COL32(195, 141, 56, 255),
-                            IM_COL32(66, 151, 117, 255),
-                            IM_COL32(151, 115, 192, 255),
-                            IM_COL32(191, 101, 113, 255),
-                            IM_COL32(75, 150, 158, 255)};
+constexpr uint32_t selected = Rgba(255, 215, 112, 255);
+constexpr uint32_t ink = Rgba(238, 242, 248, 255);
+constexpr uint32_t colors[] = {Rgba(72, 134, 173, 255),
+                               Rgba(195, 141, 56, 255),
+                               Rgba(66, 151, 117, 255),
+                               Rgba(151, 115, 192, 255),
+                               Rgba(191, 101, 113, 255),
+                               Rgba(75, 150, 158, 255)};
 static_assert(std::size(colors) == tour::GraphAnnotation::Colors);
 
-ImU32 Header(Role role) {
+uint32_t Header(Role role) {
     switch (role) {
     case Role::Source:
-        return IM_COL32(18, 83, 91, 255);
+        return Rgba(18, 83, 91, 255);
     case Role::Operator:
-        return IM_COL32(70, 87, 130, 255);
+        return Rgba(70, 87, 130, 255);
     case Role::Producer:
-        return IM_COL32(43, 82, 45, 255);
+        return Rgba(43, 82, 45, 255);
     case Role::Sink:
-        return IM_COL32(105, 50, 29, 255);
+        return Rgba(105, 50, 29, 255);
     case Role::State:
-        return IM_COL32(54, 91, 144, 255);
+        return Rgba(54, 91, 144, 255);
     case Role::Entry:
-        return IM_COL32(39, 122, 85, 255);
+        return Rgba(39, 122, 85, 255);
     case Role::Wildcard:
-        return IM_COL32(124, 79, 158, 255);
+        return Rgba(124, 79, 158, 255);
     }
     return colors[0];
 }
@@ -166,6 +169,13 @@ struct NodeLayout {
 };
 using Layout = std::map<uint32_t, NodeLayout>;
 using Endpoint = std::tuple<uint32_t, Direction, std::string_view>;
+float Width(const char* label) {
+#ifdef EDITOR_NATIVE_TOOLS
+    return native::Surface().Width(label);
+#else
+    return ImGui::CalcTextSize(label).x * 15.f / ImGui::GetFontSize();
+#endif
+}
 Layout Measure(const tour::Document& doc, CanvasState& s, const std::set<Endpoint>& connected) {
     Layout result;
     size_t index = 0;
@@ -179,7 +189,7 @@ Layout Measure(const tour::Document& doc, CanvasState& s, const std::set<Endpoin
         float width[2] = {}, count[2] = {};
         bool hasOutput = false, hasInput = false;
         const auto mode = s.Mode(id);
-        const float factor = 15 / ImGui::GetFontSize();
+        const float factor = 1.f;
         for (const auto& port : n.ports) {
             bool out = port.direction == Direction::Output;
             hasOutput |= out;
@@ -187,17 +197,16 @@ Layout Measure(const tour::Document& doc, CanvasState& s, const std::set<Endpoin
             if (mode == Plugs::Simple ||
                 (mode == Plugs::Connected && !connected.contains({id, port.direction, port.name})))
                 continue;
-            width[out] = std::max(width[out], factor * ImGui::CalcTextSize(port.name.c_str()).x);
+            width[out] = std::max(width[out], factor * Width(port.name.c_str()));
             m.rows.emplace_back(&port, 45 + 20 * count[out]++);
         }
         m.role = s.roles.contains(id) ? s.roles.at(id)
                  : !hasOutput         ? Role::Sink
                  : !hasInput          ? Role::Source
                                       : Role::Operator;
-        const float w =
-            std::max({178.f,
-                      width[0] + width[1] + 40.f,
-                      std::min(310.f, factor * ImGui::CalcTextSize(m.title.c_str()).x + 62)});
+        const float w = std::max({178.f,
+                                  width[0] + width[1] + 40.f,
+                                  std::min(310.f, factor * Width(m.title.c_str()) + 62)});
         m.rect = {it->second.x,
                   it->second.y,
                   w,
@@ -211,6 +220,11 @@ struct ToolbarResult {
 };
 ToolbarResult Toolbar(const tour::Document& doc, CanvasState& s) {
     ToolbarResult result;
+#ifdef EDITOR_NATIVE_TOOLS
+    auto button = [](const char* text, const char* help, bool active = false, bool enabled = true) {
+        return native::Surface().Button(text, help, active, enabled);
+    };
+#else
     const auto start = ImGui::GetCursorPosX();
     const float end = start + ImGui::GetContentRegionAvail().x;
     bool first = true;
@@ -235,6 +249,7 @@ ToolbarResult Toolbar(const tour::Document& doc, CanvasState& s) {
             ImGui::PopStyleColor();
         return clicked;
     };
+#endif
     if (button("Fit", "Frame visible nodes. Middle drag to pan, wheel to zoom."))
         s.fit = true;
     const bool room = s.annotations.size() < tour::GraphAnnotation::MaxCount;
@@ -281,7 +296,7 @@ ToolbarResult Toolbar(const tour::Document& doc, CanvasState& s) {
 CanvasEvent DrawCanvas(const tour::Document& doc,
                        CanvasState& s,
                        const char* id,
-                       ImVec2 size,
+                       Point size,
                        const std::function<void()>& beforeEdit) {
     CanvasEvent event;
     if (s.selectedNode >= 0 && !doc.nodes.contains(s.selectedNode))
@@ -294,6 +309,27 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
     std::erase_if(s.plugs, [&](auto& p) { return stale(p.first); });
     if (s.pendingFrom >= 0 && !doc.FindPort(s.pendingFrom, s.pendingPort, Direction::Output))
         s.pendingFrom = -1;
+#ifdef EDITOR_NATIVE_TOOLS
+    (void)id;
+    (void)size;
+    const auto tools = Toolbar(doc, s);
+    auto surface = native::Surface();
+    auto* draw = &surface;
+    auto input = surface.Start();
+    const Point origin{}, area = surface.Size();
+    const auto mouse = input.mouse, delta = input.delta, drag = input.drag;
+    const bool hovered = input.hover, click = hovered && input.click,
+               right = hovered && input.right;
+    const bool additive = input.ctrl || input.shift, middle = input.middle, down = input.down,
+               released = input.released, twice = input.twice, escape = input.escape, valid = true;
+    const bool dragging = down && (std::abs(drag.x) > 2 || std::abs(drag.y) > 2);
+    const float wheel = input.wheel;
+    auto moveCursor = [&](bool resize) { surface.MoveCursor(resize); };
+    auto hint = [&](const char* format, auto... args) { surface.Hint(format, args...); };
+    auto text = [&](float size, Point p, uint32_t color, const char* t, float wrap = 0) {
+        surface.AddText(size, p, color, t, wrap);
+    };
+#else
     ImGui::PushID(id);
     const auto tools = Toolbar(doc, s);
     ImGui::BeginChild(
@@ -313,6 +349,21 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
     const bool click = hovered && ImGui::IsMouseClicked(0),
                right = hovered && ImGui::IsMouseClicked(1);
     const bool additive = io.KeyCtrl || io.KeyShift;
+
+    const auto delta = io.MouseDelta, drag = ImGui::GetMouseDragDelta(0);
+    const bool middle = ImGui::IsMouseDragging(2), down = ImGui::IsMouseDown(0),
+               released = ImGui::IsMouseReleased(0), twice = ImGui::IsMouseDoubleClicked(0),
+               escape = ImGui::IsKeyPressed(ImGuiKey_Escape), valid = ImGui::IsMousePosValid(),
+               dragging = ImGui::IsMouseDragging(0);
+    const float wheel = io.MouseWheel;
+    auto moveCursor = [](bool resize) {
+        ImGui::SetMouseCursor(resize ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeAll);
+    };
+    auto hint = [](const char* format, auto... args) { ImGui::SetTooltip(format, args...); };
+    auto text = [&](float size, Point p, uint32_t color, const char* t, float wrap = 0) {
+        draw->AddText(nullptr, size, p, color, t, nullptr, wrap);
+    };
+#endif
     std::set<Endpoint> connected;
     for (const auto& [lid, l] : doc.links) {
         connected.emplace(l.from, Direction::Output, l.output);
@@ -344,19 +395,19 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         }
         s.fit = false;
     }
-    if (hovered && ImGui::IsMouseDragging(2)) {
-        s.panX += io.MouseDelta.x;
-        s.panY += io.MouseDelta.y;
+    if (hovered && middle) {
+        s.panX += delta.x;
+        s.panY += delta.y;
     }
-    if (hovered && io.MouseWheel != 0) {
+    if (hovered && wheel != 0) {
         const auto old = s.zoom;
-        s.zoom = std::clamp(old * std::pow(1.1f, io.MouseWheel), .12f, 2.2f);
+        s.zoom = std::clamp(old * std::pow(1.1f, wheel), .12f, 2.2f);
         s.panX = mouse.x - origin.x - (mouse.x - origin.x - s.panX) * s.zoom / old;
         s.panY = mouse.y - origin.y - (mouse.y - origin.y - s.panY) * s.zoom / old;
     }
     const float z = s.zoom;
     auto screen = [&](float x, float y) {
-        return ImVec2(origin.x + s.panX + x * z, origin.y + s.panY + y * z);
+        return Point(origin.x + s.panX + x * z, origin.y + s.panY + y * z);
     };
     const CanvasPosition cursor{(mouse.x - origin.x - s.panX) / z,
                                 (mouse.y - origin.y - s.panY) / z};
@@ -366,7 +417,7 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         step *= 2;
     for (float x = std::fmod(s.panX, step); x < area.x; x += step)
         for (float y = std::fmod(s.panY, step); y < area.y; y += step)
-            draw->AddCircleFilled({origin.x + x, origin.y + y}, 1, IM_COL32(170, 186, 202, 45));
+            draw->AddCircleFilled({origin.x + x, origin.y + y}, 1, Rgba(170, 186, 202, 45));
     auto edit = [&]() {
         if (beforeEdit)
             beforeEdit();
@@ -377,7 +428,9 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         const auto& a = s.annotations[i];
         std::snprintf(s.editText, sizeof(s.editText), "%s", a.text.c_str());
         s.editColor = a.color;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::OpenPopup("##edit-box");
+#endif
     };
     const auto newBox = [&](bool note) {
         const auto r = bounds(true);
@@ -411,7 +464,9 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         s.editBox = -2;
         s.editText[0] = 0;
         s.editColor = 1;
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::OpenPopup("##edit-box");
+#endif
     }
     int box = -1;
     bool resize = false;
@@ -421,21 +476,18 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         const Rect r = Bounds(a);
         auto p = screen(a.x, a.y), q = screen(a.x + a.width, a.y + a.height);
         auto color = colors[a.color];
-        draw->AddRectFilled(p, q, (color & 0xffffff) | IM_COL32(0, 0, 0, a.note ? 75 : 30), 5);
+        draw->AddRectFilled(p, q, (color & 0xffffff) | Rgba(0, 0, 0, a.note ? 75 : 30), 5);
         draw->AddRect(p, q, color, 5);
         draw->PushClipRect(p, q, true);
-        draw->AddRectFilled(p, {q.x, p.y + 26 * z}, IM_COL32(20, 25, 32, 220), 5);
-        draw->AddRectFilled(p, {q.x, p.y + 26 * z}, (color & 0xffffff) | IM_COL32(0, 0, 0, 80), 5);
-        draw->AddText(
-            nullptr, font, {p.x + 8 * z, p.y + 5 * z}, ink, a.note ? "Note" : a.text.c_str());
+        draw->AddRectFilled(p, {q.x, p.y + 26 * z}, Rgba(20, 25, 32, 220), 5);
+        draw->AddRectFilled(p, {q.x, p.y + 26 * z}, (color & 0xffffff) | Rgba(0, 0, 0, 80), 5);
+        text(font, {p.x + 8 * z, p.y + 5 * z}, ink, a.note ? "Note" : a.text.c_str());
         if (a.note)
-            draw->AddText(nullptr,
-                          font,
-                          {p.x + 9 * z, p.y + 34 * z},
-                          ink,
-                          a.text.c_str(),
-                          nullptr,
-                          std::max(1.f, (a.width - 18) * z));
+            text(font,
+                 {p.x + 9 * z, p.y + 34 * z},
+                 ink,
+                 a.text.c_str(),
+                 std::max(1.f, (a.width - 18) * z));
         draw->AddTriangleFilled(
             {q.x - 14, q.y - 2}, {q.x - 2, q.y - 14}, {q.x - 2, q.y - 2}, color);
         draw->PopClipRect();
@@ -478,10 +530,10 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         const float dx = std::max(40.f * z, std::abs(a.x - b.x) * .46f);
         if (b.x <= a.x && std::abs(a.y - b.y) < 60 * z)
             offset -= 105 * z;
-        ImVec2 c1{a.x + dx, a.y + offset}, c2{b.x - dx, b.y + offset};
+        Point c1{a.x + dx, a.y + offset}, c2{b.x - dx, b.y + offset};
         const auto* port = doc.FindPort(l.from, l.output, Direction::Output);
         const bool active = int(lid) == s.selectedLink;
-        auto segment = [&](ImVec2 a, ImVec2 c1, ImVec2 c2, ImVec2 b) {
+        auto segment = [&](Point a, Point c1, Point c2, Point b) {
             draw->AddBezierCubic(a,
                                  c1,
                                  c2,
@@ -491,14 +543,14 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                                         : ink,
                                  active ? 3.5f : 2.f);
             if (click) {
-                ImVec2 prev = a;
+                Point prev = a;
                 for (int step = 1; step <= 36; ++step) {
                     float t = step / 36.f, u = 1 - t;
                     auto cubic = [&](float a, float b, float c, float d) {
                         return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c +
                                t * t * t * d;
                     };
-                    ImVec2 next{cubic(a.x, c1.x, c2.x, b.x), cubic(a.y, c1.y, c2.y, b.y)};
+                    Point next{cubic(a.x, c1.x, c2.x, b.x), cubic(a.y, c1.y, c2.y, b.y)};
                     float x = next.x - prev.x, y = next.y - prev.y;
                     float f = std::clamp(((mouse.x - prev.x) * x + (mouse.y - prev.y) * y) /
                                              std::max(.0001f, x * x + y * y),
@@ -533,7 +585,7 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
             if (left < right) {
                 const float padding = (13 + float(lid % 3) * 5) * z;
                 const float lane = (a.y + b.y < above + below) ? above - padding : below + padding;
-                const ImVec2 p{left, lane}, q{right, lane};
+                const Point p{left, lane}, q{right, lane};
                 const float l = (left + a.x) * .5f, r = (right + b.x) * .5f;
                 segment(a, {l, a.y}, {l, lane}, p);
                 segment(p, p, q, q);
@@ -549,7 +601,7 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         auto p = pin(s.pendingFrom, Direction::Output, s.pendingPort);
         draw->AddBezierCubic(
             p, {p.x + 60, p.y}, {mouse.x - 60, mouse.y}, mouse, PlugColor(source->type), 2);
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) || right)
+        if (escape || right)
             s.pendingFrom = -1;
     }
     int node = -1;
@@ -563,23 +615,21 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
             node = int(key);
             plug = nullptr;
         }
-        draw->AddRectFilled(p, q, IM_COL32(29, 34, 43, 254), 5);
+        draw->AddRectFilled(p, q, Rgba(29, 34, 43, 254), 5);
         draw->AddRectFilled(p, {q.x, p.y + 30 * z}, Header(m.role), 5);
         const bool active = s.Selected(key);
-        draw->AddRect(
-            p, q, active ? selected : IM_COL32(91, 106, 123, 255), 5, 0, active ? 2.f : 1.f);
+        draw->AddRect(p, q, active ? selected : Rgba(91, 106, 123, 255), 5, 0, active ? 2.f : 1.f);
         draw->PushClipRect({p.x + 7 * z, p.y}, {q.x - 7 * z, q.y}, true);
         if (z >= .5f) {
             auto number = "#" + std::to_string(key);
-            float width = ImGui::CalcTextSize(number.c_str()).x * font / ImGui::GetFontSize();
-            draw->AddText(nullptr,
-                          font,
-                          {q.x - 11 * z - width, p.y + 7 * z},
-                          IM_COL32(255, 255, 255, 170),
-                          number.c_str());
+            float width = Width(number.c_str()) * font / 15.f;
+            text(font,
+                 {q.x - 11 * z - width, p.y + 7 * z},
+                 Rgba(255, 255, 255, 170),
+                 number.c_str());
             draw->PushClipRect(p, {q.x - width - 16 * z, q.y}, true);
         }
-        draw->AddText(nullptr, font, {p.x + 11 * z, p.y + 7 * z}, ink, m.title.c_str());
+        text(font, {p.x + 11 * z, p.y + 7 * z}, ink, m.title.c_str());
         if (z >= .5f)
             draw->PopClipRect();
         draw->PopClipRect();
@@ -602,19 +652,17 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
             }
             const auto color = PlugColor(port->type);
             const float radius = std::max(2.f, 5 * z);
-            draw->AddCircleFilled(at, radius + 1, IM_COL32(23, 29, 39, 255));
+            draw->AddCircleFilled(at, radius + 1, Rgba(23, 29, 39, 255));
             if (connected.contains({key, port->direction, port->name}) || hot)
                 draw->AddCircleFilled(at, radius, color);
             else
                 draw->AddCircle(at, radius, color, 0, 1.8f);
             if (z >= .45f) {
-                const float width =
-                    ImGui::CalcTextSize(port->name.c_str()).x * font / ImGui::GetFontSize();
-                draw->AddText(nullptr,
-                              font,
-                              {at.x + (out ? -10 * z - width : 10 * z), at.y - font * .5f},
-                              hot ? color : ink,
-                              port->name.c_str());
+                const float width = Width(port->name.c_str()) * font / 15.f;
+                text(font,
+                     {at.x + (out ? -10 * z - width : 10 * z), at.y - font * .5f},
+                     hot ? color : ink,
+                     port->name.c_str());
             }
         }
     }
@@ -627,15 +675,15 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
         s.movingBoxes.clear();
     };
     if (plug) {
-        ImGui::SetTooltip("%s (%s)  %s",
-                          plug->name.c_str(),
-                          plug->type.c_str(),
-                          plug->direction == Direction::Input ? "Input" : "Output");
+        hint("%s (%s)  %s",
+             plug->name.c_str(),
+             plug->type.c_str(),
+             plug->direction == Direction::Input ? "Input" : "Output");
         if (click && plug->direction == Direction::Output) {
             s.pendingFrom = node;
             s.pendingPort = plug->name;
         } else if (plug->direction == Direction::Input && s.pendingFrom >= 0 &&
-                   (click || ImGui::IsMouseReleased(0))) {
+                   (click || released)) {
             const auto* source = doc.FindPort(s.pendingFrom, s.pendingPort, Direction::Output);
             if (source && source->type == plug->type) {
                 event.connect = true;
@@ -645,7 +693,7 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                 event.input = plug->name;
                 s.pendingFrom = -1;
             } else
-                ImGui::SetTooltip("Incompatible plug types");
+                hint("Incompatible plug types");
         }
     } else if (node >= 0) {
         if (click || right) {
@@ -672,11 +720,11 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                 event.contextNode = right;
             }
         }
-        if (!ImGui::IsMouseDown(0) && (z < .6f || s.captions.contains(node)))
-            ImGui::SetTooltip("%s  #%d", doc.nodes.at(node).type.c_str(), node);
+        if (!down && (z < .6f || s.captions.contains(node)))
+            hint("%s  #%d", doc.nodes.at(node).type.c_str(), node);
     } else if (box >= 0) {
-        ImGui::SetMouseCursor(resize ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeAll);
-        if (right || ImGui::IsMouseDoubleClicked(0))
+        moveCursor(resize);
+        if (right || twice)
             popup(box);
         else if (click) {
             begin(resize ? Drag::Resize : Drag::Box);
@@ -710,9 +758,9 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                    std::abs(cursor.x - s.start.x),
                    std::abs(cursor.y - s.start.y)};
             draw->AddRectFilled(
-                screen(r.x, r.y), screen(r.x + r.w, r.y + r.h), IM_COL32(85, 170, 235, 40));
+                screen(r.x, r.y), screen(r.x + r.w, r.y + r.h), Rgba(85, 170, 235, 40));
             draw->AddRect(screen(r.x, r.y), screen(r.x + r.w, r.y + r.h), ink);
-            if (ImGui::IsMouseReleased(0)) {
+            if (released) {
                 for (auto& [key, m] : layout)
                     if (!s.hidden.contains(key) && r.ContainsRect(m.rect) && !s.Selected(key)) {
                         if (s.selectedNode >= 0)
@@ -721,11 +769,9 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                         s.selectedLink = s.pendingFrom = -1;
                     }
             }
-        } else if ((ImGui::IsMouseDragging(0) || ImGui::IsMouseReleased(0)) &&
-                   ImGui::IsMousePosValid()) {
+        } else if ((dragging || released) && valid) {
             const float dx = (mouse.x - s.last.x) / z, dy = (mouse.y - s.last.y) / z;
-            if ((dx != 0 || dy != 0) && (s.changed || ImGui::GetMouseDragDelta(0).x != 0 ||
-                                         ImGui::GetMouseDragDelta(0).y != 0)) {
+            if ((dx != 0 || dy != 0) && (s.changed || drag.x != 0 || drag.y != 0)) {
                 if (!s.changed)
                     edit();
                 event.moved = s.changed = true;
@@ -749,13 +795,47 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
                 s.last = {mouse.x, mouse.y};
             }
         }
-        if (!ImGui::IsMouseDown(0))
+        if (!down)
             s.drag = Drag::None;
     }
-    if (ImGui::IsMouseReleased(0) &&
-        (ImGui::GetMouseDragDelta(0).x != 0 || ImGui::GetMouseDragDelta(0).y != 0))
+    if (released && (drag.x != 0 || drag.y != 0))
         s.pendingFrom = -1;
     draw->PopClipRect();
+#ifdef EDITOR_NATIVE_TOOLS
+    surface.Finish();
+    const bool draft = s.editBox == -2;
+    if (draft || (s.editBox >= 0 && size_t(s.editBox) < s.annotations.size())) {
+        auto a = draft ? newBox(true) : s.annotations[s.editBox];
+        auto& f = *PropertyForm::Current();
+        f.Push("annotation/" + std::to_string(s.editBox));
+        f.Edit(a.note ? "Sticky note" : "Group title",
+               s.editText,
+               sizeof(s.editText),
+               nullptr,
+               a.note);
+        int color = int(s.editColor);
+        if (f.Choice("Color", &color, {"Blue", "Gold", "Green", "Purple", "Red", "Cyan"}))
+            s.editColor = unsigned(color);
+        if (f.Action("Apply")) {
+            edit();
+            a.text = s.editText;
+            a.color = s.editColor;
+            if (draft) {
+                s.annotations.push_back(std::move(a));
+                s.fit = true;
+            } else
+                s.annotations[s.editBox] = std::move(a);
+            s.editBox = -1;
+        } else if (f.Action("Cancel") || escape)
+            s.editBox = -1;
+        else if (!draft && f.Action(a.note ? "Delete note" : "Remove box")) {
+            edit();
+            s.annotations.erase(s.annotations.begin() + s.editBox);
+            s.editBox = -1;
+        }
+        f.Pop();
+    }
+#else
     if (ImGui::BeginPopup("##edit-box")) {
         const bool draft = s.editBox == -2;
         if (!draft && (s.editBox < 0 || size_t(s.editBox) >= s.annotations.size()))
@@ -810,6 +890,7 @@ CanvasEvent DrawCanvas(const tour::Document& doc,
     }
     ImGui::EndChild();
     ImGui::PopID();
+#endif
     return event;
 }
 } // namespace editor::graphui

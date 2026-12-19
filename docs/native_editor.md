@@ -50,10 +50,23 @@ Windows controls. Press Enter or leave a field to commit, or Escape to
 cancel. Use Up and Down for numeric steps and hold Shift for larger steps.
 Open the material preview to check texture and lighting changes.
 
-The Windows migration is in progress. The asset browser, graphs, world map,
+## Graph tools
+
+The six graph editors share a Direct2D canvas and DirectWrite text on
+Windows. Each editor owns a resizable tool window with a scrollable
+property page. Click **Add** in the procedural editor to choose a pair
+or a single node. Click or drag between typed plugs to connect them.
+Middle drag pans, the wheel zooms and **Fit** recenters the canvas.
+Shift-click to extend the selection. Use **+ Box** to group nodes or
+**+ Note** to start a draft. Right-click a title to edit it in the
+property page. Apply the draft to store it in the graph.
+
+The Windows migration is in progress. The asset browser, world map,
 some dialogs and viewport overlays still use the shared ImGui renderer.
 Other platforms keep the existing UI.
 
 Run `ctest --test-dir out/build/x64-Release -R editor_desktop_tests --output-on-failure`
 after building `EditorDesktopTests` on Windows. The test creates a hidden
-SDL window and exercises the real Win32 menus, toolbar, dock layout, property forms and lab controls.
+SDL window and exercises the real Win32 menus, toolbar, dock layout, property forms,
+graph gestures and lab controls. `ProceduralGraphEditorTests` also tests
+the portable UI and graph serialization.

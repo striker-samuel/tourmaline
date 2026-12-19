@@ -4,15 +4,30 @@
 
 // The adapter supplies a typed projection and owns all semantic edits.
 // Only layout, selection and view filters live on the shared canvas.
+#include "editor_native_window.h"
 #include <Engine/Graph/graph.h>
 #include <Engine/Graph/graph_annotation.h>
 #include <functional>
+#ifndef EDITOR_NATIVE_TOOLS
 #include <imgui.h>
+#endif
 #include <map>
 #include <set>
 #include <string>
 
 namespace editor::graphui {
+#ifdef EDITOR_NATIVE_TOOLS
+using Point = native::Point;
+#else
+using Point = ImVec2;
+#endif
+inline float AvailableHeight() {
+#ifdef EDITOR_NATIVE_TOOLS
+    return native::Surface().Size().y;
+#else
+    return ImGui::GetContentRegionAvail().y;
+#endif
+}
 struct CanvasPosition {
     float x = 0, y = 0;
 };
@@ -80,11 +95,11 @@ struct CanvasEvent {
     uint32_t from = UINT32_MAX, to = UINT32_MAX;
     std::string output, input;
 };
-ImU32 PlugColor(std::string_view type);
+uint32_t PlugColor(std::string_view type);
 CanvasEvent DrawCanvas(const tour::Document& doc,
                        CanvasState& state,
                        const char* id,
-                       ImVec2 size,
+                       Point size,
                        const std::function<void()>& beforeEdit = {});
 
 } // namespace editor::graphui

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_state_machine.h"
+#include "editor_controls.h"
 #include <Engine/Asset/state_machine_writer.h>
 #include <algorithm>
 #include <chrono>
@@ -323,44 +324,46 @@ void StateMachineGraphEditor::RemoveParameter(uint32_t index) {
 }
 
 void StateMachineGraphEditor::DrawParams() {
-    if (!ImGui::CollapsingHeader("Parameters", ImGuiTreeNodeFlags_DefaultOpen))
+    if (!controls::Fold("Parameters", true))
         return;
     for (size_t i = 0; i < m_doc.parameters.size(); ++i) {
         auto& p = m_doc.parameters[i];
-        ImGui::PushID(int(i));
-        ImGui::Text("%s (%s)", p.name.c_str(), kParamKinds[int(p.kind)]);
+        controls::Push(int(i));
+        controls::Note("%s (%s)", p.name.c_str(), kParamKinds[int(p.kind)]);
         if (p.kind == StateParamKind::Bool) {
             bool current = p.initial != 0;
-            if (ImGui::Checkbox("Default", &current)) {
+            if (controls::Check("Default", &current)) {
                 PushUndo();
                 p.initial = current ? 1 : 0;
             }
         } else if (p.kind == StateParamKind::Integer) {
             int current = int(p.initial);
-            if (ImGui::InputInt("Default", &current)) {
+            if (controls::Integer("Default", &current)) {
                 PushUndo();
                 p.initial = current;
             }
         } else if (p.kind == StateParamKind::Float) {
             double current = p.initial;
-            if (ImGui::InputDouble("Default", &current)) {
+            if (controls::Real("Default", &current)) {
                 if (std::isfinite(current)) {
                     PushUndo();
                     p.initial = current;
                 }
             }
         }
-        if (ImGui::SmallButton("Remove parameter")) {
+        if (controls::Button("Remove parameter")) {
             RemoveParameter(uint32_t(i));
-            ImGui::PopID();
+            controls::Pop();
             break;
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
-        ImGui::PopID();
+#endif
+        controls::Pop();
     }
-    ImGui::InputText("New parameter", m_newParam.data(), m_newParam.size());
-    ImGui::Combo("Type", &m_newParamKind, kParamKinds, 4);
-    if (ImGui::Button("Add parameter")) {
+    controls::Edit("New parameter", m_newParam.data(), m_newParam.size());
+    controls::Choice("Type", &m_newParamKind, kParamKinds, 4);
+    if (controls::Button("Add parameter")) {
         const std::string name(m_newParam.data());
         if (!state_detail::Name(name) || m_doc.Parameter(name) != UINT32_MAX) {
             m_error = "Parameter names must be unique identifiers.";
@@ -380,9 +383,9 @@ void StateMachineGraphEditor::DrawSelection() {
             ToBuffer(m_renameField, m_doc.states[index]);
             m_renameTarget = selected;
         }
-        ImGui::SeparatorText("Selected state");
-        ImGui::InputText("Name", m_renameField.data(), m_renameField.size());
-        if (ImGui::Button("Rename")) {
+        controls::Heading("Selected state");
+        controls::Edit("Name", m_renameField.data(), m_renameField.size());
+        if (controls::Button("Rename")) {
             const std::string name(m_renameField.data());
             if (!state_detail::Name(name) ||
                 (m_doc.State(name) != UINT32_MAX && m_doc.State(name) != index)) {
@@ -393,97 +396,101 @@ void StateMachineGraphEditor::DrawSelection() {
                 m_error.clear();
             }
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Make entry")) {
+#endif
+        if (controls::Button("Make entry")) {
             PushUndo();
             m_doc.entry = index;
         }
         if (index == m_doc.entry)
-            ImGui::TextDisabled("Entry state");
-        if (ImGui::Button("Delete state")) {
+            controls::Note("Entry state");
+        if (controls::Button("Delete state")) {
             if (m_doc.states.size() > 1)
                 RemoveState(index);
             else
                 m_error = "Cannot delete the last state.";
         }
     } else if (selected > 0) {
-        ImGui::SeparatorText("Any state");
-        ImGui::TextWrapped("The * node is the wildcard transition source.");
+        controls::Heading("Any state");
+        controls::Note("The * node is the wildcard transition source.");
     }
     const int selectedLink = m_canvas.selectedLink;
     if (selectedLink > 0 && size_t(selectedLink) <= m_doc.transitions.size()) {
         const size_t idx = size_t(selectedLink - 1);
-        ImGui::SeparatorText("Selected transition");
+        controls::Heading("Selected transition");
         auto& t = m_doc.transitions[idx];
         const char* from = t.from == UINT32_MAX ? "*" : m_doc.states[t.from].c_str();
-        ImGui::Text("%s -> %s", from, m_doc.states[t.to].c_str());
+        controls::Note("%s -> %s", from, m_doc.states[t.to].c_str());
         if (!m_doc.parameters.empty()) {
-            if (ImGui::BeginCombo("Parameter", m_doc.parameters[t.parameter].name.c_str())) {
+            if (controls::Menu("Parameter", m_doc.parameters[t.parameter].name.c_str())) {
                 for (uint32_t i = 0; i < m_doc.parameters.size(); ++i) {
                     const bool selectedParam = i == t.parameter;
-                    if (ImGui::Selectable(m_doc.parameters[i].name.c_str(), selectedParam)) {
+                    if (controls::MenuItem(m_doc.parameters[i].name.c_str(), selectedParam)) {
                         PushUndo();
                         t.parameter = i;
                         t.compare = DefaultCompare(m_doc.parameters[i].kind);
                         t.threshold = m_doc.parameters[i].kind == StateParamKind::Bool ? 1 : 0;
                     }
                 }
-                ImGui::EndCombo();
+                controls::EndMenu();
             }
             const StateParamKind kind = m_doc.parameters[t.parameter].kind;
             if (kind == StateParamKind::Trigger)
-                ImGui::TextDisabled("Fires when trigger is set.");
+                controls::Note("Fires when trigger is set.");
             else {
                 const bool isBool = kind == StateParamKind::Bool;
                 int comp = int(t.compare);
                 if (isBool) {
                     const char* choices[] = {"==", "!="};
-                    if (ImGui::Combo("Compare", &comp, choices, 2)) {
+                    if (controls::Choice("Compare", &comp, choices, 2)) {
                         PushUndo();
                         t.compare = StateCompare(comp);
                     }
-                } else if (ImGui::Combo("Compare", &comp, kCompares, 6)) {
+                } else if (controls::Choice("Compare", &comp, kCompares, 6)) {
                     PushUndo();
                     t.compare = StateCompare(comp);
                 }
                 if (isBool) {
                     bool value = t.threshold != 0;
-                    if (ImGui::Checkbox("Value", &value)) {
+                    if (controls::Check("Value", &value)) {
                         PushUndo();
                         t.threshold = value ? 1 : 0;
                     }
                 } else if (kind == StateParamKind::Integer) {
                     int value = int(t.threshold);
-                    if (ImGui::InputInt("Value", &value)) {
+                    if (controls::Integer("Value", &value)) {
                         PushUndo();
                         t.threshold = value;
                     }
                 } else {
                     double value = t.threshold;
-                    if (ImGui::InputDouble("Value", &value) && std::isfinite(value)) {
+                    if (controls::Real("Value", &value) && std::isfinite(value)) {
                         PushUndo();
                         t.threshold = value;
                     }
                 }
             }
         }
-        if (ImGui::Button("Priority up") && idx > 0) {
+        if (controls::Button("Priority up") && idx > 0) {
             PushUndo();
             std::swap(m_doc.transitions[idx], m_doc.transitions[idx - 1]);
             m_canvas.selectedLink = int(idx);
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Priority down") && idx + 1 < m_doc.transitions.size()) {
+#endif
+        if (controls::Button("Priority down") && idx + 1 < m_doc.transitions.size()) {
             PushUndo();
             std::swap(m_doc.transitions[idx], m_doc.transitions[idx + 1]);
             m_canvas.selectedLink = int(idx + 2);
         }
-        if (ImGui::Button("Delete transition")) {
+        if (controls::Button("Delete transition")) {
             PushUndo();
             m_doc.transitions.erase(m_doc.transitions.begin() + idx);
             m_canvas.selectedLink = -1;
         }
-        ImGui::TextDisabled("Transition order is evaluation priority.");
+        controls::Note("Transition order is evaluation priority.");
     }
 }
 
@@ -492,51 +499,65 @@ void StateMachineGraphEditor::Draw() {
         m_focused = false;
         return;
     }
-    ImGui::SetNextWindowSize({1100, 700}, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("State Machine Graph", &show)) {
-        m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        ImGui::End();
+    if (!controls::Start("State Machine Graph", &show, 1180, 760, 354)) {
         return;
     }
-    m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (ImGui::Button("New"))
+    m_focused = controls::Focused();
+    if (controls::Button("New"))
         New();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Reload") && !m_path.empty())
+#endif
+    if (controls::Button("Reload") && !m_path.empty())
         Open(m_path);
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Save"))
+#endif
+    if (controls::Button("Save"))
         Save();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Undo"))
+#endif
+    if (controls::Button("Undo"))
         Undo();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
-    if (ImGui::Button("Redo"))
+#endif
+    if (controls::Button("Redo"))
         Redo();
     if (m_dirty) {
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(.95f, .70f, .3f, 1.0f), "Unsaved");
+#endif
+        controls::Note("Unsaved");
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Discard & new"))
+#endif
+        if (controls::Button("Discard & new"))
             New(true);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::SmallButton("Discard & reload") && !m_path.empty())
+#endif
+        if (controls::Button("Discard & reload") && !m_path.empty())
             Open(m_path, true);
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputText("##graph_path", m_pathField.data(), m_pathField.size());
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Source path for Save / Save As (.statemachine)");
+#endif
+    controls::Edit("Source##graph_path", m_pathField.data(), m_pathField.size());
+    controls::Hint("Source path for Save / Save As (.statemachine)");
     if (!m_error.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, .45f, .4f, 1.0f), "%s", m_error.c_str());
+        controls::Note("%s", m_error.c_str());
     }
     if (!m_hasDoc) {
-        ImGui::TextWrapped("Select a .statemachine file in Assets and "
-                           "click Edit graph, or press New to create one.");
-        ImGui::End();
+        controls::Note("Select a .statemachine file in Assets and "
+                       "click Edit graph, or press New to create one.");
+        controls::End();
         return;
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     tour::Document topology = StateMachineTopology(m_doc);
     // Keep a wildcard source on screen even before the first wildcard
     // transition. The runtime's structural projection includes it only
@@ -557,9 +578,13 @@ void StateMachineGraphEditor::Draw() {
                                 : id == m_doc.entry + 1 ? node.type + "  (entry)"
                                                         : node.type;
     }
+#ifdef EDITOR_NATIVE_TOOLS
+    const float side = 354.f;
+#else
     const float side = std::min(390.0f, std::max(240.0f, ImGui::GetContentRegionAvail().x * .38f));
+#endif
     const auto event = graphui::DrawCanvas(
-        topology, m_canvas, "##state_canvas", ImVec2(-side - 8.0f, -1.0f), [&] { PushUndo(); });
+        topology, m_canvas, "##state_canvas", {-side - 8, -1}, [&] { PushUndo(); });
     if (event.moved)
         m_dirty = true;
     if (event.connect) {
@@ -580,12 +605,16 @@ void StateMachineGraphEditor::Draw() {
             m_error.clear();
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
+#endif
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::BeginChild("##state_sidebar", ImVec2(-1, -1), true);
-    ImGui::TextDisabled("Drag nodes, MMB pan, wheel zoom.");
-    ImGui::TextDisabled("Click out pin, then an in pin to connect.");
-    ImGui::InputText("State name", m_newState.data(), m_newState.size());
-    if (ImGui::Button("Add state")) {
+#endif
+    controls::Note("Drag nodes, MMB pan, wheel zoom.");
+    controls::Note("Click out pin, then an in pin to connect.");
+    controls::Edit("State name", m_newState.data(), m_newState.size());
+    if (controls::Button("Add state")) {
         const std::string name(m_newState.data());
         if (!state_detail::Name(name) || m_doc.State(name) != UINT32_MAX ||
             m_doc.states.size() >= 65534) {
@@ -610,12 +639,15 @@ void StateMachineGraphEditor::Draw() {
         }
     }
     DrawSelection();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     DrawParams();
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::EndChild();
-    m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (m_focused && !ImGui::IsAnyItemActive() &&
-        (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
+#endif
+    m_focused = controls::Focused();
+    if (m_focused && controls::RemovePressed()) {
         if (m_canvas.selectedLink > 0 &&
             size_t(m_canvas.selectedLink) <= m_doc.transitions.size()) {
             PushUndo();
@@ -625,7 +657,7 @@ void StateMachineGraphEditor::Draw() {
             RemoveState(uint32_t(m_canvas.selectedNode - 1));
         }
     }
-    ImGui::End();
+    controls::End();
 }
 
 } // namespace editor

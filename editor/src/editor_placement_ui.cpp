@@ -7,6 +7,7 @@
 
 #include "editor_app.h"
 #include "editor_attr_ui.h" // the attribute-widget stubs (attr::Float/...)
+#include "editor_controls.h"
 #include "editor_placement.h"
 #include "editor_scene_graph_layout.h"
 
@@ -44,8 +45,21 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
     case dg::KnobType::Vec3:
         return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
     case dg::KnobType::IVec2: {
+#ifdef EDITOR_NATIVE_TOOLS
+        auto& data = std::get<placement::Int2>(value);
+        bool edit = false;
+        for (int i = 0; i < 2; ++i)
+            edit |= controls::Form().Integer((std::string(label) + (i ? " Y" : " X")).c_str(),
+                                             &data[i],
+                                             int(knob.min),
+                                             int(knob.max),
+                                             hint);
+        return edit;
+#else
         attr::LabelCell(label, hint);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SetNextItemWidth(-1.0f);
+#endif
         const bool changed = ImGui::DragInt2(attr::Id(label).c_str(),
                                              std::get<placement::Int2>(value).data(),
                                              knob.step,
@@ -55,6 +69,7 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
         if (hint && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", hint);
         return changed;
+#endif
     }
     }
     return false;
@@ -68,9 +83,9 @@ void EditorApp::PushPlacementUndo() {
     AutosaveTour(); // graphs ride the tour doc (img.*/place.* settings)
 }
 void EditorApp::DirtyPlacementOnEdit() {
-    if (ImGui::IsItemEdited() || ImGui::IsItemDeactivatedAfterEdit()) {
+    if (controls::Edited() || controls::Committed()) {
         MarkPlacementDirty();
-        if (ImGui::IsItemDeactivatedAfterEdit())
+        if (controls::Committed())
             AutosaveTour(); // once per finished edit, not per tick
     }
 }
@@ -78,8 +93,10 @@ void EditorApp::DirtyPlacementOnEdit() {
 void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     // A graph node's parameters keep their own state regardless of selection.
     const attr::ScopedID graphNodeId{int(n.id)};
-    ImGui::Text("%s  (#%u)", NodeKindName(n.kind), n.id);
+    controls::Note("%s  (#%u)", NodeKindName(n.kind), n.id);
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::Separator();
+#endif
     const auto* type = PlacementType(n.kind);
     if (type && !type->knobs.empty()) {
         for (const auto& knob : type->knobs) {
@@ -90,8 +107,8 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                 continue;
             }
             const bool edited = DrawKnob(knob, *value);
-            const bool finished = ImGui::IsItemDeactivatedAfterEdit();
-            if (ImGui::IsItemActivated())
+            const bool finished = controls::Committed();
+            if (controls::Activated())
                 PushPlacementUndo();
             if (edited && WriteKnob(n, knob.name, *value))
                 MarkPlacementDirty();
@@ -108,7 +125,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (n.i.empty())
             n.i = {-1};
         int node = n.i[0];
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::IntBox("Scene node",
                          &node,
@@ -116,7 +133,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                          "compile"))
             n.i[0] = node;
         DirtyPlacementOnEdit();
-        if (ImGui::Button("Use selected")) {
+        if (controls::Button("Use selected")) {
             m_placement.pushUndo();
             n.i[0] = (m_selected == UINT32_MAX) ? -1 : (int)m_selected;
             MarkPlacementDirty();
@@ -130,7 +147,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             attr::Readonly("Selected", selb);
         }
         if (n.i[0] < 0)
-            ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "No scene node bound.");
+            controls::Note("No scene node bound.");
         break;
     }
     case NodeKind::PointCloud: {
@@ -144,10 +161,10 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             n.i[0] = std::max(-1, source);
             MarkPlacementDirty();
         }
-        ImGui::TextDisabled("Sources: %zu painted strokes. -1 = all.", m_surfaceStrokes.size());
-        ImGui::TextWrapped("Each painted point becomes one instancing candidate. "
-                           "Connect this domain to Layer; density, prototype and "
-                           "spacing controls remain active. GPU scatter uses the same source.");
+        controls::Note("Sources: %zu painted strokes. -1 = all.", m_surfaceStrokes.size());
+        controls::Note("Each painted point becomes one instancing candidate. "
+                       "Connect this domain to Layer; density, prototype and "
+                       "spacing controls remain active. GPU scatter uses the same source.");
         break;
     }
     case NodeKind::Terrain: {
@@ -156,7 +173,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (n.i.empty())
             n.i = {1};
         float o[2] = {F[0], F[1]};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::Vec2(
                 "Origin XZ", o, 0.5f, 0.0f, 0.0f, "%.1f", "The terrain's world X/Z origin (m)")) {
@@ -164,28 +181,28 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             F[1] = o[1];
         }
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float("Size", &F[2], 0.5f, 1.0f, 1024.0f, "%.1f", "The terrain extent (m)");
         DirtyPlacementOnEdit();
         float res = F[3];
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::Float("Resolution", &res, 1.0f, 8.0f, 256.0f, "%.0f", "Samples per axis"))
             F[3] = std::floor(res);
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float(
             "Hill height", &F[4], 0.1f, 0.0f, 128.0f, "%.1f", "The analytic hill amplitude (m)");
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float(
             "Hill frequency", &F[5], 0.002f, 0.0005f, 1.0f, "%.4f", "The analytic hill frequency");
         DirtyPlacementOnEdit();
         int seed = n.i[0];
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::IntBox("Noise seed", &seed, "The value-noise seed (analytic hills)"))
             n.i[0] = seed;
@@ -194,20 +211,22 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         // group instead of the analytic hills.
         if (n.i.size() < 2)
             n.i.resize(2, -1);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::Separator();
+#endif
         if (n.i[1] >= 0 && m_terrainGroups.contains((uint32_t)n.i[1])) {
-            ImGui::Text("Bound to live terrain group #%u", (uint32_t)n.i[1]);
-            ImGui::Text("Previews and scatter sample the PAINTED heights; "
-                        "painting marks this preview dirty.");
-            if (ImGui::Button("Unbind (analytic)")) {
+            controls::Note("Bound to live terrain group #%u", (uint32_t)n.i[1]);
+            controls::Note("Previews and scatter sample the PAINTED heights; "
+                           "painting marks this preview dirty.");
+            if (controls::Button("Unbind (analytic)")) {
                 PushPlacementUndo();
                 n.i[1] = -1;
                 MarkPlacementDirty();
             }
         } else {
-            ImGui::Text("Unbound: analytic hills (two value-noise "
-                        "octaves, no scene geometry).");
-            if (ImGui::Button("Use selected (bind live terrain)")) {
+            controls::Note("Unbound: analytic hills (two value-noise "
+                           "octaves, no scene geometry).");
+            if (controls::Button("Use selected (bind live terrain)")) {
                 const uint32_t group = TerrainGroupOf(m_selected);
                 if (group != UINT32_MAX) {
                     PushPlacementUndo();
@@ -222,11 +241,11 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Slope: {
         if (F.size() < 2)
             F = {0, 40};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float("Flat deg", &F[0], 0.5f, 0.0f, 90.0f, "%.0f", "Slope below this passes fully");
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float(
             "Steep deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "Slope above this rejects fully");
@@ -238,7 +257,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             F = {0, 5, 15, 25};
         const char* labels[4] = {"Lo in", "Lo full", "Hi full", "Hi out"};
         for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
+            if (controls::Activated())
                 PushPlacementUndo();
             attr::Float(labels[k], &F[k], 0.5f, 0.0f, 0.0f, "%.1f", "The altitude band edge (m)");
             DirtyPlacementOnEdit();
@@ -250,7 +269,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             F = {0, 1, 0, 1};
         const char* labels[4] = {"In min", "In max", "Out min", "Out max"};
         for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
+            if (controls::Activated())
                 PushPlacementUndo();
             attr::Float(labels[k], &F[k], 0.05f, 0.0f, 0.0f, "%.3f", "The remap range edge");
             DirtyPlacementOnEdit();
@@ -260,7 +279,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Smoothstep: {
         if (F.size() < 2)
             F = {0, 1};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Vec2("Edges", &F[0], 0.05f, 0.0f, 0.0f, "%.3f", "The smoothstep edge0/edge1 pair");
         DirtyPlacementOnEdit();
@@ -269,7 +288,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Power: {
         if (F.empty())
             F = {2};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float("Exponent", &F[0], 0.05f, 0.01f, 8.0f, "%.2f", "The power curve exponent");
         DirtyPlacementOnEdit();
@@ -278,7 +297,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Accept: {
         if (F.empty())
             F = {1.0f};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Slider("Scale",
                      &F[0],
@@ -294,21 +313,21 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (F.size() < 2)
             F = {0, 35};
         bool rock = F[0] != 0.0f;
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::Check("Slope to rock", &rock, "Flip to the rock prototype above this slope"))
             F[0] = rock ? 1.0f : 0.0f;
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float("Rock over deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "The slope threshold (deg)");
         DirtyPlacementOnEdit();
         const size_t rows = n.s.size();
         for (size_t r = 0; r < rows; ++r) {
-            ImGui::PushID((int)r);
+            controls::Push((int)r);
             char uri[256];
             std::snprintf(uri, sizeof(uri), "%s", n.s[r].c_str());
-            if (ImGui::IsItemActivated())
+            if (controls::Activated())
                 PushPlacementUndo();
             if (attr::Text("URI",
                            uri,
@@ -319,12 +338,12 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             DirtyPlacementOnEdit();
             if (F.size() < 2 + 2 * (r + 1))
                 F.resize(2 + 2 * (r + 1), 0.5f);
-            if (ImGui::IsItemActivated())
+            if (controls::Activated())
                 PushPlacementUndo();
             attr::Float(
                 "Weight", &F[2 + 2 * r], 0.05f, 0.0f, 100.0f, "%.2f", "The prototype's pick share");
             DirtyPlacementOnEdit();
-            if (ImGui::IsItemActivated())
+            if (controls::Activated())
                 PushPlacementUndo();
             attr::Float("Radius",
                         &F[2 + 2 * r + 1],
@@ -334,18 +353,20 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                         "%.2f",
                         "The prototype's spacing radius (m)");
             DirtyPlacementOnEdit();
-            if (ImGui::Button("Remove row") && rows > 1) {
+            if (controls::Button("Remove row") && rows > 1) {
                 m_placement.pushUndo();
                 n.s.erase(n.s.begin() + r);
                 F.erase(F.begin() + 2 + 2 * r, F.begin() + 2 + 2 * r + 2);
                 MarkPlacementDirty();
-                ImGui::PopID();
+                controls::Pop();
                 break;
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::Separator();
-            ImGui::PopID();
+#endif
+            controls::Pop();
         }
-        if (rows < 8 && ImGui::Button("Add prototype")) {
+        if (rows < 8 && controls::Button("Add prototype")) {
             m_placement.pushUndo();
             n.s.push_back("Proto" + std::to_string(rows));
             n.f.push_back(1.0f);
@@ -362,12 +383,12 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Transform: {
         if (F.size() < 2)
             F = {0.8f, 1.2f};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float(
             "Min scale", &F[0], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range floor");
         DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float(
             "Max scale", &F[1], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range ceiling");
@@ -377,7 +398,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
     case NodeKind::Spacing: {
         if (F.empty())
             F = {0.0f};
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         attr::Float("Min spacing",
                     &F[0],
@@ -393,7 +414,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (F.empty())
             F = {4096};
         int cands = (int)F[0];
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::Int("Candidates", &cands, 64, 65536, "The per-tile candidate cap"))
             F[0] = (float)cands;
@@ -402,7 +423,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             n.s = {"1234"};
         char seed[64];
         std::snprintf(seed, sizeof(seed), "%s", n.s[0].c_str());
-        if (ImGui::IsItemActivated())
+        if (controls::Activated())
             PushPlacementUndo();
         if (attr::Text("Seed",
                        seed,
@@ -414,7 +435,7 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         break;
     }
     default:
-        ImGui::Text("No parameters (wire inputs).");
+        controls::Note("No parameters (wire inputs).");
         break;
     }
 }
@@ -422,94 +443,113 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
 // ---- canvas ------------------------------------------------------------------
 void EditorApp::DrawPlacementGraph() {
     GraphDoc* doc = m_placement.current();
-    ImGui::SetNextWindowSize(ImVec2(1100, 720), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Placement Graph", &m_placement.showGraph)) {
-        ImGui::End();
+    if (!controls::Start("Placement Graph", &m_placement.showGraph, 1180, 760, 354)) {
         return;
     }
     // Keyboard-focus ownership of the Del key: while any window of this
     // hierarchy is focused, the canvas's own Del (node/wire removal)
     // wins and ModalDelete stands down. Reset by DrawUI each frame.
-    m_imguiFocusInPlacementGraph = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    m_imguiFocusInPlacementGraph = controls::Focused();
     // Toolbar: graph select/add/delete, undo/redo, badges, preview controls.
     {
-        if (ImGui::BeginCombo("Graph", doc ? doc->name.c_str() : "-")) {
+        if (controls::Menu("Graph", doc ? doc->name.c_str() : "-")) {
             for (const auto& [gid, g] : m_placement.graphs) {
                 const bool sel = gid == m_placement.active;
-                if (ImGui::Selectable((g.name + "##" + std::to_string(gid)).c_str(), sel)) {
+                if (controls::MenuItem((g.name + "##" + std::to_string(gid)).c_str(), sel)) {
                     m_placement.active = gid;
                     m_placementCanvasId = 0;
                     MarkPlacementDirty();
                 }
             }
-            ImGui::EndCombo();
+            controls::EndMenu();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("New")) {
+#endif
+        if (controls::Button("New")) {
             m_placement.pushUndo();
             m_placement.addGraph("");
             MarkPlacementDirty();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_placement.undo()) {
+#endif
+        if (controls::Button("Undo") && m_placement.undo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_placement.redo()) {
+#endif
+        if (controls::Button("Redo") && m_placement.redo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        if (ImGui::Button("Refresh"))
+#endif
+        if (controls::Button("Refresh"))
             MarkPlacementDirty();
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::Checkbox("Overlay", &m_placement.showOverlay);
+#endif
+        controls::Check("Overlay", &m_placement.showOverlay);
+#ifndef EDITOR_NATIVE_TOOLS
         ImGui::SameLine();
-        ImGui::Checkbox("Rejected", &m_placement.showRejected);
+#endif
+        controls::Check("Rejected", &m_placement.showRejected);
         // Undo and redo replace the graph map and invalidate its pointers.
         doc = m_placement.current();
         DrawBrushPresetControls(true);
         if (doc) {
-            if (ImGui::Checkbox("Paint GPU instancer density", &m_paintScatter)) {
+            if (controls::Check("Paint GPU instancer density", &m_paintScatter)) {
                 if (m_paintScatter) {
                     EnsureScatterMaskGraph();
                     m_paintTerrain = false;
                 } else
                     m_scatterPaintLast = glm::vec2(-1e9f, -1e9f);
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::Checkbox("Erase", &m_eraseScatter);
-            ImGui::DragFloat(
-                "Brush radius##scatter", &m_scatterBrushRadius, 0.25f, 0.5f, 256.0f, "%.1f m");
+#endif
+            controls::Check("Erase", &m_eraseScatter);
+            controls::Float("Brush radius##scatter", &m_scatterBrushRadius, 0.25f, 0.5f, 256.0f);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::DragFloat(
-                "Opacity##scatter", &m_scatterBrushStrength, 0.01f, 0.0f, 1.0f, "%.2f");
+#endif
+            controls::Float("Opacity##scatter", &m_scatterBrushStrength, 0.01f, 0.0f, 1.0f);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::DragFloat(
-                "Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f, "%.2f radius");
-            ImGui::Checkbox("Pen pressure to strength##scatter", &m_penPressureToStrength);
+#endif
+            controls::Float("Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f);
+            controls::Check("Pen pressure to strength##scatter", &m_penPressureToStrength);
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius##scatter", &m_penPressureToRadius);
-            if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
+#endif
+            controls::Check("Pen pressure to radius##scatter", &m_penPressureToRadius);
+            if (controls::Button("Undo placement edit") && m_placement.undo()) {
                 MarkPlacementDirty();
                 AutosaveTour();
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
+#endif
             auto& strokes = m_placement.paintStamps[m_placement.active];
-            if (ImGui::Button("Clear scatter mask") && !strokes.empty()) {
+            if (controls::Button("Clear scatter mask") && !strokes.empty()) {
                 m_placement.pushUndo();
                 strokes.clear();
                 MarkPlacementDirty();
                 AutosaveTour();
             }
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::TextDisabled("%zu stamps | mouse or pen in viewport", strokes.size());
+#endif
+            controls::Note("%zu stamps | mouse or pen in viewport", strokes.size());
         }
         doc = m_placement.current();
         if (!doc) {
-            ImGui::TextDisabled("No graph: create one to start scattering.");
-            ImGui::End();
+            controls::Note("No graph: create one to start scattering.");
+            controls::End();
             return;
         }
     }
@@ -520,16 +560,20 @@ void EditorApp::DrawPlacementGraph() {
     // Status line: compile + GPU badge + stats.
     {
         if (pv.ok) {
-            ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.55f, 1), "Compiled OK");
+            controls::Note("Compiled OK");
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::TextDisabled("| GPU runtime: OK");
+#endif
+            controls::Note("| GPU runtime: OK");
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
-            ImGui::TextDisabled("| %s", pv.stats.c_str());
+#endif
+            controls::Note("| %s", pv.stats.c_str());
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "Error: %s", pv.error.c_str());
+            controls::Note("Error: %s", pv.error.c_str());
         }
         if (!pv.compiled.warning.empty())
-            ImGui::TextDisabled("Note: %s", pv.compiled.warning.c_str());
+            controls::Note("Note: %s", pv.compiled.warning.c_str());
     }
     // Canvas + side panel split.
     const float panelW = 340.0f;
@@ -582,17 +626,17 @@ void EditorApp::DrawPlacementGraph() {
             Log("Placement link rejected. Check plug types and cycles.");
     }
     if (event.contextNode)
-        ImGui::OpenPopup("##placement-node");
+        controls::Context("##placement-node");
     if (event.contextBackground)
-        ImGui::OpenPopup("##placement-add");
-    if (ImGui::BeginPopup("##placement-add")) {
+        controls::Context("##placement-add");
+    if (controls::OpenContext("##placement-add")) {
         for (auto category : {"Domain", "Field", "Flow", "Output"}) {
-            ImGui::SeparatorText(category);
+            controls::Category(category);
             for (int k = 0; k < int(NodeKind::Count); ++k) {
                 auto kind = NodeKind(k);
                 if (std::string_view(NodeKindCategory(kind)) != category)
                     continue;
-                if (ImGui::MenuItem(NodeKindName(kind))) {
+                if (controls::MenuItem(NodeKindName(kind))) {
                     m_placement.pushUndo();
                     canvas.Select(
                         int(doc->addNode(kind, canvas.context.x - 90, canvas.context.y - 15)));
@@ -600,12 +644,12 @@ void EditorApp::DrawPlacementGraph() {
                 }
             }
         }
-        ImGui::EndPopup();
+        controls::CloseContext();
     }
     bool erase = false;
-    if (ImGui::BeginPopup("##placement-node")) {
+    if (controls::OpenContext("##placement-node")) {
         if (auto* n = doc->find(canvas.selectedNode)) {
-            if (ImGui::MenuItem("Duplicate")) {
+            if (controls::MenuItem("Duplicate")) {
                 m_placement.pushUndo();
                 auto copy = *n;
                 copy.id = doc->allocId();
@@ -615,13 +659,11 @@ void EditorApp::DrawPlacementGraph() {
                 canvas.Select(int(copy.id));
                 commit();
             }
-            erase = ImGui::MenuItem("Delete");
+            erase = controls::MenuItem("Delete");
         }
-        ImGui::EndPopup();
+        controls::CloseContext();
     }
-    if (erase ||
-        (m_imguiFocusInPlacementGraph && !ImGui::IsAnyItemActive() &&
-         (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)))) {
+    if (erase || (m_imguiFocusInPlacementGraph && controls::RemovePressed())) {
         if (canvas.selectedLink >= 0 || canvas.selectedNode >= 0) {
             m_placement.pushUndo();
             if (canvas.selectedLink >= 0)
@@ -635,9 +677,13 @@ void EditorApp::DrawPlacementGraph() {
             commit();
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::SameLine();
+#endif
     // Side panel: params + trace.
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::BeginChild("##ppanel", ImVec2(-1, -230.0f), true);
+#endif
     {
         if (canvas.selectedNode >= 0) {
             if (PNode* n = doc->find(uint32_t(canvas.selectedNode)))
@@ -645,24 +691,32 @@ void EditorApp::DrawPlacementGraph() {
             else
                 canvas.Select();
         } else {
-            ImGui::TextDisabled("Select a node to edit its parameters.");
-            ImGui::TextDisabled("Select a wire to delete it.");
+            controls::Note("Select a node to edit its parameters.");
+            controls::Note("Select a wire to delete it.");
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::EndChild();
+#endif
     // Bottom: trace + preview list.
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::BeginChild("##ptrace", ImVec2(-1, -1), true);
+#endif
     {
         if (!pv.ok) {
-            ImGui::TextDisabled("Fix the graph error to preview and trace instances.");
+            controls::Note("Fix the graph error to preview and trace instances.");
         } else {
-            ImGui::Text("Accepted: %u   Rejected shown: %u",
-                        (unsigned)pv.accepted.size(),
-                        (unsigned)pv.rejected.size());
+            controls::Note("Accepted: %u   Rejected shown: %u",
+                           (unsigned)pv.accepted.size(),
+                           (unsigned)pv.rejected.size());
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SameLine();
+#endif
             static int traceIdx = 0;
+#ifndef EDITOR_NATIVE_TOOLS
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::InputInt("Trace #", &traceIdx, 1, 10);
+#endif
+            controls::Integer("Trace #", &traceIdx);
             if (traceIdx < 0)
                 traceIdx = 0;
             if (traceIdx >= 0 && (size_t)traceIdx < pv.accepted.size())
@@ -679,12 +733,12 @@ void EditorApp::DrawPlacementGraph() {
                               pp.id.w[1],
                               pp.id.w[2],
                               pp.id.w[3]);
-                ImGui::Text("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
-                            pp.p.x,
-                            pp.p.y,
-                            pp.p.z,
-                            pp.proto,
-                            idb);
+                controls::Note("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
+                               pp.p.x,
+                               pp.p.y,
+                               pp.p.z,
+                               pp.proto,
+                               idb);
                 // Re-evaluate the field program at this point: per-node values.
                 ::tour::DomainSample s =
                     (pv.domainKind == ::tour::DomainKind::Grid)
@@ -695,6 +749,33 @@ void EditorApp::DrawPlacementGraph() {
                                       ? pv.pointCloud.sample(pp.candidate)
                                       : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
                 std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
+#ifdef EDITOR_NATIVE_TOOLS
+                {
+                    for (size_t vi = 0; vi < values.size(); ++vi) {
+
+                        int enid =
+                            vi < pv.compiled.instrToNode.size() ? pv.compiled.instrToNode[vi] : -1;
+                        const PNode* en = enid >= 0 ? doc->find((uint32_t)enid) : nullptr;
+                        char nb[80];
+                        // vi in the visible label AND the ID: one editor node
+                        // can own several instructions (Accept scale-folding
+                        // emits two), and identical labels would share an ID.
+                        std::snprintf(nb,
+                                      sizeof(nb),
+                                      "v%u: %s #%d##trace%u",
+                                      (unsigned)vi,
+                                      en ? NodeKindName(en->kind) : "?",
+                                      enid,
+                                      (unsigned)vi);
+                        controls::Push(int(vi));
+                        if (controls::Button(nb))
+                            if (en)
+                                canvas.Select(enid);
+                        controls::Note("%.4g", double(values[vi]));
+                        controls::Pop();
+                    }
+                }
+#else
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -722,17 +803,20 @@ void EditorApp::DrawPlacementGraph() {
                             if (en)
                                 canvas.Select(enid);
                         ImGui::TableNextColumn();
-                        ImGui::Text("%.4g", (double)values[vi]);
+                        controls::Note("%.4g", (double)values[vi]);
                     }
                     ImGui::EndTable();
                 }
+#endif
             } else {
-                ImGui::TextDisabled("Enter an accepted-point index to trace it through the graph.");
+                controls::Note("Enter an accepted-point index to trace it through the graph.");
             }
         }
     }
+#ifndef EDITOR_NATIVE_TOOLS
     ImGui::EndChild();
-    ImGui::End();
+#endif
+    controls::End();
 }
 
 // ---- viewport overlay -----------------------------------------------------------

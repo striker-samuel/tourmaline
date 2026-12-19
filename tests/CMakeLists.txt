@@ -661,9 +661,11 @@ add_test(NAME ecotope_brush_tests COMMAND EcotopeBrushTests)
 if(WIN32)
     add_executable(EditorDesktopTests test_editor_desktop.cpp
         ../editor/src/editor_desktop.cpp ../editor/src/editor_workspace.cpp
-        ../editor/src/editor_property_form.cpp)
-    target_include_directories(EditorDesktopTests PRIVATE ../editor/src)
-    target_link_libraries(EditorDesktopTests PRIVATE SDL3::SDL3 comctl32)
+        ../editor/src/editor_property_form.cpp ../editor/src/editor_native_window.cpp
+        ../editor/src/editor_graph_canvas.cpp)
+    target_include_directories(EditorDesktopTests PRIVATE ../editor/src ../engine/include
+        ${nlohmann_json_SOURCE_DIR}/single_include)
+    target_link_libraries(EditorDesktopTests PRIVATE SDL3::SDL3 comctl32 d2d1 dwrite)
     set_target_properties(EditorDesktopTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     add_test(NAME editor_desktop_tests COMMAND EditorDesktopTests)
 endif()
@@ -675,6 +677,7 @@ add_executable(ProceduralGraphEditorTests test_procedural_graph_editor.cpp test_
     ../editor/src/editor_audio_graph.cpp
     ../editor/src/editor_state_machine.cpp)
 target_include_directories(ProceduralGraphEditorTests PRIVATE ../editor/src)
+target_compile_definitions(ProceduralGraphEditorTests PRIVATE EDITOR_PORTABLE_UI=1)
 target_link_libraries(ProceduralGraphEditorTests PRIVATE engine artifact_cache)
 set_target_properties(ProceduralGraphEditorTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME procedural_graph_editor_tests COMMAND ProceduralGraphEditorTests)
