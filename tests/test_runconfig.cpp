@@ -95,11 +95,19 @@ int main() {
     }
     {
         SetVar("TOURMALINE_SNOW_ISLAND", "1");
+        UnsetVar("TOURMALINE_DDGI");
         SetVar("TOURMALINE_FOOTPRINT_STRESS", "65536");
         SetVar("TOURMALINE_FOOTPRINT_RATE", "128");
         SetVar("TOURMALINE_FOOTPRINT_SCALE", "9");
         auto stress = tour::RunConfig::Parse();
         Check(stress.snowIsland && stress.bistroTerrain, "snow-island.terrain");
+        Check(stress.ddgi == tour::OnOffPin::On, "snow-island.live-ddgi");
+        SetVar("TOURMALINE_DDGI", "0");
+        Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "snow-island.ddgi-opt-out");
+        SetVar("TOURMALINE_DDGI", "baked");
+        const auto baked = tour::RunConfig::Parse();
+        Check(baked.ddgiBakedOnly && !baked.ddgi, "snow-island.ddgi-baked-override");
+        UnsetVar("TOURMALINE_DDGI");
         Check(stress.footprintStress == 512 && stress.footprintRate == 64 &&
                   stress.footprintScale == 4.f,
               "footprints.stress-bounds");

@@ -2448,9 +2448,9 @@ void WorldRenderer::DrawHudOverlay() {
     ImGui::SetNextWindowBgAlpha(0.55f);
     if (!ImGui::Begin("##tourmaline_hud",
                       nullptr,
-                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                          ImGuiWindowFlags_NoInputs)) {
+                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration |
+                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                          ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoInputs)) {
         ImGui::End();
         return;
     }
@@ -2517,45 +2517,81 @@ void WorldRenderer::DrawHudOverlay() {
     {
         const glm::vec3& p = m_cameraPositioner.cameraPosition_;
         const glm::vec3 fwd = m_cameraPositioner.getForward();
-        ImGui::Text("cam %.2f %.2f %.2f", p.x, p.y, p.z);
-        ImGui::Text("fwd %.3f %.3f %.3f", fwd.x, fwd.y, fwd.z);
+        ImGui::Text("Camera  %.2f  %.2f  %.2f", p.x, p.y, p.z);
+        ImGui::Text("Facing  %.3f  %.3f  %.3f", fwd.x, fwd.y, fwd.z);
     }
-    // (retired) filter culls stat leg removed with the gfx-filter render
-    // path; the LOD decisions below are World-level and remain.
-    // LOD decisions this frame (World-level stats: every leg - filter,
-    // prepass, shadow, direct, motion - counts once at its first query;
-    // far = far-shading draws counted at the Main direct leg).
-    ImGui::Text("LOD %u draws (%u sw, %llu far)",
-                m_world ? m_world->LodStatDraws() : 0u,
-                m_world ? m_world->LodStatSwitched() : 0u,
-                (unsigned long long)m_lodShaderDraws);
-    // The indexed and task/mesh backends both consume the GPU scene.
-    {
-        const auto color = m_gpuSceneRasterDrawActive ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
-                                                      : ImVec4(1.0f, 0.55f, 0.35f, 1.0f);
-        ImGui::TextColored(color, "path: %s", m_gpuScenePathLabel.data());
-        if (m_gpuSceneTaskMeshActive)
-            ImGui::Text("meshlets: work %u groups %u",
-                        m_gpuSceneTaskMeshPlan.workCapacity,
-                        m_gpuSceneTaskMeshPlan.taskGroupCapacity);
-        const uint64_t tris = m_swapchain ? m_swapchain->GetPrimitiveCount(0u) : 0u;
-        ImGui::Text("tris %.2fM | static %u | transp %u | legacy %u",
-                    double(tris) / 1.0e6,
+    // Admission describes CPU draw items, not visibility or mobility.
+    // The change journal includes edits to materials as well as transforms.
+    ImGui::Separator();
+    ImGui::TextColored(m_gpuSceneRasterDrawActive ? ImVec4(.4f, 1.f, .55f, 1.f)
+                                                  : ImVec4(1.f, .75f, .45f, 1.f),
+                       "%s",
+                       m_gpuScenePathLabel.data());
+    if (m_gpuSceneRasterDrawActive) {
+        ImGui::Text("GPU scene  %u opaque/masked  %u blended",
                     m_gpuSceneRasterCompatibleCount,
-                    m_gpuSceneTransparentCompatibleCount,
-                    m_gpuSceneRasterLegacyCount);
-        ImGui::Text("cmds %u | meshlets %u",
-                    m_gpuSceneRasterDrawCapacity,
-                    m_gpuSceneMeshletCandidateCapacity);
+                    m_gpuSceneTransparentCompatibleCount);
+        ImGui::Text("Instances updated  %u", m_gpuSceneUpdatedInstances);
+        if (m_gpuSceneRasterHeldCount || m_gpuSceneRasterLegacyCount)
+            ImGui::Text(
+                "Held  %u   Fallback  %u", m_gpuSceneRasterHeldCount, m_gpuSceneRasterLegacyCount);
     }
+    if (m_world && m_world->LodStatDraws())
+        ImGui::Text("CPU LOD  %u checked  %u changed  %llu far",
+                    m_world->LodStatDraws(),
+                    m_world->LodStatSwitched(),
+                    (unsigned long long)m_lodShaderDraws);
+
+    // Nonblocking counters from the same retired Main pass. Only include
+    // queries with a result. Task and indexed suffix draws can coexist.
+    if (m_swapchain) {
+        const auto regular = [&](uint32_t slot) -> uint64_t {
+            return m_swapchain->PrimitiveCountRegularValid(slot)
+                       ? m_swapchain->GetPrimitiveCountRegular(slot)
+                       : 0;
+        };
+        const bool task = m_swapchain->PrimitiveCountValid(0);
+        const bool scene = task || m_swapchain->PrimitiveCountRegularValid(0) ||
+                           m_swapchain->PrimitiveCountRegularValid(OtherMeshesQuery);
+        const bool terrain = m_swapchain->PrimitiveCountRegularValid(TerrainQuery);
+        const bool instances = m_swapchain->PrimitiveCountRegularValid(InstancesQuery);
+        if (scene || terrain || instances) {
+            const uint64_t meshes = regular(0) + regular(OtherMeshesQuery) +
+                                    (task ? m_swapchain->GetPrimitiveCount(0) : 0);
+            const auto ground = regular(TerrainQuery);
+            const auto placed = regular(InstancesQuery);
+            ImGui::Text("Main triangles measured  %llu",
+                        (unsigned long long)(meshes + ground + placed));
+            if (scene)
+                ImGui::Text("  Scene meshes  %llu", (unsigned long long)meshes);
+            if (terrain)
+                ImGui::Text("  Terrain, water, grass  %llu", (unsigned long long)ground);
+            if (instances)
+                ImGui::Text("  Placed and particle meshes  %llu", (unsigned long long)placed);
+        } else {
+            ImGui::TextDisabled("Main triangles  %s",
+                                m_swapchain->PrimitiveCountRegularSupported() ||
+                                        m_swapchain->PrimitiveCountSupported()
+                                    ? "pending"
+                                    : "unavailable");
+        }
+    }
+    if (LiveDdgiRequested()) {
+        if (m_liveDdgiCascades)
+            ImGui::Text("DDGI  %u live cascades", m_liveDdgiCascades);
+        else
+            ImGui::TextDisabled("DDGI  no live cascades");
+    }
+    if (!m_debugLights.empty())
+        ImGui::Text("Local lights  %zu", m_debugLights.size());
     // Exposure (applied + target).
-    ImGui::Text("exp %.5f (tgt %.5f)", (double)FrameExposure(), (double)m_exposureTarget);
+    ImGui::Text("Exposure  %.5f   target %.5f", (double)FrameExposure(), (double)m_exposureTarget);
     // Texture streaming residency.
     if (m_textureStreamer) {
         const tour::TextureStreamingStats tstats = m_textureStreamer->GetStats();
         const double resMiB = (double)tstats.residentBytes / 1048576.0;
         const double fullMiB = (double)tstats.fullBytes / 1048576.0;
-        ImGui::Text("stream %u tex %.0f/%.0f MiB (%.0f%%) +%u -%u",
+        ImGui::Text("Textures  %u   %.0f/%.0f MiB (%.0f%%)  +%u -%u",
                     tstats.textureCount,
                     resMiB,
                     fullMiB,

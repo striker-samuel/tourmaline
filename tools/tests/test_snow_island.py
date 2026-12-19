@@ -1,5 +1,6 @@
 """GPU-free contracts for the snow course and its rendered probe source."""
 import itertools
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -24,7 +25,7 @@ class SnowIslandTests(unittest.TestCase):
     def test_release_pack(self):
         balls = island.downhill_balls()
         self.assertEqual(balls, island.downhill_balls())
-        self.assertEqual(len(balls), 28)
+        self.assertEqual(len(balls), 30)
         radii = [b["radius"] for b in balls]
         self.assertGreater(max(radii) / min(radii), 20)
         for a, b in itertools.combinations(balls, 2):
@@ -43,6 +44,29 @@ class SnowIslandTests(unittest.TestCase):
             wide = camera["panoramic"][key]
             for name in ("offset", "endOffset"):
                 self.assertGreater(np.linalg.norm(wide[name]), 2 * np.linalg.norm(shot[name]))
+
+    def test_luminous_spheres(self):
+        names = [b["finish"] for b in island.downhill_balls()]
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("Ember", "Violet"):
+                self.assertEqual(names.count(name), 1)
+                path = Path(folder) / name
+                island.rolling_mesh(path)
+                asset = json.loads((path / (name + ".gltf")).read_text())
+                mat = asset["materials"][0]
+                strength = mat["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"]
+                self.assertGreater(strength, 1000)
+                if name == "Ember":
+                    self.assertNotIn("KHR_lights_punctual", asset["extensionsUsed"])
+                    continue
+                ext = "KHR_lights_punctual"
+                self.assertEqual(asset["nodes"][0]["extensions"][ext]["light"], 0)
+                light, = asset["extensions"][ext]["lights"]
+                self.assertEqual(light["type"], "point")
+                r, g, b = light["color"]
+                self.assertGreater(b, r)
+                self.assertGreater(r, 10*g)
+                self.assertGreater(light["range"], 10)
 
     def test_solar_stream_order(self):
         import struct

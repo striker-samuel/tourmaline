@@ -23,6 +23,7 @@
 #include "terrain_push.hlsli"
 #include "terrain_surface.hlsli"
 #include "terrain_shadow.hlsli"
+#include "ddgi_sample.hlsli"
 
 static const float PI = 3.14159265359f;
 
@@ -62,6 +63,43 @@ float SnowGlints(float2 xz, float2 dx, float2 dy, float3 halfVector, float pitch
     return flash * core * (1.f-smoothstep(.08f,.23f,footprint));
 }
 
+// The terrain prepass contributes depth to the same 8x8 light lists as
+// mesh surfaces. Read the final list, including its per-pixel visibility.
+float3 TerrainPointIrradiance(FrameUniforms frame, uint2 pixel, float3 p, float3 n)
+{
+    if (pcT.fpLightCount == 0u || frame.dsEnabled == 0u || frame.dsTileCountX == 0u)
+        return 0.0f;
+    const uint tile = (pixel.y >> 3) * frame.dsTileCountX + (pixel.x >> 3);
+    const uint first = frame.dsTileState.Get().states[tile * 4u];
+    const uint count = min(frame.dsTileState.Get().states[tile * 4u + 1u],
+                           (uint)DS_MAX_LIGHTS_PER_TILE);
+    float3 result = 0.0f;
+    [loop]
+    for (uint i = 0u; i < count && first + i < DS_MAX_LIST_UINTS; ++i)
+    {
+        const uint entry = frame.dsLightList.Get().entries[first + i];
+        const uint index = entry & 0x3ffu;
+        if (index >= pcT.fpLightCount)
+            continue;
+        const ForwardPlusLight light = pcT.fpLights.Get().lights[index];
+        if (light.type != 0 || !light.layerMask)
+            continue;
+        const float3 toLight = light.position - p;
+        const float d2 = max(dot(toLight, toLight), 1.e-6f);
+        const float cosine = saturate(dot(n, toLight) * rsqrt(d2));
+        if (cosine == 0.f || (light.range > 0.f && d2 >= light.range * light.range))
+            continue;
+        const float r2 = light.range > 0.f ? d2 / (light.range * light.range) : 0.f;
+        const float falloff = saturate(1.f - r2 * r2);
+        const uint slot = entry >> DS_LIGHT_IDX_BITS;
+        const uint lane = (pixel.x & 7u) + ((pixel.y & 7u) << 3);
+        const float vis = slot == DS_SLOT_ALL_LIT ? 1.f : DsLoadVisibility(frame.dsVisibility, slot, lane);
+        result += light.color.rgb * (light.intensity * cosine * vis * falloff * falloff /
+                                     max(4.f * PI * d2, 1.e-2f));
+    }
+    return result;
+}
+
 float4 mainPS(VSOut IN) : SV_Target0
 {
     float2 uv = (IN.worldPos.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
@@ -98,7 +136,19 @@ float4 mainPS(VSOut IN) : SV_Target0
     float fogDensity;
     float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
     skyE = DistantTerrainDiffuse(frame, IN.worldPos, N, skyE);
-    float3 color = albedo * (sunE / PI + skyE);
+    // Blend near irradiance once. The existing sky and distant SH field
+    // cover pixels outside live probes and frames without ray queries.
+    const DdgiParams gi = frame.ddgiParams.Get();
+    const float weight = DdgiOuterWeight(gi, frame.cameraPos.xyz, IN.worldPos);
+    [branch] if (weight > 0.f && gi.strength > 0.f)
+    {
+        const DdgiSamplePair field = DdgiSampleIrradiance(gi, frame.cameraPos.xyz, IN.worldPos,
+                                                         ground.shadowNormal, N, N, false);
+        skyE = lerp(skyE, field.diffuse.irradiance / PI,
+                    saturate(gi.strength) * weight * field.diffuse.valid);
+    }
+    const float3 localE = TerrainPointIrradiance(frame, uint2(IN.pos.xy), IN.worldPos, N);
+    float3 color = albedo * ((sunE + localE) / PI + skyE);
     float2 dxSnow = ddx(IN.worldPos.xz), dySnow = ddy(IN.worldPos.xz);
     [branch] if (ground.snow > .01f && viewDepth < 240.f && shadow*NdotL > 0)
     {

@@ -788,11 +788,11 @@ enum class DsDebugViz : int {
 // despite the old name). A resolved directional overwrites a sceneless
 // env's default sun values at bind time and is otherwise env-owned
 // (single source; nothing retained here). Points/spots upload directly as the Forward+ set
-// (static, no orbit/bob). Empty on scenes without authored
+// (point positions follow their nodes). Empty on scenes without authored
 // lights (e.g. Sponza) — the Forward+ set is then empty and only the
 // sun/ambient terms light the frame.
 struct ResolvedSceneLights {
-    // World-space static lights, spots FIRST (per-tile lists keep only
+    // World-space light definitions, spots FIRST (per-tile lists keep only
     // the first FP_MAX_PER_TILE passing lights — cone lights must not
     // compete with the point crowd for those slots).
     // No sun flag: the scene env ALWAYS carries sun values (tour::SceneEnv
@@ -800,10 +800,14 @@ struct ResolvedSceneLights {
     // there is no authored-vs-default sun state to retain. The election
     // lives in RefreshSceneLights locals and dies on return.
     std::vector<smvk::ForwardPlusLight> forwardPlusLights;
+    // Point lights follow spots. Read the current world translation when
+    // building the frame, even when the light is attached to a moving mesh.
+    std::vector<uint32_t> pointNodes;
     uint32_t directionalMask = 0xffffffffu;
     void clear() {
         directionalMask = 0xffffffffu;
         forwardPlusLights.clear();
+        pointNodes.clear();
     }
     bool hasLights() const {
         return !forwardPlusLights.empty();
@@ -2003,6 +2007,11 @@ class WorldRenderer : public IRenderer {
     void SetReflectionProbeFocus(std::optional<glm::vec3> position) {
         m_reflectionProbeFocus = position;
     }
+    // For long camera booms keep live irradiance around the subject.
+    // The static page table and the view transform remain independent.
+    void SetDdgiFocus(std::optional<glm::vec3> position) {
+        m_ddgiFocus = position;
+    }
     void SetTerrainDetailFocus(std::optional<glm::vec3> position, uint8_t bumpHeightCm = 0) {
         m_terrainGeometry.deformationFocus.reset();
         if (position)
@@ -2975,6 +2984,11 @@ class WorldRenderer : public IRenderer {
     // transform/material/userdata change). Gates the depth-reconstructed
     // static shortcut. Changed instances still require geometry replay.
     bool m_gpuSceneAnyInstanceChanged = false;
+    uint32_t m_gpuSceneUpdatedInstances = 0;
+    std::optional<glm::vec3> m_ddgiFocus;
+    uint32_t m_liveDdgiCascades = 0;
+    // Separate regular primitive queries for non-overlapping Main draws.
+    static constexpr uint32_t TerrainQuery = 1, InstancesQuery = 2, OtherMeshesQuery = 3;
     // The validation-only verdict target is a BDA write. Register its
     // per-flight physical buffer with the rendergraph so compute writes are
     // represented in graph synchronization and not just a raw device address.

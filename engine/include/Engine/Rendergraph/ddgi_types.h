@@ -61,7 +61,7 @@ static_assert(sizeof(VolumeDesc) == 64 && offsetof(VolumeDesc, dims) == 48);
 // FrameUniforms::ddgiParams.Get(). Kept OUT of the monolithic FrameUniforms
 // (a 6-field growth there would recompile every shader and bloat the
 // per-flight uniform buffer; the single BDA fits the struct's tail pad).
-// Mirrored in ddgi_common.hlsli as DdgiParams (176 bytes).
+// Mirrored in ddgi_common.hlsli as DdgiParams (192 bytes).
 struct alignas(16) DdgiParams {
     VolumeDesc volumes[kDdgiCascadeCount] = {}; // 0 two per-flight dynamic descriptors
     uint32_t volumeCount = 0;                   // 128 live dynamic volumes
@@ -82,10 +82,13 @@ struct alignas(16) DdgiParams {
     float shadowLift = 0;        // 164 display adjustment for dim diffuse GI
     uint32_t bakedKeys = 0;      // 168 packed key A (low byte), B (next byte)
     float bakedWeight = 0;       // 172 interpolation toward B in linear irradiance
+    float focus[3]{};            // 176 continuous live grid anchor in world space
+    uint32_t useFocus = 0;       // 188 zero keeps camera-relative falloff
 };
-static_assert(sizeof(DdgiParams) == 176 && offsetof(DdgiParams, bakedPages) == 152 &&
+static_assert(sizeof(DdgiParams) == 192 && offsetof(DdgiParams, bakedPages) == 152 &&
               offsetof(DdgiParams, shadowLift) == 164 && offsetof(DdgiParams, bakedKeys) == 168 &&
-              offsetof(DdgiParams, bakedWeight) == 172);
+              offsetof(DdgiParams, bakedWeight) == 172 && offsetof(DdgiParams, focus) == 176 &&
+              offsetof(DdgiParams, useFocus) == 188);
 
 struct Grid {
     float origin[3] = {};

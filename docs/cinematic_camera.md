@@ -171,7 +171,7 @@ other. Overhangs and arbitrary meshes require a different collision query.
 
 ## Simulation and tick rates
 
-The 24 spheres, two cylinders and two capsules use a guided course.
+The 26 spheres, two cylinders and two capsules use a guided course.
 The launch restraint eases off over ten seconds. Each body moves across
 and along the slope relative to the group, with independent vertical motion
 and spin. The seeded launch pattern reserves space for every shape.
@@ -181,6 +181,20 @@ solver approximates rollers with rounded axles and leaves vertical support
 to the heightfield. The presets in
 `tools/snow_island.py` pair PBR properties with bounce and snow penetration.
 The steel ball has colour and packed occlusion, roughness and metalness maps.
+Ember uses an amber emissive material. Violet has a luminous shell and
+carries a purple point light with a 36 m range. The snow, meadow and sand
+use the same tiled point light visibility as nearby meshes. Live DDGI is
+on by default for the snow demo on ray-query hardware. On the descent both
+cascades follow the centre of the group, keeping the balls in range during
+wide shots. The terrain samples
+the live cascades where available. The heightfield itself remains outside
+the triangle acceleration structure.
+
+The Ctrl+T legend distinguishes GPU scene admission and instance updates
+from measured triangles. The latest completed main pass reports scene
+meshes, terrain including grass and water, and placement including mesh
+particles. Shadow maps, depth prepasses and reflections are separate passes.
+Triangle counts require hardware query support.
 Regenerate the demo to change the cooked finishes. The generated
 `descent.balls` rows expose shape, radius, half length before caps, lane,
 advance, lateral drift and pace in m/s, bounce, mass and sink. Mass is relative to a solid steel sphere

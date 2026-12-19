@@ -11941,9 +11941,11 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     // Primitive-statistics (drawn triangle) readback: the same retired
     // frame whose timestamps were pulled above. Each slot is read with
     // VK_QUERY_RESULT_64_BIT (non-blocking; the fence wait guarantees
-    // completion). An unavailable result leaves the previous value.
+    // completion). Do not carry a previous path's counts across an
+    // unwritten slot, a hidden HUD, or a switch between raster paths.
     if (primitiveCountSupported_ && primitiveCountPools_[currentFrame_] != VK_NULL_HANDLE) {
         for (uint32_t s = 0; s < kPrimitiveCountSlots; ++s) {
+            primitiveCountValid_[s] = false;
             if (!(primitiveWritten_[currentFrame_] & (1u << s)))
                 continue;
             uint64_t count = 0;
@@ -11964,6 +11966,7 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     if (primitiveCountRegularSupported_ &&
         primitiveCountRegularPools_[currentFrame_] != VK_NULL_HANDLE) {
         for (uint32_t s = 0; s < kPrimitiveCountSlots; ++s) {
+            primitiveCountValidRegular_[s] = false;
             if (!(regularWritten_[currentFrame_] & (1u << s)))
                 continue;
             uint64_t count = 0;

@@ -214,6 +214,8 @@ FINISHES = {
     "Clay": ([.46, .065, .035], .91, .04, .26),
     "Jade": ([.025, .48, .33], .30, .19, .23),
     "Chrome": ([.78, .81, .84], .085, .035, .28),
+    "Ember": ([1., .17, .018], .32, .16, .21),
+    "Violet": ([.46, .018, 1.], .23, .13, .22),
     "Cylinder": ([.96, .29, .034], .36, .12, .23),
     "Capsule": ([.46, .14, .87], .29, .24, .24),
 }
@@ -257,6 +259,9 @@ def downhill_balls():
             raise ValueError("insufficient room to release the pack")
     for args in reserved:
         add(*args)
+    # Keep both luminous spheres out of the randomized starting slots.
+    add("Ember", -4.7, -19.2, 2.55)
+    add("Violet", 6.7, .7, 2.25)
     for b in balls:
         b["drift"] = round(-.19*b["lane"] + rng.uniform(-.85,.85), 3)
         b["pace"] = round(3.9 if b["finish"] == "Chrome" else rng.uniform(-2.2,2.4), 3)
@@ -347,6 +352,17 @@ def rolling_mesh(folder):
                 nodes=[dict(name="Ball", mesh=0)], meshes=[dict(primitives=[primitive])],
                 materials=[material], buffers=[dict(uri=name + ".bin", byteLength=len(data))],
                 bufferViews=views, accessors=accessors)
+    if name in ("Ember", "Violet"):
+        # The glTF factors are linear. Keep radiance in the same HDR range
+        # as the sunlit snow and give only Violet a direct light source.
+        material.update(emissiveFactor=base, extensions={
+            "KHR_materials_emissive_strength": dict(emissiveStrength=32000 if name == "Ember" else 15500)})
+        gltf["extensionsUsed"] = ["KHR_materials_emissive_strength"]
+    if name == "Violet":
+        light = dict(name="Violet", type="point", color=base, intensity=28000000, range=36.)
+        gltf["extensionsUsed"].append("KHR_lights_punctual")
+        gltf["extensions"] = {"KHR_lights_punctual": dict(lights=[light])}
+        gltf["nodes"][0]["extensions"] = {"KHR_lights_punctual": dict(light=0)}
     if name == "WornSteel":
         worn_steel(folder)
         pbr.update(metallicFactor=1, baseColorTexture=dict(index=0),
@@ -564,7 +580,7 @@ def play(args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("TOURMALINE_")}
     env.update(TOURMALINE_SNOW_ISLAND="1", TOURMALINE_BISTRO_TERRAIN_ZONES=str(out / "zones.json"),
                TOURMALINE_TERRAIN_WATER="29", TOURMALINE_TERRAIN_HFSHADOW="full",
-               TOURMALINE_DDGI="0", TOURMALINE_AA="off",
+               TOURMALINE_DDGI="1", TOURMALINE_AA="off",
                TOURMALINE_BENCH_OUTPUT="3840x2160", TOURMALINE_RENDER_SCALE="0.75",
                TOURMALINE_CAM_POS="-874,3270,-106", TOURMALINE_CAM_FWD="-.06,-.45,-.89")
     zones = json.loads((out / "zones.json").read_text(encoding="utf-8"))

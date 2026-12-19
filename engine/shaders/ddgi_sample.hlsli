@@ -186,6 +186,7 @@ float DdgiOuterWeight(DdgiParams params, float3 cameraPos, float3 worldPos)
     DdgiVolumeDesc d = params.volumes[0];
     if (params.volumeCount > 1u)
         d = params.volumes[1];
+    cameraPos = params.useFocus != 0u ? params.focus : cameraPos;
     const float reach = DdgiCascadeReach(d, cameraPos, worldPos);
     // Keep the baked->dynamic handoff WIDE: the live field lags the camera
     // (EMA re-convergence on scroll) while the baked pages are a frozen
@@ -310,6 +311,7 @@ DdgiSamplePair DdgiSampleIrradiance(DdgiParams params, float3 cameraPos, float3 
     const uint count = min(params.volumeCount, DDGI_CASCADE_COUNT);
     // Fine cascade = volume 0; its half-extent sets the cross-fade band.
     const DdgiVolumeDesc dFine = params.volumes[0];
+    cameraPos = params.useFocus != 0u ? params.focus : cameraPos;
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     // Wide cross-fade band: the fine->coarse resolution step (1.5 m -> 6 m)
@@ -412,6 +414,7 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
 
     // The fine->coarse cross-fade metric (identical to DdgiSampleIrradiance).
     const DdgiVolumeDesc dFine = params.volumes[0];
+    cameraPos = params.useFocus != 0u ? params.focus : cameraPos;
     const float dist = DdgiCascadeReach(dFine, cameraPos, worldPos);
     const float fadeStart = min(saturate(params.crossFade), 0.999f);
     const float fadeEnd = saturate(fadeStart + 0.6f);

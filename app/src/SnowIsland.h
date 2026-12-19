@@ -37,6 +37,8 @@ class SnowIsland final : public tour::IAppElement {
     }
     void onRender(tour::ElementFrame&) override {}
     void onDetach() override {
+        if (descent_)
+            renderer_.SetDdgiFocus(std::nullopt);
         if (reflectionSubject_)
             renderer_.SetReflectionProbeFocus(std::nullopt);
     }
@@ -147,9 +149,11 @@ class SnowIsland final : public tour::IAppElement {
             return;
         auto& scene = world.m_hierarchy;
         unsigned halfRate = 0;
+        glm::vec3 center{};
         for (size_t i = 0; i < run.subjects.size(); ++i) {
             const auto& sphere = run.subjects[i];
             auto& body = run.bodies[i];
+            center += sphere.center;
             halfRate += body.tick.half;
             if (body.pendingSplash) {
                 renderer_.SpawnParticleBurst(
@@ -163,8 +167,13 @@ class SnowIsland final : public tour::IAppElement {
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));
         }
+        for (const auto& [node, body] : lightFollowers_) {
+            scene.localTransform[node][3] = glm::vec4(run.subjects[body].center, 1);
+            tour::markAsChanged(scene, int(node));
+        }
         tour::recalculateGlobalTransforms(scene);
         renderer_.SetTerrainDetailFocus(run.subjects[1].center, bumps_.heightCm);
+        renderer_.SetDdgiFocus(center / float(run.subjects.size()));
         if (reflectionSubject_)
             renderer_.SetReflectionProbeFocus(run.subjects[*reflectionSubject_].center);
         const auto frame = run.Frame(steps * SnowRun::Step, aspect_, ground);
@@ -365,6 +374,19 @@ class SnowIsland final : public tour::IAppElement {
             if (it == world.drawItems.end() || scene.hierarchy[it->node].parent != -1)
                 throw std::runtime_error("snow island is missing a cooked ball root");
             nodes_[i] = it->node;
+            // The cooker flattens the glTF group light and mesh primitive
+            // into separate roots. Bind both through the reserved spawn.
+            if (descent_ && descentConfig_["balls"][i].value("finish", "") == "Violet") {
+                const auto& lights = scene.tables.lights;
+                const auto light = std::find_if(lights.begin(), lights.end(), [&](const auto& row) {
+                    return glm::length(glm::vec3(scene.globalTransform[row.node][3]) - spawn) <
+                           .01f;
+                });
+                if (light == lights.end())
+                    throw std::runtime_error("Violet sphere is missing its cooked light");
+                if (light->node != it->node && scene.hierarchy[light->node].parent == -1)
+                    lightFollowers_.emplace_back(light->node, i);
+            }
             if (!descent_ && i == 0)
                 desc.material = it->material;
         }
@@ -420,6 +442,7 @@ class SnowIsland final : public tour::IAppElement {
     const tour::SurfaceBumps& bumps_;
     const nlohmann::json& descentConfig_;
     std::optional<size_t> reflectionSubject_;
+    std::vector<std::pair<tour::NodeId, size_t>> lightFollowers_;
     std::unique_ptr<MountainDescent> descent_;
     std::vector<tour::SurfaceCompression*> slopeTiles_;
     float aspect_ = 16.f / 9.f;

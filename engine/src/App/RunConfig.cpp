@@ -812,6 +812,8 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.snowIsland = ToInt(Get("TOURMALINE_SNOW_ISLAND"), 0) == 1;
+    if (c.snowIsland && !c.ddgi && !c.ddgiBakedOnly)
+        c.ddgi = OnOffPin::On;
     if ((v = Get("TOURMALINE_PROBE_SWEEP")) != nullptr)
         c.probeSweep = v;
     c.bistroTerrain = c.snowIsland || EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));

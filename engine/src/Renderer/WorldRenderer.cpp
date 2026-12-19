@@ -6060,6 +6060,10 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
         ddgiParams.slot = m_ddgiWriteSlot ^ 1u;
         ddgiParams.enabled = 1u;
         ddgiParams.crossFade = m_ddgiCrossFade;
+        if (m_ddgiFocus) {
+            std::copy_n(glm::value_ptr(*m_ddgiFocus), 3, ddgiParams.focus);
+            ddgiParams.useFocus = 1u;
+        }
     }
     // Live DDGI fades to sky even on a frame with no valid probes. Never switch
     // owners on a transient TLAS miss. Only Automatic, explicit page requests,
@@ -6107,7 +6111,7 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
                                   flight * sizeof(smvk::ddgi::DdgiParams));
 }
 
-// Both camera-following cascades use inline TLAS queries for relocation and
+// Both live cascades use inline TLAS queries for relocation and
 // tracing. Missing resources leave the baked/sky fallback in charge.
 void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     m_ddgiBuiltCascadeCount = count;
@@ -6185,7 +6189,7 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
         m_ddgiVolumeDescs.push_back(desc);
     }
 
-    std::cerr << "[DDGI] " << m_ddgiVolumes.size() << " camera-following cascade(s), fine spacing "
+    std::cerr << "[DDGI] " << m_ddgiVolumes.size() << " live cascade(s), fine spacing "
               << m_ddgiFineSpacing << " m";
     if (count > 1)
         std::cerr << ", coarse spacing " << m_ddgiCoarseSpacing << " m";
@@ -6194,9 +6198,9 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     std::cerr << "\n";
 }
 
-// Per-frame camera-following cascade update: fits the coarse-cascade spacing
+// The per-frame update fits the coarse-cascade spacing
 // to the estimated far depth (SDSM-style SLOW hysteresis, reusing the shadow
-// SDSM's 99% depth percentile) and snaps each cascade's grid to the camera,
+// SDSM's 99% depth percentile) and snaps the grid to the camera or subject,
 // carrying history toroidally across the scroll.
 void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
     if (m_ddgiVolumes.empty())
@@ -9527,6 +9531,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             pl.functionSpeed = L.functionSpeed;
             pl.functionScale = L.functionScale;
             points[pointCount++] = pl;
+            m_sceneLights.pointNodes.push_back(node);
         } else if (L.type == ::tour::SceneLight::Type::Spot) {
             glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
             if (glm::length(emis) < 1e-6f)
@@ -9595,6 +9600,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             std::cerr << "[Scene] resolved lights clamped: "
                       << m_sceneLights.forwardPlusLights.size() << " -> " << FP_MAX_LIGHTS << "\n";
         m_sceneLights.forwardPlusLights.resize(FP_MAX_LIGHTS);
+        m_sceneLights.pointNodes.resize(FP_MAX_LIGHTS - std::min<size_t>(spotCount, FP_MAX_LIGHTS));
     }
     if (log) {
         std::cerr << "[Scene] resolved lights: spots=" << spotCount << " points=" << pointCount
@@ -9658,10 +9664,16 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
     // identical either way).
     {
         SMVK_PROFILE_RENDER("Lights_Build");
-        for (const auto& cl : m_sceneLights.forwardPlusLights) {
-            if (lights.size() >= FP_MAX_BUILD_LIGHTS)
-                break;
-            lights.push_back(cl);
+        const auto& scene = m_sceneLights.forwardPlusLights;
+        const size_t firstPoint = scene.size() - m_sceneLights.pointNodes.size();
+        for (size_t i = 0; i < scene.size() && i < FP_MAX_BUILD_LIGHTS; ++i) {
+            lights.push_back(scene[i]);
+            if (i >= firstPoint && m_world) {
+                const auto node = m_sceneLights.pointNodes[i - firstPoint];
+                const auto& transforms = m_world->m_hierarchy.globalTransform;
+                if (node < transforms.size())
+                    lights.back().position = glm::vec3(transforms[node][3]);
+            }
         }
     }
     // ---- Light crowd (the Forward+ stress tool; see LightDemo) ----
@@ -12599,6 +12611,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     if (self->m_compression.Visible())
         self->m_compression.Draw(cmd, groundPC, SurfaceCompressionGpu::Pass::Main, msaaSettings);
     if (self->m_passes.terrain && self->m_terrainEnabled && self->m_terrain.valid) {
+        if (self->m_showHud)
+            cmd.BeginPrimitiveCountRegular(TerrainQuery);
         self->m_terrain.RecordBlocks(cmd,
                                      self->m_terrainGeometry,
                                      tour::TerrainPass::Main,
@@ -12612,7 +12626,14 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      nullptr,
                                      nullptr,
                                      f.waterReflection);
+        if (self->m_showHud)
+            cmd.EndPrimitiveCountRegular(TerrainQuery);
     }
+    const bool countInstances =
+        self->m_showHud &&
+        (self->m_gpuPlacementReady || self->m_bakedPlacementReady || self->m_meshParticlesReady);
+    if (countInstances)
+        cmd.BeginPrimitiveCountRegular(InstancesQuery);
     if (self->m_gpuPlacementReady && self->m_gpuPlacementRuntime) {
         auto& rt = *self->m_gpuPlacementRuntime;
         const bool textured = self->m_placementSurfaceMaterial != UINT32_MAX;
@@ -12692,6 +12713,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                     tour::kPlacementIndirectStride);
     }
 
+    if (countInstances)
+        cmd.EndPrimitiveCountRegular(InstancesQuery);
     cmd.BindRenderPipeline(wireTwinOf(self->m_resources.mainProgram),
                            ::tour::Static,
                            opaqueDepth,
@@ -12900,6 +12923,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
     }
 
+    if (self->m_showHud)
+        cmd.BeginPrimitiveCountRegular(OtherMeshesQuery);
     ViewMode effView = self->m_debugView;
     if (effView == ViewMode::SsrContribution &&
         self->m_resources.ssrContributionDebugProgram.shaderCount != 2)
@@ -13423,6 +13448,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
     }
 
+    if (self->m_showHud)
+        cmd.EndPrimitiveCountRegular(OtherMeshesQuery);
     if (!f.debugDrawRanges.empty() && f.debugDrawFlight < self->m_debugDrawGpuLines.size() &&
         !self->m_debugDrawGpuLines[f.debugDrawFlight].empty()) {
         cmd.BindVertexBuffer(self->m_debugDrawGpuLines[f.debugDrawFlight], 0, 0);
@@ -18876,6 +18903,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     for (auto& validator : m_gpuSceneCascadeValidators)
         validator.BeginFlight(*m_context, fb.frameIndex);
+    m_gpuSceneUpdatedInstances = 0;
     m_gpuSceneDatabaseReady = false;
     // GPUIR scene mirror: topology reconciliation or dirty transforms,
     // then flight-safe GPU table publication. Draws still use GfxFilter.
@@ -18913,6 +18941,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // Any reconciled instance change (transform/material/userdata) this
         // frame forces the depth-reconstructed motion seed to fall back to the
         // geometry replay (the seed only models camera motion).
+        m_gpuSceneUpdatedInstances = gpuSceneSync.updated;
         m_gpuSceneAnyInstanceChanged =
             gpuSceneSync.created != 0u || gpuSceneSync.updated != 0u || gpuSceneSync.retired != 0u;
         // Transparent sources retain a leaf slot from topology admission,
@@ -24511,9 +24540,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_ddgiCachedWorld = m_world;
             RebuildDdgiVolumes(ddgiCount);
         }
-        // Camera-following: snap the cascades to the camera + fit the coarse
-        // spacing to the measured far depth (before the passes read origins).
-        UpdateDdgiCascades(m_cameraPositioner.cameraPosition_);
+        // Snap to the subject or camera and fit the coarse spacing to
+        // the measured far depth before the passes read the origins.
+        UpdateDdgiCascades(m_ddgiFocus.value_or(m_cameraPositioner.cameraPosition_));
         // One trace + blend pair per volume; the shared write slot +
         // update index ping-pong the double-buffered history across every
         // volume (m_ddgiReset clears history on the first frame; a spacing
@@ -24580,6 +24609,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     if (!ddgiRecorded)
         m_ddgiReset = true;
+    m_liveDdgiCascades = ddgiRecorded ? uint32_t(m_ddgiVolumes.size()) : 0u;
     UploadDdgiParams(fb.frameIndex, ddgiRecorded);
 
     // Resolve the world cache into the grid published in this flight's frame uniforms.
