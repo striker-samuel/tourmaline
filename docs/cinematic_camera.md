@@ -65,17 +65,24 @@ other. Overhangs and arbitrary meshes require a different collision query.
 
 ## Simulation and tick rates
 
-The 23 balls use a guided course. They share forward progress and follow
-staggered lanes. Each ball integrates its own vertical motion and spin.
-There are no ball-to-ball impulses. The seven finishes in `FINISHES` in
+The 24 spheres, two cylinders and two capsules use a guided course.
+They share forward progress and follow staggered lanes. The launch
+restraint eases off over ten seconds. Each body integrates its own
+vertical motion and spin. The rollers follow the cross-slope with their
+long axes. There are no body-to-body impulses. The presets in
 `tools/snow_island.py` pair PBR properties with bounce and snow penetration.
 The steel ball has colour and packed occlusion, roughness and metalness maps.
 Regenerate the demo to change the cooked finishes. The generated
-`descent.balls` rows expose radius, lane, advance, bounce and sink.
+`descent.balls` rows expose shape, radius, half length before caps, lane,
+advance, bounce, mass and sink. Mass is relative to a solid steel sphere
+of one metre radius. The chrome ball has five times the worn steel ball's
+diameter and 125 times its mass. Mass divided by projected contact area
+sets penetration up to the firm bed. The guided course gives the heavy
+ball the same forward speed as the group.
 
 The app has no general per-object tick scheduler. `app/src/TickLod.h` is a
 small cadence policy called by the fixed-step simulation. Near balls run at
-120 Hz. Beyond `descent.halfRateDistance` (85 m by default), balls run at
+120 Hz. Beyond `descent.halfRateDistance` (85 m by default), bodies run at
 60 Hz in alternating slots and return to 120 Hz inside 80% of the threshold.
 Set the threshold to zero to disable the reduction. The camera anchor and
 water entry stay at full rate. Skipped ticks predict the displayed pose.
@@ -91,11 +98,31 @@ smaller bumps in both the CPU solver and the terrain vertex shader. The
 descent defaults to 48 cm on a 4.6 m pitch. The short demo still defaults
 to 18 cm on its independent landing.
 
-The descent allocates thirteen 192 m square `SurfaceTessellation::Terrain`
-fields in world XZ. These are persistent GPU depth grids. They have no
+Snow crystals stay fixed in world coordinates. Two sizes of glints respond
+to the sun and camera angle. Direct shadow, distance and the pixel footprint
+attenuate them. The generator paints a meadow along the lower run and
+blends it into dry dunes before the beach. The dry heath weight in red
+selects sand and the residual weight after red and blue selects grass.
+The red and blue mask samples and the elevation fade drive both terrain
+shading and `MountainDescent::Cover`. The CPU reads the nearest mask texel
+and terrain vertices interpolate their samples across triangles.
+
+Grass adds rolling resistance and scales rebound to 56% of the ball's
+material response. Sand increases resistance, reduces rebound to 9%,
+reduces rolling spin and compresses under the load of each shape. These
+are sample tuning values. Rolling resistance uses the centre ball's
+contact. Landings on soft ground also slow the group by the average
+impact loss across the balls. The other responses apply per ball.
+The guide keeps a minimum speed of 28 m/s after reaching it so the group
+clears the last dunes. Water drag takes over on arrival.
+
+The descent allocates thirteen 192 m square snow fields and nine 256 m
+square sand fields along the bends. `SurfaceTessellation::Terrain` stores
+these persistent GPU depth grids in world XZ. They have no
 separate mesh, material, planar collision or ray geometry. Each contact
 produces a swept groove and at most one shoulder stamp per field per
-frame. At a border the stroke touches both grids. The solver samples the
+frame. The stamp palette has separate pressure profiles for a sphere,
+flat roller and capsule. At a border the stroke touches both grids. The solver samples the
 firm bed and accounts for per-ball sink. It does not read back earlier
 tracks to compute subsequent contacts.
 

@@ -3,6 +3,13 @@
 
 #include "world_palette.hlsli"
 
+// Match MountainDescent::Cover. G remains placement and A remains coverage.
+float2 TerrainRunCover(float3 paint, float height)
+{
+    float2 weights = saturate(float2(1.0f-paint.r-paint.b, paint.r));
+    return weights * (1.0f - smoothstep(680.0f, 930.0f, height));
+}
+
 float TerrainVolcanicRock(float up, float elevation)
 {
     return max(1.0 - smoothstep(0.55, 0.96, up), smoothstep(240.0, 1440.0, elevation));

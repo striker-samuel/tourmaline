@@ -58,6 +58,9 @@ class MountainDescent {
         snowEnd = count * side;
         if (snowEnd <= 30 || snowEnd >= length - 100)
             throw std::runtime_error("snow surface extends beyond mountain descent");
+        sandStart = data.value("sandStart", length);
+        if (!(sandStart >= snowEnd && sandStart <= length))
+            throw std::runtime_error("invalid dune start");
         halfRateDistance_ = data.value("halfRateDistance", 85.f);
         const auto& balls = data.at("balls");
         if (!(halfRateDistance_ >= 0 && halfRateDistance_ < 40000) || !balls.is_array() ||
@@ -69,8 +72,19 @@ class MountainDescent {
                    row.at("radius"),
                    row.at("bounce"),
                    row.at("sink")};
+            const auto shape = row.value("shape", std::string("Sphere"));
+            if (shape == "Cylinder")
+                b.shape = Shape::Cylinder;
+            else if (shape == "Capsule")
+                b.shape = Shape::Capsule;
+            else if (shape != "Sphere")
+                throw std::runtime_error("unknown rolling shape");
+            b.halfLength = row.value("halfLength", 0.f);
+            b.mass = row.value("mass", b.radius * b.radius * b.radius);
             if (!(std::abs(b.lane) < side * .5f && std::abs(b.advance) < 22 && b.radius >= .25f &&
-                  b.radius <= 3 && b.bounce >= 0 && b.bounce < 1 && b.sink >= 0 && b.sink <= .5f))
+                  b.radius <= 10 && b.bounce >= 0 && b.bounce < 1 && b.sink >= 0 && b.sink <= .5f &&
+                  b.mass > 0 && std::isfinite(b.mass) && b.halfLength >= 0 && b.halfLength <= 10 &&
+                  (b.halfLength > 0) == (b.shape != Shape::Sphere)))
                 throw std::runtime_error("invalid descent ball");
             group.push_back(b);
         }
@@ -81,19 +95,29 @@ class MountainDescent {
     MountainDescent& operator=(const MountainDescent&) = delete;
 
     glm::vec3 summit{};
-    float side{}, length{}, snowEnd{};
+    float side{}, length{}, snowEnd{}, sandStart{};
     tour::SurfaceBumps bumps{};
     int count{};
     static constexpr unsigned MaxBalls = 32; // two snow stamps per ball
+    enum class Shape { Sphere, Cylinder, Capsule };
     struct Ball {
         float lane, advance, radius, bounce, sink;
-        float Sink() const {
-            return std::min(.48f, sink * radius);
+        Shape shape = Shape::Sphere;
+        float halfLength = 0, mass = 1;
+        // Relative load over the projected contact area. The wider
+        // rollers spread their weight. Deep tracks stop at the firm bed.
+        float Sink(float softness) const {
+            const float area = radius * (radius + 1.5f * halfLength);
+            return std::min({1.35f, .48f * radius, softness * mass / area});
+        }
+        float Bound() const {
+            return shape == Shape::Cylinder ? std::hypot(radius, halfLength) : radius + halfLength;
         }
     };
     struct Body {
         glm::quat rotation{1, 0, 0, 0};
         float verticalSpeed = 0, height = 0, air = 0, waterAge = -1;
+        float roll = 0, penetration = 0, contactOffset = 0;
         glm::vec3 spin{};
         TickLod tick;
         bool entered = false;
@@ -124,6 +148,7 @@ class MountainDescent {
         elapsed = splashTime_ = speed_ = 0;
         station = 24;
         motion = {};
+        surface = {};
         initialized_ = false;
     }
 
@@ -132,10 +157,34 @@ class MountainDescent {
         const float fade = glm::smoothstep(.15f, 1.3f, base - 29.f);
         return std::max(29.f, base + fade * bumps.At(glm::vec2(x, z) * .25f).height);
     }
+    float CourseX(float s) const {
+        return Lateral(s);
+    }
+
+    // Same meadow and dry heath weights as TerrainRunCover. The route
+    // paints dry heath into the dunes and leaves wetland out of both.
+    struct Cover {
+        float grass = 0, sand = 0;
+        static Cover FromPaint(glm::vec4 paint, float y) {
+            const float low = 1.f - glm::smoothstep(680.f, 930.f, y);
+            return {low * std::clamp(1 - paint.r - paint.b, 0.f, 1.f), low * paint.r};
+        }
+        float Resistance(float speed) const {
+            return grass * (.53f + .000038f * speed * speed) +
+                   sand * (1.55f + .00016f * speed * speed);
+        }
+        float Rebound() const {
+            return 1 - .44f * grass - .91f * sand;
+        }
+        float LandingLoss(float impact) const {
+            return std::max(0.f, impact - 2.f) * (.055f * grass + .17f * sand);
+        }
+    };
+    Cover surface{};
 
     // One 120 Hz integration step. The camera ticks separately and sees
     // the final pose for the frame. Return true at the end of the water hold.
-    template <class Ground> bool Step(Ground&& ground) {
+    template <class Ground, class Paint> bool Step(Ground&& ground, Paint&& paint) {
         constexpr float dt = SnowRun::Step;
         elapsed += dt;
         const float s = float(station);
@@ -152,8 +201,12 @@ class MountainDescent {
             // Solid sphere acceleration along the tangent, with quadratic
             // drag and a higher rolling loss on the final beach.
             float accel = -9.81f * (5.f / 7.f) * tangent.y - .00021f * speed_ * speed_;
+            if (bodies[1].air < .15f)
+                accel -= surface.Resistance(speed_);
             if (s > length - 330)
                 accel -= 4.5f;
+            // Ease off the starting restraint over ten seconds.
+            accel *= .15f + .85f * glm::smoothstep(1.25f, 11.25f, elapsed);
             speed_ = std::clamp(speed_ + dt * accel, std::min(oldSpeed, 28.f), 135.f);
         }
         station += dt * speed_ * std::max(.15f, -tangent.z);
@@ -165,6 +218,7 @@ class MountainDescent {
         const auto previous = subjects[1].center;
         const bool wasMoving = initialized_ && speed_ > 1.f;
         ++tick_;
+        float landingLoss = 0;
         for (size_t i = 0; i < bodies.size(); ++i) {
             const auto& ball = group[i];
             auto& sphere = subjects[i];
@@ -188,6 +242,9 @@ class MountainDescent {
 
             const float span = dt * steps;
             const float y = Height(x, z, ground);
+            const auto cover = y < 930 ? Cover::FromPaint(paint(x, z), y) : Cover{};
+            if (i == 1)
+                surface = cover;
             // At crests the leading and trailing rows have different slopes.
             const auto adjacent = [&](float v) {
                 const float px = Lateral(v) + lane, pz = summit.z - v;
@@ -196,7 +253,12 @@ class MountainDescent {
             const auto local = glm::normalize(adjacent(u + 2) - adjacent(u - 2));
             const float slope = local.y / std::max(.15f, -local.z);
             const float snow = 1.f - glm::smoothstep(snowEnd - 25, snowEnd, u);
-            const float support = y + radius * std::sqrt(1 + slope * slope) - ball.Sink() * snow;
+            const float stretch = std::sqrt(1 + slope * slope);
+            const float sand =
+                u >= sandStart ? cover.sand * glm::smoothstep(0.f, 3.f, y - 29.f) : 0.f;
+            body.penetration = ball.Sink(ball.sink) * snow + ball.Sink(.32f) * sand;
+            body.contactOffset = radius * slope / stretch;
+            const float support = y + radius * stretch - body.penetration;
             if (!initialized_)
                 body.height = support;
             float h = body.height + (body.verticalSpeed - 4.905f * span) * span;
@@ -217,20 +279,46 @@ class MountainDescent {
                 h = support;
                 const float baseSpeed = speed_ * local.y;
                 const float impact = baseSpeed - body.verticalSpeed;
+                landingLoss += cover.LandingLoss(impact);
                 // Contact can push up but cannot pull a sphere down onto
                 // a convex crest as the sampled slope steepens ahead.
                 body.verticalSpeed = std::max(body.verticalSpeed, baseSpeed);
                 if (impact > 2.f)
-                    body.verticalSpeed += std::min(6.f, impact * ball.bounce) * (1 - snow);
+                    body.verticalSpeed +=
+                        std::min(6.f, impact * ball.bounce) * (1 - snow) * cover.Rebound();
                 const auto axis = glm::normalize(glm::cross(glm::vec3(0, 1, 0), local));
-                body.spin = axis * (speed_ / radius);
+                body.spin = axis * (speed_ / radius) * (1 - .12f * cover.sand);
             } else {
                 body.air = h - support;
             }
             body.height = h;
-            body.rotation = body.Rotated(span);
-            sphere = {{x, h, z}, radius};
+            if (ball.shape == Shape::Sphere) {
+                body.rotation = body.Rotated(span);
+            } else {
+                // Point the axle across the lane, with both ends following
+                // the cross-slope. Retain the launch axis in free flight.
+                body.roll = std::fmod(body.roll + glm::length(body.spin) * span, 6.2831853f);
+                if (!body.air && body.waterAge < 0) {
+                    auto axis = glm::normalize(glm::cross(glm::vec3(0, 1, 0), local));
+                    const auto end = axis * ball.halfLength;
+                    axis.y = (Height(x + end.x, z + end.z, ground) -
+                              Height(x - end.x, z - end.z, ground)) /
+                             (2 * ball.halfLength);
+                    axis = glm::normalize(axis);
+                    body.spin = axis * glm::length(body.spin);
+                    body.rotation = glm::quat(glm::vec3(0, 1, 0), axis) *
+                                    glm::angleAxis(body.roll, glm::vec3(0, 1, 0));
+                } else
+                    body.rotation = body.Rotated(span);
+            }
+            sphere = {{x, h, z}, ball.Bound()};
         }
+        // A skip across soft ground sheds momentum on impact even when
+        // the next crest launches the ball before the next rolling step.
+        // Average over the group, independent of solve order or tick phase.
+        if (!motion.arrived)
+            speed_ = std::max(std::min(speed_, 28.f), speed_ - landingLoss / float(group.size()));
+        motion.speed = speed_;
         motion.airHeight = bodies[1].air;
         // Follow the actual arc in flight instead of looking down into
         // the hollow below. Retain the course heading while floating.

@@ -6,6 +6,7 @@
 #include <Engine/App/Element.h>
 #include <Engine/App/world.h>
 #include <Engine/Renderer/WorldRenderer.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/WorldFields/SurfaceCompression.h>
 #include <algorithm>
@@ -100,22 +101,33 @@ class SnowIsland final : public tour::IAppElement {
         auto ground = [&](float x, float z) {
             return smvk::terrain::SampleHeight(world.terrainSource.hfield, x, z);
         };
+        const auto& src = world.terrainSource;
+        const auto& meta = src.hfield.meta;
+        const smvk::terrain::MaskSet masks{
+            &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages};
+        auto paint = [&](float x, float z) {
+            return smvk::terrain::SampleMaskRGBA(masks, meta, meta.worldSize, x, z);
+        };
         int steps = 0;
         while (ticks_ >= 1.) {
             ticks_ -= 1.;
             ++steps;
-            if (run.Step(ground)) {
+            if (run.Step(ground, paint)) {
                 const auto arrived = std::count_if(run.bodies.begin(),
                                                    run.bodies.end(),
                                                    [](const auto& b) { return b.waterAge >= 0; });
-                std::fprintf(
-                    stderr, "[Descent] loop water=%zu/%zu\n", size_t(arrived), run.bodies.size());
+                std::fprintf(stderr,
+                             "[Descent] loop water=%zu/%zu sand strokes=%u\n",
+                             size_t(arrived),
+                             run.bodies.size(),
+                             sandStrokes_);
+                sandStrokes_ = 0;
                 run.Reset();
                 for (auto* tile : slopeTiles_) {
                     tile->Reset();
                 }
                 tracks_ = {};
-                run.Step(ground);
+                run.Step(ground, paint);
             }
         }
         if (!steps)
@@ -133,7 +145,7 @@ class SnowIsland final : public tour::IAppElement {
             }
             StampTrack(run, i);
             auto model =
-                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(sphere.radius));
+                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(run.group[i].radius));
             model[3] = glm::vec4(sphere.center, 1);
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));
@@ -148,7 +160,7 @@ class SnowIsland final : public tour::IAppElement {
             renderer_.NotifyCameraCut();
             std::fprintf(stderr,
                          "[Descent] t=%.2f shot=%s station=%.1f speed=%.1f air=%.2f y=%.1f "
-                         "eye=(%.1f,%.1f,%.1f) half=%u/%zu\n",
+                         "eye=(%.1f,%.1f,%.1f) half=%u/%zu meadow=%.2f sand=%.2f\n",
                          run.elapsed,
                          run.Shot().data(),
                          run.station,
@@ -159,7 +171,9 @@ class SnowIsland final : public tour::IAppElement {
                          frame.eye.y,
                          frame.eye.z,
                          halfRate,
-                         run.subjects.size());
+                         run.subjects.size(),
+                         run.surface.grass,
+                         run.surface.sand);
         }
     }
 
@@ -174,45 +188,52 @@ class SnowIsland final : public tour::IAppElement {
         const auto& sphere = run.subjects[i];
         const float u = run.summit.z - sphere.center.z;
         auto& track = tracks_[i];
-        if (u >= run.snowEnd || run.bodies[i].air > .2f || !run.group[i].Sink()) {
+        const auto& ball = run.group[i];
+        const auto& body = run.bodies[i];
+        const float depth = body.penetration;
+        if (depth < .005f || body.air > .2f || body.waterAge >= 0) {
             track.active = false;
             return;
         }
-        const glm::vec2 p(sphere.center.x - run.summit.x + .5f * run.side, u);
+        const glm::vec2 p(sphere.center.x, u + body.contactOffset);
         const auto prev = track.active ? track.point : p;
         const float distance = glm::length(p - prev);
         if (track.active && distance < .15f)
             return;
         const auto mid = .5f * (p + prev);
         const auto axis = distance > .001f ? (p - prev) / distance : glm::vec2(0, 1);
-        const float depth = run.group[i].Sink();
-        const float width = 2 * std::sqrt(depth * (2 * sphere.radius - depth));
+        const float diameter = 2 * std::sqrt(depth * (2 * ball.radius - depth));
+        const bool cylinder = ball.shape == MountainDescent::Shape::Cylinder;
+        const float width = 2 * ball.halfLength + (cylinder ? 0.f : diameter);
+        const auto stamp = cylinder ? roller_ : (ball.halfLength > 0 ? pill_ : groove_);
         const int shoulder = int(p.y / 1.6f);
         const bool deposit = shoulder != track.shoulder;
-        const int first = std::max(0, int((prev.y - 2) / run.side));
-        const int last = std::min(run.count - 1, int((p.y + 2) / run.side));
-        for (int j = first; j <= last; ++j) {
-            auto* tile = slopeTiles_[j];
+        const float reach = distance + width + 2;
+        for (auto* tile : slopeTiles_) {
+            const auto& d = tile->Surface();
+            const float top = run.summit.z - float(d.origin.z);
+            if (mid.y + reach < top - d.width || mid.y - reach > top)
+                continue;
             // Views that did not submit the previous frame may still own
             // their queued stamps. Never overwrite an in-flight batch.
             if (tile->Pending(0).count + 1u + deposit > tour::SurfaceCompression::MaxStamps)
                 continue;
-            const auto& d = tile->Surface();
             auto pos = [&](glm::vec2 local) {
-                return d.origin + glm::dquat(d.rotation) *
-                                      glm::dvec3(local.x, 0, (j + 1) * run.side - local.y);
+                return glm::dvec3(local.x, 0, run.summit.z - local.y);
             };
-            const auto heading = d.rotation * glm::vec3(axis.x, 0, -axis.y);
+            const auto heading = glm::vec3(axis.x, 0, -axis.y);
             if (!tile->StampTexture(
-                    groove_, pos(mid), heading, {width, distance * 1.2f + width}, depth))
+                    stamp, pos(mid), heading, {width, distance * 1.2f + diameter}, depth))
                 throw std::runtime_error("invalid descent track");
+            if (u >= run.sandStart)
+                ++sandStrokes_;
             if (deposit) {
                 const auto edge =
                     p + glm::vec2(axis.y, -axis.x) * ((shoulder & 1) ? .62f : -.62f) * width;
                 if (!tile->StampTexture(clumps_[(shoulder + i) % clumps_.size()],
                                         pos(edge),
                                         heading,
-                                        {.64f * width, 1.8f},
+                                        {.64f * width, std::max(1.8f, .55f * diameter)},
                                         -.65f * depth,
                                         shoulder & 1))
                     throw std::runtime_error("invalid descent shoulder");
@@ -278,14 +299,20 @@ class SnowIsland final : public tour::IAppElement {
             clumps_[i] = palette->Add("clump" + std::to_string(i), 32, 32, mask);
         }
         if (descent_) {
-            std::array<uint8_t, 32 * 32> mask{};
+            std::array<uint8_t, 32 * 32> mask{}, roller{}, pill{};
             for (int j = 0; j < 32; ++j)
                 for (int i = 0; i < 32; ++i) {
                     const float x = (i - 15.5f) / 15.5f;
                     const float end = std::min(1.f, std::min(j, 31 - j) / 3.f);
                     mask[j * 32 + i] = uint8_t(255 * (1 - x * x) * end);
+                    roller[j * 32 + i] =
+                        uint8_t(255 * end * (1 - glm::smoothstep(.88f, 1.f, std::abs(x))));
+                    pill[j * 32 + i] =
+                        uint8_t(255 * end * (1 - glm::smoothstep(.52f, 1.f, std::abs(x))));
                 }
             groove_ = palette->Add("groove", 32, 32, mask);
+            roller_ = palette->Add("roller", 32, 32, roller);
+            pill_ = palette->Add("pill", 32, 32, pill);
             return palette;
         }
         std::array<uint8_t, 192 * 192> drift{};
@@ -336,18 +363,23 @@ class SnowIsland final : public tour::IAppElement {
             descent_->bumps = bumps_;
             const auto& run = *descent_;
             desc.width = run.side;
-            desc.maxDepth = .48f;
+            desc.maxDepth = 1.35f;
             desc.tessellation = tour::SurfaceTessellation::Terrain;
             desc.rotation = {1, 0, 0, 0};
-            for (int i = 0; i < run.count; ++i) {
+            auto addField = [&](float x, float start, float width) {
                 desc.texels = 512;
-                desc.origin = {run.summit.x - .5 * run.side, 0, run.summit.z - (i + 1) * run.side};
-                desc.id = tour::SurfaceCompression::Id + i;
+                desc.width = width;
+                desc.origin = {std::round(x) - .5 * width, 0, run.summit.z - (start + width)};
+                desc.id = tour::SurfaceCompression::Id + slopeTiles_.size();
                 auto* tile = renderer_.CreateSurfaceCompression(desc);
                 if (!tile)
-                    throw std::runtime_error("could not create summit snow patch");
+                    throw std::runtime_error("could not create terrain compression field");
                 slopeTiles_.push_back(tile);
-            }
+            };
+            for (int i = 0; i < run.count; ++i)
+                addField(run.summit.x, i * run.side, run.side);
+            for (float s = run.sandStart; s < run.length; s += 256.f)
+                addField(run.CourseX(s + 128.f), s, 256.f);
             snow_ = slopeTiles_.front();
             return;
         }
@@ -367,13 +399,14 @@ class SnowIsland final : public tour::IAppElement {
     bool fixedStep_;
     tour::SurfaceCompression* snow_ = nullptr;
     std::array<tour::StampPalette::Id, 8> clumps_{};
-    tour::StampPalette::Id drift_{}, groove_{};
+    tour::StampPalette::Id drift_{}, groove_{}, roller_{}, pill_{};
     const tour::SurfaceBumps& bumps_;
     const nlohmann::json& descentConfig_;
     std::unique_ptr<MountainDescent> descent_;
     std::vector<tour::SurfaceCompression*> slopeTiles_;
     float aspect_ = 16.f / 9.f;
     std::array<Track, MountainDescent::MaxBalls> tracks_{};
+    uint32_t sandStrokes_ = 0;
     std::array<SnowRun, 3> rolls_{};
     std::array<int, 3> nextClump_{};
     std::array<tour::NodeId, MountainDescent::MaxBalls> nodes_{};

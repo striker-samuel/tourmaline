@@ -22,6 +22,7 @@ struct TerrainSurface
     float3 shadowNormal;
     float3 albedo;
     float roughness;
+    float snow;
 };
 
 #include "terrain_relief.hlsli"
@@ -37,6 +38,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         blade.shadowNormal = blade.normal;
         blade.albedo = IN.color.rgb;
         blade.roughness = 0.86f;
+        blade.snow = 0;
         return blade;
     }
     float2 xz = IN.worldPos.xz;
@@ -67,6 +69,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     albedo = lerp(float3(0.16, 0.135, 0.09) * (1.0 + 0.26 * grain.x), albedo, dry);
 
     TerrainSurface surface;
+    surface.snow = 0;
     surface.normal = N;
     surface.shadowNormal = N;
     surface.albedo = albedo;
@@ -77,8 +80,28 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     float snowLine = asfloat(pcT.reliefSettings.y);
     if (snowLine > 0.0f)
     {
+        // The descent paints meadow and dry heath into the ecotope mask.
+        // Heath becomes a dune field below the tree line. Keep wetland
+        // and the unpainted rock on the original material path.
+        if (pcT.deformationAddress != 0 && IN.worldPos.y < 930.0f)
+        {
+            float2 cover = TerrainRunCover(IN.color.rgb, IN.worldPos.y);
+            float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
+            float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
+            float3 grass = lerp(float3(.047f,.155f,.032f),float3(.24f,.43f,.061f),
+                saturate(.53f + .56f * grain.x));
+            float3 sand = lerp(float3(.27f,.124f,.052f),float3(.84f,.47f,.17f),dry)
+                * (1.0f + .18f * grain.x + .05f * wind);
+            surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
+                           + grass * cover.x + sand * cover.y;
+            surface.roughness = lerp(surface.roughness,.93f,cover.x);
+            surface.roughness = lerp(surface.roughness,lerp(.39f,.79f,dry),cover.y);
+            surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
+                                     + float3(.025f,0,.048f) * wind * cover.y);
+        }
         float snow = smoothstep(snowLine - 240.0f, snowLine + 380.0f, elevation)
                    * smoothstep(0.27f, 0.72f, N.y + 0.11f * grain.x);
+        surface.snow = snow;
         float3 powder = float3(0.76f, 0.83f, 0.94f) * (1.0f + 0.055f * grain.x);
         surface.albedo = lerp(surface.albedo, powder, snow);
         surface.roughness = lerp(surface.roughness, 0.88f, snow);

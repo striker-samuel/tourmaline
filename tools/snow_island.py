@@ -103,6 +103,8 @@ def grade_descent(target):
                     + 1.1*np.cos(s/12 + x/17) + .62*np.sin(s/8 - x/11))
             intensity = 1 - .78*ease((s-end)/540)
             bed = ridge + ribs*intensity*ease((length-s)/600)
+            dunes = ease((s-7660)/320) * ease((length-s)/310)
+            bed += dunes * (3.4*np.sin(s/33+x/62) + 1.7*np.sin(s/17-x/39))
             rim = ease((lateral - 20 - 6*ripple)/82)
             bed += (12 + 6*ripple)*rim*ease((length-s)/300)
             bed -= ease((lateral-88)/150)*(42 + 15*ripple)*ease((end-s)/300)
@@ -119,9 +121,18 @@ def grade_descent(target):
                 rgba = np.array(im)
             coords = (np.arange(256)+.5)*(1000/256)-20000
             s = z0 - (coords[:, None] + tz*1000)
-            rgba[..., 1][np.abs(coords+tx*1000 - route(s)) < 165] = 0
+            x = coords+tx*1000
+            lateral = np.abs(x - route(s))
+            rgba[..., 1][lateral < 165] = 0
+            # Meadow is the residual weight. Fade into dry dunes below
+            # the field, then carry the wet sand down to the waterline.
+            field = ease((s-4150)/310) * ease((length+210-s)/145)
+            field = field * ease((355-lateral + 36*np.sin(s/92 + x/170))/184)
+            sand = ease((s - 7470 + 68*np.sin(x/61) + 28*np.cos(s/44))/372)
+            for channel, weight in ((0, sand), (2, 0.)):
+                rgba[..., channel] = np.rint((1-field)*rgba[...,channel] + field*255*weight)
             Image.fromarray(rgba).save(file)
-    return dict(origin=[x0,y0,z0], length=length, side=side, count=count,
+    return dict(origin=[x0,y0,z0], length=length, side=side, count=count, sandStart=7168.,
                 spacing=25, lateral=route(np.arange(0,length+501,25)).round(4).tolist())
 
 
@@ -169,7 +180,7 @@ transition Flight Overhead age > 3.8
                     lead=lead, speedPullback=.04, minHold=hold)
 
     shots = dict(
-        Reveal=shot([-118, 36, 128], [-45, 28, 102], 4, 51, 10, 3.8),
+        Reveal=shot([-118, 36, 128], [-45, 28, 102], 7, 51, 10, 3.8),
         Chase=shot([14, 14, 62], [-9, 10, 50], 6.5, 52, 7, 3.5),
         Track=shot([87, 25, 55], [72, 26, -27], 4, 42, 8, 2.5),
         Overhead=shot([-55, 134, 53], [-24, 98, 21], 4.5, 49, 12),
@@ -191,28 +202,42 @@ FINISHES = {
     "Resin": ([.94, .64, .045], .37, .30, .20),
     "Clay": ([.46, .065, .035], .91, .04, .26),
     "Jade": ([.025, .48, .33], .30, .19, .23),
+    "Chrome": ([.78, .81, .84], .085, .035, .28),
+    "Cylinder": ([.96, .29, .034], .36, .12, .23),
+    "Capsule": ([.46, .14, .87], .29, .24, .24),
 }
+HALF_LENGTH = {"Cylinder": 1.7, "Capsule": 1.15}  # multiples of radius, before caps
 
 
 def downhill_balls():
-    """Three lead balls and four staggered rows. Use one mesh per finish."""
+    """Three lead balls, four staggered rows and a heavy flanking ball."""
     balls = []
 
     def add(finish, lane, advance, radius):
         _, _, bounce, sink = FINISHES[finish]
-        balls.append(dict(finish=finish, lane=lane, advance=advance,
+        # Relative mass in units of one solid metre-radius steel sphere.
+        density = 1. if finish in ("Chrome", "WornSteel") else .68
+        half = HALF_LENGTH.get(finish, 0)
+        volume = radius**3 * (1.5*half + (0 if finish == "Cylinder" else 1))
+        balls.append(dict(finish=finish, lane=lane, advance=advance, mass=density*volume,
+                          halfLength=half*radius, shape=finish if half else "Sphere",
                           radius=radius, bounce=bounce, sink=sink))
 
     add("SnowBall", -4, 0, .86)
     add("WornSteel", 0, 0, 1.55)
     add("SnowBall", 4, 0, 1.06)
     rng = np.random.default_rng(815)
-    finishes = list(FINISHES)[2:]
+    finishes = ["Rubber", "Enamel", "Resin", "Clay", "Jade"]
     for row, advance in enumerate((-14, -7, 7, 14)):
         for col in range(5):
             lane = 6 * (col - 2) + (row % 2 - .5) * 2 + rng.uniform(-.7, .7)
             add(finishes[(col + row * 2) % 5], round(lane, 3),
                 round(advance + rng.uniform(-1.3, 1.3), 3), round(rng.uniform(.65, 1.72), 3))
+    add("Chrome", 27., 1., 5*balls[1]["radius"])
+    add("Cylinder", -20., -9., 1.22)
+    add("Cylinder", 19., 14., 1.08)
+    add("Capsule", -20., 10., 1.14)
+    add("Capsule", 19., -14., .97)
     return balls
 
 
@@ -244,37 +269,55 @@ def worn_steel(folder):
         Image.fromarray(pixels.clip(0, 255).astype(np.uint8)).save(folder / (name + ".png"))
 
 
-def sphere(folder):
-    """Single opaque surface with a shared topology for each finish."""
+def rolling_mesh(folder):
+    """Revolve profiles around local Y. The solver aligns Y with the axle."""
     name = folder.name
     base, roughness, _, _ = FINISHES[name]
     folder.mkdir(parents=True, exist_ok=True)
     n = 64
-    j, i = np.mgrid[0:n+1, 0:2*n+1]
-    theta, phi = j.ravel() * (np.pi / n), i.ravel() * (np.pi / n)
-    v = np.stack((np.sin(theta) * np.cos(phi), np.cos(theta),
-                  np.sin(theta) * np.sin(phi)), axis=1).astype("<f4")
-    uv = np.stack((phi / (2 * np.pi), theta / np.pi), axis=1).astype("<f4")
+    half = HALF_LENGTH.get(name, 0)
+    if name == "Cylinder":
+        # Flat end caps with rounded rims. Profile rows carry radius,
+        # height, radial normal and axial normal.
+        upper = [(0, half, 0, 1)]
+        for t in np.linspace(0, np.pi/2, 7):
+            c, s = np.cos(t), np.sin(t)
+            upper.append((.88 + .12*s, half - .12 + .12*c, s, c))
+    else:
+        upper = [(np.sin(t), half+np.cos(t), np.sin(t), np.cos(t))
+                 for t in np.linspace(0, np.pi/2, n//2+1)]
+    lower = [(r, -y, nr, -ny) for r, y, nr, ny in reversed(upper)]
+    profile = np.array(upper + (lower if half else lower[1:]))
+    j, i = np.mgrid[0:len(profile), 0:2*n+1]
+    r, y, nr, ny = profile[j.ravel()].T
+    phi = i.ravel() * (np.pi/n)
+    def revolve(radial, axial):
+        return np.stack((radial*np.cos(phi), axial, radial*np.sin(phi)), axis=1).astype("<f4")
+    v, normals = revolve(r, y), revolve(nr, ny)
+    uv = np.stack((phi / (2*np.pi), j.ravel()/(len(profile)-1)), axis=1).astype("<f4")
     color = np.tile(np.array([1., .14, .025, 1.], dtype="<f4"), (len(v), 1))
     color[np.abs(v[:, 1]) < .29] = [.024, .085, .20, 1.]
     color[np.abs(np.abs(v[:, 1]) - .29) < .055] = [1., .92, .68, 1.]
     if name != "SnowBall":
         color[:] = 1.
-        if name != "WornSteel":
+        if half:
+            color[(np.cos(phi) > .84) | (np.abs(y) > half-.07), :3] = [.09, .11, .16]
+        elif name not in ("WornSteel", "Chrome"):
             color[np.abs(v[:, 1] + .23) < .09, :3] = .14
     a = (j * (2*n+1) + i)[:-1, :-1]
     b = a + 2*n+1
     indices = np.concatenate((np.stack((a, a+1, b), -1)[1:],
                               np.stack((a+1, b+1, b), -1)[:-1])).astype("<u2").ravel()
     views, accessors, data = [], [], bytearray()
-    for k, (array, kind) in enumerate([(v, "VEC3"), (v, "VEC3"), (uv, "VEC2"),
+    for k, (array, kind) in enumerate([(v, "VEC3"), (normals, "VEC3"), (uv, "VEC2"),
                                        (color, "VEC4"), (indices, "SCALAR")]):
         views.append(dict(buffer=0, byteOffset=len(data), byteLength=array.nbytes))
         accessors.append(dict(bufferView=k, componentType=5123 if kind == "SCALAR" else 5126,
                               count=len(array), type=kind))
         data.extend(array.tobytes())
-    accessors[0].update(min=[-1]*3, max=[1]*3)
-    pbr = dict(baseColorFactor=[*base, 1.], metallicFactor=0, roughnessFactor=roughness)
+    accessors[0].update(min=v.min(axis=0).tolist(), max=v.max(axis=0).tolist())
+    pbr = dict(baseColorFactor=[*base, 1.], metallicFactor=int(name == "Chrome"),
+               roughnessFactor=roughness)
     material = dict(name="Powder" if name == "SnowBall" else name, pbrMetallicRoughness=pbr)
     primitive = dict(attributes=dict(POSITION=0, NORMAL=1, TEXCOORD_0=2, COLOR_0=3),
                      indices=4, material=0)
@@ -333,7 +376,7 @@ def build(args):
 
     for name in dict.fromkeys(b["finish"] for b in balls):
         folder = content / "models" / name
-        sphere(folder)
+        rolling_mesh(folder)
         run("Import", folder / (name + ".gltf"))
     run("Cook", content, "--tour", tour, "--lods", "off", "--lightmap", "off")
     run("Pak", content, "--tour", tour, "--terrain", out / "terrain",

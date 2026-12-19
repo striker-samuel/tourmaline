@@ -4,6 +4,7 @@
 #define TERRAIN_GRASS
 #include "terrain_grid.hlsli"
 #include "world_palette.hlsli"
+#include "terrain_material.hlsli"
 
 uint GrassHash(uint v)
 {
@@ -68,7 +69,11 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float meadow = saturate(1.0f - heath - marsh);
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
     float dist = length(root - eye);
-    float fade = 1.0f - smoothstep(25.0f, 44.0f, dist);
+    bool descent = pcT.deformationAddress != 0 && pcT.reliefSettings.y != 0;
+    float tuftDist = dist;
+    [branch] if (descent)
+        tuftDist = length(root.xz - vk::RawBufferLoad<float4>(pcT.deformationAddress).xz);
+    float fade = 1.0f - smoothstep(25.0f, 44.0f, tuftDist);
     float cover = smoothstep(0.70f, 0.92f, normal.y)
                 * smoothstep(0.04f, 0.45f, root.y - pcT.waterLevel)
                 * (1.0f - smoothstep(640.0f, 930.0f, root.y));
@@ -77,6 +82,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float variation = sin(dot(root.xz, float2(0.51f, 0.37f)))
                     * sin(dot(root.xz, float2(-1.41f, 0.9f)));
     cover *= saturate(0.91f - 0.25f * heath + 0.22f * variation);
+    if (descent)
+        cover *= TerrainRunCover(paint.rgb,root.y).x;
     VSOut o = (VSOut)0;
     o.pos = float4(0, 0, -1, 1);
     if (paint.a < 0.5f || fade <= 0.0f || Random01(seed + 4u) >= cover)
@@ -94,6 +101,8 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float4 grass = WorldPaletteSample(pcT.frameUniforms, PALETTE_GRASS, PaletteWeights(paint.rb),
         float4(defaultTint,0.36f * meadow + 0.245f * heath + 0.57f * marsh));
     float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
+    if (descent)
+        height *= 1.65f;
     float width = (0.012f + 0.011f * Random01(k + 7u))
                 * (1.0f + 2.7f * smoothstep(4.0f, 32.0f, dist)) * fade;
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);

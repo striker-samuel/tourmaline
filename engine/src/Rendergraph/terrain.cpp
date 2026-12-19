@@ -1048,7 +1048,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             // subcell is not (0,0). Never multiply blade batches by subdivision.
             if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
                 (!waterLevel || hi.y > *waterLevel))
-                AppendGrass(grassBatches, first, lo, hi, eye, planes);
+                AppendGrass(grassBatches, first, lo, hi, snowLine > 0 ? detailEye : eye, planes);
         });
     }
     rt.peakSubcells = std::max(rt.peakSubcells, subcells);
@@ -1336,7 +1336,11 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             detail->warmedGrassPasses |= passBit;
             if (geometry.grassCount) {
                 pushPcTail();
-                const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+                auto bladeHeader = header;
+                bladeHeader.draws = 0;
+                bladeHeader.firstVisible = 0;
+                bladeHeader.grassPass = 1;
+                bladeHeader.batches = geometry.grassAddress;
                 cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
                 cmd.Draw(15, geometry.grassCount, 0, 0);
                 ++drawn;
