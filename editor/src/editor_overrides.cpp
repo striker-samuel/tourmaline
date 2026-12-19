@@ -12,6 +12,7 @@
 // rule's value (later locals are never clobbered).
 
 #include "editor_app.h"
+#include "editor_scene_graph_layout.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -233,15 +234,14 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
     int touched = 0;
     for (uint32_t n : hits) {
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
-                                                     : HasLocalOverride(n, r.attr))
+                                               : HasLocalOverride(n, r.attr))
             continue; // local wins: never touch
         OverrideApplied a{};
         a.node = n;
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
-            if (!tour::plugs::Read(scene, n, r.plug, before) ||
-                before == r.value ||
+            if (!tour::plugs::Read(scene, n, r.plug, before) || before == r.value ||
                 !tour::plugs::Write(scene, n, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
@@ -371,13 +371,12 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
         if (n >= scene.hierarchy.size())
             continue;
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
-                                                     : HasLocalOverride(n, r.attr))
+                                               : HasLocalOverride(n, r.attr))
             continue; // a local owns this node now: never clobber
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value current;
-            if (tour::plugs::Read(scene, n, r.plug, current) &&
-                current == r.value &&
+            if (tour::plugs::Read(scene, n, r.plug, current) && current == r.value &&
                 tour::plugs::Write(scene, n, r.plug, it->beforeValue))
                 RefreshNodeDrawState(n);
             break;
@@ -517,10 +516,10 @@ bool EditorApp::AddOverrideRule(tour::OverrideAttr attr,
     const OverrideRule& back = m_overrideRules.back();
     Log("Override #" + std::to_string(back.id) + " added (" +
         tour::DescribeOverride(tour::OverrideRule{.attr = back.attr,
-                                                              .pattern = back.pattern,
-                                                              .flag = back.flag,
-                                                              .material = 0,
-                                                              .enabled = back.enabled}) +
+                                                  .pattern = back.pattern,
+                                                  .flag = back.flag,
+                                                  .material = 0,
+                                                  .enabled = back.enabled}) +
         ", matched " + std::to_string(back.lastMatches) + " nodes, wrote " +
         std::to_string(back.applied.size()) + ").");
     AutosaveTour();
@@ -630,6 +629,7 @@ void EditorApp::ClearOverrideRules() {
 
 void EditorApp::SaveOverridesToDoc(tour::Doc& doc) const {
     doc.connections = m_plugGraph.Connections();
+    graphui::SaveLayout(doc, "plugs.layout", m_plugCanvas);
     for (const OverrideRule& r : m_overrideRules) {
         tour::OverrideRule tr{};
         tr.attr = r.attr;
@@ -651,6 +651,7 @@ void EditorApp::SaveOverridesToDoc(tour::Doc& doc) const {
 }
 
 void EditorApp::LoadOverridesFromDoc(const tour::Doc& doc) {
+    graphui::LoadLayout(doc, "plugs.layout", m_plugCanvas);
     m_plugGraph = tour::plugs::Graph{};
     for (const auto& link : doc.connections)
         if (!m_plugGraph.Connect(link))
@@ -711,7 +712,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         if (!r.enabled || r.pattern.empty())
             continue;
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(node, r.plug)
-                                                     : HasLocalOverride(node, r.attr))
+                                               : HasLocalOverride(node, r.attr))
             continue; // a local still owns it
         bool already = false;
         for (const auto& a : r.applied)
@@ -737,8 +738,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
-            if (!tour::plugs::Read(scene, node, r.plug, before) ||
-                before == r.value ||
+            if (!tour::plugs::Read(scene, node, r.plug, before) || before == r.value ||
                 !tour::plugs::Write(scene, node, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
@@ -1018,10 +1018,8 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
                 any = true;
             }
             if (r.attr == OverrideAttr::Material)
-                ImGui::BulletText("#%u %s -> mat.%u",
-                                  r.id,
-                                  tour::OverrideAttrName(r.attr),
-                                  r.materialWorld);
+                ImGui::BulletText(
+                    "#%u %s -> mat.%u", r.id, tour::OverrideAttrName(r.attr), r.materialWorld);
             else
                 ImGui::BulletText(
                     "#%u %s = %d", r.id, tour::OverrideAttrName(r.attr), r.flag ? 1 : 0);
@@ -1175,6 +1173,8 @@ void EditorApp::DrawOverridesPanel() {
     // Typed source -> destination scene plug wiring (Maya-style
     // connectAttr). The graph rejects mismatched types and cycles.
     ImGui::SeparatorText("Plug connections");
+    if (ImGui::Button("Edit scene plug graph..."))
+        m_showPlugGraph = true;
     if (ImGui::TreeNode("Connect attributes")) {
         ImGui::SetNextItemWidth(90.0f);
         ImGui::InputInt("Source node", &m_connectSourceNode);
@@ -1205,19 +1205,7 @@ void EditorApp::DrawOverridesPanel() {
                             std::string(kDescriptors[m_connectSourcePlug].path)};
                 e.destination = {uint32_t(m_connectDestNode),
                                  std::string(kDescriptors[m_connectDestPlug].path)};
-                Value value;
-                if (!Read(m_world->m_hierarchy, e.source.node, e.source.plug, value) ||
-                    !Read(m_world->m_hierarchy, e.destination.node, e.destination.plug, value)) {
-                    Log("connectAttr: source/destination component is not present");
-                } else {
-                    Graph next = m_plugGraph;
-                    if (next.Connect(e)) {
-                        m_plugGraph = std::move(next);
-                        m_plugGraph.Evaluate(m_world->m_hierarchy);
-                        AutosaveTour();
-                    } else
-                        Log("connectAttr: type mismatch or cycle");
-                }
+                ConnectScenePlugs(e);
             }
         }
         ImGui::TreePop();
@@ -1232,7 +1220,9 @@ void EditorApp::DrawOverridesPanel() {
                     link.destination.plug.c_str());
         ImGui::SameLine();
         if (ImGui::SmallButton("Disconnect")) {
-            m_plugGraph.Disconnect(link.destination);
+            const auto destination = link.destination;
+            m_plugGraph.Disconnect(destination);
+            m_plugCanvas.selectedLink = -1;
             AutosaveTour();
             ImGui::PopID();
             break;
@@ -1278,9 +1268,8 @@ void EditorApp::DrawOverridesPanel() {
             ImGui::TextDisabled("%u", r.id);
             // Attribute.
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(r.attr == OverrideAttr::Plug
-                                       ? r.plug.c_str()
-                                       : tour::OverrideAttrName(r.attr));
+            ImGui::TextUnformatted(r.attr == OverrideAttr::Plug ? r.plug.c_str()
+                                                                : tour::OverrideAttrName(r.attr));
             // Pattern (in-place retarget, Enter to re-apply).
             ImGui::TableNextColumn();
             {

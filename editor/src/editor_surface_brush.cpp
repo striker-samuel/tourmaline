@@ -6,6 +6,7 @@
 // screen-depth scatter mask.
 #include "editor_app.h"
 #include "editor_ecotope.h"
+#include "editor_scene_graph_layout.h"
 #include <Engine/Graph/procedural_frame.h>
 #include <Engine/Graph/procedural_map.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
@@ -172,42 +173,63 @@ void EditorApp::UpdateParticleSourcePreview(glm::vec3 eye,
 }
 
 void EditorApp::DrawParticleSourcePanel() {
-    ImGui::SetNextWindowSize(ImVec2(390.0f, 520.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(980.0f, 720.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Particle Sources", &m_showParticleSourcePanel)) {
         ImGui::End();
         return;
     }
 
-    ImGui::TextDisabled("Typed points → filters → emitter. Saved with the current scene.");
-    if (ImGui::Button("Painted points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPainted);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
-        AutosaveTour();
+    m_imguiFocusInPlacementGraph |= ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    auto& canvas = m_particleCanvas;
+    auto& graph = m_particleSourceGraph;
+    if (ImGui::BeginCombo("##source-add", "Add", ImGuiComboFlags_WidthFitPreview)) {
+        auto add = [&](const char* label, const char* type) {
+            if (!ImGui::Selectable(label))
+                return;
+            const auto id = type ? graph.AddSource(type) : graph.AddFilter();
+            if (type)
+                graph.Connect(id, 2);
+            canvas.Select(id);
+            canvas.fit = true;
+            AutosaveTour();
+        };
+        add("Painted points", tour::kPainted);
+        add("Terrain points", tour::kHeightfield);
+        add("Placement points", tour::kPlacement);
+        add("Height filter", nullptr);
+        ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Terrain points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kHeightfield);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
+    ImGui::TextDisabled("Points to filters to emitter. Saved with the current scene.");
+    auto event = graphui::DrawCanvas(
+        graph.topology, canvas, "##particle-canvas", {-1, ImGui::GetContentRegionAvail().y * .5f});
+    if (graphui::FinishLayoutEdit(event, canvas))
+        AutosaveTour();
+    if (event.connect) {
+        auto next = graph;
+        const auto* port =
+            next.topology.FindPort(event.to, event.input, tour::PortDirection::Input);
+        if (port && !port->multiple)
+            std::erase_if(next.topology.links, [&](const auto& pair) {
+                return pair.second.to == event.to && pair.second.input == event.input;
+            });
+        const bool duplicate = std::any_of(
+            next.topology.links.begin(), next.topology.links.end(), [&](const auto& row) {
+                return row.second.from == event.from && row.second.to == event.to;
+            });
+        if (!duplicate && next.Connect(event.from, event.to, event.input)) {
+            graph = std::move(next);
+            canvas.selectedLink = -1;
+            AutosaveTour();
+        } else
+            Log("Particle connection rejected. Check for cycles and duplicate links.");
+    }
+    if (canvas.selectedLink >= 0 && ImGui::Button("Disconnect")) {
+        graph.topology.links.erase(canvas.selectedLink);
+        canvas.Select();
         AutosaveTour();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Placement points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPlacement);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
-        AutosaveTour();
-    }
-
-    ImGui::SeparatorText("Graph");
-    for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
-        const std::string label = std::to_string(id) + ": " + node.type;
-        if (ImGui::Selectable(label.c_str(), m_particleSourceSelected == id))
-            m_particleSourceSelected = id;
-    }
-
-    const auto selected = m_particleSourceGraph.attrs.find(m_particleSourceSelected);
+    const auto selected = graph.attrs.find(canvas.selectedNode);
     if (selected != m_particleSourceGraph.attrs.end()) {
         auto& attrs = selected->second;
         const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
@@ -216,7 +238,7 @@ void EditorApp::DrawParticleSourcePanel() {
         if (type == tour::kPainted || type == tour::kHeightfield || type == tour::kPlacement) {
             edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
             if (ImGui::Button("Insert height filter")) {
-                const uint32_t source = m_particleSourceSelected;
+                const uint32_t source = selected->first;
                 const uint32_t filter = m_particleSourceGraph.AddFilter();
                 for (auto link = m_particleSourceGraph.topology.links.begin();
                      link != m_particleSourceGraph.topology.links.end();) {
@@ -227,7 +249,8 @@ void EditorApp::DrawParticleSourcePanel() {
                 }
                 m_particleSourceGraph.Connect(source, filter, "points");
                 m_particleSourceGraph.Connect(filter, 2);
-                m_particleSourceSelected = filter;
+                canvas.Select(filter);
+                canvas.fit = true;
                 edited = true;
             }
         } else if (type == tour::kHeightFilter) {
@@ -257,19 +280,14 @@ void EditorApp::DrawParticleSourcePanel() {
         }
         if (edited)
             AutosaveTour();
-        if (m_particleSourceSelected > 2 && ImGui::Button("Remove selected node")) {
-            m_particleSourceGraph.Remove(m_particleSourceSelected);
-            m_particleSourceSelected = 1;
+        if (selected->first > 2 && ImGui::Button("Remove selected node")) {
+            canvas.positions.erase(selected->first);
+            graph.Remove(selected->first);
+            canvas.Select(1);
             AutosaveTour();
         }
     }
 
-    ImGui::SeparatorText("Connections");
-    for (const auto& [id, link] : m_particleSourceGraph.topology.links) {
-        (void)id;
-        ImGui::TextDisabled(
-            "#%u.%s → #%u.%s", link.from, link.output.c_str(), link.to, link.input.c_str());
-    }
     if (!m_particleSourceError.empty())
         ImGui::TextWrapped("Preview: %s", m_particleSourceError.c_str());
     ImGui::TextDisabled("Scatter placement supplies candidates to this graph.");
@@ -277,6 +295,7 @@ void EditorApp::DrawParticleSourcePanel() {
 }
 
 void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {
+    graphui::SaveLayout(doc, "particle.source.layout", m_particleCanvas);
     for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
         const auto& a = m_particleSourceGraph.attrs.at(id);
         doc.editorSettings.emplace_back("particle.source.node." + std::to_string(id),
@@ -302,7 +321,8 @@ void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {
 void EditorApp::LoadSurfaceBrushFromDoc(const tour::Doc& doc) {
     m_surfaceStrokes.clear();
     m_particleSourceGraph = tour::Graph::Default();
-    m_particleSourceSelected = 1;
+    graphui::LoadLayout(doc, "particle.source.layout", m_particleCanvas);
+    m_particleCanvas.Select(1);
     tour::Graph loaded;
     bool foundGraph = false;
     for (const auto& [key, value] : doc.editorSettings) {

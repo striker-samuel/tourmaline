@@ -36,6 +36,12 @@ struct ProceduralGraphEditor::State {
     }
     void Compile() {
         canvas.captions.clear();
+        canvas.roles.clear();
+        for (const auto& [id, n] : graph.topology.nodes) {
+            const auto& spec = Graph::Lookup(n.type);
+            if (spec.outputType && std::string_view(spec.outputType) != "float")
+                canvas.roles[id] = graphui::Role::Producer;
+        }
         for (const auto& [id, a] : graph.attrs)
             if (!a.name.empty())
                 canvas.captions[id] = a.name;
@@ -58,8 +64,9 @@ struct ProceduralGraphEditor::State {
         Restart();
         graph = std::move(g);
         canvas = {};
+        canvas.annotations = graph.annotations;
         canvas.zoom = .75f;
-        canvas.fit = graph.topology.nodes.size() > 3;
+        canvas.fit = graph.topology.nodes.size() > 3 || !canvas.annotations.empty();
         for (const auto& [id, a] : graph.attrs)
             canvas.positions[id] = {a.x, a.y};
         opened = guid;
@@ -88,8 +95,7 @@ struct ProceduralGraphEditor::State {
             graph = std::move(next);
             canvas.positions[from] = {0, y};
             canvas.positions[to] = {285, y};
-            canvas.selectedNode = int(from);
-            canvas.selectedLink = canvas.pendingFrom = -1;
+            canvas.Select(int(from));
             canvas.fit = true;
             Change();
         } catch (const std::exception& e) {
@@ -147,7 +153,7 @@ struct ProceduralGraphEditor::State {
                 doc.nodes.erase(id);
                 graph.attrs.erase(id);
                 canvas.positions.erase(id);
-                canvas.selectedNode = canvas.pendingFrom = -1;
+                canvas.Select();
                 Change();
                 return;
             }
@@ -484,6 +490,7 @@ bool ProceduralGraphEditor::Save() {
         } else {
             file = project_->Resolve(s.opened, ".procedural");
         }
+        s.graph.annotations = s.canvas.annotations;
         for (auto& [id, a] : s.graph.attrs) {
             const auto& pos = s.canvas.positions.at(id);
             a.x = pos.x;
@@ -493,6 +500,8 @@ bool ProceduralGraphEditor::Save() {
         if (!s.program)
             throw std::runtime_error(s.diagnostic);
         const auto bytes = s.graph.Write().dump(2) + "\n";
+        if (bytes.size() > 1048576)
+            throw std::runtime_error("Procedural graph including layout exceeds 1 MiB.");
         auto temp = file;
         temp +=
             ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -561,8 +570,7 @@ void ProceduralGraphEditor::Draw() {
                         s.graph.Add(id, schema.type);
                         s.canvas.positions[id] = {(80 - s.canvas.panX) / s.canvas.zoom,
                                                   (90 - s.canvas.panY) / s.canvas.zoom};
-                        s.canvas.selectedNode = int(id);
-                        s.canvas.selectedLink = -1;
+                        s.canvas.Select(int(id));
                         s.Change();
                     } catch (const std::exception& e) {
                         s.status = e.what();
@@ -630,9 +638,6 @@ void ProceduralGraphEditor::Draw() {
             ImGui::EndPopup();
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Fit"))
-        s.canvas.fit = true;
     ImGui::SetNextItemWidth(-1);
     if (s.opened.empty())
         ImGui::InputTextWithHint(

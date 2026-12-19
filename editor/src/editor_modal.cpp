@@ -684,7 +684,8 @@ void EditorApp::ModalEscape() {
         return;
     if (m_ecotopes.cancel())
         return;
-    if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() || m_projectExportDirty)
+    if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() || m_stateGraph.Dirty() ||
+        m_audioGraph.Dirty() || m_projectExportDirty)
         m_showExitPrompt = true;
     else
         RequestClose();

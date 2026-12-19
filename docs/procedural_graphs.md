@@ -7,7 +7,7 @@ Its two boxes have different rates, sizes and lifetimes.
 
 ## Authoring
 
-Open **View → Procedural graph → Project assets** to choose a registered
+Open **View → Node Editor → Procedural → Project assets** to choose a registered
 graph. To register a loose `.procedural` file, select it in the project's
 Assets browser and click **Edit procedural graph**. Give a new graph a
 short name and save it under `content/procedurals`. **Copy GUID** copies
@@ -27,7 +27,8 @@ a producer to more renderers to spawn separate streams with different
 looks. Each connection gets its own spawn budget, so two renderers
 fed by a 100/s box can emit 200 sprites/s. Select a wire to disconnect it,
 or select the renderer to unlink an individual source. Middle drag pans,
-the wheel zooms and **Fit** brings all nodes into view.
+the wheel zooms and **Fit** frames visible nodes. See the [Node Editor
+guide](node_editor.md) for grouping, sticky notes, plug modes and isolation.
 
 ## Live preview
 

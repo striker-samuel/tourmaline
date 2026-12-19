@@ -36,6 +36,12 @@ void TestScaffoldCompiles() {
     GraphDoc doc;
     BuildDefaultGraph(doc);
     Check(doc.nodes.size() == 7, "pe.scaffold.node-count");
+    doc.annotations.push_back({0, 0, 500, 700, "density\nnotes", true, 2});
+    GraphDoc restored;
+    Check(ParseGraph(SerializeGraph(doc), restored) && restored.annotations.size() == 1 &&
+              restored.annotations[0].text == "density\nnotes" &&
+              tour::Validate(restored.Topology()).ok,
+          "pe.layout-roundtrip");
     CompileResult cr = CompileGraph(doc, 1);
     Check(cr.ok, "pe.scaffold.compiles");
     if (!cr.ok)
@@ -61,8 +67,9 @@ void TestTypedGrid() {
         WriteKnob(node, "extent", editor::placement::Float2{21, 33});
         WriteKnob(node, "cells", editor::placement::Int2{9, 12});
         const auto cr = CompileGraph(doc, 1);
-        Check(cr.ok && cr.grid.origin == glm::vec3(3, 5, 7) && cr.grid.extent == glm::vec2(21, 33) &&
-                  cr.grid.cellsX == 9 && cr.grid.cellsZ == 12,
+        Check(cr.ok && cr.grid.origin == glm::vec3(3, 5, 7) &&
+                  cr.grid.extent == glm::vec2(21, 33) && cr.grid.cellsX == 9 &&
+                  cr.grid.cellsZ == 12,
               "pe.grid.typed-compilation");
         SetAttr(node, "cellsX", -1);
         Check(!CompileGraph(doc, 1).ok, "pe.grid.reject-invalid-storage");
@@ -328,7 +335,8 @@ void TestTerrain() {
     const PNode* tn = back.find(terr);
     Check(tn && tn->kind == NodeKind::Terrain, "pe.terrain.roundtrip-kind");
     CompileResult cr2 = CompileGraph(back, 11);
-    Check(cr2.ok && cr2.domainKind == ::tour::DomainKind::Heightfield, "pe.terrain.roundtrip-compiles");
+    Check(cr2.ok && cr2.domainKind == ::tour::DomainKind::Heightfield,
+          "pe.terrain.roundtrip-compiles");
 }
 
 void TestUndo() {

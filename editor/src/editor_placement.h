@@ -36,6 +36,8 @@
 
 #include <glm/glm.hpp>
 
+#include <Engine/Graph/graph.h>
+#include <Engine/Graph/graph_annotation.h>
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Placement/placement_eval.h>
 #include <Engine/Placement/placement_ids.h>
@@ -157,10 +159,12 @@ struct PLink {
 
 struct GraphDoc {
     std::string name = "Scatter";
+    std::vector<tour::GraphAnnotation> annotations;
     std::map<uint32_t, PNode> nodes; // ordered: deterministic files
     std::map<uint32_t, PLink> links;
     uint32_t nextId = 1;
 
+    tour::Document Topology() const;
     PNode* find(uint32_t id);
     const PNode* find(uint32_t id) const;
     // Single link feeding (node,toPin), or null.
@@ -201,8 +205,7 @@ using KnobValue = std::variant<float, Float2, Float3, Int2>;
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name);
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value);
 
-template <typename T>
-std::optional<T> ReadKnobAs(const PNode& node, const std::string& name) {
+template <typename T> std::optional<T> ReadKnobAs(const PNode& node, const std::string& name) {
     auto value = ReadKnob(node, name);
     if (value)
         if (const auto* typed = std::get_if<T>(&*value))
@@ -238,12 +241,12 @@ struct CompileResult {
     std::vector<int> instrToNode; // program.instrs[i] came from editor node id
     tour::TileGenConfig config;
     tour::PrototypeTable prototypes;
-    tour::GridDomain grid;       // valid when domainKind == Grid
-    uint32_t meshNode = UINT32_MAX;         // valid when domainKind == MeshSurface
-    tour::TerrainParams terrain; // valid when Heightfield
-    int pointStroke = -1;                   // PointCloud: -1 = all painted strokes
-    uint32_t terrainBind = UINT32_MAX;      // Heightfield: LIVE terrain group
-                                            // world node (painted heights)
+    tour::GridDomain grid;             // valid when domainKind == Grid
+    uint32_t meshNode = UINT32_MAX;    // valid when domainKind == MeshSurface
+    tour::TerrainParams terrain;       // valid when Heightfield
+    int pointStroke = -1;              // PointCloud: -1 = all painted strokes
+    uint32_t terrainBind = UINT32_MAX; // Heightfield: LIVE terrain group
+                                       // world node (painted heights)
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     uint64_t seed = 0;
     bool gpuOk = true;      // MVP: always true; framework for BAKE_ONLY
@@ -276,8 +279,8 @@ struct PreviewCache {
     tour::PlacementMeshData mesh;
     tour::PlacementPointCloudData pointCloud; // resolved world points
     tour::HeightfieldData terrainField;       // generated analytic terrain
-    tour::EcotopeMaskData paintMask;    // persistent while preview layer is registered
-    tour::HeightfieldDomain terrainDom; // points at terrainField
+    tour::EcotopeMaskData paintMask;          // persistent while preview layer is registered
+    tour::HeightfieldDomain terrainDom;       // points at terrainField
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     std::vector<PreviewPoint> accepted; // sorted (system order)
     std::vector<PreviewPoint> rejected; // capped sample
@@ -298,12 +301,6 @@ struct EditorDoc {
     bool showOverlay = true;
     bool showRejected = true;
     uint32_t previewCap = 4096; // candidate cap for UI responsiveness
-    // canvas interaction (per active graph; reset on switch)
-    int selected = -1;       // selected node id (-1 = none)
-    int selectedLink = -1;   // selected link id
-    int linkFrom = -1;       // link-drag source node (or -1)
-    std::string linkFromPin; // link-drag source pin
-    float pan[2] = {0, 0};
     // undo: full-doc snapshots (cap 50)
     std::vector<std::string> undoStack;
     int undoPos = -1;

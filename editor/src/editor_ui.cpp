@@ -1301,6 +1301,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawPlacementGraph();
     if (m_showParticleSourcePanel)
         DrawParticleSourcePanel();
+    if (m_showPlugGraph)
+        DrawPlugGraph();
+    if (m_audioGraph.show)
+        m_imguiFocusInPlacementGraph |= m_audioGraph.Draw({m_assetDb, m_projectRoot});
     if (m_proceduralGraph.show) {
         m_proceduralGraph.Draw();
         m_imguiFocusInPlacementGraph |= m_proceduralGraph.Focused();
@@ -2027,7 +2031,7 @@ void EditorApp::DrawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
             if (m_tourDirty || m_ecotopes.dirty() || m_proceduralGraph.Dirty() ||
-                m_projectExportDirty)
+                m_stateGraph.Dirty() || m_audioGraph.Dirty() || m_projectExportDirty)
                 m_showExitPrompt = true;
             else
                 RequestClose();
@@ -2469,10 +2473,15 @@ void EditorApp::DrawMenuBar() {
         // The old floating UV editor is retired; UV0/UV1 use the
         // current viewport modes and the integrated inset.
         ImGui::Separator();
-        if (ImGui::MenuItem("Placement graph", nullptr, m_placement.showGraph))
-            m_placement.showGraph = !m_placement.showGraph;
-        if (ImGui::MenuItem("Procedural graph...", nullptr, m_proceduralGraph.show))
-            m_proceduralGraph.show = !m_proceduralGraph.show;
+        if (ImGui::BeginMenu("Node Editor")) {
+            ImGui::MenuItem("State machine", nullptr, &m_stateGraph.show);
+            ImGui::MenuItem("Procedural", nullptr, &m_proceduralGraph.show);
+            ImGui::MenuItem("Placement", nullptr, &m_placement.showGraph);
+            ImGui::MenuItem("Particle sources", nullptr, &m_showParticleSourcePanel);
+            ImGui::MenuItem("Scene plugs", nullptr, &m_showPlugGraph);
+            ImGui::MenuItem("Audio", nullptr, &m_audioGraph.show);
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("Terrain preview", m_world && LiveViewViewport() >= 0)) {
             if (!m_world->terrainSource.hasTerrain) {
                 ImGui::TextDisabled("Select the folder containing terrain.meta");
@@ -2535,8 +2544,6 @@ void EditorApp::DrawMenuBar() {
             }
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("State machine graph...", nullptr, m_stateGraph.show))
-            m_stateGraph.show = !m_stateGraph.show;
         ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
         if (ImGui::MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
             if (m_showPrefabWindow && m_prefab.dirty)
@@ -2626,6 +2633,10 @@ void EditorApp::DrawMenuBar() {
         else {
             if (m_projectExportDirty)
                 ImGui::TextWrapped("The export profile has unsaved changes.");
+            if (m_stateGraph.Dirty())
+                ImGui::TextWrapped("The state machine has unsaved changes.");
+            if (m_audioGraph.Dirty())
+                ImGui::TextWrapped("The audio graph has unsaved changes.");
             if (m_proceduralGraph.Dirty())
                 ImGui::TextWrapped("The procedural graph has unsaved changes.");
             if (m_ecotopes.dirty())
@@ -2638,6 +2649,8 @@ void EditorApp::DrawMenuBar() {
                 std::string recipePath;
                 if ((!m_projectExportDirty || SaveProjectExportRecipe(recipePath)) &&
                     (!m_proceduralGraph.Dirty() || m_proceduralGraph.Save()) &&
+                    (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
+                    (!m_audioGraph.Dirty() || m_audioGraph.Save({m_assetDb, m_projectRoot})) &&
                     (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();

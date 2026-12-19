@@ -17,8 +17,7 @@
 namespace editor {
 using namespace placement;
 
-bool EditorApp::ExtractPlacementMesh(uint32_t worldNode,
-                                     tour::PlacementMeshData& out) const {
+bool EditorApp::ExtractPlacementMesh(uint32_t worldNode, tour::PlacementMeshData& out) const {
     using namespace tour;
     // Mesh extraction reads the node's RETAINED upload (the same CPU
     // geometry the picker uses — uniform across glTF imports and pak
@@ -111,8 +110,7 @@ bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
             return false; // no silent world-space drift on reimport
         }
         const glm::mat4& parent = scene.globalTransform[it->second];
-        if (out.positions.size() + stroke.points.size() >
-            tour::kPlacementMaxTileInstances) {
+        if (out.positions.size() + stroke.points.size() > tour::kPlacementMaxTileInstances) {
             error = "PointCloud exceeds 65,536 GPU candidates; split the graph/source";
             return false;
         }
@@ -458,14 +456,15 @@ void EditorApp::RefreshPlacementPreview() {
     // Rejected overlay sample (accept stage only, no constraint; capped).
     uint32_t shown = 0;
     for (uint32_t i = 0; i < n && shown < 1500; ++i) {
-        ::tour::StableID id = ::tour::MakeStableID(cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
+        ::tour::StableID id = ::tour::MakeStableID(
+            cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
         ::tour::DomainSample s = (cr.domainKind == ::tour::DomainKind::Grid)
-                             ? gridStorage.sample(id, i)
-                             : (cr.domainKind == ::tour::DomainKind::Heightfield
-                                    ? terrainDom.sample(id)
-                                    : (cr.domainKind == ::tour::DomainKind::PointCloud
-                                           ? pv.pointCloud.sample(i)
-                                           : ::tour::SampleMeshSurface(meshStorage, id)));
+                                     ? gridStorage.sample(id, i)
+                                     : (cr.domainKind == ::tour::DomainKind::Heightfield
+                                            ? terrainDom.sample(id)
+                                            : (cr.domainKind == ::tour::DomainKind::PointCloud
+                                                   ? pv.pointCloud.sample(i)
+                                                   : ::tour::SampleMeshSurface(meshStorage, id)));
         std::vector<float> values = ::tour::EvaluateProgram(cr.program, s, lb.ecotope);
         if (!::tour::AcceptCandidate(values[cr.program.acceptIndex], id, cr.config.densityScale)) {
             pv.rejected.push_back(PreviewPoint{s.p, 0, i, id});
@@ -516,6 +515,8 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
     for (const auto& [gid, g] : m_placement.graphs) {
         const std::string base = "place.graph." + std::to_string(gid);
         put(base + ".name", g.name);
+        if (!g.annotations.empty())
+            put(base + ".boxes", nlohmann::json(g.annotations).dump());
         for (const auto& [nid, n] : g.nodes) {
             put(base + ".node." + std::to_string(nid), SerializeNode(n));
             char pb[64];
@@ -577,6 +578,12 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
             Acc& a = acc[gid];
             if (rest == "name") {
                 a.g.name = val;
+            } else if (rest == "boxes") {
+                try {
+                    a.g.annotations = tour::ReadAnnotations(nlohmann::json::parse(val));
+                } catch (const std::exception&) {
+                    Log("tour: invalid placement graph annotations");
+                }
             } else if (rest.rfind("node.", 0) == 0) {
                 uint32_t nid = (uint32_t)detail::StrU64(rest.substr(5), UINT32_MAX);
                 PNode n;
@@ -647,9 +654,8 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.nextGraph = mx + 1;
     if (!m_placement.graphs.contains(m_placement.active))
         m_placement.active = m_placement.graphs.empty() ? 0 : m_placement.graphs.begin()->first;
-    m_placement.selected = -1;
-    m_placement.selectedLink = -1;
-    m_placement.linkFrom = -1;
+    m_placementCanvas = {};
+    m_placementCanvasId = 0;
     MarkPlacementDirty();
     LoadSurfaceBrushFromDoc(doc);
     m_placement.pushUndo(); // baseline for the session undo stack

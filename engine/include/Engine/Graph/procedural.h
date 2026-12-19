@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Engine/Graph/graph.h>
+#include <Engine/Graph/graph_annotation.h>
 #include <Engine/Graph/procedural_surface.h>
 #include <Engine/WorldPartition/WindVolumes.h>
 #include <array>
@@ -192,6 +193,7 @@ struct ProceduralGraph {
         float x = 0, y = 0;
     };
     Document topology;
+    std::vector<GraphAnnotation> annotations;
     std::map<uint32_t, Attributes> attrs;
     static constexpr unsigned MaxNodes = 128;
     static constexpr unsigned MaxId = 1000000;
@@ -215,8 +217,9 @@ struct ProceduralGraph {
         topology.nodes.emplace(id, std::move(n));
     }
     static ProceduralGraph Read(const nlohmann::json& j) {
-        if (!j.is_object() || j.size() != 3 || !j.at("version").is_number_integer() ||
-            j.at("version") != 1 || !j.at("nodes").is_array() || !j.at("links").is_array() ||
+        if (!j.is_object() || j.size() != (j.contains("annotations") ? 4u : 3u) ||
+            !j.at("version").is_number_integer() || j.at("version") != 1 ||
+            !j.at("nodes").is_array() || !j.at("links").is_array() ||
             j.at("links").size() > MaxNodes * 12)
             throw std::runtime_error("invalid .procedural format or version");
         auto key = [](const nlohmann::json& v) {
@@ -225,6 +228,8 @@ struct ProceduralGraph {
             return v.get<uint32_t>();
         };
         ProceduralGraph g;
+        if (j.contains("annotations"))
+            g.annotations = ReadAnnotations(j.at("annotations"));
         for (const auto& row : j.at("nodes")) {
             auto id = key(row.at("id"));
             g.Add(id, row.at("type").get<std::string>());
@@ -254,6 +259,8 @@ struct ProceduralGraph {
                     throw std::runtime_error("invalid node position");
                 a.x = xy[0].get<float>();
                 a.y = xy[1].get<float>();
+                if (!(std::abs(a.x) <= 1e6f && std::abs(a.y) <= 1e6f))
+                    throw std::runtime_error("invalid node position");
             }
             if (row.contains("values")) {
                 if (!row.at("values").is_object())
@@ -292,6 +299,8 @@ struct ProceduralGraph {
     nlohmann::json Write() const {
         nlohmann::json j = {
             {"version", 1}, {"nodes", nlohmann::json::array()}, {"links", nlohmann::json::array()}};
+        if (!annotations.empty())
+            j["annotations"] = annotations;
         for (const auto& [id, n] : topology.nodes) {
             const auto& a = attrs.at(id);
             nlohmann::json row = {

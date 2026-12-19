@@ -10,6 +10,8 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+bool TestGraphCanvas(const editor::ProjectSources& sources);
+
 int main() {
     namespace fs = std::filesystem;
     const auto source = fs::path(__FILE__).parent_path().parent_path() /
@@ -64,10 +66,15 @@ int main() {
         ImGui::Render();
     };
     // Drag the first parameter node by 30 pixels at the initial 75% zoom.
-    frame(90, 132, false);
-    frame(90, 132, true);
-    frame(120, 147, true);
-    frame(120, 147, false);
+    frame(0, 0, false);
+    ImVec2 title{};
+    for (auto* window : ImGui::GetCurrentContext()->Windows)
+        if (std::strstr(window->Name, "##procedural") && window->Active)
+            title = {window->DC.CursorStartPos.x + 78, window->DC.CursorStartPos.y + 42};
+    frame(title.x, title.y, false);
+    frame(title.x, title.y, true);
+    frame(title.x + 30, title.y + 15, true);
+    frame(title.x + 30, title.y + 15, false);
     const bool moved = editor.Dirty();
     const bool saved = editor.Save() && !editor.Dirty();
     const auto g = tour::ProceduralGraph::Load(temp);
@@ -169,6 +176,8 @@ int main() {
     std::ofstream(temp, std::ios::binary) << bytes;
     editor.Open(guid);
     const bool protectedFile = !editor.Save() && fs::file_size(temp) == bytes.size() && !preview(8);
+    if (!TestGraphCanvas(sources))
+        return 1;
     ImGui::DestroyContext();
     db.Close();
     const auto relocated = fs::path(root.string() + "-relocated");

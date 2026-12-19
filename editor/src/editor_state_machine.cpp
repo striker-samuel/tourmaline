@@ -60,9 +60,8 @@ void StateMachineGraphEditor::Undo() {
     m_undo.pop_back();
     m_doc = std::move(state.doc);
     m_canvas = std::move(state.canvas);
-    m_canvas.pendingFrom = -1;
-    m_canvas.selectedNode = -1;
-    m_canvas.selectedLink = -1;
+    m_canvas.ClearGestures();
+    m_renameTarget = -1;
     m_dirty = true;
 }
 void StateMachineGraphEditor::Redo() {
@@ -73,9 +72,8 @@ void StateMachineGraphEditor::Redo() {
     m_redo.pop_back();
     m_doc = std::move(state.doc);
     m_canvas = std::move(state.canvas);
-    m_canvas.pendingFrom = -1;
-    m_canvas.selectedNode = -1;
-    m_canvas.selectedLink = -1;
+    m_canvas.ClearGestures();
+    m_renameTarget = -1;
     m_dirty = true;
 }
 void StateMachineGraphEditor::ResetHistory() {
@@ -121,6 +119,15 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
     source.imbue(std::locale::classic());
     std::string line;
     while (std::getline(source, line)) {
+        if (line.starts_with("# editor-boxes ")) {
+            try {
+                canvas.annotations = ReadAnnotations(nlohmann::json::parse(line.substr(15)));
+            } catch (const std::exception&) {
+                m_error = "Invalid state machine annotations.";
+                return false;
+            }
+            continue;
+        }
         std::istringstream fields(line);
         fields.imbue(std::locale::classic());
         std::string marker, key, name;
@@ -138,6 +145,7 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
         canvas.positions[id] = {x, y};
     }
     m_doc = std::move(parsed);
+    canvas.fit = true;
     m_canvas = std::move(canvas);
     m_path = file;
     ToBuffer(m_pathField, file);
@@ -201,7 +209,13 @@ bool StateMachineGraphEditor::Save() {
         if (!name.empty() && std::isfinite(pos.x) && std::isfinite(pos.y))
             positions << "# editor-pos " << name << " " << pos.x << " " << pos.y << "\n";
     }
+    if (!m_canvas.annotations.empty())
+        positions << "# editor-boxes " << nlohmann::json(m_canvas.annotations).dump() << "\n";
     text += positions.str();
+    if (text.size() > 1024 * 1024) {
+        m_error = "State machine including layout exceeds 1 MiB.";
+        return false;
+    }
     StateMachineAsset check;
     std::string reason;
     if (!ParseStateMachineText(text, check, reason)) {
@@ -288,9 +302,8 @@ void StateMachineGraphEditor::RemoveState(uint32_t index) {
         else if (id == m_doc.states.size() + 2)
             m_canvas.positions[uint32_t(m_doc.states.size() + 1)] = pos;
     }
-    m_canvas.selectedNode = -1;
-    m_canvas.selectedLink = -1;
-    m_canvas.pendingFrom = -1;
+    m_canvas.ResetIds();
+    m_renameTarget = -1;
 }
 void StateMachineGraphEditor::RemoveParameter(uint32_t index) {
     if (index >= m_doc.parameters.size())
@@ -479,6 +492,7 @@ void StateMachineGraphEditor::Draw() {
         m_focused = false;
         return;
     }
+    ImGui::SetNextWindowSize({1100, 700}, ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("State Machine Graph", &show)) {
         m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         ImGui::End();
@@ -535,9 +549,17 @@ void StateMachineGraphEditor::Draw() {
         n.ports.push_back({"out", "flow", tour::PortDirection::Output});
         topology.nodes.emplace(anyId, std::move(n));
     }
+    for (const auto& [id, node] : topology.nodes) {
+        m_canvas.roles[id] = id == anyId             ? graphui::Role::Wildcard
+                             : id == m_doc.entry + 1 ? graphui::Role::Entry
+                                                     : graphui::Role::State;
+        m_canvas.captions[id] = id == anyId             ? "Any state"
+                                : id == m_doc.entry + 1 ? node.type + "  (entry)"
+                                                        : node.type;
+    }
     const float side = std::min(390.0f, std::max(240.0f, ImGui::GetContentRegionAvail().x * .38f));
-    const auto event =
-        graphui::DrawCanvas(topology, m_canvas, "##state_canvas", ImVec2(-side - 8.0f, -1.0f));
+    const auto event = graphui::DrawCanvas(
+        topology, m_canvas, "##state_canvas", ImVec2(-side - 8.0f, -1.0f), [&] { PushUndo(); });
     if (event.moved)
         m_dirty = true;
     if (event.connect) {
@@ -553,8 +575,8 @@ void StateMachineGraphEditor::Draw() {
             t.compare = DefaultCompare(m_doc.parameters[0].kind);
             t.threshold = m_doc.parameters[0].kind == StateParamKind::Bool ? 1 : 0;
             m_doc.transitions.push_back(t);
+            m_canvas.Select();
             m_canvas.selectedLink = int(m_doc.transitions.size());
-            m_canvas.selectedNode = -1;
             m_error.clear();
         }
     }
@@ -571,7 +593,19 @@ void StateMachineGraphEditor::Draw() {
         } else {
             PushUndo();
             m_doc.states.push_back(name);
-            m_canvas.selectedNode = int(m_doc.states.size());
+            // The wildcard always occupies the slot after the last state.
+            if (auto wildcard = m_canvas.positions.extract(anyId); !wildcard.empty()) {
+                wildcard.key() = anyId + 1;
+                m_canvas.positions.insert(std::move(wildcard));
+            }
+            m_canvas.ResetIds();
+            m_renameTarget = -1;
+            m_canvas.Select(int(anyId));
+            float y = 0;
+            for (const auto& [id, p] : m_canvas.positions)
+                y = std::max(y, p.y + 112);
+            m_canvas.positions[anyId] = {0, y};
+            m_canvas.fit = true;
             m_error.clear();
         }
     }

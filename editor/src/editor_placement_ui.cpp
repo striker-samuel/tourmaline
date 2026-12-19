@@ -8,6 +8,7 @@
 #include "editor_app.h"
 #include "editor_attr_ui.h" // the attribute-widget stubs (attr::Float/...)
 #include "editor_placement.h"
+#include "editor_scene_graph_layout.h"
 
 #include <cmath>
 #include <cstdio>
@@ -19,70 +20,6 @@ namespace {
 
 using namespace editor::placement;
 using namespace tour;
-
-constexpr float kNodeW = 190.0f;
-constexpr float kHeaderH = 26.0f;
-constexpr float kRowH = 20.0f;
-
-ImU32 PinColor(PinType t) {
-    switch (t) {
-    case PinType::Domain:
-        return IM_COL32(220, 220, 230, 255);
-    case PinType::Field:
-        return IM_COL32(120, 220, 130, 255);
-    case PinType::Protos:
-        return IM_COL32(240, 170, 80, 255);
-    case PinType::Xform:
-        return IM_COL32(110, 200, 240, 255);
-    case PinType::Spacing:
-        return IM_COL32(200, 140, 240, 255);
-    default:
-        return IM_COL32(255, 255, 255, 255);
-    }
-}
-ImU32 KindHeaderColor(NodeKind k) {
-    const char* cat = NodeKindCategory(k);
-    if (cat[0] == 'D')
-        return IM_COL32(52, 86, 140, 255); // Domain
-    if (cat[0] == 'F' && cat[1] == 'i')
-        return IM_COL32(46, 110, 58, 255); // Field
-    if (cat[0] == 'F')
-        return IM_COL32(150, 110, 40, 255); // Flow
-    return IM_COL32(150, 52, 52, 255);      // Output
-}
-
-float NodeHeight(const PNode& n) {
-    const size_t rows = std::max(NodeInputs(n.kind).size(), NodeOutputs(n.kind).size());
-    return kHeaderH + (float)rows * kRowH + 10.0f;
-}
-
-// Pin screen position (canvas space -> caller adds origin+pan).
-ImVec2 PinPos(const PNode& n, bool input, size_t idx) {
-    const size_t rows = std::max(NodeInputs(n.kind).size(), NodeOutputs(n.kind).size());
-    (void)rows;
-    const float y = n.pos[1] + kHeaderH + 5.0f + float(idx) * kRowH + kRowH * 0.5f;
-    return input ? ImVec2(n.pos[0], y) : ImVec2(n.pos[0] + kNodeW, y);
-}
-
-float BezierDist(ImVec2 p0, ImVec2 p1, ImVec2 p2, ImVec2 p3, ImVec2 m) {
-    float best = 1e9f;
-    for (int i = 1; i <= 20; ++i) {
-        const float t = float(i) / 20.0f;
-        const float u = 1.0f - t;
-        ImVec2 q{
-            u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
-            u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
-        };
-        const float dx = q.x - m.x, dy = q.y - m.y;
-        best = std::min(best, dx * dx + dy * dy);
-    }
-    return std::sqrt(best);
-}
-
-void WireCurve(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thick) {
-    const float dx = std::max(40.0f, std::abs(b.x - a.x) * 0.5f);
-    dl->AddBezierCubic(a, ImVec2(a.x + dx, a.y), ImVec2(b.x - dx, b.y), b, col, thick);
-}
 
 // Render a copy so activation can capture the previous document even
 // when ImGui changes the value on the very first frame of a drag.
@@ -97,8 +34,13 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
         return attr::Float(label, v, knob.step, knob.min, knob.max, knob.format, hint);
     }
     case dg::KnobType::Vec2:
-        return attr::Vec2(label, std::get<placement::Float2>(value).data(), knob.step,
-                          knob.min, knob.max, knob.format, hint);
+        return attr::Vec2(label,
+                          std::get<placement::Float2>(value).data(),
+                          knob.step,
+                          knob.min,
+                          knob.max,
+                          knob.format,
+                          hint);
     case dg::KnobType::Vec3:
         return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
     case dg::KnobType::IVec2: {
@@ -106,7 +48,10 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
         ImGui::SetNextItemWidth(-1.0f);
         const bool changed = ImGui::DragInt2(attr::Id(label).c_str(),
                                              std::get<placement::Int2>(value).data(),
-                                             knob.step, int(knob.min), int(knob.max), knob.format);
+                                             knob.step,
+                                             int(knob.min),
+                                             int(knob.max),
+                                             knob.format);
         if (hint && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", hint);
         return changed;
@@ -493,9 +438,7 @@ void EditorApp::DrawPlacementGraph() {
                 const bool sel = gid == m_placement.active;
                 if (ImGui::Selectable((g.name + "##" + std::to_string(gid)).c_str(), sel)) {
                     m_placement.active = gid;
-                    m_placement.selected = -1;
-                    m_placement.selectedLink = -1;
-                    m_placement.linkFrom = -1;
+                    m_placementCanvasId = 0;
                     MarkPlacementDirty();
                 }
             }
@@ -524,6 +467,8 @@ void EditorApp::DrawPlacementGraph() {
         ImGui::Checkbox("Overlay", &m_placement.showOverlay);
         ImGui::SameLine();
         ImGui::Checkbox("Rejected", &m_placement.showRejected);
+        // Undo and redo replace the graph map and invalidate its pointers.
+        doc = m_placement.current();
         DrawBrushPresetControls(true);
         if (doc) {
             if (ImGui::Checkbox("Paint GPU instancer density", &m_paintScatter)) {
@@ -561,6 +506,7 @@ void EditorApp::DrawPlacementGraph() {
             ImGui::SameLine();
             ImGui::TextDisabled("%zu stamps | mouse or pen in viewport", strokes.size());
         }
+        doc = m_placement.current();
         if (!doc) {
             ImGui::TextDisabled("No graph: create one to start scattering.");
             ImGui::End();
@@ -587,280 +533,117 @@ void EditorApp::DrawPlacementGraph() {
     }
     // Canvas + side panel split.
     const float panelW = 340.0f;
-    ImVec2 canvasSz(-panelW - 8.0f, -230.0f);
-    ImGui::BeginChild("##pcanvas",
-                      canvasSz,
-                      true,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const ImVec2 mouse = ImGui::GetIO().MousePos;
-        auto toScreen = [&](ImVec2 p) {
-            return ImVec2(origin.x + p.x + m_placement.pan[0], origin.y + p.y + m_placement.pan[1]);
-        };
-        // Pan: MMB drag anywhere; wheel = vertical pan.
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
-            m_placement.pan[0] += ImGui::GetIO().MouseDelta.x;
-            m_placement.pan[1] += ImGui::GetIO().MouseDelta.y;
-        }
-        // Grid dots.
-        {
-            const ImVec2 sz = ImGui::GetWindowSize();
-            for (float gx = fmodf(m_placement.pan[0], 28.0f); gx < sz.x; gx += 28.0f)
-                for (float gy = fmodf(m_placement.pan[1], 28.0f); gy < sz.y; gy += 28.0f)
-                    dl->AddCircleFilled(
-                        ImVec2(origin.x + gx, origin.y + gy), 1.0f, IM_COL32(255, 255, 255, 22));
-        }
-        // Wires (under nodes).
-        for (const auto& [lid, l] : doc->links) {
-            const PNode* a = doc->find(l.from);
-            const PNode* b = doc->find(l.to);
-            if (!a || !b)
-                continue;
-            int ai = -1, bi = -1;
-            const auto outs = NodeOutputs(a->kind);
-            for (size_t k = 0; k < outs.size(); ++k)
-                if (outs[k].name == l.fromPin)
-                    ai = (int)k;
-            const auto ins = NodeInputs(b->kind);
-            for (size_t k = 0; k < ins.size(); ++k)
-                if (ins[k].name == l.toPin)
-                    bi = (int)k;
-            if (ai < 0 || bi < 0)
-                continue;
-            ImVec2 sa = toScreen(PinPos(*a, false, (size_t)ai));
-            ImVec2 sb = toScreen(PinPos(*b, true, (size_t)bi));
-            PinType pt = PinType::Field;
-            for (const PinDef& p : outs)
-                if (p.name == l.fromPin)
-                    pt = p.type;
-            const bool sel = m_placement.selectedLink == (int)lid;
-            WireCurve(
-                dl, sa, sb, sel ? IM_COL32(255, 255, 120, 255) : PinColor(pt), sel ? 3.0f : 2.0f);
-            // Click-select the wire.
-            if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                m_placement.linkFrom < 0) {
-                const float dx = std::max(40.0f, std::abs(sb.x - sa.x) * 0.5f);
-                if (BezierDist(sa, ImVec2(sa.x + dx, sa.y), ImVec2(sb.x - dx, sb.y), sb, mouse) <
-                    7.0f) {
-                    m_placement.selectedLink = (int)lid;
-                    m_placement.selected = -1;
-                }
-            }
-        }
-        // Link-drag temp wire.
-        if (m_placement.linkFrom >= 0) {
-            const PNode* a = doc->find((uint32_t)m_placement.linkFrom);
-            if (a) {
-                const auto outs = NodeOutputs(a->kind);
-                for (size_t k = 0; k < outs.size(); ++k)
-                    if (outs[k].name == m_placement.linkFromPin)
-                        WireCurve(dl,
-                                  toScreen(PinPos(*a, false, k)),
-                                  mouse,
-                                  PinColor(outs[k].type),
-                                  2.0f);
-            }
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-                m_placement.linkFrom = -1; // dropped on empty space
-        }
-        // Nodes.
-        for (auto& [nid, n] : doc->nodes) {
-            const float h = NodeHeight(n);
-            ImVec2 ns = toScreen(ImVec2(n.pos[0], n.pos[1]));
-            ImGui::SetCursorScreenPos(ns);
-            ImGui::InvisibleButton(("##node" + std::to_string(nid)).c_str(), ImVec2(kNodeW, h));
-            const bool hovered = ImGui::IsItemHovered();
-            const bool active = ImGui::IsItemActive();
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-                m_placement.selected = (int)nid;
-                m_placement.selectedLink = -1;
-            }
-            if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
-                m_placement.linkFrom < 0) {
-                if (ImGui::IsItemActivated())
-                    m_placement.pushUndo();
-                n.pos[0] += ImGui::GetIO().MouseDelta.x;
-                n.pos[1] += ImGui::GetIO().MouseDelta.y;
-                MarkPlacementDirty(); // positions only: cheap, keeps overlay live
-            }
-            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                m_placement.selected = (int)nid;
-                ImGui::OpenPopup(("nodectx" + std::to_string(nid)).c_str());
-            }
-            const bool sel = m_placement.selected == (int)nid;
-            // Body.
-            dl->AddRectFilled(ns, ImVec2(ns.x + kNodeW, ns.y + h), IM_COL32(30, 32, 38, 245), 6.0f);
-            dl->AddRectFilled(
-                ns, ImVec2(ns.x + kNodeW, ns.y + kHeaderH), KindHeaderColor(n.kind), 6.0f);
-            dl->AddRectFilled(ImVec2(ns.x, ns.y + kHeaderH - 6.0f),
-                              ImVec2(ns.x + kNodeW, ns.y + kHeaderH),
-                              KindHeaderColor(n.kind));
-            dl->AddRect(ns,
-                        ImVec2(ns.x + kNodeW, ns.y + h),
-                        sel ? IM_COL32(255, 230, 120, 255) : IM_COL32(90, 95, 105, 255),
-                        6.0f,
-                        0,
-                        sel ? 2.0f : 1.0f);
-            dl->AddText(ImVec2(ns.x + 8.0f, ns.y + 5.0f),
-                        IM_COL32(255, 255, 255, 255),
-                        NodeKindName(n.kind));
-            char idbuf[16];
-            std::snprintf(idbuf, sizeof(idbuf), "#%u", nid);
-            dl->AddText(ImVec2(ns.x + kNodeW - 8.0f - ImGui::CalcTextSize(idbuf).x, ns.y + 5.0f),
-                        IM_COL32(255, 255, 255, 160),
-                        idbuf);
-            // Pins (buttons after body so they win hits).
-            const auto ins = NodeInputs(n.kind);
-            const auto outs = NodeOutputs(n.kind);
-            for (size_t k = 0; k < ins.size(); ++k) {
-                ImVec2 pc = toScreen(PinPos(n, true, k));
-                dl->AddCircleFilled(pc, 5.0f, PinColor(ins[k].type));
-                dl->AddText(
-                    ImVec2(pc.x + 9.0f, pc.y - 7.0f), IM_COL32(200, 200, 205, 255), ins[k].name);
-                ImGui::SetCursorScreenPos(ImVec2(pc.x - 8.0f, pc.y - 8.0f));
-                ImGui::InvisibleButton(
-                    ("##pin" + std::to_string(nid) + "i" + std::to_string(k)).c_str(),
-                    ImVec2(16, 16));
-                if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-                    m_placement.linkFrom >= 0) {
-                    // Complete the link drag.
-                    const PNode* src = doc->find((uint32_t)m_placement.linkFrom);
-                    uint32_t lid = 0;
-                    if (src) {
-                        // Replace existing wire on this input (single-wire).
-                        if (const PLink* old = doc->inputLink(nid, ins[k].name)) {
-                            m_placement.pushUndo();
-                            doc->removeLink(old->id);
-                        }
-                        m_placement.pushUndo();
-                        lid = doc->addLink((uint32_t)m_placement.linkFrom,
-                                           m_placement.linkFromPin,
-                                           nid,
-                                           ins[k].name);
-                        MarkPlacementDirty();
-                    }
-                    if (!lid)
-                        Log("placement: pins are incompatible (types must match).");
-                    m_placement.linkFrom = -1;
-                }
-            }
-            for (size_t k = 0; k < outs.size(); ++k) {
-                ImVec2 pc = toScreen(PinPos(n, false, k));
-                dl->AddCircleFilled(pc, 5.0f, PinColor(outs[k].type));
-                const float tw = ImGui::CalcTextSize(outs[k].name).x;
-                dl->AddText(ImVec2(pc.x - 9.0f - tw, pc.y - 7.0f),
-                            IM_COL32(200, 200, 205, 255),
-                            outs[k].name);
-                ImGui::SetCursorScreenPos(ImVec2(pc.x - 8.0f, pc.y - 8.0f));
-                ImGui::InvisibleButton(
-                    ("##pin" + std::to_string(nid) + "o" + std::to_string(k)).c_str(),
-                    ImVec2(16, 16));
-                if (ImGui::IsItemActivated() &&
-                    ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f)) {
-                    m_placement.linkFrom = (int)nid;
-                    m_placement.linkFromPin = outs[k].name;
-                }
-            }
-            // Node context menu.
-            if (ImGui::BeginPopup(("nodectx" + std::to_string(nid)).c_str())) {
-                if (ImGui::MenuItem("Duplicate")) {
-                    m_placement.pushUndo();
-                    PNode copy = n;
-                    copy.id = doc->allocId();
-                    copy.pos[0] += 28.0f;
-                    copy.pos[1] += 28.0f;
-                    doc->nodes[copy.id] = copy;
-                    m_placement.selected = (int)copy.id;
-                    MarkPlacementDirty();
-                }
-                if (ImGui::MenuItem("Delete")) {
-                    m_placement.pushUndo();
-                    doc->removeNode(nid);
-                    m_placement.selected = -1;
-                    MarkPlacementDirty();
-                }
-                ImGui::EndPopup();
-            }
-        }
-        // Background context menu (add nodes).
-        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right) && m_placement.linkFrom < 0) {
-            // Only when not on a node: node ctx takes precedence via item
-            // hover; check no node hovered.
-            bool onNode = false;
-            for (const auto& [nid, n] : doc->nodes) {
-                ImVec2 ns = toScreen(ImVec2(n.pos[0], n.pos[1]));
-                if (mouse.x >= ns.x && mouse.x <= ns.x + kNodeW && mouse.y >= ns.y &&
-                    mouse.y <= ns.y + NodeHeight(n)) {
-                    onNode = true;
-                    break;
-                }
-            }
-            if (!onNode)
-                ImGui::OpenPopup("##pcanvasctx");
-        }
-        if (ImGui::BeginPopup("##pcanvasctx")) {
-            const char* lastCat = "";
-            for (int k = 0; k < (int)NodeKind::Count; ++k) {
-                const NodeKind kind = (NodeKind)k;
-                const char* cat = NodeKindCategory(kind);
-                if (cat != lastCat) {
-                    if (k > 0)
-                        ImGui::Separator();
-                    ImGui::TextDisabled("%s", cat);
-                    lastCat = cat;
-                }
-                char addLabel[64];
-                // ## suffix: the visible name stays clean while the ID can
-                // never collide even if two kinds ever share a name.
-                std::snprintf(addLabel, sizeof(addLabel), "%s##addnode%d", NodeKindName(kind), k);
-                if (ImGui::MenuItem(addLabel)) {
-                    m_placement.pushUndo();
-                    const uint32_t nid =
-                        doc->addNode(kind,
-                                     mouse.x - origin.x - m_placement.pan[0] - kNodeW * 0.5f,
-                                     mouse.y - origin.y - m_placement.pan[1] - 20.0f);
-                    m_placement.selected = (int)nid;
-                    MarkPlacementDirty();
-                }
-            }
-            ImGui::EndPopup();
-        }
-        // Delete key. Focus may sit anywhere in this window hierarchy:
-        // toolbar controls (Graph combo, New/Undo/...) live in the PARENT
-        // window, so a canvas-only focus check made Del dead after using
-        // them. RootAndChild covers parent + canvas + panels; the
-        // !IsAnyItemActive() guard still blocks text fields and drags.
-        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-            !ImGui::IsAnyItemActive() &&
-            (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
-            if (m_placement.selectedLink >= 0) {
-                m_placement.pushUndo();
-                doc->removeLink((uint32_t)m_placement.selectedLink);
-                m_placement.selectedLink = -1;
-                MarkPlacementDirty();
-            } else if (m_placement.selected >= 0) {
-                m_placement.pushUndo();
-                doc->removeNode((uint32_t)m_placement.selected);
-                m_placement.selected = -1;
-                MarkPlacementDirty();
-            }
-        }
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + 8.0f, origin.y + 8.0f));
-        ImGui::TextDisabled("drag pins to link - MMB/wheel: pan - RMB: add - Del: remove");
+    auto& canvas = m_placementCanvas;
+    if (m_placementCanvasId != m_placement.active) {
+        canvas = {};
+        m_placementCanvasId = m_placement.active;
+        canvas.fit = true;
     }
-    ImGui::EndChild();
+    canvas.annotations = doc->annotations;
+    canvas.positions.clear();
+    canvas.roles.clear();
+    for (const auto& [id, n] : doc->nodes) {
+        canvas.positions[id] = {n.pos[0], n.pos[1]};
+        const std::string_view kind = NodeKindCategory(n.kind);
+        canvas.roles[id] = kind == "Domain"   ? graphui::Role::Source
+                           : kind == "Output" ? graphui::Role::Sink
+                           : kind == "Field"  ? graphui::Role::Producer
+                                              : graphui::Role::Operator;
+    }
+    const auto event = graphui::DrawCanvas(
+        doc->Topology(), canvas, "##pcanvas", {-panelW - 8, -230}, [&] { m_placement.pushUndo(); });
+    if (event.moved) {
+        doc->annotations = canvas.annotations;
+        for (auto& [id, n] : doc->nodes) {
+            auto pos = canvas.positions.at(id);
+            n.pos[0] = pos.x;
+            n.pos[1] = pos.y;
+        }
+        m_tourDirty = true;
+    }
+    if (graphui::FinishLayoutEdit(event, canvas))
+        AutosaveTour();
+    auto commit = [&]() {
+        MarkPlacementDirty();
+        AutosaveTour();
+    };
+    if (event.connect) {
+        // Replacing an input is one validated, undoable operation.
+        auto next = *doc;
+        if (auto old = next.inputLink(event.to, event.input))
+            next.removeLink(old->id);
+        if (next.addLink(event.from, event.output, event.to, event.input) &&
+            tour::Validate(next.Topology()).ok) {
+            m_placement.pushUndo();
+            *doc = std::move(next);
+            canvas.selectedLink = -1;
+            commit();
+        } else
+            Log("Placement link rejected. Check plug types and cycles.");
+    }
+    if (event.contextNode)
+        ImGui::OpenPopup("##placement-node");
+    if (event.contextBackground)
+        ImGui::OpenPopup("##placement-add");
+    if (ImGui::BeginPopup("##placement-add")) {
+        for (auto category : {"Domain", "Field", "Flow", "Output"}) {
+            ImGui::SeparatorText(category);
+            for (int k = 0; k < int(NodeKind::Count); ++k) {
+                auto kind = NodeKind(k);
+                if (std::string_view(NodeKindCategory(kind)) != category)
+                    continue;
+                if (ImGui::MenuItem(NodeKindName(kind))) {
+                    m_placement.pushUndo();
+                    canvas.Select(
+                        int(doc->addNode(kind, canvas.context.x - 90, canvas.context.y - 15)));
+                    commit();
+                }
+            }
+        }
+        ImGui::EndPopup();
+    }
+    bool erase = false;
+    if (ImGui::BeginPopup("##placement-node")) {
+        if (auto* n = doc->find(canvas.selectedNode)) {
+            if (ImGui::MenuItem("Duplicate")) {
+                m_placement.pushUndo();
+                auto copy = *n;
+                copy.id = doc->allocId();
+                copy.pos[0] += 28;
+                copy.pos[1] += 28;
+                doc->nodes[copy.id] = copy;
+                canvas.Select(int(copy.id));
+                commit();
+            }
+            erase = ImGui::MenuItem("Delete");
+        }
+        ImGui::EndPopup();
+    }
+    if (erase ||
+        (m_imguiFocusInPlacementGraph && !ImGui::IsAnyItemActive() &&
+         (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)))) {
+        if (canvas.selectedLink >= 0 || canvas.selectedNode >= 0) {
+            m_placement.pushUndo();
+            if (canvas.selectedLink >= 0)
+                doc->removeLink(canvas.selectedLink);
+            else {
+                doc->removeNode(canvas.selectedNode);
+                for (auto id : canvas.extra)
+                    doc->removeNode(id);
+            }
+            canvas.Select();
+            commit();
+        }
+    }
     ImGui::SameLine();
     // Side panel: params + trace.
     ImGui::BeginChild("##ppanel", ImVec2(-1, -230.0f), true);
     {
-        if (m_placement.selected >= 0) {
-            if (PNode* n = doc->find((uint32_t)m_placement.selected))
+        if (canvas.selectedNode >= 0) {
+            if (PNode* n = doc->find(uint32_t(canvas.selectedNode)))
                 DrawPlacementParams(*doc, *n);
             else
-                m_placement.selected = -1;
+                canvas.Select();
         } else {
             ImGui::TextDisabled("Select a node to edit its parameters.");
             ImGui::TextDisabled("Select a wire to delete it.");
@@ -903,13 +686,14 @@ void EditorApp::DrawPlacementGraph() {
                             pp.proto,
                             idb);
                 // Re-evaluate the field program at this point: per-node values.
-                ::tour::DomainSample s = (pv.domainKind == ::tour::DomainKind::Grid)
-                                     ? pv.grid.sample(pp.id, pp.candidate)
-                                     : (pv.domainKind == ::tour::DomainKind::Heightfield
-                                            ? pv.terrainDom.sample(pp.id)
-                                            : (pv.domainKind == ::tour::DomainKind::PointCloud
-                                                   ? pv.pointCloud.sample(pp.candidate)
-                                                   : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
+                ::tour::DomainSample s =
+                    (pv.domainKind == ::tour::DomainKind::Grid)
+                        ? pv.grid.sample(pp.id, pp.candidate)
+                        : (pv.domainKind == ::tour::DomainKind::Heightfield
+                               ? pv.terrainDom.sample(pp.id)
+                               : (pv.domainKind == ::tour::DomainKind::PointCloud
+                                      ? pv.pointCloud.sample(pp.candidate)
+                                      : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
                 std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
@@ -936,7 +720,7 @@ void EditorApp::DrawPlacementGraph() {
                                       (unsigned)vi);
                         if (ImGui::Selectable(nb, false, ImGuiSelectableFlags_SpanAllColumns))
                             if (en)
-                                m_placement.selected = enid;
+                                canvas.Select(enid);
                         ImGui::TableNextColumn();
                         ImGui::Text("%.4g", (double)values[vi]);
                     }
@@ -1012,7 +796,8 @@ void EditorApp::DrawPlacementOverlay() {
             }
         }
         // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
-        if (pv.domainKind == ::tour::DomainKind::Grid || pv.domainKind == ::tour::DomainKind::Heightfield) {
+        if (pv.domainKind == ::tour::DomainKind::Grid ||
+            pv.domainKind == ::tour::DomainKind::Heightfield) {
             float x0, z0, x1, z1, y;
             if (pv.domainKind == ::tour::DomainKind::Grid) {
                 const ::tour::GridDomain& g = pv.grid;

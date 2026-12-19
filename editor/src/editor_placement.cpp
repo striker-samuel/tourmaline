@@ -227,6 +227,7 @@ bool GraphDoc::removeLink(uint32_t id) {
 void BuildDefaultGraph(GraphDoc& doc) {
     doc.nodes.clear();
     doc.links.clear();
+    doc.annotations.clear();
     doc.nextId = 1;
     const uint32_t grid = doc.addNode(NodeKind::Grid, 20, 120);
     const uint32_t dens = doc.addNode(NodeKind::Density, 250, 60);
@@ -396,6 +397,8 @@ bool ParseLink(const std::string& val, PLink& out) {
 }
 std::string SerializeGraph(const GraphDoc& doc) {
     std::string o = "N " + doc.name + "\n";
+    if (!doc.annotations.empty())
+        o += "B " + nlohmann::json(doc.annotations).dump() + "\n";
     for (const auto& [id, n] : doc.nodes) {
         o += "N " + std::to_string(id) + " " + SerializeNode(n) + "\n";
         o += "P " + std::to_string(id) + " " + FStr(n.pos[0]) + " " + FStr(n.pos[1]) + "\n";
@@ -430,6 +433,12 @@ bool ParseGraph(const std::string& text, GraphDoc& out) {
             doc.nodes[nid] = n;
         } else if (tag == 'N') {
             doc.name = rest;
+        } else if (tag == 'B') {
+            try {
+                doc.annotations = tour::ReadAnnotations(nlohmann::json::parse(rest));
+            } catch (const std::exception&) {
+                return false;
+            }
         } else if (tag == 'P') {
             std::istringstream h(rest);
             uint32_t nid = 0;
@@ -605,13 +614,9 @@ struct Ctx {
 };
 } // namespace
 
-CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
-    CompileResult r;
-    // Reuse the engine's shared structural graph validation. Placement
-    // supplies its pin schemas and its own instruction compiler below;
-    // other graph consumers can choose different schemas/evaluators.
+::tour::Document GraphDoc::Topology() const {
     ::tour::Document topology;
-    for (const auto& [id, node] : doc.nodes) {
+    for (const auto& [id, node] : nodes) {
         ::tour::Node n;
         n.id = id;
         n.type = NodeKindName(node.kind);
@@ -621,9 +626,14 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
             n.ports.push_back({p.name, PinTypeName(p.type), ::tour::PortDirection::Output});
         topology.nodes.emplace(id, std::move(n));
     }
-    for (const auto& [id, link] : doc.links)
-        topology.links.emplace(
-            id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
+    for (const auto& [id, link] : links)
+        topology.links.emplace(id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
+    return topology;
+}
+
+CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
+    CompileResult r;
+    const auto topology = doc.Topology();
     const auto validated = ::tour::Validate(topology);
     if (!validated.ok) {
         r.error = "placement graph: " + validated.error;
@@ -992,8 +1002,6 @@ bool EditorDoc::undo() {
     active = a;
     nextGraph = ng;
     preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
     return true;
 }
 bool EditorDoc::redo() {
@@ -1010,8 +1018,6 @@ bool EditorDoc::redo() {
     active = a;
     nextGraph = ng;
     preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
     return true;
 }
 

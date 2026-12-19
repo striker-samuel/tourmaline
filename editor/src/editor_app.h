@@ -94,6 +94,7 @@
 #include <Engine/Particles/source_graph.h>
 #include <Engine/Placement/placement_terrain.h>
 
+#include "editor_audio_graph.h"
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_procedural_graph.h"
@@ -2363,13 +2364,17 @@ class EditorApp : public tour::App {
     // meshes (>200k tris).
     bool ExtractPlacementMesh(uint32_t worldNode, tour::PlacementMeshData& out) const;
     placement::EditorDoc m_placement;
+    graphui::CanvasState m_placementCanvas, m_particleCanvas, m_plugCanvas;
+    uint64_t m_placementCanvasId = 0;
+    bool m_showPlugGraph = false;
+    void DrawPlugGraph();
+    bool ConnectScenePlugs(const tour::plugs::Connection& link);
     // Legacy surface samples load for existing PointCloud graphs, but no
     // mesh-surface brush authoring state or input path remains.
     std::vector<surface::Stroke> m_surfaceStrokes;
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
     tour::Graph m_particleSourceGraph = tour::Graph::Default();
-    uint32_t m_particleSourceSelected = 1;
     std::string m_particleSourceError;
     bool m_showParticleSourcePanel = false;
     void DrawParticleSourcePanel();
@@ -2469,6 +2474,7 @@ class EditorApp : public tour::App {
     // .statemachine authoring uses the shared graph canvas and keeps
     // its own document/undo history, separate from the .tour scene.
     StateMachineGraphEditor m_stateGraph;
+    AudioGraphEditor m_audioGraph;
     ProceduralGraphEditor m_proceduralGraph;
     std::string m_previewTerrain;
     std::optional<std::array<float, 5>> m_previewView;

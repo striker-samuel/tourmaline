@@ -481,6 +481,8 @@ void EditorApp::DrawAssetGenericPage() {
             }
         }
     }
+    if (path.extension() == ".audiograph" && ImGui::Button("Edit audio graph..."))
+        m_audioGraph.Open({m_assetDb, m_projectRoot}, path);
     if (path.extension() == ".procedural" && ImGui::Button("Edit procedural graph..."))
         m_proceduralGraph.OpenSource(path.generic_string());
     if (path.extension() == ".statemachine") {

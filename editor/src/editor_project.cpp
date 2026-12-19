@@ -182,7 +182,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Project already open: " + m_projectName);
         return true;
     }
-    if (m_proceduralGraph.Dirty() || m_projectExportDirty) {
+    if (m_proceduralGraph.Dirty() || m_stateGraph.Dirty() || m_audioGraph.Dirty() ||
+        m_projectExportDirty) {
         Log("Save or discard project asset edits before switching projects.");
         return false;
     }
@@ -253,6 +254,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
     }
     RefreshExportProfiles();
     m_proceduralGraph.BindProject({m_assetDb, m_projectRoot});
+    m_audioGraph = {};
+    m_stateGraph = {};
     if (!m_bootProcedural.empty()) {
         if (!m_proceduralGraph.Open(m_bootProcedural))
             Log("Unresolved procedural asset GUID: " + m_bootProcedural);

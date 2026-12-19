@@ -687,12 +687,9 @@ void EditorApp::CloseScene() {
     m_placement.graphs.clear();
     m_placement.active = 0;
     m_placement.nextGraph = 1;
-    m_placement.selected = -1;
-    m_placement.selectedLink = -1;
-    m_placement.linkFrom = -1;
-    m_placement.linkFromPin.clear();
-    m_placement.pan[0] = 0.0f;
-    m_placement.pan[1] = 0.0f;
+    m_placementCanvas = {};
+    m_placementCanvasId = 0;
+    m_plugCanvas = {};
     m_placement.undoStack.clear();
     m_placement.undoPos = -1;
     m_placement.preview = {};
