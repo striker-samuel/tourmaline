@@ -51,6 +51,16 @@ def grade(source, target, descent=False):
     Image.fromarray(rgba).save(tile)
 
 
+def shoreline_offset(x):
+    """Signed offshore distance in metres along the beach, relative to the run."""
+    # Unequal headlands frame a shallow cove. Warp the smaller scallops so
+    # their spacing varies along the contour. Keep them resolvable at 9.77 m.
+    a = x + 8*np.sin(x/31) + 12*np.cos(x/73)
+    return (36*np.exp(-((x+122)/58)**2) + 28*np.exp(-((x-85)/44)**2)
+            - 16*np.exp(-((x+21)/31)**2) - 30*np.exp(-((x-173)/61)**2)
+            + 8*np.sin(a/15) + 3.8*np.sin(a/8 + .7) - 2.4*np.cos(x/6.4))
+
+
 def grade_descent(target):
     """Sculpt a downhill corridor from the northern summit to open sea."""
     meta = dict(line.split("=", 1) for line in (target / "terrain.meta").read_text().splitlines())
@@ -70,10 +80,12 @@ def grade_descent(target):
         return (x0 + 29*np.sin(s/205)*ease(s/250) +
                 ease((s-end)/730)*(139*np.sin(s/470) + 52*np.sin(s/215)))
 
+    tail = length-end
+    decay = 810 * (1-np.exp(-tail/810))
+    m = (y0 - end*grade - 29 - grade*decay) / (tail-decay)
+
     def profile(s):
-        u, tail = np.maximum(0, s-end), length-end
-        decay = 810 * (1-np.exp(-tail/810))
-        m = (y0 - end*grade - 29 - grade*decay) / (tail-decay)
+        u = np.maximum(0, s-end)
         lower = y0 - end*grade - m*u - (grade-m)*810*(1-np.exp(-u/810))
         lower += 8*np.sin(u/138)*np.sin(u/310)*ease((tail-u)/540)
         for crest in (3600, 4450, 5500, 7010, 8510):
@@ -108,6 +120,10 @@ def grade_descent(target):
             rim = ease((lateral - 20 - 6*ripple)/82)
             bed += (12 + 6*ripple)*rim*ease((length-s)/300)
             bed -= ease((lateral-88)/150)*(42 + 15*ripple)*ease((end-s)/300)
+            # Shift the beach grade along Z. Anchor in world X so both tiles
+            # and the probe bake see the same irregular land/water boundary.
+            beach = ease((310 - np.abs(s-length))/220)
+            bed += beach * m * shoreline_offset(x - route(length))
             w = ease((s+290)/260) * ease((length+550-s)/300) * ease((490-lateral)/369)
             h = original + (bed-original)*w
             q = np.clip(np.rint((h-base)*65535/span),0,65535).astype(np.uint16)

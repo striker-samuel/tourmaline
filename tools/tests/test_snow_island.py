@@ -22,6 +22,21 @@ if np is not None:
 
 @unittest.skipIf(np is None, "Snow island generation requires NumPy and Pillow")
 class SnowIslandTests(unittest.TestCase):
+    def test_cove_and_headlands(self):
+        # Sample at the heightfield pitch. The run crosses one connected
+        # beach with two distinct headlands and safe water beyond them.
+        pitch = 10000 / 1024
+        x = np.arange(-12, 13) * pitch
+        offsets = island.shoreline_offset(x)
+        self.assertLess(offsets.min(), -15)
+        self.assertGreater(offsets[x < -60].max(), 25)
+        self.assertGreater(offsets[x > 60].max(), 20)
+        self.assertLess(np.abs(offsets).max(), 50)
+        self.assertLess(np.abs(np.diff(offsets)).max(), 2 * pitch)
+        # Tile boundaries must not change the shape.
+        np.testing.assert_array_equal(offsets, np.concatenate(
+            [island.shoreline_offset(part) for part in np.array_split(x, 2)]))
+
     def test_release_pack(self):
         balls = island.downhill_balls()
         self.assertEqual(balls, island.downhill_balls())

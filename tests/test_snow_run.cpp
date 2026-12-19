@@ -106,6 +106,19 @@ static void TestDescent() {
     run.Step(ground, paint);
     assert(run.station == 24 && !run.motion.arrived && run.Shot() == "Follow" && run.impacts == 0);
     assert(run.Frame(0, 1, ground).cut);
+
+    // A cove reaches the left lane before the nominal finish. A dry
+    // headland still supports the right lane just beyond it.
+    auto shore = [](float x, float) { return x < 0 ? 28.f : 29.05f; };
+    for (float distance : {run.length - 30.f, run.length + 30.f}) {
+        run.Reset();
+        run.station = distance;
+        run.Step(shore, paint);
+        run.Step(shore, paint);
+        assert(run.bodies[0].pendingSplash && run.bodies[0].waterAge > 0);
+        assert(!run.bodies[2].pendingSplash && run.bodies[2].waterAge < 0);
+        assert(!run.motion.arrived);
+    }
 }
 
 static void TestTickLod() {

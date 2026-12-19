@@ -111,6 +111,7 @@ class MountainDescent {
     float side{}, length{}, snowEnd{}, sandStart{};
     tour::SurfaceBumps bumps{};
     int count{};
+    static constexpr float SeaLevel = 29.f;
     static constexpr unsigned MaxBalls = 32; // two snow stamps per ball
     enum class Shape { Sphere, Cylinder, Capsule };
     struct Ball {
@@ -176,8 +177,8 @@ class MountainDescent {
 
     template <class Ground> float Height(float x, float z, Ground&& ground) const {
         const float base = ground(x, z);
-        const float fade = glm::smoothstep(.15f, 1.3f, base - 29.f);
-        return std::max(29.f, base + fade * bumps.At(glm::vec2(x, z) * .25f).height);
+        const float fade = glm::smoothstep(.15f, 1.3f, base - SeaLevel);
+        return std::max(SeaLevel, base + fade * bumps.At(glm::vec2(x, z) * .25f).height);
     }
     float CourseX(float s) const {
         return Lateral(s);
@@ -270,7 +271,8 @@ class MountainDescent {
             // skipped ticks only predict a pose. The next solve consumes both
             // ticks from the last authoritative pose, including on promotion.
             const auto delta = sphere.center - eye_;
-            const bool canDefer = haveEye_ && initialized_ && i != 1 && u < length - 15;
+            const bool canDefer = haveEye_ && initialized_ && i != 1 &&
+                                  body.height - radius > SeaLevel + 5.f && body.waterAge < 0;
             const unsigned steps = body.tick.Advance(
                 tick_, uint32_t(i), glm::dot(delta, delta), canDefer ? halfRateDistance_ : 0.f);
             if (!steps) {
@@ -293,7 +295,7 @@ class MountainDescent {
             const float snow = 1.f - glm::smoothstep(snowEnd - 25, snowEnd, u);
             const float stretch = std::sqrt(1 + slope * slope);
             const float sand =
-                u >= sandStart ? cover.sand * glm::smoothstep(0.f, 3.f, y - 29.f) : 0.f;
+                u >= sandStart ? cover.sand * glm::smoothstep(0.f, 3.f, y - SeaLevel) : 0.f;
             body.penetration = ball.Sink(ball.sink) * snow + ball.Sink(.32f) * sand;
             body.contactOffset = radius * slope / stretch;
             const float support = y + radius * stretch - body.penetration;
@@ -302,13 +304,15 @@ class MountainDescent {
             float h = body.height + (body.verticalSpeed - 4.905f * span) * span;
             body.verticalSpeed -= 9.81f * span;
             body.air = 0;
-            if (body.waterAge < 0 && u >= length && h <= 29.f + radius + .1f) {
+            // Height clamps the sampled seabed to sea level. Test both the
+            // local waterline and the falling body, independent of station.
+            if (body.waterAge < 0 && y <= SeaLevel && h <= SeaLevel + radius + .1f) {
                 body.waterAge = 0;
                 body.pendingSplash = true;
             }
             if (body.waterAge >= 0) {
-                h = 29.f + radius * (.30f + .70f * std::cos(body.waterAge * 6.f) *
-                                                std::exp(-1.45f * body.waterAge));
+                h = SeaLevel + radius * (.30f + .70f * std::cos(body.waterAge * 6.f) *
+                                                    std::exp(-1.45f * body.waterAge));
                 body.waterAge += span;
                 body.spin *= std::exp(-3.f * span);
             } else if (h <= support) {
