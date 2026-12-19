@@ -240,8 +240,8 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
         mat->castsShadows = (num != 0.0);
     else if (attr == "contactShadows" || attr == "clothSheen" || attr == "skinDualLobe") {
         const uint32_t bit = attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
-                           : attr == "clothSheen" ? tour::kMaterialFlagClothSheen
-                                                  : tour::kMaterialFlagSkinDualLobe;
+                             : attr == "clothSheen"   ? tour::kMaterialFlagClothSheen
+                                                      : tour::kMaterialFlagSkinDualLobe;
         uint32_t flags = tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
         flags = num != 0.0 ? (flags | bit) : (flags & ~bit);
         mat->values.emissiveFactor.w = tour::MaterialFlagsToWord(flags);
@@ -335,6 +335,17 @@ int EditorApp::PageMatToWorld(uint32_t poolIdx) const {
             return int(i);
     }
     return -1;
+}
+
+void EditorApp::SelectCreatedNode(uint32_t node) {
+    // Replaying the file rebuilds the scene. Only interactive edits should
+    // change the active selection and open the new object's ancestors.
+    if (m_replayingTour)
+        return;
+    SetSelection(node);
+    m_revealNode = node;
+    if (m_uiMode && m_showInspectorPanel)
+        m_requestedPanel = "Inspector";
 }
 
 void EditorApp::ExecCmd(EditCmd& c, bool forward) {
@@ -1546,7 +1557,7 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
         m_tourCreatedNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(buf,
                   sizeof(buf),
@@ -1588,10 +1599,14 @@ void EditorApp::RetireCreatedNode(uint32_t n) {
     for (size_t i = m_selection.size(); i-- > 0;)
         if (m_selection[i] == n)
             m_selection.erase(m_selection.begin() + ptrdiff_t(i));
-    if (m_selected == n)
-        m_selected = (p >= 0 && ::tour::IsNodeAlive(scene, uint32_t(p)))
-                         ? uint32_t(p)
-                         : (m_selection.empty() ? UINT32_MAX : m_selection.back());
+    if (m_selected == n) {
+        if (!m_selection.empty())
+            m_selected = m_selection.back();
+        else
+            SetSelection(p >= 0 && ::tour::IsNodeAlive(scene, uint32_t(p)) ? uint32_t(p)
+                                                                           : UINT32_MAX);
+        m_revealNode = m_selected;
+    }
 }
 
 void EditorApp::ExecUncreateLight(EditCmd& c) {
@@ -1686,7 +1701,7 @@ void EditorApp::ExecCreateCamera(EditCmd& c) {
         m_tourCreatedCameraNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(buf,
                   sizeof(buf),
@@ -1785,7 +1800,7 @@ void EditorApp::ExecCreateAudioSource(EditCmd& c) {
         m_tourCreatedAudioNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(buf,
                   sizeof(buf),
@@ -1887,7 +1902,7 @@ void EditorApp::ExecCreateAudioRoom(EditCmd& c) {
         m_tourCreatedAudioRoomNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(
         buf, sizeof(buf), "Created audio room '%s' (#%u)", c.afterText.c_str(), uint32_t(created));
@@ -1990,7 +2005,7 @@ void EditorApp::ExecCreateGiVolume(EditCmd& c) {
         m_tourCreatedGiVolumeNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(
         buf, sizeof(buf), "Created GI volume '%s' (#%u)", c.afterText.c_str(), uint32_t(created));
@@ -2345,7 +2360,7 @@ void EditorApp::ExecCreateCubemap(EditCmd& c) {
         m_tourCreatedCubemapNodes.push_back(uint32_t(created));
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     char buf[160];
     std::snprintf(buf,
                   sizeof(buf),
@@ -2594,7 +2609,7 @@ void EditorApp::ExecUndelete(EditCmd& c) {
     auto git = m_terrainGroups.find(n);
     if (git != m_terrainGroups.end())
         git->second.deleted = false; // restored: paints/rebuilds live again
-    m_selected = n;                  // like creates: restored content selects
+    SelectCreatedNode(n);            // like creates: restored content selects
     Log("Undid delete: '" + ::tour::getNodeName(scene, int(n)) + "' (#" + std::to_string(n) +
         ") restored.");
 }
@@ -2923,7 +2938,7 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
     SetNodeNameIndex(scene, uint32_t(created), nameId);
     ::tour::markAsChanged(scene, created);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(created);
+    SelectCreatedNode(uint32_t(created));
     if (m_replayingTour)
         m_tourCreatedTransformNodes.push_back(uint32_t(created));
     Log("Created transform '" + c.afterText + "' (#" + std::to_string(created) + ").");
@@ -4160,6 +4175,17 @@ static std::string VerbName(editor::EditVerb v) {
         return "export setting";
     }
     return "?";
+}
+
+void EditorApp::ShowVerbToast(const EditCmd& c) {
+    // Match the history labels, with the edited property when available.
+    if (c.verb == EditVerb::SetMatAttr && !c.attr.empty())
+        m_verbToast = c.attr;
+    else if (c.verb == EditVerb::SetLightAttr && !c.lightAttr.empty())
+        m_verbToast = c.lightAttr;
+    else
+        m_verbToast = VerbName(c.verb);
+    m_verbToastAge = 0.f;
 }
 
 std::string EditorApp::UndoLabel() const {
@@ -7316,7 +7342,7 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
         m_tourCreatedTerrainNodes.push_back(uint32_t(group));
     ::tour::markAsChanged(scene, group);
     ::tour::recalculateGlobalTransforms(scene);
-    m_selected = uint32_t(group);
+    SelectCreatedNode(uint32_t(group));
     Log("Created terrain '" + c.afterText + "' (#" + std::to_string(group) + ", " +
         std::to_string(g.data.tilesX) + "x" + std::to_string(g.data.tilesZ) + " tiles).");
 }

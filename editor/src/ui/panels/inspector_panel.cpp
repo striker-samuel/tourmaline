@@ -293,7 +293,9 @@ void EditorApp::DrawInspector() {
     {
         uint32_t receiveMask =
             node < scene.metadata.size() ? scene.metadata[node].lightLayerMask : 0xffffffffu;
-        if (ImGui::InputScalar("Receive light channels",
+        attr::LabelCell("Receive light channels", "32-bit hexadecimal channel mask");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputScalar("##Receive light channels",
                                ImGuiDataType_U32,
                                &receiveMask,
                                nullptr,
@@ -319,11 +321,13 @@ void EditorApp::DrawInspector() {
         ImGui::Separator();
         const char* tname = li->type == ::tour::SceneLight::Type::Directional ? "Directional (sun)"
                             : li->type == ::tour::SceneLight::Type::Spot      ? "Spot"
-                                                                        : "Point";
+                                                                              : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
         {
             uint32_t emitMask = li->layerMask;
-            if (ImGui::InputScalar("Emit light channels",
+            attr::LabelCell("Emit light channels", "32-bit hexadecimal channel mask");
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputScalar("##Emit light channels",
                                    ImGuiDataType_U32,
                                    &emitMask,
                                    nullptr,
@@ -907,9 +911,7 @@ void EditorApp::DrawInspector() {
              EditVerb::AttachTriggerVolume,
              tour::FindTriggerVolume(scene, node) != nullptr},
             {"GI Volume", EditVerb::AttachGiVolume, FindGiVolume(scene, node) != nullptr},
-            {"Audio Room",
-             EditVerb::AttachAudioRoom,
-             tour::FindAudioRoom(scene, node) != nullptr},
+            {"Audio Room", EditVerb::AttachAudioRoom, tour::FindAudioRoom(scene, node) != nullptr},
         };
         bool any = false;
         for (const ComponentChoice& choice : choices) {

@@ -40,9 +40,17 @@ template <size_t N> constexpr size_t CountOf(const ModalBindingDef (&arr)[N]) {
     return N;
 }
 
-bool ModsMatch(uint8_t mods, bool ctrl, bool shift, bool alt) {
-    return ((mods & kModalCtrl) != 0) == ctrl && ((mods & kModalShift) != 0) == shift &&
-           ((mods & kModalAlt) != 0) == alt;
+tour::KeyChord ModalChord(const ModalBindingDef& binding) {
+    // Match the modifiers captured at key-down even when the OS delivers
+    // modifier releases before the next editor frame.
+    uint16_t mods = tour::ModifierNone;
+    if (binding.mods & kModalCtrl)
+        mods |= tour::ModifierCtrl;
+    if (binding.mods & kModalShift)
+        mods |= tour::ModifierShift;
+    if (binding.mods & kModalAlt)
+        mods |= tour::ModifierAlt;
+    return {tour::Key(binding.key), mods};
 }
 
 } // namespace
@@ -157,7 +165,7 @@ void EditorApp::UpdateModalInput() {
     // UI while up: no mode switches, gizmo ops, deletes or undos behind
     // the modal (viewport mouse is already eaten by the modal itself via
     // WantsCaptureMouse; this gate covers the keyboard half).
-    if (TaskWindowBlocking())
+    if (TaskWindowBlocking() || m_commandPaletteOpen || m_commandPaletteRequest)
         return;
     // Keys belong to ImGui while typing into a field, and to the Q
     // radial popup while it is open (its 1/2/3 must not switch modes).
@@ -165,13 +173,6 @@ void EditorApp::UpdateModalInput() {
         return;
     if (m_selRadialOpen)
         return;
-    const bool ctrl = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_CONTROL) ||
-                      m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_CONTROL);
-    const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
-                       m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
-    const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
-                     m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
-
     // ---- central key registry (modal_bindings.h: the single place) ----
     // Every binding lives here exactly once, with the modes it belongs
     // to. Mode-specific rows come first, globals last: on a shared key
@@ -386,6 +387,18 @@ void EditorApp::UpdateModalInput() {
          "viewport: single/quad",
          "V"},
         {::tour::TOUR_KEY_I, 0, kScopeGlobal, &EditorApp::ModalUiToggle, "ui: panels on/off", "I"},
+        {::tour::TOUR_KEY_K,
+         kModalCtrl,
+         kScopeGlobal,
+         &EditorApp::ModalCommandPalette,
+         "find command",
+         "Ctrl+K"},
+        {::tour::TOUR_KEY_P,
+         kModalCtrl | kModalShift,
+         kScopeGlobal,
+         &EditorApp::ModalCommandPalette,
+         "find command",
+         "Ctrl+Shift+P"},
         {::tour::TOUR_KEY_DELETE,
          0,
          kScopeGlobal,
@@ -474,14 +487,12 @@ void EditorApp::UpdateModalInput() {
     const size_t bindingCount = ModalBindingCount();
     for (size_t i = 0; i < bindingCount; ++i) {
         const ModalBindingDef& b = ModalBindingAt(i);
-        if (!b.run || consumed[b.key] || !m_input.isKeyPressed(b.key))
+        if (!b.run || consumed[b.key] || !m_input.isKeyPressed(ModalChord(b)))
             continue;
         if (!ModalBindingApplies(b, m_mode))
             continue;
-        if (ModsMatch(b.mods, ctrl, shift, alt)) {
-            consumed[b.key] = true;
-            (this->*b.run)();
-        }
+        consumed[b.key] = true;
+        (this->*b.run)();
     }
 }
 
@@ -533,6 +544,11 @@ void EditorApp::ModalWorldMap() {
         return;
     }
     m_focusWorldMap = m_showWorldMapPanel = true;
+}
+
+void EditorApp::ModalCommandPalette() {
+    if (!ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive())
+        m_commandPaletteRequest = true;
 }
 
 void EditorApp::ModalUiToggle() {

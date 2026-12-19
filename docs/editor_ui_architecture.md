@@ -4,7 +4,39 @@ The editor uses C++20 with Clay for layout and Dear ImGui for controls, docking 
 `editor/src/editor_ui.cpp`. Feature-specific implementations live in
 `editor/src/ui/panels/`, individual inspector implementations in
 `editor/src/ui/inspector/`, and dialogs in `editor/src/ui/dialogs/`.
-The existing engine, scene and command implementations are unchanged.
+
+## Using the workspace
+
+On a new layout, the Outliner and Assets share the left column. The
+Inspector and Tool Settings share the right. The World Map uses a tab
+beside the Viewport, and the Console shares the Assets dock. **Window →
+Reset dock layout** applies this arrangement to an existing installation.
+The editor otherwise keeps the saved layout. Resize a splitter to change
+panel widths. Drag a tab to undock it. Use **I** to hide or restore panels,
+**V** for quad view and **C** for the map outside Test mode.
+
+Use **Find command**, **Ctrl+K** or **Ctrl+Shift+P** to open the command
+palette. Search by name, shortcut, alias or abbreviated spelling. Multiple
+words can appear in any order. For example, try `material show`, `pivot`,
+`wrlmp` or `Ctrl+Shift+C`. Up and Down skip unavailable commands. Enter
+runs the selection and Escape cancels. An empty search lists up to six recent actions
+first. Panel commands select their tabs and reopen hidden
+panels. Focused text fields and modal tasks keep their keyboard input.
+
+The toolbar moves extra actions into **...** on small windows. The Assets
+search filters the current directory or collection. Commas separate
+alternatives and a leading minus excludes a term. Tool Settings adjusts
+gizmo space, pivot and size. Hold Shift while dragging to snap. The move
+increment also sets the grid spacing.
+
+## Adding commands
+
+Add an action and its label, description, shortcut and keywords in
+`ui/commands.h`. Implement the action in `RunCommandPaletteAction` and any
+prerequisites in `CommandUnavailable`. Toolbar buttons use the same
+dispatch and availability checks. Shortcut text is descriptive. Register
+the actual binding with the editor input system. Run `EditorLayoutTests`
+and `python tests/test_editor_ui_structure.py` after changing the catalog.
 
 ## Declaring a layout
 

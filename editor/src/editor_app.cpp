@@ -19,6 +19,7 @@
 #include <cfloat>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -45,7 +46,6 @@
 #include <source_import/gltf.h>
 #include <stb_image_write.h> // PNG writers (probe previews)
 
-#include <Engine/ImGui/crystal_fusion_style.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath: font independent of working dir
 #include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_video.h> // multi-display window recovery
@@ -53,9 +53,61 @@
 
 namespace editor {
 
-// Apply the shared branded palette to the editor's ImGui context.
-void ApplyEditorStyle() {
-    tour::ApplyCrystalFusionImGuiStyle();
+// Editor-only graphite surfaces. Keep the scene and game UI on their own color paths.
+void ApplyEditorStyle(smvk::Format surface) {
+    auto& style = ImGui::GetStyle();
+    ImGui::StyleColorsDark(&style);
+    style.WindowRounding = style.ChildRounding = 0;
+    style.FrameRounding = style.TabRounding = 2;
+    style.PopupRounding = 4;
+    style.WindowPadding = {9, 8};
+    style.FramePadding = {6, 4};
+    style.ItemSpacing = {6, 5};
+    style.ItemInnerSpacing = {5, 4};
+    style.IndentSpacing = 16;
+    style.ScrollbarSize = 12;
+    style.DockingSeparatorSize = 4;
+    style.TabBarOverlineSize = 2;
+    auto* c = style.Colors;
+    // Packed vertex colors go straight to the attachment. An sRGB swapchain
+    // encodes them on write, so decode the authored swatches once here.
+    const bool srgb = surface == smvk::Format::BGRA8_SRGB || surface == smvk::Format::RGBA8_SRGB;
+    auto rgb = [srgb](int hex, float alpha = 1.f) {
+        auto channel = [srgb](int value) {
+            float x = float(value & 255) / 255.f;
+            return !srgb ? x : x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f);
+        };
+        return ImVec4(channel(hex >> 16), channel(hex >> 8), channel(hex), alpha);
+    };
+    c[ImGuiCol_Text] = rgb(0xE2E5E8);
+    c[ImGuiCol_TextDisabled] = rgb(0x9CA6AE);
+    c[ImGuiCol_WindowBg] = rgb(0x25282B);
+    c[ImGuiCol_ChildBg] = rgb(0x1C1F22);
+    c[ImGuiCol_PopupBg] = rgb(0x25282B);
+    c[ImGuiCol_Border] = c[ImGuiCol_Separator] = rgb(0x41464B);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = rgb(0x191B1D);
+    c[ImGuiCol_TitleBgActive] = rgb(0x31363B);
+    c[ImGuiCol_MenuBarBg] = rgb(0x1A1D20);
+    c[ImGuiCol_FrameBg] = rgb(0x15181B);
+    c[ImGuiCol_FrameBgHovered] = rgb(0x353C42);
+    c[ImGuiCol_FrameBgActive] = rgb(0x424B52);
+    c[ImGuiCol_Button] = rgb(0x3A4046);
+    c[ImGuiCol_ButtonHovered] = rgb(0x505A63);
+    c[ImGuiCol_ButtonActive] = rgb(0x995927);
+    c[ImGuiCol_Header] = rgb(0x3F5163);
+    c[ImGuiCol_HeaderHovered] = rgb(0x47515B);
+    c[ImGuiCol_HeaderActive] = rgb(0x566879);
+    c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = rgb(0x191C1F);
+    c[ImGuiCol_TabDimmedSelected] = rgb(0x34393E);
+    c[ImGuiCol_TabSelected] = rgb(0x41474D);
+    c[ImGuiCol_TabHovered] = rgb(0x494F55);
+    c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrabActive] =
+        c[ImGuiCol_SeparatorActive] = c[ImGuiCol_ResizeGripActive] = rgb(0xFFAD54);
+    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(0x727D86);
+    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SeparatorHovered] = rgb(0xDA934D);
+    c[ImGuiCol_DockingPreview] = rgb(0xF09D4D, .48f);
+    c[ImGuiCol_DockingEmptyBg] = rgb(0x141619);
+    c[ImGuiCol_ModalWindowDimBg] = rgb(0x06080B, .53f);
 }
 
 bool EditorApp::HasPakExtension(const std::string& path) {
@@ -317,9 +369,9 @@ bool EditorApp::Initialize() {
         io.ConfigWindowsMoveFromTitleBarOnly = true;
         io.IniFilename = m_dockIniPath.c_str();
         imguiEventHook_ = &smvk::ImGuiOverlay::ProcessEvent;
-        // The editor owns its opaque Crystal Fusion palette. The shared
+        // The editor owns its opaque workspace palette. The shared
         // overlay preserves these colors when DPI scaling resets dimensions.
-        ApplyEditorStyle();
+        ApplyEditorStyle(m_swapchain->GetSurfaceFormat());
         ImGuiStyle& style = ImGui::GetStyle();
         style.Colors[ImGuiCol_MenuBarBg].w = 1.0f;
         style.Colors[ImGuiCol_TitleBgCollapsed].w = 1.0f;

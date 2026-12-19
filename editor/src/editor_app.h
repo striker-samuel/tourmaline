@@ -36,6 +36,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -102,7 +103,8 @@
 namespace editor {
 namespace ui {
 struct Rect;
-}
+enum class PaletteAction : int;
+} // namespace ui
 
 // ---------------------------------------------------------------------------
 // The WYSIWYG world LAYER (the synchronized-tick element — the pump's
@@ -713,6 +715,7 @@ class EditorApp : public tour::App {
     bool m_inspectorCycle = true; // Up/Down arrows cycle the node selection
     bool IsSelected(uint32_t node) const;
     void SetSelection(uint32_t node); // single
+    void SelectCreatedNode(uint32_t node);
     void AddToSelection(uint32_t node);
     void ToggleSelection(uint32_t node); // ctrl-click add/remove
     void SelectRange(uint32_t node);     // shift-click visible range
@@ -814,6 +817,7 @@ class EditorApp : public tour::App {
     void ModalFrameHistogramToggle();
     void ModalVpLayoutToggle();
     void ModalUiToggle();
+    void ModalCommandPalette();
     void ModalUndo();
     void ModalRedo();
     void ModalExportProject(); // Ctrl+Shift+C: opens .tourrecipe configuration
@@ -871,19 +875,21 @@ class EditorApp : public tour::App {
     void DrawUI(smvk::Extent2D targetExtent);
     void DrawMenuBar();
     void DrawCommandPalette();
-    void RunCommandPaletteAction(int action);
+    void RunCommandPaletteAction(ui::PaletteAction action);
+    const char* CommandUnavailable(ui::PaletteAction action);
+    void DrawToolSettings();
+    void DrawPanelMenu();
+    void ResetWorkspace();
+    std::vector<ui::PaletteAction> m_recentCommands;
+    std::string_view m_requestedPanel;
+    bool m_showToolSettingsPanel = true;
     bool m_commandPaletteOpen = false;
     bool m_commandPaletteRequest = false;
     char m_commandPaletteFilter[128]{};
     std::string m_commandPaletteLastFilter;
     int m_commandPaletteSelected = 0;
     void DrawIntersectionToolsWindow();
-    // ---- tool topbar (tabbed toolbar below the menu bar) --------------
-    // Ribbon-lite: a tab strip of TOOL TYPES (Select / Transform /
-    // Terrain / Placement / Modes) with the active tab's controls in a
-    // second row. Hides with the panels (m_uiMode); the combined
-    // menu+toolbar offset feeds m_menuH so panels, splitters and the
-    // viewport rects shift together.
+    // The toolbar shares actions with the command palette.
     void DrawToolTabs(ui::Rect bar);
     void DrawOutliner();
     void DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet = nullptr);
@@ -2557,6 +2563,8 @@ class EditorApp : public tour::App {
     // meshes/materials/animations; the assetdb bake/cook rows
     // for the rest), not the directory listing.
     int m_assetsFilter = 0;
+    ImGuiTextFilter m_assetSearch;
+    std::string m_assetSearchDirectory;
     // Expanded glTF (absolute path): the browser shows its derived
     // assets (the manifest children) instead of the directory listing.
     // Empty = normal directory view. Unity-style: the glTF presents as
@@ -3105,9 +3113,7 @@ class EditorApp : public tour::App {
     bool m_dockViewportHovered = false;
     bool m_dockViewportDragCaptured = false; // keep orbit/pan ownership until release
     bool m_dockResetRequested = false;
-    // One-shot startup latch for the degenerate-layout self-heal (see the
-    // central-node check after the DockSpace submit in FinalizePending).
-    bool m_dockLayoutHealed = false;
+    ImVec2 m_lastDockSize{};
     // Each dock tool has a close button; View > Panels can reopen it.
     bool m_showViewportPanel = true;
     bool m_showWorldMapPanel = true;

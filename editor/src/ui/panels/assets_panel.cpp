@@ -122,8 +122,9 @@ void EditorApp::DrawAssetsPanel() {
         m_pendingDropFiles.clear();
     }
 
-    // Header controls live in this non-scrolling root.  Wrap every
-    // action when the dock gets narrow instead of spilling into the grid.
+    // A compact header reserves the rest of the dock for the scrolling tiles.
+    const auto headerRoom = ImGui::GetContentRegionAvail();
+    const bool compact = headerRoom.x < 530 || headerRoom.y < 330;
     auto SameLineIfFits = [](const char* nextLabel) {
         const ImGuiStyle& style = ImGui::GetStyle();
         const float width =
@@ -161,38 +162,80 @@ void EditorApp::DrawAssetsPanel() {
                 : (fs::path(m_projectRoot) / rel.substr(0, slash)).generic_string());
     }
     ImGui::EndDisabled();
-    SameLineIfFits(m_projectName.c_str());
-    if (ImGui::SmallButton(m_projectName.c_str())) {
-        navigateAssetDirectory(m_projectRoot);
-    }
-    {
-        fs::path acc = fs::path(m_projectRoot);
-        std::string rel = ProjectRelativePath(m_assetsDir);
-        int depth = 0;
-        while (!rel.empty()) {
-            const size_t slash = rel.find('/');
-            const std::string comp = (slash == std::string::npos) ? rel : rel.substr(0, slash);
-            acc /= comp;
-            const std::string shown = comp.size() > 22 ? comp.substr(0, 19) + "..." : comp;
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float width = ImGui::CalcTextSize(">").x + style.ItemSpacing.x +
-                                ImGui::CalcTextSize(shown.c_str()).x + style.FramePadding.x * 2.0f;
-            SameLineIfWidthFits(width);
-            ImGui::TextDisabled(">");
-            ImGui::SameLine();
-            ImGui::PushID(depth++);
-            if (ImGui::SmallButton(shown.c_str())) {
-                navigateAssetDirectory(acc.generic_string());
+    if (compact) {
+        ImGui::SameLine();
+        const auto dir = fs::path(m_assetsDir);
+        const auto caption = dir.filename().string();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##asset_path", caption.c_str())) {
+            auto current = fs::path(m_projectRoot);
+            if (ImGui::Selectable(m_projectName.c_str()))
+                navigateAssetDirectory(m_projectRoot);
+            const fs::path relative = ProjectRelativePath(m_assetsDir);
+            for (const auto& segment : relative) {
+                current /= segment;
+                ImGui::PushID(current.generic_string().c_str());
+                if (ImGui::Selectable(segment.string().c_str(), current == dir))
+                    navigateAssetDirectory(current.generic_string());
+                ImGui::PopID();
             }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", acc.generic_string().c_str());
-            ImGui::PopID();
-            rel = (slash == std::string::npos) ? std::string() : rel.substr(slash + 1);
+            ImGui::EndCombo();
         }
-    }
+        ImGui::SetItemTooltip("%s", m_assetsDir.c_str());
+    } else {
+        SameLineIfFits(m_projectName.c_str());
+        if (ImGui::SmallButton(m_projectName.c_str())) {
+            navigateAssetDirectory(m_projectRoot);
+        }
+        {
+            fs::path acc = fs::path(m_projectRoot);
+            std::string rel = ProjectRelativePath(m_assetsDir);
+            int depth = 0;
+            while (!rel.empty()) {
+                const size_t slash = rel.find('/');
+                const std::string comp = (slash == std::string::npos) ? rel : rel.substr(0, slash);
+                acc /= comp;
+                const std::string shown = comp.size() > 22 ? comp.substr(0, 19) + "..." : comp;
+                const ImGuiStyle& style = ImGui::GetStyle();
+                const float width = ImGui::CalcTextSize(">").x + style.ItemSpacing.x +
+                                    ImGui::CalcTextSize(shown.c_str()).x +
+                                    style.FramePadding.x * 2.0f;
+                SameLineIfWidthFits(width);
+                ImGui::TextDisabled(">");
+                ImGui::SameLine();
+                ImGui::PushID(depth++);
+                if (ImGui::SmallButton(shown.c_str())) {
+                    navigateAssetDirectory(acc.generic_string());
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", acc.generic_string().c_str());
+                ImGui::PopID();
+                rel = (slash == std::string::npos) ? std::string() : rel.substr(slash + 1);
+            }
+        }
 
-    // ---- header row 2: collection filter and expanded views --------
-    // Internal cubemap / GI-cook artifacts are not browsable collections.
+        // ---- header row 2: collection filter and expanded views --------
+        // Internal cubemap / GI-cook artifacts are not browsable collections.
+    }
+    if (m_assetSearchDirectory != m_assetsDir) {
+        m_assetSearchDirectory = m_assetsDir;
+        m_assetSearch.Clear();
+    }
+    const float available = ImGui::GetContentRegionAvail().x;
+    const bool inlineFilter = available > 285;
+    ImGui::SetNextItemWidth(inlineFilter ? -145.f : -1.f);
+    if (ImGui::InputTextWithHint("##asset_search",
+                                 "Search assets...",
+                                 m_assetSearch.InputBuf,
+                                 sizeof(m_assetSearch.InputBuf),
+                                 ImGuiInputTextFlags_EscapeClearsAll)) {
+        m_assetSearch.Build();
+        clearAssetSelection();
+    }
+    ImGui::SetItemTooltip("Filter this folder by name. Separate alternatives with commas or prefix "
+                          "exclusions with a minus.");
+    if (inlineFilter)
+        ImGui::SameLine();
     const char* filters[7] = {"All items",
                               "Meshes",
                               "Materials",
@@ -201,8 +244,10 @@ void EditorApp::DrawAssetsPanel() {
                               "Lightmap cooks",
                               "GI volumes"};
     ImGui::SetNextItemWidth(std::min(180.0f, std::max(1.0f, ImGui::GetContentRegionAvail().x)));
-    if (ImGui::Combo("##assetsfilter", &m_assetsFilter, filters, 7))
+    if (ImGui::Combo("##assetsfilter", &m_assetsFilter, filters, 7)) {
+        m_assetSearch.Clear();
         clearAssetSelection();
+    }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Show files and folders, or browse assets by type.");
     if (!m_assetsExpandGltf.empty()) {
@@ -210,6 +255,7 @@ void EditorApp::DrawAssetsPanel() {
         const std::string btn = stem + " X##expand";
         SameLineIfFits(btn.c_str());
         if (ImGui::SmallButton(btn.c_str())) {
+            m_assetSearch.Clear();
             m_assetsExpandGltf.clear();
             clearAssetSelection();
         }
@@ -265,7 +311,8 @@ void EditorApp::DrawAssetsPanel() {
                 CreateTextureAsset(picked, m_assetsDir);
         }
     };
-    SameLineIfFits("New...");
+    if (!compact)
+        SameLineIfFits("New...");
     if (ImGui::Button("New..."))
         ImGui::OpenPopup("##newcookasset");
     if (ImGui::BeginPopup("##newcookasset")) {
@@ -273,7 +320,7 @@ void EditorApp::DrawAssetsPanel() {
         ImGui::EndPopup();
     }
     if (m_assetDb.IsOpen()) {
-        SameLineIfFits("Refresh");
+        SameLineIfWidthFits(ImGui::GetFrameHeight());
         const float refreshSize = ImGui::GetFrameHeight();
         const bool rescan = ImGui::Button("##rescan_assets", ImVec2(refreshSize, refreshSize));
         // Two curved arrows drawn in the current UI font-independent style.
@@ -322,11 +369,20 @@ void EditorApp::DrawAssetsPanel() {
             c = char(std::tolower((unsigned char)c));
         return smvk::assets::IsMeshSourceExtension(e) || e == ".tour";
     };
-    {
+    if (compact) {
+        SameLineIfFits("Actions");
+        if (ImGui::Button("Actions"))
+            ImGui::OpenPopup("##asset_actions");
+    }
+    const auto action = [compact](const char* title) {
+        return compact ? ImGui::MenuItem(title) : ImGui::SmallButton(title);
+    };
+    if (!compact || ImGui::BeginPopup("##asset_actions")) {
         const bool selFile = !m_assetsSel.empty() && fs::is_regular_file(fs::path(m_assetsSel), ec);
-        SameLineIfFits("Open");
+        if (!compact)
+            SameLineIfFits("Open");
         ImGui::BeginDisabled(!(selFile && isOpenable(m_assetsSel)));
-        if (ImGui::SmallButton("Open##sel")) {
+        if (action("Open##sel")) {
             if (!m_cookRunning)
                 OpenAnySceneFile(m_assetsSel);
             else
@@ -334,18 +390,20 @@ void EditorApp::DrawAssetsPanel() {
                     "finish.");
         }
         ImGui::EndDisabled();
-        SameLineIfFits("Reimport");
+        if (!compact)
+            SameLineIfFits("Reimport");
         const std::string selectedExt = fs::path(m_assetsSel).extension().string();
         const bool canReimport =
             selFile && !m_cookRunning &&
             (smvk::assets::IsMeshSourceFile(fs::path(m_assetsSel)) || selectedExt == ".texture");
         ImGui::BeginDisabled(!canReimport);
-        if (ImGui::SmallButton("Reimport##sel"))
+        if (action("Reimport##sel"))
             ReimportAsset(m_assetsSel);
         ImGui::EndDisabled();
-        SameLineIfFits("Reveal");
+        if (!compact)
+            SameLineIfFits("Reveal");
         ImGui::BeginDisabled(m_assetsSel.empty());
-        if (ImGui::SmallButton("Reveal##sel"))
+        if (action("Reveal##sel"))
             RevealInExplorer(m_assetsSel);
         ImGui::EndDisabled();
         // Add-to-scene (mesh/geometry selection): the click twin of the
@@ -368,9 +426,10 @@ void EditorApp::DrawAssetsPanel() {
             };
             const bool canAdd = selFile && m_world != nullptr && !m_cookRunning &&
                                 (isMeshAsset(m_assetsSel) || isGltfContainer(m_assetsSel));
-            SameLineIfFits("Add to scene");
+            if (!compact)
+                SameLineIfFits("Add to scene");
             ImGui::BeginDisabled(!canAdd);
-            if (ImGui::SmallButton("Add to scene##sel")) {
+            if (action("Add to scene##sel")) {
                 std::string target = m_assetsSel;
                 if (isGltfContainer(target) && !isMeshAsset(target)) {
                     // Resolve the container's first derived geometry.
@@ -402,13 +461,14 @@ void EditorApp::DrawAssetsPanel() {
         // Delete (selection action): plans + confirms through the modal
         // (refusals — open scene, derived assets, cache — log + no-op).
         // MULTI: the set deletes as one request when >1.
-        SameLineIfFits("Delete");
+        if (!compact)
+            SameLineIfFits("Delete");
         ImGui::BeginDisabled(m_assetsSel.empty());
         const std::string deleteLabel =
             m_assetsSelSet.size() > 1
                 ? "Delete (" + std::to_string(m_assetsSelSet.size()) + ")##sel"
                 : "Delete##sel";
-        if (ImGui::SmallButton(deleteLabel.c_str())) {
+        if (action(deleteLabel.c_str())) {
             if (m_assetsSelSet.size() > 1)
                 RequestAssetDelete(m_assetsSelSet.data(), m_assetsSelSet.size());
             else
@@ -422,19 +482,22 @@ void EditorApp::DrawAssetsPanel() {
             if (m_assetDb.IsOpen())
                 m_assetDb.GuidForPath(m_assetsSel, selGuid);
             const std::string selected = fs::path(m_assetsSel).filename().string();
-            const std::string label =
-                FitLabel("Selected: " + selected, ImGui::GetContentRegionAvail().x);
+            const std::string label = FitLabel("Selected: " + selected,
+                                               compact ? 240.f : ImGui::GetContentRegionAvail().x);
             ImGui::TextDisabled("%s", label.c_str());
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", m_assetsSel.c_str());
             if (!selGuid.empty()) {
-                SameLineIfFits("Copy UUID");
-                if (ImGui::SmallButton("Copy UUID##sel"))
+                if (!compact)
+                    SameLineIfFits("Copy UUID");
+                if (action("Copy UUID##sel"))
                     ImGui::SetClipboardText(selGuid.c_str());
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", selGuid.c_str());
             }
         }
+        if (compact)
+            ImGui::EndPopup();
     }
 
     // ---- scrollable grid --------------------------------------------
@@ -760,6 +823,16 @@ void EditorApp::DrawAssetsPanel() {
                             dragMaterial});
         }
     }
+    if (m_assetSearch.IsActive()) {
+        auto hidden = [&](const Entry& entry) {
+            return !entry.back && !m_assetSearch.PassFilter(entry.name.data(),
+                                                            entry.name.data() + entry.name.size());
+        };
+        std::erase_if(dirs, hidden);
+        std::erase_if(files, hidden);
+        if (dirs.empty() && files.empty())
+            ImGui::TextDisabled("No matching assets");
+    }
     const auto byName = [](const Entry& a, const Entry& b) {
         std::string la = a.name.Str(), lb = b.name.Str();
         for (char& c : la)
@@ -789,7 +862,10 @@ void EditorApp::DrawAssetsPanel() {
     });
     std::sort(files.begin(), files.end(), byName);
 
-    const float tileW = 96.0f, tileH = 104.0f, iconS = 56.0f;
+    const bool dense =
+        ImGui::GetContentRegionAvail().x < 270.f || ImGui::GetContentRegionAvail().y < 160.f;
+    const float tileW = dense ? 80.f : 96.f, tileH = dense ? 86.f : 104.f,
+                iconS = dense ? 40.f : 56.f;
     int cols = std::max(1, int(ImGui::GetContentRegionAvail().x / tileW));
     int col = 0;
     // Collection views can produce duplicate paths/names. A per-frame
@@ -852,7 +928,12 @@ void EditorApp::DrawAssetsPanel() {
         } else {
             const IconTex& icon = m_icons[size_t(e.icon)];
             if (icon.imgui != 0) {
-                dl->AddImage(icon.imgui, ico, ImVec2(ico.x + iconS, ico.y + iconS));
+                dl->AddImage(icon.imgui,
+                             ico,
+                             ImVec2(ico.x + iconS, ico.y + iconS),
+                             {0, 0},
+                             {1, 1},
+                             e.dir ? IM_COL32(255, 168, 65, 255) : IM_COL32_WHITE);
             } else {
                 DrawAssetIconFallback(dl, ico, iconS, e.icon);
             }
@@ -973,6 +1054,8 @@ void EditorApp::DrawAssetsPanel() {
             }
         }
         if (dbl) {
+            if (e.vfilter >= 0 || e.dir || e.back || e.gltf)
+                m_assetSearch.Clear();
             if (e.vfilter >= 0) {
                 // ENTER THE CANON COLLECTION VIEW (the virtual
                 // folder): the filter combo and the tile are the same

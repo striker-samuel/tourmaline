@@ -22,7 +22,9 @@ class PanelRegistry {
         std::function<void()> settings{};
     };
 
-    static void DrawAll(EditorContext& context, std::initializer_list<Panel> panels) {
+    static void DrawAll(EditorContext& context,
+                        std::initializer_list<Panel> panels,
+                        std::string_view focus = {}) {
         for (const auto& panel : panels) {
             IM_ASSERT(panel.title && *panel.title);
 #ifndef NDEBUG
@@ -31,27 +33,40 @@ class PanelRegistry {
 #endif
             if (!panel.visible)
                 continue;
+            if (focus == panel.title)
+                ImGui::SetNextWindowFocus();
             if (ImGui::Begin(panel.title, &panel.visible)) {
                 const auto pos = ImGui::GetCursorScreenPos();
                 const auto size = ImGui::GetContentRegionAvail();
-                const float side = ImGui::GetFrameHeight();
-                ui::Render({pos.x, pos.y, size.x, size.y}, ui::Column({}, uint16_t(ImGui::GetStyle().ItemSpacing.y),
-                    ui::Row({ui::Fill, side}, 0, ui::Widget({}, [](ui::Rect) {}),
-                        ui::Widget({side, side}, [&](ui::Rect gear) {
-                            ImGui::SetCursorScreenPos({gear.x, gear.y});
-                            DrawSettings(panel, side);
-                        })),
-                    ui::Widget({}, [&](ui::Rect body) {
-                        if (!panel.visible)
-                            return;
-                        ImGui::SetCursorScreenPos({body.x, body.y});
-                        const bool compact = std::string_view(panel.title) == "Inspector";
-                        if (compact)
-                            ImGui::SetWindowFontScale(0.875f);
-                        panel.draw(context);
-                        if (compact)
-                            ImGui::SetWindowFontScale(1.0f);
-                    })));
+                const float side = panel.settings ? ImGui::GetFrameHeight() : 0.f;
+                const auto header =
+                    ui::Row({ui::Fill, side},
+                            0,
+                            ui::Widget({},
+                                       [&](ui::Rect r) {
+                                           if (panel.settings) {
+                                               ImGui::SetCursorScreenPos({r.x, r.y});
+                                               ImGui::AlignTextToFramePadding();
+                                               ImGui::TextDisabled("Hierarchy");
+                                           }
+                                       }),
+                            ui::Widget({side, side}, [&](ui::Rect gear) {
+                                if (panel.settings) {
+                                    ImGui::SetCursorScreenPos({gear.x, gear.y});
+                                    DrawSettings(panel, side);
+                                }
+                            }));
+                ui::Render(
+                    {pos.x, pos.y, size.x, size.y},
+                    ui::Column({},
+                               panel.settings ? uint16_t(ImGui::GetStyle().ItemSpacing.y) : 0,
+                               header,
+                               ui::Widget({}, [&](ui::Rect body) {
+                                   if (panel.visible) {
+                                       ImGui::SetCursorScreenPos({body.x, body.y});
+                                       panel.draw(context);
+                                   }
+                               })));
             }
             ImGui::End();
         }
@@ -71,11 +86,11 @@ class PanelRegistry {
         for (int k = 0; k < 8; ++k) {
             const float a = float(k) * 0.78539816339f;
             const ImVec2 u(cosf(a), sinf(a));
-            dl->AddLine(ImVec2(center.x + u.x * r, center.y + u.y * r),
-                        ImVec2(center.x + u.x * (r + side * 0.12f),
-                               center.y + u.y * (r + side * 0.12f)),
-                        color,
-                        1.4f);
+            dl->AddLine(
+                ImVec2(center.x + u.x * r, center.y + u.y * r),
+                ImVec2(center.x + u.x * (r + side * 0.12f), center.y + u.y * (r + side * 0.12f)),
+                color,
+                1.4f);
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s settings", panel.title);

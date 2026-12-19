@@ -3223,6 +3223,10 @@ void WorldLayer::onResize(smvk::Extent2D swapExtent) {
     // frame (the extent may have changed with the swap).
     if (!m_app->m_wysiwyg || !m_app->m_wysiwygValid)
         return;
+    // Resize can follow the update that allocated the target. It clears the
+    // extent, so RenderFrame would return without recording a color write.
+    m_app->m_renderedInlineView = {};
+    m_app->m_wysiwygLayerRenderable = false;
     m_app->m_wysiwyg->OnSwapchainRecreated();
     m_app->m_wysiwygBoundaryQuiesce = true;
 }
