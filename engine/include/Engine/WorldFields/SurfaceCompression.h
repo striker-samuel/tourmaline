@@ -33,6 +33,7 @@ struct SurfaceCompressionDesc {
     // Tessellate only displaced regions at sample resolution. Falls back
     // to the full indexed grid on devices without mesh shader support.
     SurfaceTessellation tessellation = SurfaceTessellation::Indexed;
+    float maxRise = 0.f; // Opt into loose material above the resting plane (metres).
 };
 
 // One local overlay per channel. Enqueue on the game thread before rendering.
@@ -42,6 +43,8 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
     static constexpr uint32_t MaxStamps = 64;
     static constexpr uint32_t MaxSide = 1024;
     // Size is width by length in metres. Mirroring swaps left and right.
+    // Negative depth deposits loose material when maxRise is enabled.
+    // A cut always wins over a deposit, independent of submission order.
     [[nodiscard]] bool StampTexture(StampPalette::Id id,
                                     glm::dvec3 centre,
                                     glm::vec3 forward,
@@ -50,7 +53,8 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
                                     bool mirror = false) {
         const auto& pal = desc_.palette;
         if (!pal || id.owner != pal->owner_ || id.slot >= pal->maps_.size() ||
-            !std::isfinite(size.x) || !std::isfinite(size.y) || size.x < 1.e-5f || size.y < 1.e-5f)
+            (depth < 0 && !desc_.maxRise) || !std::isfinite(size.x) || !std::isfinite(size.y) ||
+            size.x < 1.e-5f || size.y < 1.e-5f)
             return false;
         auto f = glm::inverse(desc_.rotation) * forward;
         auto axis = glm::vec2(f.x, f.z);
@@ -81,6 +85,7 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
         if (!worldchannels::ValidResolution(scale) || desc.texels > MaxSide ||
             !std::isfinite(desc.width) || desc.width < 0.01f || desc.width > 65536.f ||
             !std::isfinite(desc.maxDepth) || desc.maxDepth <= 0 || desc.maxDepth > desc.width ||
+            !std::isfinite(desc.maxRise) || desc.maxRise < 0 || desc.maxRise > desc.width ||
             desc.material == UINT32_MAX)
             return nullptr;
         for (int i = 0; i < 3; ++i)
@@ -102,8 +107,9 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
         };
         const float border = 0.5f * desc.width / desc.texels;
         const auto basis = glm::mat3_cast(desc.rotation);
-        const auto half = .5f * glm::vec3(desc.width, desc.maxDepth, desc.width);
-        const auto center = desc.origin + glm::dvec3(basis * glm::vec3(half.x, -half.y, half.z));
+        const auto half = .5f * glm::vec3(desc.width, desc.maxDepth + desc.maxRise, desc.width);
+        const auto center =
+            desc.origin + glm::dvec3(basis * glm::vec3(half.x, desc.maxRise - half.y, half.z));
         const auto extents =
             glm::abs(basis[0]) * half.x + glm::abs(basis[1]) * half.y + glm::abs(basis[2]) * half.z;
         for (int axis = 0; axis < 3; ++axis) {
@@ -148,7 +154,8 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
     using Map = StampPalette::Map;
     bool Enqueue(glm::dvec2 p, float radius, float depth, Map map, bool apply) {
         if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(radius) ||
-            radius < 1.e-6f || radius > 65536.f || !std::isfinite(depth) || depth < 0)
+            radius < 1.e-6f || radius > 65536.f || !std::isfinite(depth) ||
+            (depth < 0 && !map.width))
             return false;
         if (!depth || p.x <= -radius || p.y <= -radius || p.x >= double(desc_.width) + radius ||
             p.y >= double(desc_.width) + radius)
@@ -158,7 +165,8 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
             return false;
         }
         stampMaps_[count_] = map;
-        stamps_[count_++] = {float(p.x), float(p.y), radius, std::min(depth, desc_.maxDepth)};
+        stamps_[count_++] = {
+            float(p.x), float(p.y), radius, std::clamp(depth, -desc_.maxRise, desc_.maxDepth)};
         if (!collision_.empty() && apply)
             ApplyContact(count_ - 1);
         return true;
@@ -270,14 +278,19 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
     static float ReferenceDepth(glm::vec2 local, float prior, std::span<const glm::vec4> contacts) {
         for (const auto& stamp : contacts) {
             const glm::vec2 d = local - glm::vec2(stamp);
-            prior = std::max(prior,
-                             stamp.w * std::max(0.f, 1.f - glm::dot(d, d) / (stamp.z * stamp.z)));
+            prior =
+                Combine(prior, stamp.w * std::max(0.f, 1.f - glm::dot(d, d) / (stamp.z * stamp.z)));
         }
         return prior;
     }
 
   private:
     friend class SurfaceCompressionGpu;
+    // Keep in sync with surface_compress.cs.hlsl. Zero is neutral, including
+    // samples outside a stamp's footprint and holes in a pressure mask.
+    static float Combine(float prior, float contact) {
+        return prior > 0.f || contact > 0.f ? std::max(prior, contact) : std::min(prior, contact);
+    }
     SurfaceCompression(worldchannels::WorldId world, SurfaceCompressionDesc desc)
         : channel_{desc.id,
                    world,
@@ -320,7 +333,7 @@ class SurfaceCompression final : public worldchannels::IWorldChannel {
             for (int x = x0; x < x1; ++x) {
                 auto& depth = collision_[z * n + x];
                 const glm::vec2 p((x + .5f) * step, (z + .5f) * step);
-                depth = map.width ? std::max(depth, s.w * Pressure(map, p - glm::vec2(s)))
+                depth = map.width ? Combine(depth, s.w * Pressure(map, p - glm::vec2(s)))
                                   : ReferenceDepth(p, depth, {&s, 1});
             }
     }

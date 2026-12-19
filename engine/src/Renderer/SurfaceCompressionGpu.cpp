@@ -550,8 +550,8 @@ bool SurfaceCompressionGpu::Intersects(const smvk::RenderView& view, bool shadow
     if (!active_)
         return false;
     const auto basis = glm::mat3_cast(desc_.rotation);
-    const auto h = .5f * glm::vec3(desc_.width, desc_.maxDepth, desc_.width);
-    const auto center = glm::vec3(desc_.origin) + basis * glm::vec3(h.x, -h.y, h.z);
+    const auto h = .5f * glm::vec3(desc_.width, desc_.maxDepth + desc_.maxRise, desc_.width);
+    const auto center = glm::vec3(desc_.origin) + basis * glm::vec3(h.x, desc_.maxRise - h.y, h.z);
     const auto half =
         glm::abs(basis[0]) * h.x + glm::abs(basis[1]) * h.y + glm::abs(basis[2]) * h.z;
     // Shadow vertices squash against the near plane. Reject only against

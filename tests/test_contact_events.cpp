@@ -132,6 +132,25 @@ int main() {
         assert(textured->StampTexture(dot, {5, 0, 0}, {0, 0, -1}, {1.5f, 1.5f}, .1f));
     assert(!footprint->Stamp(channels, right, {0, 0, -1}, {2, 2}, .2f));
     assert(textured->Rejected() == 1 && textured->LocalVertex(2, 2).y == 0);
+    textured->Reset();
+    assert(!textured->StampTexture(dot, {5, 0, 0}, {0, 0, -1}, {1, 1}, -.1f));
+    desc.id = 18;
+    desc.origin = {10, 0, 0};
+    desc.maxRise = -.1f;
+    assert(!SurfaceCompression::Create(channels, desc));
+    desc.maxRise = .12f;
+    auto* snow = SurfaceCompression::Create(channels, desc);
+    auto clump = [&]() {
+        return snow->StampTexture(dot, {11.5, 0, 1.5}, {0, 0, -1}, {2, 2}, -.18f);
+    };
+    assert(snow && clump() && snow->LocalVertex(2, 2).y == .12f);
+    // The entire probe segment lies above the original plane.
+    auto ridge = ground.Probe({11.5f, .2f, 1.5f}, {0, -1, 0}, .1f);
+    assert(ridge && ridge->surface == 18 && std::abs(ridge->point.y - .12f) < 1.e-5f);
+    assert(snow->StampLocal({1.5, 1.5}, 1, .04f) && clump());
+    assert(snow->LocalVertex(2, 2).y == -.04f && snow->LocalVertex(1, 2).y == .12f);
+    snow->Reset();
+    assert(snow->LocalVertex(2, 2).y == 0 && snow->LocalVertex(1, 2).y == 0);
     // A projector layer works without a compression field and shares the
     // original palette. Overflow replaces only the oldest mark.
     worldchannels::WorldChannels standalone(88);

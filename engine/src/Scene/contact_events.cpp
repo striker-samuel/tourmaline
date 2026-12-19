@@ -66,7 +66,7 @@ bool CastPatch(const SurfaceCompression& patch, glm::vec3 origin, ContactEvent& 
         return false;
     // Clip to the compression volume, then traverse crossed cells only.
     float lo = 0, hi = hit.distance;
-    const glm::vec3 min(0, -d.maxDepth, 0), max(d.width, 0, d.width);
+    const glm::vec3 min(0, -d.maxDepth, 0), max(d.width, d.maxRise, d.width);
     for (int a = 0; a < 3; ++a) {
         if (v[a] == 0) {
             if (p[a] < min[a] || p[a] > max[a])

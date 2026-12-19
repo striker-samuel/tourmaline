@@ -58,7 +58,10 @@ void mainCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                 StampMap map = pc.contacts.Get().maps[i];
                 if (map.width) weight = StampPressure(map, delta);
             }
-            d = max(d, stamp.w * weight);
+            // Loose material rises above the plane until a positive cut
+            // reaches it. Zero pressure leaves both kinds of relief intact.
+            float contact = stamp.w * weight;
+            d = (d > 0 || contact > 0) ? max(d, contact) : min(d, contact);
         }
         pc.destination.Get().metres[index] = d;
         // The RT mesh shares the raster triangulation. Only interior Y moves.
@@ -66,7 +69,7 @@ void mainCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
             uint vertex = (id.y + 1u) * (pc.side + 2u) + id.x + 1u;
             pc.positions.Get().xyz[3u * vertex + 1u] = -d;
         }
-        if (d > 0) InterlockedOr(occupied, 1u);
+        if (d != 0) InterlockedOr(occupied, 1u);
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0) {
