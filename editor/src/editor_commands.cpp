@@ -158,6 +158,11 @@ void EditorApp::ReadSharedMatAttr(uint32_t matWorld,
                tour::kMaterialFlagClothSheen) != 0
                   ? 1.0
                   : 0.0;
+    else if (attr == "skinDualLobe")
+        num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+               tour::kMaterialFlagSkinDualLobe) != 0
+                  ? 1.0
+                  : 0.0;
     else if (attr == "contactShadows")
         num = (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
                tour::kMaterialFlagReceiveContactShadows) != 0
@@ -233,9 +238,10 @@ void EditorApp::WriteSharedMatAttr(uint32_t matWorld,
         mat->doubleSided = (num != 0.0);
     else if (attr == "castsShadows")
         mat->castsShadows = (num != 0.0);
-    else if (attr == "contactShadows" || attr == "clothSheen") {
+    else if (attr == "contactShadows" || attr == "clothSheen" || attr == "skinDualLobe") {
         const uint32_t bit = attr == "contactShadows" ? tour::kMaterialFlagReceiveContactShadows
-                                                      : tour::kMaterialFlagClothSheen;
+                           : attr == "clothSheen" ? tour::kMaterialFlagClothSheen
+                                                  : tour::kMaterialFlagSkinDualLobe;
         uint32_t flags = tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w);
         flags = num != 0.0 ? (flags | bit) : (flags & ~bit);
         mat->values.emissiveFactor.w = tour::MaterialFlagsToWord(flags);

@@ -3783,12 +3783,14 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.doubleSided = (c.number != 0.0);
     else if (at == "castsShadows")
         mat.castsShadows = (c.number != 0.0);
-    else if (at == "contactShadows")
-        // The receive-contact-shadows flag bit (the emissiveFactor.w
-        // flags word - see mesh.h); 1 = receive, 0 = opt out.
+    else if (at == "contactShadows" || at == "clothSheen" || at == "skinDualLobe") {
+        const uint32_t bit = at == "contactShadows" ? kMaterialFlagReceiveContactShadows
+                           : at == "clothSheen"     ? kMaterialFlagClothSheen
+                                                    : kMaterialFlagSkinDualLobe;
+        const uint32_t flags = MaterialFlagsFromWord(mat.values.emissiveFactor.w);
         mat.values.emissiveFactor.w =
-            MaterialFlagsToWord((c.number != 0.0) ? kMaterialFlagReceiveContactShadows : 0u);
-    else if (at == "farVertexLit")
+            MaterialFlagsToWord(c.number != 0.0 ? (flags | bit) : (flags & ~bit));
+    } else if (at == "farVertexLit")
         mat.shaderLod.allowFarVertexLit = (c.number != 0.0);
     else if (at == "farSpecular")
         mat.shaderLod.farQuality.specular = (c.number != 0.0);

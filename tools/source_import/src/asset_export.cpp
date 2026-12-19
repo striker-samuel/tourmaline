@@ -611,6 +611,7 @@ void WriteMaterialAsset(const std::filesystem::path& path,
     o << "castsShadows=" << (m.info.castsShadows ? 1 : 0) << "\n";
     o << "receiveContactShadows=" << (m.info.receiveContactShadows ? 1 : 0) << "\n";
     o << "clothSheen=" << (m.info.clothSheen ? 1 : 0) << "\n";
+    o << "skinDualLobe=" << (m.info.skinDualLobe ? 1 : 0) << "\n";
     const char* shading = (m.info.shadingModel == tour::ShadingModel::Unlit)    ? "unlit"
                           : (m.info.shadingModel == tour::ShadingModel::Masked) ? "masked"
                                                                                 : "lit";
@@ -725,6 +726,8 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.receiveContactShadows = std::atoi(val.c_str()) != 0;
         else if (key == "clothSheen")
             out.info.clothSheen = std::atoi(val.c_str()) != 0;
+        else if (key == "skinDualLobe")
+            out.info.skinDualLobe = std::atoi(val.c_str()) != 0;
         else if (key == "shading") {
             if (val == "unlit")
                 out.info.shadingModel = tour::ShadingModel::Unlit;
@@ -1619,6 +1622,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         m.info.castsShadows = mat.castsShadows;
         m.info.receiveContactShadows = mat.receiveContactShadows;
         m.info.clothSheen = mat.clothSheen;
+        m.info.skinDualLobe = mat.skinDualLobe;
         m.info.normalScale = mat.normalTex ? mat.normalTex->scaleOrStrength : 1.0f;
         m.info.occlusionStrength = mat.occlusionTex ? mat.occlusionTex->scaleOrStrength : 1.0f;
 
@@ -2753,6 +2757,7 @@ tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& clus
     info.castsShadows = m.info.castsShadows;
     info.receiveContactShadows = m.info.receiveContactShadows;
     info.clothSheen = m.info.clothSheen;
+    info.skinDualLobe = m.info.skinDualLobe;
     // Texture refs: image files beside the .material (the URI IS the POSIX
     // file path). Failures bind the BUILT-IN pink error texture
     // (editor://error_texture) instead of leaving the slot empty: a

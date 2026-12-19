@@ -4407,6 +4407,13 @@ void TestMaterialContactFlag() {
         Check(tour::MaterialFlagsFromWord(matOff->values.emissiveFactor.w) == 0u,
               "contactflag import bit off");
     }
+    tour::MaterialCreateInfo skin{};
+    skin.skinDualLobe = true;
+    const auto skinHandle = cluster->CreateMaterial(skin);
+    const tour::Material* skinMat = cluster->materials.get(skinHandle);
+    Check(skinMat && tour::MaterialFlagsFromWord(skinMat->values.emissiveFactor.w) ==
+                         (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+          "skin import preserves contact shadows");
     // Tour attr: setMatAttr contactShadows 0 opts out; the emissive
     // write in the SAME tour must not resurrect or clear anything.
     {
@@ -4430,6 +4437,26 @@ void TestMaterialContactFlag() {
         Check(mat && mat->values.emissiveFactor.x == 1.0f && mat->values.emissiveFactor.y == 0.5f &&
                   mat->values.params2.z == 4.0f,
               "contactflag emissive applied");
+    }
+    {
+        std::ofstream f(TempTour(), std::ios::binary | std::ios::trunc);
+        f << "setMatAttr -m " << mOff.index() << " -at skinDualLobe -v 1;\n"
+          << "setMatAttr -m " << mOff.index() << " -at contactShadows -v 1;\n"
+          << "setMatAttr -m " << skinHandle.index() << " -at skinDualLobe -v 0;\n";
+        f.close();
+        tour::Doc doc;
+        std::string err;
+        std::vector<std::string> warns;
+        Check(tour::LoadTour(TempTour(), doc, err, &warns), "skin tour parse");
+        Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "skin tour replay");
+        const auto* enabled = cluster->materials.get(cluster->materials.getHandle(mOff.index()));
+        const auto* disabled = cluster->materials.get(cluster->materials.getHandle(skinHandle.index()));
+        Check(enabled && tour::MaterialFlagsFromWord(enabled->values.emissiveFactor.w) ==
+                             (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+              "contact edit preserves skin");
+        Check(disabled && tour::MaterialFlagsFromWord(disabled->values.emissiveFactor.w) ==
+                              tour::kMaterialFlagReceiveContactShadows,
+              "skin opt-out preserves contact");
     }
     // And back on, with another emissive edit in the same tour: the
     // emissive write must PRESERVE the live flag word (the regression
