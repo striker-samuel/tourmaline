@@ -69,10 +69,8 @@ inline constexpr std::array transform = {
     Descriptor{"node.visibility", "Visibility", Kind::Boolean},
     Descriptor{"node.static", "Static", Kind::Boolean},
     Descriptor{"node.lightmap", "Bake lightmaps", Kind::Boolean},
-    Descriptor{"node.noLightmap", "Exclude lightmaps", Kind::Boolean},
     Descriptor{"node.ditherCloseup", "Dither closeup", Kind::Boolean},
     Descriptor{"node.volumetricShadow", "Volumetric shadow", Kind::Boolean},
-    Descriptor{"node.ignoreSdfBake", "Ignore SDF bake", Kind::Boolean},
     Descriptor{"node.environment", "Environment node", Kind::Boolean},
     Descriptor{"node.material", "Material", Kind::Resource},
 };
@@ -149,13 +147,13 @@ inline constexpr std::array types = {
     Type{NodeType::Locator, "locator", transform},
 };
 
-inline const Type* FindType(NodeType type) {
+inline constexpr const Type* FindType(NodeType type) {
     for (const Type& t : types)
         if (t.id == type)
             return &t;
     return nullptr;
 }
-inline const Descriptor* Find(NodeType type, std::string_view path) {
+inline constexpr const Descriptor* Find(NodeType type, std::string_view path) {
     const Type* t = FindType(type);
     if (!t)
         return nullptr;

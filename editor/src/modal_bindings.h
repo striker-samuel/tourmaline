@@ -26,8 +26,6 @@ enum class EditorMode : int;
 inline constexpr uint8_t kScopeGlobal = 1u << 0;
 inline constexpr uint8_t kScopeLayout = 1u << 1;
 inline constexpr uint8_t kScopeLighting = 1u << 2;
-inline constexpr uint8_t kScopeTest = 1u << 3;
-inline constexpr uint8_t kScopeProfile = 1u << 4;
 
 struct ModalBindingDef {
     int key = 0;        // TOUR_KEY_* / tour::Key (see input.h)

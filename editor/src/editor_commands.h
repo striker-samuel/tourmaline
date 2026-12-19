@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "scene_terrain.h"
 // Editor CRUD command stack (Maya-style): every scene edit is a command
 // with an exact inverse, giving unlimited undo/redo. The stack IS the
 // document: saving writes commands[0..cursor] to the .tour ASCII file
@@ -218,6 +219,7 @@ struct EditCmd {
     glm::vec4 beforeVec4{0.0f};
     double beforeNum = 0.0;
     bool beforeFlag = false, afterFlag = false;
+    bool beforeExclusion = false;         // exact undo of enabling a legacy-excluded lightmap
     uint32_t beforeMaterial = UINT32_MAX; // AssignMaterial undo (world idx)
     uint32_t beforeParent = UINT32_MAX;   // Parent undo (world id)
     // CreateLight payload (live-world domain: type 1 = point, 2 = spot;
@@ -349,6 +351,7 @@ struct EditCmd {
     // sample box (row-major, x-major within rows), captured at first
     // forward execution and reused by undo. Box coords are inclusive
     // global-grid sample indices.
+    std::vector<TerrainChange> landscapePatch;
     std::string terrainOp;
     std::vector<float> terrainBefore;
     uint32_t terrainBoxX0 = 0, terrainBoxZ0 = 0;

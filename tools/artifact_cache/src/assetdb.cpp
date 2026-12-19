@@ -151,7 +151,7 @@ std::string BakeSidecarKind(const std::string& assetPath) {
     // field ("model", "bake", ...) — "bake" is the bake-asset writer's
     // importer tag on files that always carry an explicit kind=, so it
     // never reaches here with meaning; pass it through harmlessly.
-    if (importer == "gicook" || importer == "lmcook")
+    if (importer == "gicook" || importer == "lmcook" || importer == "terrain")
         return importer;
     return {};
 }

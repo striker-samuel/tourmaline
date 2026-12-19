@@ -14,9 +14,6 @@
 //     once per frame.
 //   - Keys are skipped while ImGui wants the keyboard (typing into a
 //     field) or while the Q radial popup is open (it owns 1/2/3).
-//   - PROFILE is a stub: the mode + dispatch + OnModeEnter/OnModeExit
-//     hooks exist and one placeholder binding proves the path; capture /
-//     frame-stats bindings land in kModalBindings later.
 //
 // Adding a binding: write a tiny handler below, declare it in
 // editor_app.h next to the others, append one row to kModalBindings.
@@ -58,22 +55,9 @@ tour::KeyChord ModalChord(const ModalBindingDef& binding) {
 void EditorApp::SetMode(EditorMode m) {
     if (m == m_mode)
         return;
-    OnModeExit(m_mode);
+    ActivateTool(Tool::Select);
     m_mode = m;
-    Log(std::string("Mode: ") + EditorModeName(m) +
-        " (1 LAYOUT / 2 LIGHTING / 3 TEST / 4 PROFILE)");
-    OnModeEnter(m);
-}
-
-void EditorApp::OnModeEnter(EditorMode m) {
-    // PROFILE wiring point: start the Optick capture / show the frame
-    // stats overlay from here when that work lands.
-    if (m == EditorMode::Profile)
-        Log("PROFILE mode is a stub: bindings + capture come later.");
-}
-
-void EditorApp::OnModeExit(EditorMode) {
-    // PROFILE wiring point: stop the capture when leaving Profile.
+    Log(std::string("Mode: ") + EditorModeName(m));
 }
 
 namespace {
@@ -101,10 +85,6 @@ bool ModalBindingApplies(const ModalBindingDef& b, EditorMode mode) {
         return (b.scopes & kScopeLayout) != 0;
     case EditorMode::Lighting:
         return (b.scopes & kScopeLighting) != 0;
-    case EditorMode::Test:
-        return (b.scopes & kScopeTest) != 0;
-    case EditorMode::Profile:
-        return (b.scopes & kScopeProfile) != 0;
     }
     return false;
 }
@@ -125,7 +105,7 @@ int EditorApp::ValidateModalBindings() {
             if (!b.run || a.key != b.key || a.mods != b.mods)
                 continue;
             bool common = false;
-            for (int m = 0; m < 4 && !common; ++m) {
+            for (int m = 0; m < 2 && !common; ++m) {
                 const EditorMode mode = EditorMode(m);
                 common = ModalBindingApplies(a, mode) && ModalBindingApplies(b, mode);
             }
@@ -303,25 +283,10 @@ void EditorApp::UpdateModalInput() {
          "."},
         {::tour::TOUR_KEY_C,
          0,
-         kScopeLayout | kScopeLighting | kScopeProfile,
+         kScopeGlobal,
          &EditorApp::ModalWorldMap,
          "show / hide world map",
          "C"},
-        // TEST: verify (old kTest table).
-        {::tour::TOUR_KEY_C, 0, kScopeTest, &EditorApp::ModalCook, "cook to .pak", "C"},
-        {::tour::TOUR_KEY_T,
-         0,
-         kScopeTest,
-         &EditorApp::ModalTexModeCycle,
-         "textures: residency mode",
-         "T"},
-        // PROFILE: stub (old kProfile table).
-        {::tour::TOUR_KEY_O,
-         0,
-         kScopeProfile,
-         &EditorApp::ModalProfileStub,
-         "profile: placeholder",
-         "O"},
         // GLOBAL: mode switches, App-parity debug views (F1/F2/F3/F4/F5/
         // F6/F9/F10/F11 — the same keys the standalone App uses, wired
         // straight through to the editor passes), window toggles and
@@ -329,8 +294,6 @@ void EditorApp::UpdateModalInput() {
         // wireframe belongs to Z in Layout mode.
         {::tour::TOUR_KEY_1, 0, kScopeGlobal, &EditorApp::ModalModeLayout, "mode: LAYOUT", "1"},
         {::tour::TOUR_KEY_2, 0, kScopeGlobal, &EditorApp::ModalModeLighting, "mode: LIGHTING", "2"},
-        {::tour::TOUR_KEY_3, 0, kScopeGlobal, &EditorApp::ModalModeTest, "mode: TEST", "3"},
-        {::tour::TOUR_KEY_4, 0, kScopeGlobal, &EditorApp::ModalModeProfile, "mode: PROFILE", "4"},
         {::tour::TOUR_KEY_F1, 0, kScopeGlobal, &EditorApp::ModalViewLit, "view: lit", "F1"},
         {::tour::TOUR_KEY_F2, 0, kScopeGlobal, &EditorApp::ModalViewUnlit, "view: unlit", "F2"},
         {::tour::TOUR_KEY_F3,
@@ -473,11 +436,6 @@ void EditorApp::UpdateModalInput() {
     }
     // (master list above; the per-mode tables are gone — every row
     // lives in kModalBindings exactly once with its scope bits).
-    // TEST: verify (cook / run in App / debug views / tex residency).
-    // PROFILE: perf capture (STUB). Architecture only for now: the table
-    // + dispatch + OnModeEnter hook prove the path; Optick capture /
-    // frame-stat bindings land here later.
-
     // A key fires at most once per frame (even if two rows list it).
     // Single pass over the central registry: a row fires when it
     // belongs to the active mode (or is global) with an exact
@@ -504,13 +462,6 @@ void EditorApp::ModalModeLayout() {
 void EditorApp::ModalModeLighting() {
     SetMode(EditorMode::Lighting);
 }
-void EditorApp::ModalModeTest() {
-    SetMode(EditorMode::Test);
-}
-void EditorApp::ModalModeProfile() {
-    SetMode(EditorMode::Profile);
-}
-
 // ---- global handlers ----
 
 void EditorApp::ModalViewLit() {
@@ -530,6 +481,8 @@ void EditorApp::ModalFrameHistogramToggle() {
 }
 
 void EditorApp::ModalVpLayoutToggle() {
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
+        return;
     m_vpLayout = (m_vpLayout == 0) ? 1 : 0;
     // Single layout shows viewport 0 only: make it the current one so
     // the active camera/view-mode/inspector track the visible panel.
@@ -552,6 +505,9 @@ void EditorApp::ModalCommandPalette() {
 }
 
 void EditorApp::ModalUiToggle() {
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
+        return;
+    m_dockStageDetached = false;
     m_uiMode = !m_uiMode;
     // When restoring the workspace, recapture the viewport dock content
     // instead of trusting a rect left over from fullscreen rendering.
@@ -666,11 +622,29 @@ void EditorApp::ModalToggleVisibility() {
 }
 
 void EditorApp::ModalUndo() {
-    if (!m_ecotopes.undo())
+    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+        return;
+    if (m_tool == Tool::Scatter) {
+        if (m_placement.undo()) {
+            MarkPlacementDirty();
+            AutosaveTour();
+        }
+        return;
+    }
+    if (m_tool == Tool::Sculpt || !m_ecotopes.undo())
         Undo();
 }
 void EditorApp::ModalRedo() {
-    if (!m_ecotopes.redo())
+    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+        return;
+    if (m_tool == Tool::Scatter) {
+        if (m_placement.redo()) {
+            MarkPlacementDirty();
+            AutosaveTour();
+        }
+        return;
+    }
+    if (m_tool == Tool::Sculpt || !m_ecotopes.redo())
         Redo();
 }
 void EditorApp::ModalExportProject() {
@@ -694,6 +668,14 @@ void EditorApp::ModalEscape() {
     if (TaskWindowBlocking() || m_selRadialOpen ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         return;
+    if (m_transposeDrag || m_gizmoDragging || m_vpBoxDragging || m_brushPressed) {
+        CancelGesture();
+        return;
+    }
+    if (m_tool != Tool::Select) {
+        ActivateTool(Tool::Select);
+        return;
+    }
     if (m_ecotopes.cancel())
         return;
     if (m_tourDirty || m_ecotopes.dirty())
@@ -705,16 +687,16 @@ void EditorApp::ModalEscape() {
 // ---- layout handlers ----
 
 void EditorApp::ModalGizmoTranslate() {
-    m_gizmoMode = GizmoMode::Translate;
+    ChooseTransform(GizmoMode::Translate);
 }
 void EditorApp::ModalGizmoRotate() {
-    m_gizmoMode = GizmoMode::Rotate;
+    ChooseTransform(GizmoMode::Rotate);
 }
 void EditorApp::ModalGizmoScale() {
-    m_gizmoMode = GizmoMode::Scale;
+    ChooseTransform(GizmoMode::Scale);
 }
 void EditorApp::ModalGizmoCycle() {
-    m_gizmoMode = GizmoMode((int(m_gizmoMode) + 1) % 3);
+    ChooseTransform(GizmoMode((int(m_gizmoMode) + 1) % 3));
 }
 
 void EditorApp::ModalSelRadial() {
@@ -971,12 +953,7 @@ void EditorApp::ModalSunIntensityPos() {
     Log(buf);
 }
 
-// ---- test handlers ----
-
-void EditorApp::ModalCook() {
-    CookToPak();
-} // guards + logs inside
-
+// ---- debug views ----
 void EditorApp::ModalViewMeshlets() {
     ActiveViewMode() = ViewMode::Meshlets;
     if (!m_meshletDebugHasData && !EnsureMeshletDebug())
@@ -999,21 +976,6 @@ void EditorApp::ModalViewLods() {
 
 void EditorApp::ModalViewPom() {
     ActiveViewMode() = ViewMode::Pom;
-}
-
-void EditorApp::ModalTexModeCycle() {
-    static const char* kTexModeNames[3] = {
-        "streaming (distance demand)", "coarsest mip only", "full (reimport)"};
-    m_texMode = TexMode((int(m_texMode) + 1) % 3);
-    Log(std::string("Texture mode: ") + kTexModeNames[int(m_texMode)]);
-    ApplyTexMode(); // reimports glTF scenes; pak guard logs inside
-}
-
-// ---- profile handlers (stub) ----
-
-void EditorApp::ModalProfileStub() {
-    Log("PROFILE: placeholder binding (architecture stub) — Optick "
-        "capture + frame stats land here.");
 }
 
 } // namespace editor

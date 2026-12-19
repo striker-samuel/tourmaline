@@ -13,7 +13,8 @@ beside the Viewport, and the Console shares the Assets dock. **Window →
 Reset dock layout** applies this arrangement to an existing installation.
 The editor otherwise keeps the saved layout. Resize a splitter to change
 panel widths. Drag a tab to undock it. Use **I** to hide or restore panels,
-**V** for quad view and **C** for the map outside Test mode.
+**V** for quad view and **C** for the map. **1** selects Layout and **2**
+selects Lighting. Geometry actions live under **Edit → Geometry**.
 
 Use **Find command**, **Ctrl+K** or **Ctrl+Shift+P** to open the command
 palette. Search by name, shortcut, alias or abbreviated spelling. Multiple
@@ -28,6 +29,31 @@ search filters the current directory or collection. Commas separate
 alternatives and a leading minus excludes a term. Tool Settings adjusts
 gizmo space, pivot and size. Hold Shift while dragging to snap. The move
 increment also sets the grid spacing.
+
+## Terrain and viewport tools
+
+Open the project, then double-click the scene in Assets. The editor resolves
+the scene's terrain GUID through the project asset database. To attach a
+terrain to a scene, double-click a `.terrain` asset or use **Attach terrain
+to scene** on its context menu. Store the descriptor next to `terrain.meta`
+and its height and mask PNGs. Move the whole directory with its GUID sidecar.
+A descriptor starts with `terrain 1`. The two optional lines are
+`water <height>` and `view <target-x> <target-z> <distance> <yaw> <pitch>`.
+Angles are in degrees. The editor samples target Y from the heightfield.
+The scene stores the grid width and sparse height edits in row-major order.
+This is source editing. Runtime terrain packages still use the terrain cooker.
+
+Click the landscape to set the orbit center and navigation distance.
+Choose **Brush** and select Raise, Lower, Flatten, Smooth, Scatter or
+Erase scatter in Tool Settings. Sculpting updates the live renderer on
+release. A new scatter graph binds to the selected terrain group or the
+scene heightfield. An existing graph keeps its domain. While Scatter is
+active, undo and redo act on the placement graph.
+
+Select a node and choose **Trans**. Drag away from the three handles to
+draw a new line. Drag the base to move the line, Ctrl-drag the tip to
+resize it or drag the middle to transform the node. **W**, **E** and **R**
+choose move, rotate and scale. **Esc** cancels a drag or leaves the tool.
 
 ## Adding commands
 

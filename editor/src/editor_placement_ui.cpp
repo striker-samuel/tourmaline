@@ -97,8 +97,13 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
         return attr::Float(label, v, knob.step, knob.min, knob.max, knob.format, hint);
     }
     case dg::KnobType::Vec2:
-        return attr::Vec2(label, std::get<placement::Float2>(value).data(), knob.step,
-                          knob.min, knob.max, knob.format, hint);
+        return attr::Vec2(label,
+                          std::get<placement::Float2>(value).data(),
+                          knob.step,
+                          knob.min,
+                          knob.max,
+                          knob.format,
+                          hint);
     case dg::KnobType::Vec3:
         return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
     case dg::KnobType::IVec2: {
@@ -106,7 +111,10 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
         ImGui::SetNextItemWidth(-1.0f);
         const bool changed = ImGui::DragInt2(attr::Id(label).c_str(),
                                              std::get<placement::Int2>(value).data(),
-                                             knob.step, int(knob.min), int(knob.max), knob.format);
+                                             knob.step,
+                                             int(knob.min),
+                                             int(knob.max),
+                                             knob.format);
         if (hint && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", hint);
         return changed;
@@ -526,13 +534,9 @@ void EditorApp::DrawPlacementGraph() {
         ImGui::Checkbox("Rejected", &m_placement.showRejected);
         DrawBrushPresetControls(true);
         if (doc) {
-            if (ImGui::Checkbox("Paint GPU instancer density", &m_paintScatter)) {
-                if (m_paintScatter) {
-                    EnsureScatterMaskGraph();
-                    m_paintTerrain = false;
-                } else
-                    m_scatterPaintLast = glm::vec2(-1e9f, -1e9f);
-            }
+            bool paint = m_tool == Tool::Scatter;
+            if (ImGui::Checkbox("Paint GPU instancer density", &paint))
+                ActivateTool(paint ? Tool::Scatter : Tool::Select);
             ImGui::SameLine();
             ImGui::Checkbox("Erase", &m_eraseScatter);
             ImGui::DragFloat(
@@ -903,13 +907,14 @@ void EditorApp::DrawPlacementGraph() {
                             pp.proto,
                             idb);
                 // Re-evaluate the field program at this point: per-node values.
-                ::tour::DomainSample s = (pv.domainKind == ::tour::DomainKind::Grid)
-                                     ? pv.grid.sample(pp.id, pp.candidate)
-                                     : (pv.domainKind == ::tour::DomainKind::Heightfield
-                                            ? pv.terrainDom.sample(pp.id)
-                                            : (pv.domainKind == ::tour::DomainKind::PointCloud
-                                                   ? pv.pointCloud.sample(pp.candidate)
-                                                   : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
+                ::tour::DomainSample s =
+                    (pv.domainKind == ::tour::DomainKind::Grid)
+                        ? pv.grid.sample(pp.id, pp.candidate)
+                        : (pv.domainKind == ::tour::DomainKind::Heightfield
+                               ? pv.terrainDom.sample(pp.id)
+                               : (pv.domainKind == ::tour::DomainKind::PointCloud
+                                      ? pv.pointCloud.sample(pp.candidate)
+                                      : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
                 std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
@@ -961,6 +966,7 @@ void EditorApp::DrawPlacementOverlay() {
         RefreshPlacementPreview();
     if (!pv.ok)
         return;
+    const auto origin = ImGui::GetMainViewport()->Pos;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const auto protoColor = [](uint32_t proto, int alpha) {
         const float hue = std::fmod(float(proto) * 0.23f + 0.33f, 1.0f);
@@ -982,12 +988,12 @@ void EditorApp::DrawPlacementOverlay() {
             // to draw over the view through the eye-plane-only test.
             if (c.z < 0.0f || c.z > c.w)
                 return false;
-            out.x = vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = origin.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = origin.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        dl->PushClipRect(ImVec2(vp.rect.x, vp.rect.y),
-                         ImVec2(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
+        dl->PushClipRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
+                         ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
                          true);
         // Rejected first (under), then accepted.
         if (m_placement.showRejected) {
@@ -1012,7 +1018,8 @@ void EditorApp::DrawPlacementOverlay() {
             }
         }
         // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
-        if (pv.domainKind == ::tour::DomainKind::Grid || pv.domainKind == ::tour::DomainKind::Heightfield) {
+        if (pv.domainKind == ::tour::DomainKind::Grid ||
+            pv.domainKind == ::tour::DomainKind::Heightfield) {
             float x0, z0, x1, z1, y;
             if (pv.domainKind == ::tour::DomainKind::Grid) {
                 const ::tour::GridDomain& g = pv.grid;

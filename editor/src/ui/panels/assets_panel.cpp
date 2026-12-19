@@ -1081,6 +1081,8 @@ void EditorApp::DrawAssetsPanel() {
                     clearAssetSelection();
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
+                } else if (std::filesystem::path(e.abs.Str()).extension() == ".terrain") {
+                    AttachTerrainAsset(e.abs.Str());
                 } else if (isOpenable(e.abs.Str())) {
                     if (!m_cookRunning)
                         OpenAnySceneFile(e.abs.Str());
@@ -1140,6 +1142,10 @@ void EditorApp::DrawAssetsPanel() {
                                         (smvk::assets::IsMeshSourceFile(fs::path(e.abs.Str())) ||
                                          assetExt == ".texture")))
                     ReimportAsset(e.abs.Str());
+                if (assetExt == ".terrain" &&
+                    ImGui::MenuItem(
+                        "Attach terrain to scene", nullptr, false, m_world && !m_cookRunning))
+                    AttachTerrainAsset(e.abs.Str());
                 if (assetExt == ".tour" &&
                     ImGui::MenuItem(
                         "Edit in main editor", nullptr, false, m_fullPrefabParentSnapshot.empty()))

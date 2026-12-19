@@ -1190,6 +1190,12 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
             f << " -occluder " << Quote(uuid);
         f << ";\n";
     }
+    if (!doc.terrainGuid.empty()) {
+        f << "terrainAsset -guid " << doc.terrainGuid << " -width " << doc.terrainWidth << " ;\n";
+        for (auto [index, height] : doc.terrainHeights)
+            f << "terrainHeight -n " << index << " -v " << height << " ;\n";
+    }
+
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification, doc-level state like the pool imports above. The
     // bake owner upserts these at bake time; the -ref indices are the
@@ -2176,6 +2182,33 @@ bool LoadTourFromString(const std::string& text,
                 }
             doc.lightCookieBakes.push_back(std::move(bake));
             continue;
+        }
+        if (verb == "terrainAsset" || verb == "terrainHeight") {
+            auto number = [](const std::string& token, uint32_t& result) {
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, result);
+                return parsed.ec == std::errc{} && parsed.ptr == end;
+            };
+            if (!toks.back().empty() && toks.back().back() == ';')
+                toks.back().pop_back();
+            uint32_t index = 0, value = 0;
+            if (verb == "terrainAsset" && doc.terrainGuid.empty() && toks.size() == 5 &&
+                toks[1] == "-guid" && toks[2].size() == 32 &&
+                toks[2].find_first_not_of("0123456789abcdefABCDEF") == std::string::npos &&
+                toks[3] == "-width" && number(toks[4], value) && value && value <= 65535) {
+                doc.terrainGuid = toks[2];
+                doc.terrainWidth = value;
+                continue;
+            }
+            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" &&
+                number(toks[2], index) && index < doc.terrainWidth * doc.terrainWidth &&
+                (doc.terrainHeights.empty() || index > doc.terrainHeights.back().first) &&
+                toks[3] == "-v" && number(toks[4], value) && value <= 65535) {
+                doc.terrainHeights.emplace_back(index, uint16_t(value));
+                continue;
+            }
+            err = "line " + std::to_string(lineNo) + ": invalid or duplicate " + verb;
+            return false;
         }
         if (verb == "giAsset") {
             // giAsset -kind world|givolume|captures [-ref <k>] -source "<vfs>"
@@ -3785,7 +3818,7 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.castsShadows = (c.number != 0.0);
     else if (at == "contactShadows" || at == "clothSheen" || at == "skinDualLobe") {
         const uint32_t bit = at == "contactShadows" ? kMaterialFlagReceiveContactShadows
-                           : at == "clothSheen"     ? kMaterialFlagClothSheen
+                             : at == "clothSheen"   ? kMaterialFlagClothSheen
                                                     : kMaterialFlagSkinDualLobe;
         const uint32_t flags = MaterialFlagsFromWord(mat.values.emissiveFactor.w);
         mat.values.emissiveFactor.w =
@@ -4325,6 +4358,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
             if (scene.lightmap.size() != scene.hierarchy.size())
                 scene.lightmap.assign(scene.hierarchy.size(), 0);
             scene.lightmap[target] = c.flag ? 1 : 0;
+            if (c.flag)
+                ClearNoLightmap(scene, int(target));
             break;
         }
         case Verb::SetDitherCloseup: {

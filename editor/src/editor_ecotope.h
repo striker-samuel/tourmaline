@@ -4,6 +4,7 @@
 #pragma once
 
 #include "editor_brush_presets.h"
+#include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_pack.h>
 
@@ -14,6 +15,11 @@
 #include <vector>
 
 namespace editor::ecotope {
+
+// Read the source tiles once into the renderer's packed layout.
+void LoadTerrainSource(const std::filesystem::path& directory,
+                       smvk::terrain::TerrainHField& field,
+                       std::vector<std::vector<uint8_t>>& masks);
 
 enum class Mode { Paint, Smooth, Restore };
 struct Brush {

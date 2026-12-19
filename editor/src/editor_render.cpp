@@ -286,9 +286,6 @@ bool EditorApp::EnsureDepth(smvk::Extent2D extent) {
         m_depth.extent.height == extent.height)
         return true;
     m_depthSampleReady = false;
-    m_scatterDepthHasSample = false;
-    m_scatterDepthCacheValid = false;
-    m_scatterScreenPointValid = false;
     smvk::DepthDesc desc{};
     desc.format = m_swapchain->GetDepthFormat();
     desc.name = "editorDepth";
@@ -296,34 +293,6 @@ bool EditorApp::EnsureDepth(smvk::Extent2D extent) {
     desc.logicalName = "editorDepthLogical";
     desc.transferSrc = true;
     return m_depth.Ensure(*m_context, *m_rendergraph, extent, desc);
-}
-
-void EditorApp::ResolveScatterDepthSample() {
-    if (m_scatterDepthTicket == 0 || !m_context)
-        return;
-    float depth = 0.0f;
-    if (!m_context->PollDepthPixelDownload(m_scatterDepthTicket, depth))
-        return;
-    m_scatterDepthTicket = 0;
-    glm::vec3 hit{};
-    const bool valid = m_scatterDepthPendingViewport >= 0 &&
-                       UnprojectViewportDepthPoint(m_scatterDepthPendingPixel.x,
-                                                   m_scatterDepthPendingPixel.y,
-                                                   depth,
-                                                   m_scatterDepthPendingViewProj,
-                                                   m_scatterDepthPendingViewportSize,
-                                                   hit);
-    m_scatterDepthCacheValid = valid;
-    if (valid) {
-        m_scatterScreenPoint = hit;
-        m_scatterScreenPointViewport = m_scatterDepthPendingViewport;
-        m_scatterScreenPointValid = true;
-        StampScatterHit(hit,
-                        m_scatterDepthPendingStrengthScale,
-                        m_scatterDepthPendingRadiusScale,
-                        m_scatterDepthPendingEraser);
-    }
-    m_scatterDepthPendingViewport = -1;
 }
 
 void EditorApp::UpdateFrameData(uint32_t flight) {
@@ -918,7 +887,8 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
         ViewportRect r = StageViewportRect(area, i, m_vpLayout);
         m_viewports[i].rect = r;
         m_viewports[i].hovered = mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h;
-        if (m_viewports[i].hovered)
+        if (m_viewports[i].hovered && !m_gizmoDragging && !m_transposeDrag && !m_vpBoxDragging &&
+            m_dragVp < 0)
             m_activeVp = i;
     }
     // Central-rect member (legacy consumers: inset strip, overlay, chrome).
@@ -2099,15 +2069,16 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
 
     UpdateCamera(delta_time_s);
     // vi-style modal keys (editor_modal.cpp): the ACTIVE mode's keymap
-    // (LAYOUT/LIGHTING/TEST/PROFILE; 1-4 switch from any mode) interprets
+    // (Layout/Lighting; 1-2 switch from any mode) interprets
     // keys, with a global fallback table (mode switches, shading F1-F3,
     // undo/redo/save, window toggles). Skipped while ImGui wants the
     // keyboard (typing) or the Q radial popup is open.
+    const bool previousUi = m_uiMode;
     const int previousLayout = m_vpLayout;
     UpdateModalInput();
     // V can expose three panels after the input hit test. Resolve their
     // rects before building projections, render areas and viewports.
-    if (m_vpLayout != previousLayout)
+    if (previousUi != m_uiMode || m_vpLayout != previousLayout)
         ComputeViewportRects(extent);
 
     // Per-flight slot: fb.frameIndex is the fence-gated in-flight index
@@ -2149,8 +2120,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                              InsetStrip(m_viewports[0].rect, insetXAbs).width != 0;
     const bool inInset = insetActive && m_activeVp == 0 && lmx >= float(insetXAbs) - vp.x;
     const BrushPointerInput brushPointer = GetBrushPointerInput();
-    if (brushPointer.released)
-        m_scatterStrokeReleasePending = true;
     const EditorViewport& brushVp = m_viewports[brushPointer.viewport];
     uint32_t brushInsetXAbs = 0;
     const bool brushInsetActive = SecondViewActive() && m_vpLayout == 0 &&
@@ -2173,26 +2142,13 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         brushPointer.pen && m_penPressureToRadius
             ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
             : 1.0f;
-    m_scatterScreenPointValid = false;
-    ResolveScatterDepthSample();
-
-    // Viewports keep the mesh/face/vertex click + rubber-band box.
-    // ---- terrain height painting --------------------------------------
-    // Paint mode replaces the pointer press path entirely: no box select, no
-    // gizmo grab, no picking. One stamp per click; drags stamp at
-    // radius-spaced intervals along the surface.
-    const bool scatterPainting = m_world && m_paintScatter && brushAllowed;
-    const bool painting = m_world && m_paintTerrain && !m_paintScatter && brushAllowed;
-    if (!scatterPainting) {
-        m_scatterDepthHasSample = false;
-        m_scatterDepthCacheValid = false;
-    }
+    const bool continuingTransform = m_gizmoDragging || m_transposeDrag;
     // Three independent drags: width on the horizontal construction
     // plane, depth on the same plane, then height in screen space.
     // This branch owns LMB while armed (no pick, box select or gizmo).
-    if (m_volumeBrushArmed && m_world) {
+    if (m_tool == Tool::Volume && m_world) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            m_volumeBrushArmed = false;
+            ActivateTool(Tool::Select);
             m_volumeBrushDragging = false;
             m_volumeBrushStage = 0;
         } else {
@@ -2277,82 +2233,46 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 }
             }
         }
-    } else if (scatterPainting) {
-        if (brushPointer.pressed)
-            m_scatterPaintLast = glm::vec2(-1e9f, -1e9f);
-        glm::vec3 hit{};
-        bool valid = false;
-        m_scatterScreenPointValid = false;
-        if (brushPointer.inViewport) {
-            const ViewportRect& brushRect = brushVp.rect;
-            const float pixelDistance =
-                glm::distance(glm::vec2(brushPointer.x, brushPointer.y), m_scatterDepthSamplePixel);
-            const bool moved = pixelDistance >= 2.0f;
-            const bool due = brushPointer.pressed || !m_scatterDepthHasSample ||
-                             brushPointer.viewport != m_scatterDepthSampleViewport ||
-                             (moved && (pixelDistance >= 8.0f ||
-                                        m_frameCounter >= m_scatterDepthSampleFrame + 2));
-            if (brushPointer.held && due && m_scatterDepthTicket == 0 && m_depth.Valid() &&
-                m_depthSampleReady && m_context) {
-                const uint32_t px = uint32_t(std::floor(brushRect.x + brushPointer.x));
-                const uint32_t py = uint32_t(std::floor(brushRect.y + brushPointer.y));
-                if (px < m_depth.extent.width && py < m_depth.extent.height) {
-                    m_scatterDepthTicket = m_context->SubmitDepthPixelDownload(
-                        m_depth.image, smvk::ImageLayout::DepthStencilAttachmentOptimal, px, py);
-                }
-                if (m_scatterDepthTicket != 0) {
-                    m_scatterDepthHasSample = true;
-                    m_scatterDepthSamplePixel = glm::vec2(brushPointer.x, brushPointer.y);
-                    m_scatterDepthSampleViewport = brushPointer.viewport;
-                    m_scatterDepthSampleFrame = m_frameCounter;
-                    m_scatterDepthPendingViewport = brushPointer.viewport;
-                    m_scatterDepthPendingPixel = glm::vec2(brushPointer.x, brushPointer.y);
-                    m_scatterDepthPendingViewportSize = glm::vec2(brushRect.w, brushRect.h);
-                    m_scatterDepthPendingViewProj = brushVp.viewProj;
-                    m_scatterDepthPendingStrengthScale = brushStrengthScale;
-                    m_scatterDepthPendingRadiusScale = brushRadiusScale;
-                    m_scatterDepthPendingEraser = brushPointer.eraser;
-                }
-            }
-            valid = brushPointer.held && m_scatterDepthCacheValid &&
-                    brushPointer.viewport == m_scatterScreenPointViewport;
-            if (valid)
-                hit = m_scatterScreenPoint;
+    } else if (BrushActive() && m_world) {
+        if (brushPointer.pressed && brushAllowed) {
+            m_brushPressed = true;
+            m_dragVp = brushPointer.viewport;
+            m_scatterPaintLast = m_paintLast = glm::vec2(-1e9f);
         }
-        m_scatterScreenPointValid = valid;
-        if (valid)
-            m_scatterScreenPoint = hit;
-    } else if (painting) {
-        // Fresh press always stamps (drag spacing applies within one
-        // stroke only).
-        if (brushPointer.pressed)
-            m_paintLast = glm::vec2(-1e9f, -1e9f);
-        if (brushPointer.held) {
-            const ViewportRect& brushRect = brushVp.rect;
-            const smvk::Extent2D vpExt{uint32_t(brushRect.w), uint32_t(brushRect.h)};
-            glm::vec3 rayOrigin;
-            const glm::vec3 rayDir =
-                MouseRay(brushPointer.x, brushPointer.y, vpExt, brushVp.viewProj, rayOrigin);
-            const uint32_t group = TerrainGroupOf(m_selected);
-            auto it = m_terrainGroups.find(group);
-            float tHit = 0.0f;
-            if (group != UINT32_MAX && it != m_terrainGroups.end() &&
-                tour::TerrainRaycast(it->second.data.heights, rayOrigin, rayDir, 5000.0f, tHit)) {
-                const glm::vec3 hit = rayOrigin + rayDir * tHit;
-                const glm::vec2 hitXZ(hit.x, hit.z);
+        glm::vec3 hit;
+        if (m_brushPressed && brushAllowed && m_dragVp == brushPointer.viewport &&
+            (brushPointer.held || brushPointer.pressed) &&
+            BrushHit(m_dragVp, brushPointer.x, brushPointer.y, hit)) {
+            if (m_tool == Tool::Scatter) {
+                StampScatterHit(hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
+            } else {
+                const glm::vec2 xz(hit.x, hit.z);
                 const float spacing =
-                    std::max(m_paintRadius * brushRadiusScale * m_paintStrokeSpacing, 0.1f);
-                if (m_paintLast.x < -1e8f || glm::length(hitXZ - m_paintLast) >= spacing) {
-                    PaintTerrainAt(rayOrigin,
-                                   rayDir,
-                                   brushStrengthScale,
-                                   brushRadiusScale,
-                                   brushPointer.eraser);
-                    m_paintLast = hitXZ;
+                    std::max(.1f, m_paintRadius * brushRadiusScale * m_paintStrokeSpacing);
+                if (glm::distance(xz, m_paintLast) >= spacing) {
+                    if (m_landscape.loaded() && TerrainGroupOf(m_selected) == UINT32_MAX)
+                        SculptTerrain(
+                            hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
+                    else {
+                        glm::vec3 origin;
+                        auto ray = MouseRay(brushPointer.x,
+                                            brushPointer.y,
+                                            {uint32_t(brushVp.rect.w), uint32_t(brushVp.rect.h)},
+                                            brushVp.viewProj,
+                                            origin);
+                        PaintTerrainAt(
+                            origin, ray, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
+                    }
+                    m_paintLast = xz;
                 }
             }
-        } else {
-            m_paintLast = glm::vec2(-1e9f, -1e9f);
+        }
+        if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
+            FinishTerrainStroke();
+            if (m_scatterStrokeDirty)
+                AutosaveTour();
+            m_scatterStrokeDirty = m_brushPressed = false;
+            m_dragVp = -1;
         }
     }
     // Rubber-band multiselect: press on empty space (no gizmo grab),
@@ -2362,7 +2282,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     else if (m_world && !m_gizmoDragging && !m_transposeDrag && !altNav && !inInset && inVp &&
              m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT) && !uiEats) {
         if (m_selMode == SelMode::Mesh) {
-            if (!(m_transposeEnabled ? TransposeHandleInput() : GizmoHandleInput())) {
+            if (!(m_tool == Tool::Transpose ? TransposeHandleInput() : GizmoHandleInput())) {
                 m_vpBoxDragging = true;
                 m_vpBoxAdditive = shiftHeld;
                 m_vpBoxVp = m_activeVp;
@@ -2381,7 +2301,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_vpBoxDragging = false;
         }
     }
-    if (!m_volumeBrushArmed && m_vpBoxDragging) {
+    if (m_vpBoxDragging) {
         if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
             m_vpBoxX1 = std::clamp(float(m_input.getMouseX()) - vp.x, 0.0f, vp.w);
             m_vpBoxY1 = std::clamp(float(m_input.getMouseY()) - vp.y, 0.0f, vp.h);
@@ -2404,8 +2324,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                     // the gizmo diamonds and capture balls); meshes
                     // otherwise.
                     std::optional<PickHit> hit = PickGizmoMarker(m_activeVp, lmx, lmy, vpExt);
-                    if (!hit)
+                    if (!hit) {
                         hit = PickNode(m_activeVp, lmx, lmy, vpExt);
+                        if (!shiftHeld &&
+                            FocusTerrain(m_activeVp, lmx, lmy, hit ? hit->t : FLT_MAX))
+                            hit.reset();
+                    }
                     if (hit) {
                         if (shiftHeld)
                             AddToSelection(hit->node);
@@ -2423,22 +2347,11 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             }
             m_vpBoxDragging = false;
         }
-    } else if (!m_volumeBrushArmed &&
-               (m_gizmoDragging || m_transposeDrag ||
-                (inVp && !altNav && m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) &&
-                 !uiEats))) {
-        if (m_transposeEnabled)
+    } else if (continuingTransform) {
+        if (m_tool == Tool::Transpose)
             TransposeHandleInput();
         else
             GizmoHandleInput();
-    }
-
-    if (m_scatterStrokeReleasePending && !brushPointer.held && m_scatterDepthTicket == 0) {
-        if (m_scatterStrokeDirty)
-            AutosaveTour();
-        m_scatterStrokeDirty = false;
-        m_scatterStrokeReleasePending = false;
-        m_scatterPaintLast = glm::vec2(-1e9f, -1e9f);
     }
 
     // Any operation above that changes local transforms must also
@@ -2712,7 +2625,14 @@ void EditorApp::LaunchWysiwyg() {
     tour::WorldRendererConfig cfg = tour::WorldRendererConfig::All();
     cfg.ui = false;
     m_wysiwyg = tour::MakeProcess<tour::WorldRenderer>(*this);
-    m_wysiwyg->Configure(cfg, m_runConfig);
+    auto run = m_runConfig;
+    if (m_world->terrainSource.hasTerrain) {
+        cfg.terrain = true;
+        if (m_landscape.loaded())
+            run.terrainWaterLevel = m_landscape.water;
+    }
+    m_wysiwyg->Configure(cfg, run);
+    m_terrainRefreshPending = false;
     // Build the same axis/ring/marker geometry as the legacy editor
     // path, but draw it in the live renderer's HDR/depth pass. The
     // editor still owns gizmo picking, dragging and undo.
@@ -2751,6 +2671,9 @@ void EditorApp::LaunchWysiwyg() {
 }
 
 void EditorApp::StopWysiwyg() {
+    // DropWysiwygStageTexture frees the UI descriptor before onDetach's wait.
+    if (m_wysiwyg)
+        WaitForDeviceIdle();
     m_renderedInlineView = {};
     m_wysiwygCanvasSize = ImVec2(0.0f, 0.0f);
     m_wysiwygLiveRectFresh = false;
@@ -2820,9 +2743,15 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // completion relaunch (the witnesses) + CloseScene.
     const int liveVp = LiveViewViewport();
     const bool wantLive = liveVp >= 0 && m_world && (!m_uiMode || m_dockViewportVisible);
-    if (wantLive &&
-        (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost()))
-        LaunchWysiwyg();
+    if (wantLive) {
+        if (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost())
+            LaunchWysiwyg();
+        else if (m_terrainRefreshPending) {
+            if (!m_wysiwyg->RefreshTerrainSource())
+                LaunchWysiwyg(); // first attachment also changes the pass configuration
+            m_terrainRefreshPending = false;
+        }
+    }
     if (m_wysiwygGiReloadPending && !m_bakeRunning && m_wysiwyg) {
         // Bake completion: HOT-SWAP the GI volumes in the RUNNING
         // renderer (generation N+1 in separate resources, published

@@ -125,7 +125,7 @@ bool EditorApp::SceneEmpty() const {
     // cameras — a sourceless tour with no bound references). With pak
     // opens gone (paks run in the App), every non-empty editor scene is
     // definition-backed by construction.
-    return !m_world || (m_world->m_hierarchy.tables.meshes.empty() &&
+    return !m_world || (!m_landscape.loaded() && m_world->m_hierarchy.tables.meshes.empty() &&
                         m_world->m_hierarchy.tables.lights.empty() &&
                         m_world->m_hierarchy.tables.cameras.empty());
 }
@@ -239,6 +239,10 @@ bool EditorApp::Initialize() {
             m_prefsPath = "editor.prefs";
         }
     }
+    // Allow isolated authoring sessions and automation to keep their
+    // workspace, recent projects and docking state separate.
+    if (const char* root = std::getenv("TOURMALINE_EDITOR_PREFS_DIR"); root && *root)
+        m_prefsPath = (std::filesystem::path(root) / "editor.prefs").string();
     LoadPrefs(); // tool/project prefs; dock placement uses ImGui ini
     SetRelativeMouseMode(false);
     // Recover *inaccessible* restored windows, not windows intentionally
@@ -430,19 +434,10 @@ bool EditorApp::Initialize() {
 
 void EditorApp::Shutdown() {
     StopGamePlay(); // game state dies before authored scene
-    if (m_scatterDepthTicket != 0) {
-        WaitForDeviceIdle();
-        if (m_discardOnExit) {
-            float discardedDepth = 0.0f;
-            if (m_context->PollDepthPixelDownload(m_scatterDepthTicket, discardedDepth))
-                m_scatterDepthTicket = 0;
-        } else {
-            ResolveScatterDepthSample();
-            if (m_scatterStrokeDirty) {
-                AutosaveTour();
-                m_scatterStrokeDirty = false;
-            }
-        }
+    if (!m_discardOnExit && m_brushPressed) {
+        FinishTerrainStroke();
+        if (m_scatterStrokeDirty)
+            AutosaveTour();
     }
     // Flush the working tour to the project .tour on exit (per-edit
     // saves went to the %APPDATA% autosave) — same contract as
@@ -578,7 +573,7 @@ void EditorApp::LoadPrefs() {
             else if (section == "tools" && key == "gizmo")
                 m_gizmoMode = GizmoMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "mode")
-                m_mode = EditorMode(std::clamp(std::stoi(val), 0, 3));
+                m_mode = std::stoi(val) == 1 ? EditorMode::Lighting : EditorMode::Layout;
             // [scratch] dir retired: no scratch disk anymore (the cache
             // is project-owned) — a stale entry is ignored.
             else if (section == "project" && key == "dir")
@@ -730,6 +725,8 @@ void EditorApp::CloseScene() {
     m_materialTrail.clear();
     ClearNonDagSelection();
     m_imageFocus = UINT32_MAX;
+    m_sourceSlots.clear();
+    m_placement.paintStamps.clear();
     m_placement.graphs.clear();
     m_placement.active = 0;
     m_placement.nextGraph = 1;
@@ -745,6 +742,13 @@ void EditorApp::CloseScene() {
     m_placement.showGraph = false;
     m_placement.showOverlay = true;
     m_placement.showRejected = true;
+    m_landscape = {};
+    m_terrainRefreshPending = false;
+    m_tool = Tool::Select;
+    m_scatterStrokeDirty = m_brushPressed = false;
+    m_dragVp = -1;
+    m_transposeDrag = 0;
+    m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear();
     m_map = {};
     m_worldMapGroup = UINT32_MAX;
@@ -1046,6 +1050,13 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     ClearTexPreview();
     m_selected = UINT32_MAX;
     ClearHistory();
+    m_landscape = {};
+    m_terrainRefreshPending = false;
+    m_tool = Tool::Select;
+    m_scatterStrokeDirty = m_brushPressed = false;
+    m_dragVp = -1;
+    m_transposeDrag = 0;
+    m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear(); // fresh world: stale group grids die with it
     m_map = {};
     m_worldMapGroup = UINT32_MAX;
@@ -1066,15 +1077,15 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_imageFocus = UINT32_MAX;
     ClearSelection();
     ResetMeshletDebug(); // cooked meshlets are per-scene
-    // WorldPage base for tour id translation (single-cluster scenes only).
-    m_clusterBase = UINT32_MAX;
-    if (m_world->pages.size() == 1 && m_world->m_hierarchy.hierarchy.size() ==
-                                          1 + m_world->pages[0]->m_hierarchy.hierarchy.size())
-        m_clusterBase = 1;
-    // Map the reference placeholder CLUSTER ids -> world ids (cluster
-    // base just became valid). Root references carry a -1 sentinel (no
-    // placeholder by design) — mapped to UINT32_MAX so the parallel
-    // arrays stay index-aligned with m_references.
+    // A flat world has no synthetic parent. Use the actual merge result,
+    // including retired slots, for references and for both directions of replay.
+    m_sourceSlots.assign(m_world->m_hierarchy.hierarchy.size(), UINT32_MAX);
+    if (!m_world->pageMergedNodes.empty()) {
+        const auto& merged = m_world->pageMergedNodes.front();
+        for (uint32_t slot = 0; slot < merged.size(); ++slot)
+            if (merged[slot] < m_sourceSlots.size())
+                m_sourceSlots[merged[slot]] = slot;
+    }
     if (!m_refPhCluster.empty()) {
         m_refPlaceholders.clear();
         for (int cn : m_refPhCluster)
@@ -1133,7 +1144,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
 
     // Fit the default perspective camera to the scene bounds.
     const ::tour::Aabb bounds = m_world->ComputeSceneBounds();
-    if (bounds.mx.x >= bounds.mn.x) {
+    if (!m_landscape.loaded() && bounds.mx.x >= bounds.mn.x) {
         const glm::vec3 center = (bounds.mn + bounds.mx) * 0.5f;
         const float radius = glm::length(bounds.mx - bounds.mn) * 0.5f;
         SetupDefaultCameras();
@@ -1813,6 +1824,8 @@ void EditorApp::UpdateCamera(float dt) {
     }
     EditorCam& cam = ActiveCam();
     const bool isOrtho = cam.type == EditorCam::Type::Orthographic;
+    const float maxZoom =
+        m_world && m_world->terrainSource.hasTerrain ? std::max(500.f, cam.farClip * .9f) : 500.f;
     const glm::vec3 fwd = glm::normalize(EditorCamEye(cam) - cam.target);
     // Docked Viewport is an ImGui window, not a tool: orbit gestures
     // still belong to the scene when its content is hovered.
@@ -1825,7 +1838,7 @@ void EditorApp::UpdateCamera(float dt) {
                           !(m_uiMode && m_dockViewportHovered && m_viewports[m_activeVp].hovered));
     const bool alt = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_ALT) ||
                      m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_ALT);
-    if (!imguiEats && !m_gizmoDragging) {
+    if (!imguiEats && !m_gizmoDragging && !m_transposeDrag && !m_brushPressed) {
         if (alt) {
             if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT) && !isOrtho) {
                 cam.yaw -= float(m_input.getMouseDeltaX()) * 0.005f;
@@ -1849,10 +1862,10 @@ void EditorApp::UpdateCamera(float dt) {
             if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT)) {
                 const float dy = float(m_input.getMouseDeltaY());
                 if (isOrtho)
-                    cam.orthoHalfH =
-                        std::clamp(cam.orthoHalfH * (1.0f + dy * 0.005f), 0.05f, 5000.0f);
+                    cam.orthoHalfH = std::clamp(
+                        cam.orthoHalfH * (1.0f + dy * 0.005f), 0.05f, std::max(5000.f, maxZoom));
                 else
-                    cam.dist = std::clamp(cam.dist * (1.0f + dy * 0.005f), 0.2f, 500.0f);
+                    cam.dist = std::clamp(cam.dist * (1.0f + dy * 0.005f), 0.2f, maxZoom);
             }
         } else {
             const bool orbitBtn = m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_RIGHT) ||
@@ -1869,9 +1882,10 @@ void EditorApp::UpdateCamera(float dt) {
     const float wheel = float(m_input.getScrollDeltaY());
     if (wheel != 0.0f && !imguiEats) {
         if (cam.type == EditorCam::Type::Orthographic)
-            cam.orthoHalfH = std::clamp(cam.orthoHalfH * (wheel > 0 ? 0.9f : 1.1f), 0.05f, 5000.0f);
+            cam.orthoHalfH = std::clamp(
+                cam.orthoHalfH * (wheel > 0 ? 0.9f : 1.1f), 0.05f, std::max(5000.f, maxZoom));
         else
-            cam.dist = std::clamp(cam.dist * (wheel > 0 ? 0.9f : 1.1f), 0.2f, 500.0f);
+            cam.dist = std::clamp(cam.dist * (wheel > 0 ? 0.9f : 1.1f), 0.2f, maxZoom);
     }
 }
 

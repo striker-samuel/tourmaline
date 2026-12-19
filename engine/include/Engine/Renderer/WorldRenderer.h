@@ -3431,8 +3431,9 @@ class WorldRenderer : public IRenderer {
     // (World::LoadBakedPlacement, populated by the world loader). Creates a
     // runtime per cloud + wires it — no per-app placement code.
     void LoadBakedPlacementsFromWorld();
-    // The host calls this after changing the world's height/mask data;
-    // every interested placement tile will then regenerate.
+    // Republish edited heights at the host update boundary (before frame acquisition).
+    bool RefreshTerrainSource();
+    // Invalidate placement only when the source tiles have already been updated.
     void InvalidateGpuPlacementTerrain() {
         ++m_gpuPlacementTerrainRevision;
     }

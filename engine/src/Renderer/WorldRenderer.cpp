@@ -573,6 +573,22 @@ bool WorldRenderer::ReloadBuilderShaders() {
     return true;
 }
 
+bool WorldRenderer::RefreshTerrainSource() {
+    if (!m_passes.terrain || !m_world || !m_world->terrainSource.hasTerrain || !m_context ||
+        !m_rendergraph || !m_terrain.valid)
+        return false;
+    // The old patch buffers may still be referenced by earlier flights.
+    // Keep the viewport, temporal history and all other renderer resources.
+    m_host.WaitForDeviceIdle();
+    m_terrain.ReleasePatchBindings(*m_rendergraph);
+    m_terrainGeometry = {};
+    if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource))
+        return false;
+    m_context->FlushUploads();
+    InvalidateGpuPlacementTerrain();
+    return true;
+}
+
 void WorldRenderer::Configure(WorldRendererConfig passes) {
     // Compat path for hosts that have not migrated to parse-once yet
     // parse locally. Prefer Configure(passes, run).

@@ -4,6 +4,7 @@
 #pragma once
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
+#include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/Scene/atmosphere_settings.h>
 // GltfEditor: inspect + cook glTF scenes with a .tour overlay.
@@ -22,9 +23,7 @@
 //     the edited scene to a .pak via PakCooker --tour (deterministic
 //     replay bake, full lightmap support).
 //
-// Operation is MODAL (vi-style): one ACTIVE mode (LAYOUT / LIGHTING /
-// TEST / PROFILE) interprets the keys; 1-4 switch modes anywhere (see
-// editor_modal.cpp for the keymaps + dispatch).
+// Layout and Lighting use the bindings in editor_modal.cpp.
 //
 // VIP: the editor never reimplements cooking or baking — the .tour command
 // log is the interchange, PakCooker replays it onto a fresh import.
@@ -345,16 +344,10 @@ inline const char* SelModeName(SelMode m) {
 // ---------------------------------------------------------------------------
 // vi-style MODAL operation. One ACTIVE mode interprets every key via its
 // own keymap (per-mode table first, global fallback; see editor_modal.cpp).
-// Keys 1-4 switch modes from ANY mode; the viewport legend shows the mode
-// line (like vi's "-- INSERT --"). PROFILE is a stub: the mode, dispatch
-// and enter/exit hooks exist so the capture/stats wiring can land later
-// without touching the keymap plumbing again.
-// ---------------------------------------------------------------------------
+// Keys 1 and 2 select the workspace.
 enum class EditorMode : int {
     Layout = 0,   // object-level editing: gizmos, selection, framing
     Lighting = 1, // sun/env + lightmap authoring: lm views, sun nudges
-    Test = 2,     // verify: cook, run in App, debug views, tex residency
-    Profile = 3,  // perf capture (stub — architecture only for now)
 };
 inline const char* EditorModeName(EditorMode m) {
     switch (m) {
@@ -362,10 +355,6 @@ inline const char* EditorModeName(EditorMode m) {
         return "LAYOUT";
     case EditorMode::Lighting:
         return "LIGHTING";
-    case EditorMode::Test:
-        return "TEST";
-    case EditorMode::Profile:
-        return "PROFILE";
     }
     return "?";
 }
@@ -802,13 +791,9 @@ class EditorApp : public tour::App {
     // Central-registry validator (editor_modal.cpp): reports same-key
     // overlaps; Debug asserts. Runs once (first UpdateModalInput).
     int ValidateModalBindings();
-    void OnModeEnter(EditorMode m); // hook: PROFILE wiring lands here
-    void OnModeExit(EditorMode m);  // hook (empty for now)
     // Binding handlers (one per table entry; see editor_modal.cpp).
     void ModalModeLayout();
     void ModalModeLighting();
-    void ModalModeTest();
-    void ModalModeProfile();
     void ModalViewLit();
     void ModalViewUnlit();
     // Toggle the live frame-time histogram (View menu only; F12 stays
@@ -860,14 +845,11 @@ class EditorApp : public tour::App {
     void ModalSunElevationPos();
     void ModalSunIntensityNeg();
     void ModalSunIntensityPos();
-    void ModalCook();
     void ModalViewMeshlets();
     void ModalViewCascades();
     void ModalViewLods();
     void ModalViewVertexColors();
     void ModalViewPom();
-    void ModalTexModeCycle();
-    void ModalProfileStub();
     EditorMode m_mode = EditorMode::Layout;
     bool m_selRadialOpen = false; // Q radial owns 1/2/3 while open
 
@@ -965,8 +947,9 @@ class EditorApp : public tour::App {
     size_t RedoDepth() const;
     std::string UndoLabel() const;
     std::string RedoLabel() const;
-    // World<->cluster id translation (single-cluster scenes).
-    uint32_t m_clusterBase = UINT32_MAX;          // world id of cluster node 0
+    // Inverse of the imported page's retained node map. Newly created editor
+    // nodes have no source slot and use symbolic tour references.
+    std::vector<uint32_t> m_sourceSlots;
     int WorldToCluster(uint32_t worldNode) const; // -1 when unmapped
     uint32_t PageToWorld(uint32_t clusterNode) const;
     int WorldMatToCluster(uint32_t worldMat) const; // pool idx, -1 none
@@ -1365,43 +1348,39 @@ class EditorApp : public tour::App {
     // When on, LMB in a 3D viewport paints the SELECTED terrain group
     // (group or any tile selects it) instead of picking. One stamp per
     // click; drag stamps at radius-spaced intervals.
-    bool m_paintTerrain = false;
+    enum class Tool { Select, Transpose, Sculpt, Scatter, Volume };
+    Tool m_tool = Tool::Select;
+    Tool m_lastBrush = Tool::Sculpt;
+    bool BrushActive() const {
+        return m_tool == Tool::Sculpt || m_tool == Tool::Scatter;
+    }
+    void ActivateTool(Tool tool);
+    void ChooseTransform(GizmoMode mode);
+    void DrawBrushSettings();
+    void DrawTerrainHelpers(ImDrawList* dl);
+    bool BrushHit(int vp, float x, float y, glm::vec3& point) const;
+    bool FocusTerrain(int vp, float x, float y, float nearest);
+    void CancelGesture();
+    bool m_brushPressed = false;
+    int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
     bool m_penPressureToStrength = true;
     bool m_penPressureToRadius = true;
-    bool m_paintScatter = false;
     bool m_eraseScatter = false;
     float m_scatterBrushRadius = 10.0f;
     float m_scatterBrushStrength = 0.8f;
     float m_scatterBrushSpacing = 0.25f;
     glm::vec2 m_scatterPaintLast{-1e9f, -1e9f};
-    glm::vec3 m_scatterScreenPoint{0.0f};
-    int m_scatterScreenPointViewport = -1;
-    bool m_scatterScreenPointValid = false;
-    glm::vec2 m_scatterDepthSamplePixel{-1e9f, -1e9f};
-    int m_scatterDepthSampleViewport = -1;
-    uint64_t m_scatterDepthSampleFrame = 0;
-    bool m_scatterDepthHasSample = false;
-    bool m_scatterDepthCacheValid = false;
-    uint64_t m_scatterDepthTicket = 0;
-    int m_scatterDepthPendingViewport = -1;
-    glm::vec2 m_scatterDepthPendingPixel{0.0f};
-    glm::vec2 m_scatterDepthPendingViewportSize{0.0f};
-    glm::mat4 m_scatterDepthPendingViewProj{1.0f};
-    float m_scatterDepthPendingStrengthScale = 1.0f;
-    float m_scatterDepthPendingRadiusScale = 1.0f;
-    bool m_scatterDepthPendingEraser = false;
-    bool m_scatterStrokeReleasePending = false;
     bool m_scatterStrokeDirty = false;
     bool PaintScatterAt(const glm::vec3& hit,
                         float strengthScale = 1.0f,
                         float radiusScale = 1.0f,
                         bool penEraser = false);
     void StampScatterHit(const glm::vec3& hit, float strengthScale, float radiusScale, bool eraser);
-    void ResolveScatterDepthSample();
+
     void EnsureScatterMaskGraph();
     char m_terrainPresetName[64] = "Custom Terrain";
     char m_scatterPresetName[64] = "Custom Scatter";
@@ -1703,7 +1682,6 @@ class EditorApp : public tour::App {
     // SketchUp-style spatial-volume box brush: X width, Z depth, Y height.
     // Each stage is a separate click-drag; the final release creates one
     // undoable transform and leaves the brush armed for another box.
-    bool m_volumeBrushArmed = false;
     bool m_volumeBrushDragging = false;
     int m_volumeBrushStage = 0; // 0 width, 1 depth, 2 height
     int m_volumeBrushVp = 0;
@@ -1914,6 +1892,13 @@ class EditorApp : public tour::App {
     smvk::ImageViewHandle m_wysiwygComposePhysical{}; // the view the logical import was made from
                                                       // (re-import on recreate)
     void LaunchWysiwyg();
+    bool BindTerrain(const std::string& guid, const tour::Doc* scene = nullptr);
+    void AttachTerrainAsset(const std::string& path);
+    void FinishTerrainStroke();
+    void SculptTerrain(glm::vec3 point, float strengthScale, float radiusScale, bool eraser);
+    void ReplayTerrainStroke(const EditCmd& cmd, bool forward);
+    SceneTerrain m_landscape;
+    bool m_terrainRefreshPending = false;
     void StopWysiwyg();
     // The synchronized-tick halves (WorldLayer's phases drive these —
     // the element contract replaced the mid-frame monolithic drive):
@@ -2019,7 +2004,7 @@ class EditorApp : public tour::App {
     void DrawInspectorOverrides(uint32_t node); // per-node override section
     // New-rule form state (Overrides tab).
     char m_overridePatternBuf[256] = "";
-    int m_overrideAttrSel = 0; // 0 vis, 1 material, 2 noLM, 3 dither
+    int m_overrideAttrSel = 0;
     bool m_overrideFlagVal = true;
     int m_overrideMatSel = 0;
     int m_overridePlugSel = 0;
@@ -2913,11 +2898,10 @@ class EditorApp : public tour::App {
     SecondView m_secondView = SecondView::Off;
     GizmoMode m_gizmoMode = GizmoMode::Translate;
     // Object-only action-line alternative. The existing gizmo remains default.
-    bool m_transposeEnabled = false;
     uint32_t m_transposeOwner = UINT32_MAX;
     glm::vec3 m_transposeA{0.0f}, m_transposeB{0.0f};
-    // 0 idle, 1 reposition line, 2 object transform, 3 reposition tip.
-    int m_transposeDrag = 0;
+    // 0 idle, 1 reposition line, 2 object transform, 3 reposition tip, 4 draw a new line.
+    int m_transposeDrag = 0; // 4 draws a new action line
     int m_transposeHandle = -1;
     glm::vec2 m_transposeMouseStart{0.0f};
     glm::vec3 m_transposeStartA{0.0f}, m_transposeStartB{0.0f};

@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "../editor/src/scene_terrain.h"
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
@@ -66,6 +67,28 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        auto field = MakeField(.0f);
+        field.meta.heightR16 = true;
+        for (auto& tile : field.tiles)
+            tile.resize(field.meta.HeightBytes());
+        glm::vec3 hit{};
+        using editor::SceneTerrain;
+        Check(SceneTerrain::intersect(field, {0, 2500, 0}, {0, -1, 0}, 3000, hit) &&
+                  Near(hit.y, -40),
+              "vertical terrain pick from above height bounds");
+        Check(!SceneTerrain::intersect(field, {0, 100, 0}, {0, -1, 0}, 100, hit),
+              "foreground mesh limits terrain picking");
+        Check(!SceneTerrain::intersect(field, {-3000, 50, 0}, {0, -1, 0}, 1000, hit),
+              "outside pick misses rather than clamping to edge");
+        const auto old = SceneTerrain::set(field, 32, 65535);
+        Check(old == 0 && Near(smvk::terrain::GlobalH01At(field, 32, 0), 1) &&
+                  Near(smvk::terrain::GlobalH01At(field, 31, 0), 0),
+              "R16 stamp crosses height tile boundary");
+        Check(SceneTerrain::set(field, 32, old) == 65535 &&
+                  Near(smvk::terrain::GlobalH01At(field, 32, 0), 0),
+              "restoring a terrain stroke is exact");
+    }
     using namespace smvk::terrain;
 
     {

@@ -27,6 +27,9 @@ static void TestSearch() {
     check(top("wrlmp") == A::ShowWorldMap);
     check(top("pivot") == A::ShowTools);
     check(top("redo") == A::Redo);
+    check(top("terrain sculpt") == A::ToggleTerrainBrush);
+    check(top("point scatter") == A::ToggleScatterBrush);
+    check(top("transpose") == A::Transpose);
     check(SearchCommands("zzyyxx", {}).empty());
     auto rows = SearchCommands("", {A::ShowWorldMap, A::ShowMaterial});
     check(rows.size() == std::size(kPaletteCommands));
