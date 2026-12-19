@@ -33,6 +33,7 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
                 throw std::runtime_error("missing project terrain " + guid + " " + error);
         }
         asset.name = fs::path(path).stem().string();
+        asset.directory = fs::path(path).parent_path();
         std::ifstream in{fs::path(path)};
         std::string word;
         int version;
@@ -74,6 +75,7 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
         SetupDefaultCameras();
         auto& cam = m_editorCams[0];
         cam.target = {v[0], smvk::terrain::SampleHeight(field, v[0], v[1]), v[1]};
+        asset.samplePoint = {v[0], v[1]};
         cam.dist = v[2];
         cam.yaw = glm::radians(v[3]);
         cam.pitch = glm::radians(v[4]);

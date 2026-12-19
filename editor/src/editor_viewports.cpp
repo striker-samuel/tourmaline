@@ -669,16 +669,22 @@ void EditorApp::DrawViewportChrome() {
             const float pressureRadius =
                 pointer.pen && m_penPressureToRadius ? .05f + .95f * pointer.pressure : 1.f;
             const bool scatter = m_tool == Tool::Scatter;
+            const bool channels = m_tool == Tool::Channels;
+            if (channels && found && (!m_uiMode || m_dockViewportHovered))
+                m_landscape.samplePoint = {center.x, center.z};
             const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
             const auto& pv = m_placement.preview;
             const bool sceneField = m_landscape.loaded() &&
                                     (scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
-                                             : group == m_terrainGroups.end());
+                                             : channels || group == m_terrainGroups.end());
             const auto* field =
                 scatter
                     ? (pv.domainKind == tour::DomainKind::Heightfield ? &pv.terrainField : nullptr)
                     : (group != m_terrainGroups.end() ? &group->second.data.heights : nullptr);
-            float radius = (scatter ? m_scatterBrushRadius : m_paintRadius) * pressureRadius;
+            float radius = (channels  ? m_ecotopes.radius()
+                            : scatter ? m_scatterBrushRadius
+                                      : m_paintRadius) *
+                           pressureRadius;
             if (found) {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
@@ -701,8 +707,9 @@ void EditorApp::DrawViewportChrome() {
                     if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ))
                         dl->AddLine(OverlayPx(clipP, rect),
                                     OverlayPx(clipQ, rect),
-                                    scatter ? IM_COL32(96, 235, 168, 235)
-                                            : IM_COL32(255, 190, 80, 235),
+                                    channels  ? IM_COL32(48, 202, 247, 255)
+                                    : scatter ? IM_COL32(96, 235, 168, 235)
+                                              : IM_COL32(255, 190, 80, 235),
                                     2.0f);
                 }
                 if (pointer.pen) {

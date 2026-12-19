@@ -3,6 +3,7 @@
 #pragma once
 
 #include <Engine/Rendergraph/terrain_hfield.h>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -16,6 +17,9 @@ struct TerrainChange {
 
 struct SceneTerrain {
     std::string guid, name;
+    std::filesystem::path directory;
+    std::vector<uint64_t> maskRevisions;
+    glm::vec2 samplePoint{};
     uint32_t width = 0;
     bool ready = false;
     std::optional<float> water;

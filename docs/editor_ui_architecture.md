@@ -55,6 +55,33 @@ draw a new line. Drag the base to move the line, Ctrl-drag the tip to
 resize it or drag the middle to transform the node. **W**, **E** and **R**
 choose move, rotate and scale. **Esc** cancels a drag or leaves the tool.
 
+## Painting world channels
+
+Open **Window → World Channels** and choose **Paint in viewport**. The
+command palette action **Paint world channels** opens the panel and arms
+the brush. You can also select **World channels** from the Brush operation
+list. The editor opens the registered terrain source. The World Map and
+the viewport share one document, brush, preset library and undo history.
+
+The local preview follows the pointer. Choose **Ecotope weights**,
+**Placement density** or **Terrain coverage** under **Paint only** to
+edit just that channel. Set **Target** to a biome or numeric value.
+For a brush with several nonzero weights, **Preview weighted mix** switches
+the displayed channel while keeping all brush weights intact.
+While the brush is active, **3D overlay** shows the selected values on
+the terrain. Switch it off to inspect the material under scene lighting.
+**Pick** samples the next click. Open **World channel weights and targets**
+to set the influence and target for each channel. Zero weight protects a
+channel. Coverage below 0.5 cuts holes. Paint full coverage to fill them.
+Shift smooths. Ctrl restores the original values. Esc cancels an active
+stroke. The 3D view updates on release. Undo and redo restore complete
+strokes, including strokes across tile boundaries.
+
+**Save source** or **Ctrl+S** with the channel brush active writes the
+modified terrain mask PNGs. All scenes referencing that terrain share the
+changes. Recook the terrain to publish them to the game. The height sculpt
+tool stores its edits separately in the scene.
+
 ## Adding commands
 
 Add an action and its label, description, shortcut and keywords in

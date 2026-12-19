@@ -1348,11 +1348,11 @@ class EditorApp : public tour::App {
     // When on, LMB in a 3D viewport paints the SELECTED terrain group
     // (group or any tile selects it) instead of picking. One stamp per
     // click; drag stamps at radius-spaced intervals.
-    enum class Tool { Select, Transpose, Sculpt, Scatter, Volume };
+    enum class Tool { Select, Transpose, Sculpt, Scatter, Channels, Volume };
     Tool m_tool = Tool::Select;
     Tool m_lastBrush = Tool::Sculpt;
     bool BrushActive() const {
-        return m_tool == Tool::Sculpt || m_tool == Tool::Scatter;
+        return m_tool == Tool::Sculpt || m_tool == Tool::Scatter || m_tool == Tool::Channels;
     }
     void ActivateTool(Tool tool);
     void ChooseTransform(GizmoMode mode);
@@ -3101,6 +3101,8 @@ class EditorApp : public tour::App {
     // Each dock tool has a close button; View > Panels can reopen it.
     bool m_showViewportPanel = true;
     bool m_showWorldMapPanel = true;
+    bool m_showWorldChannels = false;
+    void DrawWorldChannels();
     bool m_showIntersectionToolsPanel = false;
     uint32_t m_worldMapGroup = UINT32_MAX;
     tour::worldmap::State m_map;

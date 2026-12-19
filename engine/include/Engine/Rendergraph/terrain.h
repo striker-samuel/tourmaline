@@ -67,6 +67,7 @@ struct TerrainGeometry {
 };
 
 enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
+enum class TerrainChannelView : uint32_t { Material, Ecotope, Density, Coverage };
 
 } // namespace tour
 
@@ -170,7 +171,8 @@ struct TerrainField {
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water
-    bool ecotopes = false;     // R = heath, B = wetland, remainder = meadow
+    tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
+    bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);

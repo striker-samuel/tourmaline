@@ -5,6 +5,8 @@
 
 namespace editor {
 void EditorApp::CancelGesture() {
+    if (m_tool == Tool::Channels && m_brushPressed)
+        m_ecotopes.finishViewport(true);
     if (m_world) {
         if (m_gizmoDragging) {
             WriteLocalTRS(m_selected, m_dragBaseT, m_dragBaseR, m_dragBaseS);
@@ -41,6 +43,10 @@ void EditorApp::ActivateTool(Tool tool) {
     }
     if (BrushActive())
         m_lastBrush = tool;
+    if (tool == Tool::Channels) {
+        m_showWorldChannels = true;
+        m_requestedPanel = "World Channels";
+    }
     if (tool == Tool::Scatter) {
         if (!m_placement.current()) {
             m_placement.pushUndo();
@@ -80,6 +86,9 @@ void EditorApp::ChooseTransform(GizmoMode mode) {
 bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
     if (!m_world)
         return false;
+    if (m_tool == Tool::Channels &&
+        (!m_landscape.loaded() || !m_ecotopes.bound(m_landscape.directory)))
+        return false;
     const auto& vp = m_viewports[index];
     const smvk::Extent2D extent{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
     glm::vec3 origin;
@@ -102,7 +111,7 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
     const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
     if (m_landscape.loaded() &&
         (m_tool == Tool::Scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
-                                 : group == m_terrainGroups.end()))
+                                 : m_tool == Tool::Channels || group == m_terrainGroups.end()))
         return SceneTerrain::intersect(m_world->terrainSource.hfield, origin, ray, FLT_MAX, point);
     const auto* field = m_tool == Tool::Scatter          ? &pv.terrainField
                         : group != m_terrainGroups.end() ? &group->second.data.heights
@@ -115,15 +124,28 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
 }
 
 void EditorApp::DrawBrushSettings() {
-    int op = m_tool == Tool::Scatter ? (m_eraseScatter ? 5 : 4) : m_paintOp;
+    int op = m_tool == Tool::Channels  ? 6
+             : m_tool == Tool::Scatter ? (m_eraseScatter ? 5 : 4)
+                                       : m_paintOp;
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo(
-            "##operation", &op, "Raise\0Lower\0Flatten\0Smooth\0Scatter\0Erase scatter\0")) {
+    if (ImGui::Combo("##operation",
+                     &op,
+                     "Raise\0Lower\0Flatten\0Smooth\0Scatter\0Erase scatter\0World channels\0")) {
         if (op < 4)
             m_paintOp = op;
-        else
+        else if (op < 6)
             m_eraseScatter = op == 5;
-        ActivateTool(op < 4 ? Tool::Sculpt : Tool::Scatter);
+        ActivateTool(op == 6 ? Tool::Channels : op < 4 ? Tool::Sculpt : Tool::Scatter);
+    }
+    if (m_tool == Tool::Channels) {
+        ImGui::TextWrapped("Drag on the landscape. Shift smooths, Ctrl restores. Esc cancels the "
+                           "stroke or exits the brush.");
+        if (ImGui::Button("Show channels"))
+            ActivateTool(Tool::Channels);
+        ImGui::SameLine();
+        if (ImGui::Button("Done"))
+            ActivateTool(Tool::Select);
+        return;
     }
     const bool scatter = m_tool == Tool::Scatter;
     if (!scatter && TerrainGroupOf(m_selected) == UINT32_MAX)

@@ -1279,17 +1279,20 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             uint64_t batches;
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
-            uint32_t padding[3]{};
+            uint32_t channelView = 0; // terrain_push.hlsli reliefSettings.y
+            uint32_t padding[2]{};
         };
         static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
-                      offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48);
+                      offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48 &&
+                      offsetof(Header, channelView) == 52);
         const Header header{address,
                             indirect ? geometry.drawAddress : 0,
                             indirect ? 5u * groups : 0u,
                             0,
                             0,
                             detail->reliefSlots,
-                            detail->reliefReady ? reliefMode : 0u};
+                            detail->reliefReady ? reliefMode : 0u,
+                            pass == tour::TerrainPass::Main ? uint32_t(channelView) : 0u};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)

@@ -19,6 +19,21 @@ class Panel {
         return focus && doc;
     }
     void deactivate();
+    Document* bound(const std::filesystem::path& directory) const {
+        return doc && doc->root == directory ? doc.get() : nullptr;
+    }
+    bool bindScene(const std::filesystem::path& directory);
+    void channelControls(glm::vec2 point);
+    float radius() const {
+        return brush.radius;
+    }
+    void paint(glm::vec2 p, float radiusScale, float flowScale, bool restore);
+    bool sampleOnClick = false;
+    bool showOverlay = true;
+    int previewChannel() const {
+        return previewMode;
+    }
+    void finishViewport(bool cancel);
     bool undo();
     bool redo();
     bool cancel();
@@ -39,5 +54,9 @@ class Panel {
     int overlayChannel = 0;
     void controls();
     void open();
+    void poll();
+    void pick(glm::vec2 p);
+    std::filesystem::path requested;
+    int previewMode = 0;
 };
 } // namespace editor::ecotope

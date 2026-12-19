@@ -624,6 +624,11 @@ void EditorApp::ModalToggleVisibility() {
 void EditorApp::ModalUndo() {
     if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_tool == Tool::Channels) {
+        if (auto* doc = m_ecotopes.bound(m_landscape.directory))
+            doc->undo();
+        return;
+    }
     if (m_tool == Tool::Scatter) {
         if (m_placement.undo()) {
             MarkPlacementDirty();
@@ -637,6 +642,11 @@ void EditorApp::ModalUndo() {
 void EditorApp::ModalRedo() {
     if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_tool == Tool::Channels) {
+        if (auto* doc = m_ecotopes.bound(m_landscape.directory))
+            doc->redo();
+        return;
+    }
     if (m_tool == Tool::Scatter) {
         if (m_placement.redo()) {
             MarkPlacementDirty();
@@ -651,7 +661,8 @@ void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
-    if (m_ecotopes.focused()) {
+    if (m_ecotopes.focused() ||
+        (m_tool == Tool::Channels && m_ecotopes.bound(m_landscape.directory))) {
         m_ecotopes.save();
         return;
     }

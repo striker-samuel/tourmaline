@@ -648,6 +648,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             ImGui::DockBuilderDockWindow("Console", left);
             ImGui::DockBuilderDockWindow("Overrides", left);
             ImGui::DockBuilderDockWindow("Inspector", right);
+            ImGui::DockBuilderDockWindow("World Channels", right);
             ImGui::DockBuilderDockWindow("Material", right);
             ImGui::DockBuilderDockWindow("Reference", right);
             ImGui::DockBuilderDockWindow("Tool Settings", tools);
@@ -882,6 +883,12 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 inspector && inspector->DockId)
                 ImGui::DockBuilderDockWindow("Tool Settings", inspector->DockId);
         }
+        if (m_showWorldChannels && !ImGui::FindWindowByName("World Channels") &&
+            !ImGui::FindWindowSettingsByID(ImHashStr("World Channels"))) {
+            if (auto* inspector = ImGui::FindWindowByName("Inspector");
+                inspector && inspector->DockId)
+                ImGui::DockBuilderDockWindow("World Channels", inspector->DockId);
+        }
         PanelRegistry::DrawAll(
             uiContext,
             {
@@ -900,6 +907,9 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 {"Overrides",
                  m_showOverridesPanel,
                  [this](EditorContext&) { DrawOverridesPanel(); }},
+                {"World Channels",
+                 m_showWorldChannels,
+                 [this](EditorContext&) { DrawWorldChannels(); }},
                 {"Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); }},
                 {"Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); }},
                 {"Tool Settings",
@@ -907,6 +917,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                  [this](EditorContext&) { DrawToolSettings(); }},
             },
             m_requestedPanel);
+        if (m_tool == Tool::Channels && !m_showWorldChannels)
+            ActivateTool(Tool::Select);
         m_requestedPanel = {};
 
         DrawStatusBar(workspace.status); // pinned editor chrome, never docked
@@ -965,8 +977,20 @@ const char* EditorApp::CommandUnavailable(PaletteAction action) {
     };
     switch (action) {
     case PaletteAction::Undo:
+        if (m_tool == Tool::Channels) {
+            const auto* d = m_ecotopes.bound(m_landscape.directory);
+            return d && d->canUndo() ? nullptr : "No channel stroke to undo";
+        }
+        if (m_tool == Tool::Scatter)
+            return nullptr;
         return UndoLabel().empty() ? "No scene edits to undo" : nullptr;
     case PaletteAction::Redo:
+        if (m_tool == Tool::Channels) {
+            const auto* d = m_ecotopes.bound(m_landscape.directory);
+            return d && d->canRedo() ? nullptr : "No channel stroke to redo";
+        }
+        if (m_tool == Tool::Scatter)
+            return nullptr;
         return RedoLabel().empty() ? "No scene edits to redo" : nullptr;
     case PaletteAction::OpenProject:
     case PaletteAction::OpenScene:
@@ -1167,10 +1191,10 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         ModalSave();
         break;
     case PaletteAction::Undo:
-        Undo();
+        ModalUndo();
         break;
     case PaletteAction::Redo:
-        Redo();
+        ModalRedo();
         break;
     case PaletteAction::OpenScene: {
         std::string path;
@@ -1304,6 +1328,11 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         break;
     case PaletteAction::ShowViewport:
         show("Viewport", m_showViewportPanel);
+        break;
+    case PaletteAction::PaintWorldChannels:
+        show("World Channels", m_showWorldChannels);
+        if (m_landscape.loaded())
+            ActivateTool(Tool::Channels);
         break;
     case PaletteAction::ShowWorldMap:
         show("World Map", m_showWorldMapPanel);
@@ -1608,6 +1637,7 @@ void EditorApp::DrawPanelMenu() {
     };
     entry("Viewport", m_showViewportPanel);
     entry("World Map", m_showWorldMapPanel, "C");
+    entry("World Channels", m_showWorldChannels);
     entry("Outliner", m_showOutlinerPanel);
     entry("Assets", m_showAssetsPanel);
     entry("Inspector", m_showInspectorPanel);
@@ -1843,12 +1873,18 @@ void EditorApp::DrawMenuBar() {
         if (ImGui::MenuItem("Command Palette...", "Ctrl+K"))
             m_commandPaletteRequest = true;
         ImGui::Separator();
-        const std::string ul = UndoLabel();
-        const std::string rl = RedoLabel();
-        if (ImGui::MenuItem(("Undo " + ul).c_str(), "Ctrl+Z", false, !ul.empty()))
-            Undo();
-        if (ImGui::MenuItem(("Redo " + rl).c_str(), "Ctrl+Shift+Z", false, !rl.empty()))
-            Redo();
+        const bool painting = m_tool == Tool::Channels || m_tool == Tool::Scatter;
+        const auto label = m_tool == Tool::Channels ? "channel stroke" : "placement edit";
+        const std::string ul = painting ? label : UndoLabel();
+        const std::string rl = painting ? label : RedoLabel();
+        if (ImGui::MenuItem(
+                ("Undo " + ul).c_str(), "Ctrl+Z", false, !CommandUnavailable(PaletteAction::Undo)))
+            ModalUndo();
+        if (ImGui::MenuItem(("Redo " + rl).c_str(),
+                            "Ctrl+Shift+Z",
+                            false,
+                            !CommandUnavailable(PaletteAction::Redo)))
+            ModalRedo();
         ImGui::Separator();
         // Del-key twin (modal registry 'Del'): deletes the editor-created
         // content in the selection (created lights, terrain groups);

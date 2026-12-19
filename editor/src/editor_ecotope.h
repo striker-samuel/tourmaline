@@ -62,6 +62,10 @@ class Document {
         return anchor.has_value();
     }
     size_t dirtyCount() const;
+    // At a stroke boundary recook just the tiles that differ from this view's copy.
+    size_t publish(std::vector<std::vector<uint8_t>>& masks,
+                   const tour::worldchannels::ResolutionProfile& profile,
+                   std::vector<uint64_t>& revisions) const;
     bool profileChanged() const {
         return resolution != meta.resolution || palette != meta.palette;
     }

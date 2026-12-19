@@ -92,6 +92,21 @@ void panelGesture(const fs::path& dir) {
     check(panel.cancel(), "escape cancels active gesture");
     frame(440, false);
     check(panel.save() && !panel.dirty(), "save through panel");
+    ImGui::NewFrame();
+    ImGui::Begin("World Channels");
+    check(panel.bindScene(fs::absolute(dir)), "channel view shares the map source");
+    panel.channelControls({0, 0});
+    panel.paint({-50, 60}, 1, 1, false);
+    panel.finishViewport(false);
+    check(panel.dirty(), "viewport channel gesture modifies the shared source");
+    auto* bound = panel.bound(fs::absolute(dir));
+    bound->undo();
+    check(!panel.dirty(), "a single undo restores all viewport dabs");
+    panel.paint({-50, 60}, 1, 1, false);
+    panel.finishViewport(true);
+    check(!panel.dirty(), "viewport cancel restores touched tiles");
+    ImGui::End();
+    ImGui::Render();
     ImGui::DestroyContext();
 }
 
@@ -106,14 +121,26 @@ void test(const fs::path& dir) {
     b.radius = 6;
     b.hardness = 1;
     b.flow = 1;
+    std::vector<std::vector<uint8_t>> masks(4);
+    std::vector<uint64_t> revisions;
+    auto profile = d.resolution;
+    profile.overrides[size_t(tour::worldchannels::Surface::Density)] =
+        tour::worldchannels::Resolution::Quarter;
+    auto publish = [&]() { return d.publish(masks, profile, revisions); };
     d.stroke({0, 0}, b);
+    check(!publish(), "in-progress pointer edits stay off the live GPU");
     d.finish();
     check(d.dirtyCount() == 4, "cross both tile seams");
+    check(publish() == 4 && masks[0].size() == profile.MaskBytes(256) && !publish(),
+          "publish changed mask revisions once with mixed resolutions");
+    const auto painted = masks;
     check(d.sample({0, 0}) == Pixel(0, 77, 0, 0), "preserve holes");
     check(d.sample({-1, -1}) == Pixel(0, 77, 255, 255), "wetland with placement preserved");
     d.undo();
     check(d.dirtyCount() == 0 && d.canRedo(), "undo seam stroke");
+    check(publish() == 4 && masks != painted, "undo republishes original mask bytes");
     d.redo();
+    check(publish() == 4 && masks == painted, "redo restores packed bytes exactly");
     d.save();
     check(!d.dirtyCount(), "clean on save");
     Document loaded;
@@ -121,6 +148,8 @@ void test(const fs::path& dir) {
     check(loaded.sample({1, -1}) == Pixel(0, 77, 255, 255), "reopen");
     d.undo();
     check(d.dirtyCount() == 4, "undo past save");
+    revisions.clear();
+    check(publish() == 4 && masks != painted, "new scene sees shared undo since last save");
     d.redo();
     b.mode = Mode::Restore;
     d.stroke({0, 0}, b);

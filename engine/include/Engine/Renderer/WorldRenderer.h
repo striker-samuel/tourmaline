@@ -3433,6 +3433,9 @@ class WorldRenderer : public IRenderer {
     void LoadBakedPlacementsFromWorld();
     // Republish edited heights at the host update boundary (before frame acquisition).
     bool RefreshTerrainSource();
+    void SetTerrainChannelView(TerrainChannelView view) {
+        m_terrain.channelView = view;
+    }
     // Invalidate placement only when the source tiles have already been updated.
     void InvalidateGpuPlacementTerrain() {
         ++m_gpuPlacementTerrainRevision;

@@ -29,6 +29,7 @@ static void TestSearch() {
     check(top("redo") == A::Redo);
     check(top("terrain sculpt") == A::ToggleTerrainBrush);
     check(top("point scatter") == A::ToggleScatterBrush);
+    check(top("world channels") == A::PaintWorldChannels);
     check(top("transpose") == A::Transpose);
     check(SearchCommands("zzyyxx", {}).empty());
     auto rows = SearchCommands("", {A::ShowWorldMap, A::ShowMaterial});

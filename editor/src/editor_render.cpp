@@ -2243,7 +2243,13 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         if (m_brushPressed && brushAllowed && m_dragVp == brushPointer.viewport &&
             (brushPointer.held || brushPointer.pressed) &&
             BrushHit(m_dragVp, brushPointer.x, brushPointer.y, hit)) {
-            if (m_tool == Tool::Scatter) {
+            if (m_tool == Tool::Channels) {
+                m_landscape.samplePoint = {hit.x, hit.z};
+                m_ecotopes.paint(m_landscape.samplePoint,
+                                 brushRadiusScale,
+                                 brushStrengthScale,
+                                 brushPointer.eraser);
+            } else if (m_tool == Tool::Scatter) {
                 StampScatterHit(hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
             } else {
                 const glm::vec2 xz(hit.x, hit.z);
@@ -2268,6 +2274,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             }
         }
         if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
+            if (m_tool == Tool::Channels)
+                m_ecotopes.finishViewport(false);
             FinishTerrainStroke();
             if (m_scatterStrokeDirty)
                 AutosaveTour();
@@ -2743,6 +2751,17 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // completion relaunch (the witnesses) + CloseScene.
     const int liveVp = LiveViewViewport();
     const bool wantLive = liveVp >= 0 && m_world && (!m_uiMode || m_dockViewportVisible);
+    if (wantLive && m_landscape.loaded()) {
+        auto& source = m_world->terrainSource;
+        if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
+            if (auto count = d->publish(
+                    source.masks, source.hfield.meta.resolution, m_landscape.maskRevisions)) {
+                m_terrainRefreshPending = true;
+                Log("World channels updated " + std::to_string(count) +
+                    (count == 1 ? " terrain tile" : " terrain tiles"));
+            }
+        }
+    }
     if (wantLive) {
         if (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost())
             LaunchWysiwyg();
@@ -2751,6 +2770,14 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
                 LaunchWysiwyg(); // first attachment also changes the pass configuration
             m_terrainRefreshPending = false;
         }
+    }
+    if (wantLive && m_wysiwyg) {
+        using View = tour::TerrainChannelView;
+        constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
+        const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&
+                          m_ecotopes.bound(m_landscape.directory);
+        m_wysiwyg->SetTerrainChannelView(show ? views[m_ecotopes.previewChannel()]
+                                              : View::Material);
     }
     if (m_wysiwygGiReloadPending && !m_bakeRunning && m_wysiwyg) {
         // Bake completion: HOT-SWAP the GI volumes in the RUNNING

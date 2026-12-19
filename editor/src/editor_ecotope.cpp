@@ -268,6 +268,32 @@ Pixel Document::sample(glm::vec2 p) const {
     return texel(int(q.x), int(q.y));
 }
 
+size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
+                         const tour::worldchannels::ResolutionProfile& profile,
+                         std::vector<uint64_t>& revisions) const {
+    if (drawing() || tiles.size() != masks.size() || !profile.Valid())
+        return 0;
+    // A freshly opened scene already contains the last saved masks. A
+    // shared document can have older edits undone since the last save.
+    if (revisions.size() != tiles.size()) {
+        revisions.resize(tiles.size());
+        for (size_t i = 0; i < tiles.size(); ++i)
+            revisions[i] = tiles[i].saved;
+    }
+    size_t changed = 0;
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        const auto& tile = tiles[i].live;
+        if (revisions[i] == tile.revision && !masks[i].empty())
+            continue;
+        const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
+        masks[i] =
+            terraincook::CookMasks({rgba, tile.pixels.size() * sizeof(Pixel)}, side, profile);
+        revisions[i] = tile.revision;
+        ++changed;
+    }
+    return changed;
+}
+
 size_t Document::dirtyCount() const {
     return std::count_if(
         tiles.begin(), tiles.end(), [](const Source& t) { return t.live.revision != t.saved; });
