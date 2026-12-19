@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Convert the extracted NVIDIA 20261112 forest pack to a Tourmaline source project."""
+
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+os.environ.setdefault("OPENCV_IO_ENABLE_OPENEXR", "1")
+import cv2
+import numpy as np
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def png(path, image):
+    if not cv2.imwrite(str(path), image):
+        raise OSError(path)
+
+
+def load_maps(source, scene):
+    geo = scene["terrain"]["geometry"]
+    if geo["terrainsizex"] != 5000 or geo["terrainsizey"] != 5000:
+        raise ValueError("This importer targets NVIDIA's 5 km forest")
+    maps = geo["maps"]
+
+    def load(name):
+        p = source / name
+        img = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
+        if img is None or img.shape != (8192, 8192):
+            raise ValueError(p)
+        return img
+
+    height = load(maps["height"]["file"])
+    if height.dtype != np.float32 or not np.isfinite(height).all():
+        raise ValueError("Expected finite EXR heights in metres")
+    height -= height.min()
+
+    def density(level):
+        raw = load(maps[level + "VegetationDensityMap"])
+        if raw.dtype != np.uint16:
+            raise ValueError("Expected 16-bit planting densities")
+        return (raw >> 8).astype("u1")
+
+    large = density("high")
+    medium = np.maximum(large, density("medium"))
+    low = np.maximum(medium, density("low"))
+    return height, {"large": large, "medium": medium, "small": low, "groundcover": low}
+
+
+def terrain(folder, source, scene, height, density):
+    folder.mkdir(parents=True, exist_ok=True)
+    span = float(height.max())
+    write(
+        folder / "terrain.meta",
+        f"""baseY=0
+range={span}
+worldSize=5000
+originX=-2500
+originZ=-2500
+hTileSize=625
+hRes=1024
+gBlock=156.25
+packing=rg16
+palette.ground.meadow=68733f,0.93
+palette.ground.heath=8b7854,0.84
+palette.ground.wetland=3d4c32,0.62
+""",
+    )
+    # OpenCV writes BGRA. Height bytes occupy R and G in the source.
+    for z in range(8):
+        for x in range(8):
+            heights = height[z * 1024 : (z + 1) * 1024, x * 1024 : (x + 1) * 1024]
+            q = np.rint(heights * (65535 / span)).astype("u2")
+            image = np.zeros((1024, 1024, 4), dtype="u1")
+            image[:, :, 2], image[:, :, 1] = q >> 8, q & 255
+            png(folder / f"h_{x:02}_{z:02}.png", image)
+    spec = scene["terrain"]["geometry"]["maps"]["attributes"]
+    path = source / next(m["file"] for m in spec if m["channels"].get("r") == "road")
+    attr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    attr = cv2.resize(attr, (8192, 8192), interpolation=cv2.INTER_AREA)
+    for z in range(32):
+        for x in range(32):
+            region = np.s_[z * 256 : (z + 1) * 256, x * 256 : (x + 1) * 256]
+            wet, rock, road = cv2.split(attr[region])
+            bare = np.maximum(road, rock)
+            mask = cv2.merge(
+                [
+                    np.minimum(wet, 255 - bare),
+                    density["groundcover"][region],
+                    bare,
+                    np.full_like(bare, 255),
+                ]
+            )
+            png(folder / f"m_{x:02}_{z:02}.png", mask)
+    print("Wrote 8192-square terrain and world channels", flush=True)
+
+
+def sample(height, x, z):
+    """Match the editor's centred, bilinear height samples."""
+    ix = np.clip((x / 5000 + 0.5) * 8192 - 0.5, 0, 8190.999)
+    iz = np.clip((z / 5000 + 0.5) * 8192 - 0.5, 0, 8190.999)
+    u, v = np.int32(ix), np.int32(iz)
+    a, b = ix - u, iz - v
+    return (height[v, u] * (1 - a) + height[v, u + 1] * a) * (1 - b) + (
+        height[v + 1, u] * (1 - a) + height[v + 1, u + 1] * a
+    ) * b
+
+
+def camera(scene, height):
+    eye = np.array(scene["camera"]["eye"])
+    ray = np.array(scene["camera"]["ctr"]) - eye
+    ray = ray / np.linalg.norm(ray)
+    # The orbit pivot must lie on the source heightfield. Use the first
+    # crossing of the authored view ray, keeping the original eye.
+    for distance in np.arange(2, 2500, 0.1):
+        x, y, z = eye + ray * distance
+        if sample(height, x, z) >= y:
+            yaw = math.degrees(math.atan2(-ray[0], -ray[2]))
+            return f"{x} {z} {distance} {yaw} {math.degrees(math.asin(ray[1]))}"
+    raise ValueError("Forest camera does not meet the heightfield")
+
+
+def plant_atlas(plants, folder, layered):
+    """Build matching UV tables for crossed far cards and nearby sliced models."""
+    cols, size = (16, 256) if layered else (8, 512)
+    atlas = np.zeros((4096, 4096, 4), dtype="u1")
+    planes, coords, slot = [], [], 0
+    for bounds, views in plants:
+        lo, hi = bounds
+        positions, uvs = [], []
+        for axis, layers in enumerate(views):
+            cross = 1 - axis
+            if not layered:
+                merged = layers[0].copy()
+                for layer in layers[1:]:
+                    valid = layer[:, :, 3] != 0
+                    merged[valid] = layer[valid]
+                layers = [merged]
+            for i, layer in enumerate(layers):
+                # Downsample premultiplied and dilate edge colour into transparent
+                # texels so bilinear filtering doesn't leave a black fringe.
+                img = cv2.resize(
+                    layer, (size - 8, size - 8), interpolation=cv2.INTER_AREA
+                )
+                a = img[:, :, 3:4].astype("f")
+                rgb = img[:, :, :3].astype("f") * (255 / np.maximum(a, 1))
+                rgb = np.clip(rgb, 0, 255).astype("u1")
+                img[:, :, :3] = np.where(
+                    a > 0, rgb, cv2.dilate(rgb, np.ones((5, 5), "u1"))
+                )
+                img[:, :, 3] = np.minimum(a[:, :, 0] * 1.65, 255)
+                u, v = (slot % cols) * size + 4, (slot // cols) * size + 4
+                atlas[v : v + size - 8, u : u + size - 8] = img
+                slot += 1
+                corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], dtype="f")
+                uvs.append((corners * (size - 8) + [u, v]) / 4096)
+                vertices = np.zeros((4, 3))
+                vertices[:, 1] = hi[2] - corners[:, 1] * (hi[2] - lo[2])
+                vertices[:, axis * 2] = lo[axis] + corners[:, 0] * (hi[axis] - lo[axis])
+                vertices[:, cross * 2] = lo[cross] + (i + 0.5) * (
+                    hi[cross] - lo[cross]
+                ) / len(layers)
+                positions.extend(vertices)
+        planes.append(positions)
+        coords.append(np.vstack(uvs))
+    png(folder / ("Branches.png" if layered else "Canopy.png"), atlas)
+    return np.array(planes, "f"), np.array(coords, "f")
+
+
+class Model:
+    def __init__(self, path):
+        self.path = path
+        self.doc = {
+            "asset": {"version": "2.0", "generator": "Tourmaline forest importer"},
+            "scene": 0,
+            "scenes": [{"nodes": []}],
+            "nodes": [],
+            "meshes": [],
+            "accessors": [],
+            "bufferViews": [],
+            "images": [],
+            "textures": [],
+            "materials": [],
+        }
+        self.blob = path.with_suffix(".bin").open("wb")
+        for label in ("Canopy", "Branches"):
+            self.material(label, label + ".png", True)
+
+    def material(self, name, image, mask):
+        i = len(self.doc["images"])
+        self.doc["images"].append({"uri": image})
+        self.doc["textures"].append({"source": i})
+        self.doc["materials"].append(
+            {
+                "name": name,
+                "doubleSided": True,
+                "alphaMode": "MASK" if mask else "OPAQUE",
+                "alphaCutoff": 0.41,
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": i},
+                    "metallicFactor": 0,
+                    "roughnessFactor": 0.86,
+                },
+            }
+        )
+        return i
+
+    def accessor(self, a, indices=False):
+        a = np.ascontiguousarray(a, dtype="<u4" if indices else "<f4")
+        item = len(self.doc["accessors"])
+        self.doc["bufferViews"].append(
+            {"buffer": 0, "byteOffset": self.blob.tell(), "byteLength": a.nbytes}
+        )
+        a.tofile(self.blob)
+        desc = {
+            "bufferView": item,
+            "componentType": 5125 if indices else 5126,
+            "count": len(a),
+            "type": "SCALAR" if indices else "VEC" + str(a.shape[1]),
+        }
+        if not indices:
+            desc.update(min=a.min(axis=0).tolist(), max=a.max(axis=0).tolist())
+        self.doc["accessors"].append(desc)
+        return item
+
+    def mesh(self, label, material, pos, norm, uv, indices, *, instanced=False):
+        attrs = {
+            "POSITION": self.accessor(pos),
+            "NORMAL": self.accessor(norm),
+            "TEXCOORD_0": self.accessor(uv),
+        }
+        i = len(self.doc["meshes"])
+        self.doc["meshes"].append(
+            {
+                "name": label,
+                "primitives": [
+                    {
+                        "attributes": attrs,
+                        "indices": self.accessor(indices.ravel(), True),
+                        "material": material,
+                    }
+                ],
+            }
+        )
+        if not instanced:
+            self.instance(i, label)
+        return i
+
+    def instance(self, mesh, label, position=(0, 0, 0), yaw=0, scale=1):
+        self.doc["scenes"][0]["nodes"].append(len(self.doc["nodes"]))
+        self.doc["nodes"].append(
+            {
+                "mesh": mesh,
+                "name": label,
+                "rotation": [0, math.sin(yaw / 2), 0, math.cos(yaw / 2)],
+                "scale": [scale] * 3,
+                "translation": list(position),
+            }
+        )
+
+    def save(self):
+        # The glTF importer applies a 180-degree Y rotation at the root.
+        # Cancel it here because the terrain registry is already in engine space.
+        root = {
+            "name": "Forest",
+            "rotation": [0, 1, 0, 0],
+            "children": self.doc["scenes"][0]["nodes"],
+        }
+        self.doc["scenes"][0]["nodes"] = [len(self.doc["nodes"])]
+        self.doc["nodes"].append(root)
+        self.doc["buffers"] = [
+            {"uri": self.path.stem + ".bin", "byteLength": self.blob.tell()}
+        ]
+        self.blob.close()
+        write(self.path, json.dumps(self.doc))
+
+
+def place(height, density, scene, species, rng):
+    eye = np.asarray(scene["camera"]["eye"])[[0, 2]]
+    batches = []
+    # The outer forest spans the full world. Keep the smaller understory
+    # local to the authored shot to bound the static editor mesh.
+    for category, extent, per_ha in (
+        ("large", 5000, 500),
+        ("medium", 680, 1000),
+        ("small", 195, 3000),
+        ("groundcover", 80, 20000),
+    ):
+        per_ha = scene.get(
+            "maxPlantsPerHectare"
+            + ("GroundCover" if category == "groundcover" else category.capitalize()),
+            per_ha,
+        )
+        radius = min(2500, extent)
+        centre = np.zeros(2) if radius == 2500 else eye
+        n = round((radius * 2) ** 2 * per_ha / 10000)
+        # One jittered candidate per cell. The three source density layers
+        # are acceptance probabilities, as in the sample's planting rules.
+        side = int(math.sqrt(n))
+        grid = np.indices((side, side), dtype="f").reshape(2, -1).T
+        xz = centre + (grid + rng.random(grid.shape)) * (2 * radius / side) - radius
+        uv = np.int32((xz / 5000 + 0.5) * 8192)
+        accepted = rng.random(len(xz)) * 255 < density[category][uv[:, 1], uv[:, 0]]
+        dist = np.linalg.norm(xz - eye, axis=1)
+        if radius < 2500:
+            accepted &= dist < radius
+        # Avoid intersecting an upright card with the authored camera.
+        clearance = {"large": 14.0, "medium": 6.0, "small": 2.0, "groundcover": 1.5}
+        accepted &= dist > clearance[category]
+        x, z = xz[accepted].T
+        count = len(x)
+        print(category, count, flush=True)
+        y = sample(height, x, z) - (0.13 if category == "large" else 0.045)
+        batches.append(
+            np.column_stack(
+                (
+                    x,
+                    y,
+                    z,
+                    rng.choice(species[category], count),
+                    rng.uniform(0, 2 * math.pi, count),
+                    rng.uniform(0.72, 1.12, count),
+                    dist[accepted],
+                )
+            )
+        )
+    return np.vstack(batches)
+
+
+def vegetation(model, points, atlases):
+    for lod, (models, coords) in enumerate(atlases):
+        chosen = points[(points[:, 6] < 100) == bool(lod)]
+        cell = 12.5 if lod else 100
+        grid = np.int32((chosen[:, [0, 2]] + 2500) / cell)
+        keys = grid[:, 0] + grid[:, 1] * int(5000 / cell)
+        order = np.argsort(keys)
+        for group in np.split(order, np.flatnonzero(np.diff(keys[order])) + 1):
+            if not len(group):
+                continue
+            rows = chosen[group]
+            ids = rows[:, 3].astype("i")
+            local = models[ids]
+            c, s = np.cos(rows[:, 4:5]), np.sin(rows[:, 4:5])
+            p = local.copy()
+            p[:, :, 0] = c * local[:, :, 0] - s * local[:, :, 2]
+            p[:, :, 2] = s * local[:, :, 0] + c * local[:, :, 2]
+            normals = p.copy()
+            normals[:, :, 1] = (
+                local[:, :, 1] - local[:, :, 1].mean(axis=1, keepdims=True)
+            ) * 0.4 + 0.75
+            normals /= np.maximum(
+                1.0e-6, np.linalg.norm(normals, axis=2, keepdims=True)
+            )
+            p = p * rows[:, None, 5:6] + rows[:, None, :3]
+            base = np.arange(0, p.size // 3, 4, dtype="u4")
+            indices = base[:, None] + np.array([0, 1, 2, 0, 2, 3], dtype="u4")
+            model.mesh(
+                f"Grove_{keys[group[0]]}_{lod}",
+                lod,
+                p.reshape(-1, 3),
+                normals.reshape(-1, 3),
+                coords[ids].reshape(-1, 2),
+                indices,
+            )
+
+
+def close_pines(model, source, paths, points):
+    """Preserve the nearest trunks, branches and individual oriented twig clusters."""
+    import xml.etree.ElementTree as ET
+
+    from nvforest_plants import meshes, raster, texture
+
+    close = (points[:, 6] < 60) & np.isin(
+        points[:, 3],
+        [i for i, path in enumerate(paths) if path.stem.startswith("SM_Pine_")],
+    )
+    if not close.any():
+        return points
+    side, cell = 4096, 88
+    atlas = np.zeros((side, side, 4), dtype="u1")
+    slot = 0
+    leaves = model.material("Pine twigs", "Twigs.png", True)
+    wood = model.material("Pine bark", "Bark.png", False)
+    for species in np.unique(points[close, 3].astype(int)):
+        path = source / "biome" / paths[species]
+        tree = ET.parse(path)
+        mats = {int(m.get("ID")): m for m in tree.iter("Material")}
+        bark = next(k for k, m in mats.items() if "PineBark" in m[0].get("File"))
+        needles = next(k for k, m in mats.items() if "Pine_Atlas" in m[0].get("File"))
+        png(model.path.parent / "Bark.png", texture(path.parent, mats[bark])[:, :, :3])
+        tex = texture(path.parent, mats[needles])
+        twigs, texcoords, branches, bark_uvs = [], [], [], []
+        for mat, xyz, uv, indices, matrices in meshes(tree):
+            if mat != needles:
+                # Cluster wood vertices at 3 cm. Discard faces that collapsed.
+                p = np.rint(xyz[indices] / 0.03) * 0.03
+                valid = np.any(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+                branches.append(p[valid].reshape(-1, 3))
+                bark_uvs.append(uv[indices[valid]].reshape(-1, 2))
+                continue
+            # Project just one twig template, then reuse it at the original
+            # positions and rotations. Cross the two planes along its long axis.
+            centre = xyz.mean(0)
+            _, basis = np.linalg.eigh(np.cov((xyz - centre).T))
+            local = ((xyz - centre) @ basis).astype("f")
+            lo, hi = local.min(0), local.max(0)
+            if np.any(hi - lo < 1e-5):
+                continue
+            for axis in (0, 1):
+                if slot >= (side // cell) ** 2:
+                    raise ValueError("Too many nearby pine templates for the atlas")
+                u, v = slot % (side // cell) * cell, slot // (side // cell) * cell
+                slot += 1
+                color = atlas[None, v : v + cell, u : u + cell]
+                depth = np.full((1, cell, cell), -np.inf, dtype="f")
+                raster(
+                    local,
+                    uv,
+                    indices,
+                    np.eye(4, dtype="f")[None, :3],
+                    tex,
+                    axis,
+                    lo,
+                    hi,
+                    color,
+                    depth,
+                )
+                corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], "f")
+                quad = np.tile((lo + hi) * 0.5, (4, 1))
+                quad[:, axis] = lo[axis] + corners[:, 0] * (hi[axis] - lo[axis])
+                quad[:, 2] = hi[2] - corners[:, 1] * (hi[2] - lo[2])
+                p = (quad @ basis.T + centre) @ matrices[:, :, :3].transpose(
+                    0, 2, 1
+                ) + matrices[:, None, :, 3]
+                twigs.append(p.reshape(-1, 3))
+                texcoords.append(
+                    np.tile((corners * (cell - 4) + [u + 2, v + 2]) / side, (len(p), 1))
+                )
+
+        for material, positions, uvs in (
+            (wood, branches, bark_uvs),
+            (leaves, twigs, texcoords),
+        ):
+            p = np.vstack(positions)[:, [0, 2, 1]]
+            if material == wood:
+                idx = np.arange(len(p), dtype="u4").reshape(-1, 3)[:, ::-1]
+                a, b, d = p.reshape(-1, 3, 3).transpose(1, 0, 2)
+                normals = np.repeat(np.cross(d - a, b - a), 3, axis=0)
+                uv = np.vstack(uvs) * [1, -1]
+            else:
+                idx = np.arange(0, len(p), 4, dtype="u4")[:, None] + [
+                    0,
+                    1,
+                    2,
+                    0,
+                    2,
+                    3,
+                ]
+                normals = p.copy()
+                normals[:, 1] = 1.0
+                uv = np.vstack(uvs)
+            normals /= np.maximum(1e-6, np.linalg.norm(normals, axis=1, keepdims=True))
+            label = f"{path.stem}_{material}"
+            mesh = model.mesh(label, material, p, normals, uv, idx, instanced=True)
+            for j, (x, y, z, _, angle, scale, _) in enumerate(
+                points[close & (points[:, 3] == species)]
+            ):
+                model.instance(mesh, f"{label}_{j}", (x, y, z), -angle, scale)
+            print(label, idx.size // 3, "triangles", flush=True)
+    png(model.path.parent / "Twigs.png", atlas)
+    return points[~close]
+
+
+def ground_props(model, source, scene, height, density):
+    """Reuse real glTF geometry close to the entry, including opaque rocks."""
+    rng = np.random.default_rng(42)
+    root = source / scene["scatter"]
+    centre = np.asarray(scene["camera"]["eye"])[[0, 2]]
+    # Select individual source meshes (one plant, not the aggregated patches).
+    for family, count, radius, scale in (
+        ("Rock_Forest_Pebbles", 76, 19, 0.23),
+        ("rock_moss_set_01", 38, 68, 1),
+        ("Dead_Branch_A", 29, 21, 1.1),
+        ("WildGrass", 310, 18, 0.012),
+        ("Fern_B", 68, 23, 1.7),
+        ("Nettles_A", 72, 26, 1),
+        ("Tree_A_Sprout", 56, 32, 1),
+    ):
+        path = next(iter(sorted((root / family).glob("*.gltf"))))
+        src = read(path)
+        buffers = [(path.parent / b["uri"]).read_bytes() for b in src["buffers"]]
+
+        def array(index, src=src, buffers=buffers):
+            a = src["accessors"][index]
+            view = src["bufferViews"][a["bufferView"]]
+            offset = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+            typ = {5123: "<u2", 5125: "<u4", 5126: "<f4"}[a["componentType"]]
+            size = np.dtype(typ).itemsize
+            n = {"VEC3": 3, "VEC2": 2, "SCALAR": 1}[a["type"]]
+            return np.ndarray(
+                (a["count"], n),
+                typ,
+                buffer=buffers[view["buffer"]],
+                offset=offset,
+                strides=(view.get("byteStride", size * n), size),
+            )
+
+        prim = src["meshes"][0]["primitives"][0]
+        attr = prim["attributes"]
+        pos = array(attr["POSITION"]).copy()
+        normal, uv, indices = (
+            array(attr["NORMAL"]),
+            array(attr["TEXCOORD_0"]),
+            array(prim["indices"]),
+        )
+        mat = src["materials"][prim["material"]]
+        image = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        uri = src["images"][src["textures"][image]["source"]]["uri"]
+        if Path(uri).name != uri or "\\" in uri:
+            raise ValueError(f"Expected a local scatter texture name in {path}")
+        shutil.copyfile(path.parent / uri, model.path.parent / uri)
+        foliage = mat.get("alphaMode") == "MASK"
+        material = model.material(family, uri, foliage)
+        pos -= (pos.min(axis=0) + pos.max(axis=0)) * 0.5
+        pos[:, 1] -= pos[:, 1].min()
+        mesh = model.mesh(family, material, pos, normal, uv, indices, instanced=True)
+        # Place props on the original surface, favouring the understory
+        # channel for vegetation and keeping the entrance road readable.
+        placed = 0
+        for offset in rng.uniform(-radius, radius, (count * 8, 2)):
+            x, z = centre + offset
+            if np.linalg.norm(offset) < 1:
+                continue
+            u, v = np.int32(((x + 2500) * 8192 / 5000, (z + 2500) * 8192 / 5000))
+            if (
+                foliage
+                and family != "Dead_Branch_A"
+                and rng.random() * 255 > density["groundcover"][v, u]
+            ):
+                continue
+            y = float(sample(height, x, z))
+            angle = rng.uniform(0, math.pi)
+            s = float(scale * rng.uniform(0.72, 1.35))
+            sink = 0.018 if foliage else pos[:, 1].max() * s * 0.32
+            model.instance(
+                mesh, f"{family}_{placed}", (x, float(y - sink), z), angle * 2, s
+            )
+            placed += 1
+            if placed == count:
+                break
+        print(family, placed, flush=True)
+
+
+def project(source, output, importer, cache, reuse_terrain=False):
+    from nvforest_plants import bake_all
+
+    scene = read(source / "nvidia_forest.nvforest")
+    output.mkdir(exist_ok=True, parents=True)
+    marker = output / "project.tourproj"
+    if marker.exists() and "name=NvidiaForest" not in marker.read_text().splitlines():
+        raise ValueError(f"Refusing to overwrite an unrelated project at {marker}")
+    if not marker.exists():
+        write(marker, f"name=NvidiaForest\nguid={uuid.uuid4().hex}\nversion=2\n")
+    model_path = output / "content/models/Woodland/Woodland.gltf"
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    folder = output / "content/terrain/Forest"
+    for license_path in [
+        source / "LICENSE",
+        *source.glob("biome/**/LICENSE"),
+        source / "scatter/THIRD_PARTY_ASSETS.md",
+    ]:
+        dest = output / "credits" / license_path.relative_to(source)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(license_path, dest)
+    bake_all(source, cache)
+    catalog = read(source / "biome/plant_categorization.json")["plant_categories"]
+    plants, species, paths = [], {}, []
+    for kind, group in catalog.items():
+        species[kind] = []
+        for name in group:
+            paths.append(Path(name.replace("\\", "/")))
+            with np.load(cache / (paths[-1].stem + ".npz")) as data:
+                species[kind].append(len(plants))
+                plants.append((data["bounds"], data["images"]))
+    atlases = [
+        plant_atlas(plants, model_path.parent, layered) for layered in (False, True)
+    ]
+    height, density = load_maps(source, scene)
+    view = camera(scene, height)
+    print("Entry view", view, flush=True)
+    if not reuse_terrain:
+        terrain(folder, source, scene, height, density)
+    descriptor = folder / "Forest.terrain"
+    meta = folder / "Forest.terrain.meta"
+    if not meta.exists():
+        write(meta, f"guid={uuid.uuid4().hex}\nimporter=terrain\n")
+    guid = next(
+        line[5:] for line in meta.read_text().splitlines() if line.startswith("guid=")
+    )
+    write(descriptor, f"terrain 1\nview {view}\n")
+    model = Model(model_path)
+    points = place(height, density, scene, species, np.random.default_rng(20261112))
+    points = close_pines(model, source, paths, points)
+    vegetation(model, points, atlases)
+    ground_props(model, source, scene, height, density)
+    model.save()
+    print("Importing", model_path, flush=True)
+    subprocess.run(
+        [importer, model_path, "--lods", "off", "--impostor", "off", "--force"],
+        check=True,
+    )
+    manifest = model_path.with_suffix(".gltf.meta").read_text(encoding="utf-8")
+    geometry = next(
+        s.split()[1] for s in manifest.splitlines() if s.startswith("geometry=")
+    )
+    # Approximate the early morning lighting in Tourmaline's lux and exposure model.
+    lighting = {
+        "env.default.sunElevation": 25,
+        "env.default.sunAzimuth": 53,
+        "env.default.sunIntensity": 6800,
+        "env.default.sunColor": "1.0 0.851 0.674",
+        "env.default.skyIntensity": 1150,
+        "env.default.skyColor": "0.53 0.68 0.86",
+        "env.default.fogQuality": 1,
+        "env.default.fogDensity": 0.00034,
+        "env.default.fogColor": "0.59 0.68 0.78",
+        "render.manualExposure": 0.00073,
+    }
+    settings = "".join(f'editorSet -k "{k}" -v "{v}" ;\n' for k, v in lighting.items())
+    write(
+        output / "content/scenes/Forest.tour",
+        f'//Name: Forest.tour\nreference -root -n 0 -source "content/models/Woodland/Woodland.geometry" '
+        f'-guid {geometry} -name "Woodland";\nterrainAsset -guid {guid} -width 8192 ;\n'
+        + settings,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "source", type=Path, help="Extracted NVIDIA forest content pack"
+    )
+    parser.add_argument("output", type=Path, help="Dedicated output project directory")
+    parser.add_argument("--importer", type=Path, required=True)
+    args = parser.parse_args()
+    project(
+        args.source.resolve(),
+        args.output.resolve(),
+        args.importer.resolve(),
+        args.output / ".plant-cache",
+    )
+
+
+if __name__ == "__main__":
+    main()
