@@ -52,6 +52,7 @@ struct Material {
     bool castsShadows = true;
     bool receiveContactShadows = true;
     bool clothSheen = false;
+    bool skinDualLobe = false;
 };
 
 struct Vertex {

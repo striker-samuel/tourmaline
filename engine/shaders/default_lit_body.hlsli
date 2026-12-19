@@ -151,6 +151,19 @@ float GeometrySmith(float3 N, float3 V, float3 L, float roughness)
     return ggx1 * ggx2;
 }
 
+// A zero second width selects ordinary GGX. Both lobes share Fresnel
+// and the Cook-Torrance denominator, but each needs its own visibility.
+float DirectGGX(float3 N, float3 H, float3 V, float3 L, float roughness, float skinWide)
+{
+    float dg = DistributionGGX(N, H, roughness) * GeometrySmith(N, V, L, roughness);
+    if (skinWide > 0.0f)
+    {
+        float wide = DistributionGGX(N, H, skinWide) * GeometrySmith(N, V, L, skinWide);
+        dg = lerp(dg, wide, 0.75f);
+    }
+    return dg;
+}
+
 float3 FresnelSchlick(float cosTheta, float3 F0)
 {
     // pow(x, 5) -> 4 FMAs: the fresnel falloff is exactly the fifth power of
@@ -230,7 +243,7 @@ float3 EvaluateSubsurfaceDiffuse(float facing, float strength)
 }
 
 void EvaluateForwardPlusLight(ForwardPlusLight pl, float3 worldPos,
-    float3 geomN, float3 N, float3 V, float3 F0, float roughness,
+    float3 geomN, float3 N, float3 V, float3 F0, float roughness, float skinWide,
     float3 baseColor, float metallic, float translucency, float NdotV, bool useInlineShadow,
     float vis, float2 pix, float time, inout float3 direct)
 {
@@ -368,11 +381,10 @@ plColor *= EvaluateLightFunction(
     if (litSpecular != 0u)
     {
         float3 Hp = normalize(V + Lp);
-        float Dp = DistributionGGX(N, Hp, roughness);
-        float Gp = GeometrySmith(N, V, Lp, roughness);
+        float dgP = DirectGGX(N, Hp, V, Lp, roughness, skinWide);
         float3 Fp = FresnelSchlick(max(dot(Hp, V), 0.0f), F0);
         if (NdotLp > 0.0f)
-            specP = (Dp * Gp * Fp) / max(4.0f * NdotV * NdotLp, 1e-7f);
+            specP = (dgP * Fp) / max(4.0f * NdotV * NdotLp, 1e-7f);
         diffuseP *= 1.0f - Fp;
     }
 
@@ -1254,17 +1266,25 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 
     // Opt-in microfiber cloth BRDF (Neubelt & Pettineo, The Order: 1886).
     // Reuses the existing roughness control, normal map and specular AA.
-    const bool clothSheen = (asuint(mat.emissiveFactor.w) & MATERIAL_CLOTH_SHEEN) != 0u;
-    // Cook-Torrance BRDF
-    float D = DistributionGGX(N, H, shadingRoughness);
-    float G = GeometrySmith(N, V, L, shadingRoughness);
+    const uint surfaceFlags = asuint(mat.emissiveFactor.w);
+    const bool clothSheen = (surfaceFlags & MATERIAL_CLOTH_SHEEN) != 0u;
+    float skinWide = 0.0f;
+    if (litSpecular != 0u && !clothSheen && (surfaceFlags & MATERIAL_SKIN_DUAL_LOBE) != 0u)
+    {
+        // Add independent broadening in the same roughness^4 domain as
+        // specular AA. Preserve the normal variance already in both lobes.
+        float alpha = shadingRoughness * shadingRoughness;
+        const float wideAlpha = 0.55f * 0.55f;
+        skinWide = sqrt(sqrt(saturate(alpha * alpha + wideAlpha * wideAlpha)));
+    }
+    float dg = DirectGGX(N, H, V, L, shadingRoughness, skinWide);
     float3 F = FresnelSchlick(HdotV, F0);
 
     float3 kS = F;
     float3 kD = float3(1.0f, 1.0f, 1.0f) - kS;
     kD *= 1.0f - metallic;
 
-    float3 numerator = D * G * F;
+    float3 numerator = dg * F;
     float denominator = max(4.0f * NdotV * NdotL, 1e-7f);
     // Far-LOD quality (SPEC_LIT_SPECULAR): Lambert-only "simplified
     // BRDF" - the lobe is zero and kD loses the Fresnel complement, so
@@ -1370,7 +1390,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
                 if ((fpLightsBuf.Get().lights[li].layerMask & IN.lightLayerMask) == 0u)
                     continue;
                 EvaluateForwardPlusLight(fpLightsBuf.Get().lights[li],
-                    IN.worldPos, geomN, N, V, F0, shadingRoughness,
+                    IN.worldPos, geomN, N, V, F0, shadingRoughness, skinWide,
                     baseColor, metallic, translucency, NdotV,
                     false, vis, clipPos.xy, hot.time, direct);
             }

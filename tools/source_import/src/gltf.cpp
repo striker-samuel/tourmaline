@@ -1221,6 +1221,12 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
         if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
             mat.clothSheen = f->second.Get<bool>();
     }
+    if (auto it = m.extensions.find("SMVK_materials_skinDualLobe");
+        it != m.extensions.end() && it->second.IsObject()) {
+        const auto& obj = it->second.Get<tinygltf::Value::Object>();
+        if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
+            mat.skinDualLobe = f->second.Get<bool>();
+    }
 
     // KHR_materials_pbrSpecularGlossiness fallback (FBX2glTF assets such as
     // Bistro: 234/254 materials carry ONLY this extension, no core
@@ -1776,6 +1782,7 @@ tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.castsShadows = mat.castsShadows;
     ci.receiveContactShadows = mat.receiveContactShadows;
     ci.clothSheen = mat.clothSheen;
+    ci.skinDualLobe = mat.skinDualLobe;
     // Far-LOD shading program (see ShaderLodPolicy): DEFAULT OFF — the
     // derivation only runs when the derive config opts in
     // (DeriveConfig::shaderLods / setDeriveShaderLods). The cheap
@@ -3367,6 +3374,7 @@ size_t BuildFromMeshAsset(
         info.castsShadows = m.info.castsShadows;
         info.receiveContactShadows = m.info.receiveContactShadows;
         info.clothSheen = m.info.clothSheen;
+        info.skinDualLobe = m.info.skinDualLobe;
         auto loadTex = [&](const smvk::assets::MaterialAsset::TexRef& t,
                            smvk::TextureHandle& slot) {
             if (t.path.empty())
