@@ -189,7 +189,18 @@ transition Flight Overhead age > 3.8
         Flight=shot([-81, 26, 74], [-61, 43, 35], 3.8, 47, 9),
         Coast=shot([42, 54, 113], [-23, 8, 66], 9, 52, 9),
         Splash=shot([46, 22, 53], [-22, 11, 51], 4.5, 49))
-    return dict(graph="Descent.statemachine", clearance=1.8, distanceScale=1., shots=shots)
+    panoramic = dict(
+        Reveal=shot([-338, 126, 223], [-185, 87, 270], 7, 57, 55, 3.8),
+        Chase=shot([92, 82, 195], [-51, 57, 153], 6.5, 58, 38, 3.5),
+        Track=shot([248, 67, 117], [206, 75, -74], 4, 51, 33, 2.5),
+        Overhead=shot([-164, 341, 144], [-48, 278, 65], 4.5, 56, 49),
+        Low=shot([-101, 28, 135], [72, 39, 167], 5, 63, 24),
+        Reverse=shot([-83, 91, -180], [91, 77, -245], 3.5, 54),
+        Flight=shot([-242, 89, 180], [-191, 131, 90], 3.8, 53, 38),
+        Coast=shot([167, 127, 284], [-87, 61, 180], 9, 59, 51),
+        Splash=shot([122, 59, 140], [-84, 36, 124], 4.5, 56))
+    return dict(graph="Descent.statemachine", clearance=1.8, distanceScale=1.,
+                shots=shots, panoramic=panoramic)
 
 
 # Base colour, perceptual roughness, impact restitution, snow penetration.
@@ -210,7 +221,7 @@ HALF_LENGTH = {"Cylinder": 1.7, "Capsule": 1.15}  # multiples of radius, before 
 
 
 def downhill_balls():
-    """Three lead balls, four staggered rows and a heavy flanking ball."""
+    """Loose, non-overlapping launch pack with a heavy trailing chrome ball."""
     balls = []
 
     def add(finish, lane, advance, radius):
@@ -223,21 +234,32 @@ def downhill_balls():
                           halfLength=half*radius, shape=finish if half else "Sphere",
                           radius=radius, bounce=bounce, sink=sink))
 
-    add("SnowBall", -4, 0, .86)
+    add("SnowBall", -4.7, 6.1, .72)
     add("WornSteel", 0, 0, 1.55)
-    add("SnowBall", 4, 0, 1.06)
+    add("SnowBall", 3.6, 3.7, 1.18)
     rng = np.random.default_rng(815)
     finishes = ["Rubber", "Enamel", "Resin", "Clay", "Jade"]
-    for row, advance in enumerate((-14, -7, 7, 14)):
-        for col in range(5):
-            lane = 6 * (col - 2) + (row % 2 - .5) * 2 + rng.uniform(-.7, .7)
-            add(finishes[(col + row * 2) % 5], round(lane, 3),
-                round(advance + rng.uniform(-1.3, 1.3), 3), round(rng.uniform(.65, 1.72), 3))
-    add("Chrome", 27., 1., 5*balls[1]["radius"])
-    add("Cylinder", -20., -9., 1.22)
-    add("Cylinder", 19., 14., 1.08)
-    add("Capsule", -20., 10., 1.14)
-    add("Capsule", 19., -14., .97)
+    # Reserve room for the heavy ball and the full length of the rollers.
+    reserved = [("Chrome", 7.8, -11.2, 5*balls[1]["radius"]),
+                ("Cylinder", -16.3, -9.1, 1.53), ("Cylinder", 16.4, 12.5, .82),
+                ("Capsule", -12.9, 13.4, 1.34), ("Capsule", 19.6, -4.6, 1.02)]
+    occupied = [(b["lane"], b["advance"], b["radius"]) for b in balls]
+    occupied.extend((x, z, r*(1+HALF_LENGTH.get(f, 0))) for f,x,z,r in reserved)
+    for i, radius in enumerate((3.86, 3.12, 2.67, 2.34, 2.17, 1.92, 1.84, 1.72, 1.49, 1.27,
+                                1.14, 1.03, .94, .82, .76, .68, .59, .48, .42, .34)):
+        for _ in range(500):
+            lane, advance = rng.uniform((-19,-17),(20,19)).round(3)
+            if all(np.hypot(lane-x, advance-z) > radius + r + .9 for x,z,r in occupied):
+                add(finishes[i % len(finishes)], float(lane), float(advance), radius)
+                occupied.append((lane, advance, radius))
+                break
+        else:
+            raise ValueError("insufficient room to release the pack")
+    for args in reserved:
+        add(*args)
+    for b in balls:
+        b["drift"] = round(-.19*b["lane"] + rng.uniform(-.85,.85), 3)
+        b["pace"] = round(3.9 if b["finish"] == "Chrome" else rng.uniform(-2.2,2.4), 3)
     return balls
 
 
@@ -368,7 +390,7 @@ def snow_map():
     zones["assetPalettes"] = dict(
         powder=dict(snowLine=1650, particles=dict(
             snow=dict(rate=2150, size=.041, radius=25, velocity=[3.5, -2.25, -1.35]))),
-        pasture=dict(materials=dict(ground="769447,0.93", grass="89b744,0.39",
+        pasture=dict(materials=dict(ground="779744,0.93", grass="92b641,1.08",
                                     simulation="0.44,0.83,0.68,0.51")),
         strand=dict(materials=dict(ground="d8ae73,0.68", grass="b79b58,0.22",
                                    simulation="0.16,0.12,0.32,0.85")),
@@ -398,6 +420,80 @@ def snow_map():
     return zones
 
 
+def probe_face(image, side):
+    """Convert a 4x supersampled right-handed camera to Vulkan cube UVs."""
+    # A right-handed lookAt points screen-right opposite to Vulkan cube U.
+    # Average in radiance space before GGX, preserving linear highlights.
+    image = image.reshape(side*4, side*4, 4)[:, ::-1]
+    pixels = image.reshape(side, 4, side, 4, 4).mean(axis=(1, 3))
+    if not np.isfinite(pixels).all() or pixels[:, :, :3].max() <= 0:
+        raise ValueError("invalid rendered probe face")
+    return pixels.astype("<f4")
+
+
+def capture_probes(out, bins, terrain, zones, run, static_scene):
+    """Render the static map, including GPU placement, before cooking moving actors."""
+    import struct
+    import tempfile
+    import uuid
+
+    content = out / "content"
+    descent = zones["descent"]
+    env_tour = out / "SnowEnvironment.tour"
+    env_tour.write_text("\n".join(static_scene) + "\n", encoding="utf-8")
+    n = 128
+    stations = [32, 365, 705, 1050, 1400, 1750, 2100, 2450, 2840, 3250, 3650,
+                4120, 4600, 5090, 5590, 6090, 6590, 7090, 7590, 8040, 8490, 8940, 9320]
+    meta = dict(line.split("=", 1) for line in (terrain / "terrain.meta").read_text().splitlines())
+    poses, tiles = [], {}
+    for s in stations:
+        x = float(np.interp(s/descent["spacing"], np.arange(len(descent["lateral"])),
+                            descent["lateral"]))
+        z = descent["origin"][2] - s
+        u, v = (x+20000)*.0001, (z+20000)*.0001
+        tile = terrain / f"h_{int(u):02}_{int(v):02}.png"
+        if tile not in tiles:
+            with Image.open(tile) as im:
+                tiles[tile] = np.asarray(im)
+        hi, lo = tiles[tile][int(v%1*1024), int(u%1*1024), :2]
+        y = float(meta["baseY"]) + (int(hi)*256 + int(lo))*float(meta["range"])/65535
+        poses.append([x, max(29, y) + 10., z])
+    with tempfile.TemporaryDirectory(dir=out) as folder:
+        root = Path(folder)
+        pak = root / "SnowEnvironment.pak"
+        run("Cook", content, "--tour", env_tour, "--lods", "off", "--lightmap", "off")
+        run("Pak", content, "--tour", env_tour, "--terrain", terrain, "--out-pak", pak)
+        plan = root / "sweep.json"
+        plan.write_text(json.dumps(dict(positions=poses, bumpsCm=zones["snowBumpsCm"])), encoding="utf-8")
+        env = {k:v for k,v in os.environ.items() if not k.startswith("TOURMALINE_")}
+        settings = dict(PROBE_SWEEP=plan, BISTRO_TERRAIN=1, BISTRO_TERRAIN_ZONES=out/"zones.json",
+                        TERRAIN_WATER=29, TERRAIN_HFSHADOW="full", DDGI=0, AA="off",
+                        BENCH_OUTPUT=f"{4*n}x{4*n}", RENDER_SCALE=1, RNG_SEED=42)
+        env.update({"TOURMALINE_"+key: str(value) for key,value in settings.items()})
+        exe = bins.resolve() / ("Benchmark.exe" if os.name == "nt" else "Benchmark")
+        # ProbeSweep holds the first view for 48 ticks, then 12 per remaining face.
+        frames = len(poses) * (48 + 5*12) + 32
+        subprocess.run([exe, "--pak", pak, "--bench", str(frames), "--disable_control",
+                        "--present", "immediate", "--without", "motion,ssr,dof"],
+                       cwd=bins, env=env, check=True)
+        identity = out / "capture-id"
+        if not identity.exists():
+            identity.write_text(uuid.uuid4().hex, encoding="ascii")
+        base = uuid.UUID(identity.read_text(encoding="ascii")).hex
+        manifest = f"gi/cubemaps/{base}.cubemanifest"
+        asset = content / (manifest + ".radiance")
+        asset.parent.mkdir(exist_ok=True, parents=True)
+        with (root/"capture").open("wb") as stream:
+            stream.write(struct.pack("<4sII", b"RCF1", n, len(poses)))
+            for i, pose in enumerate(poses):
+                stream.write(struct.pack("<4f", *pose, 620.))
+                for face in range(6):
+                    image = np.fromfile(root / f"{6*i+face}.rgba32f", dtype="<f4")
+                    stream.write(probe_face(image, n).tobytes())
+        (root/"capture").replace(asset)
+        return manifest
+
+
 def build(args):
     out = args.out.resolve()
     content = out / "content"
@@ -422,23 +518,30 @@ def build(args):
     tour = out / "SnowIsland.tour"
     lines = ['reference -root -n 0 -source "models/BistroShell/BistroShell.geometry" '
              '-name "SnowIsland";']
+
+    def run(name, *params):
+        executable = name + (".exe" if os.name == "nt" else "")
+        subprocess.run([args.bin.resolve() / executable, *params], cwd=args.bin, check=True)
+
+    capture_flags = []
+    if descent:
+        manifest = capture_probes(out, args.bin, out / "terrain", zones, run, lines)
+        lines.append(f'giAsset -kind captures -source "{manifest}";')
+        capture_flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off"]
+
+    # Add the moving cast only after all stationary geometry has been rendered.
     balls = descent["balls"] if descent else [dict(finish="SnowBall")] * 3
+    for name in dict.fromkeys(b["finish"] for b in balls):
+        folder = content / "models" / name
+        rolling_mesh(folder)
+        run("Import", folder / (name + ".gltf"))
     for i, ball in enumerate(balls):
         x = -879 + 4*i
         name = ball["finish"]
         lines.append(f'source -n 0 -p "models/{name}/{name}.geometry" '
                      f'-name "Roll{i}" -resident -t {x} 3265 -113 0 0 0;')
     tour.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    def run(name, *params):
-        executable = name + (".exe" if os.name == "nt" else "")
-        subprocess.run([args.bin.resolve() / executable, *params], cwd=args.bin, check=True)
-
-    for name in dict.fromkeys(b["finish"] for b in balls):
-        folder = content / "models" / name
-        rolling_mesh(folder)
-        run("Import", folder / (name + ".gltf"))
-    run("Cook", content, "--tour", tour, "--lods", "off", "--lightmap", "off")
+    run("Cook", content, "--tour", tour, "--lods", "off", "--lightmap", "off", *capture_flags)
     run("Pak", content, "--tour", tour, "--terrain", out / "terrain",
         "--out-pak", out / "SnowIsland.pak")
 

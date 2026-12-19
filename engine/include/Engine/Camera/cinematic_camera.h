@@ -28,6 +28,7 @@ struct CinematicCameraAsset {
     std::vector<CinematicShot> shots; // state ordinal
     float clearance = 1.5f;
     float distanceScale = 1; // tune the whole rig without changing its lenses or cuts
+    std::vector<CinematicShot> alternateShots; // optional lens and boom for each state
 };
 struct CinematicSubject {
     glm::vec3 center{};
@@ -56,7 +57,24 @@ class CinematicCamera {
             asset.machine.states.size() != asset.shots.size() || !std::isfinite(asset.clearance) ||
             asset.clearance < 0 || !(asset.distanceScale > 0 && asset.distanceScale <= 100))
             throw std::invalid_argument("invalid cinematic camera state table");
-        for (const auto& shot : asset.shots) {
+        ValidateShots(asset.shots);
+        if (!asset.alternateShots.empty())
+            ValidateShots(asset.alternateShots);
+    }
+    void SetAlternate(bool enabled) {
+        if (enabled && asset_.alternateShots.empty())
+            throw std::invalid_argument("missing alternate cinematic shots");
+        if (alternate_ != enabled) {
+            alternate_ = enabled;
+            first_ = true; // cut without resetting the current state or its age
+        }
+    }
+
+  private:
+    void ValidateShots(const std::vector<CinematicShot>& shots) const {
+        if (shots.size() != asset_.machine.states.size())
+            throw std::invalid_argument("incomplete cinematic shot table");
+        for (const auto& shot : shots) {
             const float length = glm::length(shot.offset);
             if (!(length >= .1f && length < 10000 && shot.fovY >= 10 && shot.fovY <= 120 &&
                   shot.response > 0 && shot.response <= 100 && shot.minHold >= 0 &&
@@ -67,6 +85,8 @@ class CinematicCamera {
                 throw std::invalid_argument("invalid cinematic shot");
         }
     }
+
+  public:
     CinematicCamera(CinematicCameraAsset&&) = delete;
     std::string_view Shot() const {
         return machine_.CurrentName();
@@ -94,7 +114,8 @@ class CinematicCamera {
         const bool landed = motion.arrived && !arrived_;
         arrived_ = motion.arrived;
         bool cut = first_;
-        if (landed || age_ >= asset_.shots[machine_.Current()].minHold) {
+        const auto& shots = alternate_ ? asset_.alternateShots : asset_.shots;
+        if (landed || age_ >= shots[machine_.Current()].minHold) {
             (void)machine_.SetFloat("age", age_);
             (void)machine_.SetFloat("speed", motion.speed);
             (void)machine_.SetFloat("airHeight", motion.airHeight);
@@ -106,7 +127,7 @@ class CinematicCamera {
                 age_ = 0;
             }
         }
-        const auto& shot = asset_.shots[machine_.Current()];
+        const auto& shot = shots[machine_.Current()];
         glm::vec3 center(0);
         for (const auto& s : subjects)
             center += s.center;
@@ -174,7 +195,7 @@ class CinematicCamera {
     StateMachineInstance machine_;
     glm::vec3 forward_{0, 0, -1};
     float age_ = 0, lift_ = 0;
-    bool first_ = true, arrived_ = false;
+    bool first_ = true, arrived_ = false, alternate_ = false;
 };
 
 } // namespace tour

@@ -2148,6 +2148,14 @@ class WorldRenderer : public IRenderer {
     // acquire); it stalls (device idle) and exports the PNG only on the
     // pending frame.
     void PollCaptureReadback();
+    // Offline probes use a linear float target before bloom, exposure and display mapping.
+    void QueueRadianceCapture(std::string path) {
+        if (path.empty() || m_captureQueued || m_captureReadbackPending ||
+            m_snapshotSequence.Enabled())
+            throw std::logic_error("radiance capture requires an exclusive capture target");
+        m_radiancePath = std::move(path);
+        m_captureQueued = true;
+    }
     // Only a host that guarantees FinishSnapshotSequence may defer a benchmark PNG.
     void DeferBenchmarkCapture() {
         m_deferBenchmarkCapture = true;
@@ -5866,6 +5874,8 @@ class WorldRenderer : public IRenderer {
     // sampling).
     bool EnsureInlineTarget(smvk::Extent2D extent);
     bool m_captureQueued = false; // emit the capture pass this frame
+    std::string m_radiancePath;
+    bool m_captureLinear = false;
     bool m_deferBenchmarkCapture = false;
     bool m_captureReadbackPending = false; // read back after the submit (DrawFrame)
     // Sequence data is sampled while the captured frame is being built,

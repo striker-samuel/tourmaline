@@ -78,8 +78,8 @@ constexpr int PROBE_GI_POINTS_TOGGLE = ::tour::TOUR_KEY_6; // "Probe points" (ba
 constexpr int PROBE_DDGI_GRID_TOGGLE = ::tour::TOUR_KEY_7; // "DDGI probe grid"
 
 // ---- Actions (fire once, not toggles) ----
-constexpr int DECAL_SPLAT = ::tour::TOUR_KEY_J; // blood splat at the crosshair
-constexpr int CAPTURE = ::tour::TOUR_KEY_F7;    // LUT export + screenshot
+constexpr KeyChord DECAL_SPLAT{Key::J};      // scene override or blood splat at the crosshair
+constexpr int CAPTURE = ::tour::TOUR_KEY_F7; // LUT export + screenshot
 
 // ---- Tool windows (pop up on demand, outside the debug panel) ----
 constexpr int TEXTURE_VIEWER_TOGGLE = ::tour::TOUR_KEY_GRAVE_ACCENT; // ` texture inspector window

@@ -2,7 +2,7 @@
 
 ## Run the sample
 
-Build the Ninja Release targets `App`, `Import`, `Cook` and `Pak`. The generator
+Build the Ninja Release targets `App`, `Benchmark`, `Import`, `Cook` and `Pak`. The generator
 takes a local 40 km Cinder Sound terrain directory and a directory containing
 the imported BistroShell model. It copies and
 grades the terrain in its own output directory. Keep generated content local.
@@ -17,7 +17,29 @@ python tools/snow_island.py --out out/perf/SnowDescent --play
 The long run starts near the summit, leaves tracks in the snow
 and follows the heightfield to the sea. After 4.5 seconds on the water
 it resets the camera, simulation and snow. The camera controls the view
-throughout playback.
+throughout playback. Press **J** to cut between the follow and panoramic
+shot sets. The active state, shot time, simulation and tracks survive the
+cut. Other scenes retain the viewer's J decal action.
+
+## Rendered reflection probes
+
+The long course requires a GPU to build. The generator first packages
+the static world and uses `Benchmark` with `TOURMALINE_PROBE_SWEEP` set
+to a capture plan. It renders six 90-degree views at each of 23 locations.
+The normal terrain, material, water, sky, shadows and GPU mesh placement
+passes run with their runtime visibility and streaming limits. The snow
+balls and airborne flakes are absent. Cloud and wave time stays fixed.
+Motion blur, depth of field and screen-space reflections are disabled.
+
+The capture pass reads linear HDR radiance before exposure, bloom and
+tone mapping. The generator averages each 512×512 face down to 128×128
+and writes the six faces in Vulkan order. Cook reads the resulting
+`.cubemanifest.radiance` beside the bound manifest, prefilters eight GGX
+levels and bakes a single daylight endpoint. Pak checks the source hash
+and embeds the manifest and KTX2s. Each probe has a 620 m influence radius.
+Rebuild after changing terrain, static geometry, placement or lighting.
+The probes reflect the static world at capture time. Moving bodies and
+later tracks can only appear through live reflections.
 
 ## Map lighting and ecotopes
 
@@ -98,13 +120,14 @@ sets their priority. The camera supplies four floats and one trigger.
 | `speed` | Speed in metres per second |
 | `airHeight` | Height above support in metres |
 | `remaining` | Horizontal distance along the course axis to the sea in metres |
-| `arrived` | Fires once as the centre ball enters the sea |
+| `arrived` | Fires once when the last body enters the sea |
 
 In `descent.camera`, set `distanceScale` above 1 to pull back all shots.
 It scales the boom, speed pullback and lead. The group framing minimum
 still applies. `clearance` sets the camera's ground clearance in metres.
 
-Each key in `descent.camera.shots` matches a state name. `offset` is a
+Both `descent.camera.shots` and `descent.camera.panoramic` need an entry
+for every state. Set `descent.panoramic` to true to start wide. `offset` is a
 three-component vector in metres along the group's right, up and backward
 axes. A negative last component places the camera ahead of the subjects.
 `endOffset` and `moveSeconds` ease the boom between two positions, then
@@ -132,23 +155,26 @@ other. Overhangs and arbitrary meshes require a different collision query.
 ## Simulation and tick rates
 
 The 24 spheres, two cylinders and two capsules use a guided course.
-They share forward progress and follow staggered lanes. The launch
-restraint eases off over ten seconds. Each body integrates its own
-vertical motion and spin. The rollers follow the cross-slope with their
-long axes. There are no body-to-body impulses. The presets in
+The launch restraint eases off over ten seconds. Each body moves across
+and along the slope relative to the group, with independent vertical motion
+and spin. The seeded launch pattern reserves space for every shape.
+The rollers follow the cross-slope with their long axes. Contacts exchange
+momentum according to mass and restitution in the horizontal plane. The
+solver approximates rollers with rounded axles and leaves vertical support
+to the heightfield. The presets in
 `tools/snow_island.py` pair PBR properties with bounce and snow penetration.
 The steel ball has colour and packed occlusion, roughness and metalness maps.
 Regenerate the demo to change the cooked finishes. The generated
 `descent.balls` rows expose shape, radius, half length before caps, lane,
-advance, bounce, mass and sink. Mass is relative to a solid steel sphere
+advance, lateral drift and pace in m/s, bounce, mass and sink. Mass is relative to a solid steel sphere
 of one metre radius. The chrome ball has five times the worn steel ball's
 diameter and 125 times its mass. Mass divided by projected contact area
-sets penetration up to the firm bed. The guided course gives the heavy
-ball the same forward speed as the group.
+sets penetration up to the firm bed. Radii range from 0.34 to 7.75 m.
 
 The app has no general per-object tick scheduler. `app/src/TickLod.h` is a
 small cadence policy called by the fixed-step simulation. Near balls run at
-120 Hz. Beyond `descent.halfRateDistance` (85 m by default), bodies run at
+120 Hz. Pair contacts stay at 120 Hz. Beyond `descent.halfRateDistance`
+(85 m by default), vertical support and rotation run at
 60 Hz in alternating slots and return to 120 Hz inside 80% of the threshold.
 Set the threshold to zero to disable the reduction. The camera anchor and
 water entry stay at full rate. Skipped ticks predict the displayed pose.
@@ -164,7 +190,8 @@ smaller bumps in both the CPU solver and the terrain vertex shader. The
 descent defaults to 48 cm on a 4.6 m pitch. The short demo still defaults
 to 18 cm on its independent landing.
 
-Snow crystals stay fixed in world coordinates. Two sizes of glints respond
+Snow crystals are entirely in the terrain pixel shader. Each has a
+world-anchored normal, independent of the airborne snow emitter. Two sizes of glints respond
 to the sun and camera angle. A bounded Schlick Fresnel term with ice
 reflectance of 0.018 favours grazing views. Direct shadow, distance and the pixel footprint
 attenuate them. The generator paints a meadow along the lower run and
@@ -173,6 +200,12 @@ selects sand and the residual weight after red and blue selects grass.
 The red and blue mask samples and the elevation fade drive both terrain
 shading and `MountainDescent::Cover`. The CPU reads the nearest mask texel
 and terrain vertices interpolate their samples across triangles.
+
+The meadow uses 1.08 m tufts with a fade from 64 to 118 m around the
+group. Blades and soil share a patch pattern. The lower dunes turn pale
+above a dark, smoother band of wet sand. A vertex shader finds crossings
+between the heightfield and sea level and emits two-triangle strips.
+Procedural foam fades across the strips and leaves ocean depth intact.
 
 Grass adds rolling resistance and scales rebound to 56% of the ball's
 material response. Sand increases resistance, reduces rebound to 9%,

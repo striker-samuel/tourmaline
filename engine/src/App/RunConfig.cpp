@@ -812,6 +812,8 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.snowIsland = ToInt(Get("TOURMALINE_SNOW_ISLAND"), 0) == 1;
+    if ((v = Get("TOURMALINE_PROBE_SWEEP")) != nullptr)
+        c.probeSweep = v;
     c.bistroTerrain = c.snowIsland || EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
     if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
@@ -1297,6 +1299,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_FOOTPRINT_RATE",
         "TOURMALINE_FOOTPRINT_SCALE",
         "TOURMALINE_SNOW_ISLAND",
+        "TOURMALINE_PROBE_SWEEP",
         "TOURMALINE_SSR_STENCILVIEW",
         "TOURMALINE_SSR_DEBUG",
         // SSR blur-filter pin (0 = 2D baseline, 1 = separable H+V): seeds

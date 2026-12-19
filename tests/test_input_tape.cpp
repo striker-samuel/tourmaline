@@ -53,6 +53,7 @@ static void TestChords() {
     checkPair(PARTICLES_TOGGLE, CULLING_FREEZE_TOGGLE);
     checkPair(MOTION_BLUR_TOGGLE, VRAM_VIEWER_TOGGLE);
     checkPair(GPU_SCENE_TOGGLE, KeyChord{Key::U, ModifierCtrl});
+    checkPair(DECAL_SPLAT, KeyChord{Key::J, ModifierCtrl});
 
     Input input;
     input.BindAction(Input::Action::Jump, HUD_TOGGLE);

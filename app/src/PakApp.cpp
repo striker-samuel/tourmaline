@@ -16,6 +16,7 @@
 #include "Host.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
+#include "ProbeSweep.h"
 #include "ProjectRuntime.h"
 #include "RuntimeProcedurals.h"
 #include "ShapeSceneLoader.h"
@@ -1154,14 +1155,23 @@ int RunPakApp(PakAppConfig cfg) {
         // the context is alive - an outliving host reference would defer
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
+        if (!cfg.run.probeSweep.empty()) {
+            app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
+        } else if (cfg.run.snowIsland) {
+            auto snow = std::make_shared<bistro::SnowIsland>(renderer,
+                                                             worldHandle,
+                                                             cfg.cli.benchFrames > 0,
+                                                             terrainPlacement->snowBumps,
+                                                             terrainPlacement->descent);
+            // The world source populates the descent later, during attach.
+            element->SetDecalShortcutOverride([weak = std::weak_ptr(snow)] {
+                const auto island = weak.lock();
+                return island && island->TogglePanorama();
+            });
+            app.AddElement(snow);
+        }
         element.reset();
-        if (cfg.run.snowIsland)
-            app.AddElement(std::make_shared<bistro::SnowIsland>(renderer,
-                                                                worldHandle,
-                                                                cfg.cli.benchFrames > 0,
-                                                                terrainPlacement->snowBumps,
-                                                                terrainPlacement->descent));
-        if (terrainPlacement && !cfg.run.bistroTerrainZones.empty())
+        if (cfg.run.probeSweep.empty() && terrainPlacement && !cfg.run.bistroTerrainZones.empty())
             app.AddElement(std::make_shared<bistro::EcotopeWeather>(
                 renderer, worldHandle, terrainPlacement->ecotopes));
         if (cfg.cli.benchPasses)

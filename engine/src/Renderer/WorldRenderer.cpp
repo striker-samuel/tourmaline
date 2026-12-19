@@ -6753,7 +6753,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.cameraOriginLow = camOrigin.low;
     }
 
-    data.time = static_cast<float>(m_renderTiming.shaderTimeSeconds);
+    // Keep cloud and wave phase identical across all six views of a bake.
+    data.time = m_headlessPins.probeSweep.empty()
+                    ? static_cast<float>(m_renderTiming.shaderTimeSeconds)
+                    : 0.f;
     data.weather = m_cloudLayers;
     data.weather.snowLine = m_terrain.snowLine;
     data.viewportSize = {width_, height_};
@@ -14516,8 +14519,8 @@ void WorldRenderer::EnsureCaptureTarget(smvk::Extent2D extent) {
             m_scopedFrames.reserve(kScopedCaptureFrames);
         }
     }
-    if (!m_captureImage.empty() && m_captureExtent.width == extent.width &&
-        m_captureExtent.height == extent.height)
+    if (!m_captureImage.empty() && m_captureLinear == !m_radiancePath.empty() &&
+        m_captureExtent.width == extent.width && m_captureExtent.height == extent.height)
         return;
     if (!m_captureLogical.empty()) {
         m_rendergraph->FreeImageView(m_captureLogical);
@@ -14527,7 +14530,8 @@ void WorldRenderer::EnsureCaptureTarget(smvk::Extent2D extent) {
     m_captureImage = {};
     smvk::ImageCreateInfo ci{};
     ci.extent = {extent.width, extent.height, 1};
-    ci.format = smvk::Format::RGBA8_SRGB; // same store path as the swapchain
+    m_captureLinear = !m_radiancePath.empty();
+    ci.format = m_captureLinear ? smvk::Format::RGBA32_Float : smvk::Format::RGBA8_SRGB;
     ci.usage = smvk::ImageUsage::ColorAttachment | smvk::ImageUsage::TransferSrc;
     ci.mipLevels = 1;
     ci.arrayLayers = 1;
@@ -14545,8 +14549,8 @@ void WorldRenderer::EnsureCaptureTarget(smvk::Extent2D extent) {
         m_captureImage = {};
         return;
     }
-    m_captureLogical = m_rendergraph->AddExternalImageView(
-        m_captureView, smvk::Format::RGBA8_SRGB, "captureLogical");
+    m_captureLogical =
+        m_rendergraph->AddExternalImageView(m_captureView, ci.format, "captureLogical");
     m_captureExtent = extent;
 }
 
@@ -16487,7 +16491,7 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
 void WorldRenderer::PollCaptureReadback() {
     if (!m_captureReadbackPending)
         return;
-    if (m_deferBenchmarkCapture && m_captureAtFrame >= 0 &&
+    if (m_radiancePath.empty() && m_deferBenchmarkCapture && m_captureAtFrame >= 0 &&
         m_frameCounter >= uint64_t(m_captureAtFrame) && !m_snapshotSequence.Enabled() &&
         !m_giExportIrradianceArmed && !m_giExportSpecularArmed && !m_giExportConstantArmed &&
         !m_giExportEnvSpecArmed && !m_giExportRawEnvSpecArmed && !m_giExportInitSpecArmed &&
@@ -16497,7 +16501,20 @@ void WorldRenderer::PollCaptureReadback() {
     // landed - safe to stall for the readback.
     m_captureReadbackPending = false;
     m_host.WaitForDeviceIdle();
-    if (m_scopedCapture && !m_scopedFrames.empty()) {
+    if (!m_radiancePath.empty()) {
+        std::vector<float> pixels(size_t(m_captureExtent.width) * m_captureExtent.height * 4);
+        const auto bytes = pixels.size() * sizeof(float);
+        if (!m_captureLinear ||
+            !m_context->DownloadDataFromImage(
+                m_captureImage, smvk::ImageLayout::ColorAttachmentOptimal, pixels.data(), bytes))
+            throw std::runtime_error("linear probe readback failed");
+        std::ofstream out(m_radiancePath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(pixels.data()), std::streamsize(bytes));
+        out.close();
+        if (!out)
+            throw std::runtime_error("failed to write probe face " + m_radiancePath);
+        m_radiancePath.clear();
+    } else if (m_scopedCapture && !m_scopedFrames.empty()) {
         ExportScopedSnapshotBatch();
     } else if (m_sequenceReadbackPending) {
         m_sequenceReadbackPending = false;
@@ -27304,6 +27321,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             (void)ReloadGiVolumesHotSwap();
         }
         if (m_captureQueued) {
+            if (!m_radiancePath.empty() && m_gpuPlacementRuntime) {
+                const auto& tiles = m_gpuPlacementRuntime->active;
+                // A missing producer must fail the bake instead of leaving
+                // one face of a permanent reflection without buildings.
+                if (!m_gpuPlacementReady || tiles.empty() ||
+                    std::any_of(tiles.begin(), tiles.end(), [](const auto& tile) {
+                        return tile.slot >= 0 && !tile.published;
+                    }))
+                    throw std::runtime_error("GPU placements incomplete during probe sweep");
+            }
             if (m_captureReadbackPending) {
                 m_deferBenchmarkCapture = false;
                 PollCaptureReadback();
@@ -27388,10 +27415,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 "TonemapCapture",
                 motionView,
                 motionBindless,
-                // The capture grades the same image the player sees —
-                // clipping annotations included (TonemapCapture pairs
-                // with the Tonemap call's debug id above).
-                tonemapDebugView,
+                // Mode 5 copies linear scene radiance into the float target.
+                m_captureLinear ? 5u : tonemapDebugView,
                 m_motionDebugScale,
                 {},
                 UINT32_MAX,

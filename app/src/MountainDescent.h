@@ -15,9 +15,8 @@ inline tour::CinematicCameraAsset ReadCinematicCamera(const nlohmann::json& came
         throw std::runtime_error(err);
     result.clearance = camera.value("clearance", result.clearance);
     result.distanceScale = camera.value("distanceScale", result.distanceScale);
-    for (const auto& state : result.machine.states) {
-        const auto& row = camera.at("shots").at(state);
-        auto& shot = result.shots.emplace_back();
+    auto read = [&](const std::string& state, const char* bank, tour::CinematicShot& shot) {
+        const auto& row = camera.at(bank).at(state);
         const auto v = row.at("offset").get<std::array<float, 3>>();
         shot.offset = {v[0], v[1], v[2]};
         shot.fovY = row.value("fovY", shot.fovY);
@@ -30,12 +29,16 @@ inline tour::CinematicCameraAsset ReadCinematicCamera(const nlohmann::json& came
         }
         shot.speedPullback = row.value("speedPullback", shot.speedPullback);
         shot.minHold = row.value("minHold", shot.minHold);
+    };
+    for (const auto& state : result.machine.states) {
+        read(state, "shots", result.shots.emplace_back());
+        read(state, "panoramic", result.alternateShots.emplace_back());
     }
     return result;
 }
 
-// A guided downhill run. The lanes share one longitudinal speed so
-// the group stays in shot. Each sphere has its own spin and ballistic arc.
+// The course guides the group, with independent lateral and downhill
+// motion in its moving frame. Each body has its own spin and ballistic arc.
 // Course coordinates are horizontal metres from the summit towards -Z.
 class MountainDescent {
   public:
@@ -81,15 +84,18 @@ class MountainDescent {
                 throw std::runtime_error("unknown rolling shape");
             b.halfLength = row.value("halfLength", 0.f);
             b.mass = row.value("mass", b.radius * b.radius * b.radius);
+            b.launch = {row.value("drift", 0.f), row.value("pace", 0.f)};
             if (!(std::abs(b.lane) < side * .5f && std::abs(b.advance) < 22 && b.radius >= .25f &&
                   b.radius <= 10 && b.bounce >= 0 && b.bounce < 1 && b.sink >= 0 && b.sink <= .5f &&
                   b.mass > 0 && std::isfinite(b.mass) && b.halfLength >= 0 && b.halfLength <= 10 &&
-                  (b.halfLength > 0) == (b.shape != Shape::Sphere)))
+                  glm::length(b.launch) <= 12 && (b.halfLength > 0) == (b.shape != Shape::Sphere)))
                 throw std::runtime_error("invalid descent ball");
             group.push_back(b);
         }
         bodies.resize(group.size());
         subjects.resize(group.size());
+        if (data.value("panoramic", false))
+            TogglePanorama();
     }
     MountainDescent(const MountainDescent&) = delete;
     MountainDescent& operator=(const MountainDescent&) = delete;
@@ -104,6 +110,7 @@ class MountainDescent {
         float lane, advance, radius, bounce, sink;
         Shape shape = Shape::Sphere;
         float halfLength = 0, mass = 1;
+        glm::vec2 launch{};
         // Relative load over the projected contact area. The wider
         // rollers spread their weight. Deep tracks stop at the firm bed.
         float Sink(float softness) const {
@@ -119,8 +126,9 @@ class MountainDescent {
         float verticalSpeed = 0, height = 0, air = 0, waterAge = -1;
         float roll = 0, penetration = 0, contactOffset = 0;
         glm::vec3 spin{};
+        glm::vec2 offset{}, velocity{}; // cross-slope and downhill, relative to the course
         TickLod tick;
-        bool entered = false;
+        bool pendingSplash = false; // one-shot event, consumed by the presentation layer
         glm::quat Rotated(float dt) const {
             const float rate = glm::length(spin);
             return rate > .0001f ? glm::normalize(glm::angleAxis(rate * dt, spin / rate) * rotation)
@@ -135,15 +143,22 @@ class MountainDescent {
     std::vector<tour::CinematicSubject> subjects;
     tour::CinematicMotion motion{};
     float elapsed = 0;
+    uint32_t impacts = 0;
     double station = 24;
     std::string_view Shot() const {
         return camera_.Shot();
     }
 
+    bool TogglePanorama() {
+        panoramic_ = !panoramic_;
+        camera_.SetAlternate(panoramic_);
+        return panoramic_;
+    }
     void Reset() {
         camera_.Reset();
         std::fill(bodies.begin(), bodies.end(), Body{});
         tick_ = 0;
+        impacts = 0;
         haveEye_ = false;
         elapsed = splashTime_ = speed_ = 0;
         station = 24;
@@ -215,17 +230,33 @@ class MountainDescent {
         motion.remaining = std::max(0.f, length - next);
         motion.airHeight = 0;
         motion.direction = tangent;
-        const auto previous = subjects[1].center;
-        const bool wasMoving = initialized_ && speed_ > 1.f;
+        const float release = glm::smoothstep(1.25f, 5.f, elapsed);
+        const float spread = glm::smoothstep(9.f, 18.f, elapsed);
         ++tick_;
         float landingLoss = 0;
         for (size_t i = 0; i < bodies.size(); ++i) {
             const auto& ball = group[i];
             auto& sphere = subjects[i];
             auto& body = bodies[i];
-            const float u = next + ball.advance;
+            if (!initialized_)
+                body.offset = {ball.lane, ball.advance};
+            if (body.waterAge >= 0) {
+                body.velocity *= std::exp(-2.f * dt);
+            } else if (release > 0) {
+                // Release into crossing trajectories. Farther down the slope,
+                // a weak restoring force and rolling resistance keep the pack
+                // together without steering any body back to a fixed lane.
+                const float phase = .004f * next + 1.8f * float(i);
+                const glm::vec2 flow(1.65f * std::sin(phase),
+                                     1.65f * std::cos(.72f * phase) + .21f * (ball.radius - 1));
+                const auto drive = release * glm::mix(ball.launch, flow, spread);
+                body.velocity +=
+                    dt * (.82f * (drive - body.velocity) - .072f * spread * body.offset);
+            }
+            body.offset += body.velocity * dt;
+            const float u = next + body.offset.y;
             const float radius = ball.radius;
-            const float lane = ball.lane + .68f * std::sin(u * .014f + float(i) * 1.8f);
+            const float lane = body.offset.x;
             const float x = Lateral(u) + lane, z = summit.z - u;
 
             // Keep the camera anchor and shore contacts at full rate. On
@@ -266,9 +297,7 @@ class MountainDescent {
             body.air = 0;
             if (body.waterAge < 0 && u >= length && h <= 29.f + radius + .1f) {
                 body.waterAge = 0;
-                body.entered = true;
-                if (i == 1)
-                    motion.arrived = true;
+                body.pendingSplash = true;
             }
             if (body.waterAge >= 0) {
                 h = 29.f + radius * (.30f + .70f * std::cos(body.waterAge * 6.f) *
@@ -277,7 +306,7 @@ class MountainDescent {
                 body.spin *= std::exp(-3.f * span);
             } else if (h <= support) {
                 h = support;
-                const float baseSpeed = speed_ * local.y;
+                const float baseSpeed = speed_ * local.y + body.velocity.y * slope;
                 const float impact = baseSpeed - body.verticalSpeed;
                 landingLoss += cover.LandingLoss(impact);
                 // Contact can push up but cannot pull a sphere down onto
@@ -286,8 +315,12 @@ class MountainDescent {
                 if (impact > 2.f)
                     body.verticalSpeed +=
                         std::min(6.f, impact * ball.bounce) * (1 - snow) * cover.Rebound();
-                const auto axis = glm::normalize(glm::cross(glm::vec3(0, 1, 0), local));
-                body.spin = axis * (speed_ / radius) * (1 - .12f * cover.sand);
+                const auto travel =
+                    speed_ * local +
+                    glm::vec3(body.velocity.x, body.velocity.y * slope, -body.velocity.y);
+                const auto axis = glm::cross(glm::vec3(0, 1, 0), travel);
+                body.spin = axis * (glm::length(travel) * (1 - .12f * cover.sand) /
+                                    (std::max(glm::length(axis), .001f) * radius));
             } else {
                 body.air = h - support;
             }
@@ -313,6 +346,10 @@ class MountainDescent {
             }
             sphere = {{x, h, z}, ball.Bound()};
         }
+        if (release > 0)
+            SolveContacts();
+        motion.arrived = std::all_of(
+            bodies.begin(), bodies.end(), [](const Body& b) { return b.waterAge >= 0; });
         // A skip across soft ground sheds momentum on impact even when
         // the next crest launches the ball before the next rolling step.
         // Average over the group, independent of solve order or tick phase.
@@ -320,10 +357,10 @@ class MountainDescent {
             speed_ = std::max(std::min(speed_, 28.f), speed_ - landingLoss / float(group.size()));
         motion.speed = speed_;
         motion.airHeight = bodies[1].air;
-        // Follow the actual arc in flight instead of looking down into
-        // the hollow below. Retain the course heading while floating.
-        if (wasMoving && !motion.arrived)
-            motion.direction = subjects[1].center - previous;
+        // The camera follows the pack heading. A glancing impact on one
+        // sphere must not whip the whole camera sideways.
+        if (bodies[1].air > 0 && speed_ > 1)
+            motion.direction.y = bodies[1].verticalSpeed / speed_;
         initialized_ = true;
         return splashTime_ >= 4.5f;
     }
@@ -337,6 +374,76 @@ class MountainDescent {
     }
 
   private:
+    // At most 32 bodies. Keep pair contacts at 120 Hz even when a distant
+    // body's vertical solver is interpolating. Use a rounded axle for the
+    // rollers, so a sphere can pass beside an end without hitting a large
+    // bounding sphere. Vertical support remains owned by the terrain solver.
+    void SolveContacts() {
+        std::array<glm::vec3, MaxBalls> axles{};
+        for (size_t i = 0; i < group.size(); ++i)
+            if (group[i].halfLength > 0)
+                axles[i] = bodies[i].DisplayRotation() * glm::vec3(0, 1, 0);
+        for (int pass = 0; pass < 3; ++pass) {
+            bool touched = false;
+            for (size_t i = 0; i < group.size(); ++i)
+                for (size_t j = i + 1; j < group.size(); ++j) {
+                    auto& a = subjects[i];
+                    auto& b = subjects[j];
+                    auto d = b.center - a.center;
+                    const float bound = a.radius + b.radius;
+                    if (glm::dot(d, d) >= bound * bound)
+                        continue;
+                    const auto& left = group[i];
+                    const auto& right = group[j];
+                    auto end = [](const Ball& ball) {
+                        return ball.shape == Shape::Cylinder
+                                   ? std::max(0.f, ball.halfLength - .5f * ball.radius)
+                                   : ball.halfLength;
+                    };
+                    const float la = end(left), lb = end(right);
+                    if (la + lb > 0) {
+                        const float dot = glm::dot(axles[i], axles[j]);
+                        const float da = glm::dot(axles[i], d), db = glm::dot(axles[j], d);
+                        float s =
+                            std::clamp((da - dot * db) / std::max(.0001f, 1 - dot * dot), -la, la);
+                        const float t = std::clamp(dot * s - db, -lb, lb);
+                        s = std::clamp(da + dot * t, -la, la);
+                        d += axles[j] * t - axles[i] * s;
+                    }
+                    const float r = left.radius + right.radius;
+                    if (glm::dot(d, d) >= r * r)
+                        continue;
+                    const glm::vec2 delta(d.x, -d.z);
+                    const float dist = glm::length(delta);
+                    const auto n = dist > 1.e-5f ? delta / dist : glm::vec2(1, 0);
+                    const float gap = std::sqrt(std::max(0.f, r * r - d.y * d.y)) - dist;
+                    const float share = right.mass / (left.mass + right.mass);
+                    auto& ba = bodies[i];
+                    auto& bb = bodies[j];
+                    const float closing = glm::dot(ba.velocity - bb.velocity, n);
+                    if (closing > 0) {
+                        const auto impulse =
+                            n * closing * (1.f + .5f * (left.bounce + right.bounce));
+                        ba.velocity -= share * impulse;
+                        bb.velocity += (1.f - share) * impulse;
+                        if (closing > .8f && !pass)
+                            ++impacts;
+                    }
+                    if (gap > .001f) {
+                        const auto correction = n * (gap + .001f);
+                        ba.offset -= share * correction;
+                        bb.offset += (1.f - share) * correction;
+                        const glm::vec3 shift(correction.x, 0, -correction.y);
+                        a.center -= share * shift;
+                        b.center += (1.f - share) * shift;
+                        touched = true;
+                    }
+                }
+            if (!touched)
+                break;
+        }
+    }
+
     float Lateral(float s) const {
         const float u = std::clamp(s / spacing_, 0.f, float(lateral_.size() - 1));
         const auto i = std::min(size_t(u), lateral_.size() - 2);
@@ -356,6 +463,7 @@ class MountainDescent {
     float halfRateDistance_ = 0;
     bool haveEye_ = false;
     bool initialized_ = false;
+    bool panoramic_ = false;
 };
 
 } // namespace app::bistro

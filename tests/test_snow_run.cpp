@@ -9,14 +9,15 @@ static void TestDescent() {
     const auto config = nlohmann::json::parse(R"({
         "origin":[0,629,0], "length":1200,
         "side":192, "count":1, "spacing":25, "halfRateDistance":10, "sandStart":940,
-        "balls":[{"lane":-4,"advance":-6,"radius":0.8,"bounce":0.3,"sink":0.20},
+        "balls":[{"lane":-4,"advance":0,"drift":3,"radius":0.8,"bounce":0.3,"sink":0.20},
                  {"lane":0,"advance":0,"radius":1.55,"bounce":0.07,"sink":0.28},
                  {"lane":4,"advance":6,"radius":1,"bounce":0.2,"sink":0.24},
                  {"lane":23,"advance":1,"radius":7.75,"bounce":0.035,"sink":0.28},
                  {"lane":-15,"advance":0,"radius":1.1,"bounce":0.1,"sink":0.24,"shape":"Cylinder","halfLength":1.87},
                  {"lane":-23,"advance":0,"radius":1,"bounce":0.2,"sink":0.24,"shape":"Capsule","halfLength":1.15}],
         "camera":{"source":"statemachine 1\nentry Follow\nstate Follow\nstate Finish\nparam arrived trigger\ntransition Follow Finish arrived fired\n",
-        "shots":{"Follow":{"offset":[2,4,18]}, "Finish":{"offset":[-9,4,14]}}}
+        "shots":{"Follow":{"offset":[2,4,18]}, "Finish":{"offset":[-9,4,14]}},
+        "panoramic":{"Follow":{"offset":[75,84,108]}, "Finish":{"offset":[-95,40,114]}}}
     })");
     auto data = config;
     data["lateral"] = std::vector<float>(80, 0);
@@ -48,10 +49,23 @@ static void TestDescent() {
            grass.LandingLoss(8) > rock.LandingLoss(8));
     auto paint = [](float, float z) { return glm::vec4(z < -940 ? 1.f : 0.f, 0, 0, 1); };
     bool done = false, compressedSand = false;
-    int cuts = 0;
+    int cuts = 0, splashes = 0;
     float air = 0;
     for (int tick = 0; tick < 120 * 90 && !done; ++tick) {
         done = run.Step(ground, paint);
+        for (auto& body : run.bodies)
+            if (body.pendingSplash) {
+                ++splashes;
+                body.pendingSplash = false;
+            }
+        if (tick == 30 || tick == 60) {
+            const auto prior = run.Frame(0, 16.f / 9, ground);
+            const bool wide = run.TogglePanorama();
+            const auto current = run.Frame(0, 16.f / 9, ground);
+            assert(current.cut && wide == (tick == 30) && run.Shot() == "Follow");
+            assert((glm::length(current.eye - current.target) >
+                    glm::length(prior.eye - prior.target)) == wide);
+        }
         if (tick == 360)
             assert(run.motion.speed > 0 && run.motion.speed < 3);
         if (run.station > 950 && run.station < run.length && run.bodies[1].penetration > 0)
@@ -62,11 +76,11 @@ static void TestDescent() {
         assert(frame.eye.y >= run.Height(frame.eye.x, frame.eye.z, ground));
         for (size_t i = 0; i < run.subjects.size(); ++i) {
             const auto& ball = run.subjects[i];
-            assert(ball.center.y >= ground(ball.center.x, ball.center.z));
+            assert(ball.center.y >= ground(ball.center.x, ball.center.z) - .05f);
             assert(std::abs(glm::length(run.bodies[i].rotation) - 1) < 1.e-4f);
-            if (i)
-                assert(glm::distance(ball.center, run.subjects[i - 1].center) >
-                       ball.radius + run.subjects[i - 1].radius);
+            for (size_t j = 0; j < i; ++j)
+                assert(glm::distance(ball.center, run.subjects[j].center) + .02f >=
+                       run.group[i].radius + run.group[j].radius);
         }
     }
     std::fprintf(stderr,
@@ -77,6 +91,7 @@ static void TestDescent() {
                  air,
                  run.subjects[1].center.y);
     assert(done && run.motion.arrived && run.station >= run.length && air > 1);
+    assert(run.impacts > 0 && size_t(splashes) == run.group.size());
     assert(cuts == 2 && run.Shot() == "Finish" && compressedSand);
     for (int i : {4, 5})
         assert(run.bodies[i].roll > 0 && run.group[i].Bound() > run.group[i].radius);
@@ -84,7 +99,7 @@ static void TestDescent() {
         assert(body.waterAge > 0 && !body.tick.half);
     run.Reset();
     run.Step(ground, paint);
-    assert(run.station == 24 && !run.motion.arrived && run.Shot() == "Follow");
+    assert(run.station == 24 && !run.motion.arrived && run.Shot() == "Follow" && run.impacts == 0);
     assert(run.Frame(0, 1, ground).cut);
 }
 

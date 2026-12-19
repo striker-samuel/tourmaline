@@ -1,0 +1,59 @@
+"""GPU-free contracts for the snow course and its rendered probe source."""
+import itertools
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+try:
+    import numpy as np
+    import PIL
+except ImportError:
+    np = None
+
+if np is not None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        import snow_island as island
+    finally:
+        sys.path.pop(0)
+
+
+@unittest.skipIf(np is None, "Snow island generation requires NumPy and Pillow")
+class SnowIslandTests(unittest.TestCase):
+    def test_release_pack(self):
+        balls = island.downhill_balls()
+        self.assertEqual(balls, island.downhill_balls())
+        self.assertEqual(len(balls), 28)
+        radii = [b["radius"] for b in balls]
+        self.assertGreater(max(radii) / min(radii), 20)
+        for a, b in itertools.combinations(balls, 2):
+            gap = np.hypot(a["lane"] - b["lane"], a["advance"] - b["advance"])
+            self.assertGreater(gap, sum(v["radius"] + v["halfLength"] for v in (a, b)))
+        chrome = next(b for b in balls if b["finish"] == "Chrome")
+        self.assertLess(chrome["advance"], 0)
+        self.assertGreater(chrome["pace"], balls[1]["pace"])
+        self.assertLess(chrome["lane"] * chrome["drift"], 0)
+
+    def test_wide_bank_covers_every_shot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            camera = island.camera_settings(Path(folder))
+        self.assertEqual(camera["shots"].keys(), camera["panoramic"].keys())
+        for key, shot in camera["shots"].items():
+            wide = camera["panoramic"][key]
+            for name in ("offset", "endOffset"):
+                self.assertGreater(np.linalg.norm(wide[name]), 2 * np.linalg.norm(shot[name]))
+
+    def test_linear_face_orientation_and_filter(self):
+        image = np.zeros((8, 8, 4), dtype="<f4")
+        image[1, 0, 0] = 16000
+        image[6, 6, 1] = 32000
+        result = island.probe_face(image, 2)
+        self.assertEqual(result.shape, (2, 2, 4))
+        self.assertEqual(result[0, 1, 0], 1000)
+        self.assertEqual(result[1, 0, 1], 2000)
+        with self.assertRaises(ValueError):
+            island.probe_face(image[:7], 2)
+        image[0, 0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            island.probe_face(image, 2)

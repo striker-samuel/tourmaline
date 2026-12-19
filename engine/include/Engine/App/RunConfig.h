@@ -309,6 +309,7 @@ struct RunConfig {
     uint32_t footprintRate = 0;   // Extra prints per measured frame.
     float footprintScale = 1.f;
     bool snowIsland = false;
+    std::string probeSweep; // offline capture plan for a rendered static world
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;
 

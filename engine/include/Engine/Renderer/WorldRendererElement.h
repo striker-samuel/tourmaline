@@ -38,6 +38,7 @@
 #include <glm/glm.hpp>
 
 #include <chrono>
+#include <functional>
 
 namespace tour {
 
@@ -100,6 +101,10 @@ class WorldRendererElement : public IAppElement {
     // FPS <-> UI mode (the I key / gamepad Start): relative-mouse capture
     // for FPS, free cursor for ImGui (the old WorldRenderer::SetUIMode).
     void SetUIMode(bool ui);
+    // Return true to consume the viewer's J action for the active scene.
+    void SetDecalShortcutOverride(std::function<bool()> action) {
+        m_decalShortcutOverride = std::move(action);
+    }
 
   private:
     // Per-frame control pass (the old WorldRenderer::Update): shortcuts,
@@ -115,6 +120,7 @@ class WorldRendererElement : public IAppElement {
     void UpdateCamera(float dt);
 
     tour::App& m_host;
+    std::function<bool()> m_decalShortcutOverride;
     Input& m_input;
     WorldRenderer m_renderer;
     bool m_automaticWorldTiming = true;

@@ -322,7 +322,8 @@ void WorldRendererElement::HandleShortcuts() {
     // J spawns a blood splat on whatever the camera crosshair hits
     // (CPU raycast over the scene triangle soup; the pick BVH builds
     // lazily on first use — see SpawnDecalAtCrosshair).
-    if (m_input.isKeyPressed(keybind::DECAL_SPLAT)) {
+    if (m_input.isKeyPressed(keybind::DECAL_SPLAT) &&
+        !(m_decalShortcutOverride && m_decalShortcutOverride())) {
         m_renderer.SpawnDecalAtCrosshair();
     }
     // G snaps the camera back to the scene spawn: positioner.reset()

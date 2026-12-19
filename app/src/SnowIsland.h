@@ -35,6 +35,13 @@ class SnowIsland final : public tour::IAppElement {
         return "SnowIsland";
     }
     void onRender(tour::ElementFrame&) override {}
+    bool TogglePanorama() {
+        if (!descent_)
+            return false;
+        std::fprintf(
+            stderr, "[Descent] camera=%s\n", descent_->TogglePanorama() ? "panoramic" : "follow");
+        return true;
+    }
     void onResize(smvk::Extent2D extent) override {
         if (extent.width && extent.height)
             aspect_ = float(extent.width) / extent.height;
@@ -117,10 +124,11 @@ class SnowIsland final : public tour::IAppElement {
                                                    run.bodies.end(),
                                                    [](const auto& b) { return b.waterAge >= 0; });
                 std::fprintf(stderr,
-                             "[Descent] loop water=%zu/%zu sand strokes=%u\n",
+                             "[Descent] loop water=%zu/%zu sand strokes=%u impacts=%u\n",
                              size_t(arrived),
                              run.bodies.size(),
-                             sandStrokes_);
+                             sandStrokes_,
+                             run.impacts);
                 sandStrokes_ = 0;
                 run.Reset();
                 for (auto* tile : slopeTiles_) {
@@ -138,10 +146,10 @@ class SnowIsland final : public tour::IAppElement {
             const auto& sphere = run.subjects[i];
             auto& body = run.bodies[i];
             halfRate += body.tick.half;
-            if (body.entered) {
+            if (body.pendingSplash) {
                 renderer_.SpawnParticleBurst(
                     sphere.center, {540, 820, 1100}, 9.f * sphere.radius, .12f, 1.3f, 48);
-                body.entered = false;
+                body.pendingSplash = false;
             }
             StampTrack(run, i);
             auto model =

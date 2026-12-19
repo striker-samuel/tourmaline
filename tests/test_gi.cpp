@@ -3539,6 +3539,11 @@ void TestBakeInputHashFolds() {
     };
     tour::CubemapBakeConfigHashInputs cb = ca;
     Check(capHash(ca) == capHash(cb), "bakehash capture identical stable");
+    cb.radianceHash = tour::BakeInputHash("rendered terrain and mesh radiance");
+    Check(capHash(ca) != capHash(cb), "rendered capture invalidates mesh-only probe");
+    const auto renderedHash = capHash(cb);
+    cb.radianceHash = tour::BakeInputHash("updated rendered terrain and mesh radiance");
+    Check(capHash(cb) != renderedHash, "rendered capture invalidates changed radiance");
     cb = ca;
     cb.nightCapture = true;
     Check(capHash(ca) != capHash(cb), "bakehash capture day/night mode");
