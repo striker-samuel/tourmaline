@@ -189,16 +189,25 @@ transition Flight Overhead age > 3.8
         Flight=shot([-81, 26, 74], [-61, 43, 35], 3.8, 47, 9),
         Coast=shot([42, 54, 113], [-23, 8, 66], 9, 52, 9),
         Splash=shot([46, 22, 53], [-22, 11, 51], 4.5, 49))
+    # Each boom stays on its side of the run so the open third leads the
+    # action. Slower heading response lets the terrain carry the wide shots.
+    left, right = 1/3, 2/3
+
+    def vista(start, end, seconds, fov, x, y=2/3, hold=1.6):
+        result = shot(start, end, seconds, fov, hold=hold)
+        result.update(response=1.35, screenFollow=dict(anchor=[x, y], padding=.08))
+        return result
+
     panoramic = dict(
-        Reveal=shot([-338, 126, 223], [-185, 87, 270], 7, 57, 55, 3.8),
-        Chase=shot([92, 82, 195], [-51, 57, 153], 6.5, 58, 38, 3.5),
-        Track=shot([248, 67, 117], [206, 75, -74], 4, 51, 33, 2.5),
-        Overhead=shot([-164, 341, 144], [-48, 278, 65], 4.5, 56, 49),
-        Low=shot([-101, 28, 135], [72, 39, 167], 5, 63, 24),
-        Reverse=shot([-83, 91, -180], [91, 77, -245], 3.5, 54),
-        Flight=shot([-242, 89, 180], [-191, 131, 90], 3.8, 53, 38),
-        Coast=shot([167, 127, 284], [-87, 61, 180], 9, 59, 51),
-        Splash=shot([122, 59, 140], [-84, 36, 124], 4.5, 56))
+        Reveal=vista([-546, 153, 326], [-247, 110, 388], 7, 54, right, hold=3.8),
+        Chase=vista([181, 116, 333], [67, 68, 261], 6.5, 55, left, hold=3.5),
+        Track=vista([395, 96, 182], [342, 108, -111], 4, 48, left, hold=2.5),
+        Overhead=vista([-290, 493, 199], [-205, 379, 71], 4.5, 50, right, 1/3),
+        Low=vista([-185, 42, 223], [-59, 47, 272], 5, 57, right),
+        Reverse=vista([123, 123, -271], [234, 93, -355], 3.5, 51, left),
+        Flight=vista([-361, 107, 281], [-285, 172, 117], 3.8, 50, right),
+        Coast=vista([263, 163, 369], [109, 84, 265], 9, 53, left),
+        Splash=vista([201, 88, 209], [122, 64, 183], 4.5, 51, left))
     return dict(graph="Descent.statemachine", clearance=1.8, distanceScale=1.,
                 shots=shots, panoramic=panoramic)
 
@@ -216,6 +225,7 @@ FINISHES = {
     "Chrome": ([.78, .81, .84], .085, .035, .28),
     "Ember": ([1., .17, .018], .32, .16, .21),
     "Violet": ([.46, .018, 1.], .23, .13, .22),
+    "Skin": ([.66, .286, .178], .32, .22, .21),
     "Cylinder": ([.96, .29, .034], .36, .12, .23),
     "Capsule": ([.46, .14, .87], .29, .24, .24),
 }
@@ -262,6 +272,7 @@ def downhill_balls():
     # Keep both luminous spheres out of the randomized starting slots.
     add("Ember", -4.7, -19.2, 2.55)
     add("Violet", 6.7, .7, 2.25)
+    add("Skin", 10., 11., 3.2)
     for b in balls:
         b["drift"] = round(-.19*b["lane"] + rng.uniform(-.85,.85), 3)
         b["pace"] = round(3.9 if b["finish"] == "Chrome" else rng.uniform(-2.2,2.4), 3)
@@ -352,6 +363,10 @@ def rolling_mesh(folder):
                 nodes=[dict(name="Ball", mesh=0)], meshes=[dict(primitives=[primitive])],
                 materials=[material], buffers=[dict(uri=name + ".bin", byteLength=len(data))],
                 bufferViews=views, accessors=accessors)
+    if name == "Skin":
+        extension = "SMVK_materials_skinDualLobe"
+        material["extensions"] = {extension: dict(enabled=True)}
+        gltf["extensionsUsed"] = [extension]
     if name in ("Ember", "Violet"):
         # The glTF factors are linear. Keep radiance in the same HDR range
         # as the sunlit snow and give only Violet a direct light source.

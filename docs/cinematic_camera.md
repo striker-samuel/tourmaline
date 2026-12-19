@@ -162,6 +162,18 @@ degrees, `lead` in metres, `response` in inverse seconds and `speedPullback`
 in metres of extra distance per metre per second. `minHold` delays
 transitions in seconds. Arrival can interrupt that hold.
 
+The panoramic set uses a screen-space follow rule. The opening camera
+starts about 654 m from the pack. Its lower-right anchor leaves the slope
+open to the left. The overhead shot puts the pack on the upper third to
+show the route below. The nine states retain their existing cuts.
+
+To place the centre of a group on the lower-left third of a shot, add
+`"screenFollow": {"anchor": [0.333333, 0.666667], "padding": 0.08}`
+to that shot. Coordinates run from zero at the top left to one at the
+bottom right. Padding reserves a fraction of each dimension on both
+sides. Keep the anchor strictly inside this rectangle. Omitting the rule
+selects the usual lead in metres.
+
 ## Use from game code
 
 Include `Engine/Camera/cinematic_camera.h`. Keep a validated
@@ -173,14 +185,25 @@ height at world X and Z. Apply the returned eye, target and vertical field
 of view. Call `NotifyCameraCut()` when the result sets `cut`. `Reset()`
 returns to the entry shot. The sample binds these in `app/src/SnowIsland.h`.
 
-The camera smooths heading relative to the moving centre, fits the whole
-group and spends remaining frame space on lead. It samples the sight line
-to the centre for terrain clearance. Individual subjects can occlude each
+For screen-space framing, set the rule on any shot.
+
+```cpp
+tour::CinematicShot vista;
+vista.offset = {181, 116, 333};
+vista.fovY = 55;
+vista.screenFollow = tour::ScreenSpaceFollow{{1.f / 3, 2.f / 3}, .08f};
+```
+
+The camera smooths heading and samples the line to the group centre for
+terrain clearance. With screen follow, it extends the boom until the
+group's bounding sphere fits inside the padded frustum, then solves yaw
+and pitch after terrain lift. The anchor eases toward centre near vertical
+views to avoid rolling the horizon. Individual subjects can occlude each
 other. Overhangs and arbitrary meshes require a different collision query.
 
 ## Simulation and tick rates
 
-The 26 spheres, two cylinders and two capsules use a guided course.
+The 27 spheres, two cylinders and two capsules use a guided course.
 The launch restraint eases off over ten seconds. Each body moves across
 and along the slope relative to the group, with independent vertical motion
 and spin. The seeded launch pattern reserves space for every shape.
@@ -190,6 +213,8 @@ solver approximates rollers with rounded axles and leaves vertical support
 to the heightfield. The presets in
 `tools/snow_island.py` pair PBR properties with bounce and snow penetration.
 The steel ball has colour and packed occlusion, roughness and metalness maps.
+Skin is a warm dielectric sphere with roughness 0.32 and the
+[dual-lobe skin shader](skin_dual_lobe.md) enabled for direct lights.
 Ember uses an amber emissive material. Violet has a luminous shell and
 carries a purple point light with a 36 m range. The snow, meadow and sand
 use the same tiled point light visibility as nearby meshes. Live DDGI is
@@ -253,9 +278,12 @@ and terrain vertices interpolate their samples across triangles.
 
 The meadow uses 1.08 m tufts with a fade from 64 to 118 m around the
 group. Blades and soil share a patch pattern. The lower dunes turn pale
-above a dark, smoother band of wet sand. A vertex shader finds crossings
-between the heightfield and sea level and emits two-triangle strips.
-Procedural foam fades across the strips and leaves ocean depth intact.
+above a dark, smoother band of wet sand. The transition to dry sand
+spans roughly 1.25 to 7.5 m of elevation above the waterline. A vertex
+shader finds crossings between the heightfield and sea level and emits
+18 m wide two-triangle strips, extending 2 m inland and 16 m offshore.
+Procedural foam fades out by 496 m from the camera and leaves ocean
+depth intact.
 
 Grass adds rolling resistance and scales rebound to 56% of the ball's
 material response. Sand increases resistance, reduces rebound to 9%,

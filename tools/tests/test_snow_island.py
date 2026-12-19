@@ -25,7 +25,7 @@ class SnowIslandTests(unittest.TestCase):
     def test_release_pack(self):
         balls = island.downhill_balls()
         self.assertEqual(balls, island.downhill_balls())
-        self.assertEqual(len(balls), 30)
+        self.assertEqual(len(balls), 31)
         radii = [b["radius"] for b in balls]
         self.assertGreater(max(radii) / min(radii), 20)
         for a, b in itertools.combinations(balls, 2):
@@ -42,8 +42,28 @@ class SnowIslandTests(unittest.TestCase):
         self.assertEqual(camera["shots"].keys(), camera["panoramic"].keys())
         for key, shot in camera["shots"].items():
             wide = camera["panoramic"][key]
+            self.assertNotIn("screenFollow", shot)
+            framing = wide["screenFollow"]
+            for anchor in framing["anchor"]:
+                self.assertIn(anchor, (1/3, 2/3))
+            self.assertTrue(0 < framing["padding"] < 1/3)
             for name in ("offset", "endOffset"):
-                self.assertGreater(np.linalg.norm(wide[name]), 2 * np.linalg.norm(shot[name]))
+                self.assertGreater(np.linalg.norm(wide[name]), 3 * np.linalg.norm(shot[name]))
+
+    def test_skin_sphere(self):
+        skin, = (b for b in island.downhill_balls() if b["finish"] == "Skin")
+        self.assertEqual(skin["shape"], "Sphere")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Skin"
+            island.rolling_mesh(path)
+            asset = json.loads((path / "Skin.gltf").read_text())
+        ext = "SMVK_materials_skinDualLobe"
+        self.assertIn(ext, asset["extensionsUsed"])
+        mat, = asset["materials"]
+        self.assertTrue(mat["extensions"][ext]["enabled"])
+        pbr = mat["pbrMetallicRoughness"]
+        self.assertEqual(pbr["metallicFactor"], 0)
+        self.assertAlmostEqual(pbr["roughnessFactor"], .32)
 
     def test_luminous_spheres(self):
         names = [b["finish"] for b in island.downhill_balls()]
