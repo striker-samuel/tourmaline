@@ -6,6 +6,9 @@ the transition for GPU Scene, resolved materials, Forward+ lights and probes,
 decals, texture metadata and the experimental descriptor publisher. Their
 shader indexing, buffer usages and synchronization remain compatible.
 
+See [HLSL GPU tables](hlsl_gpu_tables.md) for the corresponding shader
+templates, handle checks and a complete compute pass.
+
 ## Why this change
 
 The former packed table kept an aligned CPU row with a four-word identity,
@@ -53,7 +56,8 @@ is required for this change.
    alignment and a size divisible by 16. The GPU entry is the payload
    followed by `uint4(generation, alive, 0, 0)`. Packed and indexed tables
    use `sizeof(T)` directly, including 8-byte texture metadata. Mark
-   payloads and rows for [SPIR-V verification](gpu_struct_layout_tests.md).
+   payloads and declare their row aliases for
+   [SPIR-V verification](gpu_struct_layout_tests.md).
 3. Pick one identity owner and one publisher per journal. The scene and
    the RHI must agree on which flight is acquired. Declare the backing
    buffer dependencies at the consuming pass, including indirect reads

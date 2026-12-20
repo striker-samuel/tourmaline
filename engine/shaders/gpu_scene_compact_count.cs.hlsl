@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // Stage 1: count visible, generation-valid verdicts per 64-candidate group.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define GS_MAX_CANDIDATES 1048576u
 #define GS_MAX_GROUPS 16384u
 struct Verdict { uint4 value; };
-struct VerdictBuffer { Verdict rows[GS_MAX_CANDIDATES]; };
+typedef gpu::Table<Verdict, GS_MAX_CANDIDATES> VerdictBuffer;
 struct CountBuffer { uint values[GS_MAX_GROUPS]; };
 struct Push {
     GPU_PTR_READ(VerdictBuffer) verdicts;

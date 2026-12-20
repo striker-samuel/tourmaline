@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// Mirrored layout for Engine/Renderer/gpu_scene.h; currently declarations
-// only. The subsequent GPU visibility PR will define buffer-pointer readers,
-// generation validation and persistent -> transient expansion.
+// Mirrored payloads for Engine/Renderer/gpu_scene.h.
+#include "gpu_table.hlsli"
 #include "double_float.hlsli"
 
 // GPU_STRUCT_NAME(GpuSceneMesh)
@@ -97,48 +96,38 @@ struct GpuSceneLeaf {
     uint4 range;
 };
 
-// GPU row identity: x generation, y alive. ALWAYS validate both when
-// a future GPU consumer follows a generational reference.
-// GPU_STRUCT_NAME(GpuSceneMeshRow)
-struct GpuSceneMeshRow {
-    GpuSceneMesh value;
-    uint4 identity;
+// Layout::WithIdentity. The published slot count includes tombstones.
+// The array bound is the shader ceiling, never the number of live records.
+static const uint GpuSceneMaxSlots = 4194304u;
+
+typedef gpu::Row<GpuSceneMesh> GpuSceneMeshRow;
+typedef gpu::Row<GpuSceneLod> GpuSceneLodRow;
+typedef gpu::Row<GpuSceneSubmesh> GpuSceneSubmeshRow;
+typedef gpu::Row<GpuSceneInstance> GpuSceneInstanceRow;
+typedef gpu::Row<GpuSceneHierarchyInstance> GpuSceneHierarchyInstanceRow;
+typedef gpu::Row<GpuSceneHierarchyTransform> GpuSceneHierarchyTransformRow;
+typedef gpu::Row<GpuSceneLeaf> GpuSceneLeafRow;
+typedef gpu::Row<GpuSceneLeafMember> GpuSceneLeafMemberRow;
+
+typedef gpu::Table<GpuSceneMeshRow, GpuSceneMaxSlots> GpuSceneMeshes;
+typedef gpu::Table<GpuSceneLodRow, GpuSceneMaxSlots> GpuSceneLods;
+typedef gpu::Table<GpuSceneSubmeshRow, GpuSceneMaxSlots> GpuSceneSubmeshes;
+typedef gpu::Table<GpuSceneInstanceRow, GpuSceneMaxSlots> GpuSceneInstances;
+typedef gpu::Table<GpuSceneHierarchyInstanceRow, GpuSceneMaxSlots> GpuSceneHierarchyInstances;
+typedef gpu::Table<GpuSceneHierarchyTransformRow, GpuSceneMaxSlots> GpuSceneHierarchyTransforms;
+typedef gpu::Table<GpuSceneLeafRow, GpuSceneMaxSlots> GpuSceneLeaves;
+typedef gpu::Table<GpuSceneLeafMemberRow, GpuSceneMaxSlots> GpuSceneMembers;
+
+// CPU mirror: WorldRenderer::GpuSceneTransparentSource (resolved instance id).
+struct GpuSceneTransparentSource {
+    uint node;
+    uint meshId;
+    uint materialId;
+    uint instanceSlot;
+    uint instanceGeneration;
+    uint leafSlot; // dense Database.leaves slot (InvalidIndex = fail open)
 };
-// GPU_STRUCT_NAME(GpuSceneLodRow)
-struct GpuSceneLodRow {
-    GpuSceneLod value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneSubmeshRow)
-struct GpuSceneSubmeshRow {
-    GpuSceneSubmesh value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneInstanceRow)
-struct GpuSceneInstanceRow {
-    GpuSceneInstance value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneHierarchyInstanceRow)
-struct GpuSceneHierarchyInstanceRow {
-    GpuSceneHierarchyInstance value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneHierarchyTransformRow)
-struct GpuSceneHierarchyTransformRow {
-    GpuSceneHierarchyTransform value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneLeafRow)
-struct GpuSceneLeafRow {
-    GpuSceneLeaf value;
-    uint4 identity;
-};
-// GPU_STRUCT_NAME(GpuSceneLeafMemberRow)
-struct GpuSceneLeafMemberRow {
-    GpuSceneLeafMember value;
-    uint4 identity;
-};
+typedef gpu::Table<GpuSceneTransparentSource, GpuSceneMaxSlots> GpuSceneTransparentSources;
 
 // The placement's LINEAR part, applied to a column vector: scale, then Z, Y,
 // X rotation (degrees) — the same T*Rx*Ry*Rz*S order as the CPU

@@ -26,6 +26,7 @@ HLSL_FILES = [
 ]
 ANNOTATION = re.compile(r"(?:^|\n)\s*(?://\s*)?(GPU_STRUCT_NAME|GPU_TABLE_PAYLOAD)\((\w+)\)\s*\n\s*struct\s+(?:alignas\(\d+\)\s+)?(\w+)\s*\{", re.M)
 MEMBER = re.compile(r"^\s*(?:(?:const|volatile)\s+)?[\w:<> ,]+\s+(\w+)(?:\s*\[[^\]]*\])?\s*(?:\{[^;]*\}|=[^;]*)?;\s*(?://.*)?$")
+TABLE_ROW = re.compile(r"^\s*typedef\s+gpu::Row\s*<\s*(\w+)\s*>\s+(\w+)\s*;", re.M)
 SPV_MEMBER = re.compile(r'OpMemberName\s+(%\S+)\s+(\d+)\s+"([^"]+)"')
 SPV_OFFSET = re.compile(r'OpMemberDecorate\s+(%\S+)\s+(\d+)\s+Offset\s+(\d+)')
 SPV_STRIDE = re.compile(r'OpDecorate\s+(%\S+)\s+ArrayStride\s+(\d+)')
@@ -77,13 +78,27 @@ def declarations(path, cpp):
             prefix = f"{ns}::" if ns else ""
             entry = f"{prefix}Table<{cpp_name}, 1>::Entry"
             found[row_name] = (entry, ["value", "identity"], path)
+    if not cpp:
+        # Keep the public typedef as the probe expression. DXC calls every
+        # specialization "Row" in SPIR-V, so probe each one independently.
+        for payload, alias in TABLE_ROW.findall(source):
+            if payload not in found or alias != payload + "Row":
+                raise ValueError(f"{path}: invalid table row {alias} for {payload}")
+            if alias in found:
+                raise ValueError(f"{path}: duplicate annotation {alias}")
+            found[alias] = ("Row", ["value", "identity"], path)
     return found
 
 
 def inspect_spirv(disassembly, shader_name):
     names = dict(SPV_NAME.findall(disassembly))
     structs = set(SPV_STRUCT.findall(disassembly))
-    struct_ids = [sid for sid in structs if names.get(sid) == shader_name]
+    # DXC can emit both a function-local type and a storage type with
+    # identical names. Only the element of the probe's runtime array has
+    # the externally visible field offsets.
+    arrays = SPV_RUNTIME_ARRAY.findall(disassembly)
+    elements = {element for _, element in arrays}
+    struct_ids = [sid for sid in structs & elements if names.get(sid) == shader_name]
     if len(struct_ids) != 1:
         raise ValueError(f"{shader_name}: expected one SPIR-V struct, found {len(struct_ids)}")
     sid = struct_ids[0]
@@ -96,7 +111,6 @@ def inspect_spirv(disassembly, shader_name):
                 raise ValueError(f"{shader_name}.{name}: missing Offset decoration")
             fields[name] = member_offsets[s, i]
     strides = dict((s, int(n)) for s, n in SPV_STRIDE.findall(disassembly))
-    arrays = SPV_RUNTIME_ARRAY.findall(disassembly)
     candidates = [strides[a] for a, element in arrays if element == sid and a in strides]
     if len(candidates) != 1:
         raise ValueError(f"{shader_name}: missing/ambiguous StructuredBuffer ArrayStride")
@@ -206,7 +220,7 @@ def verify(cxx, dxc, spirv_dis, cpp_files, hlsl_files):
             cpu_layout.setdefault(name, {})[field] = int(offset)
 
         errors = []
-        for key, (_, fields, hlsl_path) in sorted(gpu.items()):
+        for key, (reflected_name, fields, hlsl_path) in sorted(gpu.items()):
             if set(fields) != set(cpu[key][1]):
                 errors.append(f"{key}: member mismatch C++={cpu[key][1]} HLSL={fields}")
                 continue
@@ -222,8 +236,10 @@ def verify(cxx, dxc, spirv_dis, cpp_files, hlsl_files):
             run([dxc, "-spirv", "-T", "cs_6_7", "-E", "mainCS",
                  "-fvk-use-dx-layout", "-I", str(ROOT / "engine/shaders"),
                  "-Fo", str(spv), str(probe)])
-            shader_size, shader_fields = inspect_spirv(run([spirv_dis, str(spv)]), key)
+            shader_size, shader_fields = inspect_spirv(run([spirv_dis, str(spv)]), reflected_name)
             actual = cpu_layout[key]
+            if set(shader_fields) != set(fields):
+                errors.append(f"{key}: reflected members {sorted(shader_fields)} differ from {fields}")
             if actual["size"] != shader_size:
                 errors.append(f"{key}: sizeof C++={actual['size']} HLSL stride={shader_size}")
             for field in fields:

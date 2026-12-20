@@ -6,7 +6,7 @@
 // Work order is stable inside each PSO. No global counter atomics.
 // IMPORTANT: do not enable until host indirect-count, lifetime/barriers,
 // overflow fallback and temporal/Hi-Z consumers are migrated together.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 #define PSO_MAX_WORK 1048576u
@@ -17,10 +17,10 @@
 #define PSO_INVALID 0xffffffffu
 
 struct Work { uint4 identity; uint4 detail; };
-struct WorkRows { Work rows[PSO_MAX_WORK]; };
+typedef gpu::Table<Work, PSO_MAX_WORK> WorkRows;
 struct WorkOffsets { uint values[PSO_MAX_CANDIDATES + 1u]; };
 struct IndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GeometryRows { IndexedGeometry rows[GS_MAX_GEO]; };
+typedef gpu::Table<IndexedGeometry, GS_MAX_GEO> GeometryRows;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct BlockTotals { uint values[PSO_MAX_BLOCKS * PSO_CLASSES]; };
 struct ClassCounts { uint counts[4]; uint overflow[4]; };
@@ -31,7 +31,7 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
-struct IndirectRows { RasterIndirectCmd rows[PSO_MAX_WORK]; };
+typedef gpu::Table<RasterIndirectCmd, PSO_MAX_WORK> IndirectRows;
 struct Push {
     GPU_PTR_READ(WorkRows) work;
     GPU_PTR_READ(WorkOffsets) workOffsets;

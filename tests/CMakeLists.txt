@@ -1746,6 +1746,21 @@ else()
     message(WARNING "GPU struct layout tests disabled: Python3, DXC and spirv-dis are required")
 endif()
 
+# Headless HLSL template tests use SPIRV-Tools to fold constant predicates.
+find_program(TOURMALINE_SPIRV_OPT NAMES spirv-opt spirv-opt.exe
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+find_program(TOURMALINE_SPIRV_VAL NAMES spirv-val spirv-val.exe
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+if(Python3_Interpreter_FOUND AND DXC AND TOURMALINE_SPIRV_DIS
+        AND TOURMALINE_SPIRV_OPT AND TOURMALINE_SPIRV_VAL)
+    add_test(NAME hlsl_gpu_table_tests
+        COMMAND "${Python3_EXECUTABLE}" "${TOURMALINE_SOURCE_DIR}/tools/check_hlsl_gpu_tables.py"
+            --dxc "${DXC}"
+            --spirv-dis "${TOURMALINE_SPIRV_DIS}"
+            --spirv-opt "${TOURMALINE_SPIRV_OPT}"
+            --spirv-val "${TOURMALINE_SPIRV_VAL}")
+endif()
+
 # Verify the standard and opt-in debug empty-command ABI in independent builds.
 foreach(_suffix IN ITEMS normal sentinel)
     add_executable(GpuSceneEmptySentinel_${_suffix} test_gpu_scene_empty_sentinel.cpp)

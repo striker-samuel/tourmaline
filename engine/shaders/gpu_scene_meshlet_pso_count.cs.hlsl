@@ -3,12 +3,12 @@
 // GPU Scene dense meshlet stream -> #301 four-PSO prefix count.
 // One 256-thread workgroup per candidate block; no global append atomics.
 // The class scan is the unchanged gpu_scene_pso_prefix_scan.cs.hlsl.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define MAX_CANDIDATES 1048576u
 #define MAX_BLOCKS 4096u
 #define PSO_CLASSES 4u
 struct Candidate { uint4 draw; uint4 meta; };
-struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+typedef gpu::Table<Candidate, MAX_CANDIDATES> Candidates;
 struct CandidateOffsets { uint values[MAX_CANDIDATES+1u]; };
 struct BlockCounts { uint values[MAX_BLOCKS*PSO_CLASSES]; };
 struct Push {

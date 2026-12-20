@@ -6,14 +6,14 @@
 // `mainCS` entry point (DXC emits exactly one OpEntryPoint per invocation),
 // so the two legs share that entry point and switch on the push `mode`
 // word; the host binds the SAME pipeline twice with different pushes.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define GS_MAX_WORK 1048576u
 #define GS_MAX_COMMANDS (8u * GS_MAX_WORK)
 #define GS_MAX_INSTANCES 4194304u
 struct RasterIndirectCmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOffset; uint firstInstance; };
-struct RasterCmds { RasterIndirectCmd rows[GS_MAX_COMMANDS]; };
+typedef gpu::Table<RasterIndirectCmd, GS_MAX_COMMANDS> RasterCmds;
 struct WorkRow { uint4 identity; uint4 detail; };
-struct WorkRows { WorkRow rows[GS_MAX_WORK]; };
+typedef gpu::Table<WorkRow, GS_MAX_WORK> WorkRows;
 struct History { uint generations[GS_MAX_INSTANCES]; };
 struct Push {
     GPU_PTR_READ(RasterCmds) commands;

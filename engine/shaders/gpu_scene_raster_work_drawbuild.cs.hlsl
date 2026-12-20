@@ -12,7 +12,7 @@
 //
 // Indirect firstInstance = work slot. The raster VS must fetch work[i],
 // then validate the persistent Instance row's slot AND generation.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 #define GS_RASTER_MAX_WORK     1048576u
@@ -41,10 +41,10 @@ struct GpuSceneShadowStats {
     uint reserved0;
     uint reserved1;
 };
-struct WorkBuffer { SceneSubmeshWork rows[GS_RASTER_MAX_WORK]; };
+typedef gpu::Table<SceneSubmeshWork, GS_RASTER_MAX_WORK> WorkBuffer;
 struct OffsetBuffer { uint values[GS_RASTER_MAX_CANDIDATES + 1u]; };
-struct GeometryBuffer { RasterIndexedGeometry rows[GS_MAX_GEO]; };
-struct IndirectBuffer { RasterIndirectCmd rows[GS_RASTER_MAX_COMMANDS]; };
+typedef gpu::Table<RasterIndexedGeometry, GS_MAX_GEO> GeometryBuffer;
+typedef gpu::Table<RasterIndirectCmd, GS_RASTER_MAX_COMMANDS> IndirectBuffer;
 struct AliasBuffer { uint slots[GS_MAX_GEO]; };
 
 struct RasterWorkDrawBuildPush {

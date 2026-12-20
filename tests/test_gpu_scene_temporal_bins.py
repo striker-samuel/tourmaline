@@ -19,7 +19,7 @@ class IndexedTemporalBinContract(unittest.TestCase):
         self.assertEqual(maximum, capacity)
         self.assertEqual(block, 256)  # BlendScratch and the eight 32-bit rank masks.
         self.assertEqual(capacity % block, 0)
-        self.assertRegex(shader, r"Draw rows\[MAX_BLEND\s*\+\s*1u\]")
+        self.assertRegex(shader, r"gpu::Table<Draw,\s*MAX_BLEND\s*\+\s*1u>\s+Commands;")
         self.assertIn("rows[pc.count].indexCount = offset", shader)
 
     def test_visibility_scratch_reserved_for_all_flights_before_uploads(self):
@@ -59,7 +59,7 @@ class IndexedTemporalBinContract(unittest.TestCase):
         ):
             with self.subTest(shader=suffix):
                 source = (shaders / f"gpu_scene_{suffix}").read_text(encoding="utf-8")
-                self.assertIn("[GS_MAX_GEO]", source)
+                self.assertRegex(source, r"gpu::Table<\w+,\s*GS_MAX_GEO>")
                 self.assertNotRegex(source, r"#define\s+GS_MAX_GEO\b")
 
     def test_directional_shadow_bins_match_host(self):

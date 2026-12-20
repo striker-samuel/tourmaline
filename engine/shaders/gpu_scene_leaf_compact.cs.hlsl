@@ -15,21 +15,17 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define LEAF_COMPACT_BLOCK 256u
 
-struct GpuSceneLeaves {
-    GpuSceneLeafRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuSceneLeafMasks {
-    uint masks[GPU_SCENE_MAX_ROW_SLOTS];
+    uint masks[GpuSceneMaxSlots];
 };
 // One entry per ACTIVE leaf: leaf identity + its instance range + view mask.
 struct GpuLeafWorkEntry {
     uint4 value; // x leafIndex, y viewMask, z firstMember, w memberCount
 };
 struct GpuLeafWorkQueue {
-    GpuLeafWorkEntry entries[GPU_SCENE_MAX_ROW_SLOTS];
+    GpuLeafWorkEntry entries[GpuSceneMaxSlots];
 };
 // Single device counter: the GPU-written active-leaf count (read by the next
 // stage's dispatch-indirect; never read back to the CPU on a normal frame).
@@ -65,7 +61,7 @@ void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID) {
 
     const uint leafIndex = gid.x * LEAF_COMPACT_BLOCK + tid.x;
     uint mask = 0u;
-    if (leafIndex < pcS.counts.x && leafIndex < GPU_SCENE_MAX_ROW_SLOTS) {
+    if (leafIndex < pcS.counts.x && leafIndex < GpuSceneMaxSlots) {
         mask = pcS.masks.Get().masks[leafIndex];
     }
     const bool active = mask != 0u;
@@ -100,10 +96,10 @@ void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID) {
         crossWavePrefix += s_waveActive[w];
 
     const uint outIndex = s_blockBase + crossWavePrefix + wavePrefix;
-    if (outIndex >= GPU_SCENE_MAX_ROW_SLOTS)
+    if (outIndex >= GpuSceneMaxSlots)
         return;
     const GpuSceneLeafRow leaf = pcS.leaves.Get().rows[leafIndex];
-    if (leaf.identity.y != 1u)
+    if (!gpu::IsLive(leaf))
         return;
     GpuLeafWorkEntry entry;
     entry.value = uint4(leafIndex, mask, leaf.value.range.x, leaf.value.range.y);

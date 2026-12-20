@@ -7,18 +7,18 @@
 // No per-work meshlet cap: the host preflight bounds the DENSE total to
 // kMeshletCandidateLimit, so the 32-bit prefix here cannot overflow.
 // WorldRenderer dispatches this stage for compact meshlet work.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 #define MAX_WORK 1048576u
 #define MAX_CANDIDATES 1048576u
 #define INVALID 0xffffffffu
 struct WorkRow { uint4 identity; uint4 detail; };
-struct Work { WorkRow rows[MAX_WORK]; };
+typedef gpu::Table<WorkRow, MAX_WORK> Work;
 struct WorkOffsets { uint values[MAX_CANDIDATES+1u]; };
 struct Mesh { uint clusterStart; uint clusterCount; };
-struct Meshes { Mesh rows[GS_MAX_GEO]; };
+typedef gpu::Table<Mesh, GS_MAX_GEO> Meshes;
 struct Indexed { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct Geometry { Indexed rows[GS_MAX_GEO]; };
+typedef gpu::Table<Indexed, GS_MAX_GEO> Geometry;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct Counts { uint values[MAX_WORK]; };
 struct Push {

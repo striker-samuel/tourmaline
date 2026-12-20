@@ -5,18 +5,18 @@
 // This producer has NO 1024-meshlet-per-submesh limit.
 // Invalid/unregistered geometry must be covered by the indexed fallback
 // ownership mask before this producer can replace raster submissions.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 #define GS_MAX_WORK 1048576u
 #define GS_TASK_SIZE 32u
 struct WorkRow { uint4 identity; uint4 detail; };
-struct Work { WorkRow rows[GS_MAX_WORK]; };
+typedef gpu::Table<WorkRow, GS_MAX_WORK> Work;
 struct SceneOffsets { uint values[GS_MAX_WORK+1u]; };
 struct Mesh { uint first; uint count; };
-struct Meshes { Mesh rows[GS_MAX_GEO]; };
+typedef gpu::Table<Mesh, GS_MAX_GEO> Meshes;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct Indexed { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct Geometry { Indexed rows[GS_MAX_GEO]; };
+typedef gpu::Table<Indexed, GS_MAX_GEO> Geometry;
 struct Counts { uint values[GS_MAX_WORK]; };
 struct Push {
     GPU_PTR_READ(Work) work;

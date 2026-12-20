@@ -55,12 +55,12 @@ void mainMS(uint3 gid : SV_GroupID,
     if (valid) {
         work = pc.work.Get().rows[task.workSlot];
         valid = work.identity.y != 0u && work.identity.x < p.instanceCount &&
-                work.identity.x < GS_MAX_INSTANCES &&
+                work.identity.x < GpuSceneMaxSlots &&
                 work.detail.z == pc.rasterClass;
     }
     if (valid) {
         const GpuSceneInstanceRow row = pc.instances.Get().rows[work.identity.x];
-        valid = row.identity.y == 1u && row.identity.x == work.identity.y;
+        valid = gpu::Matches(row, work.identity.y);
         if (valid) inst = row.value;
     }
     if (valid) {

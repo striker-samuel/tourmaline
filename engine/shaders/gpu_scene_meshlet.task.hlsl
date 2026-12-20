@@ -124,11 +124,11 @@ void mainAS(uint3 groupId : SV_GroupID,
     if (valid && !replay) {
         work=pc.work.Get().rows[group.workSlot];
         valid=work.identity.y!=0u && work.identity.x<p.instanceCount &&
-            work.identity.x<GS_MAX_INSTANCES &&
+            work.identity.x<GpuSceneMaxSlots &&
             work.detail.z==group.rasterClass;
         if (valid) {
             const GpuSceneInstanceRow row=pc.instances.Get().rows[work.identity.x];
-            valid=row.identity.y==1u && row.identity.x==work.identity.y;
+            valid=gpu::Matches(row, work.identity.y);
             if (valid) inst=row.value;
         }
     }

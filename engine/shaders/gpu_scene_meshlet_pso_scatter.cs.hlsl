@@ -4,13 +4,13 @@
 // FirstInstance remains ORIGINAL GPU Scene submesh work slot, never the
 // compacted command ordinal. Host admission proves all four fixed bin
 // capacities before drawing; the indirect-count consumer reads exact counts.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define MAX_CANDIDATES 1048576u
 #define MAX_BLOCKS 4096u
 #define CLASSES 4u
 #define MAX_COMMANDS (CLASSES*MAX_CANDIDATES)
 struct Candidate { uint4 draw; uint4 meta; };
-struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+typedef gpu::Table<Candidate, MAX_CANDIDATES> Candidates;
 struct Offsets { uint values[MAX_CANDIDATES+1u]; };
 struct BlockTotals { uint values[MAX_BLOCKS*CLASSES]; };
 struct ClassCounts { uint counts[4]; uint overflow[4]; };
@@ -18,7 +18,7 @@ struct Cmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOff
 // The command allocation holds FOUR per-class ranges of candidateCapacity.
 // A legal bin-3 destination can therefore be as large as 4M-1, even though
 // the source candidate stream is capped at 1M.
-struct Commands { Cmd rows[MAX_COMMANDS]; };
+typedef gpu::Table<Cmd, MAX_COMMANDS> Commands;
 struct ClusterIds { uint values[MAX_COMMANDS]; };
 struct Push {
     GPU_PTR_READ(Candidates) candidates;

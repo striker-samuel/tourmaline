@@ -4,7 +4,7 @@
 // Stable back-to-front sort of single-surface StandardLit blends.
 // One pipeline for cull/compact and all eight 4-bit LSD radix digits.
 // Dispatches have compute dependencies between histogram, scan and scatter.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 
 #define MAX_BLEND 1048576u
 #define BLOCK 256u
@@ -18,13 +18,13 @@ struct Source {
 struct LodOverride { float4 sphere; uint4 geometry; };
 struct Work { uint4 identity; uint4 detail; };
 struct Draw { uint indexCount; uint instanceCount; uint firstIndex; int baseVertex; uint firstInstance; };
-struct Sources { Source rows[MAX_BLEND]; };
-struct Overrides { LodOverride rows[MAX_BLEND]; };
+typedef gpu::Table<Source, MAX_BLEND> Sources;
+typedef gpu::Table<LodOverride, MAX_BLEND> Overrides;
 struct Keys { uint2 pairs[MAX_BLEND]; };
 struct Ranks { uint values[MAX_BLEND]; };
 struct Histogram { uint bins[16u * (MAX_BLEND / BLOCK)]; };
-struct Commands { Draw rows[MAX_BLEND + 1u]; };
-struct WorkBuffer { Work rows[MAX_BLEND]; };
+typedef gpu::Table<Draw, MAX_BLEND + 1u> Commands;
+typedef gpu::Table<Work, MAX_BLEND> WorkBuffer;
 
 // Mirrors BlendOrderPush. The count occupies the first word of the spare
 // command after the maximum possible output, never a drawable slot.

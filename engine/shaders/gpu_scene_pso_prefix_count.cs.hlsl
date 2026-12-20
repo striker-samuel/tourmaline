@@ -5,7 +5,7 @@
 // raster class (0..3) for each 256-work block. A wave leader writes a
 // private shared-memory count; a workgroup barrier publishes block totals.
 // This shader is not used by the active renderer yet.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 #define PSO_MAX_WORK 1048576u
@@ -16,10 +16,10 @@
 #define PSO_INVALID 0xffffffffu
 
 struct Work { uint4 identity; uint4 detail; };
-struct WorkRows { Work rows[PSO_MAX_WORK]; };
+typedef gpu::Table<Work, PSO_MAX_WORK> WorkRows;
 struct WorkOffsets { uint values[PSO_MAX_CANDIDATES + 1u]; };
 struct IndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GeometryRows { IndexedGeometry rows[GS_MAX_GEO]; };
+typedef gpu::Table<IndexedGeometry, GS_MAX_GEO> GeometryRows;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct BlockCounts { uint values[PSO_MAX_BLOCKS * PSO_CLASSES]; };
 struct Push {

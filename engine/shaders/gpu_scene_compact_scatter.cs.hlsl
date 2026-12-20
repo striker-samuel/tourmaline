@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // Stage 3: stable compaction, preserving the candidate order of visible rows.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define GS_MAX_CANDIDATES 1048576u
 #define GS_MAX_GROUPS 16384u
 struct Verdict { uint4 value; };
-struct VerdictBuffer { Verdict rows[GS_MAX_CANDIDATES]; };
+typedef gpu::Table<Verdict, GS_MAX_CANDIDATES> VerdictBuffer;
 struct OffsetBuffer { uint values[GS_MAX_GROUPS + 1u]; };
-struct OutputBuffer { Verdict rows[GS_MAX_CANDIDATES]; };
+typedef gpu::Table<Verdict, GS_MAX_CANDIDATES> OutputBuffer;
 struct Push {
     GPU_PTR_READ(VerdictBuffer) verdicts;
     GPU_PTR_READ(OffsetBuffer) offsets;

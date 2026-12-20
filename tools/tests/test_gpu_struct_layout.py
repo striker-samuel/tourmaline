@@ -47,8 +47,22 @@ class GpuLayoutTests(unittest.TestCase):
             self.assertEqual(layout.declarations(path, False)["ShaderData"][1],
                              ["value"])
 
+    def test_template_row_alias_matches_payload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.hlsli"
+            source = ("// GPU_STRUCT_NAME(Mesh)\nstruct Mesh { uint4 data; };\n"
+                      "typedef gpu::Row<Mesh> MeshRow;\n")
+            path.write_text(source, encoding="utf-8")
+            self.assertEqual(layout.declarations(path, False)["MeshRow"][:2],
+                             ("Row", ["value", "identity"]))
+            path.write_text(source.replace("MeshRow", "LeafRow"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid table row"):
+                layout.declarations(path, False)
+
     def test_reflection_member_offsets_and_stride(self):
         dump = '''
+OpName %11 "ShaderData"
+%11 = OpTypeStruct %v4float %v4float
 OpName %12 "ShaderData"
 OpMemberName %12 0 "a"
 OpMemberName %12 1 "b"

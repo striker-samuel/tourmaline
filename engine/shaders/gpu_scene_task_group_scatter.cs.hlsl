@@ -8,7 +8,7 @@
 struct GsOffsets { uint values[GS_MAX_WORK+1u]; };
 struct GsSceneOffsets { uint values[GS_MAX_WORK+1u]; };
 struct GsMeshRange { uint first; uint count; };
-struct GsMeshes { GsMeshRange rows[GS_MAX_GEO]; };
+typedef gpu::Table<GsMeshRange, GS_MAX_GEO> GsMeshes;
 struct Push {
     GPU_PTR_READ(GsWork) work;
     GPU_PTR_READ(GsOffsets) taskOffsets;

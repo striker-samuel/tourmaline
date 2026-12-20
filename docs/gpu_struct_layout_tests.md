@@ -20,9 +20,12 @@ Each shader identifier must occur exactly once in each language.
 Unpaired structs are failures rather than silently skipped.
 
 For a GPU Scene record use `GPU_TABLE_PAYLOAD(GpuSceneMesh)` on
-the C++ payload in place of `GPU_STRUCT_NAME`. Mark both HLSL structs
-with `// GPU_STRUCT_NAME(...)`, one for `GpuSceneMesh` and one for
-`GpuSceneMeshRow`. Declare one field per line. The checker instantiates
+the C++ payload in place of `GPU_STRUCT_NAME`. Mark the HLSL payload
+with `// GPU_STRUCT_NAME(GpuSceneMesh)` and declare the identity row
+as `typedef gpu::Row<GpuSceneMesh> GpuSceneMeshRow;` in the same file.
+Use the payload name plus `Row` for the alias. Declare one field per line.
+The checker probes each specialization independently and selects the
+structured buffer element from DXC's reflected types. It instantiates
 the owning namespace's `Table<Mesh, 1>::Entry` and probes the `value`
 and `identity` offsets and the complete row stride. The flight count
 does not affect the entry type.
