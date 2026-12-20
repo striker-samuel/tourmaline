@@ -8,6 +8,13 @@
 
 #include "gpu_platform.hlsli"
 
+// Render variants in tail.y, shared with ParticleEmitterGpu on the CPU.
+// For leaves and streamers size.z carries aspect instead of angular velocity.
+#define PARTICLE_DUST 1.f
+#define PARTICLE_FLAKE 2.f
+#define PARTICLE_POWDER 3.f
+#define PARTICLE_LEAF 4.f
+#define PARTICLE_STRANDS 5.f
 #define MAX_PARTICLES 65536
 #define MAX_PARTICLE_EMITTERS 16
 
@@ -44,7 +51,7 @@ struct ParticleEmitterGpu
     float4 size;      // 64  x sizeStart, y sizeEnd (m), z rotSpeed (rad/s), w seed
     float4 life;      // 80  x lifeMin, y lifeMax (s), z rate (per s), w shape
     float4 fade;      // 96  x fadeIn, y fadeOut, z colorJitter, w ambient wrap half-extent (m; 0 = world emitter)
-    float4 tail;      // 112 x preview generation, y = dust (1) or -streak aspect, z = box visibility, w = wind response
+    float4 tail;      // 112 x preview generation, y = render variant or -streak aspect, z = box visibility, w = wind response
 };
 
 // BDA-addressed buffer views (typed pointers, forwardplus.cs.hlsl style).
@@ -75,7 +82,7 @@ struct ParticleFreeListBuffer
 
 // ---- Push constants (one per stage family; sizes asserted on the C++ side).
 
-// particles_emit.cs.hlsl (56 bytes).
+// particles_emit.cs.hlsl (64 bytes).
 struct ParticlesEmitPush
 {
     GPU_PTR_READ(ParticleEmitterBuffer) emitters;      // 0
@@ -87,6 +94,7 @@ struct ParticlesEmitPush
     float dt;                                               // 40
     uint frameSeed;                                         // 44
     uint64_t shoreline; // 48
+    uint64_t contacts;  // 56, ParticleContactGpu records in this flight
 };
 
 // particles_sim.cs.hlsl (64 bytes). Gravity + the ambient wrap camera

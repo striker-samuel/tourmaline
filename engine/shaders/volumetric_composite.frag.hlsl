@@ -59,7 +59,8 @@ struct VolumetricCompositePush
                                // falloff grows with distance)
     float aerialPerspective;
     uint compositeFog;
-    uint pad0, pad1, pad2;
+    float heatPixels, waterY;
+    uint pad;
     CloudLayerParams clouds;
 };
 
@@ -73,7 +74,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     Texture2D depthTex = textures[NonUniformResourceIndex(cp.depthTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(cp.samplerIndex)];
 
-    float3 hdr = SanitizeHdr(hdrTex.Sample(smp, IN.uv).rgb);
+    float2 colorUV = IN.uv;
 
     // This pixel's view distance (the bilateral key): background
     // clamps to the fog max distance - the same value the sky-side
@@ -86,12 +87,39 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // terrain may have positive reversed depth below the DoF threshold.
     // Clear sky already contains the full atmospheric column.
     bool surface = ndcDepth > 0.0 && ndcDepth <= 1.0;
+    float3 toHit = 0;
     bool clouds = cp.clouds.cloudUvScale > 0;
     [branch]
-    if ((cp.aerialPerspective > 0.0 && surface) || clouds)
+    if (((cp.aerialPerspective > 0.0 || cp.heatPixels > 0.0) && surface) || clouds)
     {
         float3 v = DofUnprojectView(IN.uv * 2.0 - 1.0, surface ? ndcDepth : 1.0, frame.invProj);
-        float3 toHit = mul(frame.invView, float4(v, 0.0)).xyz;
+        toHit = mul(frame.invView, float4(v, 0.0)).xyz;
+    }
+
+    // Refract the existing HDR tap only through a long path over hot ground.
+    // Leave sky, sea level and foreground objects crisp. Reject taps that
+    // cross a depth edge before compositing the undistorted fog column.
+    [branch] if (cp.heatPixels > 0.f && surface)
+    {
+        float dist = max(length(toHit), 1.e-4);
+        float strength = cp.heatPixels * smoothstep(55.f, 170.f, dist * frame.airScale.x)
+            * smoothstep(2.f, 14.f, (frame.cameraPos.y + toHit.y - cp.waterY) * frame.airScale.y)
+            * (1.f - smoothstep(.5f, .95f, abs(toHit.y) / dist));
+        [branch] if (strength > .01f)
+        {
+            float3 p = frame.cameraPos + toHit;
+            float2 waves = sin(float2(dot(p.xz, float2(.23, .15)), dot(p.xz, float2(-.11, .26)))
+                               + p.y * float2(.73, 1.32) + frame.time * float2(4.2, -6.5));
+            float2 offset = float2(.32 * waves.x, .6 * waves.y + .4 * waves.x);
+            float2 uv = clamp(IN.uv + strength * offset / depthSize, .5 / depthSize, 1. - .5 / depthSize);
+            float displaced = depthTex.Load(int3(int2(uv * depthSize), 0)).r;
+            float edge = abs(displaced - ndcDepth) / max(ndcDepth, 1.e-8);
+            colorUV = lerp(IN.uv, uv, 1. - smoothstep(.015, .06, edge));
+        }
+    }
+    float3 hdr = SanitizeHdr(hdrTex.SampleLevel(smp, colorUV, 0).rgb);
+    if ((cp.aerialPerspective > 0.0 && surface) || clouds)
+    {
         if (cp.aerialPerspective > 0.0 && surface)
             hdr = AtmosphereAerial(hdr, toHit, frame.env.skyZenith, frame.env.sunDirection.xyz,
                 frame.env.sunColor, frame.atmosphere, frame.airScale, cp.aerialPerspective);

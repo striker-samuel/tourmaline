@@ -200,6 +200,15 @@ float3 SanitizeHdr(float3 c)
     return clamp(c, float3(0.0f, 0.0f, 0.0f), float3(kMaxFiniteHalf, kMaxFiniteHalf, kMaxFiniteHalf));
 }
 
+// A very bright emitter may exceed the screen-space firefly cap in only
+// one channel. Apply the same gain to all channels to preserve its hue in
+// reflected and bounced light, including the temporal history.
+float3 LimitScreenRadiance(float3 color, float peak)
+{
+    float3 c = SanitizeHdr(color);
+    return c * (peak / max(peak, max(c.r, max(c.g, c.b))));
+}
+
 // -------------------------------------------------------------------------
 // Dithered (screen-door) transparency for AlphaMode::Blend materials.
 // Opaque pipeline state (depth write on, blending off); pixels are kept

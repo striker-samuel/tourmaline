@@ -11,6 +11,7 @@
 #include <Engine/Rendergraph/terrain_relief.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
+#include <Engine/WorldPartition/EcotopeCollections.h>
 #include <bit>
 #include <condition_variable>
 #include <thread>
@@ -34,6 +35,16 @@ struct Patch {
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
               offsetof(Patch, sphere) == 32);
+// Grounding header followed by SurfaceLookup entries. The addresses
+// refer to the current flight's immutable draw list and its pinned pages.
+struct Grounding {
+    uint64_t patches;
+    uint32_t width, atlas;
+    glm::vec2 origin;
+    float blockSize, invWorldSize;
+    float baseY, range;
+};
+static_assert(sizeof(Grounding) == 40 && offsetof(Grounding, baseY) == 32);
 struct Detail {
     uint32_t block;
     std::vector<Sample> samples;
@@ -65,7 +76,7 @@ struct Flight {
     Holder<BufferHandle> patches, commands, shoreline;
     LogicalBufferHandle shorelineOutput{};
     LogicalBufferHandle input{}, output{};
-    size_t capacity = 0, riverCapacity = 0;
+    size_t capacity = 0, riverCapacity = 0, lookupBytes = 0;
     std::weak_ptr<tour::TerrainTracks> trackOwner;
     std::unique_ptr<tour::TerrainTracks::Cache> trackCache;
 };
@@ -76,13 +87,13 @@ struct Runtime {
     uint32_t overviewSlot = UINT32_MAX;
     std::array<uint32_t, terrain_relief::Count> reliefSlots{};
     bool reliefReady = false;
-    uint32_t warmedGrassPasses = 0;
     uint32_t peakSubcells = 0;
     std::array<Slot, PageCount> slots{};
     Flight flights[smvk::limits::MaxFramesInFlight]{};
     Holder<BufferHandle> roots, samples;
     std::vector<Patch> coarse;
     std::vector<int> lookup;
+    SurfaceLookup surface;
     uint64_t editSerial = 0;
     std::vector<uint64_t> versions;
     std::vector<Sample> paintScratch;
@@ -154,7 +165,7 @@ struct Runtime {
             ctx.UploadDataToBuffer(e.roots,
                                    data.data(),
                                    stride * sizeof(Sample),
-                                   PipelineStageBit_AllGraphics,
+                                   PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                                    AccessFlags::ShaderRead,
                                    0,
                                    offset);
@@ -188,7 +199,7 @@ struct Runtime {
             ctx.UploadDataToBuffer(page.gpu,
                                    paintScratch.data(),
                                    bytes,
-                                   PipelineStageBit_AllGraphics,
+                                   PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                                    AccessFlags::ShaderRead);
             page.block = slot.block;
             page.revision = versions[slot.block];
@@ -271,11 +282,12 @@ struct Runtime {
                 it->gpu = ctx.CreateBuffer(bytes, BufferType_Storage, "terrain detail");
             if (it->gpu.empty())
                 break;
-            auto req = ctx.RequestBufferUpload(it->gpu,
-                                               page.samples.data(),
-                                               bytes,
-                                               PipelineStageBit_AllGraphics,
-                                               AccessFlags::ShaderRead);
+            auto req =
+                ctx.RequestBufferUpload(it->gpu,
+                                        page.samples.data(),
+                                        bytes,
+                                        PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                        AccessFlags::ShaderRead);
             if (!req.accepted())
                 break;
             ++uploads;
@@ -468,8 +480,6 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
-    if (detail)
-        detail->warmedGrassPasses = 0;
     grassVs = {};
     cullModule = {};
     cullProgram = ShaderProgram();
@@ -510,8 +520,6 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     }
     if (!any)
         return false;
-    if (detail)
-        detail->warmedGrassPasses = 0;
     program = ShaderProgram();
     farProgram = ShaderProgram();
     depthProgram = ShaderProgram();
@@ -741,10 +749,12 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                          "[terrain] occlusion max pyramid upload failed;"
                          " falling back to terrain-only shadows\\n");
     }
+    // Root and page samples are also read by the placement cull kernels
+    // through the selected patch addresses, including live paint uploads.
     ctx.UploadDataToBuffer(rt.samples,
                            samples.data(),
                            samples.size() * sizeof(lod::Sample),
-                           PipelineStageBit_AllGraphics,
+                           PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                            AccessFlags::ShaderRead);
     ctx.UploadDataToBuffer(rt.roots,
                            rt.coarse.data(),
@@ -973,6 +983,7 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
     geometry.address = 0;
+    geometry.surfaceLookup = 0;
     geometry.ocean = false;
     geometry.shorelineOutput = {};
     geometry.shorelineDraw = {};
@@ -1202,6 +1213,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     std::vector<lod::Tree> trees;
     std::vector<lod::Slot*> resident;
     std::vector<lod::Patch> patches;
+    const bool canopy = source.ecotopeCollections && !source.ecotopeCollections->canopy.empty();
+    auto& surface = rt.surface;
+    if (canopy)
+        surface.Reset(blocks.size());
+    const size_t lookupBytes =
+        canopy ? sizeof(lod::Grounding) +
+                     sizeof(uint32_t) * lod::SurfaceLookup::Capacity(blocks.size())
+               : 0;
     std::vector<GrassBatch> grassBatches;
     uint32_t subcells = 0;
     std::fill(rt.lookup.begin(), rt.lookup.end(), radius > 0.f ? lod::Forest::Culled : -1);
@@ -1215,6 +1234,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             if (it == rt.slots.end() ||
                 std::find(wanted.begin(), wanted.end(), bi) == wanted.end()) {
                 rt.lookup[bi] = -1;
+                if (canopy)
+                    surface.entries[bi] = uint32_t(patches.size());
                 patches.push_back(coarse[bi]);
                 continue;
             }
@@ -1249,6 +1270,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         auto& slot = *resident[rt.lookup[t.block]];
         auto address = rt.PageAddress(ctx, dst, slot, live);
         if (!address) {
+            if (canopy)
+                surface.entries[t.block] = uint32_t(patches.size());
             patches.push_back(coarse[t.block]);
             continue;
         }
@@ -1295,6 +1318,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             } else {
                 patches.push_back(leaf);
             }
+            if (canopy && first < patches.size())
+                surface.Set(t.block, x, z, span, first);
             // Grass addresses the original leaf, even when the first visible
             // subcell is not (0,0). Never multiply blade batches by subdivision.
             if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
@@ -1316,15 +1341,15 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     // already declares its vertex read, and growing one flight never
     // changes the capacity or addresses still in use by another.
     if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size() ||
-        (tracks && !dst.trackCache)) {
+        dst.lookupBytes != lookupBytes || (tracks && !dst.trackCache)) {
         size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
-        auto next =
-            ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
-                                 riverCapacity * sizeof(tour::RiverSegment) + SurfaceBytes +
-                                 sizeof(windVolumes) + (tracks ? tour::TerrainTracks::Bytes : 0),
-                             BufferType_Uniform,
-                             "terrain selected patches");
+        auto next = ctx.CreateBuffer(
+            count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                riverCapacity * sizeof(tour::RiverSegment) + SurfaceBytes + sizeof(windVolumes) +
+                lookupBytes + (tracks ? tour::TerrainTracks::Bytes : 0),
+            BufferType_Uniform,
+            "terrain selected patches");
         if (next.empty())
             return;
         if (!dst.input.empty())
@@ -1337,6 +1362,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         dst.patches = std::move(next);
         dst.capacity = count;
         dst.riverCapacity = riverCapacity;
+        dst.lookupBytes = lookupBytes;
         dst.trackCache = tracks ? std::make_unique<tour::TerrainTracks::Cache>() : nullptr;
         dst.trackOwner = tracks;
     }
@@ -1386,6 +1412,19 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             geometry.meshDraws[geometry.meshCount++] = {
                 address, mesh.geometry ? uint32_t(mesh.geometry->vertices.size()) : 15u, count};
         }
+    if (canopy && !patches.empty()) {
+        const auto& meta = hfield.meta;
+        const lod::Grounding header{geometry.address,
+                                    blocksPerAxis,
+                                    atlasSlot,
+                                    {meta.originX, meta.originZ},
+                                    meta.gBlock,
+                                    1.f / meta.worldSize,
+                                    meta.baseY,
+                                    meta.range};
+        geometry.surfaceLookup = upload(&header, sizeof(header));
+        upload(surface.entries.data(), surface.entries.size() * sizeof(uint32_t));
+    }
     if (tracks) {
         if (dst.trackOwner.lock() != tracks) {
             *dst.trackCache = {};
@@ -1393,7 +1432,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         }
         const size_t base = dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
                             dst.riverCapacity * sizeof(tour::RiverSegment) + SurfaceBytes +
-                            sizeof(windVolumes);
+                            sizeof(windVolumes) + lookupBytes;
         tracks->Publish(
             {eye.x, eye.z}, *dst.trackCache, [&](size_t offset, const void* src, size_t bytes) {
                 ctx.UploadDataToBuffer(dst.patches,
@@ -1609,7 +1648,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const uint32_t groups = (geometry.count + 63u) / 64u;
         struct Header {
             uint64_t patches, draws;
-            uint32_t firstVisible, grassPass;
+            uint32_t firstVisible, surfaceMode;
             uint64_t batches;
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
@@ -1623,7 +1662,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const Header header{address,
                             indirect ? geometry.drawAddress : 0,
                             indirect ? 5u * groups : 0u,
-                            0,
+                            canopyArea,
                             geometry.trackAddress,
                             detail->reliefSlots,
                             detail->reliefReady ? reliefMode : 0u,
@@ -1645,12 +1684,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
-        // Bind once with this pass's real attachment formats before the camera
-        // reaches grass range. First visibility must not create three graphics
-        // pipelines in one frame. A warm bind never reads the batch address.
-        const uint32_t passBit = 1u << static_cast<uint32_t>(pass);
-        const bool warmGrass = grass && ecotopes && !(detail->warmedGrassPasses & passBit);
-        if (!reflection && (geometry.grassCount || warmGrass) && !grassVs.empty()) {
+        if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
             Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
             ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
             cmd.BindRenderPipeline(blades,
@@ -1660,17 +1694,14 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                    blend,
                                    msaa,
                                    RasterSettings{.cullMode = CullMode::None});
-            detail->warmedGrassPasses |= passBit;
-            if (geometry.grassCount) {
-                pushPcTail();
-                const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
-                cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-                for (uint32_t i = 0; i < geometry.meshCount; ++i) {
-                    const auto& mesh = geometry.meshDraws[i];
-                    pushLayer(mesh.address, mesh.candidates);
-                    cmd.Draw(mesh.vertices, (geometry.grassCount / 64) * mesh.candidates, 0, 0);
-                    ++drawn;
-                }
+            pushPcTail();
+            const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+            for (uint32_t i = 0; i < geometry.meshCount; ++i) {
+                const auto& mesh = geometry.meshDraws[i];
+                pushLayer(mesh.address, mesh.candidates);
+                cmd.Draw(mesh.vertices, (geometry.grassCount / 64) * mesh.candidates, 0, 0);
+                ++drawn;
             }
         }
     }

@@ -35,6 +35,7 @@
 #include "vertex_pack.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_ground.hlsli"
 #include "gpu_platform.hlsli"
 #include "double_float.hlsli"
 #include "vegetation_wind.hlsli"
@@ -58,6 +59,7 @@ struct PlacementVsMainPush
     GPU_PTR_READ(RenderViewBuffer) renderViews;       // 208
     uint renderViewIndex;  // 216
     uint cullFlags;        // 220 (debug re-test switch; 0 = trust the chain)
+    uint64_t ground;       // 224 per-flight terrain surface
 };
 
 GPU_PUSH(PlacementVsMainPush, pcPV);
@@ -106,6 +108,7 @@ VSOut mainVS(VSIn IN)
     // degenerate-collapse waste of the pre-chain VS is gone).
     uint source = pcPV.visible.Get().v[idx];
     PlacementRenderInstance inst = pcPV.instances.Get().items[source];
+    inst.position.y = PlacementGroundY(pcPV.ground, inst.position);
 
     // DEBUG compare switch (PLACEMENT_CULL_DEBUG_RETEST): the legacy
     // guard-based conservative frustum re-test, kept while the chain is

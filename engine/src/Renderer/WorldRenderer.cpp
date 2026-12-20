@@ -893,6 +893,7 @@ bool WorldRenderer::AddGpuPlacementRuntime(tour::PlacementWorldRuntime& runtime,
 }
 
 void WorldRenderer::LoadTerrainPlacement() {
+    m_terrain.canopyArea = 0;
     if (!m_passes.terrain || !m_world)
         return;
     const auto& src = m_world->terrainSource;
@@ -910,6 +911,7 @@ void WorldRenderer::LoadTerrainPlacement() {
         std::array<tour::PlacementIndirectCmd, worldchannels::EcotopeCollections::MaxCanopy>
             seeds{};
         uint32_t material = UINT32_MAX;
+        glm::vec2 projectedArea{};
         for (auto id : collections.canopy) {
             const auto& uri = collections.assets[id].uri;
             bool found = false;
@@ -930,6 +932,10 @@ void WorldRenderer::LoadTerrainPlacement() {
                 if (!surface.indexCount)
                     continue;
                 material = item.material;
+                // Ellipsoidal crown, averaged over the placement yaw.
+                const auto extent = geo.aabbMax - geo.aabbMin;
+                projectedArea +=
+                    glm::vec2(extent.x * extent.z, extent.y * .5f * (extent.x + extent.z));
                 auto& seed = seeds[layer.prototypes.size()];
                 seed.indexCount = surface.indexCount;
                 seed.firstIndex = surface.firstIndex;
@@ -979,6 +985,18 @@ void WorldRenderer::LoadTerrainPlacement() {
             std::cerr << "[Placement] canopy exceeds placement budget\n";
             return;
         }
+        // Uniform scale and species distribution in CanopyScale/CanopySpecies.
+        // Leave gaps for the transparent part of the crown cards.
+        constexpr float a = CanopyConfig::MinScale, b = CanopyConfig::MaxScale;
+        constexpr float meanSquare = (a * a + a * b + b * b) / 3.f;
+        const float density = float(layer.config.candidatesPerTile) / (rt.tileSize * rt.tileSize);
+        projectedArea *= .78539816f * .46f * meanSquare * density / float(layer.prototypes.size());
+        const auto packArea = [](float area) {
+            return uint32_t(std::clamp(area * 256.f + .5f, 0.f, 65535.f));
+        };
+        m_terrain.canopyArea = packArea(projectedArea.x) | (packArea(projectedArea.y) << 16);
+        std::cerr << "[Placement] canopy area=" << projectedArea.x << "," << projectedArea.y
+                  << "\n";
         std::cerr << "[Placement] canopy species=" << layer.prototypes.size()
                   << " candidates/tile=" << layer.config.candidatesPerTile << "\n";
         m_terrainPlacementLayers.push_back(std::move(owner));
@@ -3093,7 +3111,21 @@ bool WorldRenderer::onAttach() {
     if (const auto& fx = m_world->terrainSource.effects) {
         if (m_passes.worldEffects && !m_headlessPins.terrainPinned)
             m_passes.terrain = true;
+        m_previousStorm = -1.f;
+        if (m_passes.worldEffects && m_headlessPins.probeSweep.empty()) {
+            const auto& pins = m_headlessPins;
+            if (fx->ssr && !pins.ssr)
+                m_ssrEnabled = *fx->ssr;
+            if (fx->ssgi && !pins.ssgi)
+                m_ssgiDiffuseEnabled = *fx->ssgi;
+            if (fx->diffuseProbes && !pins.diffuseProbes)
+                m_settings.SetDiffuseProbesEnabled(*fx->diffuseProbes);
+            if (!pins.ambient && !pins.gi && !pins.ddgi && !pins.ddgiBakedOnly && !pins.iblKilled &&
+                (fx->diffuseProbes.value_or(false) || fx->ssgi.value_or(false)))
+                m_ambientMode = AmbientMode::All;
+        }
         fx->ApplyLight(m_world->m_hierarchy);
+        SeedAtmosphere(fx->atmosphere);
         auto& clock = m_settings.TimeOfDay();
         if (!clock.enabled && fx->daySeconds > 0 && m_headlessPins.probeSweep.empty()) {
             clock.enabled = clock.playing = true;
@@ -3698,11 +3730,6 @@ bool WorldRenderer::onAttach() {
             else if (!m_terrain.EnsureWaterShaders(*m_context)) {
                 std::cerr << "[WorldRenderer] terrain water shaders unavailable\n";
                 m_terrain.waterLevel.reset();
-            } else if (const auto& fx = m_world->terrainSource.effects;
-                       m_terrain.waterLevel && fx && fx->ecotopes.UsesShoreline()) {
-                // Coast blocks can first enter view well into a flight. Compile
-                // the contour kernel here, before recording the first frame.
-                m_rendergraph->PrecompileComputePipeline(m_terrain.shorelineProgram);
             }
         } else {
             std::cerr << "[WorldRenderer] terrain pass on but the pak "
@@ -10847,20 +10874,49 @@ void WorldRenderer::SpawnParticleBurst(const glm::vec3& pos,
     m_particleBursts.push_back(std::move(burst));
 }
 
+static std::array<float, MapEcotopes::Count> SampleEcotopes(const World& world,
+                                                            glm::vec3 p,
+                                                            float& height) {
+    const auto& src = world.terrainSource;
+    const auto& m = src.hfield.meta;
+    if (!src.effects || p.x < m.originX || p.x >= m.originX + m.worldSize || p.z < m.originZ ||
+        p.z >= m.originZ + m.worldSize)
+        return {};
+    const smvk::terrain::MaskSet masks{
+        &src.masks, smvk::terrain::BlocksPerAxis(m), 256, src.maskPages};
+    height = smvk::terrain::SampleHeight(src.hfield, p.x, p.z);
+    return src.effects->ecotopes.Weights(
+        smvk::terrain::SampleMaskRGBA(masks, m, m.worldSize, p.x, p.z), height);
+}
+
+static worldchannels::WeatherSample SampleWeather(const World& world,
+                                                  glm::vec3 eye,
+                                                  float daylight,
+                                                  const AtmosphereSettings& air,
+                                                  float previous,
+                                                  float dt) {
+    using Weather = worldchannels::WeatherChannel;
+    if (!world.channels || !world.terrainSource.effects)
+        return {};
+    const auto* weather = world.channels->Get<Weather>(Weather::Id);
+    if (!weather)
+        return {};
+    float height = 0.f;
+    const auto weights = SampleEcotopes(world, eye, height);
+    return weather->Sample(weights, daylight, height, air, previous, dt);
+}
+
 static void EvaluateWorldEffects(const World& world,
-                                 const WorldEffects& fx,
+                                 WorldEffects& fx,
                                  glm::vec3 eye,
                                  float time,
+                                 const worldchannels::WeatherSample& climate,
                                  ProceduralFrame& frame,
                                  smvk::terrain::TerrainField& terrain) {
     using Wind = tour::worldchannels::WindChannel;
     using Program = tour::ProceduralProgram;
     const auto& channels = world.channels;
     const auto* wind = channels ? channels->Get<Wind>(Wind::Id) : nullptr;
-    const auto& src = world.terrainSource;
-    const auto& m = src.hfield.meta;
-    const smvk::terrain::MaskSet masks{
-        &src.masks, smvk::terrain::BlocksPerAxis(m), 256, src.maskPages};
     const auto bodies = std::span(fx.motion).first(std::min(fx.bodyCount, fx.motion.size()));
     // A stable source for a single moving box regardless of body count.
     const auto anchor = std::max_element(
@@ -10873,14 +10929,16 @@ static void EvaluateWorldEffects(const World& world,
     };
     auto sample = [&](glm::vec3 p) {
         Sample s{p, {time, 1.f, wind ? wind->Velocity(p.x, p.z, time) : glm::vec2(0), speed, 0}};
-        if (p.x >= m.originX && p.x < m.originX + m.worldSize && p.z >= m.originZ &&
-            p.z < m.originZ + m.worldSize) {
-            s.inputs.height = smvk::terrain::SampleHeight(src.hfield, p.x, p.z);
-            s.weights = fx.ecotopes.Weights(
-                smvk::terrain::SampleMaskRGBA(masks, m, m.worldSize, p.x, p.z), s.inputs.height);
-        }
+        s.weights = SampleEcotopes(world, p, s.inputs.height);
+        s.inputs.wind *= climate.windScale;
+        s.inputs.temperatureC = climate.temperatureC;
+        s.inputs.storm = climate.storm;
+        s.inputs.heat = climate.heat;
         return s;
     };
+    const auto contacts =
+        std::span(fx.contacts).first(std::min(fx.contactCount, fx.contacts.size()));
+    fx.contactCount = 0;
     const auto camera = sample(eye);
     const auto moving = bodies.empty() ? camera : sample(anchor->center);
     frame.Clear();
@@ -10891,7 +10949,8 @@ static void EvaluateWorldEffects(const World& world,
                 result.inputs.weight = s.weights[binding.slot];
             return result;
         };
-        if (!frame.Append(binding.program, site(camera), site(moving), bodies, binding.slot))
+        if (!frame.Append(
+                binding.program, site(camera), site(moving), bodies, binding.slot, contacts))
             throw std::runtime_error("invalid procedural frame budget");
     }
     terrain.windVolumes = frame.wind;
@@ -10912,7 +10971,8 @@ static void EvaluateWorldEffects(const World& world,
 uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
                                         float dt,
                                         const glm::vec3& cam,
-                                        std::span<const smvk::ParticleEmitterGpu> weather) {
+                                        std::span<const smvk::ParticleEmitterGpu> weather,
+                                        std::span<smvk::ParticleContactGpu> contacts) {
     smvk::Particles& ps = m_viewportResources.particles;
     if (!ParticlesActive())
         return 0;
@@ -10952,6 +11012,8 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
         rows.assign(m_particleDemo.emitters.begin(), m_particleDemo.emitters.end());
     }
     // Weather keeps stable slots, including zero-weight sites.
+    for (auto& contact : contacts)
+        contact.emitter += uint32_t(rows.size());
     rows.insert(rows.end(), weather.begin(), weather.end());
     // Graph-authored sources reserve stable slots after demo emitters.
     // Never overwrite the built-in indices used by ambient presets.
@@ -10984,7 +11046,8 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
                                    m_particleBursts.begin() + ptrdiff_t(dropBursts));
         }
     }
-    return ps.UpdateEmitters(*m_context, currentFrame, rows.data(), (uint32_t)rows.size());
+    return ps.UpdateEmitters(
+        *m_context, currentFrame, rows.data(), (uint32_t)rows.size(), contacts);
 }
 
 bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera) {
@@ -12016,7 +12079,7 @@ void WorldRenderer::RecordParticlesEmit(smvk::CommandBuffer& cmd,
     const ParticlesEmitFrame& f = fc.rg->FrameData().Get<ParticlesEmitFrame>(pd.frameSlot);
     cmd.BindComputePipeline(self->m_viewportResources.particles.emitProgram);
     cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::All);
-    cmd.Dispatch(PARTICLE_MAX_EMITTERS, 1, 1);
+    cmd.Dispatch(f.push.emitterCount + f.contactCount, 1, 1);
 }
 void WorldRenderer::RecordParticlesSim(smvk::CommandBuffer& cmd,
                                        const smvk::FrameContext& fc,
@@ -18158,12 +18221,47 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_ssProbesUpdateIndex = 0;
     }
     m_clockLighting = lighting;
-    smvk::EnvironmentSettings frameEnv =
-        m_world ? MapSceneEnv(daynight::Resolve(m_world->m_hierarchy.environment, lighting),
-                              m_debugView == ViewMode::Unlit)
-                : smvk::EnvironmentSettings{};
+    smvk::EnvironmentSettings frameEnv{};
+    if (m_world) {
+        auto resolved = daynight::Resolve(m_world->m_hierarchy.environment, lighting);
+        if (const auto& effects = m_world->terrainSource.effects)
+            effects->ApplyMoon(resolved, lighting);
+        frameEnv = MapSceneEnv(resolved, m_debugView == ViewMode::Unlit);
+    }
     if (lighting.active)
         frameEnv.fogColor *= daynight::Lerp(.06f, 1.f, lighting.daylight);
+    // Weather is a camera-local response. Never accumulate it in the authored
+    // environment or the time-of-day clock as we cross ecotope boundaries.
+    const auto atmosphere = m_settings.Atmosphere().Sanitized();
+    const float daylight =
+        lighting.active ? lighting.daylight : glm::smoothstep(-2.f, 8.f, frameEnv.sunElevationDeg);
+    const auto climate =
+        m_world && m_passes.terrain && m_terrainEnabled && m_terrain.valid
+            ? SampleWeather(*m_world,
+                            m_cameraPositioner.cameraPosition_,
+                            daylight,
+                            atmosphere,
+                            m_headlessPins.probeSweep.empty() && !bakingSun ? m_previousStorm
+                                                                            : -1.f,
+                            m_renderTiming.shaderDeltaSeconds)
+            : worldchannels::WeatherSample{};
+    if (m_headlessPins.probeSweep.empty() && !bakingSun)
+        m_previousStorm = climate.storm;
+    const float frameDensity = m_volumetricDensity + climate.extinction;
+    if (hitchBudgetMs > 0 && m_frameCounter % 60 == 1 && m_world &&
+        m_world->terrainSource.effects && m_world->terrainSource.effects->weather)
+        std::cerr << "[Weather] profile=" << worldchannels::WeatherNames[size_t(climate.state)]
+                  << " temperatureC=" << climate.temperatureC << " storm=" << climate.storm
+                  << " windScale=" << climate.windScale << " extinction=" << climate.extinction
+                  << " heatPixels=" << climate.heatPixels << "\n";
+    if (climate.storm > 0.f) {
+        frameEnv.sunIntensity *= 1.f - .78f * climate.storm;
+        frameEnv.sunColor *= glm::mix(glm::vec3(1.f), glm::vec3(.76f, .86f, 1.f), climate.storm);
+        frameEnv.skyIntensity *= 1.f - .52f * climate.storm;
+        frameEnv.iblIntensity *= 1.f - .52f * climate.storm;
+        frameEnv.fogDensity += climate.extinction;
+        frameEnv.fogColor *= glm::mix(glm::vec3(1.f), glm::vec3(.43f, .52f, .65f), climate.storm);
+    }
     // TOURMALINE_SKY_COLOR diagnostic: a flat linear-RGB sky override so a
     // render-path test can paint the dome a solid color and see whether the
     // world occludes it. Applied once per frame (after MapSceneEnv) so the
@@ -18199,7 +18297,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     if (m_world && m_world->m_hierarchy.environment.fogQuality == 2) {
         const bool volRuns = m_passes.volumetric && m_volumetricEnabled &&
                              m_viewportResources.volumetric.Valid() &&
-                             (m_volumetricDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
+                             (frameDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
                               ZoneVolumetricFogLive()) &&
                              m_volumetricIntensity > 0.0f && !DebugVisualizationActive();
         if (!volRuns)
@@ -19536,6 +19634,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              *m_world->terrainSource.effects,
                              frameData.cameraPos,
                              frameData.time,
+                             climate,
                              weather,
                              m_terrain);
     m_terrain.spatialWater = frameData.worldPalette.Varies(worldchannels::PaletteBank::Water) ||
@@ -19556,6 +19655,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  warmTerrain ? &m_settings.warmup_.viewProjection : nullptr,
                                  m_settings.Water());
     }
+    for (auto& binding : PlacementLayers()) {
+        if (!binding.ready || !binding.runtime->canopy ||
+            fb.frameIndex >= binding.runtime->ground.size())
+            continue;
+        auto& root = binding.runtime->ground[fb.frameIndex];
+        root = {};
+        if (terrainActive && m_terrainGeometry.surfaceLookup)
+            root = {m_terrainGeometry.input, m_terrainGeometry.surfaceLookup};
+    }
     if (weather.spriteCount && m_headlessPins.probeSweep.empty() && m_passes.particles &&
         m_particlesEnabled) {
         auto& ps = m_viewportResources.particles;
@@ -19563,15 +19671,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 *m_context, *m_rendergraph, m_swapchain->framesInFlight(), MakeParticlesDesc())) {
             particleFlight = fb.frameIndex;
             const auto dt = std::clamp(m_renderTiming.shaderDeltaSeconds, 0.f, 1.f / 30.f);
-            const auto count =
-                UpdateParticles(particleFlight, dt, frameData.cameraPos, weather.Emitters());
+            const auto count = UpdateParticles(particleFlight,
+                                               dt,
+                                               frameData.cameraPos,
+                                               weather.Emitters(),
+                                               std::span(weather.spawns).first(weather.spawnCount));
             auto& emitPass = ps.AddEmitPass(*m_rendergraph);
             smvk::BufferSyncRequest read{};
             read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
             read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
             if (m_terrainGeometry.shorelineAddress)
                 emitPass.AddBufferHint(m_terrainGeometry.shorelineOutput, read);
-            auto& emit = m_rendergraph->PassFrameData<ParticlesEmitFrame>(emitPass).push;
+            auto& emission = m_rendergraph->PassFrameData<ParticlesEmitFrame>(emitPass);
+            emission.contactCount = weather.spawnCount;
+            auto& emit = emission.push;
             emit = {ps.EmittersAddress(*m_context, particleFlight),
                     ps.EmitterStateAddress(*m_context),
                     ps.ParticlesAddress(*m_context),
@@ -19581,6 +19694,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     dt,
                     1664525u * uint32_t(m_frameCounter) + 1013904223u,
                     m_terrainGeometry.shorelineAddress};
+            if (emission.contactCount)
+                emit.contacts =
+                    emit.emitters + sizeof(smvk::ParticleEmitterGpu) * ps.desc.maxEmitters;
             emitPass.SetRecordFn(&WorldRenderer::RecordParticlesEmit, this);
             auto& simPass = ps.AddSimPass(*m_rendergraph);
             const uint64_t wind = m_terrainGeometry.windAddress;
@@ -24194,8 +24310,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_passes.volumetric && m_volumetricEnabled && m_viewportResources.volumetric.Valid() &&
         !m_viewportResources.renderDepth.logicalView.empty() &&
         m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-        (m_volumetricDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
-         ZoneVolumetricFogLive()) &&
+        (frameDensity > 0.0f || m_worldFields.GpuBinding().Valid() || ZoneVolumetricFogLive()) &&
         m_volumetricIntensity > 0.0f && !DebugVisualizationActive();
     rfPB = bench_clk::now();
     if (TileCullWillRun())
@@ -25878,6 +25993,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // compose's debugView push (the chain stays LIVE under them -
     // IsSsgiDiffuseDebugView keeps DebugVisualizationActive false).
     // ---------------------------------------------------------------------
+    bool ssrEmitted = false;
     bool ssgiDiffuseEmitted = false;
     {
         SMVK_PROFILE_CATEGORY("SSGI-diffuse", Optick::Category::Rendering);
@@ -26237,6 +26353,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         "SSRComposite");
                     m_ssrFrameRanTemporal = false;
                 }
+                ssrEmitted = true;
                 useHdr(m_viewportResources.ssr.postHdr.Current());
 
                 // Ground-truth depth view (TOURMALINE_SSR_DUMP armed): sample the
@@ -26393,6 +26510,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
     }
 
+    if (hitchBudgetMs > 0 && m_frameCounter % 60 == 1 && m_world && m_world->terrainSource.effects)
+        std::cerr << "[WorldLighting] source=" << AmbientModeName(m_ambientMode)
+                  << " ssr=" << ssrEmitted << " ssgi=" << ssgiDiffuseEmitted
+                  << " terrainSH9=" << (frameData.diffuseGrid != 0) << " hfRaySteps="
+                  << (terrainActive && m_terrainHfShadow >= 2 ? m_terrainHfSteps : 0) << "\n";
+
     // Water already sampled this capture with wave-distorted coordinates.
     // Only host receivers need the post-SSR planar composite.
     if (waterMirror)
@@ -26529,23 +26652,26 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::VolumetricDesc volDesc = MakeVolumetricDesc();
         volDesc.steps = (uint32_t)std::clamp(m_volumetricSteps, 4, 128);
         volDesc.maxDistance = m_volumetricMaxDistance;
-        volDesc.density = m_volumetricDensity;
+        volDesc.density = frameDensity;
         volDesc.intensity = m_volumetricIntensity;
-        volDesc.anisotropy = m_volumetricAnisotropy;
+        volDesc.anisotropy = glm::mix(m_volumetricAnisotropy, .15f, climate.storm);
         volDesc.sunScale = m_volumetricSun;
         volDesc.giScale = m_volumetricGi;
         volDesc.useGi = m_volumetricUseGi ? 1u : 0u;
         volDesc.useSun = m_volumetricUseSun ? 1u : 0u;
         volDesc.useGiVolumes = m_volumetricUseGiVolumes ? 1u : 0u;
         volDesc.jitterStrength = m_volumetricJitter;
-        volDesc.heightFalloff = m_volumetricHeightFalloff;
+        volDesc.heightFalloff = m_volumetricHeightFalloff * (1.f - climate.storm);
         // The perf-plan cadence knobs (the split integrate shader's
         // sampling intervals - see the desc's note).
         volDesc.giRefreshDist = m_volumetricGiRefresh;
         volDesc.fieldCadence = m_volumetricFieldCadence;
         volDesc.heightBase = m_volumetricHeightBase;
         volDesc.clouds = m_cloudLayers;
-        volDesc.aerialPerspective = m_settings.Atmosphere().Sanitized().aerialPerspective;
+        volDesc.clouds.storm = climate.storm;
+        volDesc.heatPixels = climate.heatPixels;
+        volDesc.waterY = m_terrain.waterLevel.value_or(-1.e6f);
+        volDesc.aerialPerspective = atmosphere.aerialPerspective;
         m_viewportResources.volumetric.Ensure(*m_context, *m_rendergraph, renderExtent, volDesc);
         const bool canComposite = m_passes.volumetric && m_viewportResources.volumetric.Valid() &&
                                   !m_viewportResources.renderDepth.logicalView.empty() &&
@@ -26559,7 +26685,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                            // carry ABSOLUTE volumetricDensity — the base record holds
                            // the scene env's own; the shader's early-out reads the
                            // same scan via envZoneFlags bit1).
-                           && (m_volumetricDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
+                           && (frameDensity > 0.0f || m_worldFields.GpuBinding().Valid() ||
                                ZoneVolumetricFogLive()) &&
                            m_volumetricIntensity > 0.0f;
         if (volOn) {
@@ -26715,7 +26841,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             useHdr(m_viewportResources.volumetric.postHdr.Current());
             volumetricEmitted = true;
-        } else if (canComposite && volDesc.aerialPerspective > 0.f) {
+        } else if (canComposite && (volDesc.aerialPerspective > 0.f || volDesc.heatPixels > 0.f)) {
             auto& fog = m_viewportResources.volumetric;
             fog.AddComposite(*m_rendergraph,
                              sceneHdrView,

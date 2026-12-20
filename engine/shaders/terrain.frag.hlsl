@@ -69,7 +69,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     // Editor inspection reads the same interpolated channels as shading.
     // Keep coverage clipping and terrain relief, bypass soil/rock blending.
     const uint channel = pcT.reliefSettings.y;
-    if (channel != 0u && pcT.grassPass == 0u)
+    if (channel != 0u && pcT.surfaceMode != 1u)
     {
         float4 mask = saturate(IN.color);
         float3 tint;
@@ -111,7 +111,7 @@ float4 mainPS(VSOut IN) : SV_Target0
         // Mirrored views pass hfShadow=0 and must never sample this screen.
         uint visibilitySlot = pcT.reliefSettings.w != 0xffffffffu
             ? pcT.reliefSettings.w : frame.contactShadowIndex;
-        if (visibilitySlot != 0xffffffffu && pcT.grassPass == 0u)
+        if (visibilitySlot != 0xffffffffu && pcT.surfaceMode != 1u)
         {
             float2 screen = IN.pos.xy * frame.invViewportSize;
             float visibility = textures[NonUniformResourceIndex(visibilitySlot)]
@@ -125,6 +125,26 @@ float4 mainPS(VSOut IN) : SV_Target0
             float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth));
         }
+    }
+    // Unresolved forest beyond the last directional cascade. The same
+    // mask controls the GPU placement probability. Estimate projected
+    // crown overlap along the light direction with a porous canopy model.
+    // Use min at the handoff so real tree shadows never double-darken.
+    [branch] if (pcT.surfaceMode > 1u && pcT.hfShadow >= 2 && IN.color.g > 0.f && L.y > 0.f)
+    {
+        float fade = 1.f;
+        if (pcT.numCascades > 0) {
+            uint last = pcT.numCascades - 1;
+            float end = pcT.cascadeBuffer.Get().dir.cascades[last].splitEnd;
+            float begin = last ? pcT.cascadeBuffer.Get().dir.cascades[max(last, 1u) - 1u].splitEnd : 0.f;
+            float band = max(.15f, pcT.cascadeBuffer.Get().dir.finalCascadeFade);
+            float z = -mul(frame.view, float4(IN.worldPos, 1.f)).z;
+            fade = smoothstep(end - max(.01f, band * (end - begin)), end, z);
+        }
+        float2 area = float2(pcT.surfaceMode & 65535u, pcT.surfaceMode >> 16u) / 256.f;
+        float projected = length(area * float2(1.f, length(L.xz) / max(.3f, L.y)));
+        float transmittance = exp(-min(2.f, saturate(IN.color.g) * projected));
+        shadow = min(shadow, lerp(1.f, transmittance, fade));
     }
     sunE *= shadow;
 

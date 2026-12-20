@@ -159,6 +159,8 @@ class ForestDescent final : public tour::IAppElement {
         auto paint = [&](float x, float z) {
             return smvk::terrain::SampleMaskRGBA(masks, meta, meta.worldSize, x, z);
         };
+        if (src.effects)
+            src.effects->contactCount = 0;
         auto step = [&] {
             const float u = float(run_.station);
             forest_.Update(world, {run_.CourseX(u), run_.summit.z - u});
@@ -186,12 +188,19 @@ class ForestDescent final : public tour::IAppElement {
         if (!steps)
             return;
         ticks_ -= steps;
+        // Seeking replays physics and stamps but never emits historical hits.
+        for (auto& body : run_.bodies)
+            body.contact = {};
         for (int i = 0; i < steps; ++i)
             step();
         if (const auto& effects = src.effects) {
             static_assert(MountainDescent::MaxBalls <= tour::WindVolumes::Capacity);
             effects->bodyCount = 0;
             for (size_t i = 0; i < run_.subjects.size(); ++i) {
+                const auto& hit = run_.bodies[i].contact;
+                if (hit.surface && (hit.distance > 0 || hit.impact > 0))
+                    effects->AddContact(
+                        {hit.surface, hit.point, hit.velocity, hit.distance, hit.impact});
                 const auto p = run_.subjects[i].center;
                 if (haveMotion_) {
                     auto v = (p - previous_[i]) / (float(steps) * MountainDescent::StepSeconds);
@@ -295,7 +304,6 @@ class ForestDescent final : public tour::IAppElement {
         }
     }
     void Bind(tour::World& world) {
-        renderer_.SeedAtmosphere(ReadAtmosphereScale(config_));
         const auto& fx = world.terrainSource.effects;
         if (!fx)
             throw std::runtime_error("ForestDescent requires a cooked world.effects definition");

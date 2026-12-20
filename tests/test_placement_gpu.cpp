@@ -1490,6 +1490,79 @@ int main() {
         // walks them via SV_InstanceID).
         Check(binsOut.offsets[1] > 0 || binsOut.offsets[2] > 0, "gpu.vis-nonzero-first-instance");
 
+        // A 64 m root split along (0,1)-(1,0) represents this crease exactly.
+        // The odd west-edge vertices collapse onto their even neighbours.
+        // Poison their heights so a lookup that ignores the stitch fails.
+        {
+            struct Surface {
+                uint64_t patches;
+                uint32_t width = 1, atlas = 0;
+                glm::vec2 origin{};
+                float blockSize = 64, invSize = 1.f / 64, base = 0, range = 1;
+                uint32_t root = 0x80000001u;
+                uint32_t cells[64]{};
+                uint32_t pad = 0;
+                glm::vec4 region{0, 0, 64, 0};
+                uint64_t samples;
+                uint32_t first = 0, grid = 17 | (1 << 8) | (1 << 16);
+                glm::vec4 sphere{};
+                glm::vec2 data[17 * 17]{};
+            } surface{};
+            static_assert(offsetof(Surface, root) == 40 && offsetof(Surface, region) == 304 &&
+                          offsetof(Surface, data) == 352);
+            auto height = [](float x, float z) { return 8.f * std::abs(x + z - 32); };
+            for (int z = 0; z <= 16; ++z)
+                for (int x = 0; x <= 16; ++x)
+                    surface.data[z * 17 + x].x = !x && (z & 1) ? 1000.f : height(4.f * x, 4.f * z);
+            auto buf =
+                rm.CreateBuffer(sizeof(surface), smvk::BufferType_Storage, "placement ground");
+            const auto logical = rg.AddExternalBuffer(buf, "placement ground");
+            const auto address = rm.GetBufferDeviceAddress(buf);
+            surface.patches = address + offsetof(Surface, region);
+            surface.samples = address + offsetof(Surface, data);
+            rm.UploadDataToBuffer(buf,
+                                  &surface,
+                                  sizeof(surface),
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+            vis.ClearFrame(rm);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                auto& pass =
+                    ::tour::PlacementCullPrograms::AddCullPass(g, pass2, 0, vis, {}, viewSlabL);
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                pass.AddBufferHint(logical, read);
+                auto& frame = g.PassFrameData<CullFrame>(pass);
+                frame.program = &cullProgs.cullProgram;
+                frame.push = cullPush;
+                frame.push.ground = address;
+                frame.push.cullFlags = ::tour::kPlacementCullFrustum;
+                frame.groups = 4096;
+                pass.SetRecordFn(&RecordCull);
+            });
+            std::vector<uint32_t> mask((n + 31) / 32);
+            Check(rm.DownloadDataFromBuffer(vis.mask, mask.data(), mask.size() * sizeof(uint32_t)),
+                  "gpu.ground-readback");
+            uint32_t hits = 0, edgeHits = 0, wrong = 0;
+            for (uint32_t i = 0; i < n; ++i) {
+                const auto& inst = gpu[i];
+                auto pos = inst.position;
+                pos.y = height(pos.x, pos.z);
+                const auto& sphere = spheres[inst.prototypeId];
+                const glm::vec3 center = pos + glm::vec3(sphere) * inst.scale.x;
+                bool keep = true;
+                for (const auto& plane : mirrorPlanes)
+                    if (glm::dot(glm::vec3(plane), center) + plane.w < -sphere.w * inst.scale.x)
+                        keep = false;
+                hits += keep;
+                edgeHits += keep && pos.x < 4;
+                wrong += keep != bool(mask[i / 32] & (1u << (i % 32)));
+            }
+            Check(!wrong && hits && hits < n && edgeHits, "gpu.ground-stitched-triangle-parity");
+            rg.FreeBuffer(logical);
+        }
+
         // Test the production placement shader against a one-texel pyramid.
         // Project the whole tile strictly inside the view and away from the
         // near plane. Sky keeps every source, a nearer ridge rejects all.

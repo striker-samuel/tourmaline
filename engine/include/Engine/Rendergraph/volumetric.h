@@ -46,7 +46,7 @@ namespace tour {
 
 struct CloudLayerParams {
     uint32_t coverage = UINT32_MAX, shape = UINT32_MAX;
-    float uvScale = 0.f, reserved = 0.f;
+    float uvScale = 0.f, storm = 0.f;
     float windX = 0.f, windZ = 0.f, lowerY = 0.f, upperY = 0.f;
     float biasX = 0.f, biasZ = 0.f;
     uint32_t clampSampler = 0, pad = 0;
@@ -165,6 +165,7 @@ struct VolumetricDesc {
     const char* name = "volumetric";
     const char* viewName = "volumetricView";
     const char* logicalName = "volumetricLogical";
+    float heatPixels = 0.f, waterY = -1.e6f;
     float aerialPerspective = 0.f; // independent of local fog distance and density
 };
 
@@ -287,10 +288,12 @@ struct VolumetricCompositePush {
     float depthFalloff = 0.02f; // the bilateral band scale (2% of z)
     float aerialPerspective = 0.f;
     uint32_t compositeFog = 1;
-    uint32_t pad[3]{};
+    float heatPixels = 0.f, waterY = -1.e6f;
+    uint32_t pad = 0;
     tour::CloudLayerParams clouds{};
 };
-static_assert(offsetof(VolumetricCompositePush, clouds) == 64 &&
+static_assert(offsetof(VolumetricCompositePush, heatPixels) == 52 &&
+              offsetof(VolumetricCompositePush, clouds) == 64 &&
               sizeof(VolumetricCompositePush) == 112);
 
 // Default SPVs (fullscreen-triangle VS shared with tonemap; the split
@@ -923,6 +926,8 @@ struct VolumetricFog {
         cpush.invDepthH = 1.0f / static_cast<float>(std::max(1u, depthExtent.height));
         cpush.maxDistance = (std::max)(1.0f, settings.maxDistance);
         cpush.aerialPerspective = settings.aerialPerspective;
+        cpush.heatPixels = settings.heatPixels;
+        cpush.waterY = settings.waterY;
         cpush.compositeFog = withFog ? 1u : 0u;
         cpush.clouds = settings.clouds;
 

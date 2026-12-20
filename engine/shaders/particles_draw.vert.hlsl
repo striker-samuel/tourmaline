@@ -93,8 +93,8 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
 
     // Two blend modes cannot share a pipeline. Reject instances belonging
     // to the other pass; both passes use the same GPU-resident pool.
-    bool isDust = em.tail.y > 0.5f;
-    if (isDust != (pcDraw.renderMode == 1u))
+    bool premultiplied = em.tail.y > 0.5f;
+    if (premultiplied != (pcDraw.renderMode == 1u))
     {
         o.clipPos = kDegenerate;
         o.worldPos = 0.0f;
@@ -128,18 +128,22 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
     float s, c;
     sincos(colorRot.w, s, c);
 
+    o.quad = corner;
+    // A rotating torn blade flutters around its long axis.
+    if (em.tail.y == PARTICLE_LEAF)
+        corner.y *= (.25f + .75f * abs(c)) / max(em.size.z, 1.f);
     float2 spun = float2(
         corner.x * c - corner.y * s,
         corner.x * s + corner.y * c);
 
-    [branch] if (em.tail.y < -1.f)
+    [branch] if (em.tail.y < -1.f || em.tail.y == PARTICLE_STRANDS)
     {
         // Velocity-aligned sprites shorten as they turn toward the eye.
         float3 v = pcDraw.particles.Get().particles[instance].velSize.xyz;
         float3 viewV = mul(pcDraw.frameUniforms.Get().view, float4(v, 0.f)).xyz;
         float projected = length(viewV.xy);
         float2 axis = projected > .001f ? viewV.xy / projected : float2(1.f, 0.f);
-        float aspect = lerp(1.f, -em.tail.y, projected / max(.001f, length(viewV)));
+        float aspect = lerp(1.f, em.tail.y == PARTICLE_STRANDS ? em.size.z : -em.tail.y, projected / max(.001f, length(viewV)));
         spun = axis * (corner.x * aspect) + float2(-axis.y, axis.x) * corner.y;
     }
     float2 offset = spun * size;
@@ -161,7 +165,6 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
     o.worldPos = posLife.xyz + worldOffset;
 
     o.color = float4(colorRot.rgb, 1.0f);
-    o.quad = corner;
     o.params = float4(t, (float) e, 0.0f, 0.0f);
 
     return o;

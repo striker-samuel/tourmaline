@@ -123,24 +123,32 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
     if (em.fade.y > 0.0)
         fade *= saturate((1.0 - t) / em.fade.y);
 
-    if (em.tail.y < -1.f)
+    float alpha = falloff * saturate(fade);
+    float fold = 1.f;
+    if (em.tail.y < -1.f || em.tail.y == PARTICLE_STRANDS)
     {
-        // Soft filaments in the existing additive pass. No light-list walk.
         float y = IN.quad.y + .16f * sin(IN.quad.x * 5.f + 4.f * t);
-        float strands = .25f + .75f * exp2(-9.f * y * y);
-        float a = falloff * strands * saturate(fade);
-        return float4(SanitizeHdr(IN.color.rgb * (em.color.w * a)), a);
+        alpha *= .25f + .75f * exp2(-9.f * y * y);
+        if (em.tail.y < -1.f)
+            return float4(SanitizeHdr(IN.color.rgb * (em.color.w * alpha)), alpha);
+        alpha *= .34f;
     }
-    if (pcDraw.renderMode == 1u)
+    else if (em.tail.y == PARTICLE_LEAF)
     {
-        // Large warm, irregular alpha-blended clouds rather than additive
-        // glowing discs. The fade and noise keep overlapped puffs soft.
+        float x = IN.quad.x;
+        float y = IN.quad.y - .26f * (1.f - x*x);
+        float edge = .66f * (1.f - x*x) - abs(y);
+        alpha = saturate(edge * 8.f) * saturate(fade);
+        fold = y > 0.f ? 1.f : .53f;
+    }
+    else if (em.tail.y == PARTICLE_DUST || em.tail.y == PARTICLE_POWDER)
+    {
         float2 uv = IN.quad * 0.5 + 0.5;
         float n = 0.65 * DustNoise(uv * 4.0 + float2(t * 0.4, 0.0))
                 + 0.35 * DustNoise(uv * 9.0 - float2(0.0, t * 0.25));
-        float opacity = saturate((n - 0.2) * 1.7);
-        float alpha = saturate(falloff * saturate(fade) * opacity * 0.25);
-        return float4(SanitizeHdr(IN.color.rgb * alpha), alpha);
+        alpha *= saturate((n - 0.2) * 1.7) * .25;
+        if (em.tail.y == PARTICLE_DUST)
+            return float4(SanitizeHdr(IN.color.rgb * alpha), alpha);
     }
 
     FrameUniforms frame = pcDraw.frameUniforms.Get();
@@ -202,9 +210,11 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
     lit += frame.env.sunColor.rgb
         * (max(frame.env.sunColor.w, 0.0) * sunNdotL);
 
-    // Emissive base (self-lit embers) + lit response, premultiplied by the
-    // sprite falloff + life fades; additive blend composites over Main.
-    float alpha = falloff * saturate(fade);
-    float3 radiance = IN.color.rgb * (em.color.w + lit);
+    // Weather particles scatter incident light. Intensity is a response
+    // multiplier, so even white powder goes dark in an unlit environment.
+    float3 sky = .5 * (frame.env.skyZenith.rgb + frame.env.skyHorizon.rgb)
+               * max(frame.env.ground.w, 0.f);
+    float3 radiance = IN.color.rgb * (em.tail.y >= PARTICLE_FLAKE
+        ? (sky + lit / PI) * (fold * em.color.w) : em.color.w + lit);
     return float4(SanitizeHdr(radiance * alpha), alpha);
 }

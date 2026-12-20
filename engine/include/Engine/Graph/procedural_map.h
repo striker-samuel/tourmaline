@@ -127,16 +127,6 @@ struct MapEcotopes {
         return result;
     }
 
-    bool UsesShoreline() const {
-        if (foamCount)
-            return true;
-        for (const auto& binding : procedurals)
-            for (const auto& route : binding.program.Routes())
-                if (route.producer == Program::Op::WaveSpray)
-                    return true;
-        return false;
-    }
-
     void ApplyMaterials(Palette& target) const {
         for (unsigned bank = 0; bank < Palette::banks.size(); ++bank) {
             for (unsigned k = 0; k < Palette::keys.size(); ++k) {

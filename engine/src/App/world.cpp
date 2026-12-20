@@ -247,6 +247,9 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
                 !worldchannels::CloudCoverChannel::Install(
                     *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->cloud)))
                 throw std::runtime_error("invalid world cloud channel");
+            if (fx->weather && !channels->Register(std::make_unique<worldchannels::WeatherChannel>(
+                                   channels->World(), meta.worldSize, nS * 256u, *fx->weather)))
+                throw std::runtime_error("invalid world weather channel");
             // The installed channels now own the decoded grids.
             fx->wind.reset();
             fx->cloud.reset();

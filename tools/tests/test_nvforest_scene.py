@@ -54,7 +54,7 @@ class ForestTests(unittest.TestCase):
             terrain.mkdir()
             library = Path(forest_descent.__file__).with_name("procedurals")
             graphs = list(library.glob("*.procedural"))
-            self.assertGreaterEqual(len(graphs), 6)
+            self.assertGreaterEqual(len(graphs), 7)
             for graph in graphs:
                 self.assertTrue(Path(str(graph) + ".meta").is_file(), graph.name)
             meta = (library / "alpine.procedural.meta").read_text()
@@ -66,10 +66,22 @@ class ForestTests(unittest.TestCase):
                     "assetPalettes": {"a": {"snowLine": 1650, "procedurals": [guid]}}}
             forest_descent.stage_effects(root, terrain, zone)
             definition = json.loads((terrain / "world.effects").read_text())
-            spray, = definition["procedurals"]
+            spray, debris = definition["procedurals"]
+            self.assertEqual(definition["weather"]["ecotopes"], {"summit": {"profile": "heavyStorm", "temperatureC": 7}})
+            zone["atmosphereScale"] = {"referenceY": 29, "heightScale": 2}
+            zone["weather"] = {"ecotopes": {"summit": {"profile": "storm"}}}
+            forest_descent.stage_effects(root, terrain, zone)
+            staged = json.loads((terrain / "world.effects").read_text())
+            self.assertEqual(staged["weather"], zone["weather"])
+            self.assertTrue(all(staged[k] for k in ("ssr", "ssgi", "diffuseProbes")))
+            forest_descent.stage_effects(root, terrain, zone, weather="clear")
+            fixed = json.loads((terrain / "world.effects").read_text())
+            self.assertEqual(fixed["weather"]["active"], "clear")
+            self.assertNotIn("active", zone["weather"])
+            self.assertEqual(staged["atmosphereScale"], zone["atmosphereScale"])
             self.assertEqual(definition["assetPalettes"], zone["assetPalettes"])
             assets = terrain / "effects"
-            self.assertEqual({p.stem for p in assets.glob("*.procedural")}, {guid, spray})
+            self.assertEqual({p.stem for p in assets.glob("*.procedural")}, {guid, spray, debris})
             self.assertEqual((assets / (guid + ".procedural")).read_text(), override)
             (root / "duplicate.procedural.meta").write_text(meta)
             with self.assertRaisesRegex(ValueError, "Duplicate procedural GUID"):

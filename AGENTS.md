@@ -38,6 +38,14 @@ are still required for actual re-simulation.
 
 ## Benchmarking and performance regression workflow
 
+- **Keep the shared Vulkan pipeline cache enabled for every test, capture and
+  benchmark.** Use the default directory or pin the same
+  `TOURMALINE_PIPELINE_CACHE_DIR` across runs. Handle pipeline compilation
+  through the shared cache. Never add per-shader, per-pass or per-scene
+  preloads, dummy binds, draws or dispatches to hide first-use stalls.
+  For hitches, check cache load/save and repeat the same camera path with
+  the saved cache. Report first-use and repeat timings separately.
+
 - **Default 4K tests to 3840x2160 output at 0.75 internal scale per axis** (2880x1620 rendering, 56.25% of native pixels). For windowed benchmarks and captures, pin `TOURMALINE_BENCH_OUTPUT=3840x2160` and `TOURMALINE_RENDER_SCALE=0.75`. Pass both via `--env` when using the Python harness. Verify `[EXTENT] render extent 2880x1620 -> swap 3840x2160` in the log and report both sizes and the actual scaler. Match these settings for before/after runs. DLSS can override the internal size. The harness option `--resolutions 4k` targets a different workload. Use native 4K only when explicitly requested.
 - Build `Benchmark` explicitly with the same CMake build directory and shader configuration used for the test: `cmake --build out/build/x64-Release --target Benchmark` (Linux uses `Benchmark`, Windows `Benchmark.exe`). It is a separate cooked-pak host with **no gameplay/audio sample elements** and requires a positive `--bench` budget; an interactive test belongs in `App`.
 - For reproducible workload capture, launch `App` with a cooked pak or `.tapp`, navigate to an expensive view, then use **TAB → Benchmarks → Export for benchmark** (press **I** to enable the UI cursor if needed). Review and commit `benchmarks/scenarios.json`. IDs derive from the label, with collision suffixes; saved `environment`/`app_args` capture supported startup pins and the consolidated `--with`/`--without` pass graph, not every live-only editor/viewer slider.

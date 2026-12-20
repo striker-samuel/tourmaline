@@ -13,11 +13,14 @@ class ProceduralProgram {
     struct Inputs {
         float seconds = 0, weight = 1;
         glm::vec2 wind{};
-        float speed = 0, height = 0;
+        float speed = 0, height = 0, storm = 0, heat = 0, temperatureC = 0;
     };
     static constexpr size_t MaxPorts = 15;
     struct Output {
         glm::vec4 waves{1.f};
+        struct Contact {
+            float perMeter, minSpeed, burst, minImpact, inherit;
+        } contact{};
         struct Box {
             float rate, radius;
             glm::vec3 velocity;
@@ -52,6 +55,8 @@ class ProceduralProgram {
         uint32_t producerId, rendererId;
         Op producer;
         std::shared_ptr<const SurfaceMesh> mesh;
+        std::string surface;
+        Op renderer = Op::GpuSprites;
         bool Surface() const {
             return producer == Op::TerrainScatter || producer == Op::Shoreline;
         }
@@ -117,7 +122,8 @@ class ProceduralProgram {
         // link creation order. Source pins accept multiple distinct producers.
         for (auto [to, from] : routes) {
             const auto op = ProceduralGraph::Lookup(doc.nodes.at(from).type).op;
-            result.routes_.push_back({from, to, op, {}});
+            const auto renderer = ProceduralGraph::Lookup(doc.nodes.at(to).type).op;
+            result.routes_.push_back({from, to, op, {}, g.attrs.at(from).name, renderer});
             switch (op) {
             case Op::BodyMotion:
                 ++result.fieldCount_;
@@ -157,8 +163,11 @@ class ProceduralProgram {
                 if (attr.name.empty() || attr.name.size() > 63 ||
                     !result.knobs_.emplace(attr.name, result.code_.size()).second)
                     throw std::runtime_error("expected a unique parameter name (1-63 bytes)");
+            } else if (spec.op == Op::SurfaceContact) {
+                if (attr.name.empty() || attr.name.size() > 63)
+                    throw std::runtime_error("expected a contact surface name (1-63 bytes)");
             } else if (!attr.name.empty())
-                throw std::runtime_error("only a Parameter has a name");
+                throw std::runtime_error("only Parameter and SurfaceContact have a name");
             Instruction inst{};
             inst.op = spec.op;
             const bool source = spec.outputType && std::string_view(spec.outputType) != "float";
@@ -241,6 +250,15 @@ class ProceduralProgram {
             case Op::WindZ:
                 v = inputs.wind.y;
                 break;
+            case Op::Temperature:
+                v = inputs.temperatureC;
+                break;
+            case Op::Storm:
+                v = inputs.storm;
+                break;
+            case Op::Heat:
+                v = inputs.heat;
+                break;
             case Op::WindSpeed:
                 v = glm::length(inputs.wind);
                 break;
@@ -322,7 +340,11 @@ class ProceduralProgram {
             } else {
                 if (route.producer == Op::WaveSpray)
                     out.waves = {p[11], p[12], p[13], p[14]};
-                out.box = {p[0], p[1], {p[2], p[3], p[4]}, p[5], p[6], p[7], p[8], p[9], p[10]};
+                if (route.producer == Op::SurfaceContact) {
+                    out.contact = {p[0], p[1], p[2], p[3], p[11]};
+                    out.box = {0, p[12], {0, p[4], 0}, p[5], p[6], p[7], p[8], p[9], p[10]};
+                } else
+                    out.box = {p[0], p[1], {p[2], p[3], p[4]}, p[5], p[6], p[7], p[8], p[9], p[10]};
                 out.sprites = {r[0], r[1], r[2], r[3], {r[4], r[5], r[6]}};
             }
         }

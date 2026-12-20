@@ -3,6 +3,9 @@
 
 #include "common.hlsli"
 #include "gbuffer_output.hlsli"
+#ifdef PLACEMENT_GBUFFER
+#include "placement_canopy.hlsli"
+#endif
 
 // Thin G-buffer writer (SSSR-style receiver layer — see
 // Rendergraph/ssr.h + ssr.frag.hlsl): pairs with default.vert.hlsl
@@ -39,6 +42,7 @@ struct PSIn
 {
 #ifdef PLACEMENT_GBUFFER
     [[vk::location(0)]] float3 color : COLOR0;
+    [[vk::location(4)]] float4 tangent : TANGENT;
 #endif
     // Location 1 = default.vert's uv (material texture coordinates — the
     // metallicRoughness tap below needs them); location 3 = the world
@@ -83,15 +87,29 @@ GbufferOutput mainPS(PSIn IN)
     // then correctly emitted zero rays and SSR silently died.
     float roughness = mat.params.z;
     float metallic = mat.params.y;
+#ifdef PLACEMENT_GBUFFER
+    const bool canopy = IN.color.r < 0;
+    float leafMask = -1.f;
+#endif
     const int mrIdx = mat.tex.y;
     if (mrIdx >= 0)
     {
         Texture2D mrTex = textures[NonUniformResourceIndex((uint)mrIdx)];
         float4 mrSample = mrTex.Sample(samplers[0], IN.uv);
         roughness *= mrSample.g;
-        metallic *= mrSample.b;
+#ifdef PLACEMENT_GBUFFER
+        if (canopy && (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u)
+            leafMask = mrSample.a;
+        else
+#endif
+            metallic *= mrSample.b;
     }
     float3 n = normalize(IN.normal);
+#ifdef PLACEMENT_GBUFFER
+    if (canopy)
+        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv);
+    else
+#endif
     if (!IN.isFrontFace)
         n = -n; // the lit family's back-face flip (see PSIn)
     // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
@@ -113,5 +131,10 @@ GbufferOutput mainPS(PSIn IN)
 #endif
         f0Chroma = saturate(f0Chroma * baseTexel.rgb);
     }
+#ifdef PLACEMENT_GBUFFER
+    if (canopy)
+        f0Chroma = saturate(PlacementCrownTint(f0Chroma, IN.color.b * 2.f - 1.f,
+            leafMask < 0 ? PlacementLeafMask(f0Chroma) : leafMask));
+#endif
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);
 }

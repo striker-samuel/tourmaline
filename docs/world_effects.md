@@ -15,7 +15,7 @@ its bindings intact.
 
 This example uses three assets from [the sample library](../tools/procedurals).
 The wave and surface graphs run globally. Only the snow ecotope activates
-the powder graph.
+the alpine flake graph.
 
 ```json
 {
@@ -27,10 +27,23 @@ the powder graph.
     "b285fa9d6c824e619f782ebd8659293d",
     "1c3907fed613479394ec4bb679e070f8"
   ],
+  "moonIntensity": 3300,
+  "ssr": true, "ssgi": true, "diffuseProbes": true,
+  "atmosphereScale": { "referenceY": 29, "heightScale": 1.1, "distanceScale": 1.45 },
+  "weather": {
+    "ecotopes": {
+      "summit": { "profile": "heavyStorm", "temperatureC": 7 },
+      "dune": { "profile": "clear", "temperatureC": 37 }
+    },
+    "lapseRate": 11, "nightCooling": 10,
+    "stormExtinction": 0.00135, "windGain": 1.1, "heatPixels": 4.5
+  },
   "ecotopes": {
+    "dune": { "mask": "heath", "assets": "sand" },
     "summit": { "mask": "snow", "assets": "powder" }
   },
   "assetPalettes": {
+    "sand": {},
     "powder": {
       "snowLine": 1650,
       "procedurals": ["2f97f795ad0444cfaed093c4f3c38f89"]
@@ -39,17 +52,80 @@ the powder graph.
 }
 ```
 
-[Forest descent](../tools/forest_descent.py) stages six examples. Project
+[Forest descent](../tools/forest_descent.py) stages seven examples. Project
 assets with matching GUIDs take precedence over the examples during staging.
 
 | Asset | Effect |
 | --- | --- |
-| [alpine](../tools/procedurals/alpine.procedural) | Wind-driven flakes around the camera and local powder from motion |
+| [alpine](../tools/procedurals/alpine.procedural) | Wind-driven flakes with higher emission in storms |
 | [cliff_streamers](../tools/procedurals/cliff_streamers.procedural) | Wind streaks on the mountain |
 | [rolling_wake](../tools/procedurals/rolling_wake.procedural) | Swept wind volumes affecting grass and particles |
 | [island_surface](../tools/procedurals/island_surface.procedural) | Grass placement and varying foam ribbons |
 | [beach_stones](../tools/procedurals/beach_stones.procedural) | Instanced shoreline detail meshes |
 | [breakers](../tools/procedurals/breakers.procedural) | Ocean wave settings and pulsed GPU spray |
+| [contact_debris](../tools/procedurals/contact_debris.procedural) | Contact powder, sand, torn blades and splash |
+
+## Weather and contacts
+
+The optional weather channel reads the painted ecotope weights and
+alpine height band. Each entry under `weather.ecotopes` names a declared
+ecotope. Its profile is `clear`, `storm` or `heavyStorm`. The weighted
+class (0, 1 or 2) rounds to the nearest state, so the boundary between
+clear country and a severe storm can have ordinary storm conditions.
+The three intensities are zero, `stormStrength` (default 0.55) and one.
+The renderer eases intensity changes during play. Probe sweeps resolve
+the exact profile at the capture point for every face and solar key.
+Set `weather.active` to a profile name to fix the entire map to that
+state before baking. The forest builder accepts `--weather clear`,
+`--weather storm` or `--weather heavyStorm` to set it for capture
+and playback in a fresh output directory. Omit it for ecotope-driven
+selection.
+
+Supply daytime temperatures in Celsius at the atmospheric datum. A
+missing entry defaults to 20 degrees and clear weather. The channel
+blends temperature continuously across ecotopes, then subtracts the lapse rate times the scaled height in kilometres above
+`referenceY`. The solar clock applies up to `nightCooling` degrees of
+additional cooling. The sample uses an artistic lapse rate of 11 degrees
+per kilometre. Both the vertical scale and the horizontal optical scale
+come from the world's existing `atmosphereScale` settings.
+
+The camera's weather controls sun and sky attenuation, cloud coverage,
+wind gain and fog. A storm reduces height falloff so volumetric fog
+can reach the summit. Heat shimmer builds between 27 and 36 degrees,
+diminishes in storms and fades at night. The composite shader scales
+the ray length by `distanceScale` and uses a depth test to protect
+silhouettes. The displacement limit is in internal pixels. This is a
+local weather model. It does not integrate a changing temperature
+along the ray or relight baked reflection probes.
+
+The lower cloud bank spans a finite layer around `clouds.lowerY`. Six
+samples along the visible ray use the world coverage map and the existing
+wind-driven shape texture. Height changes the erosion coordinates, density
+and estimated sunlight through the column. Opaque depth clips the layer
+when a ridge or ball is closer. A thin upper layer remains at `upperY`.
+This approximation has no cloud shadow map or multiple scattering.
+
+The optional `moonIntensity` gives a full moon opposite the sun the
+shadowed directional light slot at night. It fades in as the sun drops
+12 degrees below the horizon. The clock still uses the sun for probe
+selection and daytime heating. A diffuse sky term lets some light reach
+vertical foliage and shadowed ground. The sample uses an artistic intensity
+for its compressed exposure range.
+
+Procedural graphs can read `Temperature` in Celsius, `Storm` and `Heat`.
+The alpine graph fades falling snow from full at freezing to zero at
+4 degrees. Use `GpuLitSprites` for flakes, streaks and spray. Their
+intensity multiplies sky, sun and local lighting. They do not sample
+shadow maps. `GpuSprites` retains its emission for effects such as sparks.
+
+Submit solved contacts through `WorldEffects::AddContact`. Set the
+surface name to match a `SurfaceContact` producer and supply the world
+point, velocity, travel distance and impact speed. The game accumulates
+distance over substeps and reports the peak impact once. The sample
+produces leaves on grass above the 18 m/s threshold and splash on water
+entry. Each material retains a stable emitter even when idle. Each frame
+accepts up to 32 contacts, expanded into up to 128 GPU spawn records.
+The shaders share the particle pool and draw passes.
 
 ## Execution
 
@@ -78,10 +154,46 @@ use weights at their respective anchors.
 
 For a standalone check, open the cooked package with `Benchmark --pak
 <path> --no-vfs --bench 120` and a camera over the coast. Check the
-`[WorldEffects]` route counts in the log. The six sample graphs produce
-four sprite routes, one wind layer, two mesh layers and one foam layer.
+`[WorldEffects]` route counts in the log. The seven sample graphs produce
+seven sprite routes, one wind layer, two mesh layers and one foam layer.
 The terrain and particle tests cover package round-tripping, invalid assets,
 the shore emitter and the CPU/GPU parameter layout.
+
+## Grounding and lighting
+
+Each flight publishes a root lookup into the selected terrain patches.
+Only subdivided blocks need another 8 by 8 table. Placed trees use the
+same parent morph, triangle diagonal and edge stitches for draw and cull,
+including shadow passes. An offscreen root without a selected patch keeps
+its placement height. Tracks and centimetre-scale surface displacement do
+not move trees. Physics retains its camera-independent height samples.
+
+The cooked maximum-height hierarchy accelerates shadow traversal over
+terrain and static geometry. With full heightfield shadows enabled, distant
+terrain estimates forest transmittance from the painted density, candidate
+spacing, prototype bounds, scale range and light elevation. The estimate
+fades in across the last cascade. It represents average canopy cover, so
+it cannot project individual tree silhouettes.
+
+The optional world defaults `ssr`, `ssgi` and `diffuseProbes` respect
+startup pins. Requesting SSGI or diffuse probes selects automatic GI when
+the lighting source is unpinned. The cooker projects each rendered solar
+capture into nine diffuse SH coefficients as well as a specular cubemap.
+Distant terrain fades in the diffuse grid from 256 to 512 metres. Near
+objects retain live DDGI on ray-query devices. Rebuild captures after
+changing canopy, weather or lighting. Each baked package covers one
+weather assignment across the route. Switching to another assignment
+requires a matching bake.
+
+Use `TOURMALINE_HITCH_LOG=16.67` for the periodic `[WorldLighting]`
+line. It records which screen-space passes were added, whether the
+terrain SH9 grid was bound and the configured maximum number of
+heightfield ray steps. Actual step counts depend on occlusion and
+heightfield bounds. Compare `TOURMALINE_TERRAIN_HFSHADOW=near` with
+`full` at fixed time of day to isolate the heightfield contribution.
+Set `TOURMALINE_SSR=0` or `TOURMALINE_SSGI=0` for separate checks.
+The HDR passes preserve emitter hue when limiting bright hits. An
+offscreen emitter cannot contribute through these screen-space rays.
 
 ## Forest descent verification
 
@@ -93,18 +205,17 @@ vegetation, sky and water, excludes the moving actors and transient sprites,
 and stores 128-pixel cubemap faces. Clouds retain their captured phase in
 reflections even as the live sky animates.
 
-On the RTX 5070 Ti, the first descent created the shoreline compute pipeline
-on frame 5186, taking the frame to 411.49 ms. Worlds with water and either
-foam or spray now populate the render graph's compute pipeline cache during
-load. No warm-up dispatch, command buffer bind or extra submit is needed.
+An earlier flight on the RTX 5070 Ti encountered a 411.49 ms first-use
+hitch at frame 5186. A temporary experiment compiled the shoreline shader
+at load on a repeat with a warmer cache. These historical figures include
+both changes. The renderer now uses ordinary pipeline cache lookup on the
+first real draw or dispatch, including grass and shoreline effects.
 
-The repeat used 9,000 frames, immediate presentation, the disk pipeline
+The experiment used 9,000 frames, immediate presentation, the disk pipeline
 cache, fixed benchmark exposure, SMAA T2x and bilinear scaling from
-2880 by 1620 to 3840 by 2160. The shoreline kernel was created before
-the first simulation tick. The repeat also benefited from a warm driver
-cache. It does not measure a cold launch.
+2880 by 1620 to 3840 by 2160.
 
-| Metric | Restored world with pipeline compiled at load |
+| Metric | Historical preload experiment |
 | --- | ---: |
 | Mean CPU work | 1.87 ms |
 | Mean GPU time | 8.90 ms |

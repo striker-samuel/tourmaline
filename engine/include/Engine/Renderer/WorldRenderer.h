@@ -3967,7 +3967,8 @@ class WorldRenderer : public IRenderer {
     uint32_t UpdateParticles(uint32_t currentFrame,
                              float dt,
                              const glm::vec3& cam,
-                             std::span<const smvk::ParticleEmitterGpu> weather = {});
+                             std::span<const smvk::ParticleEmitterGpu> weather = {},
+                             std::span<smvk::ParticleContactGpu> contacts = {});
     // Demo default emitters (embers + drifting motes at the scene origin).
     void SeedParticleEmitters();
 
@@ -4077,6 +4078,7 @@ class WorldRenderer : public IRenderer {
     // falls back to it whenever the pre-mix is off or the selection is
     // empty - the fallback is the zero-regression contract).
     uint8_t m_probeSweepKey = 0;
+    float m_previousStorm = -1.f;
     std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
@@ -4378,6 +4380,7 @@ class WorldRenderer : public IRenderer {
     static void RecordSdsm(smvk::CommandBuffer&, const smvk::FrameContext&, const smvk::PassData&);
     struct ParticlesEmitFrame {
         smvk::ParticlesEmitPush push{};
+        uint32_t contactCount = 0;
     };
     struct ParticlesSimFrame {
         smvk::ParticlesSimPush push{};

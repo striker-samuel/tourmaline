@@ -39,7 +39,7 @@ struct TerrainPushBlock
     GPU_PTR_READ(RiverSegments) rivers;
 #else
     uint firstVisible;
-    uint grassPass;
+    uint surfaceMode; // 1 = blades, otherwise packed crown areas (zero without woodland)
 #ifdef TERRAIN_GRASS
     GPU_PTR_READ(TerrainGrassBatches) grass;
 #else

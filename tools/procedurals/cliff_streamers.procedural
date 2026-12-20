@@ -15,7 +15,7 @@
     {"id":12,"type":"Multiply","xy":[270,290]},
     {"id":13,"type":"Multiply","xy":[270,420]},
     {"id":14,"type":"CameraBox","xy":[1070,140],"values":{"radius":34,"vy":0.58,"spread":0.06,"life":0.82,"lifeRange":0.65,"response":1.4}},
-    {"id":15,"type":"GpuSprites","xy":[1320,140],"values":{"size":0.175,"aspect":16,"endRatio":1.36,"intensity":2350,"red":0.72,"green":0.84,"blue":0.98}}
+    {"id":15,"type":"GpuLitSprites","xy":[1320,140],"values":{"size":0.175,"aspect":16,"endRatio":1.36,"intensity":1.2,"red":0.72,"green":0.84,"blue":0.98}}
   ],
   "links": [
     [1,1,2,"a"],

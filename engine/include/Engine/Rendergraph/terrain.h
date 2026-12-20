@@ -66,6 +66,7 @@ struct TerrainGeometry {
     std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
     uint32_t meshCount = 0, foamCount = 0;
     uint64_t windAddress = 0;
+    uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
@@ -190,6 +191,9 @@ struct TerrainField {
     float perimeterHigh = 0;
     bool basalt = false;
     uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
+    // Packed Q8 projected areas per square metre at full planting
+    // density, for the terrain lighting proxy beyond the shadow cascades.
+    uint32_t canopyArea = 0;
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water

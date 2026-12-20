@@ -170,7 +170,7 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         plan.write_text(json.dumps(dict(positions=poses, keyCount=keys)), encoding="utf-8")
         env = {k:v for k,v in os.environ.items() if not k.startswith("TOURMALINE_")}
         settings = dict(PROBE_SWEEP=plan, VOLUMETRIC=1,
-                        TERRAIN_HFSHADOW="full", DDGI=0, AA="off",
+                        TERRAIN_HFSHADOW="full", DDGI=0, SSGI=0, SH9=0, AA="off",
                         BENCH_OUTPUT=f"{4*n}x{4*n}", RENDER_SCALE=1, RNG_SEED=42)
         if "TOURMALINE_PIPELINE_CACHE_DIR" in os.environ:
             settings["PIPELINE_CACHE_DIR"] = os.environ["TOURMALINE_PIPELINE_CACHE_DIR"]
@@ -215,7 +215,7 @@ def cook(out, tools, lines, bake):
         "--out-pak", out / "ForestDescent.pak")
 
 
-def stage_effects(base, terrain, zone):
+def stage_effects(base, terrain, zone, weather=None):
     """Keep palette bindings by GUID. Project-authored assets override the samples."""
     library = Path(__file__).with_name("procedurals")
     folder = terrain / "effects"
@@ -235,9 +235,23 @@ def stage_effects(base, terrain, zone):
             local[guid] = meta
         table.update(local)
     effects = {k: zone[k] for k in ("version", "ecotopes", "assetPalettes", "daylight",
-                                    "wind", "clouds", "snowBumpsCm") if k in zone}
-    spray = identity(library / "breakers.procedural.meta")
-    effects["procedurals"] = list(dict.fromkeys([*zone.get("procedurals", []), spray]))
+                                    "wind", "clouds", "atmosphereScale", "weather", "snowBumpsCm") if k in zone}
+    shore = identity(library / "breakers.procedural.meta")
+    debris = identity(library / "contact_debris.procedural.meta")
+    for setting in ("ssr", "ssgi", "diffuseProbes"):
+        effects[setting] = zone.get(setting, True)
+    effects["moonIntensity"] = zone.get("moonIntensity", 3300)
+    temperatures = {"snow": 7, "meadow": 20, "heath": 37, "wetland": 17}
+    effects.setdefault("weather", {
+        "ecotopes": {name: {"temperatureC": temperatures[row["mask"]],
+                            "profile": "heavyStorm" if row["mask"] == "snow" else "clear"}
+                     for name, row in effects["ecotopes"].items()},
+        "stormExtinction": 0.00135, "heatPixels": 4.5, "windGain": 1.1,
+        "lapseRate": 11, "nightCooling": 10,
+    })
+    if weather is not None:
+        effects["weather"] = {**effects["weather"], "active": weather}
+    effects["procedurals"] = list(dict.fromkeys([*zone.get("procedurals", []), shore, debris]))
     # Let the low sun reach the water before dusk on the longer wooded course.
     effects.update(waterLevel=29, startHour=5.95, daySeconds=312)
     keys = set(effects["procedurals"])
@@ -250,7 +264,7 @@ def stage_effects(base, terrain, zone):
     write(terrain / "world.effects", json.dumps(effects, indent=2) + "\n")
 
 
-def build(base, forest, out, tools, bake=True):
+def build(base, forest, out, tools, bake=True, weather=None):
     if out.exists():
         raise ValueError("Choose a fresh destination for ForestDescent")
     zone = read(base / "zones.json")
@@ -261,7 +275,7 @@ def build(base, forest, out, tools, bake=True):
     shutil.copytree(base / "terrain", terrain)
     shutil.copytree(base / "content/models", content / "models")
     write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
-    stage_effects(base, terrain, zone)
+    stage_effects(base, terrain, zone, weather)
     for path in base.glob("*.statemachine"):
         shutil.copyfile(path, out / path.name)
     if (base / "content/credits").exists():
@@ -285,6 +299,8 @@ if __name__ == "__main__":
     for opt in ("base", "forest", "out", "bin"):
         parser.add_argument("--" + opt, required=True, type=Path)
     parser.add_argument("--skip-probes", action="store_true", help="Quick preview without the GPU reflection bake")
+    parser.add_argument("--weather", choices=("clear", "storm", "heavyStorm"),
+                        help="Fix one profile for both probe capture and playback. Defaults to the map.")
     args = parser.parse_args()
     build(args.base.resolve(), args.forest.resolve(), args.out.resolve(), args.bin.resolve(),
-          bake=not args.skip_probes)
+          bake=not args.skip_probes, weather=args.weather)

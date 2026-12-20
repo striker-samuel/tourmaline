@@ -4,7 +4,9 @@
 #include <Engine/Graph/procedural_frame.h>
 #include <Engine/Graph/procedural_map.h>
 #include <Engine/Scene/atmosphere_profile.h>
+#include <Engine/Scene/day_night.h>
 #include <Engine/WorldPartition/CloudCoverChannel.h>
+#include <Engine/WorldPartition/WeatherChannel.h>
 
 namespace tour {
 
@@ -14,6 +16,7 @@ struct WorldEffects {
     static constexpr const char* Blob = "terrain/world.effects";
     static constexpr size_t Limit = 4 * 1024 * 1024;
     MapEcotopes ecotopes;
+    std::optional<worldchannels::WeatherProfile> weather;
     std::optional<worldchannels::WindMap> wind;
     std::optional<worldchannels::CloudCover> cloud;
     std::optional<float> water;
@@ -22,7 +25,38 @@ struct WorldEffects {
     using Body = ProceduralFrame::Body;
     std::array<Body, WindVolumes::Capacity> motion{};
     size_t bodyCount = 0;
+    // Publish a bounded batch per game update. Each render drains it once.
+    std::array<ProceduralFrame::Contact, WindVolumes::Capacity> contacts{};
+    size_t contactCount = 0;
+    bool AddContact(const ProceduralFrame::Contact& contact) {
+        if (contactCount == contacts.size())
+            return false;
+        contacts[contactCount++] = contact;
+        return true;
+    }
     nlohmann::json daylight;
+    float moonIntensity = 0.f;
+    std::optional<bool> ssr, ssgi, diffuseProbes;
+    AtmosphereSettings atmosphere;
+
+    // A stylized full moon opposite the sun shares the shadowed directional
+    // slot after sunset. Probe keys and weather still follow the solar clock.
+    void ApplyMoon(SceneEnv& env, const daynight::Lighting& clock) const {
+        if (!clock.active || moonIntensity <= 0.f || clock.sun.elevation >= 0.f)
+            return;
+        const float rise = daynight::Smooth(0.f, 12.f, -clock.sun.elevation);
+        env.sunAzimuth = std::fmod(clock.sun.azimuth + 180.f, 360.f);
+        env.sunElevation = -clock.sun.elevation;
+        env.sunColor = {.46f, .66f, 1.f};
+        env.sunIntensity = moonIntensity * rise;
+        // A small fraction of moonlight reaches vertical and shadowed
+        // surfaces from the sky. The renderer multiplies the sky colour by
+        // skyIntensity, and expects Lambertian radiance in that product.
+        if (env.skyIntensity > 0.f) {
+            const float skyRadiance = env.sunIntensity * (.12f / daynight::kPi);
+            env.skyColor += env.sunColor * (skyRadiance / env.skyIntensity);
+        }
+    }
 
     void ApplyLight(TransformHierarchy& scene) const {
         if (daylight.is_null())
@@ -58,6 +92,21 @@ struct WorldEffects {
                              const std::function<ProceduralGraph(const std::string&)>& resolve) {
         WorldEffects result;
         result.ecotopes = MapEcotopes::Read(map, resolve);
+        if (map.contains("ssr"))
+            result.ssr = map.at("ssr").get<bool>();
+        if (map.contains("ssgi"))
+            result.ssgi = map.at("ssgi").get<bool>();
+        if (map.contains("diffuseProbes"))
+            result.diffuseProbes = map.at("diffuseProbes").get<bool>();
+        if (map.contains("weather"))
+            result.weather =
+                worldchannels::WeatherProfile::Read(map.at("weather"), result.ecotopes);
+        if (map.contains("moonIntensity")) {
+            result.moonIntensity = map.at("moonIntensity").get<float>();
+            if (!(result.moonIntensity >= 0 && result.moonIntensity <= 1.e6f))
+                throw std::runtime_error("invalid moon intensity");
+        }
+        result.atmosphere = ReadAtmosphereScale(map);
         result.wind = ReadMapWind(map);
         if (map.contains("daylight")) {
             result.daylight = map.at("daylight");

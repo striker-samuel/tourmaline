@@ -1,11 +1,37 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/scene.h>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
 namespace tour {
+inline tour::AtmosphereSettings ReadAtmosphereScale(const nlohmann::json& map) {
+    tour::AtmosphereSettings airSettings;
+    if (map.contains("atmosphereScale")) {
+        const auto& air = map.at("atmosphereScale");
+        if (!air.is_object())
+            throw std::runtime_error("expected an atmosphereScale object");
+        for (const auto& [key, value] : air.items()) {
+            bool accepted = false;
+            for (const auto& p : tour::AtmosphereParameters) {
+                if (key != p.key || !value.is_number())
+                    continue;
+                const float f = value.get<float>();
+                if (std::isfinite(f) && f >= p.low && f <= p.high) {
+                    airSettings.*p.field = f;
+                    accepted = true;
+                }
+                break;
+            }
+            if (!accepted)
+                throw std::runtime_error("invalid atmosphereScale setting " + key);
+        }
+    }
+    return airSettings;
+}
+
 // All colors are linear. A habitat shares one look across its volumes.
 // Zone density can override it locally, including on density-only maps.
 // Only the global daylight profile can set the sun and post effects.

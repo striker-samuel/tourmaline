@@ -33,7 +33,7 @@ struct TerrainSurface
 // ecotopes and damp shoreline. Compute derivatives before discarding holes.
 TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
-    if (pcT.grassPass != 0u)
+    if (pcT.surfaceMode == 1u)
     {
         TerrainSurface blade;
         blade.normal = normalize(IN.normal);

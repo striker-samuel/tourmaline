@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <stdexcept>
 // GPU particle system builder (compute emitters + simulation + billboard draw).
 //
 // Ports the Forward+ / ExposureMeter builder pattern to a fully GPU-resident
@@ -67,6 +68,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <span>
 #include <vector>
 
 namespace smvk {
@@ -127,7 +130,7 @@ static constexpr float kParticleRender_Dust =
 //            floating dust / rain: what leaves through one side re-enters
 //            through the opposite - rain falls out the bottom and
 //            re-enters at the top, dust drifts forever).
-// tail:      y = 1 for ground dust (alpha pass, procedural opacity).
+// tail:      y = 1 for dust, 2 + aspect for leaf fragments (alpha pass).
 //            x = preview generation, zero for ordinary game emitters.
 // ---------------------------------------------------------------------------
 struct alignas(16) ParticleEmitterGpu {
@@ -153,7 +156,30 @@ struct ParticlesDesc {
     const char* name = "particles";
 };
 
-// Must match particles_emit.cs.hlsl ParticlesEmitPush (56 bytes).
+// Positive tail.y values use premultiplied blending. Keep in sync with particles.hlsli.
+static constexpr float kParticleRender_Flake = 2.f;
+static constexpr float kParticleRender_Powder = 3.f;
+static constexpr float kParticleRender_Leaf = 4.f;
+static constexpr float kParticleRender_Strands = 5.f;
+static constexpr uint32_t kParticleMaxContacts = 128;
+// Extra emit workgroups read point contacts from the tail of the same
+// per-flight upload as the emitters. No persistent slot per moving body.
+struct alignas(16) ParticleContactGpu {
+    glm::vec3 position;
+    uint32_t emitter;
+    glm::vec3 velocity;
+    float count;
+};
+static_assert(sizeof(ParticleContactGpu) == 32 && offsetof(ParticleContactGpu, emitter) == 12 &&
+              offsetof(ParticleContactGpu, velocity) == 16 &&
+              offsetof(ParticleContactGpu, count) == 28);
+
+inline constexpr size_t ParticleEmitterStride(uint32_t capacity) {
+    return sizeof(ParticleEmitterGpu) * capacity +
+           sizeof(ParticleContactGpu) * kParticleMaxContacts;
+}
+
+// Must match particles.hlsli ParticlesEmitPush (64 bytes).
 struct ParticlesEmitPush {
     uint64_t emitters = 0;     // 0  flight-slice emitter params BDA
     uint64_t emitterState = 0; // 8  GPU carry array BDA
@@ -164,8 +190,10 @@ struct ParticlesEmitPush {
     float dt = 0.0f;           // 40
     uint32_t frameSeed = 0;    // 44 RNG stream salt (monotonic frame)
     uint64_t shoreline = 0;    // 48 contour buffer, optional
+    uint64_t contacts = 0;     // 56 packed point contacts, optional
 };
-static_assert(sizeof(ParticlesEmitPush) == 56 && offsetof(ParticlesEmitPush, shoreline) == 48);
+static_assert(sizeof(ParticlesEmitPush) == 64 && offsetof(ParticlesEmitPush, contacts) == 56 &&
+              offsetof(ParticlesEmitPush, shoreline) == 48);
 
 // Must match particles_sim.cs.hlsl ParticlesSimPush (64 bytes).
 struct ParticlesSimPush {
@@ -378,7 +406,7 @@ struct Particles {
         Holder<BufferHandle> state = ctx.CreateBuffer(
             sizeof(float) * d.maxEmitters, BufferType_Storage, "particles emitterState");
         Holder<BufferHandle> emitters =
-            ctx.CreateBuffer(sizeof(ParticleEmitterGpu) * d.maxEmitters * frames,
+            ctx.CreateBuffer(ParticleEmitterStride(d.maxEmitters) * frames,
                              BufferType_Storage,
                              "particles emitters ring");
         if (particles.empty() || freeList.empty() || state.empty() || emitters.empty())
@@ -484,17 +512,23 @@ struct Particles {
     uint32_t UpdateEmitters(ResourceManager& ctx,
                             uint32_t frameIndex,
                             const ParticleEmitterGpu* rows,
-                            uint32_t count) const {
+                            uint32_t count,
+                            std::span<const ParticleContactGpu> contacts = {}) const {
         assert(Valid());
         assert(frameIndex < framesInFlight);
         count = std::min(count, desc.maxEmitters);
-        std::vector<ParticleEmitterGpu> slice(desc.maxEmitters);
-        for (uint32_t i = 0; i < count; ++i)
-            slice[i] = rows[i];
-        const size_t frameStride = sizeof(ParticleEmitterGpu) * desc.maxEmitters;
+        if (contacts.size() > kParticleMaxContacts)
+            throw std::length_error("particle contact upload exceeds flight capacity");
+        const size_t frameStride = ParticleEmitterStride(desc.maxEmitters);
+        const size_t emitterBytes = sizeof(ParticleEmitterGpu) * desc.maxEmitters;
+        std::vector<uint8_t> slice(emitterBytes + contacts.size_bytes());
+        if (count)
+            std::memcpy(slice.data(), rows, sizeof(ParticleEmitterGpu) * count);
+        if (!contacts.empty())
+            std::memcpy(slice.data() + emitterBytes, contacts.data(), contacts.size_bytes());
         ctx.UploadDataToBuffer(emittersBuffer,
                                slice.data(),
-                               frameStride,
+                               slice.size(),
                                PipelineStageBit_Compute | PipelineStageBit_Vertex |
                                    PipelineStageBit_Fragment,
                                AccessFlags::ShaderRead,
@@ -515,7 +549,7 @@ struct Particles {
     uint64_t EmittersAddress(ResourceManager& ctx, uint32_t frameIndex) const {
         assert(frameIndex < framesInFlight);
         return ctx.GetBufferDeviceAddress(emittersBuffer) +
-               frameIndex * sizeof(ParticleEmitterGpu) * desc.maxEmitters;
+               frameIndex * ParticleEmitterStride(desc.maxEmitters);
     }
 
     // ---- Pass shells (caller sets the recording func) ----

@@ -621,7 +621,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
         OUT.outColor = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return OUT;
     }
-    float3 reflected = SanitizeHdr(hdrTex.Sample(smp, hitUv).rgb);
+    float3 reflected = hdrTex.Sample(smp, hitUv).rgb;
     // Gloss fade (metal-aware, see the receiver block above): dielectrics
     // ride the continuous (1-r)^2 — one jittered tap + the blur cannot
     // integrate a wide lobe, the fade is the honest gate for them. Metals
@@ -633,8 +633,8 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // normal + dithered origin striking the sun disc would otherwise
     // inject up to 4x sun lux next to ~100s neighbors — the spike bloom
     // (threshold 400) and the exposure top bin then amplify.
-    float3 capped = min(reflected * (fres * glossFade * sp.intensity),
-                        float3(kSsrMaxReflected, kSsrMaxReflected, kSsrMaxReflected));
+    float3 capped = LimitScreenRadiance(reflected * (fres * glossFade * sp.intensity),
+                                          kSsrMaxReflected);
     OUT.outColor = float4(capped, hitFade);
     return OUT;
 }

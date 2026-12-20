@@ -4,7 +4,10 @@
 // One workgroup per sun cascade plus an optional reflected view. The verdict mask
 // and prototype counters live only inside the group (12 KiB at maximum
 // tile size). Only visible indices and complete indirect commands survive.
+#define PLACEMENT_INSTANCED_PASS
+#include "common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_ground.hlsli"
 
 #define PLACEMENT_AUX_VIEWS 5
 #define SHADOW_THREADS 128
@@ -26,6 +29,7 @@ struct ShadowPush {
     uint protoCount;
     uint cascadeCount;
     uint mirrorView;
+    uint64_t ground;
 };
 GPU_PUSH(ShadowPush, pc);
 
@@ -48,7 +52,8 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
         if ((pc.flags & PLACEMENT_CULL_ALIVE) != 0 && pc.alive.Get().v[slot].y == 0)
             continue;
-        const PlacementRenderInstance inst = pc.instances.Get().items[slot];
+        PlacementRenderInstance inst = pc.instances.Get().items[slot];
+        inst.position.y = PlacementGroundY(pc.ground, inst.position);
         const uint proto = min(inst.prototypeId, pc.protoCount - 1);
         const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
         if (PlacementInstanceVisible(pc.renderViews, view, pc.flags,

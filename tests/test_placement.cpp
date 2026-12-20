@@ -2065,7 +2065,7 @@ void TestConBruteForce() {
 
 void TestDrawFeed() {
     using namespace tour;
-    Check(sizeof(::tour::PlacementVsPush) == 32, "place.draw.push-32B");
+    Check(sizeof(::tour::PlacementVsPush) == 40, "place.draw.push-40B");
     Check(offsetof(::tour::PlacementVsPush, visible) == 0, "place.draw.visible-offset");
     Check(offsetof(::tour::PlacementVsPush, instances) == 8, "place.draw.instances-offset");
     Check(offsetof(::tour::PlacementVsPush, cullFlags) == 28, "place.draw.flags-offset");
@@ -2086,7 +2086,7 @@ void TestDrawFeed() {
     Check(!::tour::PlacementHizInfo(0, 1, 1) && !::tour::PlacementHizInfo(1, 16384, 1) &&
               !::tour::PlacementHizInfo(1, 1, 16) && !::tour::PlacementCullPush{}.hizInfo,
           "place.draw.hiz-fail-open");
-    Check(sizeof(::tour::PlacementCullPush) == 96, "place.draw.cull-push-96B");
+    Check(sizeof(::tour::PlacementCullPush) == 104, "place.draw.cull-push-104B");
     Check(offsetof(::tour::PlacementCullPush, protoTable) == 48 &&
               offsetof(::tour::PlacementCullPush, camPos) == 80,
           "place.draw.cull-push-tail");

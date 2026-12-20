@@ -140,7 +140,13 @@ class MountainDescent {
         glm::vec3 spin{};
         glm::vec2 offset{}, velocity{}; // cross-slope and downhill, relative to the course
         TickLod tick;
-        bool pendingSplash = false; // one-shot event, consumed by the presentation layer
+        // Accumulate solved contacts across simulation substeps. Predicted
+        // poses contribute neither distance nor a second landing.
+        struct Contact {
+            const char* surface = nullptr;
+            glm::vec3 point{}, velocity{};
+            float distance = 0, impact = 0;
+        } contact;
         glm::quat Rotated(float dt) const {
             const float rate = glm::length(spin);
             return rate > .0001f ? glm::normalize(glm::angleAxis(rate * dt, spin / rate) * rotation)
@@ -319,7 +325,12 @@ class MountainDescent {
             // local waterline and the falling body, independent of station.
             if (body.waterAge < 0 && y <= SeaLevel && h <= SeaLevel + radius + .1f) {
                 body.waterAge = 0;
-                body.pendingSplash = true;
+                // Exactly one event at the waterline, before buoyancy.
+                body.contact = {"water",
+                                {x, SeaLevel + .05f, z},
+                                speed_ * local,
+                                0,
+                                std::max(1.f, -body.verticalSpeed)};
             }
             if (body.waterAge >= 0) {
                 h = SeaLevel + radius * (.30f + .70f * std::cos(body.waterAge * 6.f) *
@@ -340,6 +351,22 @@ class MountainDescent {
                 const auto travel =
                     speed_ * local +
                     glm::vec3(body.velocity.x, body.velocity.y * slope, -body.velocity.y);
+                const char* material = sand > .05f          ? "sand"
+                                       : snow > .05f        ? "snow"
+                                       : cover.grass > .15f ? "grass"
+                                                            : nullptr;
+                if (material && initialized_) {
+                    auto& hit = body.contact;
+                    if (!hit.surface || std::string_view(hit.surface) != material)
+                        hit = {};
+                    hit.surface = material;
+                    hit.point = {x,
+                                 support - radius / stretch + body.penetration + .06f,
+                                 z - body.contactOffset};
+                    hit.velocity = travel;
+                    hit.distance += glm::length(travel) * span;
+                    hit.impact = std::max(hit.impact, impact / stretch);
+                }
                 const auto axis = glm::cross(glm::vec3(0, 1, 0), travel);
                 body.spin = axis * (glm::length(travel) * (1 - .12f * cover.sand) /
                                     (std::max(glm::length(axis), .001f) * radius));

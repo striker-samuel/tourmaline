@@ -1331,9 +1331,6 @@ struct RenderGraph final {
     // pipelines is shader compilation, not traversal cost).
     [[nodiscard]] size_t PipelineCacheCount() const;
 
-    // Render-thread load step. Populate the cache used by BindComputePipeline
-    // without recording commands or submitting work.
-    void PrecompileComputePipeline(ShaderProgram& program);
     // HOT-RELOAD RETIREMENT (the consumer leg, Utils/shader_hot_reload.h):
     // evicts every cached pipeline built from `module` and retires the
     // VkPipelines behind the in-flight frames (the deferred-destroy

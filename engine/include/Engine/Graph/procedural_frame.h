@@ -14,6 +14,15 @@ struct ProceduralFrame {
         glm::vec3 center, velocity;
         float radius;
     };
+    struct Contact {
+        std::string surface;
+        glm::vec3 point{}, velocity{};
+        float distance = 0, impact = 0;
+    };
+    // Each material has a stable emitter. Per-body spawns share its draw
+    // and simulation state, even after the contact leaves the frame.
+    std::array<smvk::ParticleContactGpu, smvk::kParticleMaxContacts> spawns{};
+    uint32_t spawnCount = 0;
     struct Site {
         glm::vec3 center;
         ProceduralProgram::Inputs inputs;
@@ -32,6 +41,7 @@ struct ProceduralFrame {
 
     void Clear() {
         spriteCount = 0;
+        spawnCount = 0;
         waveSum = {};
         waveWeight = 0;
         wind.Clear();
@@ -44,7 +54,8 @@ struct ProceduralFrame {
                 const Site& camera,
                 const Site& motion,
                 std::span<const Body> bodies,
-                unsigned paletteSlot = 4) {
+                unsigned paletteSlot = 4,
+                std::span<const Contact> contacts = {}) {
         if (spriteCount + program.SpriteCount() > sprites.size() ||
             wind.Count() + program.FieldCount() > WindLayers::Capacity ||
             surfaces.meshCount + program.MeshCount() > ProceduralSurfaces::MaxMeshes ||
@@ -109,6 +120,43 @@ struct ProceduralFrame {
                 row.fade.w = 0.f;
             }
             row.tail = {0.f, sprite.aspect > 1.f ? -sprite.aspect : 0.f, weight, p.response};
+            if (route.producer == ProceduralProgram::Op::SurfaceContact) {
+                // Spawn from traveled distance and discrete landing impulses.
+                // Neither quantity depends on render dt or camera velocity.
+                row.life.w = float(smvk::kParticleShape_Cone);
+                row.fade = {.025f, .36f, .22f, 0.f};
+                row.tail.y = smvk::kParticleRender_Dust;
+                if (route.renderer == ProceduralProgram::Op::GpuSprites)
+                    row.color = glm::vec4(sprite.tint * sprite.intensity, 1.f);
+                const auto& c = out.contact;
+                for (const auto& hit : contacts) {
+                    if (spawnCount >= spawns.size())
+                        break;
+                    if (hit.surface != route.surface ||
+                        glm::dot(hit.velocity, hit.velocity) < c.minSpeed * c.minSpeed)
+                        continue;
+                    const float n =
+                        weight * (c.perMeter * hit.distance +
+                                  (hit.impact >= c.minImpact && hit.impact > 0 ? c.burst : 0.f));
+                    if (n > 0)
+                        spawns[spawnCount++] = {hit.point,
+                                                uint32_t(spriteCount),
+                                                hit.velocity * c.inherit,
+                                                std::min(n, 256.f)};
+                }
+            }
+            if (route.renderer == ProceduralProgram::Op::GpuLeaves) {
+                row.tail.y = smvk::kParticleRender_Leaf;
+                row.size.z = sprite.aspect;
+            } else if (route.renderer == ProceduralProgram::Op::GpuLitSprites) {
+                if (route.producer == ProceduralProgram::Op::SurfaceContact)
+                    row.tail.y = smvk::kParticleRender_Powder;
+                else if (sprite.aspect > 1.f) {
+                    row.tail.y = smvk::kParticleRender_Strands;
+                    row.size.z = sprite.aspect;
+                } else
+                    row.tail.y = smvk::kParticleRender_Flake;
+            }
             ++spriteCount;
         }
         return true;

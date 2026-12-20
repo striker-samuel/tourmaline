@@ -356,7 +356,7 @@ int main() {
     Check(tour::kFilteredVsPushOffset + sizeof(tour::FilteredVsPush) <= kScratchEnd,
           "contract.filtered-fits-scratch");
     Check(tour::kPlacementVsPushOffset == kScratchStart, "contract.placement-offset-192");
-    Check(sizeof(tour::PlacementVsPush) == 32, "contract.placement-size-32");
+    Check(sizeof(tour::PlacementVsPush) == 40, "contract.placement-size-40");
     Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch

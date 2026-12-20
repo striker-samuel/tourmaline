@@ -13550,10 +13550,6 @@ size_t smvk::RenderGraph::PipelineCacheCount() const {
     return pipelineCacheOpaque_->cache.Size();
 }
 
-void smvk::RenderGraph::PrecompileComputePipeline(ShaderProgram& program) {
-    (void)pipelineCacheOpaque_->cache.GetComputePipeline(program);
-}
-
 size_t smvk::RenderGraph::RetireShaderModule(ShaderModuleHandle module) {
     return pipelineCacheOpaque_->cache.RetireModule(module);
 }

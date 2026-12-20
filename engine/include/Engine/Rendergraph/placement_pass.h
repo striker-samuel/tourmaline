@@ -2196,6 +2196,11 @@ struct PlacementConstraint {
 // ---------------------------------------------------------------------------
 struct PlacementWorldRuntime {
     bool canopy = false;
+    struct GroundBinding {
+        smvk::LogicalBufferHandle input{};
+        uint64_t address = 0;
+    };
+    std::vector<GroundBinding> ground; // per-flight terrain selection
     // Large camera cuts can replace an entire cohort in one frame. Only
     // immutable CPU terrain reads run on workers. Slot retirement, uploads,
     // command recording and publication remain serialized in request order.
@@ -2258,9 +2263,11 @@ struct PlacementWorldRuntime {
         glm::vec3 camPos;
         uint32_t protoCount;
         uint32_t cascadeCount, mirrorView;
+        uint64_t ground;
     };
-    static_assert(sizeof(ShadowPush) == 88 && offsetof(ShadowPush, camPos) == 64 &&
-                  offsetof(ShadowPush, protoCount) == 76 && offsetof(ShadowPush, mirrorView) == 84);
+    static_assert(sizeof(ShadowPush) == 96 && offsetof(ShadowPush, ground) == 88 &&
+                  offsetof(ShadowPush, camPos) == 64 && offsetof(ShadowPush, protoCount) == 76 &&
+                  offsetof(ShadowPush, mirrorView) == 84);
     struct ShadowFrame {
         smvk::ShaderProgram* program;
         ShadowPush push;
@@ -2516,6 +2523,7 @@ struct PlacementWorldRuntime {
         // (the runtime harvests the mask per tile itself).
         if (!program.Upload(ctx, rg, layer->program, layer->programId, 0, masks ? 4u : 0u))
             return false;
+        ground.resize(viewBudget);
         slots.Init(slotBudget);
         vis.resize(size_t(slotBudget) * size_t(viewBudget));
         for (auto& v : vis)
@@ -2621,6 +2629,8 @@ struct PlacementWorldRuntime {
             if (!tile.aliveL.empty())
                 rp.AddBufferHint(tile.aliveL, read);
             rp.AddBufferHint(views, read);
+            if (ground[flight].address)
+                rp.AddBufferHint(ground[flight].input, read);
             rp.AddBufferHint(protoTableLogical, read);
             rp.AddBufferHint(out.visibleL, write);
             rp.AddBufferHint(out.indirectL, write);
@@ -2640,7 +2650,8 @@ struct PlacementWorldRuntime {
                           eye,
                           protoTableCount,
                           cascades,
-                          mirrorView};
+                          mirrorView,
+                          ground[flight].address};
             rp.SetRecordFn(&RecordShadowCull);
         }
         return true;
@@ -2659,6 +2670,8 @@ struct PlacementWorldRuntime {
         indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
         indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
         drawPass.AddBufferHint(views, vertexRead);
+        if (view < ground.size() && ground[view].address)
+            drawPass.AddBufferHint(ground[view].input, vertexRead);
         for (size_t s = 0; s < active.size(); ++s) {
             const auto* vs = VisSet(int32_t(s), view);
             if (!vs)
@@ -2692,7 +2705,8 @@ struct PlacementWorldRuntime {
                                        pass.TileInstancesAddress(ctx, uint32_t(s)),
                                        renderViews,
                                        renderViewIndex,
-                                       canopy ? 0x80000000u : 0u};
+                                       canopy ? 0x80000000u : 0u,
+                                       ground[view].address};
             cmd.PushConstants(kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
             cmd.DrawIndexedIndirect(commands, base, protoTableCount, kPlacementIndirectStride);
         }
@@ -3330,6 +3344,13 @@ struct PlacementWorldRuntime {
 
             smvk::RenderPass& cull = PlacementCullPrograms::AddCullPass(
                 rg, pass, uint32_t(s), vs, at.aliveL, renderViewsLogical);
+            if (ground[view].address) {
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                cull.AddBufferHint(ground[view].input, read);
+                cullPush.ground = ground[view].address;
+            }
             if (hizInfo && hizAddress && !hizLogical.empty()) {
                 smvk::BufferSyncRequest read{};
                 read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
