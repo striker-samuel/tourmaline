@@ -15,9 +15,11 @@
 #include <iostream>
 #include <sstream>
 
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 
 // The standalone exe owns the stb_image implementation; the PakLib
@@ -172,6 +174,24 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                                               tour::terrain_surfaces::Blob,
                                               std::move(surfaces)))) {
         err = "terrain: failed to load or write " + terrainDir + "/surfaces.bin";
+        return false;
+    }
+    tour::WaterSettings water;
+    std::vector<uint8_t> rivers;
+    if (!tour::terrain_rivers::Read(terrainDir, water, rivers) ||
+        (!rivers.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                            tour::terrain_rivers::Blob,
+                                            std::move(rivers)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/rivers.bin";
+        return false;
+    }
+    std::shared_ptr<const tour::SplinePlacementAsset> spline;
+    std::vector<uint8_t> placement;
+    if (!tour::SplinePlacementAsset::Read(terrainDir, spline, placement) ||
+        (spline && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                   tour::SplinePlacementAsset::Blob,
+                                   std::move(placement)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/spline.placement";
         return false;
     }
     // Meta blob (runtime form).

@@ -14,6 +14,7 @@
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Rendergraph/terrain_relief.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Rendergraph/volumetric.h>
 
@@ -92,6 +93,45 @@ smvk::terrain::MaskSet CheckerMasks() {
 } // namespace
 
 int main() {
+    {
+        using tour::terrain_rivers::Decode;
+        std::vector<uint8_t> data{'T', 'R', 'V', '1'};
+        auto append = [&](const auto& value) {
+            const auto* p = reinterpret_cast<const uint8_t*>(&value);
+            data.insert(data.end(), p, p + sizeof(value));
+        };
+        tour::WaterSettings water;
+        Check(!Decode(data, water), "river.reject-empty");
+        append(uint32_t{3});
+        append(1.5f);
+        append(0.25f);
+        append(tour::RiverPoint{0, 3, 0, 10});
+        append(tour::RiverPoint{4, 2, 0, 12});
+        append(tour::RiverPoint{4, 1, 3, 8});
+        Check(Decode(data, water) && water.Rivers().size() == 2 &&
+                  Near(water.Rivers()[1].end.distance, 7) && Near(water.Rivers()[0].speed, 1.5f) &&
+                  Near(water.Rivers()[1].foam, 0.25f),
+              "river.chain");
+        tour::WaterSettings overrides;
+        overrides.plane = tour::WaterPlane::Lake;
+        overrides.riversEnabled = false;
+        overrides.SetRiversFrom(water);
+        Check(overrides.Rivers().size() == 2 && !overrides.riversEnabled &&
+                  overrides.plane == tour::WaterPlane::Lake,
+              "river.keep-settings");
+        auto one = data;
+        data.insert(data.end(), one.begin() + 4, one.end());
+        Check(Decode(data, water) && water.Rivers().size() == 4 &&
+                  Near(water.Rivers()[2].start.distance, 0),
+              "river.independent-chains");
+        data.pop_back();
+        Check(!Decode(data, water) && water.Rivers().size() == 4, "river.truncated-atomic");
+        one[4] = 0xff;
+        Check(!Decode(one, water), "river.reject-count");
+        one[4] = 3;
+        one[0] = 0;
+        Check(!Decode(one, water), "river.reject-magic");
+    }
     {
         using tour::terrain_lod::MarkMaskEdit;
         std::array<uint64_t, 9> changed{};

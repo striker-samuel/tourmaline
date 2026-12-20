@@ -211,6 +211,29 @@ float4 mainPS(WaterIn input) : SV_Target0
     float NoL = saturate(dot(N, L));
     float fresnel = WaterFresnel(max(NoV, 0.50f * sqrt(alpha2)));
     float3 reflected = WaterSky(R, env, input.skyScale);
+    // A ribbon cannot share an ocean's planar camera. Estimate the reflected
+    // horizon from the heightfield so enclosed rivers reflect their banks
+    // instead of an uninterrupted sky. Filter in slope space to suppress
+    // glints as a ripple crosses the silhouette. No extra scene render.
+    [branch] if (river && onMap && fresnel > 0.035f)
+    {
+        float horizontal = max(0.001f, length(R.xz));
+        float2 stepUV = R.xz * (pcT.invWorldSize / horizontal);
+        float horizon = 0.0f;
+        float rangeM = max(2.0f, 1.5f * pcT.invAtlasRes / pcT.invWorldSize);
+        [unroll] for (int i = 0; i < 10; ++i)
+        {
+            float2 tap = uv + stepUV * rangeM;
+            float top = pcT.baseY + TerrainHeight01(pcT.atlasSlot, saturate(tap)) * pcT.range;
+            if (all(saturate(tap) == tap))
+                horizon = max(horizon, (top - P.y) / rangeM);
+            rangeM *= 1.75f;
+        }
+        float blur = 0.10f + sqrt(alpha2);
+        float openSky = smoothstep(horizon - blur, horizon + blur, R.y / horizontal);
+        float influence = smoothstep(0.035f, 0.085f, fresnel);
+        reflected *= lerp(1.0f, lerp(float3(0.12f,0.15f,0.13f), 1.0f, openSky), influence);
+    }
     if (!river && pcT.waterReflection != 0xffffffffu)
     {
         // Project the deviation from a flat mirror through the mirrored

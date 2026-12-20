@@ -1505,10 +1505,22 @@ struct PlacementParamsGpu {
         logical = {};
         params = {};
     }
-    bool Upload(smvk::ResourceManager& ctx, smvk::RenderGraph& rg, const PlacementDomainParams& p) {
+    bool Upload(smvk::ResourceManager& ctx,
+                smvk::RenderGraph& rg,
+                PlacementDomainParams p,
+                const PlacementSpline* spline = nullptr) {
         Destroy(rg);
-        params = ctx.CreateBuffer(
-            sizeof(PlacementDomainParams), smvk::BufferType_Storage, "placement scatter params");
+        // Keep the arc table in the same immutable tile allocation. Its BDA
+        // shares the existing graph dependency and retirement of the params.
+        constexpr size_t offset = (sizeof(p) + 15u) & ~size_t(15);
+        static_assert(sizeof(glm::vec4) == 16);
+        const auto path = spline ? spline->packed() : std::span<const glm::vec4>{};
+        if (((p.flags & kPlacementFlag_Spline) != 0) != bool(spline) ||
+            (spline && (!spline->valid() || path.size() != p.vertCount)))
+            return false;
+        params = ctx.CreateBuffer(spline ? offset + path.size_bytes() : sizeof(p),
+                                  smvk::BufferType_Storage,
+                                  "placement scatter params");
         if (params.empty()) {
             smvk::OnResourceExhaustion("placement scatter params buffer");
             return false;
@@ -1517,6 +1529,19 @@ struct PlacementParamsGpu {
         if (logical.empty()) {
             smvk::OnResourceExhaustion("placement scatter params logical");
             return false;
+        }
+        if (spline) {
+            const auto address = ctx.GetBufferDeviceAddress(params);
+            if (!address)
+                return false;
+            p.posBDA = address + offset;
+            ctx.UploadDataToBuffer(params,
+                                   path.data(),
+                                   path.size_bytes(),
+                                   smvk::PipelineStageBit_Compute,
+                                   smvk::AccessFlags::ShaderRead,
+                                   0,
+                                   offset);
         }
         ctx.UploadDataToBuffer(params,
                                &p,
@@ -1542,7 +1567,7 @@ inline bool FillScatterParams(const PlacementSystem::LayerBinding& layer,
                               const PlacementEcoView& eco,
                               const ScatterBDAs& bdas,
                               PlacementDomainParams& out) {
-    if (!program.Valid())
+    if (!program.Valid() || (layer.spline && layer.domainKind != DomainKind::Heightfield))
         return false;
     // The eco gate: a program that READS the painted layer refuses
     // when the LAYER carries no mask or the view is unresolved
@@ -1620,6 +1645,17 @@ inline bool FillScatterParams(const PlacementSystem::LayerBinding& layer,
         out.extMinZ = layer.heightfield->extentMin.y;
         out.extMaxX = layer.heightfield->extentMax.x;
         out.extMaxZ = layer.heightfield->extentMax.y;
+        if (layer.spline) {
+            if (!layer.spline->valid() || !bdas.heights ||
+                layer.config.candidatesPerTile > kPlacementMaxTileInstances)
+                return false;
+            out.flags |= kPlacementFlag_Spline;
+            if (layer.spline->settings().bothSides)
+                out.flags |= kPlacementFlag_MirrorOffset;
+            if (layer.spline->settings().align)
+                out.flags |= kPlacementFlag_AlignSpline;
+            out.vertCount = uint32_t(layer.spline->packed().size());
+        }
         return hf->valid();
     }
     return false;
@@ -1635,6 +1671,8 @@ inline bool BuildScatterPush(const PlacementSystem::LayerBinding& layer,
     out.outInstances = instancesBDA;
     out.outCount = countBDA;
     out.params = paramsBDA;
+    if (layer.spline && layer.spline->settings().area)
+        out.flags |= 2u;
     out.seedLo = (uint32_t)(layer.program.graphSeed & 0xFFFFFFFFull);
     out.seedHi = (uint32_t)(layer.program.graphSeed >> 32);
     out.nodeId = layer.program.nodeId;
@@ -2309,7 +2347,78 @@ struct PlacementWorldRuntime {
     // Per-slot harvest + uploads (live while the slot is tenanted; the
     // Holders' deferred destroy retires an evicted tenant's buffers
     // behind the frames still reading them).
+    // Persist the raster with its tile so other procedural consumers can
+    // reuse the same world-space falloff until eviction or a path edit.
+    struct SplineField {
+        smvk::Holder<smvk::ImageHandle> image;
+        smvk::Holder<smvk::ImageViewHandle> view;
+        smvk::Holder<smvk::BindlessImageHandle> binding;
+        smvk::LogicalImageViewHandle logical{};
+        uint32_t index = 0;
+
+        bool Create(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
+            smvk::ImageCreateInfo ci{};
+            ci.extent = {PlacementSpline::Resolution, PlacementSpline::Resolution, 1};
+            ci.format = smvk::Format::R32_Float;
+            ci.usage = smvk::ImageUsage::Storage | smvk::ImageUsage::Sampled;
+            ci.mipLevels = ci.arrayLayers = 1;
+            ci.name = "placement spline field";
+            image = ctx.CreateImage(ci, nullptr);
+            if (image.empty())
+                return false;
+            smvk::ImageViewCreateInfo vi{};
+            vi.viewType = smvk::ImageViewType::View2D;
+            vi.format = smvk::Format::Undefined;
+            vi.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+            vi.name = ci.name;
+            view = ctx.CreateImageView(image, vi);
+            if (view.empty())
+                return false;
+            binding = ctx.CreateBindlessImage(view, smvk::ImageLayout::General);
+            if (binding.empty())
+                return false;
+            index = ctx.GetBindlessIndex(binding);
+            logical = rg.AddExternalImageView(view, ci.format, ci.name);
+            return !logical.empty();
+        }
+        void Destroy(smvk::RenderGraph& rg) {
+            if (!logical.empty())
+                rg.FreeImageView(logical);
+            logical = {};
+            binding = {};
+            view = {};
+            image = {};
+        }
+        void Hint(smvk::RenderPass& rp, bool write) const {
+            smvk::ImageSyncRequest use{};
+            use.barrierMasks.accessMask =
+                write ? smvk::AccessFlags::ShaderWrite : smvk::AccessFlags::ShaderRead;
+            use.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            use.layout = smvk::ImageLayout::General;
+            rp.AddImageHint(logical, use);
+        }
+        void Rasterize(smvk::RenderGraph& rg,
+                       smvk::ShaderProgram& program,
+                       smvk::LogicalBufferHandle params,
+                       PlacementScatterPush& push) const {
+            auto& rp = rg.AddComputePass("PlacementSplineRaster");
+            smvk::BufferSyncRequest read{};
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            rp.AddBufferHint(params, read);
+            Hint(rp, true);
+            push.fieldImage = index;
+            push.fieldSize = PlacementSpline::Resolution;
+            auto& f = rg.PassFrameData<ScatterEvalFrame>(rp);
+            f.program = &program;
+            f.push = push;
+            f.push.flags |= 1u;
+            f.push.candidateCount = push.fieldSize * push.fieldSize;
+            rp.SetRecordFn(&RecordScatterEval);
+        }
+    };
     struct ActiveTile {
+        SplineField field;
         TileKey key{};
         uint64_t generation = 0;
         int32_t slot = -1;
@@ -2330,6 +2439,7 @@ struct PlacementWorldRuntime {
         smvk::LogicalBufferHandle aliveL{};
         uint64_t aliveBDA = 0;
         void Destroy(smvk::RenderGraph& rg) {
+            field.Destroy(rg);
             hf.Destroy(rg);
             eco.Destroy(rg);
             params.Destroy(rg);
@@ -2656,6 +2766,8 @@ struct PlacementWorldRuntime {
         // An edit to any generation input must invalidate resident tiles
         // even when the caller has not bumped a dependency version.
         mix(layer.config.candidatesPerTile);
+        if (layer.spline)
+            mix(layer.spline->hash());
         mix(glm::floatBitsToUint(layer.config.densityScale));
         mix(glm::floatBitsToUint(layer.config.minScale));
         mix(glm::floatBitsToUint(layer.config.maxScale));
@@ -2686,7 +2798,8 @@ struct PlacementWorldRuntime {
                                     size_t interestCount,
                                     float tileSize,
                                     size_t maxTiles,
-                                    std::vector<glm::vec4>& out) {
+                                    std::vector<glm::vec4>& out,
+                                    const PlacementSpline* spline = nullptr) {
         out.clear();
         if (!interests || !(tileSize > 0.0f) || maxTiles == 0)
             return;
@@ -2715,6 +2828,11 @@ struct PlacementWorldRuntime {
                         z > std::numeric_limits<int32_t>::max())
                         continue;
                     const TileID key{int32_t(x), 0, int32_t(z)};
+                    if (spline) {
+                        const glm::vec2 lo = glm::vec2(float(x), float(z)) * tileSize;
+                        if (!spline->overlaps(lo, lo + tileSize))
+                            continue;
+                    }
                     if (std::find(keys.begin(), keys.end(), key) != keys.end())
                         continue;
                     const double dx = (double(x) + 0.5) * tileSize - cx;
@@ -2774,8 +2892,12 @@ struct PlacementWorldRuntime {
         // 1) The residency tick (tokens + half-open interest math).
         std::vector<PlacementSystem::ActivationRequest> acts;
         std::vector<glm::vec4> boundedInterests;
-        BudgetTileInterests(
-            interests, interestCount, tileSize, size_t(slotBudget), boundedInterests);
+        BudgetTileInterests(interests,
+                            interestCount,
+                            tileSize,
+                            size_t(slotBudget),
+                            boundedInterests,
+                            layer->spline);
         system.UpdateResidency(layer->programId,
                                tileSize,
                                boundedInterests.data(),
@@ -2864,7 +2986,9 @@ struct PlacementWorldRuntime {
             bdas.heights = pending.hf.Address(ctx);
             PlacementDomainParams prm{};
             if (!FillScatterParams(tileLayer, pv, ecoView, bdas, prm) ||
-                !pending.params.Upload(ctx, rg, prm)) {
+                !pending.params.Upload(ctx, rg, prm, tileLayer.spline) ||
+                (tileLayer.spline && tileLayer.spline->settings().band &&
+                 !pending.field.Create(ctx, rg))) {
                 std::fprintf(stderr,
                              "[Placement] world tile {%d,%d} "
                              "scatter params refused; activation will retry\\n",
@@ -2956,6 +3080,8 @@ struct PlacementWorldRuntime {
                              pass.TileCountAddress(ctx, uint32_t(slot)),
                              at.params.Address(ctx),
                              push);
+            if (!at.field.logical.empty())
+                at.field.Rasterize(rg, scatter.hfProgram, at.params.logical, push);
             smvk::RenderPass& eval =
                 PlacementScatterPrograms::AddScatterPass(rg,
                                                          pass,
@@ -2963,6 +3089,8 @@ struct PlacementWorldRuntime {
                                                          {at.hf.heightsL},
                                                          at.params.logical,
                                                          "PlacementWorldScatter");
+            if (!at.field.logical.empty())
+                at.field.Hint(eval, false);
             ScatterEvalFrame& eFrame = rg.PassFrameData<ScatterEvalFrame>(eval);
             eFrame.program = &scatter.hfProgram;
             eFrame.push = push;

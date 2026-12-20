@@ -754,6 +754,53 @@ int main() {
         Check(n == oracle.size(), "gpu.hf-count-parity");
         Check(overflow == 0, "gpu.hf-no-overflow");
         Check(SortedEqual(gpu, oracle), "gpu.hf-multiset-parity");
+        // Same production compute pipeline, now fed by a curved path with
+        // varying lateral offsets. Its outer spans cross the tile boundary.
+        tour::PlacementSpline spline;
+        tour::SplineAsset curve{{{98, 0, 204}, {104, 0, 205}, {109, 0, 212}, {118, 0, 207}}};
+        const std::array<float, 4> offsets{0, 1, 2, 1};
+        Check(
+            spline.Build(
+                curve,
+                offsets,
+                {.spread = 0.6f, .lift = -0.25f, .band = 0.55f, .bothSides = true, .align = true}),
+            "gpu.spline-build");
+        lb.spline = &spline;
+        lb.program.instrs = {tour::OpConst(1.f)};
+        lb.program.acceptIndex = 0;
+        lb.config.densityScale = 1.f;
+        oracle = tour::EvaluateTile(lb, tile);
+        Check(!oracle.empty() && oracle.size() < 900, "gpu.spline-tile-clip");
+        Check(prog.Upload(rm, rg, lb, 1) &&
+                  FillScatterParams(lb, prog.View(rm), ecoView, bdas, prm) &&
+                  paramsGpu.Upload(rm, rg, prm, lb.spline),
+              "gpu.spline-upload");
+        pass.ClearTile(rm, 2);
+        BuildScatterPush(lb,
+                         tile,
+                         pass.TileInstancesAddress(rm, 2),
+                         pass.TileCountAddress(rm, 2),
+                         paramsGpu.Address(rm),
+                         push);
+        tour::PlacementWorldRuntime::SplineField field;
+        Check(field.Create(rm, rg), "gpu.spline-field");
+        host.RunFrame([&](smvk::RenderGraph& g) {
+            field.Rasterize(g, scatter.hfProgram, paramsGpu.logical, push);
+            smvk::RenderPass& eval = tour::PlacementScatterPrograms::AddScatterPass(
+                g, pass, 2, {hfGpu.heightsL}, paramsGpu.logical, "PlacementScatterSpline");
+            field.Hint(eval, false);
+            ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
+            frame.program = &scatter.hfProgram;
+            frame.push = push;
+            eval.SetRecordFn(&RecordScatterEval);
+        });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        gpu.clear();
+        const auto splineCount = pass.DownloadTile(rm, 2, gpu, 4096, &overflow);
+        Check(splineCount == oracle.size() && overflow == 0, "gpu.spline-count-parity");
+        Check(SortedEqual(gpu, oracle), "gpu.spline-multiset-parity");
+        field.Destroy(rg);
     }
 
     // =====================================================================

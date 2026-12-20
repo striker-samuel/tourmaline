@@ -25,12 +25,14 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Placement/baked_placement_pak.h>
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Scene/scene.h>
 #include <cstdio>
@@ -179,7 +181,19 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         }
         terrainSource.surfaceMaps.assign(bytes.begin(), bytes.end());
     }
-    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS + (surfaces ? 1 : 0);
+    const auto* rivers = reader.Find(PakAssetKind::Terrain, terrain_rivers::Blob);
+    if (rivers && !terrain_rivers::Decode(reader.Payload(*rivers), terrainSource.water)) {
+        err = "terrain/rivers malformed";
+        return false;
+    }
+    const auto* spline = reader.Find(PakAssetKind::Terrain, SplinePlacementAsset::Blob);
+    if (spline &&
+        !SplinePlacementAsset::Decode(reader.Payload(*spline), terrainSource.splinePlacement)) {
+        err = "terrain/spline malformed";
+        return false;
+    }
+    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS + (surfaces ? 1 : 0) +
+                          (rivers ? 1 : 0) + (spline ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

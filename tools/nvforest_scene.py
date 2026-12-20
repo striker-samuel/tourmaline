@@ -4,10 +4,12 @@
 """Convert the extracted NVIDIA 20261112 forest pack to a Tourmaline source project."""
 
 import argparse
+import itertools
 import json
 import math
 import os
 import shutil
+import struct
 import subprocess
 import uuid
 from pathlib import Path
@@ -61,7 +63,111 @@ def load_maps(source, scene):
     return height, {"large": large, "medium": medium, "small": low, "groundcover": low}
 
 
-def terrain(folder, source, scene, height, density):
+def valley_course():
+    """Author a headwater pool and outlet in the saddle above the west slope.
+
+    The pack labels wet soil, not open water. These are world-space survey
+    points for this heightfield, downstream in X, Y, Z, wetted width.
+    """
+    controls = np.array(
+        [
+            [892, 639, 1347, 5],
+            [870, 637.4, 1354, 19],
+            [848, 637, 1361, 49],
+            [817, 636.95, 1371, 62],
+            [798, 636.9, 1377, 46],
+            [775, 636.8, 1385, 16],
+            [752, 636.5, 1390, 9],
+            [733, 636.3, 1398, 13],
+            [716, 636.1, 1414, 11],
+            [699, 635.8, 1420, 7],
+            [680, 635.3, 1423, 13],
+            [654, 634.5, 1441, 11],
+            [639, 634.1, 1443, 8],
+            [621, 633.4, 1438, 13],
+            [598, 631.1, 1442, 9],
+            [575, 626.1, 1436, 8],
+            [550, 618, 1418, 10],
+            [525, 611, 1415, 7],
+            [503, 602, 1409, 6],
+            [480, 587, 1409, 3],
+        ]
+    )
+    # A gentle curve keeps adjacent miters from folding over each other.
+    x = np.arange(892, 479, -4)
+    points = np.column_stack([np.interp(-x, -controls[:, 0], v) for v in controls.T])
+    kernel = np.array([1, 4, 6, 4, 1]) / 16
+    for col in (1, 2, 3):
+        points[:, col] = np.convolve(
+            np.pad(points[:, col], 2, mode="edge"), kernel, "valid"
+        )
+    return points
+
+
+def cut_river(height, density, points):
+    """Modify only the channel footprint. Return a local bank mask for painting."""
+    pitch = 5000 / height.shape[0]
+    pad = points[:, 3].max() * 0.5 + 24
+    xz = points[:, [0, 2]]
+    lo = np.maximum(0, np.floor((xz.min(axis=0) - pad + 2500) / pitch).astype(int))
+    hi = np.minimum(
+        height.shape[0], np.ceil((xz.max(axis=0) + pad + 2500) / pitch).astype(int)
+    )
+    roi = np.s_[lo[1] : hi[1], lo[0] : hi[0]]
+    x = (np.arange(lo[0], hi[0]) + 0.5) * pitch - 2500
+    z = ((np.arange(lo[1], hi[1]) + 0.5) * pitch - 2500)[:, None]
+    distance = np.full(height[roi].shape, np.inf)
+    level = np.zeros_like(distance)
+    radius = np.zeros_like(distance)
+    for a, b in itertools.pairwise(points):
+        dx, dy, dz, dw = b - a
+        # Restrict the projection to the box around this reach.
+        l, r = np.searchsorted(x, [min(a[0], b[0]) - pad, max(a[0], b[0]) + pad])
+        cols = np.s_[:, l:r]
+        u, v = x[l:r] - a[0], z - a[2]
+        t = np.clip((u * dx + v * dz) / (dx * dx + dz * dz), 0, 1)
+        d = np.hypot(u - t * dx, v - t * dz)
+        nearer = d < distance[cols]
+        distance[cols][nearer] = d[nearer]
+        level[cols][nearer] = a[1] + t[nearer] * dy
+        radius[cols][nearer] = (a[3] + t[nearer] * dw) * 0.5
+    # Uneven banks hide the ribbon's straight sides. Bury both end caps.
+    irregular = (
+        0.65 * np.sin(x * 0.48 + z * 0.67)
+        + 0.38 * np.sin(x * 1.65 - z)
+        + 0.8 * np.cos(x * 0.34 - z * 0.41)
+    )
+    edge = distance - radius + irregular
+    end = np.minimum(points[0, 0] - x, x - points[-1, 0])
+    edge = np.maximum(edge, 5 - end)
+    depth = np.clip(1.05 + radius * 0.14, 1.25, 5)
+    bank = np.clip(edge * 0.55, -depth, 2.9)
+    fade = np.clip((edge - 5) / 13, 0, 1)
+    fade = fade * fade * (3 - 2 * fade)
+    height[roi] = level + bank + (height[roi] - level - bank) * fade
+    # Break the treeline into clearings. Mature trees stand farther back
+    # than saplings, leaving the meanders visible from the valley walls.
+    clearing = 0.5 + 0.25 * np.sin(x / 29 + z / 47) + 0.25 * np.cos(z / 17 - x / 43)
+    for category, margin, extent in (
+        ("large", 15, 15),
+        ("medium", 5, 6),
+        ("small", 2, 2),
+    ):
+        field = density[category][roi]
+        fade = np.clip((edge - margin - extent * clearing) / extent, 0, 1)
+        field[:] = field * fade**2
+    return roi, np.uint8(255 * np.clip((6 - edge) / 6, 0, 1))
+
+
+def river_blob(points):
+    # Extend the ribbon under the banks. Depth testing cuts out the
+    # irregular shoreline in both the depth prepass and main pass.
+    flow = np.asarray(points, dtype="<f4").copy()
+    flow[:, 3] += 8
+    return struct.pack("<4sIff", b"TRV1", len(flow), 1.35, 0.38) + flow.tobytes()
+
+
+def terrain(folder, source, scene, height, density, banks):
     folder.mkdir(parents=True, exist_ok=True)
     span = float(height.max())
     write(
@@ -78,6 +184,12 @@ packing=rg16
 palette.ground.meadow=68733f,0.93
 palette.ground.heath=8b7854,0.84
 palette.ground.wetland=3d4c32,0.62
+palette.water.meadow=304442,0.86
+palette.water.heath=394540,0.8
+palette.water.wetland=263e40,0.95
+palette.shallows.meadow=827958,0.58
+palette.shallows.heath=907258,0.58
+palette.shallows.wetland=75634f,0.52
 """,
     )
     # OpenCV writes BGRA. Height bytes occupy R and G in the source.
@@ -92,6 +204,9 @@ palette.ground.wetland=3d4c32,0.62
     path = source / next(m["file"] for m in spec if m["channels"].get("r") == "road")
     attr = cv2.imread(str(path), cv2.IMREAD_COLOR)
     attr = cv2.resize(attr, (8192, 8192), interpolation=cv2.INTER_AREA)
+    roi, wetness = banks
+    attr[roi][:, :, 0] = np.maximum(attr[roi][:, :, 0], wetness)
+    attr[roi][:, :, 2] = np.minimum(attr[roi][:, :, 2], 255 - wetness)
     for z in range(32):
         for x in range(32):
             region = np.s_[z * 256 : (z + 1) * 256, x * 256 : (x + 1) * 256]
@@ -219,8 +334,29 @@ def camera(scene, height):
     raise ValueError("Forest camera does not meet the heightfield")
 
 
+def crown_shell(bounds, coords):
+    """Four inclined, outward-facing foliage projections around a shared trunk."""
+    lo, hi = bounds
+    width = np.mean(hi[:2] - lo[:2])
+    vertices, uv = [], []
+    for axis in (0, 1):
+        for face in (-1, 1):
+            # Tilt toward the trunk to keep the silhouette from above.
+            corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], dtype="f")
+            quad = np.zeros((4, 3))
+            quad[:, 1] = hi[2] - corners[:, 1] * (hi[2] - lo[2])
+            quad[:, axis * 2] = (corners[:, 0] - 0.5) * width * 1.14
+            quad[:, 2 - axis * 2] = face * width * (0.25 * corners[:, 1] - 0.18)
+            # Back faces are culled. Preserve the lighting normals
+            # around the crown instead of flipping them at the crossing.
+            order = [0, 1, 2, 3] if face == 1 - 2 * axis else [1, 0, 3, 2]
+            vertices.extend(quad[order])
+            uv.extend(coords[axis][order])
+    return vertices, uv
+
+
 def plant_atlas(plants, folder, layered):
-    """Build matching UV tables for crossed far cards and nearby sliced models."""
+    """Build matching UV tables for distant crowns and nearby sliced models."""
     cols, size = (16, 256) if layered else (8, 512)
     atlas = np.zeros((4096, 4096, 4), dtype="u1")
     normals = np.empty((2048, 2048, 3), "u1")
@@ -259,6 +395,9 @@ def plant_atlas(plants, folder, layered):
                 tangent = np.dstack((np.ones_like(gx), gy, -gx))
                 tangent /= np.linalg.norm(tangent, axis=2, keepdims=True)
                 modulation = (1.13 - 0.32 * coarse + 0.57 * (fine - coarse))[:, :, None]
+                if not layered:
+                    # Mimic the shade of the upper canopy on the lower boughs.
+                    modulation *= np.linspace(1.38, 0.82, len(img))[:, None, None]
                 img[:, :, :3] = np.clip(img[:, :, :3] * modulation, 0, 255)
                 img[:, :, 3] = np.minimum(a[:, :, 0] * 1.18, 255)
                 u, v = (slot % cols) * size + 4, (slot // cols) * size + 4
@@ -272,6 +411,8 @@ def plant_atlas(plants, folder, layered):
                 slot += 1
                 corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], dtype="f")
                 uvs.append((corners * (size - 8) + [u, v]) / 4096)
+                if not layered:
+                    continue
                 vertices = np.zeros((4, 3))
                 vertices[:, 1] = hi[2] - corners[:, 1] * (hi[2] - lo[2])
                 vertices[:, axis * 2] = lo[axis] + corners[:, 0] * (hi[axis] - lo[axis])
@@ -279,6 +420,8 @@ def plant_atlas(plants, folder, layered):
                     hi[cross] - lo[cross]
                 ) / len(layers)
                 positions.extend(vertices)
+        if not layered:
+            positions, uvs = crown_shell(bounds, uvs)
         planes.append(positions)
         coords.append(np.vstack(uvs))
     label = "Branches" if layered else "Canopy"
@@ -305,6 +448,7 @@ class Model:
         self.blob = path.with_suffix(".bin").open("wb")
         for label in ("Canopy", "Branches"):
             index = self.material(label, label + ".png", True)
+            self.doc["materials"][index]["doubleSided"] = label == "Branches"
             self.doc["materials"][index]["normalTexture"] = {
                 "index": self.texture(label + "Normal.png")
             }
@@ -467,6 +611,8 @@ def place(height, density, scene, species, rng):
     # Carry the mid-storey into the far valleys. Thin, clustered stands
     # keep the silhouette budget independent of groundcover density.
     seeds = rng.uniform(-2480, 2480, (146000, 2))
+    # Complete the understorey along the river and above the pool.
+    seeds = np.vstack([seeds, rng.uniform([445, 1220], [1000, 1640], (4500, 2))])
     u, v = ((seeds / 5000 + 0.5) * 8192).astype("i").T
     seeds = seeds[
         (np.linalg.norm(seeds - eye, axis=1) > 700)
@@ -475,6 +621,9 @@ def place(height, density, scene, species, rng):
     xz = np.repeat(seeds, 4, axis=0) + np.clip(
         rng.normal(0, 4, (4 * len(seeds), 2)), -18, 18
     )
+    # Apply the footprint after cluster jitter too, including the riverbed.
+    u, v = ((xz / 5000 + 0.5) * 8192).astype("i").T
+    xz = xz[density["medium"][v, u] != 0]
     x, z = xz.T
     count = len(xz)
     batches.append(
@@ -495,9 +644,17 @@ def place(height, density, scene, species, rng):
 
 
 def vegetation(model, points, atlases):
+    nearby = points[:, 6] < 100
+    # More depth slices in the river corridor, including the overlook.
+    nearby |= (
+        (points[:, 0] > 525)
+        & (points[:, 0] < 790)
+        & (points[:, 2] > 1320)
+        & (points[:, 2] < 1500)
+    )
     for lod, (models, coords) in enumerate(atlases):
-        chosen = points[(points[:, 6] < 100) == bool(lod)]
-        cell = 12.5 if lod else 100
+        chosen = points[nearby == bool(lod)]
+        cell = 20 if lod else 100
         grid = np.int32((chosen[:, [0, 2]] + 2500) / cell)
         keys = grid[:, 0] + grid[:, 1] * int(5000 / cell)
         order = np.argsort(keys)
@@ -511,8 +668,11 @@ def vegetation(model, points, atlases):
             p = local.copy()
             p[:, :, 0] = c * local[:, :, 0] - s * local[:, :, 2]
             p[:, :, 2] = s * local[:, :, 0] + c * local[:, :, 2]
-            # Rounded, upward-biased crown normals avoid a hard vertical
-            # seam between the two intersecting views of a tree.
+            # Use the same lighting normal on both sides of each shared edge.
+            if not lod:
+                # Vary proportions independently of uniform scale. Avoid a wall
+                # of identical spires on the distant slopes.
+                p[:, :, 1] *= 0.77 + 0.15 * np.sin(rows[:, 4:5] * 5)
             normals = p.copy()
             normals[:, :, 1] = (
                 (local[:, :, 1] - local[:, :, 1].mean(axis=1, keepdims=True)) * 0.28
@@ -795,6 +955,20 @@ def ground_props(model, source, scene, height, density):
             print("Outcrop rocks", len(rocks), flush=True)
 
 
+def bank_placement(course, uri):
+    """Make a second, independently editable spline for the stony margins."""
+    return (
+        f'spline1\nmesh "{uri}"\n'
+        "instances 980 0.36 1.65 590 12087 2\n"
+        "curve 1 0 1 0 3.2 -0.13 0.96\n"
+        "band 3.8 0\n"
+        + "".join(
+            f"knot {x:.4f} {z:.4f} {width / 2 + 1.35:.4f}\n"
+            for x, _, z, width in course[2:-2]
+        )
+    )
+
+
 def project(source, output, importer, cache, reuse_terrain=False):
     from nvforest_plants import bake_all
 
@@ -830,10 +1004,13 @@ def project(source, output, importer, cache, reuse_terrain=False):
         plant_atlas(plants, model_path.parent, layered) for layered in (False, True)
     ]
     height, density = load_maps(source, scene)
+    course = valley_course()
+    banks = cut_river(height, density, course)
     view = camera(scene, height)
     print("Entry view", view, flush=True)
     if not reuse_terrain:
-        terrain(folder, source, scene, height, density)
+        terrain(folder, source, scene, height, density, banks)
+        (folder / "rivers.bin").write_bytes(river_blob(course))
     descriptor = folder / "Forest.terrain"
     meta = folder / "Forest.terrain.meta"
     if not meta.exists():
@@ -847,11 +1024,26 @@ def project(source, output, importer, cache, reuse_terrain=False):
     # Keep the largest flat crowns out of the starting clearing.
     broad = [i for i in species["large"] if not paths[i].stem.startswith("SM_Pine_")]
     points = points[~(np.isin(points[:, 3], broad) & (points[:, 6] < 38))]
+    # On the valley's rocky slopes, favour short growth over tall conifers.
+    x, z = points[:, [0, 2]].T
+    valley = np.clip(1.0 - ((x - 763) / 465) ** 2 - ((z - 1390) / 350) ** 2, 0, 1)
+    points[:, 5] *= 1 - valley * np.where(
+        np.isin(points[:, 3], species["large"]), 0.34, 0.15
+    )
     print("Total plant placements", len(points), flush=True)
     surfaces(folder, source, scene, points, species, height)
     points = close_pines(model, source, paths, points)
     vegetation(model, points, atlases)
     ground_props(model, source, scene, height, density)
+    rock = next(
+        i
+        for i, mesh in enumerate(model.doc["meshes"])
+        if mesh["name"] == "Rock_Forest_Pebbles"
+    )
+    uri = model_path.relative_to(output).with_suffix(".geometry").as_posix()
+    write(
+        folder / "spline.placement", bank_placement(course, f"{uri}#mesh.{rock}/prim.0")
+    )
     model.save()
     print("Importing", model_path, flush=True)
     subprocess.run(
@@ -864,16 +1056,16 @@ def project(source, output, importer, cache, reuse_terrain=False):
     )
     # Raking sunlight from the left of the entry view, cool sky fill and valley haze.
     lighting = {
-        "env.default.sunElevation": 42,
-        "env.default.sunAzimuth": 175,
-        "env.default.sunIntensity": 31500,
-        "env.default.sunColor": "1.0 0.851 0.674",
-        "env.default.skyIntensity": 4100,
-        "env.default.skyColor": "0.48 0.65 1.0",
+        "env.default.sunElevation": 41,
+        "env.default.sunAzimuth": 182,
+        "env.default.sunIntensity": 33100,
+        "env.default.sunColor": "1.0 0.88 0.74",
+        "env.default.skyIntensity": 4450,
+        "env.default.skyColor": "0.40 0.56 1.0",
         "env.default.fogQuality": 1,
-        "env.default.fogDensity": 0.00072,
-        "env.default.fogColor": "0.38 0.53 0.92",
-        "render.manualExposure": 0.00024,
+        "env.default.fogDensity": 0.00082,
+        "env.default.fogColor": "0.78 1.25 2.4",
+        "render.manualExposure": 0.00022,
     }
     settings = "".join(f'editorSet -k "{k}" -v "{v}" ;\n' for k, v in lighting.items())
     write(

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_ecotope.h"
+#include <Engine/Placement/spline_placement_asset.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
 
 #include <filesystem>
@@ -58,6 +60,12 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
         ecotope::LoadTerrainSource(fs::path(path).parent_path(), source.hfield, source.masks);
         if (!tour::terrain_surfaces::Read(asset.directory, source.surfaceMaps))
             throw std::runtime_error("invalid terrain surfaces.bin");
+        std::vector<uint8_t> rivers;
+        if (!tour::terrain_rivers::Read(asset.directory, source.water, rivers))
+            throw std::runtime_error("invalid terrain rivers.bin");
+        std::vector<uint8_t> placement;
+        if (!tour::SplinePlacementAsset::Read(asset.directory, source.splinePlacement, placement))
+            throw std::runtime_error("invalid terrain spline.placement");
         const auto& field = source.hfield;
         const auto& m = field.meta;
         const auto width = field.tilesPerAxis() * m.hRes;

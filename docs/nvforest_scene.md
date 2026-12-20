@@ -77,7 +77,10 @@ Placement is deterministic and follows the three source density fields.
 Large trees and clusters of saplings cover the map. Higher-density medium,
 small and groundcover radii are 680, 195 and 80 metres around the original
 camera. Rock outcrops use the source rock mask and share mesh instances. The converter groups
-masked cards into spatial meshes, with extra depth slices within 100 metres.
+masked foliage into spatial meshes. Distant crowns use inclined projections
+with outward-facing normals, varying height and leaf backlighting. Near
+the entry (100 metres) and along the river corridor, cross sections of
+the source plants add depth.
 Pines within 60 metres use simplified wood meshes and individually oriented
 twig cards. Rocks, grass, fallen branches, ferns, nettles and sprouts near
 the entry use source glTF geometry, including the supplied normal and
@@ -92,6 +95,69 @@ the large alpha atlases can cause expensive opacity micromap and ray scene
 rebuilds. This choice increases the initial texture allocation. Ray queries
 provide additional sunlight visibility on supported GPUs. The terrain
 also receives cascaded shadows and uses its heightfield for distant ridges.
+
+## River and spline placement
+
+The supplied masks distinguish wet ground, roads and rock. The converter
+adds a river to the valley using an authored course for this heightfield.
+It cuts a pool and outlet, clears plants and paints wet banks. The river
+surface uses the engine's animated water ribbon. Its reflection estimates
+sky visibility from terrain elevation. Fine foliage and individual rocks
+do not appear in that reflection.
+
+The optional terrain file `rivers.bin` becomes `terrain/rivers` in the pak.
+After the four bytes `TRV1`, each chain starts with a little-endian uint32
+point count and float32 speed and foam. Each point has four float32 values
+(X, Y, Z and full width in metres) in downstream order. The extra ribbon
+width sinks into the banks. Explicit startup rivers take precedence.
+
+The optional `spline.placement` in the same folder becomes `terrain/spline`.
+It is a separate editable source for one GPU mesh placement layer. The
+converter derives its knots from the wetted channel width and resolves
+the rock mesh URI from the imported model. The same producer can follow a
+road, trail or fence. A host-supplied GPU placement layer takes precedence.
+
+```text
+spline1
+mesh "content/models/Example.geometry#mesh.0/prim.0"
+instances 120 0.4 1.2 350 1234 -1
+curve 8 0 1 0 0.8 -0.05 0.9
+band 1.2 0
+knot 0 10 4
+knot 15 10 5
+knot 25 15 3
+```
+
+- `mesh` selects a resident, single-surface opaque mesh by logical URI.
+  The prototype supplies the material. The example URI is illustrative.
+- `instances` gives the candidate count for the full path (up to 65536),
+  minimum and maximum scale, draw distance in metres, seed and density
+  mask channel (0–3, or -1 to ignore paint).
+- `curve` sets subdivisions per span, closed, alternate sides, align +X
+  to tangent, lateral spread in metres, vertical offset in metres and
+  fractional spacing jitter (0–1). Use one subdivision for an existing
+  polyline. Higher values sample the engine's Catmull-Rom spline.
+- Optional `band` sets an influence radius in metres and the area-scatter flag.
+  The GPU rasterizes a 256 × 256 R32F texture per active tile, retains full
+  density to half the radius and fades smoothly to zero at the outer edge.
+  The mask multiplies graph density. With flag 0 it tapers the arc candidates.
+  Flag 1 scatters across the tile with that candidate count per tile and
+  requires tangent alignment off. Omit the band for pure arc placement.
+  Rasterization supports up to 1,024 tessellated spans and uses 256 KiB
+  per tile. The renderer reuses the texture until the tile changes or leaves.
+- Each `knot` contains world X, world Z and signed lateral offset in metres.
+  Ground height comes from the live terrain. With alternating sides and
+  zero jitter, candidates are staggered evenly along the two margins.
+
+Game code can build `tour::PlacementSpline` from `tour::SplineAsset` and
+bind it through `PlacementSystem::LayerBinding::spline` on a heightfield
+layer. Keep it alive while bound. The CPU compiles cumulative XZ distances
+once per edit. The GPU picks positions, projects them onto the terrain,
+evaluates the field and appends mesh instances on tile activation. Adjacent
+tiles share position seeds and accept only their half-open bounds. The
+source layer uses up to 12 resident tiles and the regular shadow draws.
+
+## Limits
 
 These distances are fixed at import. Moving the camera or painting density
 does not regenerate the forest. Close views away from the entry can reveal

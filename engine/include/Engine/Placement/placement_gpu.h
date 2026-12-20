@@ -280,8 +280,11 @@ inline constexpr uint32_t kPlacementScatterDomain_PointCloud = 3;
 
 inline constexpr uint32_t kPlacementFlag_HasNormals = 1u << 0;
 inline constexpr uint32_t kPlacementFlag_HasUVs = 1u << 1;
+inline constexpr uint32_t kPlacementFlag_Spline = 1u << 2;
+inline constexpr uint32_t kPlacementFlag_MirrorOffset = 1u << 3;
+inline constexpr uint32_t kPlacementFlag_AlignSpline = 1u << 4;
 
-// Must match placement_domains.hlsli PlacementDomainParams (192 bytes).
+// Must match placement_domains.hlsli PlacementDomainParams (232 bytes).
 //
 // PR02: the density moved into the uploaded program (instrBDA tail) —
 // the params carry the per-LAYER scalars only. density became
@@ -353,7 +356,8 @@ struct PlacementScatterPush {
     uint64_t outInstances = 0;
     uint64_t outCount = 0;
     uint64_t params = 0; // BDA of PlacementDomainParams
-    uint64_t pad0 = 0;
+    uint32_t fieldImage = 0;
+    uint32_t fieldSize = 0;
     uint32_t seedLo = 0;
     uint32_t seedHi = 0;
     uint32_t nodeId = 0;

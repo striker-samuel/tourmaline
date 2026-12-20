@@ -24,6 +24,7 @@
 #include <Engine/Scene/entity_handle.h> // smvk::AudioSourceHandle (typed)
 #include <Engine/Scene/region_registry.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/Scene/water_settings.h>
 #include <Engine/Scene/world_scene_instances.h>
 #include <Engine/Utils/bvh.h>
 #include <Engine/WorldPartition/WorldChannels.h>
@@ -37,6 +38,7 @@ namespace tour {
 // FULLY QUALIFIED (smvk::) - no broad using-directive (R6-gated).
 
 class TextureStreamer;
+struct SplinePlacementAsset;
 
 // Mapped worlds page verified terrain tiles. Memory-only readers without
 // a lifetime pin retain the standalone, owning vectors.
@@ -58,6 +60,8 @@ struct TerrainSource {
                                                          float z) const;
     bool basalt = false;                // Optional volcanic rock palette for painted ecotopes.
     std::vector<uint8_t> surfaceMaps{}; // Optional terrain_surfaces mip chains.
+    WaterSettings water{};
+    std::shared_ptr<const SplinePlacementAsset> splinePlacement;
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::

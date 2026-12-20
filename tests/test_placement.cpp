@@ -29,6 +29,7 @@
 #include <Engine/Placement/placement_prototype.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/placement_tile.h>
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/placement_pass.h>
 
 namespace {
@@ -47,6 +48,70 @@ using tour::RandomChannel;
 using tour::StableID;
 using tour::TileID;
 } // namespace
+
+void TestSplineProducer() {
+    using namespace tour;
+    PlacementSpline path;
+    SplineAsset curve{{{0, 0, 4}, {2, 0, 4}, {10, 0, 4}}};
+    const std::array<float, 3> offsets{1, 1, 1};
+    Check(path.Build(
+              curve, offsets, {.lift = -0.2f, .jitter = 0, .bothSides = true, .align = true}, 1),
+          "place.spline-build");
+    const auto revision = path.hash();
+    Check(!path.Build(SplineAsset{{{0, 0, 0}, {0, 1, 0}}}) && path.hash() == revision,
+          "place.spline-degenerate-atomic");
+    HeightfieldData field;
+    field.width = field.height = 2;
+    field.spacing = {10, 10};
+    field.heights = {5, 5, 5, 5};
+    HeightfieldDomain hf{&field, {0, 0}, {5, 10}};
+    PlacementSystem::LayerBinding lb;
+    lb.domainKind = DomainKind::Heightfield;
+    lb.heightfield = &hf;
+    lb.spline = &path;
+    lb.program.instrs = {OpConst(1.f)};
+    lb.program.acceptIndex = 0;
+    lb.config.candidatesPerTile = 5;
+    lb.config.minSpacing = 0;
+    const auto a = EvaluateTile(lb, {});
+    hf.extentMin.x = 5;
+    hf.extentMax.x = 10;
+    auto b = EvaluateTile(lb, {1, 0, 0});
+    Check(a.size() == 2 && b.size() == 3, "place.spline-half-open");
+    b.insert(b.begin(), a.begin(), a.end());
+    bool exact = b.size() == 5;
+    for (size_t i = 0; i < b.size(); ++i)
+        exact &=
+            glm::distance(b[i].position, glm::vec3(1 + 2 * i, 4.8f, i % 2 ? 3.f : 5.f)) < 1e-4f &&
+            b[i].customB == i && b[i].rotation == glm::vec4(0, 0, 0, 1);
+    Check(exact, "place.spline-distance-lift-mirror-align");
+    const glm::vec4 bounds{-100, -100, 100, 100};
+    std::vector<glm::vec4> tiles;
+    PlacementWorldRuntime::BudgetTileInterests(&bounds, 1, 10, 16, tiles, &path);
+    Check(tiles.size() == 3, "place.spline-restrict-streaming");
+    auto hash = PlacementWorldRuntime::ProgramRevisionHash(lb, {}, 4);
+    curve.closed = true;
+    curve.points[1].z = 6;
+    Check(path.Build(curve) && hash != PlacementWorldRuntime::ProgramRevisionHash(lb, {}, 4),
+          "place.spline-edit-revision");
+    auto parse = [](std::string value) {
+        std::shared_ptr<const SplinePlacementAsset> asset;
+        return SplinePlacementAsset::Decode(
+            {reinterpret_cast<const uint8_t*>(value.data()), value.size()}, asset);
+    };
+    const std::string src =
+        "spline1 mesh rock instances 32 0.1 2 300 44 -1 curve 4 0 0 0 1 0 1 knot 0 0 1 knot 5 5 2";
+    Check(path.Build(curve, {}, {.band = 2, .area = true}) &&
+              path.coverage(*lb.heightfield, {9.98f, 4}) > 0.95f &&
+              !path.Build(curve, {}, {.area = true}) &&
+              !path.Build(curve, {}, {.band = 2, .area = true, .align = true}),
+          "place.spline-raster-field");
+    Check(parse("spline1 mesh rock instances 32 0.1 2 300 44 -1 curve 4 0 0 0 1 0 1 band 2 1 knot "
+                "0 0 1 knot 5 5 2") &&
+              !parse(src + " band 2 0") && parse(src) && !parse(src + " knot 10") &&
+              !parse(src + " junk") && !parse("spline1 mesh rock"),
+          "place.spline-parse");
+}
 
 void TestPaintedPointCloud() {
     using namespace tour;
@@ -3344,6 +3409,7 @@ void TestBakedPlacement() {
 }
 
 int main() {
+    TestSplineProducer();
     TestPaintedPointCloud();
     TestStableDeterminism();
     TestChannels();

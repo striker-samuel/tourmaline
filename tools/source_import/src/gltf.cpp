@@ -4306,18 +4306,19 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             std::make_shared<HostTextureSource>(std::filesystem::path(baseDir));
                 }
                 const auto& texSrc = cachedMesh->textureSource;
-                // MESH BASE URI: the tour's RECORDED source when it is
-                // relative (the reference identity — matches the
-                // positional artifact path's URIs exactly), else the
-                // resolved host path. The absolute resolved path as base
-                // kills the URI machinery (NormalizeAssetUri rejects
-                // drive-letter absolutes — gltf.h's own warning: mesh URIs,
-                // and with them the LOD chains + meshlet registrations the
-                // pak serializer reads, silently drop) — the pool objects
-                // kept their sets but the serializer found nothing and
-                // shipped meshleted=0.
-                const std::string meshBaseUri =
-                    std::filesystem::path(modelSource).is_relative() ? modelSource : resolved;
+                // GUID lookup can replace the recorded URI with an absolute
+                // filename. Recover the logical project URI after a move so
+                // registry consumers (including spline layers) see the same
+                // mesh identity in the live editor and the cooked scene.
+                std::string meshBaseUri = modelSource;
+                if (std::filesystem::path(modelSource).is_absolute() && !contentRoot.empty()) {
+                    auto rel = std::filesystem::path(modelSource)
+                                   .lexically_normal()
+                                   .lexically_relative(
+                                       std::filesystem::path(contentRoot).lexically_normal());
+                    if (!rel.empty() && *rel.begin() != "..")
+                        meshBaseUri = rel.generic_string();
+                }
                 // SPILL BUDGET: by default a NON-ROOT unsplit reference becomes its
                 // OWN bounded cluster (a separate streaming page) instead of
                 // merging into the main cluster. The island's districts and

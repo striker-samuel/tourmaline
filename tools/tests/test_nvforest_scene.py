@@ -28,6 +28,52 @@ finally:
 
 @unittest.skipIf(forest is None, "Install the optional forest converter dependencies")
 class ForestTests(unittest.TestCase):
+    def test_river_profiles_and_spline_producer(self):
+        import struct
+
+        curve = forest.valley_course()
+        self.assertTrue(np.all(np.diff(curve[:, 0]) < 0))
+        self.assertTrue(np.all(np.diff(curve[:, 1]) <= 0))
+        data = forest.river_blob(curve)
+        magic, count, speed, foam = struct.unpack_from("<4sIff", data)
+        self.assertEqual((magic, count), (b"TRV1", len(curve)))
+        self.assertTrue(speed > 0 and 0 < foam < 1)
+        flow = np.frombuffer(data[16:], dtype="<f4").reshape(-1, 4)
+        np.testing.assert_allclose(flow[:, :3], curve[:, :3])
+        self.assertTrue(np.all(flow[:, 3] > curve[:, 3]))
+        text = forest.bank_placement(curve, "models/rock.geometry#mesh.0/prim.0")
+        self.assertIn('mesh "models/rock.geometry#mesh.0/prim.0"', text)
+        self.assertIn("band 3.8 0", text)
+        self.assertEqual(text.count("knot "), count - 4)
+
+    def test_channel_carves_and_clears_planting_locally(self):
+        h = np.full((1024, 1024), 35, dtype="f")
+        plants = {
+            key: np.full_like(h, 255, dtype="u1")
+            for key in ("large", "medium", "small")
+        }
+        roi, wet = forest.cut_river(
+            h,
+            plants,
+            np.array([[140, 30, 0, 40], [0, 29, 0, 50], [-140, 28, 0, 40]], dtype="f"),
+        )
+        self.assertLess(h[512, 512], 29)
+        self.assertEqual(h[0, 0], 35)
+        self.assertTrue(wet.max() == 255 and wet.min() == 0)
+        self.assertEqual(wet.shape, h[roi].shape)
+        for mask in plants.values():
+            self.assertEqual(mask[512, 512], 0)
+            self.assertEqual(mask[0, 0], 255)
+
+    def test_crown_faces_point_out_and_tilt_up(self):
+        uv = np.array([[0, 1], [1, 1], [1, 0], [0, 0]])
+        p, coords = forest.crown_shell(np.array([[-2, -2, 0], [2, 2, 8]]), [uv, uv])
+        quads = np.array(p).reshape(-1, 4, 3)
+        n = np.cross(quads[:, 1] - quads[:, 0], quads[:, 2] - quads[:, 0])
+        self.assertEqual(len(coords), len(p))
+        self.assertTrue(np.all(n[:, 1] > 0))
+        self.assertTrue(np.all(np.sum(n[:, [0, 2]] * quads[:, 0, [0, 2]], axis=1) > 0))
+
     def test_surface_mip_chain_linear_color_and_alpha(self):
         image = np.zeros((2, 2, 4), dtype="u1")
         image[1] = 255

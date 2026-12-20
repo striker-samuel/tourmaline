@@ -81,6 +81,7 @@
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldPartition scene provider)
 #include <Engine/App/world_snapshot.h>
 #include <Engine/Placement/baked_placement_runtime.h>
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/placement_pass.h>
@@ -850,6 +851,87 @@ namespace tour {
 // construction, everything resolves at onAttach (Run time, after the
 // host's Initialize). The dtor only releases what onDetach did not
 // (onDetach runs at host ::tour::profiler::Shutdown while every member is alive).
+struct WorldRenderer::TerrainSplineLayer {
+    tour::WorldMaskGrid masks;
+    tour::PlacementSystem::LayerBinding layer;
+    tour::PlacementWorldRuntime runtime;
+};
+
+void WorldRenderer::LoadSplinePlacement() {
+    // The host can supply its own live placement layer instead.
+    if (!m_passes.terrain || !m_world || m_gpuPlacementRuntime)
+        return;
+    const auto& src = m_world->terrainSource;
+    const auto& asset = src.splinePlacement;
+    if (!src.hasTerrain || !asset)
+        return;
+    const auto& meta = src.hfield.meta;
+    const char* reason = "no matching draw";
+    for (const auto& item : m_world->drawItems) {
+        if (item.mesh >= m_world->meshLocations.size())
+            continue;
+        const auto& loc = m_world->meshLocations[item.mesh];
+        if (!loc.cluster || loc.cluster->FindMeshByUri(asset->mesh) != loc.handle)
+            continue;
+        const auto* mesh = m_world->GetMesh(item.mesh);
+        const auto* material = m_world->GetMaterial(item.material);
+        if (!mesh || mesh->skinned || mesh->geometry.surfaces.size() != 1 || !material ||
+            material->alphaMode != tour::AlphaMode::Opaque) {
+            reason = "expected a single static opaque surface";
+            continue;
+        }
+        const auto& geo = mesh->geometry;
+        const auto& surface = geo.surfaces.front();
+        auto owner = std::make_unique<TerrainSplineLayer>();
+        owner->masks = {
+            &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages, meta.resolution};
+        if (!surface.indexCount || !owner->masks.Valid()) {
+            reason = surface.indexCount ? "missing terrain masks" : "empty index range";
+            break;
+        }
+        auto& layer = owner->layer;
+        layer.spline = &asset->path;
+        layer.domainKind = tour::DomainKind::Heightfield;
+        layer.programId = asset->seed | 1;
+        layer.program.graphSeed = asset->seed;
+        layer.program.nodeId = 1;
+        layer.program.instrs = {tour::OpConst(1.f)};
+        if (asset->mask >= 0)
+            layer.program.instrs[0] = {.op = tour::FieldOp::EcotopeMask,
+                                       .params = {float(asset->mask)}};
+        layer.program.acceptIndex = 0;
+        layer.config.candidatesPerTile = asset->count;
+        layer.config.minSpacing = 0;
+        layer.config.minScale = asset->minScale;
+        layer.config.maxScale = asset->maxScale;
+        tour::Prototype prototype{};
+        prototype.boundsMin = geo.aabbMin;
+        prototype.boundsMax = geo.aabbMax;
+        prototype.weight = 1;
+        prototype.maxDrawDistance = asset->radius;
+        layer.prototypes.add(prototype);
+        auto& rt = owner->runtime;
+        rt.layer = &layer;
+        rt.hfield = &src.hfield;
+        rt.masks = &owner->masks;
+        rt.tileSize = meta.gBlock;
+        rt.haloMeters = tour::WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
+        rt.slotBudget = 12;
+        rt.maxInstancesPerTile = asset->count;
+        rt.castDirectionalShadows = true;
+        tour::PlacementIndirectCmd seed{};
+        seed.indexCount = surface.indexCount;
+        seed.firstIndex = surface.firstIndex;
+        seed.vertexOffset = surface.baseVertex;
+        SetGpuPlacementRuntime(&rt, &seed, 1, asset->radius, item.material);
+        m_splineLayer = std::move(owner);
+        std::cerr << "[Placement] spline " << asset->mesh << " candidates=" << asset->count << "\n";
+        return;
+    }
+    std::cerr << "[Placement] cannot bind spline prototype " << asset->mesh << " (" << reason
+              << ", " << m_world->drawItems.size() << " draws)\n";
+}
+
 WorldRenderer::WorldRenderer(tour::App& host) : m_host(host) {}
 WorldRenderer::~WorldRenderer() = default;
 
@@ -2802,6 +2884,7 @@ bool WorldRenderer::onAttach() {
     // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
+    LoadSplinePlacement();
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()
               << " meshes=" << m_world->meshLocations.size()
               << " materials=" << m_world->materialLocations.size() << std::endl;
@@ -3353,6 +3436,11 @@ bool WorldRenderer::onAttach() {
     // Failure is non-fatal (Main skips the field).
     if (m_passes.terrain) {
         if (m_world && m_world->terrainSource.hasTerrain) {
+            // Explicit startup river chains override the terrain defaults.
+            auto& water = m_settings.Water();
+            const auto& authored = m_world->terrainSource.water;
+            if (water.Rivers().empty())
+                water.SetRiversFrom(authored);
             if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource))
                 std::cerr << "[WorldRenderer] terrain build failed - running "
                              "without the field\n";
@@ -3578,6 +3666,11 @@ void WorldRenderer::onDetach() {
         flight = AppResources::EnvTileFlight{};
     if (m_gpuPlacementRuntime)
         m_gpuPlacementRuntime->Destroy(*m_rendergraph);
+    if (m_splineLayer) {
+        if (m_gpuPlacementRuntime == &m_splineLayer->runtime)
+            SetGpuPlacementRuntime(nullptr, nullptr, 0, 0);
+        m_splineLayer.reset();
+    }
     m_placementSurfaceDraw.Destroy();
     for (auto& inst : m_bakedPlacementInstances)
         if (inst.runtime && inst.runtime->Valid())

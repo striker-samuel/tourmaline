@@ -2625,6 +2625,9 @@ class WorldRenderer : public IRenderer {
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
+    struct TerrainSplineLayer;
+    std::unique_ptr<TerrainSplineLayer> m_splineLayer;
+    void LoadSplinePlacement();
     tour::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     tour::PlacementDrawPrograms m_placementSurfaceDraw;
