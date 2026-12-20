@@ -3,7 +3,7 @@
 
 @rem The common-case shortcut: build the App target. A thin wrapper
 @rem around build.bat - MSVC discovery/reuse, the missing-build-dir
-@rem auto-configure and the Embree prebuilt preference all live there
+@rem auto-configuration lives there
 @rem (one implementation, no duplicated vcvarsall logic to drift).
 @rem
 @rem   build_app.bat              == build.bat App           (x64-Release)

@@ -576,7 +576,7 @@ set_target_properties(TourTests PROPERTIES
 
 add_test(NAME tour_tests COMMAND TourTests)
 
-# Fixture light-cookie baking (Embree ray-sampled spot cookie -> .texture
+# Fixture light-cookie baking (TinyBVH ray-sampled spot cookie -> .texture
 # asset -> cluster pool -> cookie-uri resolution). Links source_import for the
 # shared smvk::assets texture library the bake writes through.
 project(LightCookieTests)

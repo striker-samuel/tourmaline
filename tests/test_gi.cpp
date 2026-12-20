@@ -17,6 +17,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -757,6 +758,32 @@ void TestTriangleBvh() {
     ::tour::TriangleBvh bvh;
     bvh.Build(positions, indices);
     Check(bvh.TriangleCount() == 2, "bvh triangle count");
+    {
+        tour::TriangleBvh moved = std::move(bvh);
+        tour::TriangleBvh::Hit ray{};
+        Check(bvh.Empty() && moved.Raycast({0.4f, 0.6f, 1}, {0, 0, -2}, 1, ray) && ray.tri == 0 &&
+                  std::abs(ray.t - .5f) < 1e-5f &&
+                  glm::length(ray.baryUV - glm::vec2(.2f, .3f)) < 1e-5f,
+              "bvh indexed IDs, barycentrics and parametric distance after move");
+        Check(!moved.AnyHit({.5f, .5f, 1}, {0, 0, -2}, .49f) &&
+                  !moved.AnyHit({.5f, .5f, .000001f}, {0, 0, -1}, 1.f) &&
+                  !moved.AnyHit({.5f, .5f, 1}, {0, 0, 0}, 2.f),
+              "bvh near and far clipping");
+        bvh = std::move(moved);
+        bool refused = false;
+        try {
+            const uint32_t invalid[] = {0, 1, 77};
+            bvh.Build(positions, invalid);
+        } catch (const std::out_of_range&) {
+            refused = true;
+        }
+        Check(refused && bvh.TriangleCount() == 2, "bvh bad indices preserve prior tree");
+        moved.Build(positions, indices);
+        moved.Build({}, {});
+        Check(moved.Empty() && !moved.AnyHit({.5f, .5f, 1}, {0, 0, -1}, 2.f) &&
+                  std::isinf(moved.ClosestDistance({0, 0, 0})),
+              "bvh clear on empty rebuild");
+    }
 
     ::tour::TriangleBvh::Hit h;
     Check(bvh.Raycast(glm::vec3(0.5f, 0.5f, 1.0f), glm::vec3(0, 0, -1), 10.0f, h) &&

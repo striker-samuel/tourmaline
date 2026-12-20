@@ -42,7 +42,7 @@ a hand-written integration, or are an unpinnable snapshot:
 
 | Component | Path | License | Notes |
 |---|---|---|---|
-| [Embree](https://github.com/embree/embree) | `external/embree` | [Apache-2.0](external/embree/LICENSE.txt) | Ray-tracing backend for GI/lightmap bakes. Locally trimmed from upstream master (2026-10-01 era, still versioned 4.4.1): docs/tutorials/tests/superbuild removed, `ADD_SUBDIRECTORY(tests)` + `INCLUDE(CPack)` cut from the root CMakeLists; the ARM NEON SIMD headers stay in-tree. Build forces static lib, internal tasking, triangle-only |
+| [TinyBVH](https://github.com/jbikker/tinybvh/tree/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2) | `external/tinybvh` | [MIT](external/tinybvh/tiny_bvh.h) | Six unmodified headers at commit `58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2`. Scene bounds, GI bake and reference renderer CPU acceleration. |
 | [Clay v0.14](https://github.com/nicbarker/clay/tree/v0.14) | `external/clay` | [zlib/libpng](external/clay/clay.h) | Editor layout, unmodified single header with embedded license |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `external/imgui` | [MIT](external/imgui/LICENSE.txt) | Editor/UI; hand-written CMakeLists.txt (upstream ships none) |
 | [LZ4](https://github.com/lz4/lz4) | `external/lz4` | BSD-2-Clause (license text in the [`lz4.h`](external/lz4/lz4.h) header block) | Block codec for cooked pak blobs; hand-written minimal CMakeLists.txt (`lz4.{h,c}` only) |

@@ -51,7 +51,7 @@ def runtime_files(app):
             if path.is_file():
                 files[path] = path.relative_to(build)
     # Never sweep a development directory for executables or plugins.
-    for name in ("SDL3.dll", "embree4.dll", "ktx.dll", "tbb12.dll", "tbbmalloc.dll",
+    for name in ("SDL3.dll", "ktx.dll",
                  "OptickCore.dll", "dxcompiler.dll", "dxil.dll", "NvLowLatencyVk.dll",
                  "nvngx_dlss.dll", "nvngx_dlss.license.txt", "sl.common.dll", "sl.dlss.dll", "sl.interposer.dll",
                  "GFSDK_Aftermath_Lib.x64.dll"):

@@ -48,7 +48,7 @@ a recipe into an opaque-coverage RGBA image, no GPU required:
 3. Cast `samples` rays per texel from jittered emitter positions (a uniform
    disc of radius `radius`) through each cone-projected pixel to
    `distance`, averaging the unoccluded fraction in linear space — an opaque
-   Embree `AnyHit` pass. White = unoccluded, black = blocked. The cone basis
+   TinyBVH `AnyHit` pass. White = unoccluded, black = blocked. The cone basis
    is the runtime `SpotConeUV` upRef/s/u branch, so the image V axis lines up
    with the shader's gobo projection without a flip.
 4. A stale/missing light or occluder UUID, a non-spot light, or an empty
@@ -74,4 +74,4 @@ proves the chain end to end (recipe -> bake -> .texture -> pool -> uri).
    light cookies as supported until that is implemented.
 4. The geometric baker handles opaque coverage; colored transmission,
    reflections and caustics would require a material-aware transport
-   extension, beyond a binary Embree `AnyHit` pass.
+   extension, beyond a binary TinyBVH `AnyHit` pass.

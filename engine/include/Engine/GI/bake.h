@@ -134,7 +134,7 @@ struct GiTraceMaterial {
     // textured path - the average IS the flat path).
     uint32_t baseTexId = 0xFFFFFFFFu;
     glm::vec3 baseTexMul{1.0f};
-    // Textured TRANSMISSION (the Embree-side material representation
+    // Textured TRANSMISSION (the TinyBVH-side material representation
     // upgrade for the weave-transmissive cloth): the pass-through tints
     // by transTexMul * texel(u,v) instead of the flat averaged
     // transmission; MASK-cutout texels (alpha < transAlphaCutoff) pass
@@ -509,9 +509,6 @@ struct GiSceneBuildOptions {
     // engine-space scenes (no coordFix); cook imports at coordFix 0 pass
     // (0,0,+1) or the Bistro sun bakes underground / spots aim backwards.
     glm::vec3 punctualAimAxis{0.0f, 0.0f, -1.0f};
-    // The bake transport is Embree (a hard dependency) — the builtin
-    // binned-SAH BVH only backs the cold non-transport paths
-    // (ClosestDistance, the placement picks).
 };
 
 // Harvest result: how many authored lights joined the bake light set.

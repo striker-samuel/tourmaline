@@ -845,7 +845,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
 
         // Previously nested tabs are now first-class dock windows:
         // users can move EACH panel to a side, float it, or tab it
-        // with the viewport / another tool. The Embree reference
+        // with the viewport / another tool. The TinyBVH reference
         // render rides the same pattern (dock it beside
         // Render/Material or tab it with them).
         m_worldMapVisible = false;

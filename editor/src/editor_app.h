@@ -3505,7 +3505,7 @@ class EditorApp : public tour::App {
     void ShowVerbToast(const EditCmd& c);
     void DrawVerbToast();
     // ---- ENGINE REFERENCE SCENE RENDERER (editor_reference.cpp) ----
-    // Live-world snapshot is extracted synchronously; Embree BVH build and
+    // Live-world snapshot is extracted synchronously; TinyBVH BVH build and
     // camera sampling run off the UI thread. A finished frame is saved as
     // a PNG plus a scene-linear HDR PFM. The cache is a normal asset-sidecar
     // image, displayed with AssetSidecarThumb in the Reference dock window.

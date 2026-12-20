@@ -1009,10 +1009,10 @@ when the exposure is deliberate.
   invalidation hashes fold the ratio). Known transport limitation
   (deferred): skylight is evaluated ON MISS ONLY — partially-enclosed
   scenes need deep paths to find openings.
-- Bake ray-tracing backend: EMBREE is THE (only) bake-transport backend
-  — a hard dependency (a device/scene failure is fatal). The builtin
-  binned-SAH BVH nodes only back the cold ClosestDistance point query
-  (placement/relocation).
+- CPU acceleration uses TinyBVH. Triangle queries share the indexed bake
+  tree for ray, visibility and nearest-point queries. Scene AABBs use the
+  same library and flatten into the existing cooked node format. Vulkan
+  BLAS and TLAS construction remains driver-owned.
 - Ambient closure (`--cubemap-ambient-closure`, default OFF): captures
   + the GI stack both carrying the ambient double-counts every
   mirror-like surface. ON only for stack-less cooks (bistro's bat).

@@ -681,7 +681,7 @@ glm::vec3 GiTraceScene::TraceIncoming(const glm::vec3& origin,
         }
 
         // Transmissive surfaces: rays continue THROUGH the surface. Two
-        // flavors share one branch (the "embree material representation"
+        // flavors share one branch (the "CPU material representation"
         // upgrade), split by the EXPLICIT weave marker (an albedo
         // inference breaks exactly on the metallic-1 cloth: base x
         // (1-metallic) collapses to 0):

@@ -28,11 +28,7 @@ git submodule update --init --recursive
 ```
 
 Install Tourmaline's pinned dependencies and toolchains using its README and
-`install_dependencies.sh` / Windows setup. On Windows,
-`install_dependencies.ps1` also fetches the official prebuilt Embree binary
-package into `external/embree-prebuilt`; the engine auto-prefers it (the
-prebuilt route skips Embree's ~400-TU source compile — the largest single
-dependency in the tree). This project intentionally uses
+`install_dependencies.sh` / Windows setup. This project intentionally uses
 the existing `Project` content pipeline, rather than copying raw glTF into
 the runtime renderer.
 

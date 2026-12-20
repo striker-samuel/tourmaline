@@ -5,7 +5,7 @@
 // Fixture light-cookie baking: the geometric half of the editor's
 // fixture-cookie workflow (see docs/light_cookie_baking.md). Resolves a
 // LightCookieBake recipe against a live editor World and ray-samples an
-// opaque-coverage cookie texture through an occluder-only Embree BVH. The
+// opaque-coverage cookie texture through an occluder-only TinyBVH BVH. The
 // pixel payload (a .texture asset + its source image, then a setLightAttr
 // cookie bind) is the CALLER's job — the editor's asset library (smvk::assets)
 // lives in source_import, which the engine does not link.

@@ -67,8 +67,7 @@ std::string DisplayName(const fs::path& root, const std::string& requested) {
 
 std::string Settings() {
     return "# Tourmaline project build settings (legacy single-scene stage flags)\n"
-           "cubemap=on\nlightmap=off\ngiBackend=embree\n"
-           "giMaxProbes=131072\n";
+           "cubemap=on\nlightmap=off\n";
 }
 
 std::string Ignore() {

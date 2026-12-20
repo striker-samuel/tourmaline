@@ -6487,7 +6487,7 @@ int Run(const CookArgs& c) {
                 }
             }
 
-            // (no denoise pass: embree path tracing at full spp carries
+            // (no denoise pass: CPU path tracing at full spp carries
             // the bake; see below).
             for (LmWork& w : work) {
                 // Source stamp: the charted parameterization (always the
