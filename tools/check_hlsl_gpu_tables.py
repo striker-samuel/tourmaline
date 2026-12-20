@@ -63,6 +63,15 @@ def verify(args, temp):
         compile_shader(ROOT / f"engine/shaders/{name}.mesh.hlsl",
                        profile="ms_6_7", entry="mainMS")
 
+    # Compile real users of both numeric and boolean wave scans. Workgroup
+    # size is part of the pass ABI, physical subgroup size is device-selected.
+    for name in ("leaf_compact", "task_group_append", "raster_work_drawbuild",
+                 "pso_prefix_count", "pso_prefix_scatter", "meshlet_pso_count",
+                 "meshlet_pso_scatter", "transparent_compact_scatter", "transparent_scatter"):
+        asm = compile_shader(ROOT / f"engine/shaders/gpu_scene_{name}.cs.hlsl")
+        require("OpGroupNonUniform" in asm and not re.search(
+            r"OpExecutionMode(?:Id)? \S+ SubgroupSize", asm), f"Invalid wave operations in {name}")
+
     # The fixture has only constant inputs. Fold any local vector temporaries
     # left by DXC, then inspect the value actually stored, independent of IDs.
     compile_shader(FIXTURES / "gpu_table_contract.cs.hlsl")
@@ -81,7 +90,7 @@ def verify(args, temp):
     mismatch.write_text("struct Other { float4 color; };\n" +
                         source.replace("MakeHandle<Item>", "MakeHandle<Other>"), encoding="utf-8")
     compile_shader(mismatch, reject=r"error: .*TryResolve")
-    print("Verified BDA layout, descriptor bounds, 16 table predicates and handle type rejection")
+    print("Verified table layouts and bounds, handle type rejection and adaptive wave shaders")
 
 
 def main():

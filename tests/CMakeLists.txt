@@ -12,6 +12,12 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 
+# The same tests can also build standalone from tests/simd.
+add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp)
+target_link_libraries(SimdTests PRIVATE engine)
+target_include_directories(SimdTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/src/Utils/simd")
+add_test(NAME simd_tests COMMAND SimdTests)
+
 # GPU-free count/data enumeration regressions.
 add_executable(VulkanLoaderEnumerationTests test_vulkan_loader_enumeration.cpp)
 target_include_directories(VulkanLoaderEnumerationTests PRIVATE

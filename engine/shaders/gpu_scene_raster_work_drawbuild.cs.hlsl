@@ -12,6 +12,7 @@
 //
 // Indirect firstInstance = work slot. The raster VS must fetch work[i],
 // then validate the persistent Instance row's slot AND generation.
+#include "gpu_simd.hlsli"
 #include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
@@ -144,13 +145,12 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // slots per wave, issuing one atomic per nonempty bin in the wave.
     [unroll] for (uint b=0u; b<3u; ++b) {
         const bool emit = command.instanceCount != 0u && target == b;
-        const uint n = WaveActiveCountBits(emit);
-        const uint rank = WavePrefixCountBits(emit);
+        const gpu::SpanSum<uint> wave = gpu::WaveSelect(emit);
         uint base = 0u;
-        if (n != 0u && WaveIsFirstLane())
-            InterlockedAdd(pc.indirect.Get().rows[pc.commandCapacity+b].indexCount, n, base);
+        if (wave.total != 0u && WaveIsFirstLane())
+            InterlockedAdd(pc.indirect.Get().rows[pc.commandCapacity+b].indexCount, wave.total, base);
         base = WaveReadLaneFirst(base);
-        if (emit && base + rank < stride)
-            pc.indirect.Get().rows[b*stride + base + rank] = command;
+        if (emit && base + wave.prefix < stride)
+            pc.indirect.Get().rows[b*stride + base + wave.prefix] = command;
     }
 }

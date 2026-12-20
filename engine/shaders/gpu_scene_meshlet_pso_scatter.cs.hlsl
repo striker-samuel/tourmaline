@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-// PSO-compacted meshlet indexed indirect draws: #301 block bases + wave ranks.
+// PSO-compacted meshlet indexed indirect draws: #301 block bases + stable ranks.
 // FirstInstance remains ORIGINAL GPU Scene submesh work slot, never the
 // compacted command ordinal. Host admission proves all four fixed bin
 // capacities before drawing; the indirect-count consumer reads exact counts.
@@ -37,7 +37,9 @@ struct Push {
     GPU_PTR_WRITE(ClusterIds) clusterIds;
 };
 GPU_PUSH(Push, pc);
-groupshared uint waveCounts[CLASSES*256u];
+#define GPU_SIMD_GROUP_SIZE 256u
+#define GPU_SIMD_BIN_COUNT CLASSES
+#include "gpu_simd_bins.hlsli"
 [numthreads(256,1,1)]
 void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     if(gid.x>=pc.blockCount || pc.blockCount>MAX_BLOCKS) return;
@@ -52,18 +54,10 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     if(inRange) c=pc.candidates.Get().rows[i];
     const uint cls=inRange?c.meta.x:0xffffffffu;
     const bool valid=cls<CLASSES && c.draw.y!=0u;
-    const uint wave=lane.x/WaveGetLaneCount();
-    uint localRank=0u;
-    [unroll] for(uint k=0u;k<CLASSES;++k) {
-        const bool selected=valid && cls==k;
-        const uint n=WaveActiveCountBits(selected);
-        const uint rank=WavePrefixCountBits(selected);
-        if(WaveIsFirstLane())waveCounts[k*256u+wave]=n;
-        if(selected)localRank=rank;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(!valid)return;
-    for(uint w=0u;w<wave;++w)localRank+=waveCounts[cls*256u+w];
+    gpu::BuildBins(lane.x, valid ? cls : 0xffffffffu);
+    if (!valid)
+        return;
+    const uint localRank = gpu::BinRank(lane.x, cls);
     const uint base=pc.blockBases.Get().values[gid.x*CLASSES+cls];
     const uint offset=pc.binOffsets[cls],capacity=pc.binCapacities[cls];
     if(offset>pc.commandCapacity || capacity>pc.commandCapacity-offset ||

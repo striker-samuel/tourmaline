@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 //
-// Atomics-free PSO compaction, pass 1/3. Count VALID indexed draws per
-// raster class (0..3) for each 256-work block. A wave leader writes a
-// private shared-memory count; a workgroup barrier publishes block totals.
+// Stable PSO compaction, pass 1/3. Count VALID indexed draws per
+// raster class (0..3) for each 256-work block. Shared masks encode the matching work IDs.
 // This shader is not used by the active renderer yet.
 #include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
@@ -37,7 +36,9 @@ struct Push {
 };
 GPU_PUSH(Push, pc);
 
-groupshared uint waveCounts[PSO_CLASSES * PSO_GROUP];
+#define GPU_SIMD_GROUP_SIZE PSO_GROUP
+#define GPU_SIMD_BIN_COUNT PSO_CLASSES
+#include "gpu_simd_bins.hlsli"
 
 [numthreads(256,1,1)]
 void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -68,20 +69,7 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                        work.identity.x != PSO_INVALID && work.identity.y != 0u &&
                        cls < PSO_CLASSES;
 
-    const uint waveSize = WaveGetLaneCount();
-    const uint wave = lane.x / waveSize;
-    [unroll]
-    for (uint c = 0u; c < PSO_CLASSES; ++c) {
-        const uint countInWave = WaveActiveCountBits(valid && cls == c);
-        if (WaveIsFirstLane())
-            waveCounts[c * PSO_GROUP + wave] = countInWave;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (lane.x < PSO_CLASSES) {
-        const uint waves = (PSO_GROUP + waveSize - 1u) / waveSize;
-        uint sum = 0u;
-        for (uint w = 0u; w < waves; ++w)
-            sum += waveCounts[lane.x * PSO_GROUP + w];
-        pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = sum;
-    }
+    gpu::BuildBins(lane.x, valid ? cls : PSO_INVALID);
+    if (lane.x < PSO_CLASSES)
+        pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = gpu::BinCount(lane.x);
 }

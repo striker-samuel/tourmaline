@@ -21,7 +21,9 @@ struct Push {
     uint reserved;
 };
 GPU_PUSH(Push, pc);
-groupshared uint waveCounts[PSO_CLASSES*256u];
+#define GPU_SIMD_GROUP_SIZE 256u
+#define GPU_SIMD_BIN_COUNT PSO_CLASSES
+#include "gpu_simd_bins.hlsli"
 [numthreads(256,1,1)]
 void mainCS(uint3 gid: SV_GroupID, uint3 lane: SV_GroupThreadID) {
     if (gid.x>=pc.blockCount || pc.blockCount>MAX_BLOCKS) return;
@@ -37,16 +39,7 @@ void mainCS(uint3 gid: SV_GroupID, uint3 lane: SV_GroupThreadID) {
     if(active) candidate=pc.candidates.Get().rows[i];
     const uint cls=active && candidate.draw.y!=0u
         ? candidate.meta.x : 0xffffffffu;
-    const uint wave=lane.x/WaveGetLaneCount();
-    [unroll] for(uint c=0u;c<PSO_CLASSES;++c) {
-        uint n=WaveActiveCountBits(cls==c);
-        if(WaveIsFirstLane())waveCounts[c*256u+wave]=n;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(lane.x<PSO_CLASSES) {
-        const uint waves=(256u+WaveGetLaneCount()-1u)/WaveGetLaneCount();
-        uint sum=0u;
-        for(uint w=0u;w<waves;++w)sum+=waveCounts[lane.x*256u+w];
-        pc.blockCounts.Get().values[gid.x*PSO_CLASSES+lane.x]=sum;
-    }
+    gpu::BuildBins(lane.x, cls);
+    if (lane.x < PSO_CLASSES)
+        pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = gpu::BinCount(lane.x);
 }

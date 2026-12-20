@@ -12,6 +12,7 @@
 // (stable within a row), which is harmless for the depth-tested mesh-shader
 // draws. The per-row group count and every group record must match the retired
 // count + scatter EXACTLY (the parity gate).
+#include "gpu_simd.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
 struct GsSceneOffsets { uint values[GS_MAX_WORK + 1u]; };
 struct GsMeshRange { uint first; uint count; };
@@ -67,15 +68,14 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     }
     // Wave-aggregated reservation: one InterlockedAdd per active wave, then
     // distribute the wave's reserved range by the lane prefix sum.
-    const uint waveSum = WaveActiveSum(n);
-    const uint wavePrefix = WavePrefixSum(n);
+    const gpu::SpanSum<uint> wave = gpu::WaveScan(n);
     uint waveBase = 0u;
-    if (WaveIsFirstLane() && waveSum != 0u)
-        InterlockedAdd(pc.taskOffsets.Get().values[pc.workCapacity], waveSum, waveBase);
+    if (WaveIsFirstLane() && wave.total != 0u)
+        InterlockedAdd(pc.taskOffsets.Get().values[pc.workCapacity], wave.total, waveBase);
     waveBase = WaveReadLaneFirst(waveBase);
     if (n == 0u)
         return;
-    const uint base = waveBase + wavePrefix;
+    const uint base = waveBase + wave.prefix;
     // Defensive only: the CPU conservative bound makes a real overflow
     // impossible, and the host never submits truncated draws (no-dropped-draws).
     if (base > pc.taskGroupCapacity || n > pc.taskGroupCapacity - base ||

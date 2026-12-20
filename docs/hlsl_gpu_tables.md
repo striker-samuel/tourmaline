@@ -95,6 +95,9 @@ barriers for subsequent readers.
 
 ## GPU Scene integration
 
+See [adaptive SIMD](adaptive_simd.md) for workgroup selection, stable bin
+ranks and temporal mask handling across physical wave widths.
+
 Opaque and transparent work selection resolve instance and mesh handles.
 Culling, raster and mesh stages reuse the shared identity checks. Packed
 work, geometry and command tables retain their original per-pass capacities.

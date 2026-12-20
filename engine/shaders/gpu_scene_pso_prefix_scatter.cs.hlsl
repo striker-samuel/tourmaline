@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 //
-// Atomics-free PSO compaction, pass 3/3. Unique destination:
-// binOffset[class] + exclusiveBlockBase + priorWaveCount + waveLocalRank.
+// Stable PSO compaction, pass 3/3. Unique destination:
+// binOffset[class] + exclusiveBlockBase + logical block rank.
 // Work order is stable inside each PSO. No global counter atomics.
 // IMPORTANT: do not enable until host indirect-count, lifetime/barriers,
 // overflow fallback and temporal/Hi-Z consumers are migrated together.
@@ -55,7 +55,9 @@ struct Push {
 };
 GPU_PUSH(Push, pc);
 
-groupshared uint waveCounts[PSO_CLASSES * PSO_GROUP];
+#define GPU_SIMD_GROUP_SIZE PSO_GROUP
+#define GPU_SIMD_BIN_COUNT PSO_CLASSES
+#include "gpu_simd_bins.hlsli"
 
 [numthreads(256,1,1)]
 void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -86,26 +88,10 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                        work.identity.x != PSO_INVALID && work.identity.y != 0u &&
                        cls < PSO_CLASSES;
 
-    const uint waveSize = WaveGetLaneCount();
-    const uint wave = lane.x / waveSize;
-    uint localRank = 0u;
-    [unroll]
-    for (uint c = 0u; c < PSO_CLASSES; ++c) {
-        const bool selected = valid && cls == c;
-        const uint countInWave = WaveActiveCountBits(selected);
-        const uint rankInWave = WavePrefixCountBits(selected);
-        if (WaveIsFirstLane())
-            waveCounts[c * PSO_GROUP + wave] = countInWave;
-        if (selected)
-            localRank = rankInWave;
-    }
-    GroupMemoryBarrierWithGroupSync();
+    gpu::BuildBins(lane.x, valid ? cls : 0xffffffffu);
     if (!valid)
-        return; // barrier is behind us; no other workgroup barriers follow
-
-    // Earlier-wave totals are shared only inside this workgroup.
-    for (uint w = 0u; w < wave; ++w)
-        localRank += waveCounts[cls * PSO_GROUP + w];
+        return;
+    const uint localRank = gpu::BinRank(lane.x, cls);
     const uint blockBase = pc.blockBases.Get().values[gid.x * PSO_CLASSES + cls];
     const uint offset = pc.binOffsets[cls];
     const uint capacity = pc.binCapacities[cls];

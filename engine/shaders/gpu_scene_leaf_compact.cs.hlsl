@@ -12,6 +12,7 @@
 // contiguous output range with one InterlockedAdd, and scatters its surviving
 // leaves. A global prefix over millions of instances is thereby a prefix over
 // far fewer workgroups.
+#include "gpu_simd.hlsli"
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
@@ -43,18 +44,12 @@ struct GpuLeafCompactPush {
 };
 GPU_PUSH(GpuLeafCompactPush, pcS);
 
-groupshared uint s_waveActive[(LEAF_COMPACT_BLOCK + 31u) / 32u];
 groupshared uint s_blockBase;
 
 [numthreads(LEAF_COMPACT_BLOCK, 1, 1)]
 void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID) {
-    // tid.x is GROUP-LOCAL (0..LEAF_COMPACT_BLOCK-1): leafIndex, the wave
-    // index, and the "thread zero" gate below all rely on that. Using
-    // SV_DispatchThreadID here double-counted gid.x*BLOCK into leafIndex,
-    // indexed s_waveActive out of bounds for groups > 0, and made only one
-    // invocation in the whole dispatch (global tid.x==0) do the atomic
-    // reservation — so only group 0 ever contributed to the counter.
-    //
+    // The local index resets once per workgroup. Leaf IDs determine
+    // ownership, so queue order between waves and groups is immaterial.
     // No in-shader counter reset: the classify stage (the dispatch before
     // this one) zeroes the counter, and the EmitGlobalMemoryBarrier between
     // the two dispatches orders that reset ahead of these InterlockedAdds.
@@ -64,44 +59,26 @@ void mainCS(uint3 tid : SV_GroupThreadID, uint3 gid : SV_GroupID) {
     if (leafIndex < pcS.counts.x && leafIndex < GpuSceneMaxSlots) {
         mask = pcS.masks.Get().masks[leafIndex];
     }
-    const bool active = mask != 0u;
+    // Count only rows we can emit. No lane may exit before the barriers.
+    GpuSceneLeaf leaf = (GpuSceneLeaf)0;
+    bool active = false;
+    if (mask != 0u)
+        active = gpu::TryLoadLive(pcS.leaves, pcS.counts.x, leafIndex, leaf);
 
-    // Wave-level exclusive prefix + count.
-    const uint wavePrefix = WavePrefixCountBits(active);
-    const uint waveActive = WaveActiveCountBits(active);
-    const uint waveIndex = tid.x / 32u;
-    if (WaveIsFirstLane()) {
-        s_waveActive[waveIndex] = waveActive;
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    // One thread reserves the block's contiguous output range.
+    const gpu::SpanSum<uint> block = gpu::UnorderedGroupSelect(tid.x, active);
     if (tid.x == 0u) {
-        uint blockActive = 0u;
-        for (uint w = 0u; w < (LEAF_COMPACT_BLOCK + 31u) / 32u; ++w)
-            blockActive += s_waveActive[w];
-        uint blockBase = 0u;
-        if (blockActive != 0u)
-            InterlockedAdd(pcS.counters.Get().activeLeafCount, blockActive, blockBase);
-        s_blockBase = blockBase;
+        uint base = 0u;
+        if (block.total != 0u)
+            InterlockedAdd(pcS.counters.Get().activeLeafCount, block.total, base);
+        s_blockBase = base;
     }
     GroupMemoryBarrierWithGroupSync();
-
     if (!active)
         return;
-
-    // Cross-wave prefix: sum the active counts of all preceding waves.
-    uint crossWavePrefix = 0u;
-    for (uint w = 0u; w < waveIndex; ++w)
-        crossWavePrefix += s_waveActive[w];
-
-    const uint outIndex = s_blockBase + crossWavePrefix + wavePrefix;
+    const uint outIndex = s_blockBase + block.prefix;
     if (outIndex >= GpuSceneMaxSlots)
         return;
-    const GpuSceneLeafRow leaf = pcS.leaves.Get().rows[leafIndex];
-    if (!gpu::IsLive(leaf))
-        return;
     GpuLeafWorkEntry entry;
-    entry.value = uint4(leafIndex, mask, leaf.value.range.x, leaf.value.range.y);
+    entry.value = uint4(leafIndex, mask, leaf.range.x, leaf.range.y);
     pcS.queue.Get().entries[outIndex] = entry;
 }
