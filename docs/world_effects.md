@@ -175,9 +175,20 @@ camera. At full storm it stays below the 5000 flakes per second graph limit.
 The alpine weight fades in from 420 metres below the authored `snowLine`
 to 120 metres above it. The terrain shader and rolling contacts share
 `terrain_snow.hlsli`. They allow powder on steeper sheltered slopes and
-leave sheer rock exposed. The descent increases snow softness by up to
-65% below the summit. Tracks are limited to 127 cm by the signed byte
-storage. Visual grain and the local contact slope can differ slightly.
+leave sheer rock exposed. The terrain is the top of the snowpack. At full
+cover, the loose layer extends 98 cm below the exposed summit and 127 cm
+below sheltered slopes. Roller load and softness determine penetration
+up to 60% of the radius and the depth of the layer. The sand limit remains
+48% of the radius. Visual grain and the local contact slope can differ
+slightly.
+
+The terrain shader estimates subsurface scattering from the snow remaining
+under each pixel. It redistributes part of the direct diffuse light around
+the smoother slope normal, with a cool forward lobe in backlight. The
+effect weakens in compacted ruts. Terrain and cloud visibility attenuate
+the scattered sunlight too. Crystal glints still use the local normal and
+direct light. This is a local approximation without an extra screen pass
+or neighbour reads.
 
 The forest descent uses three rolling pressure textures and eight
 loose snow masks. [SnowTrackStamps](../app/src/SnowTrackStamps.h)

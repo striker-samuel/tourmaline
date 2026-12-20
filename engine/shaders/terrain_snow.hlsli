@@ -21,6 +21,14 @@ inline float PowderRetention(float snowLine, float elevation)
     return 1.f - smoothstep(snowLine + 1550.f, snowLine + 2400.f, elevation);
 }
 
+// Full-cover loose depth in metres below the authored surface. Sheltered
+// slopes collect more than the exposed peak. The signed track grid stores
+// up to 127 cm of compression. Fractional snow cover is applied separately.
+inline float PowderDepth(float snowLine, float elevation)
+{
+    return .98f + .29f * PowderRetention(snowLine, elevation);
+}
+
 inline float TerrainSnowCover(float snowLine, float elevation, float up)
 {
     float retention = PowderRetention(snowLine, elevation);

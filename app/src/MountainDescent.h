@@ -120,9 +120,9 @@ class MountainDescent {
         glm::vec2 launch{};
         // Relative load over the projected contact area. The wider
         // rollers spread their weight. Deep tracks stop at the firm bed.
-        float Sink(float softness) const {
+        float Sink(float softness, float maxFraction = .48f) const {
             const float area = radius * (radius + 1.5f * halfLength);
-            return std::min({1.35f, .48f * radius, softness * mass / area});
+            return std::min({1.35f, maxFraction * radius, softness * mass / area});
         }
         float Bound() const {
             return shape == Shape::Cylinder ? std::hypot(radius, halfLength) : radius + halfLength;
@@ -306,12 +306,15 @@ class MountainDescent {
             const float slope = local.y / std::max(.15f, -local.z);
             const float stretch = std::sqrt(1 + slope * slope);
             const float snow = tour::snow::TerrainSnowCover(snowLine, y, 1.f / stretch);
+            const float powder = tour::snow::PowderDepth(snowLine, y);
             const float softness =
-                ball.sink * (1.f + .65f * tour::snow::PowderRetention(snowLine, y));
+                ball.sink * (1.35f + .90f * tour::snow::PowderRetention(snowLine, y));
             const float sand =
                 u >= sandStart ? cover.sand * glm::smoothstep(0.f, 3.f, y - SeaLevel) : 0.f;
-            // Signed centimetres in TerrainTracks put the bed at 1.27 m.
-            body.penetration = std::min(1.27f, ball.Sink(softness) * snow) + ball.Sink(.32f) * sand;
+            // Keep the surface elevation. A deeper compliant layer lets
+            // heavy rollers settle further into powder without changing sand.
+            body.penetration =
+                std::min(powder, ball.Sink(softness, .60f)) * snow + ball.Sink(.32f) * sand;
             body.contactOffset = radius * slope / stretch;
             const float support = y + radius * stretch - body.penetration;
             if (!initialized_)

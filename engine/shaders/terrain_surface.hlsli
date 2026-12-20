@@ -25,6 +25,7 @@ struct TerrainSurface
     float roughness;
     float ambientVisibility;
     float snow;
+    float scatter; // loose powder weight after compaction
 };
 
 #include "terrain_relief.hlsli"
@@ -42,6 +43,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         blade.roughness = 0.86f;
         blade.ambientVisibility = 1.0f;
         blade.snow = 0;
+        blade.scatter = 0;
         return blade;
     }
     float2 xz = IN.worldPos.xz;
@@ -76,6 +78,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.albedo = albedo;
     surface.ambientVisibility = 1.0f;
     surface.snow = 0;
+    surface.scatter = 0;
     [branch] if (pcT.reliefSettings.z != 0xffffffffu)
     {
         float4 overview = textures[NonUniformResourceIndex(pcT.reliefSettings.z)]
@@ -87,6 +90,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     ApplyTerrainRelief(surface, IN.worldPos, IN.color.rb, max(length(dxWorld), length(dyWorld)), elevation);
     [branch] if (pcT.tracks != 0)
     {
+        float powderDepth = 0.f;
         float snowLine = vk::RawBufferLoad<float>(pcT.tracks + 12u);
         if (snowLine > 0.0f)
         {
@@ -120,6 +124,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             }
             float snow = TerrainSnowCover(snowLine, elevation, N.y + 0.11f * grain.x);
             surface.snow = snow;
+            powderDepth = PowderDepth(snowLine, elevation);
             float3 powder = TerrainPowder * (1.0f + 0.055f * grain.x);
             surface.albedo = lerp(surface.albedo, powder, snow);
             surface.roughness = lerp(surface.roughness, 0.88f, snow);
@@ -128,6 +133,9 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         float3 rut = TerrainTrackSample(pcT.tracks, xz, true);
         float packed = saturate(rut.x * 5.0f);
         float bank = saturate(-rut.x * 7.0f);
+        // A compressed base scatters less than freshly heaped powder.
+        float remaining = max(0.f, powderDepth - rut.x);
+        surface.scatter = surface.snow * (1.f - exp2(-1.85f * remaining)) * (1.f - .66f * packed);
         float3 slopeChange = float3(rut.y, 0, rut.z);
         surface.normal = normalize(surface.normal + slopeChange * surface.normal.y);
         surface.shadowNormal = normalize(surface.shadowNormal + slopeChange * surface.shadowNormal.y);

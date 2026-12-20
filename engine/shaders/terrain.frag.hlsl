@@ -99,7 +99,19 @@ float4 mainPS(VSOut IN) : SV_Target0
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
     float NdotL = saturate(dot(N, L));
-    float3 sunE = env.sunColor.rgb * max(env.sunColor.w, 0.0) * NdotL;
+    // Approximate short-range subsurface transport with a normalized
+    // wrap around the smoother snow bed. Only the diffuse lobe spreads.
+    // The visibility tests also cover the band past the local terminator.
+    float3 beam = env.sunColor.rgb * max(env.sunColor.w, 0.0);
+    float3 sunE = beam * NdotL;
+    float wrap = 0.f;
+    [branch] if (ground.scatter > 0.f)
+    {
+        float bed = dot(normalize(IN.normal), L);
+        float cosine = lerp(dot(N, L), bed, .55f);
+        wrap = max(0.f, cosine + .42f) / (1.42f * 1.42f);
+    }
+    float lit = max(NdotL, wrap);
 
     // Shadow: shadowmap receive (lights[0] sun convention; the numCascades
     // guard is the pass-off switch, same as the cascade debug view).
@@ -121,7 +133,7 @@ float4 mainPS(VSOut IN) : SV_Target0
         }
         // Heightfield raymarch: min() keeps the darkest occluder without
         // double-darkening where both agree.
-        if (pcT.hfShadow >= 2 && NdotL > 0.0f && shadow > 0.0f)
+        if (pcT.hfShadow >= 2 && lit > 0.0f && shadow > 0.0f)
         {
             float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth));
@@ -149,7 +161,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     }
     // World-space transmittance also works in reflected views. It affects
     // the direct beam and snow glints, leaving indirect light alone.
-    [branch] if (frame.clouds.cloudUvScale > 0. && env.sunColor.w > 0. && NdotL * shadow > 0.)
+    [branch] if (frame.clouds.cloudUvScale > 0. && env.sunColor.w > 0. && lit * shadow > 0.)
         shadow *= CloudSunVisibility(IN.worldPos, L, frame.time, frame.clouds);
     sunE *= shadow;
 
@@ -157,7 +169,21 @@ float4 mainPS(VSOut IN) : SV_Target0
     float fogDensity;
     float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
     skyE = DistantTerrainDiffuse(frame, IN.worldPos, N, skyE);
-    float3 color = albedo * (sunE / PI + skyE * ground.ambientVisibility);
+    float3 diffuse = sunE;
+    [branch] if (ground.scatter > 0.f)
+    {
+        // Redistribute part of the existing irradiance. Backlighting
+        // favours transmission through loose, raised edges. Keep the sky
+        // term tied to the incident light so the snow cannot glow at night.
+        float3 view = (frame.cameraPos.xyz - IN.worldPos) / max(viewDepth, 1e-4f);
+        float back = saturate(dot(-view, L));
+        back *= back;
+        float3 tint = float3(.78f, .93f, 1.f);
+        float3 transmitted = beam * shadow * wrap * tint * (1.f + .74f * back * back);
+        diffuse = lerp(sunE, transmitted, .48f * ground.scatter);
+        skyE *= lerp(1.f, tint, .32f * ground.scatter);
+    }
+    float3 color = albedo * (diffuse / PI + skyE * ground.ambientVisibility);
     float2 dxSnow = ddx(IN.worldPos.xz), dySnow = ddy(IN.worldPos.xz);
     [branch] if (ground.snow > 0.0f && viewDepth < 240.0f && shadow > 0.0f)
     {

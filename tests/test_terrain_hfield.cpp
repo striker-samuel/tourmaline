@@ -92,6 +92,10 @@ int main() {
                   tour::snow::AlpineWeight(1650, 1500) > 0 &&
                   tour::snow::AlpineWeight(1650, 1770) == 1,
               "alpine cover fades below the cliff and leaves lowland grass clear");
+        Check(std::abs(tour::snow::PowderDepth(1650, 2500) - 1.27f) < 1e-5f &&
+                  std::abs(tour::snow::PowderDepth(1650, 4200) - .98f) < 1e-5f &&
+                  tour::snow::PowderDepth(1650, 3700) > tour::snow::PowderDepth(1650, 4200),
+              "sheltered powder is thicker and fits signed track centimetres");
         Check(tour::snow::TerrainSnowCover(1650, 2500, .50f) == 1 &&
                   tour::snow::TerrainSnowCover(1650, 2500, .10f) == 0 &&
                   tour::snow::TerrainSnowCover(1650, 4100, .50f) < .6f,
