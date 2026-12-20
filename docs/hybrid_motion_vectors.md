@@ -19,6 +19,10 @@ complete task and indexed depth can reuse that camera pass alone. Terrain
 keeps the absolute world-space camera matrices, including frame jitter.
 When placements or moving objects need geometry replay, it loads the
 camera result and overwrites visible mesh pixels with object motion.
+Vegetation wind moves vertices without changing the instance revision.
+A world with wind-enabled plant material therefore keeps geometry motion
+even when the static shortcut is requested. The current and previous GPU
+Scene view origins carry the matching wind times in their high W lanes.
 A smaller replay limited to dynamic overrides remains a proposal.
 
 ## Goal

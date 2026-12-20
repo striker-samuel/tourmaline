@@ -546,6 +546,7 @@ class WorldSynchronizer {
                                  maxRecords * sizeof(MeshSourceEntry), alignof(MeshSourceEntry)))
                            : nullptr;
             size_t recordCount = 0;
+            hasVegetation_ = false;
             size_t meshCount = 0;
             // Diagnostic (TOURMALINE_PHYSICAL_DIAG=1): count the draw items whose
             // mesh source is skipped, so a "held" instance can be traced to its
@@ -601,9 +602,15 @@ class WorldSynchronizer {
                 // Per-instance pipeline classification, independent of
                 // mesh sharing. Keep legacy admission until both raster
                 // and depth PSO bins are wired end-to-end.
-                if (const auto* material = world.GetMaterial(item.material);
-                    material && material->doubleSided)
-                    record.flags |= InstanceFlagDoubleSided;
+                if (const auto* material = world.GetMaterial(item.material)) {
+                    if (material->doubleSided)
+                        record.flags |= InstanceFlagDoubleSided;
+                    if (MaterialFlagsFromWord(material->values.emissiveFactor.w) &
+                        kMaterialFlagVegetation) {
+                        record.flags |= InstanceFlagVegetation;
+                        hasVegetation_ = true;
+                    }
+                }
                 // Material shader family is a BASE-MATERIAL property; bake
                 // it into the instance flags so the GPU work selector can
                 // bin ProjectLit draws into their own pipeline classes
@@ -649,6 +656,9 @@ class WorldSynchronizer {
                         record.localSphere = glm::vec4(center, radius);
                     }
                 }
+                // Local displacement is clamped in vegetation_wind.hlsli.
+                if ((record.flags & InstanceFlagVegetation) && record.localSphere.w > 0.0f)
+                    record.localSphere.w += 0.25f;
                 if (!isCellNode.empty() && isCellNode[item.node])
                     record.flags |= InstanceFlagHierarchyPrototype;
                 new (records + recordCount++) SourceRecord(record);
@@ -817,6 +827,10 @@ class WorldSynchronizer {
         revision_ = ~uint64_t(0);
         geometryRevision_ = ~uint64_t(0);
         world_ = nullptr;
+        hasVegetation_ = false;
+    }
+    [[nodiscard]] bool HasVegetation() const noexcept {
+        return hasVegetation_;
     }
     [[nodiscard]] std::vector<LeafTicket> LeafTickets(const RenderDatabase& db) const {
         return leafRegistry_.Tickets(db);
@@ -1074,6 +1088,7 @@ class WorldSynchronizer {
     size_t nodeKeyCount_ = 0, nodeKeyCapacity_ = 0;
     MeshSourceEntry* meshSources_ = nullptr; // AppArena-owned, persistent
     size_t meshSourceCount_ = 0, meshSourceCapacity_ = 0;
+    bool hasVegetation_ = false;
     SceneRegistry registry_;
 };
 

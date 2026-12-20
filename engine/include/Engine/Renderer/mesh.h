@@ -108,6 +108,8 @@ namespace tour {
 inline constexpr uint32_t kMaterialFlagReceiveContactShadows = 1u << 0;
 inline constexpr uint32_t kMaterialFlagClothSheen = 1u << 1; // Order: 1886 velvet BRDF
 inline constexpr uint32_t kMaterialFlagSkinDualLobe = 1u << 2;
+// COLOR_0 encodes trunk lever, branch flexibility and ecotope. Coverage stays in A.
+inline constexpr uint32_t kMaterialFlagVegetation = 1u << 3;
 // Receive the sun contact march's visibility (Engine/Rendergraph/
 // contact_shadow.h): off for materials that must not pick it up
 // (mirror-like surfaces, emissive props); the cascade shadow is
@@ -288,6 +290,7 @@ struct MaterialCreateInfo {
     // Opt-in fabric microfiber response, serialized in the existing flags word.
     bool clothSheen = false;
     bool skinDualLobe = false;
+    bool vegetation = false;
     // Far-LOD shading program (see ShaderLodPolicy): the farthest
     // cooked level may use the cheap vertex-lit program. DEFAULT
     // OFF — the glTF importer only derives this when the derive

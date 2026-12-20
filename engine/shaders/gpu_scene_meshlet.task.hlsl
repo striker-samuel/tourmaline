@@ -145,11 +145,15 @@ void mainAS(uint3 groupId : SV_GroupID,
         p.viewValid!=0u) {
         const GsView view=p.cullView.Get();
         const GsCluster c=pc.clusters.Get().rows[clusterId];
-        keep=SphereVisible(c.b,inst,view);
-        if (keep && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
+        const bool vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
+        float4 bound = c.b;
+        if (vegetation && bound.w > 0.0f)
+            bound.w += 0.25f; // local displacement limit in vegetation_wind.hlsli
+        keep=SphereVisible(bound,inst,view);
+        if (keep && !vegetation && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
             keep=!ConeCulled(c,inst,view);
         if (keep && temporal && pc.temporalPhase==2u && p.hizValid!=0u)
-            keep=!MeshletOccluded(c.b,inst,p);
+            keep=!MeshletOccluded(bound,inst,p);
     }
     // One writer per group. Only the matching raster class can publish.
     // Main and motion read this completed mask without repeating the tests.

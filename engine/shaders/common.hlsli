@@ -364,6 +364,7 @@ float MaterialChannelSample(float4 rgba, int channel)
 #define MATERIAL_RECEIVE_CONTACT_SHADOWS (1u << 0)
 #define MATERIAL_CLOTH_SHEEN           (1u << 1)
 #define MATERIAL_SKIN_DUAL_LOBE        (1u << 2)
+#define MATERIAL_VEGETATION           (1u << 3)
 
 struct MaterialsBuffer
 {

@@ -1234,6 +1234,12 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
         if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
             mat.skinDualLobe = f->second.Get<bool>();
     }
+    if (auto it = m.extensions.find("SMVK_materials_vegetation");
+        it != m.extensions.end() && it->second.IsObject()) {
+        const auto& obj = it->second.Get<tinygltf::Value::Object>();
+        if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
+            mat.vegetation = f->second.Get<bool>();
+    }
 
     // KHR_materials_pbrSpecularGlossiness fallback (FBX2glTF assets such as
     // Bistro: 234/254 materials carry ONLY this extension, no core
@@ -1791,6 +1797,7 @@ tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.translucency = mat.translucency;
     ci.clothSheen = mat.clothSheen;
     ci.skinDualLobe = mat.skinDualLobe;
+    ci.vegetation = mat.vegetation;
     // Far-LOD shading program (see ShaderLodPolicy): DEFAULT OFF — the
     // derivation only runs when the derive config opts in
     // (DeriveConfig::shaderLods / setDeriveShaderLods). The cheap
@@ -3384,6 +3391,7 @@ size_t BuildFromMeshAsset(
         info.translucency = m.info.translucency;
         info.clothSheen = m.info.clothSheen;
         info.skinDualLobe = m.info.skinDualLobe;
+        info.vegetation = m.info.vegetation;
         auto loadTex = [&](const smvk::assets::MaterialAsset::TexRef& t,
                            smvk::TextureHandle& slot) {
             if (t.path.empty())

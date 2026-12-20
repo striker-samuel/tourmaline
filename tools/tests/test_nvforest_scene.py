@@ -11,6 +11,7 @@ try:
     try:
         import nvforest_scene as forest
         from nvforest_scene import np
+        import vegetation_textures as textures
     except ModuleNotFoundError as e:
         if e.name not in {"cv2", "numpy"}:
             raise
@@ -111,6 +112,61 @@ class ForestTests(unittest.TestCase):
             self.assertEqual(
                 doc["buffers"][0]["byteLength"], path.with_suffix(".bin").stat().st_size
             )
+
+    def test_detail_lods_and_branch_contrast(self):
+        paths = [Path(p) for p in ("SM_Pine_1", "Oak", "Birch", "Shrub", "Cornus", "Ivy")]
+        groups = dict(large=[0, 1], medium=[2], small=[3], groundcover=[4, 5])
+        np.testing.assert_array_equal(
+            forest.detail_radii(paths, groups, False), [0, 52, 24, 11, 0, 11]
+        )
+        np.testing.assert_array_equal(
+            forest.detail_radii(paths, groups, True), [60, 0, 0, 0, 0, 0]
+        )
+        alpha = np.ones((128, 128), "f")
+        green = np.full((128, 128), 120, "u1")
+        np.testing.assert_allclose(forest.crown_detail(alpha, green), 0, atol=1e-5)
+        alpha[:, 60:68] = 0
+        detail = forest.crown_detail(alpha, green)
+        self.assertLess(detail[64, 64], 0)
+        self.assertGreater(detail[64, 80], 0)
+
+    def test_packed_surface_and_coverage(self):
+        image = np.zeros((4, 8, 4), dtype="u1")
+        image[1, 3] = (35, 156, 80, 196)
+        image[1, 4] = (95, 55, 80, 255)
+        base, normal, packed = textures.pack_tile(image)
+        np.testing.assert_array_equal(image[:, :, 3], base[:, :, 3])
+        self.assertGreater(packed[1, 3, 0], packed[1, 4, 0])
+        self.assertGreater(packed[1, 3, 3], packed[1, 4, 3])
+        self.assertTrue(np.all(normal[:, :, 0] > 127))
+        inputs = {k: np.full(image.shape[:2], v, "u1") for k, v in
+                  zip(("transmission", "roughness", "ao", "tint"), (4, 12, 72, 81))}
+        with TemporaryDirectory() as folder:
+            paths = textures.write_set(Path(folder) / "Leaf", image, tile_size=4, **inputs)
+            read = lambda p: textures.cv2.imread(str(p), textures.cv2.IMREAD_UNCHANGED)
+            self.assertEqual(read(paths[2])[0, 0].tolist(), [4, 12, 72, 81])
+            # Padding on either side of a tile boundary must not pick up its neighbour.
+            self.assertEqual(read(paths[0])[2, 3].tolist(), [35, 156, 80, 0])
+            self.assertEqual(read(paths[0])[2, 4].tolist(), [95, 55, 80, 0])
+        with self.assertRaises(ValueError):
+            textures.pack_tile(image, roughness=image[:1, :, 0])
+
+    def test_plant_metadata(self):
+        height = np.array([-1, 0, 3, 48, 80])
+        channels = forest.wind_channels(height, 0.8, 0.43)
+        np.testing.assert_allclose(48 * channels[:, 0] ** 2, np.clip(height, 0, 48))
+        np.testing.assert_allclose(channels[:, 3], 1)
+        with TemporaryDirectory() as folder:
+            model = forest.Model(Path(folder) / "Tree.gltf")
+            leaves = model.plant_material("Leaves")
+            bark = model.plant_material("Wood", bark=True)
+            model.save()
+            for material in (leaves, bark):
+                m = model.doc["materials"][material]
+                self.assertTrue(m["extensions"]["SMVK_materials_vegetation"]["enabled"])
+                self.assertEqual(m["pbrMetallicRoughness"]["metallicFactor"], 0)
+                self.assertEqual("metallicRoughnessTexture" in m["pbrMetallicRoughness"],
+                                 material == leaves)
 
     def test_oriented_twig_and_sliced_canopy(self):
         if raster is None:

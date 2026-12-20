@@ -92,6 +92,7 @@ inline constexpr uint32_t InstanceFlagHighlight = 1u << 18;    // debug: rasterC
 // A source prototype stays in the persistent table for mesh registration and
 // fallback. Only hierarchical expansion suppresses this copy (see its HLSL).
 inline constexpr uint32_t InstanceFlagHierarchyPrototype = 1u << 19;
+inline constexpr uint32_t InstanceFlagVegetation = 1u << 20;
 
 // Combined override mask (the "is any override set" query).
 inline constexpr uint32_t kInstanceOverrideMask =

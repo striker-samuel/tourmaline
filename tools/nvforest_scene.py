@@ -167,7 +167,19 @@ def river_blob(points):
     return struct.pack("<4sIff", b"TRV1", len(flow), 1.35, 0.38) + flow.tobytes()
 
 
-def terrain(folder, source, scene, height, density, banks):
+def habitat_map(source, scene, banks):
+    """The same heath and wetland weights feed terrain and tree pigmentation."""
+    spec = scene["terrain"]["geometry"]["maps"]["attributes"]
+    path = source / next(m["file"] for m in spec if m["channels"].get("r") == "road")
+    attr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    attr = cv2.resize(attr, (8192, 8192), interpolation=cv2.INTER_AREA)
+    roi, wetness = banks
+    attr[roi][:, :, 0] = np.maximum(attr[roi][:, :, 0], wetness)
+    attr[roi][:, :, 2] = np.minimum(attr[roi][:, :, 2], 255 - wetness)
+    return attr
+
+
+def terrain(folder, source, scene, height, density, attr):
     folder.mkdir(parents=True, exist_ok=True)
     span = float(height.max())
     write(
@@ -200,13 +212,6 @@ palette.shallows.wetland=75634f,0.52
             image = np.zeros((1024, 1024, 4), dtype="u1")
             image[:, :, 2], image[:, :, 1] = q >> 8, q & 255
             png(folder / f"h_{x:02}_{z:02}.png", image)
-    spec = scene["terrain"]["geometry"]["maps"]["attributes"]
-    path = source / next(m["file"] for m in spec if m["channels"].get("r") == "road")
-    attr = cv2.imread(str(path), cv2.IMREAD_COLOR)
-    attr = cv2.resize(attr, (8192, 8192), interpolation=cv2.INTER_AREA)
-    roi, wetness = banks
-    attr[roi][:, :, 0] = np.maximum(attr[roi][:, :, 0], wetness)
-    attr[roi][:, :, 2] = np.minimum(attr[roi][:, :, 2], 255 - wetness)
     for z in range(32):
         for x in range(32):
             region = np.s_[z * 256 : (z + 1) * 256, x * 256 : (x + 1) * 256]
@@ -355,11 +360,26 @@ def crown_shell(bounds, coords):
     return vertices, uv
 
 
+def wind_channels(height, tip, habitat):
+    """Pack height above root, compliance, heath-to-wetland tint and coverage."""
+    h, t, e = np.broadcast_arrays(height, tip, habitat)
+    return np.stack((np.sqrt(np.clip(h / 48, 0, 1)), np.clip(t, 0, 1),
+                     np.clip(e, 0, 1), np.ones_like(h)), axis=-1).astype("f")
+
+
+def crown_detail(coverage, green):
+    """Extract bands that survive minification into a 15-60 pixel crown."""
+    signal = coverage * (0.56 + green.astype("f") / 255)
+    local = cv2.GaussianBlur(signal, (0, 0), 5.0)
+    broad = cv2.GaussianBlur(signal, (0, 0), 18.0)
+    return np.clip((local - broad) * 3.8, -0.65, 0.48)
+
+
 def plant_atlas(plants, folder, layered):
     """Build matching UV tables for distant crowns and nearby sliced models."""
     cols, size = (16, 256) if layered else (8, 512)
     atlas = np.zeros((4096, 4096, 4), dtype="u1")
-    normals = np.empty((2048, 2048, 3), "u1")
+    normals = np.empty((4096, 4096, 3), "u1")
     normals[:] = (255, 128, 128)
     planes, coords, slot = [], [], 0
     for bounds, views in plants:
@@ -391,23 +411,28 @@ def plant_atlas(plants, folder, layered):
                 fine = cv2.GaussianBlur(coverage, (0, 0), 1.45)
                 coarse = cv2.GaussianBlur(coverage, (0, 0), size / 54)
                 relief = 2.8 * fine + size * 0.035 * coarse
+                opacity = coverage * 1.18
+                if not layered:
+                    # At small screen sizes a binary union fills nearly every
+                    # hole. Emphasize branch-scale gaps and retain the stem.
+                    branch = crown_detail(coverage, img[:, :, 1])
+                    relief += 12.0 * branch
+                    opacity = coverage * np.clip(0.75 + branch, 0.12, 1.22)
+                    bark = img[:, :, 2] >= img[:, :, 1]
+                    opacity[bark] = coverage[bark] * 1.18
                 gy, gx = np.gradient(relief)
                 tangent = np.dstack((np.ones_like(gx), gy, -gx))
                 tangent /= np.linalg.norm(tangent, axis=2, keepdims=True)
                 modulation = (1.13 - 0.32 * coarse + 0.57 * (fine - coarse))[:, :, None]
                 if not layered:
+                    modulation *= np.clip(1.05 + branch[:, :, None] * 0.92, 0.57, 1.44)
                     # Mimic the shade of the upper canopy on the lower boughs.
                     modulation *= np.linspace(1.38, 0.82, len(img))[:, None, None]
                 img[:, :, :3] = np.clip(img[:, :, :3] * modulation, 0, 255)
-                img[:, :, 3] = np.minimum(a[:, :, 0] * 1.18, 255)
+                img[:, :, 3] = np.minimum(opacity * 255, 255)
                 u, v = (slot % cols) * size + 4, (slot // cols) * size + 4
                 atlas[v : v + size - 8, u : u + size - 8] = img
-                tile = cv2.resize(
-                    tangent, ((size - 8) // 2,) * 2, interpolation=cv2.INTER_AREA
-                )
-                normals[v // 2 : (v + size - 8) // 2, u // 2 : (u + size - 8) // 2] = (
-                    tile + 1
-                ) * 127.5
+                normals[v : v + size - 8, u : u + size - 8] = (tangent + 1) * 127.5
                 slot += 1
                 corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], dtype="f")
                 uvs.append((corners * (size - 8) + [u, v]) / 4096)
@@ -425,8 +450,9 @@ def plant_atlas(plants, folder, layered):
         planes.append(positions)
         coords.append(np.vstack(uvs))
     label = "Branches" if layered else "Canopy"
-    png(folder / (label + ".png"), atlas)
-    png(folder / (label + "Normal.png"), normals)
+    from vegetation_textures import write_set
+
+    write_set(folder / label, atlas, tile_size=size, normal=normals)
     return np.array(planes, "f"), np.array(coords, "f")
 
 
@@ -447,11 +473,22 @@ class Model:
         }
         self.blob = path.with_suffix(".bin").open("wb")
         for label in ("Canopy", "Branches"):
-            index = self.material(label, label + ".png", True)
+            index = self.plant_material(label)
             self.doc["materials"][index]["doubleSided"] = label == "Branches"
-            self.doc["materials"][index]["normalTexture"] = {
-                "index": self.texture(label + "Normal.png")
-            }
+
+    def plant_material(self, label, *, bark=False):
+        index = self.material(label, label + ".png", not bark)
+        material = self.doc["materials"][index]
+        material.setdefault("extensions", {})["SMVK_materials_vegetation"] = {"enabled": True}
+        if "SMVK_materials_vegetation" not in self.doc["extensionsUsed"]:
+            self.doc["extensionsUsed"].append("SMVK_materials_vegetation")
+        if not bark:
+            material["extensions"]["SMVK_materials_translucency"]["factor"] = 0.78
+            material["normalTexture"] = {"index": self.texture(label + "Normal.png")}
+            pbr = material["pbrMetallicRoughness"]
+            pbr["roughnessFactor"] = 1.0
+            pbr["metallicRoughnessTexture"] = {"index": self.texture(label + "Surface.png")}
+        return index
 
     def texture(self, image):
         i = len(self.doc["images"])
@@ -476,7 +513,7 @@ class Model:
             }
         )
         if mask:
-            self.doc["extensionsUsed"] = ["SMVK_materials_translucency"]
+            self.doc.setdefault("extensionsUsed", ["SMVK_materials_translucency"])
             self.doc["materials"][i]["extensions"] = {
                 "SMVK_materials_translucency": {"factor": 0.32}
             }
@@ -500,12 +537,14 @@ class Model:
         self.doc["accessors"].append(desc)
         return item
 
-    def mesh(self, label, material, pos, norm, uv, indices, *, instanced=False):
+    def mesh(self, label, material, pos, norm, uv, indices, *, instanced=False, colors=None):
         attrs = {
             "POSITION": self.accessor(pos),
             "NORMAL": self.accessor(norm),
             "TEXCOORD_0": self.accessor(uv),
         }
+        if colors is not None:
+            attrs["COLOR_0"] = self.accessor(colors)
         i = len(self.doc["meshes"])
         self.doc["meshes"].append(
             {
@@ -697,38 +736,63 @@ def vegetation(model, points, atlases):
                 coords[ids].reshape(-1, 2),
                 indices,
                 instanced=True,
+                colors=wind_channels(p[:, :, 1] - rows[:, 1:2], 0.28 if lod else 0.0,
+                                     rows[:, 7:8]).reshape(-1, 4),
             )
             model.instance(mesh, label, origin)
 
 
-def close_pines(model, source, paths, points):
-    """Preserve the nearest trunks, branches and individual oriented twig clusters."""
+def detail_radii(paths, categories, pine):
+    # Cornus has hundreds of unique one-off elements instead of repeated
+    # twig templates. Keep its three-layer representation.
+    limits = np.zeros(len(paths), dtype="f")
+    for group, radius in (("large", 52), ("medium", 24), ("small", 11), ("groundcover", 11)):
+        for i in categories[group]:
+            name = paths[i].stem
+            if name.startswith("SM_Pine_") == pine and "Cornus" not in name:
+                limits[i] = 60 if pine else radius
+    return limits
+
+
+def close_plants(model, source, paths, points, categories, *, pine):
+    """Project individual source twigs, retaining each attachment and rotation."""
     import xml.etree.ElementTree as ET
 
     from nvforest_plants import meshes, raster, texture
 
-    close = (points[:, 6] < 60) & np.isin(
-        points[:, 3],
-        [i for i, path in enumerate(paths) if path.stem.startswith("SM_Pine_")],
-    )
+    from vegetation_textures import write_set
+
+    # The source conifers contain hundreds of unique needle clusters. Broadleaf
+    # models reuse a smaller set, so spend the extra space on visible detail.
+    limits = detail_radii(paths, categories, pine)
+    close = points[:, 6] < np.take(limits, points[:, 3].astype(int))
     if not close.any():
         return points
-    side, cell = 4096, 88
+    side, cell = (4048, 88) if pine else (4032, 192)
     atlas = np.zeros((side, side, 4), dtype="u1")
     slot = 0
-    leaves = model.material("Pine twigs", "Twigs.png", True)
-    wood = model.material("Pine bark", "Bark.png", False)
+    label = "Twigs" if pine else "Broadleaf"
+    leaves = model.plant_material(label)
+    woods = {}
     for species in np.unique(points[close, 3].astype(int)):
         path = source / "biome" / paths[species]
         tree = ET.parse(path)
         mats = {int(m.get("ID")): m for m in tree.iter("Material")}
-        bark = next(k for k, m in mats.items() if "PineBark" in m[0].get("File"))
-        needles = next(k for k, m in mats.items() if "Pine_Atlas" in m[0].get("File"))
-        png(model.path.parent / "Bark.png", texture(path.parent, mats[bark])[:, :, :3])
-        tex = texture(path.parent, mats[needles])
+        leaf = int(next(tree.iter("Mesh")).get("Material"))
+        wood = None
+        bark = next((k for k in mats if k != leaf), None)
+        if bark is not None:
+            key = mats[bark][0].get("File")
+            if key not in woods:
+                name = ("PineBark" if pine else "TreeBark") + str(len(woods))
+                bark_img = texture(path.parent, mats[bark])[:, :, :3]
+                png(model.path.parent / (name + ".png"), bark_img)
+                woods[key] = model.plant_material(name, bark=True)
+            wood = woods[key]
+        tex = texture(path.parent, mats[leaf])
         twigs, texcoords, branches, bark_uvs = [], [], [], []
         for mat, xyz, uv, indices, matrices in meshes(tree):
-            if mat != needles:
+            if mat != leaf:
                 # Cluster wood vertices at 5 cm. Discard faces that collapsed.
                 p = np.rint(xyz[indices] / 0.05) * 0.05
                 valid = np.any(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
@@ -745,7 +809,7 @@ def close_pines(model, source, paths, points):
                 continue
             for axis in (0, 1):
                 if slot >= (side // cell) ** 2:
-                    raise ValueError("Too many nearby pine templates for the atlas")
+                    raise ValueError(f"Too many nearby {label} templates for the atlas")
                 u, v = slot % (side // cell) * cell, slot // (side // cell) * cell
                 slot += 1
                 color = atlas[None, v : v + cell, u : u + cell]
@@ -778,6 +842,8 @@ def close_pines(model, source, paths, points):
             (wood, branches, bark_uvs),
             (leaves, twigs, texcoords),
         ):
+            if not positions:
+                continue
             p = np.vstack(positions)[:, [0, 2, 1]]
             if material == wood:
                 idx = np.arange(len(p), dtype="u4").reshape(-1, 3)[:, ::-1]
@@ -797,14 +863,30 @@ def close_pines(model, source, paths, points):
                 normals[:, 1] = 1.0
                 uv = np.vstack(uvs)
             normals /= np.maximum(1e-6, np.linalg.norm(normals, axis=1, keepdims=True))
-            label = f"{path.stem}_{material}"
-            mesh = model.mesh(label, material, p, normals, uv, idx, instanced=True)
-            for j, (x, y, z, _, angle, scale, _) in enumerate(
-                points[close & (points[:, 3] == species)]
-            ):
-                model.instance(mesh, f"{label}_{j}", (x, y, z), -angle, scale)
-            print(label, idx.size // 3, "triangles", flush=True)
-    png(model.path.parent / "Twigs.png", atlas)
+            tag = f"{path.stem}_{material}"
+            group = points[close & (points[:, 3] == species)]
+            # Weight outer twigs toward their child joint. Keep attachment
+            # points on the same trunk motion as the corresponding wood.
+            radial = np.linalg.norm(p[:, [0, 2]], axis=1)
+            flexibility = 0
+            if material != wood:
+                extent = max(0.1, np.percentile(radial, 75))
+                flexibility = np.clip(radial / extent, 0, 1)
+            # Share the detailed prototype within each ecotope, not across
+            # opposite ends of the heath-to-wetland colour ramp.
+            zones = np.digitize(group[:, 7], [0.33, 0.67])
+            for zone in np.unique(zones):
+                members = group[zones == zone]
+                colors = wind_channels(p[:, 1], flexibility, members[:, 7].mean())
+                name = f"{tag}_habitat{zone}"
+                mesh = model.mesh(
+                    name, material, p, normals, uv, idx, instanced=True, colors=colors
+                )
+                for j, (x, y, z, _, angle, scale, _, _) in enumerate(members):
+                    model.instance(mesh, f"{name}_{j}", (x, y, z), -angle, scale)
+            print(tag, idx.size // 3, "triangles", flush=True)
+    print(label, slot, "twig projections", flush=True)
+    write_set(model.path.parent / label, atlas, tile_size=cell)
     return points[~close]
 
 
@@ -1008,8 +1090,9 @@ def project(source, output, importer, cache, reuse_terrain=False):
     banks = cut_river(height, density, course)
     view = camera(scene, height)
     print("Entry view", view, flush=True)
+    attr = habitat_map(source, scene, banks)
     if not reuse_terrain:
-        terrain(folder, source, scene, height, density, banks)
+        terrain(folder, source, scene, height, density, attr)
         (folder / "rivers.bin").write_bytes(river_blob(course))
     descriptor = folder / "Forest.terrain"
     meta = folder / "Forest.terrain.meta"
@@ -1032,7 +1115,14 @@ def project(source, output, importer, cache, reuse_terrain=False):
     )
     print("Total plant placements", len(points), flush=True)
     surfaces(folder, source, scene, points, species, height)
-    points = close_pines(model, source, paths, points)
+    # Read the same wetland and heath weights as the terrain ecotopes.
+    wet = sample(attr[:, :, 0], x, z) / 255
+    heath = sample(attr[:, :, 2], x, z) / 255
+    tint = 0.5 + 0.5 * (np.minimum(wet, 1 - heath) - heath)
+    points = np.column_stack((points, tint + 0.085 * np.sin(points[:, 4] * 3)))
+    del attr
+    for pine in (True, False):
+        points = close_plants(model, source, paths, points, species, pine=pine)
     vegetation(model, points, atlases)
     ground_props(model, source, scene, height, density)
     rock = next(

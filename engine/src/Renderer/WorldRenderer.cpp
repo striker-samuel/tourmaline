@@ -18595,7 +18595,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_gpuSceneRasterView.Publish(*m_context,
                                              fb.frameIndex,
                                              frameData.viewProj,
-                                             glm::dvec3(m_cameraPositioner.cameraPosition_));
+                                             glm::dvec3(m_cameraPositioner.cameraPosition_),
+                                             frameData.time);
         // EDGE report (see m_gpuScenePublishFailureReported): the direct /
         // indexed path carries the scene while publication is down, so this
         // is a state change worth ONE line, never a per-frame stream.
@@ -23746,11 +23747,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // Terrain seeds camera motion from this same depth. A mixed view
         // also needs coverage of all indexed draws outside the meshlets.
         const bool completeTaskDepth =
-            s_gpuSceneMotion && taskDepth.CoversAllGpuGeometry() && m_passes.forwardPlusPrepass &&
-            !placementCount && !m_hierarchyRenderActive && !cullingFrozen &&
-            m_gpuSceneRasterLegacyCount == 0 && m_gpuSceneRasterHeldCount == 0 &&
-            m_transparentMode == tour::TransparentMode::Blended && m_gpuSceneDatabaseReady &&
-            m_world;
+            s_gpuSceneMotion && !m_gpuSceneSync.HasVegetation() &&
+            taskDepth.CoversAllGpuGeometry() && m_passes.forwardPlusPrepass && !placementCount &&
+            !m_hierarchyRenderActive && !cullingFrozen && m_gpuSceneRasterLegacyCount == 0 &&
+            m_gpuSceneRasterHeldCount == 0 && m_transparentMode == tour::TransparentMode::Blended &&
+            m_gpuSceneDatabaseReady && m_world;
         const bool completeStaticDepth =
             completeTaskDepth && m_motionSnapshotWorld == m_world &&
             m_motionSnapshotInstances == m_gpuSceneDatabase.instances.Revision() &&
@@ -23763,9 +23764,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const bool motionDepthStaticEnabled =
             motionPin ? std::atoi(motionPin) != 0 : completeStaticDepth;
         const bool staticMotionOnly =
-            motionDepthStaticEnabled && m_world && m_prevGpuSceneViewValid &&
-            !m_gpuSceneAnyInstanceChanged && m_gfxRenderer.State().skinDeformedBda == 0 &&
-            stableTopology && (!m_hierarchyRenderActive || stableHierarchy);
+            motionDepthStaticEnabled && !m_gpuSceneSync.HasVegetation() && m_world &&
+            m_prevGpuSceneViewValid && !m_gpuSceneAnyInstanceChanged &&
+            m_gfxRenderer.State().skinDeformedBda == 0 && stableTopology &&
+            (!m_hierarchyRenderActive || stableHierarchy);
         // Camera velocity covers every static terrain/placement pixel. Replay
         // still overwrites visible scene objects with their own transform history.
         bool motionSeeded = false;
@@ -27851,6 +27853,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             glm::mat4(glm::dmat4(frameData.viewProj) * translated);
         m_prevGpuSceneViewData.origin =
             tour::SplitDoubleFloat(glm::dvec3(m_cameraPositioner.cameraPosition_));
+        m_prevGpuSceneViewData.origin.high.w = frameData.time;
         m_prevGpuSceneViewValid = true;
     }
     // One-shot motion-vector validation dump (TOURMALINE_MOTION_DUMP=path):

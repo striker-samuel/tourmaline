@@ -81,8 +81,12 @@ masked foliage into spatial meshes. Distant crowns use inclined projections
 with outward-facing normals, varying height and leaf backlighting. Near
 the entry (100 metres) and along the river corridor, cross sections of
 the source plants add depth.
-Pines within 60 metres use simplified wood meshes and individually oriented
-twig cards. Rocks, grass, fallen branches, ferns, nettles and sprouts near
+Near the entry, conifers within 60 metres and large broadleaf trees within
+52 metres use separate wood meshes and paired projections of individual
+twig templates. Saplings use this representation within 24 metres, small
+maples and brambles within 11. Cornus retains its sliced representation.
+Every twig keeps its source attachment, rotation, colour and cutout.
+Rocks, grass, fallen branches, ferns, nettles and sprouts near
 the entry use source glTF geometry, including the supplied normal and
 packed material maps where present. Grove vertices are local to the cell
 so the streamer measures distance to that grove. The glTF extension
@@ -95,6 +99,56 @@ the large alpha atlases can cause expensive opacity micromap and ray scene
 rebuilds. This choice increases the initial texture allocation. Ray queries
 provide additional sunlight visibility on supported GPUs. The terrain
 also receives cascaded shadows and uses its heightfield for distant ridges.
+
+## Foliage textures and wind
+
+The general-purpose offline packer needs NumPy and OpenCV. For example,
+to assemble a plant from your own maps, run
+
+```powershell
+python tools/vegetation_textures.py leaves.png output/Leaf --normal normal.png --opacity opacity.png --roughness roughness.png --ao ao.png --transmission transmission.png --tint tint.png
+```
+
+All optional maps share the base resolution. Omitted maps use the source
+alpha, colour and local density to estimate detail. For a grid atlas, use
+`--tile-size` in pixels to limit dilation and filtering to each square.
+Keep the source and output prefixes distinct.
+
+| Texture | Colour space | Channels in RGB order |
+| --- | --- | --- |
+| Leaf.png | sRGB, linear alpha | Base colour and coverage |
+| LeafNormal.png | Linear | Tangent normal |
+| LeafSurface.png | Linear | Ambient occlusion, roughness, transmission, tint mask |
+
+The arrangement keeps the alpha test in a single base texture read.
+Bind the surface as the glTF metallic-roughness map with metallic factor 0,
+roughness factor 1 and the normal map in its normal slot. Set
+`SMVK_materials_vegetation.enabled` to true and use
+`SMVK_materials_translucency.factor` to scale the transmission mask.
+The importer writes `vegetation=1` to the material. Bark uses the same
+wind flag with no transmission. The distant atlas enhances branch-scale
+contrast before mip generation to preserve gaps in the crown.
+
+`COLOR_0` carries the square root of local height divided by 48 metres
+(sqrt(height / 48)), branch weight, habitat and coverage. Zero height pins
+the roots. The blue channel runs from dry heath through meadow to wetland.
+It comes from the same world masks as terrain at conversion time. Nearby
+meshes share a prototype per species and habitat band. The tint mask
+protects wood and stems. Reconvert to pick up habitat edits.
+
+GPU Scene evaluates two analytic wind joints per close vertex. Between
+25 and 48 metres, the branch rotation blends into a single sway. Wind
+fades from 115 to 180 metres and costs no trigonometry beyond that point.
+Mesh and indexed draws share the same deformation for depth, lighting,
+motion and directional cascade rasterization. The previous camera carries
+the previous time sample. Instances and meshlets allow 25 cm of local
+motion. Raster shadow caching and static camera-only motion are disabled
+while animated vegetation is present. The breeze is procedural and has
+a fixed direction. Ray tracing and collision retain the rest pose.
+
+The design draws on the public [GDC vegetation presentation](https://www.gdcvault.com/play/1025530/).
+The converter uses the installed forest pack. No game textures or tools
+from Guerrilla are needed.
 
 ## River and spline placement
 
@@ -161,5 +215,5 @@ source layer uses up to 12 resident tiles and the regular shadow draws.
 
 These distances are fixed at import. Moving the camera or painting density
 does not regenerate the forest. Close views away from the entry can reveal
-flat silhouettes. The project omits the aircraft, audio, animation, dynamic
+flat silhouettes. The project omits the aircraft, audio, source animation, dynamic
 lights and the sample's custom renderer.

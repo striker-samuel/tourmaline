@@ -12,6 +12,7 @@
 #include "gpu_scene.hlsli"
 #include "double_float.hlsli"
 #include "gpu_platform.hlsli"
+#include "vegetation_wind.hlsli"
 
 #define GPU_SCENE_RASTER_MAX_WORK 1048576u
 #define GPU_SCENE_RASTER_MAX_INSTANCES 4194304u
@@ -86,10 +87,13 @@ VSOut mainVS(VSIn IN) {
     const float3 a = inst.basisX.xyz;
     const float3 b = inst.basisY.xyz;
     const float3 c = inst.basisZ.xyz;
-    const float3 relative = DoubleFloatRelative(
+    float3 relative = DoubleFloatRelative(
         inst.worldPosition, pcMV.view.Get().origin) +
         a * IN.position.x + b * IN.position.y + c * IN.position.z;
 
+    const bool vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
+    if (vegetation)
+        relative = WindVertex(relative, pcMV.view.Get().origin, IN.color.rg, b);
     OUT.pos = mul(pcMV.view.Get().relativeViewProjection, float4(relative, 1.0f));
     // Default zero motion (first frame / no history): prevClip == pos.
     OUT.prevClip = OUT.pos;
@@ -104,9 +108,11 @@ VSOut mainVS(VSIn IN) {
     if ((pcMV.prevValid & 2u) != 0u && slot >= pcMV.prevSlots) {
         // Expanded slots are transient. The placement is static across a
         // stable topology, so reproject this vertex with the previous eye.
-        const float3 prevRelative = DoubleFloatRelative(
+        float3 prevRelative = DoubleFloatRelative(
             inst.worldPosition, pcMV.prevView.Get().origin) +
             a * IN.position.x + b * IN.position.y + c * IN.position.z;
+        if (vegetation)
+            prevRelative = WindVertex(prevRelative, pcMV.prevView.Get().origin, IN.color.rg, b);
         OUT.prevClip = mul(pcMV.prevView.Get().relativeViewProjection,
                            float4(prevRelative, 1.0f));
     } else if ((pcMV.prevValid & 1u) != 0u && slot < pcMV.prevSlots) {
@@ -115,9 +121,11 @@ VSOut mainVS(VSIn IN) {
             const float3 pa = prev.basisX.xyz;
             const float3 pb = prev.basisY.xyz;
             const float3 pc_ = prev.basisZ.xyz;
-            const float3 prevRelative = DoubleFloatRelative(
+            float3 prevRelative = DoubleFloatRelative(
                 prev.worldPosition, pcMV.prevView.Get().origin) +
                 pa * IN.position.x + pb * IN.position.y + pc_ * IN.position.z;
+            if (vegetation)
+                prevRelative = WindVertex(prevRelative, pcMV.prevView.Get().origin, IN.color.rg, pb);
             OUT.prevClip = mul(
                 pcMV.prevView.Get().relativeViewProjection, float4(prevRelative, 1.0f));
         }

@@ -615,7 +615,8 @@ class RasterViewPublisher {
     [[nodiscard]] bool Publish(smvk::ResourceManager& ctx,
                                uint32_t flight,
                                const glm::mat4& worldViewProjection,
-                               const glm::dvec3& cameraWorld) {
+                               const glm::dvec3& cameraWorld,
+                               float windTime = 0.0f) {
         if (flight >= Flights)
             return false;
         if (buffers_[flight].empty()) {
@@ -630,6 +631,9 @@ class RasterViewPublisher {
         RasterViewData view{};
         view.relativeViewProjection = glm::mat4(glm::dmat4(worldViewProjection) * translated);
         view.origin = tour::SplitDoubleFloat(cameraWorld);
+        // Only xyz participate in double-float math. Shadow and previous
+        // views carry their matching animation sample in the same lane.
+        view.origin.high.w = windTime;
         ctx.UploadDataToBuffer(buffers_[flight],
                                &view,
                                sizeof(view),

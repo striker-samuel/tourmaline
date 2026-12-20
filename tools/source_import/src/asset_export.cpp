@@ -614,6 +614,7 @@ void WriteMaterialAsset(const std::filesystem::path& path,
         o << "translucency=" << m.info.translucency << "\n";
     o << "clothSheen=" << (m.info.clothSheen ? 1 : 0) << "\n";
     o << "skinDualLobe=" << (m.info.skinDualLobe ? 1 : 0) << "\n";
+    o << "vegetation=" << (m.info.vegetation ? 1 : 0) << "\n";
     const char* shading = (m.info.shadingModel == tour::ShadingModel::Unlit)    ? "unlit"
                           : (m.info.shadingModel == tour::ShadingModel::Masked) ? "masked"
                                                                                 : "lit";
@@ -732,6 +733,8 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.clothSheen = std::atoi(val.c_str()) != 0;
         else if (key == "skinDualLobe")
             out.info.skinDualLobe = std::atoi(val.c_str()) != 0;
+        else if (key == "vegetation")
+            out.info.vegetation = std::atoi(val.c_str()) != 0;
         else if (key == "shading") {
             if (val == "unlit")
                 out.info.shadingModel = tour::ShadingModel::Unlit;
@@ -1628,6 +1631,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         m.info.translucency = mat.translucency;
         m.info.clothSheen = mat.clothSheen;
         m.info.skinDualLobe = mat.skinDualLobe;
+        m.info.vegetation = mat.vegetation;
         m.info.normalScale = mat.normalTex ? mat.normalTex->scaleOrStrength : 1.0f;
         m.info.occlusionStrength = mat.occlusionTex ? mat.occlusionTex->scaleOrStrength : 1.0f;
 
@@ -2761,6 +2765,7 @@ tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& clus
     info.translucency = m.info.translucency;
     info.clothSheen = m.info.clothSheen;
     info.skinDualLobe = m.info.skinDualLobe;
+    info.vegetation = m.info.vegetation;
     // Texture refs: image files beside the .material (the URI IS the POSIX
     // file path). Failures bind the BUILT-IN pink error texture
     // (editor://error_texture) instead of leaving the slot empty: a
