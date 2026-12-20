@@ -2264,10 +2264,11 @@ struct PlacementWorldRuntime {
         uint32_t protoCount;
         uint32_t cascadeCount, mirrorView;
         uint64_t ground;
+        glm::vec4 canopyBounds; // world XZ centre, padded half-size
     };
-    static_assert(sizeof(ShadowPush) == 96 && offsetof(ShadowPush, ground) == 88 &&
-                  offsetof(ShadowPush, camPos) == 64 && offsetof(ShadowPush, protoCount) == 76 &&
-                  offsetof(ShadowPush, mirrorView) == 84);
+    static_assert(sizeof(ShadowPush) == 112 && offsetof(ShadowPush, canopyBounds) == 96 &&
+                  offsetof(ShadowPush, ground) == 88 && offsetof(ShadowPush, camPos) == 64 &&
+                  offsetof(ShadowPush, protoCount) == 76 && offsetof(ShadowPush, mirrorView) == 84);
     struct ShadowFrame {
         smvk::ShaderProgram* program;
         ShadowPush push;
@@ -2299,6 +2300,7 @@ struct PlacementWorldRuntime {
     smvk::Holder<smvk::BufferHandle> protoTableBuffer;
     smvk::LogicalBufferHandle protoTableLogical{};
     uint32_t protoTableCount = 0;
+    float canopyPadding = 0.f;
     // The seed cache: SeedIndirect is called EVERY frame (the per-frame
     // publication commit) but must only re-upload when the mesh table
     // actually changed — an unchanged seed set is a no-op return. The
@@ -2651,7 +2653,13 @@ struct PlacementWorldRuntime {
                           protoTableCount,
                           cascades,
                           mirrorView,
-                          ground[flight].address};
+                          ground[flight].address,
+                          {}};
+            if (canopy && canopyPadding > 0.f && !layer->spline) {
+                const auto& d = tile.data.domain;
+                const auto half = .5f * (d.extentMax - d.extentMin);
+                frame.push.canopyBounds = glm::vec4(d.extentMin + half, half + canopyPadding);
+            }
             rp.SetRecordFn(&RecordShadowCull);
         }
         return true;
@@ -2737,11 +2745,13 @@ struct PlacementWorldRuntime {
             std::memcmp(protoSeedCache.data(), seeds, n * sizeof(PlacementIndirectCmd)) == 0)
             return true;
         std::vector<PlacementProtoRow> rows(n);
+        float maxPivotRadius = 0.f;
         for (uint32_t i = 0; i < n; ++i) {
             const Prototype& p = layer->prototypes.at(i);
             const glm::vec3 center = (p.boundsMin + p.boundsMax) * 0.5f;
             const glm::vec3 halfDiag = (p.boundsMax - p.boundsMin) * 0.5f;
             rows[i].bounds = glm::vec4(center, glm::length(halfDiag));
+            maxPivotRadius = std::max(maxPivotRadius, glm::length(center) + rows[i].bounds.w);
             rows[i].drawDistance = p.maxDrawDistance;
             rows[i].indexCount = seeds[i].indexCount;
             rows[i].firstIndex = seeds[i].firstIndex;
@@ -2762,6 +2772,7 @@ struct PlacementWorldRuntime {
                                0);
         protoTableLogical = rg.AddExternalBuffer(protoTableBuffer, "placement proto table");
         protoTableCount = n;
+        canopyPadding = maxPivotRadius * layer->config.maxScale;
         protoSeedCache.assign(seeds, seeds + n);
         protoSeedProtoCount = protoCount;
         return !protoTableLogical.empty();

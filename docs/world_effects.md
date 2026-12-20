@@ -175,6 +175,14 @@ spacing, prototype bounds, scale range and light elevation. The estimate
 fades in across the last cascade. It represents average canopy cover, so
 it cannot project individual tree silhouettes.
 
+Before reading the terrain under each tree, the shadow cull shader tests
+a whole placement tile against each cascade and reflected view. It pads
+the tile rectangle by the largest scaled prototype radius about its pivot
+and leaves the vertical extent open. Each plane constrains the range of
+possible heights. An empty intersection rejects the tile and zeroes its
+indirect commands. Individual trees still use the selected terrain triangle
+and their own sphere bounds when the tile survives.
+
 The optional world defaults `ssr`, `ssgi` and `diffuseProbes` respect
 startup pins. Requesting SSGI or diffuse probes selects automatic GI when
 the lighting source is unpinned. The cooker projects each rendered solar
@@ -194,6 +202,12 @@ heightfield bounds. Compare `TOURMALINE_TERRAIN_HFSHADOW=near` with
 Set `TOURMALINE_SSR=0` or `TOURMALINE_SSGI=0` for separate checks.
 The HDR passes preserve emitter hue when limiting bright hits. An
 offscreen emitter cannot contribute through these screen-space rays.
+
+For GPU timing, `--bench-passes` extends the timestamp budget from 192 to
+1,024 passes. The forest can fill the smaller budget with repeated culls
+before the lighting passes run. Sum repeated names per frame and check that
+the trace reaches the final composite. Use a separate run without pass
+instrumentation for frame pacing.
 
 ## Forest descent verification
 
@@ -228,3 +242,28 @@ cache, fixed benchmark exposure, SMAA T2x and bilinear scaling from
 Both runs reached the sea with 31 bodies and 453 trunk contacts.
 [The earlier TLAS comparison](forest_queue_profile.md) used the original
 forest lighting and placement. Its numbers isolate a different change.
+
+### Forest shadow culling with mixed GI
+
+Two cached 9,000-frame App runs on the RTX 5070 Ti followed the same
+route through 453 trunk contacts and the splash. Both used the rebaked
+23-station weather map, automatic GI, SSR, SSGI, full heightfield shadows,
+SMAA T2x and bilinear scaling from 2880 by 1620 to 3840 by 2160.
+Each column represents one run without detailed GPU pass instrumentation.
+
+| Metric | Per-tree cull | Tile rejection before per-tree cull |
+| --- | ---: | ---: |
+| Mean CPU work | 1.96 ms | 1.97 ms |
+| Mean GPU time | 10.37 ms | 8.92 ms |
+| Mean frame time | 13.81 ms | 12.73 ms |
+| Frame p95 / p99 | 17.58 / 21.40 ms | 17.36 / 19.58 ms |
+| Maximum | 34.35 ms | 34.72 ms |
+| Frames above 16.67 ms | 1,092 | 763 |
+
+Separate fixed-camera runs used `--bench-passes`. For each of 209 retired
+frames after the first 29, sum all `PlacementShadowCull` timings before
+taking the median. Above the clouds at (-400, 3390, -8500) this went
+from 3.62 to 1.40 ms. Below the bank at (-343, 1320, -9950) it went from
+4.41 to 2.39 ms. The full volumetric composite including clouds measured
+0.21 and 0.20 ms respectively. The separate fog integration pass is
+outside those two composite measurements.

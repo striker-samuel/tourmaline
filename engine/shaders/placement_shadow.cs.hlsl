@@ -30,19 +30,44 @@ struct ShadowPush {
     uint cascadeCount;
     uint mirrorView;
     uint64_t ground;
+    float4 canopyBounds;
 };
 GPU_PUSH(ShadowPush, pc);
 
 groupshared uint mask[PLACEMENT_MAX_TILE_INSTANCES / PLACEMENT_MASK_BITS];
 groupshared uint bins[PLACEMENT_MAX_PROTOS];
 
+// Intersect the expanded tile column with this view's half-spaces.
+// Trees can move vertically when the terrain LOD changes. Leave Y unbounded
+// and reject only if no common height satisfies all six planes.
+bool ShadowColumnVisible(uint view)
+{
+    float lo = -3.e38, hi = 3.e38;
+    [unroll] for (uint p = 0; p < 6; ++p) {
+        float4 plane = pc.renderViews.Get().views[view].m_viewPlanes[p];
+        float support = dot(plane.xz, pc.canopyBounds.xy) + plane.w
+                      + dot(abs(plane.xz), pc.canopyBounds.zw) + .05;
+        if (plane.y > 0.)
+            lo = max(lo, -support / plane.y);
+        else if (plane.y < 0.)
+            hi = min(hi, -support / plane.y);
+        else if (support < 0.)
+            return false;
+    }
+    return lo <= hi;
+}
+
 [numthreads(SHADOW_THREADS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     const uint capacity = pc.count.Get().capacity;
-    const uint live = min(pc.count.Get().count, capacity);
+    uint live = min(pc.count.Get().count, capacity);
     const uint slice = group.x;
     const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
+    // A rejected slice must still clear all its indirect commands.
+    if (live && pc.canopyBounds.z > 0. && (pc.flags & PLACEMENT_CULL_FRUSTUM)
+        && !ShadowColumnVisible(view))
+        live = 0;
     for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
         mask[word] = 0;
     for (uint p = lane; p < pc.protoCount; p += SHADOW_THREADS)
