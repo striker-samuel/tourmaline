@@ -13023,6 +13023,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     if (!self->m_passes.directionalShadows)
         groundPC.numCascades = 0;
     if (self->m_passes.terrain && self->m_terrainEnabled && self->m_terrain.valid) {
+        if (self->m_showHud)
+            cmd.BeginPrimitiveCountRegular(TerrainQuerySlot);
         self->m_terrain.RecordBlocks(cmd,
                                      self->m_terrainGeometry,
                                      tour::TerrainPass::Main,
@@ -13036,7 +13038,13 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      nullptr,
                                      nullptr,
                                      f.waterReflection);
+        if (self->m_showHud)
+            cmd.EndPrimitiveCountRegular(TerrainQuerySlot);
     }
+    const bool countPlacement =
+        self->m_showHud && (!self->PlacementLayers().empty() || self->m_bakedPlacementReady);
+    if (countPlacement)
+        cmd.BeginPrimitiveCountRegular(PlacementQuerySlot);
     for (auto& binding : self->PlacementLayers()) {
         if (!binding.ready)
             continue;
@@ -13100,6 +13108,8 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             }
         }
     }
+    if (countPlacement)
+        cmd.EndPrimitiveCountRegular(PlacementQuerySlot);
     if (self->m_meshParticlesReady && self->m_meshParticleDraw.Valid()) {
         auto& mp = self->m_viewportResources.meshParticles;
         cmd.BindStaticVertexFmt();

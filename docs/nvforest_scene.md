@@ -301,6 +301,13 @@ windowed benchmark size can differ. The course loops after splashdown.
 Preserve the demo package, its zones file, camera state machines and
 the shared pipeline cache when clearing benchmark captures.
 
+The Ctrl+T HUD reports GPU Scene entries by material class before
+visibility culling. Moving bodies count alongside fixed geometry.
+Triangle rows show the last retired GPU queries for Main. Terrain
+includes the ground, grass, water and foam drawn by the terrain pass.
+Placement includes instanced trees. The HUD shows `n/a` until a result
+is available or when the device lacks the corresponding query.
+
 For a reflection check, watch the chrome ball as it passes through the
 trees. The prepass marks visible canopy texels after alpha testing.
 SSR accepts both sides of those cards and refines hits to individual

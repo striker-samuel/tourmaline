@@ -2514,7 +2514,7 @@ void WorldRenderer::DrawHudOverlay() {
     // LOD decisions this frame (World-level stats: every leg - filter,
     // prepass, shadow, direct, motion - counts once at its first query;
     // far = far-shading draws counted at the Main direct leg).
-    ImGui::Text("LOD %u draws (%u sw, %llu far)",
+    ImGui::Text("LOD checks %u | switched %u | far %llu",
                 m_world ? m_world->LodStatDraws() : 0u,
                 m_world ? m_world->LodStatSwitched() : 0u,
                 (unsigned long long)m_lodShaderDraws);
@@ -2523,19 +2523,39 @@ void WorldRenderer::DrawHudOverlay() {
         const auto color = m_gpuSceneRasterDrawActive ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
                                                       : ImVec4(1.0f, 0.55f, 0.35f, 1.0f);
         ImGui::TextColored(color, "path: %s", m_gpuScenePathLabel.data());
-        if (m_gpuSceneTaskMeshActive)
-            ImGui::Text("meshlets: work %u groups %u",
-                        m_gpuSceneTaskMeshPlan.workCapacity,
-                        m_gpuSceneTaskMeshPlan.taskGroupCapacity);
-        const uint64_t tris = m_swapchain ? m_swapchain->GetPrimitiveCount(0u) : 0u;
-        ImGui::Text("tris %.2fM | static %u | transp %u | legacy %u",
-                    double(tris) / 1.0e6,
+        // Admission includes moving rigid meshes. It says nothing about
+        // mobility or how many instances survived GPU visibility tests.
+        ImGui::Text("GPU Scene entries %u opaque/masked | %u blend",
                     m_gpuSceneRasterCompatibleCount,
-                    m_gpuSceneTransparentCompatibleCount,
-                    m_gpuSceneRasterLegacyCount);
-        ImGui::Text("cmds %u | meshlets %u",
-                    m_gpuSceneRasterDrawCapacity,
-                    m_gpuSceneMeshletCandidateCapacity);
+                    m_gpuSceneTransparentCompatibleCount);
+        if (m_gpuSceneRasterHeldCount || m_gpuSceneRasterLegacyCount)
+            ImGui::Text(
+                "Waiting %u | rejected %u", m_gpuSceneRasterHeldCount, m_gpuSceneRasterLegacyCount);
+        // These are the last retired Main queries. A missing result or
+        // an unsupported query is not evidence that nothing was drawn.
+        const auto triangles = [&](const char* label, uint32_t slot, bool mesh = false) {
+            if (!m_swapchain)
+                return;
+            const bool valid = mesh ? m_swapchain->PrimitiveCountValid(slot)
+                                    : m_swapchain->PrimitiveCountRegularValid(slot);
+            if (!valid) {
+                ImGui::Text("%s triangles  n/a", label);
+                return;
+            }
+            const uint64_t count = mesh ? m_swapchain->GetPrimitiveCount(slot)
+                                        : m_swapchain->GetPrimitiveCountRegular(slot);
+            ImGui::Text("%s triangles  %llu", label, (unsigned long long)count);
+        };
+        if (m_gpuSceneRasterDrawActive) {
+            if (m_gpuSceneTaskMeshActive)
+                triangles("Mesh shader", 0, true);
+            if (!m_gpuSceneTaskMeshActive || m_gpuSceneNativeSuffixPresent)
+                triangles("Indexed", 0);
+        }
+        if (m_passes.terrain && m_terrainEnabled && m_terrain.valid)
+            triangles("Terrain", TerrainQuerySlot);
+        if (!PlacementLayers().empty() || m_bakedPlacementReady)
+            triangles("Placement", PlacementQuerySlot);
     }
     // Exposure (applied + target).
     ImGui::Text("exp %.5f (tgt %.5f)", (double)FrameExposure(), (double)m_exposureTarget);
