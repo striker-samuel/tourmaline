@@ -3521,7 +3521,7 @@ class WorldRenderer : public IRenderer {
     // Reads the same members as the panel rows it replaces (see the
     // Stats tab + panel header); the panel keeps controls, explanations
     // and detail breakdowns.
-    void DrawHudOverlay();
+    void DrawHudOverlay(const DebugUiFrame& frame);
     // Debug-view hint (auto-visible while a debug visualization is
     // active): a small top-center textbox naming the active view and its
     // COLOR CODING — the compact replacement for the per-view

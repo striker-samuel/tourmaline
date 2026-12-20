@@ -2441,7 +2441,7 @@ void WorldRenderer::DrawDebugViewHint() {
     ImGui::PopStyleVar();
 }
 
-void WorldRenderer::DrawHudOverlay() {
+void WorldRenderer::DrawHudOverlay(const DebugUiFrame& frame) {
     if (!m_showHud)
         return;
     ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
@@ -2450,7 +2450,7 @@ void WorldRenderer::DrawHudOverlay() {
                       nullptr,
                       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                          ImGuiWindowFlags_NoInputs)) {
+                          ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::End();
         return;
     }
@@ -2458,6 +2458,12 @@ void WorldRenderer::DrawHudOverlay() {
     // pick — smvk::ActiveDeviceName(); never hardcoded/guessed), above
     // the perf lines so the hardware context leads the readout.
     ImGui::Text("GPU: %s", smvk::ActiveDeviceName());
+    // The active scaler can override the requested internal size.
+    ImGui::Text("Output %ux%u | Internal %ux%u",
+                frame.swapExtent.width,
+                frame.swapExtent.height,
+                frame.renderExtent.width,
+                frame.renderExtent.height);
     // Frame rate + CPU/GPU times (same sources as the old panel header).
     const float fps = ImGui::GetIO().Framerate;
     if (m_gpuTimingValid)
@@ -3304,7 +3310,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     // Text-only stats HUD (top-left overlay, Ctrl+T): drawn after
     // the panel; the panel is a fixed Right side bar, so the two
     // never overlap.
-    DrawHudOverlay();
+    DrawHudOverlay(frame);
 
     // Debug-view hint (top-center, auto): the active view's name +
     // its color coding while a debug visualization is on.

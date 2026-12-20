@@ -301,7 +301,8 @@ windowed benchmark size can differ. The course loops after splashdown.
 Preserve the demo package, its zones file, camera state machines and
 the shared pipeline cache when clearing benchmark captures.
 
-The Ctrl+T HUD reports GPU Scene entries by material class before
+The Ctrl+T HUD shows the actual output and internal render sizes
+for the current frame. It reports GPU Scene entries by material class before
 visibility culling. Moving bodies count alongside fixed geometry.
 Triangle rows show the last retired GPU queries for Main. Terrain
 includes the ground, grass, water and foam drawn by the terrain pass.
