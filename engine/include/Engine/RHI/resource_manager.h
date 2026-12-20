@@ -206,8 +206,9 @@ class ResourceManager {
     void UnmapBuffer(BufferHandle handle);
 
     // Opt-in upload tickets: admission checked before returning.
-    // Poll is nonblocking and does not flush. Device-local destination
-    // buffers only in v1; host-visible uploads use the legacy path.
+    // Poll is nonblocking and does not flush. Mapped destinations issue a
+    // graphics timeline point. Use UploadDataToBuffer for ordinary writes
+    // to an owned range when the next submission is the first consumer.
     [[nodiscard]] UploadRequest RequestBufferUpload(BufferHandle dst,
                                                     const void* data,
                                                     size_t bytes,

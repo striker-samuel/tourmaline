@@ -382,6 +382,38 @@ int main() {
         std::fprintf(stderr, "[rhi-gpu] frame2: %zu/%zu pixels lit\n", lit, px.size() / 4);
     }
 
+    // Force host-visible memory even on a discrete GPU without a large BAR.
+    // The first consumer is a GPU copy. No intermediate upload flush or
+    // ticketed write should be necessary to publish the ordinary writes.
+    {
+        uint32_t expected[32]{}, actual[32]{};
+        auto mapped = rm.CreateBuffer(sizeof(expected), smvk::BufferType_Staging, "mapped writes");
+        Check(!mapped.empty(), "rhi.mapped.create");
+        if (!mapped.empty()) {
+            constexpr auto stage = smvk::PipelineStageBit_Transfer;
+            constexpr auto access = smvk::AccessFlags::TransferRead;
+            for (uint32_t i = 0; i < 32; ++i) {
+                expected[i] = 0xbada0000u + i;
+                rm.UploadDataToBuffer(
+                    mapped, expected + i, sizeof(uint32_t), stage, access, 0, i * sizeof(uint32_t));
+            }
+            Check(rm.DownloadDataFromBuffer(mapped, actual, sizeof(actual)) &&
+                      std::memcmp(actual, expected, sizeof(actual)) == 0,
+                  "rhi.mapped.first-consumer");
+            expected[7] = 42;
+            const auto request = rm.RequestBufferUpload(
+                mapped, expected + 7, sizeof(uint32_t), stage, access, 7 * sizeof(uint32_t));
+            Check(request.status == smvk::UploadStatus::Submitted && request.ticket,
+                  "rhi.mapped.ticket-submitted");
+            rm.WaitForUploads();
+            Check(rm.PollUpload(request.ticket) == smvk::UploadStatus::Completed,
+                  "rhi.mapped.ticket-completed");
+            Check(rm.DownloadDataFromBuffer(mapped, actual, sizeof(actual)) &&
+                      std::memcmp(actual, expected, sizeof(actual)) == 0,
+                  "rhi.mapped.ticket-offset");
+        }
+    }
+
     std::cout << g_checks - g_failures << "/" << g_checks << " checks passed\n";
     return g_failures == 0 ? 0 : 1;
 }

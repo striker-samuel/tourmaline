@@ -4451,29 +4451,31 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
                                         TimelinePoint* immediatePoint) {
     if (!data || size == 0 || dst.empty())
         return false;
-    // fast path for host-visible buffers: direct write + barrier on graphics queue
+    // VMA flushes non-coherent ranges. Submission of the consuming work
+    // makes prior host writes visible (Vulkan: synchronization-submission-host-writes).
+    // The caller must own the range until then, e.g. a retired flight slot.
+    // Submitting a barrier per write exhausts the graphics submitter pool
+    // when several terrain pages change on one frame.
     {
         Buffer* b = m_rm->buffers_.get(dst);
         if (b && b->isMappable()) {
             VK_CHECK(
                 vmaCopyMemoryToAllocation(m_rm->m_allocator, data, b->vma_alloc, dstOffset, size));
-            // barrier on graphics submitter (or transfer if shared, but graphics is fine)
-            auto han = m_graphics->acquire();
-            auto cmd = m_graphics->GetCommandBuffer(han);
-            // BufferBarrier forward
-            BufferBarrier(cmd,
-                          b->vkBuffer,
-                          dstOffset,
-                          size,
-                          VK_PIPELINE_STAGE_2_HOST_BIT,
-                          VK_ACCESS_2_HOST_WRITE_BIT,
-                          dstStages,
-                          dstAccess);
-            const TimelinePoint tp = m_graphics->submit(han);
-            if (!tp.valid())
-                return false;
-            if (immediatePoint)
-                *immediatePoint = tp;
+            if (immediatePoint) {
+                // RequestBufferUpload explicitly promises a pollable timeline point.
+                auto han = m_graphics->acquire();
+                BufferBarrier(m_graphics->GetCommandBuffer(han),
+                              b->vkBuffer,
+                              dstOffset,
+                              size,
+                              VK_PIPELINE_STAGE_2_HOST_BIT,
+                              VK_ACCESS_2_HOST_WRITE_BIT,
+                              dstStages,
+                              dstAccess);
+                *immediatePoint = m_graphics->submit(han);
+                if (!immediatePoint->valid())
+                    return false;
+            }
             VulkanResourceManager::BufferGlobalSyncState st{};
             st.masks.stageMask = FromVkPipelineStage(dstStages);
             if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
@@ -5786,31 +5788,20 @@ void smvk::VulkanResourceManager::UploadDataToBuffer(BufferHandle buffer,
     assert(buffer.valid());
     assert(buf->vkBuffer != VK_NULL_HANDLE);
 
-    auto han = m_submitter->acquire();
-    auto cmd = m_submitter->GetCommandBuffer(han);
     if (buf->isMappable()) {
         VK_CHECK(
             vmaCopyMemoryToAllocation(m_allocator, data, buf->vma_alloc, dest_offset, dataSize));
-        BufferBarrier(cmd,
-                      buf->vkBuffer,
-                      dest_offset,
-                      dataSize,
-                      VK_PIPELINE_STAGE_2_HOST_BIT,
-                      VK_ACCESS_2_HOST_WRITE_BIT,
-                      dstStages,
-                      dstAccess);
-        m_submitter->submit(han);
-        {
-            VulkanResourceManager::BufferGlobalSyncState st{};
-            st.masks.stageMask = FromVkPipelineStage(dstStages);
-            if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
-                st.masks.stageMask = DerivePipelineStage(FromVkAccess(dstAccess));
-            st.masks.accessMask = FromVkAccess(dstAccess);
-            SetBufferSyncState(buffer, st);
-        }
+        VulkanResourceManager::BufferGlobalSyncState st{};
+        st.masks.stageMask = FromVkPipelineStage(dstStages);
+        if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
+            st.masks.stageMask = DerivePipelineStage(FromVkAccess(dstAccess));
+        st.masks.accessMask = FromVkAccess(dstAccess);
+        SetBufferSyncState(buffer, st);
         return;
     }
 
+    auto han = m_submitter->acquire();
+    auto cmd = m_submitter->GetCommandBuffer(han);
     auto stageHan = CreateBuffer(dataSize, smvk::BufferType_Staging, "staging buffer").release();
     buf = buffers_.get(buffer);
     auto stagingBuf = buffers_.get(stageHan);
