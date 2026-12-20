@@ -27775,6 +27775,25 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                          outY);
     }
 
+    // DumpSsrStages reads the last completed frame and restores each
+    // color image to shader-read layout. The depth/stencil visualizers
+    // can overwrite raw and blurred after their last consumer. The
+    // contribution attachment also has no guaranteed downstream reader.
+    // Include the release while armed so the first readback is covered.
+    if (ssrEmitted && m_ssrDumpAtFrame >= 0) {
+        auto& ssr = m_viewportResources.ssr;
+        smvk::ImageSyncRequest read{};
+        read.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
+        read.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
+        read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        auto& release = m_rendergraph->AddComputePass("SsrReadbackRelease");
+        release.AddImageHint(ssr.raw.logical, read)
+            .AddImageHint(ssr.blurred.logical, read)
+            .SetRecordFn(&smvk::RecordNoop);
+        if (ssr.contrib.Valid())
+            release.AddImageHint(ssr.contrib.logical, read);
+    }
+
     // INLINE RELEASE: the host's ImGui descriptor samples this output
     // as SHADER_READ_ONLY_OPTIMAL. A read-only rendergraph hint is
     // sufficient to emit the color-attachment-write -> shader-read
@@ -28915,8 +28934,7 @@ void WorldRenderer::DumpSsrStages(uint32_t frameIndex) {
         {"ssr_raw", &ssr.raw.image, hw, hh, false, false},
         {"ssr_blur", &ssr.blurred.image, hw, hh, false, false},
         {"ssr_gbuffer", &ssr.gbuffer.image, fw, fh, false, true},
-        // The F0-chroma layer 2 (RGB = the metal F0 tint, A =
-        // materialId/255) — the tinted-Fresnel source dump.
+        // RGB contains F0 chroma, alpha holds the material or canopy key.
         {"ssr_gbuffer2", &ssr.gbuffer2.image, fw, fh, false, true},
         {"ssr_hist0", &ssr.history[0].image, hw, hh, false, false},
         {"ssr_hist1", &ssr.history[1].image, hw, hh, false, false},
@@ -28933,8 +28951,9 @@ void WorldRenderer::DumpSsrStages(uint32_t frameIndex) {
             std::fprintf(stderr, "[SSR-dump] %s: target invalid (skipped)\n", st.name);
             continue;
         }
-        const size_t bpp = st.depth ? (depthRes.format == smvk::Format::D32_Float_S8_UInt ? 8 : 4)
-                                    : (st.unorm8 ? 4 : 8); // D32F+S8 vs RGBA8 vs RGBA16F
+        // A depth-only buffer copy strips stencil. D32F and X8_D24
+        // both occupy four bytes per pixel, even on a D32F+S8 image.
+        const size_t bpp = st.depth || st.unorm8 ? 4 : 8;
         const size_t bytes = size_t(st.w) * st.h * bpp;
         std::vector<uint8_t> px(bytes);
         const smvk::ImageLayout layout = st.depth ? smvk::ImageLayout::DepthStencilReadOnlyOptimal
@@ -28967,16 +28986,11 @@ void WorldRenderer::DumpSsrStages(uint32_t frameIndex) {
             const uint16_t* h16 = reinterpret_cast<const uint16_t*>(px.data());
             for (size_t i = 0; i < f.size(); ++i)
                 f[i] = SsrDumpHalfToFloat(h16[i]);
-        } else if (depthRes.format == smvk::Format::D32_Float_S8_UInt) {
-            // 64-bit layout: float32 depth + stencil byte + undefined.
-            const uint32_t* u32 = reinterpret_cast<const uint32_t*>(px.data());
-            for (size_t i = 0; i < f.size(); ++i)
-                std::memcpy(&f[i], &u32[i * 2], sizeof(float));
         } else if (depthRes.format == smvk::Format::D24_UNorm_S8_UInt) {
-            // 32-bit packed: D24 in [31:8], stencil in [7:0].
+            // Same X8_D24 layout as the single-pixel depth readback.
             const uint32_t* u32 = reinterpret_cast<const uint32_t*>(px.data());
             for (size_t i = 0; i < f.size(); ++i)
-                f[i] = (u32[i] >> 8) / float(0xFFFFFFu);
+                f[i] = (u32[i] & 0x00ffffffu) / float(0xFFFFFFu);
         } else {
             std::memcpy(f.data(), px.data(), bytes);
         }
@@ -29012,42 +29026,35 @@ void WorldRenderer::DumpSsrStages(uint32_t frameIndex) {
         if (st.depth) {
             const uint32_t* raw = reinterpret_cast<const uint32_t*>(px.data());
             std::fprintf(stderr, "[SSR-dump]   depth raw[0..7]:");
-            for (int i = 0; i < 8; ++i)
+            for (size_t i = 0; i < std::min<size_t>(8, f.size()); ++i)
                 std::fprintf(stderr, " %08x", raw[i]);
-            const uint32_t* mid = raw + (size_t(st.h / 2) * st.w) * (bpp / 4);
+            const size_t mid = size_t(st.h / 2) * st.w;
             std::fprintf(stderr, "  mid[0..3]:");
-            for (int i = 0; i < 4; ++i)
-                std::fprintf(stderr, " %08x", mid[i]);
+            for (size_t i = mid; i < std::min(f.size(), mid + 4); ++i)
+                std::fprintf(stderr, " %08x", raw[i]);
             std::fprintf(stderr, "\n");
             uint64_t outliers = 0;
             size_t firstOut = SIZE_MAX;
             for (size_t i = 0; i < f.size(); ++i) {
-                const double a = std::abs((double)f[i]);
-                if (a > 1e30) {
+                if (!(f[i] >= 0.f && f[i] <= 1.f)) {
                     ++outliers;
                     if (firstOut == SIZE_MAX)
                         firstOut = i;
                 }
             }
-            std::fprintf(stderr,
-                         "[SSR-dump]   depth outliers(>1e30)=%llu, first at pixel %zu (x=%zu "
-                         "y=%zu), neighborhood:",
-                         (unsigned long long)outliers,
-                         firstOut,
-                         firstOut % st.w,
-                         firstOut / st.w);
+            std::fprintf(stderr, "[SSR-dump]   depth outliers=%llu", (unsigned long long)outliers);
             if (firstOut != SIZE_MAX) {
+                std::fprintf(stderr, ", first at (%zu,%zu):", firstOut % st.w, firstOut / st.w);
                 for (size_t j = firstOut; j < std::min(f.size(), firstOut + 6); ++j)
-                    std::fprintf(stderr, " [%08x]", raw[j * (bpp / 4)]);
+                    std::fprintf(stderr, " [%08x]", raw[j]);
             }
             std::fprintf(stderr, "\n");
         }
-        // Depth-view (SsrDepthView pass): the ssr_raw slot holds the
-        // SAMPLED depth - anything outside [0,1] there is garbage the SSR
-        // trace would march against. Bounding box + edge counts separate
-        // a viewport/scissor artifact (banded edges) from scattered
-        // memory corruption.
-        if (!st.depth && std::strcmp(st.name, "ssr_raw") == 0) {
+        // The first readback can still contain the prior frame's HDR
+        // reflections. Only test the depth range after the diagnostic
+        // draw has retired, on the second readback of the pair.
+        if (m_ssrDumpAtFrame < 0 && m_ssrDepthViewProgram.shaderCount == 2 &&
+            std::strcmp(st.name, "ssr_raw") == 0) {
             uint64_t outCount = 0;
             uint32_t minX = UINT32_MAX, minY = UINT32_MAX, maxX = 0, maxY = 0;
             uint64_t topRows = 0, bottomRows = 0, leftCols = 0, rightCols = 0;

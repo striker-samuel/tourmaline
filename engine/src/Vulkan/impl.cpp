@@ -6202,8 +6202,13 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      VK_QUEUE_FAMILY_IGNORED,
                      VK_QUEUE_FAMILY_IGNORED);
     }
+    // Transition both aspects together above, but a buffer copy can
+    // select only one. Combined depth/stencil targets export depth.
     VkBufferImageCopy region{};
-    region.imageSubresource = {aspect, 0, 0, 1};
+    const VkImageAspectFlags copyAspect = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+                                              ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
+                                              : aspect;
+    region.imageSubresource = {copyAspect, 0, 0, 1};
     region.imageExtent = {srcImg->extent.width, srcImg->extent.height, srcImg->extent.depth};
     vkCmdCopyImageToBuffer(cmd,
                            srcImg->vkImage,
@@ -6218,7 +6223,7 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      tracked,
                      range,
                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                     VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     VK_ACCESS_2_TRANSFER_READ_BIT,
                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                      VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
                      VK_QUEUE_FAMILY_IGNORED,
