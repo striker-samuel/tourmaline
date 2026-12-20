@@ -305,6 +305,15 @@ set_target_properties(DgTests PROPERTIES
 
 add_test(NAME dg_tests COMMAND DgTests)
 
+add_executable(ShaderBindingTests test_shader_bindings.cpp)
+target_link_libraries(ShaderBindingTests PRIVATE engine)
+add_test(NAME shader_binding_policy COMMAND ShaderBindingTests)
+if(TARGET EngineScene_shaders)
+    add_dependencies(ShaderBindingTests EngineScene_shaders)
+    add_test(NAME engine_shader_bindings COMMAND ShaderBindingTests
+        --list "${CMAKE_BINARY_DIR}/engine-shaders.list")
+endif()
+
 add_executable(SpirvReflectionTests test_spirv_reflection.cpp)
 
 target_link_libraries(SpirvReflectionTests

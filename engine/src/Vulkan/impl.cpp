@@ -1595,6 +1595,18 @@ static constexpr VkImageAspectFlags VkAspectMaskFromFormat(VkFormat format) {
         return VK_IMAGE_ASPECT_COLOR_BIT;
     }
 }
+static VkDescriptorType DescriptorTypeFor(smvk::BindingKind kind) {
+    using Kind = smvk::BindingKind;
+    switch (kind) {
+    case Kind::Sampled: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    case Kind::Sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
+    case Kind::StorageImage: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    case Kind::StorageBuffer: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    case Kind::Acceleration: return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    default: throw std::logic_error("Unknown engine descriptor kind");
+    }
+}
+
 static constexpr VkDescriptorSetLayoutBinding getDSLBinding(
     uint32_t binding,
     VkDescriptorType descriptorType,
@@ -2089,13 +2101,7 @@ inline void CreateTimelineSemaphore(uint64_t initialValue, VkSemaphore& out) {
     VK_CHECK(vkCreateSemaphore(device_, &createInfo, nullptr, &out));
 };
 inline void CreateShaderModuleIn(const std::vector<char>& code, VkShaderModule& out) {
-    // Reject malformed/truncated binaries before crossing into the driver.
-    // Semantic validity is checked using spirv-val at shader build time.
-    std::string validationError;
-    if (!smvk::CheckSpirvStructure(std::span<const char>(code.data(), code.size()),
-                                   &validationError)) {
-        throw std::runtime_error("Invalid SPIR-V shader module: " + validationError);
-    }
+    // ReflectShaderInterface checks instruction framing before this call.
     VkShaderModuleCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     createInfo.codeSize = code.size();
@@ -3555,55 +3561,16 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     }
 
     // ============================================================================
-    // Hardcoded Bindless Setup
+    // Shared bindless layout
     // ============================================================================
 
-    VkShaderStageFlags stageFlags =
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-
-    const VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings] = {
-        getDSLBinding(kBinding_Textures,
-                      VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                      smvk::limits::MaxTextures,
-                      stageFlags),
-        getDSLBinding(
-            kBinding_Samplers, VK_DESCRIPTOR_TYPE_SAMPLER, smvk::limits::MaxSamplers, stageFlags),
-        getDSLBinding(kBinding_StorageImages,
-                      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                      smvk::limits::MaxTextures,
-                      stageFlags),
-        // Engine globals: single read-only storage buffer, one slice per frame
-        // in flight. Each flight's OWN set (see the set allocation below)
-        // points at its own slice, written ONCE at init; FlushEngineGlobals
-        // only uploads values - never rewrites the descriptor.
-        getDSLBinding(kBinding_EngineGlobals, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stageFlags),
-        // 3D volume textures (SG probe grids): same slot space as
-        // kBinding_Textures; UpdateDescriptors mirrors 3D views here.
-        getDSLBinding(kBinding_VolumeTextures,
-                      VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                      smvk::limits::MaxVolumeTextures,
-                      stageFlags),
-        // Reflection cubemaps for specular IBL: same slot space as
-        // kBinding_Textures; UpdateDescriptors mirrors cube views here.
-        getDSLBinding(kBinding_Cubemaps,
-                      VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                      smvk::limits::MaxTextures,
-                      stageFlags),
-        // Multisampled 2D textures (EVSM per-sample depth resolve): same
-        // slot space as kBinding_Textures; UpdateDescriptors mirrors MSAA
-        // views here (Texture2DMS-typed shaders only reach those slots).
-        getDSLBinding(kBinding_MsaaTextures,
-                      VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                      smvk::limits::MaxTextures,
-                      stageFlags),
-        // Stable optional vertex stream: no per-indirect-draw buffer rebinding.
-        getDSLBinding(kBinding_VertexLightmap, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stageFlags),
-        getDSLBinding(kBinding_RayTracingScene,
-                      g_rayQueriesSupported ? VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
-                                            : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                      1,
-                      stageFlags),
-    };
+    // The declaration contract is also the source of the Vulkan layout.
+    // The ray slot remains reserved on devices without ray queries.
+    VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
+    for (const auto& slot : smvk::EngineBindingSlots(g_rayQueriesSupported)) {
+        bindings[slot.binding] = getDSLBinding(slot.binding, DescriptorTypeFor(slot.kind),
+                                              slot.capacity, smvk::toVkShaderStageFlags(smvk::BindlessStages));
+    }
 
     const uint32_t flags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT
                            //| VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT
@@ -9106,6 +9073,18 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
 }
 [[nodiscard]] smvk::Holder<smvk::ShaderModuleHandle> smvk::VulkanResourceManager::
     CreateShaderModule(std::vector<char> code, const char* debugName) {
+    // Reflect once on creation (also covers hot reload). Optional ray modules
+    // may be loaded eagerly. Require device support only when bound.
+    const auto interfaceInfo = ReflectShaderInterface(code);
+    std::string reason;
+    if (!ValidateEngineShader(interfaceInfo, true, reason))
+        throw std::runtime_error(std::string(debugName ? debugName : "shader") + ": " + reason);
+    ShaderModule entry{};
+    entry.reflectedStage = interfaceInfo.stage;
+    entry.entryPoint = interfaceInfo.entryPoints.front();
+    for (const auto& resource : interfaceInfo.resources)
+        entry.needsRayQueries |= resource.kind == BindingKind::Acceleration;
+
     VkShaderModule shader = VK_NULL_HANDLE;
     CreateShaderModuleIn(code, shader);
 #if defined(_DEBUG)
@@ -9119,7 +9098,6 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
 #else
     (void)debugName;
 #endif
-    ShaderModule entry{};
     entry.module = shader;
     entry.code = std::move(code);
     return {this, shaderModules_.create(std::move(entry))};
@@ -9141,7 +9119,7 @@ smvk::SpirvReflection smvk::VulkanResourceManager::ReflectShaderModule(
         out.error = "unknown shader module";
         return out;
     }
-    return ReflectSpirvBytes(std::span<const char>(sm->code.data(), sm->code.size()));
+    return ReflectShaderInterface(sm->code);
 }
 [[nodiscard]] smvk::Holder<smvk::DescriptorPoolHandle> smvk::VulkanResourceManager::
     CreateDescriptorPool(std::vector<VkDescriptorPoolSize> poolSizes, const char* debugName) {
@@ -12462,6 +12440,9 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildGraphicsPip
         const Shader& shader = key.program.shaders[i];
 
         auto shaderModule = ctx_->shaderModules_.get(shader.module);
+        if (!shaderModule)
+            throw std::runtime_error("Missing graphics shader module");
+        shaderModule->CheckStage(shader.stage, shader.entryPoint, g_rayQueriesSupported);
 
         VkPipelineShaderStageCreateInfo stageInfo{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -12971,7 +12952,9 @@ smvk::PipelineBundle smvk::detail::vulkan::VulkanPipelineCache::BuildComputePipe
     assert(program.shaderCount == 1);
     const Shader& shader = program.shaders[0];
     auto shaderModule = ctx_->shaderModules_.get(shader.module);
-    assert(shaderModule && shaderModule->module != VK_NULL_HANDLE);
+    if (!shaderModule || shaderModule->module == VK_NULL_HANDLE)
+        throw std::runtime_error("Missing compute shader module");
+    shaderModule->CheckStage(ShaderStage::Compute, shader.entryPoint, g_rayQueriesSupported);
 
     std::vector<VkSpecializationMapEntry> specEntries;
     VkSpecializationInfo specInfo{};

@@ -23,7 +23,7 @@
 //     program's reflected usage fits, and to derive minimal ranges when
 //     building custom layouts.
 
-#include <Engine/smvk.h>
+#include <Engine/RHI/shader_bindings.h>
 
 #include <cassert>
 #include <cstdint>
@@ -84,6 +84,8 @@ struct SpirvStageInput {
 // ---------------------------------------------------------------------------
 struct SpirvReflection {
     bool valid = false;
+    ShaderStage stage = ShaderStage::None;
+    std::vector<ShaderResource> resources;
     std::string error;
     // One entry per push-constant block, with owning stage flags.
     // Offset/size are in bytes (lowest member offset .. block end).
@@ -99,6 +101,14 @@ struct SpirvReflection {
 
     bool operator==(const SpirvReflection&) const = default;
 };
+
+// Reflect global declarations for binding admission, independent of instruction
+// usage. The caller still supplies the original code to semantic validation.
+SpirvReflection ReflectShaderInterface(std::span<const char> code);
+
+// Validate a single-entry module against the engine's global pipeline layout.
+// Same-binding sampler and image aliases are checked individually.
+bool ValidateEngineShader(const SpirvReflection& shader, bool rayQueries, std::string& error);
 
 // Reflect a single SPIR-V module. Words must start with the SPIR-V magic
 // number (0x07230203). Returns valid=false + error on malformed input.

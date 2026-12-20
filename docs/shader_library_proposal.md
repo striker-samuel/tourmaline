@@ -43,6 +43,35 @@ resource lifetime or render-graph hazards. Those remain pass contracts.
 mismatches and check targeted diagnostics. Compare offsets, strides, array
 lengths and scalar types independently of compiler-assigned IDs and names.
 
+### Binding implementation and checks
+
+[EngineBindingSlots](../engine/include/Engine/RHI/shader_bindings.h) is
+the common source for Vulkan layout creation and module admission.
+[ReflectShaderInterface](../engine/src/Renderer/spirv_reflection.cpp)
+checks instruction framing and builds a temporary declaration view for
+SPIRV-Reflect. The pinned usage walker fails on nested physical pointer
+access chains in several lit variants. The view retains globals, types,
+decorations, entries and function signatures, omitting executable bodies.
+Only original bytes go to Vulkan. Semantic validation still uses
+`spirv-val` on the original shader. Reflection cannot verify runtime
+descriptor contents, allocation sizes or synchronization.
+
+The module loader checks all declarations once, including aliased samplers,
+storage-image array views and read-only buffers. A module uses one entry
+point. Pipeline creation checks the requested entry, stage and availability
+of the optional ray-query slot. CTest runs `shader_binding_policy` with
+invalid fixtures and `engine_shader_bindings` with the declared engine list.
+Compare two compiled files or two shader directories with
+
+```powershell
+python tools/compare_shader_interfaces.py before after --pattern "gpu_scene*.spv"
+```
+
+The comparison uses `spirv-dis` and ignores debug names and raw result IDs.
+It follows push and descriptor type graphs, including BDA pointees,
+array sizes, strides, scalar types, member offsets and matrix layout.
+Exit codes are 0 for equal, 2 for different and 1 for failed inspection.
+
 ## 3. Add reusable parallel primitives
 
 Support a bounded workgroup sort with stable payloads, reduction, inclusive
