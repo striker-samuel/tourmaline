@@ -3160,8 +3160,8 @@ bool WorldRenderer::onAttach() {
                 return false;
             }
             std::cerr << "[Clouds] " << cover->Map().side << "x" << cover->Map().side
-                      << " world coverage, heights " << m_cloudLayers.lowerY << " / "
-                      << m_cloudLayers.upperY << " m\n";
+                      << " coverage/convection, " << clouds::Side << "^3 RGBA8 density, heights "
+                      << m_cloudLayers.lowerY << " / " << m_cloudLayers.upperY << " m\n";
         }
     }
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()

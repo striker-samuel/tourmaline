@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../../../shaders/terrain_snow.hlsli"
 #include <Engine/Graph/procedural_program.h>
 #include <Engine/WorldPartition/WindChannel.h>
 #include <Engine/WorldPartition/WorldPalette.h>
@@ -141,8 +142,7 @@ struct MapEcotopes {
     }
 
     std::array<float, Count> Weights(glm::vec4 paint, float groundY) const {
-        const float alpine =
-            snowLine > 0 ? glm::smoothstep(snowLine - 240, snowLine + 380, groundY) : 0;
+        const float alpine = snow::AlpineWeight(snowLine, groundY);
         const auto w = Palette::Weights(paint.r, paint.b) * (1.f - alpine);
         const float valid = glm::clamp(paint.a, 0.f, 1.f);
         return {valid * w.x, valid * w.y, valid * w.z, valid * alpine};

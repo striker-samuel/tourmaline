@@ -3,6 +3,7 @@
 #pragma once
 #include "TickLod.h"
 #include <Engine/Camera/cinematic_camera.h>
+#include <Engine/Graph/procedural_map.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Scene/surface_bumps.h>
 #include <array>
@@ -58,21 +59,16 @@ class MountainDescent {
         summit = {xyz[0], xyz[1], xyz[2]};
         length = data.at("length").get<float>();
         side = data.at("side").get<float>();
-        count = data.at("count").get<int>();
         spacing_ = data.at("spacing").get<float>();
         lateral_ = data.at("lateral").get<std::vector<float>>();
-        if (!(length > 100 && length < 40000 && side >= 64 && side <= 512 && count > 0 &&
-              count <= 32 && spacing_ >= 1 && spacing_ < length &&
-              lateral_.size() * spacing_ > length + 200 + spacing_ &&
+        if (!(length > 100 && length < 40000 && side >= 64 && side <= 512 && spacing_ >= 1 &&
+              spacing_ < length && lateral_.size() * spacing_ > length + 200 + spacing_ &&
               glm::length(summit) < 40000) ||
             std::any_of(
                 lateral_.begin(), lateral_.end(), [](float x) { return !(std::abs(x) < 20000); }))
             throw std::runtime_error("invalid mountain descent profile");
-        snowEnd = count * side;
-        if (snowEnd <= 30 || snowEnd >= length - 100)
-            throw std::runtime_error("snow surface extends beyond mountain descent");
         sandStart = data.value("sandStart", length);
-        if (!(sandStart >= snowEnd && sandStart <= length))
+        if (!(sandStart >= 0 && sandStart <= length))
             throw std::runtime_error("invalid dune start");
         halfRateDistance_ = data.value("halfRateDistance", 85.f);
         const auto& balls = data.at("balls");
@@ -111,9 +107,8 @@ class MountainDescent {
     MountainDescent& operator=(const MountainDescent&) = delete;
 
     glm::vec3 summit{};
-    float side{}, length{}, snowEnd{}, sandStart{};
+    float side{}, length{}, snowLine{}, sandStart{};
     tour::SurfaceBumps bumps{};
-    int count{};
     static constexpr float SeaLevel = 29.f;
     static constexpr float StepSeconds = 1.f / 120.f;
     static constexpr unsigned MaxBalls = 32;
@@ -309,11 +304,14 @@ class MountainDescent {
             };
             const auto local = glm::normalize(adjacent(u + 2) - adjacent(u - 2));
             const float slope = local.y / std::max(.15f, -local.z);
-            const float snow = 1.f - glm::smoothstep(snowEnd - 25, snowEnd, u);
             const float stretch = std::sqrt(1 + slope * slope);
+            const float snow = tour::snow::TerrainSnowCover(snowLine, y, 1.f / stretch);
+            const float softness =
+                ball.sink * (1.f + .65f * tour::snow::PowderRetention(snowLine, y));
             const float sand =
                 u >= sandStart ? cover.sand * glm::smoothstep(0.f, 3.f, y - SeaLevel) : 0.f;
-            body.penetration = ball.Sink(ball.sink) * snow + ball.Sink(.32f) * sand;
+            // Signed centimetres in TerrainTracks put the bed at 1.27 m.
+            body.penetration = std::min(1.27f, ball.Sink(softness) * snow) + ball.Sink(.32f) * sand;
             body.contactOffset = radius * slope / stretch;
             const float support = y + radius * stretch - body.penetration;
             if (!initialized_)

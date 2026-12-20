@@ -310,6 +310,7 @@ class ForestDescent final : public tour::IAppElement {
         tracks_->bumpHeight = fx->bumps;
         run_.bumps.heightCm = uint8_t(std::lround(100.f * fx->bumps));
         tracks_->snowLine = fx->ecotopes.snowLine;
+        run_.snowLine = tracks_->snowLine;
         renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;
         for (size_t i = 0; i < run_.group.size(); ++i) {

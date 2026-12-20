@@ -98,12 +98,49 @@ silhouettes. The displacement limit is in internal pixels. This is a
 local weather model. It does not integrate a changing temperature
 along the ray or relight baked reflection probes.
 
-The lower cloud bank spans a finite layer around `clouds.lowerY`. Six
-samples along the visible ray use the world coverage map and the existing
-wind-driven shape texture. Height changes the erosion coordinates, density
-and estimated sunlight through the column. Opaque depth clips the layer
-when a ridge or ball is closer. A thin upper layer remains at `upperY`.
-This approximation has no cloud shadow map or multiple scattering.
+### Cloud volume
+
+The `clouds` world channel controls coverage, convection, wind and two
+altitudes. Define `coverage` and optionally `convection` as equally sized
+square grids of bytes. They share one linear-clamped RG8 weather texture.
+For the same coverage, low convection favours flat stratus and high
+convection builds taller cumulus. Omitting convection uses 175. Storms
+increase both values. For example, this fragment keeps coverage constant
+while changing cloud type from west to east.
+
+```json
+{
+  "clouds": {
+    "lowerY": 2400, "upperY": 5300, "windX": 13, "windZ": -5,
+    "coverage": [[160, 160], [160, 160]],
+    "convection": [[20, 235], [20, 235]]
+  }
+}
+```
+
+At world load, Tourmaline generates a periodic 64³ RGBA8 volume (1 MiB).
+Red holds broad variations in density. Green, blue and alpha carry cells
+of decreasing size for lobes and edge erosion. A thin cirrus layer at
+`upperY` uses stretched slices of the volume. The lower bank extends
+around `lowerY`. The weather grid stays in place as wind advects the
+density and shears cloud tops. Opaque depth clips the ray, including
+when the camera is inside a cloud.
+
+The design draws on Andrew Schneider's [SIGGRAPH 2017 overview](https://www.guerrilla-games.com/read/nubis-authoring-real-time-volumetric-cloudscapes-with-the-decima-engine)
+and the vertical profiles and light transport described in
+[Nubis, Evolved (SIGGRAPH 2022)](https://d3d3g8mu99pzk9.cloudfront.net/AndrewSchneider/NubisEvolved/NubisEvolved-NoVideos.pdf).
+The noise generator, shader and parameters are local implementations.
+The shader places samples on camera-relative shells, starting at 45 metres
+and increasing the spacing by 8.2% per shell. It jumps to the first shell
+intersecting the bank, takes up to 46 samples, skips light taps in empty space
+and stops when throughput falls below 0.8%. Three samples toward the sun
+estimate self-shadowing. A narrow forward lobe highlights backlit edges
+and a broader lobe approximates light scattered inside the bank. The
+shader fades distant samples toward the background using the world's
+distance scale and aerial perspective. Clouds have no temporal history or
+separate ground shadow map.
+
+### Moon and snowfall
 
 The optional `moonIntensity` gives a full moon opposite the sun the
 shadowed directional light slot at night. It fades in as the sun drops
@@ -114,7 +151,18 @@ for its compressed exposure range.
 
 Procedural graphs can read `Temperature` in Celsius, `Storm` and `Heat`.
 The alpine graph fades falling snow from full at freezing to zero at
-4 degrees. Use `GpuLitSprites` for flakes, streaks and spray. Their
+4 degrees. Between 4050 and 3200 metres of ground elevation the descent
+graph increases flake size and rate and narrows the emitter around the
+camera. At full storm it stays below the 5000 flakes per second graph limit.
+
+The alpine weight fades in from 420 metres below the authored `snowLine`
+to 120 metres above it. The terrain shader and rolling contacts share
+`terrain_snow.hlsli`. They allow powder on steeper sheltered slopes and
+leave sheer rock exposed. The descent increases snow softness by up to
+65% below the summit. Tracks are limited to 127 cm by the signed byte
+storage. Visual grain and the local contact slope can differ slightly.
+
+Use `GpuLitSprites` for flakes, streaks and spray. Their
 intensity multiplies sky, sun and local lighting. They do not sample
 shadow maps. `GpuSprites` retains its emission for effects such as sparks.
 

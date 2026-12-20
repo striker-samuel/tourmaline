@@ -3,6 +3,7 @@
 
 #include "world_palette.hlsli"
 #include "terrain_grain.hlsli"
+#include "terrain_snow.hlsli"
 
 float MeadowGrowth(float2 p)
 {
@@ -20,14 +21,6 @@ float2 TerrainRunCover(float3 paint, float height)
 float TerrainVolcanicRock(float up, float elevation)
 {
     return max(1.0 - smoothstep(0.55, 0.96, up), smoothstep(240.0, 1440.0, elevation));
-}
-
-// Main and mirrored views read the same interpolated mask at every LOD.
-// In the ecotope layout G is reserved for placement and A for coverage.
-float TerrainSnowCover(float snowLine, float elevation, float up)
-{
-    return smoothstep(snowLine - 240.0f, snowLine + 380.0f, elevation)
-         * smoothstep(0.27f, 0.72f, up);
 }
 
 static const float3 TerrainPowder = float3(0.76f, 0.83f, 0.94f);

@@ -133,7 +133,7 @@ struct WorldEffects {
             if (!config.is_object())
                 throw std::runtime_error("expected a clouds object");
             for (const auto& [key, value] : config.items()) {
-                if (key == "coverage")
+                if (key == "coverage" || key == "convection")
                     continue;
                 if (!value.is_number())
                     throw std::runtime_error("expected numeric cloud setting " + key);
@@ -153,15 +153,23 @@ struct WorldEffects {
                 throw std::runtime_error(
                     "expected a square cloud coverage grid with 2 to 256 rows");
             clouds.side = uint32_t(grid->size());
-            for (const auto& row : *grid) {
-                if (!row.is_array() || row.size() != clouds.side)
-                    throw std::runtime_error("cloud coverage must be square");
-                for (const auto& weight : row) {
-                    if (!weight.is_number_integer() || weight < 0 || weight > 255)
-                        throw std::runtime_error("expected byte cloud coverage");
-                    clouds.coverage.push_back(weight.get<uint8_t>());
+            const auto readGrid = [&](const char* key, std::vector<uint8_t>& values) {
+                const auto& rows = config.at(key);
+                if (!rows.is_array() || rows.size() != clouds.side)
+                    throw std::runtime_error(std::string("wrong cloud grid height for ") + key);
+                for (const auto& row : rows) {
+                    if (!row.is_array() || row.size() != clouds.side)
+                        throw std::runtime_error(std::string("wrong cloud grid width for ") + key);
+                    for (const auto& weight : row) {
+                        if (!weight.is_number_integer() || weight < 0 || weight > 255)
+                            throw std::runtime_error(std::string("expected byte cloud ") + key);
+                        values.push_back(weight.get<uint8_t>());
+                    }
                 }
-            }
+            };
+            readGrid("coverage", clouds.coverage);
+            if (config.contains("convection"))
+                readGrid("convection", clouds.convection);
             if (!clouds.Valid())
                 throw std::runtime_error("invalid cloud elevations or wind");
             result.cloud = std::move(clouds);

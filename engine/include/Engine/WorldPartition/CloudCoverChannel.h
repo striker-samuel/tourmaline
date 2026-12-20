@@ -14,9 +14,14 @@ struct CloudCover {
     float windX = 12.f, windZ = -4.f;
     uint32_t side = 0;
     std::vector<uint8_t> coverage;
+    // Optional second lane. Low values favour stratus, high values favour
+    // tall cumulus. Weather can deepen the profile in a storm.
+    std::vector<uint8_t> convection;
+    static constexpr uint8_t DefaultConvection = 175;
 
     bool Valid() const {
         return side >= 2 && side <= 256 && coverage.size() == size_t(side) * side &&
+               (convection.empty() || convection.size() == coverage.size()) &&
                std::abs(lowerY) <= 1e6f && std::abs(upperY) <= 1e6f && upperY > lowerY &&
                std::abs(windX) <= 200.f && std::abs(windZ) <= 200.f;
     }
@@ -48,6 +53,16 @@ class CloudCoverChannel final : public IWorldChannel {
 
     // Same bilinear interpolation as the GPU's linear clamp sampler.
     float Coverage(double x, double z) const {
+        return Sample(map_.coverage, x, z);
+    }
+    float Convection(double x, double z) const {
+        if (map_.convection.empty())
+            return float(CloudCover::DefaultConvection) / 255.f;
+        return Sample(map_.convection, x, z);
+    }
+
+  private:
+    float Sample(const std::vector<uint8_t>& field, double x, double z) const {
         if (!std::isfinite(x) || !std::isfinite(z))
             return 0.f;
         const auto n = map_.side;
@@ -57,13 +72,12 @@ class CloudCoverChannel final : public IWorldChannel {
         const double u = coord(x - x_), v = coord(z - z_);
         const auto i = std::min(uint32_t(u), n - 2), j = std::min(uint32_t(v), n - 2);
         const auto row = [&](uint32_t r) {
-            const auto* p = &map_.coverage[r * n + i];
+            const auto* p = &field[r * n + i];
             return std::lerp(double(p[0]), double(p[1]), u - i);
         };
         return float(std::lerp(row(j), row(j + 1), v - j) / 255.);
     }
 
-  private:
     CloudCoverChannel(WorldId world, float x, float z, float size, CloudCover map)
         : desc_{Id,
                 world,

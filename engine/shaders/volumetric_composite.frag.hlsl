@@ -129,7 +129,8 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             float dist = max(length(toHit), 1e-6);
             float3 ray = toHit / dist;
             float hit = surface ? dist : 1e8;
-            hdr = CloudLayers(hdr, frame.cameraPos, ray, hit, frame.time, frame.env, cp.clouds);
+            hdr = CloudLayers(hdr, frame.cameraPos, ray, hit, frame.time,
+                              frame.airScale.x * cp.aerialPerspective, frame.env, cp.clouds);
         }
     }
     [branch]

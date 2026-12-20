@@ -17,13 +17,18 @@ struct CloudLayerParams
 };
 
 
-// Upper wisps are distant enough for a single surface. The lower bank
-// has thickness and can pass between the camera and the mountains.
-float CloudCoverage(float2 xz, CloudLayerParams w)
+// Painted climate stays in world space. Convection is independent of the
+// fraction of sky covered, so an overcast need not be a thunderhead.
+float2 CloudWeather(float2 xz, CloudLayerParams w)
 {
-    float c = textures[w.cloudCoverage].SampleLevel(samplers[w.clampSampler],
-        xz * w.cloudUvScale + w.cloudUvBias, 0).r;
-    return lerp(c, 1.f, .9f * w.storm);
+    float2 field = textures[w.cloudCoverage].SampleLevel(samplers[w.clampSampler],
+        xz * w.cloudUvScale + w.cloudUvBias, 0).rg;
+    return lerp(field, 1., w.storm * float2(.88, .68));
+}
+
+float4 CloudNoise(float3 uvw, CloudLayerParams w)
+{
+    return volumeTextures[w.cloudShape].SampleLevel(samplers[0], uvw, 0);
 }
 
 float3 HighCloud(float3 hdr, float3 eye, float3 ray, float hit, float time,
@@ -36,78 +41,176 @@ float3 HighCloud(float3 hdr, float3 eye, float3 ray, float hit, float time,
     [branch] if (t >= min(hit, 45500.))
         return hdr;
     float2 xz = eye.xz + ray.xz * t;
-    float cover = CloudCoverage(xz, w);
+    float cover = CloudWeather(xz, w).x;
     float2 p = xz - w.wind * (time * 1.63);
     float2 uv = float2(dot(p, float2(.8, -.6)), dot(p, float2(.6, .8)))
-                / float2(25400., 14400.) + float2(.17, .45);
-    float4 cloud = textures[w.cloudShape].SampleLevel(samplers[0], uv, 0);
-    float body = cloud.r + (cloud.a - .5) * (.21 * (1. - smoothstep(11500., 31000., t)));
+                / float2(19800., 8200.) + float2(.17, .45);
+    // Curl the fine wisps along large-scale flow, then stretch them across
+    // the upper deck. It stays thin enough to evaluate in a single plane.
+    float4 flow = CloudNoise(float3(uv.x, .61, uv.y), w);
+    uv.y += .041 * (flow.r - .5) + .013 * (flow.b - .64);
+    float4 streaks = CloudNoise(float3(uv.x * 2.4, .82, uv.y * 5.2), w);
+    float body = flow.r + (.42 * (streaks.r - .5) + .19 * (streaks.b - .65))
+               * (1. - smoothstep(11500., 31000., t));
     float threshold = lerp(.93, .12, cover);
     float thickness = smoothstep(threshold - .09, threshold + .19, body);
-    float opacity = thickness * .54 * saturate(cover * 5.);
+    float opacity = thickness * .23 * saturate(cover * 5.);
     opacity *= smoothstep(45., 290., abs(dy)) * smoothstep(0., 190., hit - t);
     opacity *= smoothstep(.012, .075, abs(ray.y)) * (1. - smoothstep(12500., 45500., t));
     float3 sun = normalize(env.sunDirection.xyz + 1e-9);
-    float2 slope = cloud.gb * 2. - 1.;
-    slope = float2(dot(slope, float2(.8, .6)), dot(slope, float2(-.6, .8)));
-    float3 normal = normalize(float3(slope.x, dy < 0. ? .68 : -.68, slope.y));
     float edge = 1. - thickness;
     float rim = pow(saturate(dot(ray, sun)), 12.) * (.10 + .75 * edge);
-    float shade = (dy < 0. ? .14 : .035) + .21 * saturate(dot(normal, sun) * .75 + .35)
-                + .085 * edge + rim;
+    float shade = (dy < 0. ? .23 : .065) + .13 * edge + rim;
     float3 ambient = env.skyZenith.rgb * env.skyZenith.w * (1.20 + .75 * edge);
     float3 direct = env.sunColor.rgb * env.sunColor.w * smoothstep(-.06, .16, sun.y);
     return lerp(hdr, ambient + direct * shade, opacity);
 }
 
-float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time,
+// h is height above the reference deck in units of its base depth.
+// Stratus hugs the base. Convection builds round towers above it.
+float CloudProfile(float h, float convection)
+{
+    float skirt = smoothstep(-1., -.56, h);
+    float top = lerp(.15, 1.90, convection);
+    float crown = 1. - smoothstep(lerp(-.42, .04, convection), top, h);
+    return skirt * crown;
+}
+
+// A coherent foundation, rounded lobes and two progressively finer cell
+// bands. Filter the smaller bands first on long steps and wide light cones.
+float CloudMass(float4 n, float filterWidth)
+{
+    float3 cells = (n.gba - .66) * saturate(1. - filterWidth * float3(.46, 1., 1.7));
+    return .5 + (n.r - .5) * .67 + dot(cells, float3(.36, .24, .12));
+}
+
+float CloudThreshold(float2 weather, float profile)
+{
+    return .965 - .66 * weather.x + .35 * (1. - profile);
+}
+
+// Trace a widening cone into the lower-frequency mass. The weather grid
+// cells are kilometres across so the three taps share one local profile.
+float CloudLightTap(float3 uvw, float h, float2 weather, float width, CloudLayerParams w)
+{
+    float profile = CloudProfile(h, weather.y);
+    float mass = CloudMass(CloudNoise(uvw, w), width);
+    return profile * smoothstep(-.095, .125, mass - CloudThreshold(weather, profile));
+}
+
+// Broad secondary lobe keeps the interior lit after the direct beam
+// attenuates. The angular factors are constant over the entire camera ray.
+float CloudPhase(float mu, float asymmetry)
+{
+    float d = 1. + asymmetry * (asymmetry - 2. * mu);
+    float inv = rsqrt(d);
+    return (1. - asymmetry * asymmetry) * inv * inv * inv;
+}
+
+float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time, float airDistance,
                  EnvironmentFrameData env, CloudLayerParams w)
 {
-    // Intersect a finite slab, including views inside it and grazing rays.
-    float halfHeight = min(lerp(360., 610., w.storm), .42 * (w.upperY - w.lowerY));
-    if (halfHeight < 1.)
+    // Clip to the actual hit, including inside the layer. The highest
+    // possible tower must remain below the cirrus plane.
+    float depth = min(lerp(600., 800., w.storm), .4 * (w.upperY - w.lowerY));
+    if (depth < 1.)
         return hdr;
     float y = eye.y - w.lowerY;
     float dy = abs(ray.y) < 1e-6 ? (ray.y < 0. ? -1e-6 : 1e-6) : ray.y;
-    float2 bounds = (float2(-halfHeight, halfHeight) - y) / dy;
+    float2 bounds = (float2(-1., 1.90) * depth - y) / dy;
     float begin = max(0., min(bounds.x, bounds.y));
-    float end = min(min(hit, 40500.), max(bounds.x, bounds.y));
+    float end = min(min(hit, 18000.), max(bounds.x, bounds.y));
     [branch] if (begin >= end)
         return hdr;
 
-    // Six fixed midpoints keep parallax stable under motion without
-    // temporal history. The same packed tile supplies relief and erosion.
-    const int steps = 6;
-    float stepLen = (end - begin) / steps;
+    // Camera-relative shells keep adjacent rays on the same distances
+    // through the volume. Clipping a shell at a ridge or the layer boundary
+    // must not redistribute the other samples. Jump to the first live one.
+    const float growth = 1.082;
+    const float start = 550.;
+    float shell = floor(log2(1. + begin / start) / log2(growth));
+    float boundary = start * pow(growth, shell + 1.);
+    const int steps = 46; // start * (growth^46 - 1) > 18 km
     float3 sun = normalize(env.sunDirection.xyz + 1e-9);
-    float forward = pow(saturate(dot(ray, sun)), 12.);
+    float mu = clamp(dot(ray, sun), -1., 1.);
+    float primary = .18 + .054 * CloudPhase(mu, .58);
+    float silver = .012 * CloudPhase(mu, .86);
+    float secondary = .082 * CloudPhase(mu, .24);
     float3 direct = env.sunColor.rgb * env.sunColor.w * smoothstep(-.06, .16, sun.y);
-    float3 ambient = env.skyZenith.rgb * env.skyZenith.w;
+    float3 ambient = env.skyZenith.rgb * env.skyZenith.w * float3(.86, .98, 1.15);
     float3 light = 0.;
     float through = 1.;
-    [loop] for (int i = 0; i < steps; ++i)
+    float front = begin;
+    // Tilt the periodic lattice off all three world axes. Otherwise
+    // nearly horizontal rays resample the same rows of cloud structure.
+    const float3x3 basis = float3x3(
+         2., -2.,  1.,
+         1.,  2.,  2.,
+        -2., -1.,  2.) / (3. * 4800.);
+    float3 origin = float3(eye.x - time * w.wind.x, y, eye.z - time * w.wind.y);
+    // Higher clouds lean with the wind. Shear the light path as well.
+    float3 shear = float3(w.wind.x, 0., w.wind.y) * 11.;
+    float3 fieldOrigin = mul(basis, origin - shear * (y / depth));
+    float3 fieldRay = mul(basis, ray - shear * (ray.y / depth));
+    float3 lightDelta = mul(basis, sun * depth - shear * sun.y);
+    float3 drift = float3(w.wind.y, .6, w.wind.x) * (.00013 * time);
+    [loop] for (int i = 0; i < steps && front < end; ++i)
     {
-        float t = begin + (i + .5) * stepLen;
-        float h = (y + ray.y * t) / halfHeight;
-        float2 xz = eye.xz + ray.xz * t;
-        float cover = CloudCoverage(xz, w);
-        float2 uv = (xz - w.wind * time) / 11700.;
-        float4 shape = textures[w.cloudShape].SampleLevel(samplers[0],
-            uv + h * float2(.012, -.008), 0);
-        float erosion = textures[w.cloudShape].SampleLevel(samplers[0],
-            uv.yx * 2.6 + float2(.38, .14) + h * float2(.054, .023), 0).r;
-        float envelope = saturate(1. - h * h);
-        float body = shape.r + .22 * (erosion - .5) + .13 * (shape.a - .5);
-        float threshold = lerp(.95, .15, cover) + .34 * h * h;
-        float density = smoothstep(threshold - .09, threshold + .19, body)
-                      * envelope * saturate(cover * 5.) * (1. - smoothstep(13500., 40500., t));
-        // Approximate sun extinction from the local column above this sample.
-        float column = density * (1. - h) / max(.3, sun.y);
-        float sunT = exp2(-1.65 * column);
-        float relief = saturate(.52 + dot(shape.gb * 2. - 1., sun.xz) * .65 + .35 * h);
-        float shade = .035 + sunT * (.11 + .31 * relief + forward * (.12 + .65 * (1. - density)));
-        float opacity = 1. - exp2(-density * min(stepLen, 1900.) * .0065);
-        light += through * opacity * (ambient * (1.1 + .55 * h) + direct * shade);
+        float back = max(front, min(end, boundary - start));
+        boundary *= growth;
+        float stepLen = back - front;
+        float t = (front + back) * .5;
+        front = back;
+        float h = (y + ray.y * t) / depth;
+        float2 weather = CloudWeather(eye.xz + ray.xz * t, w);
+        float profile = CloudProfile(h, weather.y);
+        float3 uvw = fieldOrigin + fieldRay * t;
+        float4 shape = CloudNoise(uvw, w);
+        float width = smoothstep(120., 920., stepLen);
+        float excess = CloudMass(shape, width) - CloudThreshold(weather, profile);
+        // Keep grazing paths coherent as their footprint widens.
+        float distantMask = smoothstep(4000., 11500., t);
+        [branch] if (profile <= .001 || weather.x <= 0.)
+            continue;
+
+        // A second, differently oriented domain rolls through the edges.
+        // Change the erosion polarity with height for soft bases and curls.
+        float3 fineUVW = uvw.zxy * 4.37 + .31 + drift + .047 * (shape.gba - .66);
+        float4 detail = CloudNoise(fineUVW, w);
+        float edge = dot(detail.gba, float3(.37, .33, .30)) - .66;
+        edge = lerp(-edge, edge, smoothstep(-.8, -.12, h));
+        float variation = .36 * (detail.r - .5) + .46 * edge;
+        excess += (1. - width) * variation;
+        // Sharpen nearby rims with a third octave. Curl it around the
+        // smaller lobes and suppress it before the ray undersamples it.
+        [branch] if (stepLen < 290. && abs(excess) < .24)
+        {
+            float3 rimUVW = uvw.yzx * 13.7 + .13 * detail.gba - drift.yzx;
+            float4 rim = CloudNoise(rimUVW, w);
+            float breakup = dot(rim - float4(.5, .66, .66, .66), float4(.11, .13, .08, .04));
+            excess += breakup * (1. - smoothstep(65., 290., stepLen))
+                    * (1. - smoothstep(.10, .24, abs(excess)));
+        }
+        float density = profile * smoothstep(-.058, .095, excess);
+        density = lerp(density, profile * smoothstep(-.19, .21, excess), distantMask);
+        density *= saturate(weather.x * 5.) * (1. - smoothstep(6800., 18000., t));
+        [branch] if (density < .001)
+            continue;
+
+        float close = CloudLightTap(uvw + .18 * lightDelta, h + .18 * sun.y, weather, .12, w);
+        float middle = CloudLightTap(uvw + .62 * lightDelta, h + .62 * sun.y, weather, .48, w);
+        float distant = CloudLightTap(uvw + 1.48 * lightDelta, h + 1.48 * sun.y, weather, .93, w);
+        float tau = dot(float4(density, close, middle, distant), float4(.31, 1.25, 2.25, 3.45));
+        float sunT = exp2(-tau);
+        float altitude = saturate((h + 1.) / 2.45);
+        float interior = sqrt(saturate(.55 * density + .45 * close));
+        float directLight = sunT * (primary + silver * (1. - .8 * interior)) * (.5 + .72 * interior);
+        float bounce = secondary * exp2(-.31 * tau) * (.28 + interior) * (.45 + .85 * altitude);
+        float sky = (.85 + .98 * altitude) * (1. - .45 * middle);
+        float opacity = 1. - exp2(-density * min(stepLen, 610.) * .007);
+        float haze = smoothstep(2300., 21000., t * airDistance);
+        float3 scatter = lerp(ambient * sky + direct * (directLight + bounce), hdr, haze);
+        light += through * opacity * scatter;
         through *= 1. - opacity;
         if (through < .008)
             break;
@@ -115,12 +218,12 @@ float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time,
     return light + hdr * through;
 }
 
-float3 CloudLayers(float3 hdr, float3 eye, float3 ray, float hit, float time,
+float3 CloudLayers(float3 hdr, float3 eye, float3 ray, float hit, float time, float airDistance,
                    EnvironmentFrameData env, CloudLayerParams w)
 {
     if (ray.y > 0.)
         hdr = HighCloud(hdr, eye, ray, hit, time, env, w);
-    hdr = CloudBank(hdr, eye, ray, hit, time, env, w);
+    hdr = CloudBank(hdr, eye, ray, hit, time, airDistance, env, w);
     if (ray.y <= 0.)
         hdr = HighCloud(hdr, eye, ray, hit, time, env, w);
     return hdr;

@@ -7,12 +7,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <string>
 #include <vector>
 
 #include "../editor/src/scene_terrain.h"
+#include "../engine/src/Renderer/CloudNoise.h"
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
@@ -69,6 +71,32 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        const auto volume = tour::clouds::ShapeVolume();
+        constexpr auto side = tour::clouds::Side;
+        Check(volume.size() == 4 * side * side * side && volume == tour::clouds::ShapeVolume(),
+              "cloud shape is a repeatable RGBA8 volume");
+        for (unsigned c : {0u, 1u, 2u, 3u}) {
+            for (unsigned stride : {1u, side, side * side}) {
+                double outer = 0, inner = 0;
+                for (unsigned i = 0; i < side * side * side; ++i) {
+                    const auto wrap = i / stride % side == side - 1;
+                    const auto j = wrap ? i - (side - 1) * stride : i + stride;
+                    (wrap ? outer : inner) += std::abs(volume[4 * i + c] - volume[4 * j + c]);
+                }
+                Check(inner > 0 && outer > 0 && outer * (side - 1) < 2 * inner,
+                      "cloud varies across each axis and wraps without a discontinuity");
+            }
+        }
+        Check(tour::snow::AlpineWeight(0, 4000) == 0 && tour::snow::AlpineWeight(1650, 1200) == 0 &&
+                  tour::snow::AlpineWeight(1650, 1500) > 0 &&
+                  tour::snow::AlpineWeight(1650, 1770) == 1,
+              "alpine cover fades below the cliff and leaves lowland grass clear");
+        Check(tour::snow::TerrainSnowCover(1650, 2500, .50f) == 1 &&
+                  tour::snow::TerrainSnowCover(1650, 2500, .10f) == 0 &&
+                  tour::snow::TerrainSnowCover(1650, 4100, .50f) < .6f,
+              "sheltered slopes retain snow while vertical faces and summit stay exposed");
+    }
     {
         auto field = MakeField(.0f);
         field.meta.heightR16 = true;
@@ -535,6 +563,7 @@ int main() {
                        "heatPixels":4,"lapseRate":10,"nightCooling":8},
             "ecotopes":{"dunes":{"assets":"sand","mask":"heath"},"cliff":{"assets":"powder","mask":"snow"}},
             "assetPalettes":{"powder":{"snowLine":1650},"sand":{}},
+            "clouds":{"coverage":[[0,128],[255,128]],"convection":[[255,0],[128,0]]},
             "wind":{"grid":[[[0,5],[0,5]],[[0,5],[0,5]]]},
             "procedurals":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]})");
         auto bytes = Fx::Encode(definition, [&](const std::string& id) {
@@ -551,6 +580,9 @@ int main() {
         std::string error;
         auto pak = tour::PakReader::Open(image, error);
         auto fx = Fx::Decode(pak->Payload(*pak->Find(tour::PakAssetKind::Terrain, Fx::Blob)));
+        Check(fx.cloud && fx.cloud->coverage == std::vector<uint8_t>{0, 128, 255, 128} &&
+                  fx.cloud->convection == std::vector<uint8_t>{255, 0, 128, 0},
+              "effects.cloud-coverage-and-convection-roundtrip");
         Check(fx.wind && fx.water == 29 && fx.ecotopes.snowLine == 1650 && fx.daySeconds == 312,
               "effects.weather-roundtrip");
         Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Alpine] == 1.f,
@@ -610,6 +642,24 @@ int main() {
                   flurry.sprites[0].color.w == .25f &&
                   flurry.sprites[0].tail.y == smvk::kParticleRender_Flake,
               "effects.weather-graph-inputs-and-lit-response");
+        const auto graphPath = std::filesystem::path(__FILE__).parent_path().parent_path() /
+                               "tools/procedurals/alpine.procedural";
+        const auto alpine =
+            tour::ProceduralProgram::Compile(tour::ProceduralGraph::Load(graphPath));
+        const auto flakes = [&](float height, float temperature) {
+            tour::ProceduralProgram::Inputs inputs{};
+            inputs.height = height;
+            inputs.temperatureC = temperature;
+            inputs.storm = 1.f;
+            return alpine.Evaluate(inputs).outputs[0];
+        };
+        const auto cliff = flakes(3000, -5), summitFlakes = flakes(4200, -5);
+        const auto middle = flakes(3650, -5);
+        Check(cliff.box.rate > middle.box.rate && middle.box.rate > summitFlakes.box.rate &&
+                  summitFlakes.box.rate > 0 && flakes(3000, 4).box.rate == 0 &&
+                  cliff.sprites.size > summitFlakes.sprites.size &&
+                  cliff.box.radius < summitFlakes.box.radius,
+              "alpine flurries increase below the summit and stop in warm air");
         const auto leaves = tour::ProceduralProgram::Compile(
             tour::ProceduralGraph::Read(nlohmann::json::parse(R"({"version":1,"nodes":[
             {"id":1,"type":"SurfaceContact","name":"grass","values":{"minSpeed":18,"perMeter":2,"burst":7}},
@@ -636,6 +686,20 @@ int main() {
             }
             return false;
         };
+        using Clouds = tour::worldchannels::CloudCoverChannel;
+        tour::worldchannels::WorldChannels channels(1);
+        Check(fx.cloud && Clouds::Install(channels, 0, 0, 100, *fx.cloud),
+              "weather cloud channel installs");
+        const auto* sky = channels.Get<Clouds>(Clouds::Id);
+        Check(sky && Near(sky->Coverage(0, 50), .5f) && Near(sky->Convection(50, 0), .5f) &&
+                  Near(sky->Convection(200, 200), 0.f),
+              "cloud coverage and convection interpolate independently");
+        auto invalidClouds = malformed;
+        invalidClouds["definition"]["clouds"]["convection"][1].push_back(256);
+        Check(rejects(invalidClouds), "effects.reject-mismatched-cloud-grids");
+        invalidClouds = malformed;
+        invalidClouds["definition"]["clouds"]["convection"][1][1] = -1;
+        Check(rejects(invalidClouds), "effects.reject-negative-convection");
         auto invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["ecotopes"]["ocean"] = {{"temperatureC", 10}};
         Check(rejects(invalidWeather), "effects.reject-unknown-weather-ecotope");
