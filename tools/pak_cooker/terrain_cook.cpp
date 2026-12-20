@@ -7,6 +7,7 @@
 #include "terrain_cook.h"
 #include "terrain_channels.h"
 #include "world_height_bake.h"
+#include <Engine/WorldPartition/EcotopeTable.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -63,6 +64,27 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     const uint32_t nH = smvk::terrain::TilesPerAxis(meta);
     const uint32_t nS = smvk::terrain::BlocksPerAxis(meta);
+
+    using tour::worldchannels::EcotopeTable;
+    EcotopeTable ecotopes;
+    std::vector<EcotopeTable::Tile> paint(size_t(nS) * nS);
+    try {
+        auto bytes = EcotopeTable::Read(terrainDir);
+        if (!bytes.empty()) {
+            ecotopes = EcotopeTable::Decode(
+                bytes, nS, smvk::terrain::kMaskTileRes, [&](unsigned i, auto tile) {
+                    paint[i] = std::move(tile);
+                });
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, EcotopeTable::Blob, std::move(bytes))) {
+                err = "terrain: cannot store ecotope palette";
+                return false;
+            }
+        }
+    } catch (const std::exception& e) {
+        err = std::string("terrain: ") + e.what();
+        return false;
+    }
 
     std::vector<float> tileMinMax(size_t(nH) * nH * 2);
     uint64_t raisedSamples = 0;
@@ -156,6 +178,8 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 return false;
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
+            // Resolve the IDs before any filtering. IDs are categorical.
+            ecotopes.Apply({px, bytes}, paint[tz * nS + tx]);
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),

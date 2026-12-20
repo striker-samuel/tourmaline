@@ -57,6 +57,9 @@ int main() {
     eco.channels.densityTarget = .65f;
     eco.channels.heath = 0.25f;
     eco.channels.wetland = 0.55f;
+    eco.channels.first = 7;
+    eco.channels.second = 2;
+    eco.channels.blend = .6f;
     eco.filterSlope = true;
     eco.slope = 13;
     eco.hardness = .77f;
@@ -67,6 +70,10 @@ int main() {
            parsed.channels.wetland == eco.channels.wetland && parsed.filterSlope &&
            parsed.slope == 13 && parsed.hardness == eco.hardness);
     assert(parsed.channels.density == .45f && parsed.channels.densityTarget == .65f);
+    assert(parsed.channels.first == 7 && parsed.channels.second == 2 &&
+           parsed.channels.blend == .6f);
+    std::stringstream duplicateIndices(encoded.str() + "ecotopeIndices=0 1 0.1\n");
+    assert(!Read(duplicateIndices, parsed));
     eco.channels.meadow = .8f;
     std::stringstream invalidMix;
     Write(invalidMix, eco);

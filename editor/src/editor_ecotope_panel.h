@@ -49,6 +49,7 @@ class Panel {
     float overlay = 0.85f, water = 0;
     char folder[1024]{};
     char presetName[128] = "Custom";
+    void ecotopeControls();
     void presets();
     void resolutions();
     int overlayChannel = 0;

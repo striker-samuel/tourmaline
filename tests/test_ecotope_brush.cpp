@@ -110,6 +110,74 @@ void panelGesture(const fs::path& dir) {
     ImGui::DestroyContext();
 }
 
+void indexedPaint(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    Document d;
+    d.load(dir);
+    d.ecotopes.rows.push_back({"Marsh", 0, 255});
+    d.ecotopes.rows.push_back({"Dry ridge", 255, 0});
+    const glm::vec2 p(-65.5f, -20.5f);
+    Brush brush;
+    brush.radius = 8;
+    brush.flow = brush.hardness = 1;
+    brush.channels.first = 3;
+    brush.channels.second = 4;
+    brush.channels.blend = 0.25f;
+    d.stroke(p, brush);
+    d.finish();
+    const auto mix = d.painted(p);
+    check(mix.index[0] == 3 && mix.index[1] == 4 && mix.weight[0] == 191 && mix.weight[1] == 64,
+          "paint two palette IDs with normalized weights");
+    check(d.sample(p) == Pixel(64, 77, 191, 255), "resolve IDs without averaging ordinal numbers");
+    std::vector<std::vector<uint8_t>> masks(4);
+    std::vector<uint64_t> revisions;
+    std::vector<uint32_t> changed;
+    auto publish = [&]() { return d.publish(masks, d.resolution, revisions, changed); };
+    check(publish() == 4 && publish() == 0, "initialize indexed preview");
+    auto old = masks;
+    d.ecotopes.rows[3].wetland = 100;
+    check(publish() == 1 && changed.front() == 0 && masks != old,
+          "repaint only tiles using edited row");
+    check(d.sample(p) == Pixel(64, 77, 75, 255) && d.painted(p) == mix, "row edit keeps indices");
+    d.save();
+    Document fresh;
+    fresh.load(dir);
+    check(fresh.ecotopes == d.ecotopes && fresh.painted(p) == mix && fresh.sample(p) == d.sample(p),
+          "round trip table and IDs");
+    smvk::terrain::TerrainHField terrain;
+    std::vector<std::vector<uint8_t>> source;
+    LoadTerrainSource(dir, terrain, source);
+    check(masks == source, "cold editor preview matches incremental tile uploads");
+    d.undo();
+    check(!d.painted(p).Total() && publish() == 1, "undo across palette edits");
+    d.redo();
+    check(d.painted(p) == mix && publish() == 1 && masks == source, "redo uses current palette");
+    brush.channels.first = 31;
+    d.stroke(p, brush);
+    d.finish();
+    check(!d.dirtyCount(), "unavailable preset row cannot overwrite paint");
+    auto bytes = EcotopeTable::Read(dir);
+    const auto reject = [&](auto bad) {
+        try {
+            EcotopeTable::Decode(bad, 2, 256, [](unsigned, auto) {});
+            return false;
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+    };
+    bytes.pop_back();
+    check(reject(bytes), "truncated palette rejected");
+    std::ofstream(dir / EcotopeTable::File, std::ios::binary) << "external";
+    bool refused = false;
+    try {
+        d.save();
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    check(refused, "protect external table edits");
+}
+
 void test(const fs::path& dir) {
     fixture(dir);
     Document d;
@@ -278,8 +346,10 @@ int main(int argc, char** argv) {
     int result = 0;
     try {
         test(dir);
-        fixture(dir);
-        panelGesture(dir);
+        indexedPaint(dir / "palette");
+        fs::create_directory(dir / "panel");
+        fixture(dir / "panel");
+        panelGesture(dir / "panel");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

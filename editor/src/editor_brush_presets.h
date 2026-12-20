@@ -21,6 +21,9 @@ enum class Kind { Terrain, Scatter, WorldChannels };
 // channel even for smoothing, restore and samples taken with the picker.
 struct WorldPaint {
     float ecotope = 1, meadow = 1, heath = 0, wetland = 0;
+    // Negative indices use the preset's three foundation weights.
+    int first = -1, second = -1;
+    float blend = 0;
     float density = 0, densityTarget = 0;
     float coverage = 0, coverageTarget = 1;
     bool valid() const {
@@ -28,7 +31,9 @@ struct WorldPaint {
              {ecotope, meadow, heath, wetland, density, densityTarget, coverage, coverageTarget})
             if (!(v >= 0 && v <= 1))
                 return false;
-        return std::abs(meadow + heath + wetland - 1) <= 1e-5f &&
+        return first >= -1 && first < 32 && second >= -1 && second < 32 &&
+               (first >= 0 || second < 0) && blend >= 0 && blend <= 1 &&
+               std::abs(meadow + heath + wetland - 1) <= 1e-5f &&
                (ecotope > 0 || density > 0 || coverage > 0);
     }
 };
@@ -85,7 +90,7 @@ inline bool Valid(const Preset& p) {
 
 inline bool Read(std::istream& in, Preset& out) {
     Preset p;
-    bool version = false, type = false;
+    bool version = false, type = false, indices = false;
     std::array<bool, std::size(paintProperties)> seen{};
     std::string line;
     try {
@@ -123,7 +128,15 @@ inline bool Read(std::istream& in, Preset& out) {
                 p.spacing = std::stof(val);
             else if (key == "operation")
                 p.operation = std::stoi(val);
-            else if (key.find('.') != std::string::npos) {
+            else if (key == "ecotopeIndices") {
+                if (indices)
+                    return false;
+                indices = true;
+                std::istringstream row(val);
+                if (!(row >> p.channels.first >> p.channels.second >> p.channels.blend) ||
+                    !(row >> std::ws).eof())
+                    return false;
+            } else if (key.find('.') != std::string::npos) {
                 size_t i = 0;
                 while (i < seen.size() && key != paintProperties[i].key)
                     ++i;
@@ -163,7 +176,7 @@ inline bool Read(std::istream& in, Preset& out) {
     for (bool present : seen)
         if (present != (p.kind == Kind::WorldChannels))
             return false;
-    if (!version || !type || !Valid(p))
+    if (!version || !type || (indices && p.kind != Kind::WorldChannels) || !Valid(p))
         return false;
     out = p; // transactional parse: never modify caller on failure
     return true;
@@ -175,6 +188,9 @@ inline void Write(std::ostream& out, const Preset& p) {
         out << std::setprecision(9) << "version=1\nkind=world_channels\nname=" << p.name
             << "\nradius=" << p.radius << "\nstrength=" << p.strength << "\nspacing=" << p.spacing
             << "\noperation=" << p.operation << "\nhardness=" << p.hardness;
+        if (p.channels.first >= 0)
+            out << "\necotopeIndices=" << p.channels.first << ' ' << p.channels.second << ' '
+                << p.channels.blend;
         for (const auto& property : paintProperties)
             out << '\n' << property.key << '=' << p.channels.*property.value;
         out << "\nfilterHeight=" << int(p.filterHeight) << "\nheightMin=" << p.low

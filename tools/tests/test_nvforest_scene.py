@@ -113,6 +113,23 @@ class ForestTests(unittest.TestCase):
                 doc["buffers"][0]["byteLength"], path.with_suffix(".bin").stat().st_size
             )
 
+    def test_indexed_habitat_reconversion(self):
+        import struct
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "ecotopes.bin"
+            data = struct.pack("<4sIIB", b"ECO1", 1, 2, 4)
+            for i, (h, w) in enumerate(((0, 0), (255, 0), (0, 255), (0, 100))):
+                data += bytes((1, ord("A") + i, h, w))
+            data += struct.pack("<II8B", 4, 4, 3, 1, 0, 0, 191, 64, 0, 0)
+            path.write_bytes(data)
+            attr = np.full((2, 2, 3), 77, "u1")
+            forest.apply_ecotope_paint(path, attr, side=2)
+            np.testing.assert_array_equal(attr[0, 0], [75, 77, 64])
+            path.write_bytes(data[:-1])
+            with self.assertRaises(ValueError):
+                forest.apply_ecotope_paint(path, attr, side=2)
+
     def test_detail_lods_and_branch_contrast(self):
         paths = [Path(p) for p in ("SM_Pine_1", "Oak", "Birch", "Shrub", "Cornus", "Ivy")]
         groups = dict(large=[0, 1], medium=[2], small=[3], groundcover=[4, 5])

@@ -167,6 +167,60 @@ def river_blob(points):
     return struct.pack("<4sIff", b"TRV1", len(flow), 1.35, 0.38) + flow.tobytes()
 
 
+def apply_ecotope_paint(path, attr, side=256):
+    """Apply ECO1 to the forest's BGR habitat map before sampling tree roots."""
+    if not path.exists():
+        return
+    with path.open("rb") as stream:
+        def take(n):
+            data = stream.read(n)
+            if len(data) != n:
+                raise ValueError(f"Truncated ecotope paint in {path}")
+            return data
+
+        magic, blocks, width, count = struct.unpack("<4sIIB", take(13))
+        if (magic != b"ECO1" or not 3 <= count <= 32 or width != side or
+                attr.shape[:2] != (blocks * side, blocks * side)):
+            raise ValueError(f"Ecotope table does not match terrain in {path}")
+        palette = np.zeros((count, 2), "i")
+        for i in range(count):
+            length = take(1)[0]
+            if not 1 <= length <= 63:
+                raise ValueError("Invalid ecotope row name")
+            take(length).decode("utf-8")
+            palette[i] = tuple(take(2))
+            if palette[i].sum() > 255:
+                raise ValueError("Invalid ecotope surface mix")
+        for tile in range(blocks * blocks):
+            size = struct.unpack("<I", take(4))[0]
+            if size == 0:
+                continue
+            if size != side * side:
+                raise ValueError("Invalid ecotope tile size")
+            paint = np.empty((size, 8), "u1")
+            start = 0
+            while start < size:
+                n = struct.unpack("<I", take(4))[0]
+                if not 0 < n <= size - start:
+                    raise ValueError("Invalid ecotope run")
+                paint[start:start+n] = np.frombuffer(take(8), dtype="u1")
+                start += n
+            ids, weights = paint[:, :4], paint[:, 4:].astype("i")
+            remaining = 255 - weights.sum(1)
+            if ids.max() >= count or remaining.min() < 0:
+                raise ValueError("Invalid ecotope index or weight")
+            z, x = divmod(tile, blocks)
+            area = attr[z * side:(z + 1) * side, x * side:(x + 1) * side]
+            base = area[:, :, [2, 0]].reshape(-1, 2).astype("i")
+            base[:, 1] = np.minimum(base[:, 1], 255 - base[:, 0])
+            resolved = (palette[ids] * weights[:, :, None]).sum(1)
+            resolved = (resolved + base * remaining[:, None] + 127) // 255
+            resolved[:, 1] = np.minimum(resolved[:, 1], 255 - resolved[:, 0])
+            area[:, :, [2, 0]] = resolved.reshape(side, side, 2)
+        if stream.read(1):
+            raise ValueError(f"Unexpected data after ecotope tiles in {path}")
+
+
 def habitat_map(source, scene, banks):
     """The same heath and wetland weights feed terrain and tree pigmentation."""
     spec = scene["terrain"]["geometry"]["maps"]["attributes"]
@@ -1116,6 +1170,7 @@ def project(source, output, importer, cache, reuse_terrain=False):
     print("Total plant placements", len(points), flush=True)
     surfaces(folder, source, scene, points, species, height)
     # Read the same wetland and heath weights as the terrain ecotopes.
+    apply_ecotope_paint(folder / "ecotopes.bin", attr)
     wet = sample(attr[:, :, 0], x, z) / 255
     heath = sample(attr[:, :, 2], x, z) / 255
     tint = 0.5 + 0.5 * (np.minimum(wet, 1 - heath) - heath)

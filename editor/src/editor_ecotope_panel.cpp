@@ -70,6 +70,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     map.tiles = false;
     map.tool = wm::Tool::Sculpt;
     brush = {};
+    brush.channels.first = 0;
     picking = false;
     suppress = false;
     overlayChannel = previewMode = 0;
@@ -140,6 +141,10 @@ void Panel::pick(glm::vec2 p) {
     c.heath = sample.r / total;
     c.wetland = sample.b / total;
     c.meadow = std::max(0.f, 1 - c.heath - c.wetland);
+    const auto mix = doc->painted(p);
+    c.first = mix.weight[0] ? int(mix.index[0]) : -1;
+    c.second = mix.weight[1] ? int(mix.index[1]) : -1;
+    c.blend = mix.weight[1] ? float(mix.weight[1]) / (mix.weight[0] + mix.weight[1]) : 0.f;
     c.densityTarget = sample.g / 255.f;
     c.coverageTarget = sample.a / 255.f;
     brush.mode = Mode::Paint;
@@ -251,6 +256,12 @@ void Panel::channelControls(glm::vec2 p) {
     dl->AddCircleFilled(loc(width * .5f, height * .5f), 2, IM_COL32_WHITE);
     ImGui::Dummy({width, height + 2.f});
     if (!previewMode) {
+        const auto mix = doc->painted(p);
+        for (unsigned i = 0; i < 4 && mix.weight[i]; ++i)
+            ImGui::Text("%u  %s  %.0f%%",
+                        unsigned(mix.index[i]),
+                        doc->ecotopes.rows[mix.index[i]].name.c_str(),
+                        mix.weight[i] * (100.f / 255.f));
         const float values[] = {float(meadow), float(sample.r), float(sample.b)};
         const char* legend[] = {"Meadow", "Heath", "Wetland"};
         const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
@@ -282,21 +293,10 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat(
         "Spacing", &brush.spacing, .05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
+    if (c.ecotope > 0)
+        ecotopeControls();
     if (brush.mode == Mode::Paint && enabled == 1) {
-        if (previewMode == 0) {
-            int target = c.meadow == 1 ? 0 : c.heath == 1 ? 1 : c.wetland == 1 ? 2 : -1;
-            constexpr const char* targets[] = {"Meadow", "Heath", "Wetland"};
-            if (ImGui::BeginCombo("Target", target < 0 ? "Custom mix" : targets[target])) {
-                for (int i = 0; i < 3; ++i) {
-                    if (ImGui::Selectable(targets[i], i == target)) {
-                        c.meadow = float(i == 0);
-                        c.heath = float(i == 1);
-                        c.wetland = float(i == 2);
-                    }
-                }
-                ImGui::EndCombo();
-            }
-        } else {
+        if (previewMode != 0) {
             ImGui::SliderFloat("Target",
                                previewMode == 1 ? &c.densityTarget : &c.coverageTarget,
                                0,
@@ -328,6 +328,96 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::PopItemWidth();
     if (!brush.channels.valid())
         ImGui::TextWrapped("Give at least one channel a nonzero weight.");
+}
+
+void Panel::ecotopeControls() {
+    auto& rows = doc->ecotopes.rows;
+    auto& c = brush.channels;
+    auto label = [&](int i) {
+        if (i < 0)
+            return std::string("Foundation mix");
+        return std::to_string(i) + "  " + (i < int(rows.size()) ? rows[i].name : "Missing row");
+    };
+    auto choose = [&](const char* title, int& id) {
+        if (ImGui::BeginCombo(title, label(id).c_str())) {
+            for (int i = 0; i < int(rows.size()); ++i) {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(label(i).c_str(), i == id)) {
+                    id = i;
+                    brush.mode = Mode::Paint;
+                    map.tool = wm::Tool::Sculpt;
+                    picking = sampleOnClick = false;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    };
+    choose("Ecotope", c.first);
+    if (c.first >= 0) {
+        bool blending = c.second >= 0;
+        if (ImGui::Checkbox("Blend rows", &blending)) {
+            c.second = blending ? (c.first + 1) % int(rows.size()) : -1;
+            c.blend = blending ? .5f : 0.f;
+        }
+        if (blending) {
+            choose("Second", c.second);
+            ImGui::SliderFloat("Blend", &c.blend, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        }
+    }
+    if (c.first >= int(rows.size()) || c.second >= int(rows.size()))
+        ImGui::TextWrapped(
+            "This preset uses an unavailable palette row. Choose a valid index to paint.");
+    if (!ImGui::TreeNode("Ecotope table"))
+        return;
+    ImGui::BeginDisabled(doc->drawing());
+    if (ImGui::BeginTable("##indices", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 33.f);
+        ImGui::TableSetupColumn("Ecotope");
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < int(rows.size()); ++i) {
+            ImGui::PushID(i);
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", i);
+            ImGui::TableNextColumn();
+            if (ImGui::Selectable(rows[i].name.c_str(), i == c.first)) {
+                c.first = i;
+                brush.mode = Mode::Paint;
+                map.tool = wm::Tool::Sculpt;
+                picking = sampleOnClick = false;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::BeginDisabled(rows.size() >= EcotopeTable::Capacity);
+    if (ImGui::Button("Add ecotope")) {
+        c.first = int(rows.size());
+        rows.push_back({"Ecotope " + std::to_string(c.first), 0, 0});
+        c.second = -1;
+        c.blend = 0;
+    }
+    ImGui::EndDisabled();
+    if (c.first >= 0 && c.first < int(rows.size())) {
+        auto& row = rows[c.first];
+        ImGui::PushID(c.first);
+        char name[64]{};
+        std::snprintf(name, sizeof(name), "%s", row.name.c_str());
+        if (ImGui::InputText("Name", name, sizeof(name)) && name[0])
+            row.name = name;
+        ImGui::TextDisabled("Surface weights for row %d", c.first);
+        int h = row.heath, w = row.wetland;
+        if (ImGui::SliderInt("Heath", &h, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
+            w = std::min(w, 255 - h);
+        if (ImGui::SliderInt("Wetland", &w, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
+            h = std::min(h, 255 - w);
+        row.heath = uint8_t(h);
+        row.wetland = uint8_t(w);
+        ImGui::Text("Meadow   %d", 255 - h - w);
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+    ImGui::TreePop();
 }
 
 void Panel::presets() {
@@ -372,6 +462,10 @@ void Panel::presets() {
         };
         ImGui::SeparatorText("surface.ecotope");
         knob("Ecotope weight", c.ecotope);
+        if (ImGui::Button("Mix foundation rows")) {
+            c.first = c.second = -1;
+            c.blend = 0;
+        }
         glm::vec3 w(c.meadow, c.heath, c.wetland);
         const char* labels[] = {"Meadow", "Heath", "Wetland"};
         for (int i = 0; i < 3; ++i) {
@@ -383,6 +477,7 @@ void Panel::presets() {
                 w[j] = (1 - amount) * (sum > 0 ? w[j] / sum : .5f);
                 w[k] = std::max(0.f, 1 - amount - w[j]);
                 w[i] = amount;
+                c.first = c.second = -1;
                 c.meadow = w[0];
                 c.heath = w[1];
                 c.wetland = w[2];
@@ -517,6 +612,7 @@ void Panel::controls() {
     ImGui::TextDisabled("%zu dirty  |  %.2f m/px", d.dirtyCount(), d.pitch());
 
     resolutions();
+    ecotopeControls();
     tour::ui::DrawWorldPalette(d.palette, false);
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;
