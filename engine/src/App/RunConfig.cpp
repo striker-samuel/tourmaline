@@ -1095,6 +1095,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TEXTURE_FILTER",
         "TOURMALINE_TERRAIN",
         "TOURMALINE_TEXSTREAM_MIP_BIAS",
+        "TOURMALINE_RAYTRACED_SHADOWS", // WorldRenderer hardware sunlight override
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
         "TOURMALINE_TERRAIN_RELIEF",

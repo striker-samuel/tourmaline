@@ -22,6 +22,7 @@ struct TerrainSurface
     float3 shadowNormal;
     float3 albedo;
     float roughness;
+    float ambientVisibility;
 };
 
 #include "terrain_relief.hlsli"
@@ -37,6 +38,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         blade.shadowNormal = blade.normal;
         blade.albedo = IN.color.rgb;
         blade.roughness = 0.86f;
+        blade.ambientVisibility = 1.0f;
         return blade;
     }
     float2 xz = IN.worldPos.xz;
@@ -70,6 +72,14 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.normal = N;
     surface.shadowNormal = N;
     surface.albedo = albedo;
+    surface.ambientVisibility = 1.0f;
+    [branch] if (pcT.reliefSettings.z != 0xffffffffu)
+    {
+        float4 overview = textures[NonUniformResourceIndex(pcT.reliefSettings.z)]
+            .SampleGrad(samplers[2], uv, dxWorld.xz * pcT.invWorldSize, dyWorld.xz * pcT.invWorldSize);
+        surface.albedo = overview.rgb;
+        surface.ambientVisibility = overview.a;
+    }
     surface.roughness = lerp(0.55f, material.a, dry);
     ApplyTerrainRelief(surface, IN.worldPos, IN.color.rb, max(length(dxWorld), length(dyWorld)), elevation);
     return surface;

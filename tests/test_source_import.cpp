@@ -336,6 +336,8 @@ void TestEmbeddedTexture(const fs::path& source, const char* stemTag) {
     Check(!matFile.empty() &&
               smvk::assets::LoadMaterialAsset(source.parent_path() / matFile, mat, merr),
           (std::string("import.") + stemTag + ".material-parses").c_str());
+    Check(mat.info.translucency == (source.extension() == ".gltf" ? 0.32f : 0.0f),
+          (std::string("import.") + stemTag + ".thin-backlight").c_str());
     Check(mat.baseColor.path == sidecarName,
           (std::string("import.") + stemTag + ".material-references-extracted").c_str());
 
@@ -381,7 +383,8 @@ void TestGlbEmbeddedTexture() {
              "\"nodes\":[{\"name\":\"Tri\",\"mesh\":0}],"
              "\"meshes\":[{\"primitives\":[{\"attributes\":"
              "{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}],"
-             "\"materials\":[{\"pbrMetallicRoughness\":"
+             "\"materials\":[{\"extensions\":{\"SMVK_materials_translucency\":{\"factor\":0.32}},"
+             "\"pbrMetallicRoughness\":"
              "{\"baseColorTexture\":{\"index\":0}}}],"
              "\"textures\":[{\"source\":0}],"
              "\"images\":[{\"uri\":\"data:image/png;base64,"

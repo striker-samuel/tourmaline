@@ -71,6 +71,15 @@ float4 mainPS(VSOut IN) : SV_Target0
     {
         // Bias follows the geometric surface, independent of parallax.
         shadow = TerrainSunVisibility(IN.worldPos, ground.shadowNormal, L, IN.pos.xy);
+        // Only Main has the camera depth that produced contact / RT visibility.
+        // Mirrored views pass hfShadow=0 and must never sample this screen.
+        if (frame.contactShadowIndex != 0xffffffffu)
+        {
+            float2 screen = IN.pos.xy * frame.invViewportSize;
+            float visibility = textures[NonUniformResourceIndex(frame.contactShadowIndex)]
+                .SampleLevel(samplers[0], screen, 0).r;
+            shadow = min(shadow, saturate(visibility));
+        }
         // Heightfield raymarch: min() keeps the darkest occluder without
         // double-darkening where both agree.
         if (pcT.hfShadow >= 2 && NdotL > 0.0f && shadow > 0.0f)
@@ -85,7 +94,7 @@ float4 mainPS(VSOut IN) : SV_Target0
     float fogDensity;
     float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
     skyE = DistantTerrainDiffuse(frame, IN.worldPos, N, skyE);
-    float3 color = albedo * (sunE / PI + skyE);
+    float3 color = albedo * (sunE / PI + skyE * ground.ambientVisibility);
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);
     color = lerp(color, fogHdr, fog);

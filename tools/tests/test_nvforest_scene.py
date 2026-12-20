@@ -1,5 +1,6 @@
 """Asset-free checks for the optional NVIDIA forest converter."""
 
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -27,6 +28,15 @@ finally:
 
 @unittest.skipIf(forest is None, "Install the optional forest converter dependencies")
 class ForestTests(unittest.TestCase):
+    def test_surface_mip_chain_linear_color_and_alpha(self):
+        image = np.zeros((2, 2, 4), dtype="u1")
+        image[1] = 255
+        data = io.BytesIO()
+        forest.mip_chain(data, image, srgb=True)
+        self.assertEqual(data.getvalue()[:16], image.tobytes())
+        # Half-white in linear light encodes as 188 in sRGB. Alpha stays linear.
+        self.assertEqual(data.getvalue()[16:], bytes((188, 188, 188, 128)))
+
     def test_pixel_centres_and_axis_order(self):
         height = np.array([[0, 1], [4, 5]], dtype="f")
         step = 5000 / 8192

@@ -95,8 +95,10 @@ palette.ground.wetland=3d4c32,0.62
     for z in range(32):
         for x in range(32):
             region = np.s_[z * 256 : (z + 1) * 256, x * 256 : (x + 1) * 256]
-            wet, rock, road = cv2.split(attr[region])
-            bare = np.maximum(road, rock)
+            wet, _, road = cv2.split(attr[region])
+            # Cliff material comes from geometric slope. Keep the
+            # trail channel available for pebbles on flatter ground.
+            bare = road
             mask = cv2.merge(
                 [
                     np.minimum(wet, 255 - bare),
@@ -107,6 +109,89 @@ palette.ground.wetland=3d4c32,0.62
             )
             png(folder / f"m_{x:02}_{z:02}.png", mask)
     print("Wrote 8192-square terrain and world channels", flush=True)
+
+
+def mip_chain(stream, rgba, *, srgb=False):
+    """Write all mip levels in terrain_surfaces.h order. Average albedo in linear space."""
+    if srgb:
+        rgb = rgba[:, :, :3] / np.float32(255)
+        rgba = rgba.astype("f")
+        rgba[:, :, :3] = np.where(
+            rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
+        )
+    while True:
+        if srgb:
+            rgb = rgba[:, :, :3]
+            out = np.empty(rgba.shape, "u1")
+            out[:, :, :3] = np.rint(
+                255
+                * np.where(
+                    rgb <= 0.0031308, rgb * 12.92, 1.055 * rgb ** (1 / 2.4) - 0.055
+                )
+            )
+            out[:, :, 3] = np.rint(rgba[:, :, 3])
+        else:
+            out = rgba
+        stream.write(out.tobytes())
+        if len(rgba) == 1:
+            return
+        rgba = cv2.resize(rgba, (len(rgba) // 2,) * 2, interpolation=cv2.INTER_AREA)
+
+
+def surfaces(folder, source, scene, points, species, height):
+    """World colour and sky occlusion, followed by four repeating material pairs."""
+
+    def load(name, side, color=False):
+        img = cv2.imread(
+            str(source / name), cv2.IMREAD_COLOR if color else cv2.IMREAD_GRAYSCALE
+        )
+        if img is None:
+            raise ValueError(name)
+        img = cv2.resize(img, (side, side), interpolation=cv2.INTER_AREA)
+        return cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if color else img
+
+    maps = scene["terrain"]["geometry"]["maps"]
+    overview = load(maps["albedo"], 2048, True)
+    # Broad sky occlusion from concave terrain and canopy footprint. Sun
+    # shadows are evaluated separately by the renderer as the light moves.
+    h = cv2.resize(height, (2048, 2048), interpolation=cv2.INTER_AREA)
+    ao = np.clip(1 - (cv2.GaussianBlur(h, (0, 0), 6) - h) * 0.035, 0.52, 1)
+    for category, width, strength in (("large", 1.65, 4.7), ("medium", 0.85, 1.35)):
+        trees = points[np.isin(points[:, 3], species[category])]
+        x, z = ((trees[:, [0, 2]] / 5000 + 0.5) * 2048).astype("i").T
+        canopy = np.zeros_like(ao)
+        np.add.at(canopy, (z, x), trees[:, 5])
+        ao *= 0.28 + 0.72 * np.exp(-strength * cv2.GaussianBlur(canopy, (0, 0), width))
+
+    materials = scene["terrain"]["materials"]
+    road = Path(materials["road"]) / "dry"
+    path = {
+        key: road / ("forest_rocky_path_" + suffix)
+        for key, suffix in (
+            ("basecolor", "Base_Color.jpg"),
+            ("displacement", "Height.png"),
+            ("normal", "Normal.jpg"),
+            ("roughness", "Roughness.jpg"),
+            ("occlusion", "Ambient_Occlusion.jpg"),
+        )
+    }
+    layers = [
+        materials["lowVegetation"]["variants"]["dry"],
+        path,
+        materials["ground"]["variants"]["wet"],
+        materials["rock"]["variants"]["strata"],
+    ]
+    with (folder / "surfaces.bin").open("wb") as stream:
+        stream.write(b"TSF1")
+        mip_chain(stream, np.dstack((overview, (ao * 255).astype("u1"))), srgb=True)
+        for layer in layers:
+            color = load(layer["basecolor"], 1024, True)
+            normal = load(layer["normal"], 1024, True)
+            rough = load(layer["roughness"], 1024)
+            cavity = load(layer["occlusion"], 1024)
+            displacement = load(layer["displacement"], 1024)
+            mip_chain(stream, np.dstack((color, rough)), srgb=True)
+            mip_chain(stream, np.dstack((normal[:, :, :2], displacement, cavity)))
 
 
 def sample(height, x, z):
@@ -138,6 +223,8 @@ def plant_atlas(plants, folder, layered):
     """Build matching UV tables for crossed far cards and nearby sliced models."""
     cols, size = (16, 256) if layered else (8, 512)
     atlas = np.zeros((4096, 4096, 4), dtype="u1")
+    normals = np.empty((2048, 2048, 3), "u1")
+    normals[:] = (255, 128, 128)
     planes, coords, slot = [], [], 0
     for bounds, views in plants:
         lo, hi = bounds
@@ -162,9 +249,26 @@ def plant_atlas(plants, folder, layered):
                 img[:, :, :3] = np.where(
                     a > 0, rgb, cv2.dilate(rgb, np.ones((5, 5), "u1"))
                 )
-                img[:, :, 3] = np.minimum(a[:, :, 0] * 1.65, 255)
+                # Preserve openings between branches. Small and large crown
+                # gradients make leaf clusters respond to the scene light.
+                coverage = a[:, :, 0] / 255
+                fine = cv2.GaussianBlur(coverage, (0, 0), 1.45)
+                coarse = cv2.GaussianBlur(coverage, (0, 0), size / 54)
+                relief = 2.8 * fine + size * 0.035 * coarse
+                gy, gx = np.gradient(relief)
+                tangent = np.dstack((np.ones_like(gx), gy, -gx))
+                tangent /= np.linalg.norm(tangent, axis=2, keepdims=True)
+                modulation = (1.13 - 0.32 * coarse + 0.57 * (fine - coarse))[:, :, None]
+                img[:, :, :3] = np.clip(img[:, :, :3] * modulation, 0, 255)
+                img[:, :, 3] = np.minimum(a[:, :, 0] * 1.18, 255)
                 u, v = (slot % cols) * size + 4, (slot // cols) * size + 4
                 atlas[v : v + size - 8, u : u + size - 8] = img
+                tile = cv2.resize(
+                    tangent, ((size - 8) // 2,) * 2, interpolation=cv2.INTER_AREA
+                )
+                normals[v // 2 : (v + size - 8) // 2, u // 2 : (u + size - 8) // 2] = (
+                    tile + 1
+                ) * 127.5
                 slot += 1
                 corners = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], dtype="f")
                 uvs.append((corners * (size - 8) + [u, v]) / 4096)
@@ -177,7 +281,9 @@ def plant_atlas(plants, folder, layered):
                 positions.extend(vertices)
         planes.append(positions)
         coords.append(np.vstack(uvs))
-    png(folder / ("Branches.png" if layered else "Canopy.png"), atlas)
+    label = "Branches" if layered else "Canopy"
+    png(folder / (label + ".png"), atlas)
+    png(folder / (label + "Normal.png"), normals)
     return np.array(planes, "f"), np.array(coords, "f")
 
 
@@ -198,12 +304,20 @@ class Model:
         }
         self.blob = path.with_suffix(".bin").open("wb")
         for label in ("Canopy", "Branches"):
-            self.material(label, label + ".png", True)
+            index = self.material(label, label + ".png", True)
+            self.doc["materials"][index]["normalTexture"] = {
+                "index": self.texture(label + "Normal.png")
+            }
 
-    def material(self, name, image, mask):
+    def texture(self, image):
         i = len(self.doc["images"])
         self.doc["images"].append({"uri": image})
         self.doc["textures"].append({"source": i})
+        return i
+
+    def material(self, name, image, mask):
+        i = len(self.doc["materials"])
+        tex = self.texture(image)
         self.doc["materials"].append(
             {
                 "name": name,
@@ -211,12 +325,17 @@ class Model:
                 "alphaMode": "MASK" if mask else "OPAQUE",
                 "alphaCutoff": 0.41,
                 "pbrMetallicRoughness": {
-                    "baseColorTexture": {"index": i},
+                    "baseColorTexture": {"index": tex},
                     "metallicFactor": 0,
                     "roughnessFactor": 0.86,
                 },
             }
         )
+        if mask:
+            self.doc["extensionsUsed"] = ["SMVK_materials_translucency"]
+            self.doc["materials"][i]["extensions"] = {
+                "SMVK_materials_translucency": {"factor": 0.32}
+            }
         return i
 
     def accessor(self, a, indices=False):
@@ -308,13 +427,20 @@ def place(height, density, scene, species, rng):
         radius = min(2500, extent)
         centre = np.zeros(2) if radius == 2500 else eye
         n = round((radius * 2) ** 2 * per_ha / 10000)
-        # One jittered candidate per cell. The three source density layers
-        # are acceptance probabilities, as in the sample's planting rules.
+        # Approximate importance sampling with a denser stratified grid and
+        # a soft response in sparse forest. Keep truly bare cells empty.
+        if category == "large":
+            n *= 2
+        if category == "medium":
+            n = round(n * 1.35)
         side = int(math.sqrt(n))
         grid = np.indices((side, side), dtype="f").reshape(2, -1).T
         xz = centre + (grid + rng.random(grid.shape)) * (2 * radius / side) - radius
         uv = np.int32((xz / 5000 + 0.5) * 8192)
-        accepted = rng.random(len(xz)) * 255 < density[category][uv[:, 1], uv[:, 0]]
+        weight = density[category][uv[:, 1], uv[:, 0]] / 255.0
+        if category in ("large", "medium"):
+            weight = np.sqrt(weight)
+        accepted = rng.random(len(xz)) < weight
         dist = np.linalg.norm(xz - eye, axis=1)
         if radius < 2500:
             accepted &= dist < radius
@@ -324,7 +450,7 @@ def place(height, density, scene, species, rng):
         x, z = xz[accepted].T
         count = len(x)
         print(category, count, flush=True)
-        y = sample(height, x, z) - (0.13 if category == "large" else 0.045)
+        y = sample(height, x, z) - (0.27 if category == "large" else 0.075)
         batches.append(
             np.column_stack(
                 (
@@ -338,6 +464,33 @@ def place(height, density, scene, species, rng):
                 )
             )
         )
+    # Carry the mid-storey into the far valleys. Thin, clustered stands
+    # keep the silhouette budget independent of groundcover density.
+    seeds = rng.uniform(-2480, 2480, (146000, 2))
+    u, v = ((seeds / 5000 + 0.5) * 8192).astype("i").T
+    seeds = seeds[
+        (np.linalg.norm(seeds - eye, axis=1) > 700)
+        & (rng.random(len(seeds)) < np.sqrt(density["medium"][v, u] / 255))
+    ]
+    xz = np.repeat(seeds, 4, axis=0) + np.clip(
+        rng.normal(0, 4, (4 * len(seeds), 2)), -18, 18
+    )
+    x, z = xz.T
+    count = len(xz)
+    batches.append(
+        np.column_stack(
+            (
+                x,
+                sample(height, x, z) - 0.15,
+                z,
+                rng.choice(species["medium"], count),
+                rng.uniform(0, 2 * math.pi, count),
+                rng.uniform(0.78, 1.52, count),
+                np.linalg.norm(xz - eye, axis=1),
+            )
+        )
+    )
+    print("Distant saplings", count, flush=True)
     return np.vstack(batches)
 
 
@@ -358,24 +511,34 @@ def vegetation(model, points, atlases):
             p = local.copy()
             p[:, :, 0] = c * local[:, :, 0] - s * local[:, :, 2]
             p[:, :, 2] = s * local[:, :, 0] + c * local[:, :, 2]
+            # Rounded, upward-biased crown normals avoid a hard vertical
+            # seam between the two intersecting views of a tree.
             normals = p.copy()
             normals[:, :, 1] = (
-                local[:, :, 1] - local[:, :, 1].mean(axis=1, keepdims=True)
-            ) * 0.4 + 0.75
+                (local[:, :, 1] - local[:, :, 1].mean(axis=1, keepdims=True)) * 0.28
+                + 0.75
+                + np.ptp(local[:, :, 1], axis=1, keepdims=True) * 0.13
+            )
             normals /= np.maximum(
                 1.0e-6, np.linalg.norm(normals, axis=2, keepdims=True)
             )
             p = p * rows[:, None, 5:6] + rows[:, None, :3]
             base = np.arange(0, p.size // 3, 4, dtype="u4")
             indices = base[:, None] + np.array([0, 1, 2, 0, 2, 3], dtype="u4")
-            model.mesh(
-                f"Grove_{keys[group[0]]}_{lod}",
+            # Distance-based streaming tracks instance origins. Keep each
+            # cell's local vertices near its own origin, including altitude.
+            origin = rows[:, :3].mean(axis=0)
+            label = f"Grove_{keys[group[0]]}_{lod}"
+            mesh = model.mesh(
+                label,
                 lod,
-                p.reshape(-1, 3),
+                p.reshape(-1, 3) - origin,
                 normals.reshape(-1, 3),
                 coords[ids].reshape(-1, 2),
                 indices,
+                instanced=True,
             )
+            model.instance(mesh, label, origin)
 
 
 def close_pines(model, source, paths, points):
@@ -406,8 +569,8 @@ def close_pines(model, source, paths, points):
         twigs, texcoords, branches, bark_uvs = [], [], [], []
         for mat, xyz, uv, indices, matrices in meshes(tree):
             if mat != needles:
-                # Cluster wood vertices at 3 cm. Discard faces that collapsed.
-                p = np.rint(xyz[indices] / 0.03) * 0.03
+                # Cluster wood vertices at 5 cm. Discard faces that collapsed.
+                p = np.rint(xyz[indices] / 0.05) * 0.05
                 valid = np.any(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
                 branches.append(p[valid].reshape(-1, 3))
                 bark_uvs.append(uv[indices[valid]].reshape(-1, 2))
@@ -492,9 +655,12 @@ def ground_props(model, source, scene, height, density):
     centre = np.asarray(scene["camera"]["eye"])[[0, 2]]
     # Select individual source meshes (one plant, not the aggregated patches).
     for family, count, radius, scale in (
-        ("Rock_Forest_Pebbles", 76, 19, 0.23),
-        ("rock_moss_set_01", 38, 68, 1),
-        ("Dead_Branch_A", 29, 21, 1.1),
+        ("Rock_Forest_Pebbles", 290, 22, 0.48),
+        ("rock_moss_set_01", 90, 65, 1.08),
+        ("rock_moss_set_02", 65, 47, 0.65),
+        ("cliff_boulders", 26, 82, 2.45),
+        ("Dead_Trunk_A1_01", 8, 41, 1.95),
+        ("Dead_Branch_A", 84, 22, 1.35),
         ("WildGrass", 310, 18, 0.012),
         ("Fern_B", 68, 23, 1.7),
         ("Nettles_A", 72, 26, 1),
@@ -535,6 +701,37 @@ def ground_props(model, source, scene, height, density):
         shutil.copyfile(path.parent / uri, model.path.parent / uri)
         foliage = mat.get("alphaMode") == "MASK"
         material = model.material(family, uri, foliage)
+        out = model.doc["materials"][material]
+        pbr = out["pbrMetallicRoughness"]
+        # The source supplies tangent-space normals and packed ORM maps.
+        # Keep the metallic channel off for leaves whose third channel is subsurface.
+        for key, desc in (
+            ("normalTexture", mat),
+            ("metallicRoughnessTexture", mat["pbrMetallicRoughness"]),
+        ):
+            if key not in desc:
+                continue
+            tex = src["textures"][desc[key]["index"]]
+            filename = src["images"][tex["source"]]["uri"]
+            if Path(filename).name != filename or "\\" in filename:
+                raise ValueError(f"Expected a local PBR texture in {path}")
+            image = cv2.imread(str(path.parent / filename))
+            if image is None:
+                raise ValueError(filename)
+            dim = min(max(image.shape[:2]), 1024)
+            dest = family + "_" + key + ".png"
+            png(
+                model.path.parent / dest,
+                cv2.resize(image, (dim, dim), interpolation=cv2.INTER_AREA),
+            )
+            slot = {"index": model.texture(dest)}
+            if key == "normalTexture":
+                out[key] = slot
+            else:
+                pbr[key] = slot
+                pbr["roughnessFactor"] = 1
+                if "occlusionTexture" in mat:
+                    out["occlusionTexture"] = slot
         pos -= (pos.min(axis=0) + pos.max(axis=0)) * 0.5
         pos[:, 1] -= pos[:, 1].min()
         mesh = model.mesh(family, material, pos, normal, uv, indices, instanced=True)
@@ -543,7 +740,13 @@ def ground_props(model, source, scene, height, density):
         placed = 0
         for offset in rng.uniform(-radius, radius, (count * 8, 2)):
             x, z = centre + offset
-            if np.linalg.norm(offset) < 1:
+            if np.linalg.norm(offset) < (7 if family == "cliff_boulders" else 1.2):
+                continue
+            if (
+                family in ("cliff_boulders", "rock_moss_set_01", "rock_moss_set_02")
+                and np.linalg.norm(offset) < 22
+                and abs(offset[0] * 0.422 + offset[1] * 0.906) < 1.9
+            ):
                 continue
             u, v = np.int32(((x + 2500) * 8192 / 5000, (z + 2500) * 8192 / 5000))
             if (
@@ -563,6 +766,33 @@ def ground_props(model, source, scene, height, density):
             if placed == count:
                 break
         print(family, placed, flush=True)
+        if family == "rock_moss_set_02":
+            # Share the low-poly rock beyond the entry clearing. Group
+            # outcrops on the supplied rock mask and scatter scree nearby.
+            scatter = np.random.default_rng(814)
+            maps = scene["terrain"]["geometry"]["maps"]["attributes"]
+            path = next(m["file"] for m in maps if m["channels"].get("g") == "rock")
+            rock = cv2.imread(str(source / path), cv2.IMREAD_REDUCED_COLOR_4)[:, :, 1]
+            seeds = scatter.uniform(-2470, 2470, (4400, 2))
+            u, v = ((seeds / 5000 + 0.5) * rock.shape[0]).astype("i").T
+            seeds = seeds[
+                (np.linalg.norm(seeds - centre, axis=1) > 95)
+                & (scatter.random(len(seeds)) < 0.095 + 0.85 * rock[v, u] / 255)
+            ]
+            rocks = np.repeat(seeds, 3, axis=0) + scatter.uniform(
+                -6, 6, (3 * len(seeds), 2)
+            )
+            y = sample(height, *rocks.T)
+            for i, ((x, z), h) in enumerate(zip(rocks, y)):
+                scale = float(scatter.uniform(1.7, 4.6) * (1 if i % 3 == 0 else 0.44))
+                model.instance(
+                    mesh,
+                    f"Outcrop_{i}",
+                    (x, float(h - pos[:, 1].max() * scale * 0.41), z),
+                    scatter.uniform(0, math.tau),
+                    scale,
+                )
+            print("Outcrop rocks", len(rocks), flush=True)
 
 
 def project(source, output, importer, cache, reuse_terrain=False):
@@ -614,6 +844,11 @@ def project(source, output, importer, cache, reuse_terrain=False):
     write(descriptor, f"terrain 1\nview {view}\n")
     model = Model(model_path)
     points = place(height, density, scene, species, np.random.default_rng(20261112))
+    # Keep the largest flat crowns out of the starting clearing.
+    broad = [i for i in species["large"] if not paths[i].stem.startswith("SM_Pine_")]
+    points = points[~(np.isin(points[:, 3], broad) & (points[:, 6] < 38))]
+    print("Total plant placements", len(points), flush=True)
+    surfaces(folder, source, scene, points, species, height)
     points = close_pines(model, source, paths, points)
     vegetation(model, points, atlases)
     ground_props(model, source, scene, height, density)
@@ -627,18 +862,18 @@ def project(source, output, importer, cache, reuse_terrain=False):
     geometry = next(
         s.split()[1] for s in manifest.splitlines() if s.startswith("geometry=")
     )
-    # Approximate the early morning lighting in Tourmaline's lux and exposure model.
+    # Raking sunlight from the left of the entry view, cool sky fill and valley haze.
     lighting = {
-        "env.default.sunElevation": 25,
-        "env.default.sunAzimuth": 53,
-        "env.default.sunIntensity": 6800,
+        "env.default.sunElevation": 42,
+        "env.default.sunAzimuth": 175,
+        "env.default.sunIntensity": 31500,
         "env.default.sunColor": "1.0 0.851 0.674",
-        "env.default.skyIntensity": 1150,
-        "env.default.skyColor": "0.53 0.68 0.86",
+        "env.default.skyIntensity": 4100,
+        "env.default.skyColor": "0.48 0.65 1.0",
         "env.default.fogQuality": 1,
-        "env.default.fogDensity": 0.00034,
-        "env.default.fogColor": "0.59 0.68 0.78",
-        "render.manualExposure": 0.00073,
+        "env.default.fogDensity": 0.00072,
+        "env.default.fogColor": "0.38 0.53 0.92",
+        "render.manualExposure": 0.00024,
     }
     settings = "".join(f'editorSet -k "{k}" -v "{v}" ;\n' for k, v in lighting.items())
     write(

@@ -1215,6 +1215,13 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
 
     // Tourmaline cloth extension: opt in to The Order: 1886 velvet BRDF.
     // Standard glTF surfaces remain unchanged unless explicitly tagged.
+    // Thin-surface wrap and backlighting on opaque or alpha-tested foliage.
+    if (auto it = m.extensions.find("SMVK_materials_translucency");
+        it != m.extensions.end() && it->second.IsObject()) {
+        const auto& obj = it->second.Get<tinygltf::Value::Object>();
+        if (auto f = obj.find("factor"); f != obj.end() && f->second.IsNumber())
+            mat.translucency = std::clamp(float(f->second.GetNumberAsDouble()), 0.0f, 1.0f);
+    }
     if (auto it = m.extensions.find("SMVK_materials_clothSheen");
         it != m.extensions.end() && it->second.IsObject()) {
         const auto& obj = it->second.Get<tinygltf::Value::Object>();
@@ -1781,6 +1788,7 @@ tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.doubleSided = mat.doubleSided;
     ci.castsShadows = mat.castsShadows;
     ci.receiveContactShadows = mat.receiveContactShadows;
+    ci.translucency = mat.translucency;
     ci.clothSheen = mat.clothSheen;
     ci.skinDualLobe = mat.skinDualLobe;
     // Far-LOD shading program (see ShaderLodPolicy): DEFAULT OFF — the
@@ -3373,6 +3381,7 @@ size_t BuildFromMeshAsset(
         info.doubleSided = m.info.doubleSided;
         info.castsShadows = m.info.castsShadows;
         info.receiveContactShadows = m.info.receiveContactShadows;
+        info.translucency = m.info.translucency;
         info.clothSheen = m.info.clothSheen;
         info.skinDualLobe = m.info.skinDualLobe;
         auto loadTex = [&](const smvk::assets::MaterialAsset::TexRef& t,

@@ -9,6 +9,7 @@
 #include <Engine/Rendergraph/terrain_occlusion.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Rendergraph/terrain_relief.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <bit>
 #include <condition_variable>
@@ -67,6 +68,9 @@ struct Flight {
 };
 struct Runtime {
     std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
+    std::array<Holder<TextureHandle>, terrain_relief::Count> colorMaps{};
+    Holder<TextureHandle> overview;
+    uint32_t overviewSlot = UINT32_MAX;
     std::array<uint32_t, terrain_relief::Count> reliefSlots{};
     bool reliefReady = false;
     uint32_t warmedGrassPasses = 0;
@@ -707,7 +711,37 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                            indices.size() * sizeof(uint32_t),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::IndexRead);
-    if (reliefMode) {
+    if (!src.surfaceMaps.empty()) {
+        namespace ts = tour::terrain_surfaces;
+        static_assert(ts::Layers == tour::terrain_relief::Count);
+        if (!ts::Valid(src.surfaceMaps))
+            return false;
+        const auto* cursor = src.surfaceMaps.data() + ts::Magic.size();
+        auto upload = [&](unsigned size, Format fmt, const char* name, auto& texture) {
+            ImageCreateInfo info;
+            info.type = ImageType::Image2D;
+            info.extent = Extent3D{size, size, 1};
+            info.format = fmt;
+            info.mipLevels = std::bit_width(size);
+            info.name = name;
+            texture = ctx.CreateTexture(info, cursor);
+            cursor += ts::ImageBytes(size);
+            return texture.empty() ? UINT32_MAX : ctx.GetTextureBindlessIndex(texture);
+        };
+        rt.overviewSlot = upload(ts::Overview, Format::RGBA8_SRGB, "terrain overview", rt.overview);
+        if (rt.overviewSlot == UINT32_MAX)
+            return false;
+        for (unsigned i = 0; i < ts::Layers; ++i) {
+            auto color = upload(ts::Tile, Format::RGBA8_SRGB, "terrain color", rt.colorMaps[i]);
+            auto detail = upload(ts::Tile, Format::RGBA8_UNorm, "terrain relief", rt.reliefMaps[i]);
+            // One pair of bindless indices per layer fits the existing push block.
+            if (color > UINT16_MAX || detail > UINT16_MAX)
+                return false;
+            rt.reliefSlots[i] = detail | (color << 16);
+        }
+        rt.reliefReady = true;
+        std::fprintf(stderr, "[terrain] authored overview and four material layers loaded\n");
+    } else if (reliefMode) {
         namespace tr = tour::terrain_relief;
         ImageCreateInfo ci;
         ci.type = ImageType::Image2D;
@@ -1298,7 +1332,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.range = hfield.meta.range;
     tail.hfShadow = hfShadow;
     tail.hfSteps = hfSteps;
-    tail.ecotopes = ecotopes ? (basalt ? 2u : 1u) : 0u;
+    tail.ecotopes = (ecotopes || detail->overviewSlot != UINT32_MAX) ? (basalt ? 2u : 1u) : 0u;
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
@@ -1396,7 +1430,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
             uint32_t channelView = 0; // terrain_push.hlsli reliefSettings.y
-            uint32_t padding[2]{};
+            uint32_t overviewSlot = UINT32_MAX;
+            uint32_t padding = 0;
         };
         static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
                       offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48 &&
@@ -1408,7 +1443,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                             0,
                             detail->reliefSlots,
                             detail->reliefReady ? reliefMode : 0u,
-                            pass == tour::TerrainPass::Main ? uint32_t(channelView) : 0u};
+                            pass == tour::TerrainPass::Main ? uint32_t(channelView) : 0u,
+                            detail->overviewSlot};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)

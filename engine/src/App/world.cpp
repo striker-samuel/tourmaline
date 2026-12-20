@@ -31,6 +31,7 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Scene/scene.h>
 #include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
@@ -169,7 +170,16 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     // Legacy paks have 273 rows; newer paks add 16 shadow-height
     // rows + one max hierarchy. Validate required paths below, and
     // require either all optional occlusion rows or none.
-    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS;
+    const auto* surfaces = reader.Find(PakAssetKind::Terrain, terrain_surfaces::Blob);
+    if (surfaces) {
+        auto bytes = reader.Payload(*surfaces);
+        if (!terrain_surfaces::Valid(bytes)) {
+            err = "terrain/surfaces malformed";
+            return false;
+        }
+        terrainSource.surfaceMaps.assign(bytes.begin(), bytes.end());
+    }
+    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS + (surfaces ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

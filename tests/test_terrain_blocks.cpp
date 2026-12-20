@@ -14,6 +14,7 @@
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Rendergraph/terrain_relief.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Rendergraph/volumetric.h>
 
 namespace {
@@ -582,6 +583,17 @@ int main() {
         // First two 16 m steps on the far grid reach the 32 m boundary.
         Check(b.verts[farIndices[2]].color[3] == 0 && b.verts[farIndices[6 + 2]].color[3] == 255,
               "blocks.far-mask-solid");
+    }
+
+    {
+        namespace ts = tour::terrain_surfaces;
+        static_assert(ts::ImageBytes(4) == (16 + 4 + 1) * 4);
+        std::vector<uint8_t> data(ts::Bytes);
+        Check(!ts::Valid(data), "surfaces.reject-unknown-format");
+        std::copy(ts::Magic.begin(), ts::Magic.end(), data.begin());
+        Check(ts::Valid(data), "surfaces.complete-set");
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-missing-mip");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

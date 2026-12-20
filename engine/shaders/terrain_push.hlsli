@@ -42,7 +42,7 @@ struct TerrainPushBlock
     GPU_PTR_READ(TerrainGrassBatches) grass;
 #endif
     uint4 reliefSlots;
-    uint4 reliefSettings; // x = terrain detail mode, zero disables all relief texture access
+    uint4 reliefSettings; // x = relief mode, y = editor overlay, z = overview slot or UINT_MAX
     GPU_PTR_READ(FrameUniforms) frameUniforms;
     GPU_PTR_READ(LightBuffer) bLights;
     GPU_PTR_READ(MaterialsBuffer) bMats;

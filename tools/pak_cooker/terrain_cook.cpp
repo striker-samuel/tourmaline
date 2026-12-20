@@ -18,6 +18,7 @@
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 
 // The standalone exe owns the stb_image implementation; the PakLib
 // build linked into the editor skips its own copy (editor_branding.cpp
@@ -165,6 +166,14 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     std::cout << "Terrain occlusion: " << raisedSamples
               << " raised texel write(s) from placed static meshes\n";
     std::cout << "Terrain S: " << (nS * nS) << " mask tiles\n";
+    std::vector<uint8_t> surfaces;
+    if (!tour::terrain_surfaces::Read(terrainDir, surfaces) ||
+        (!surfaces.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                              tour::terrain_surfaces::Blob,
+                                              std::move(surfaces)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/surfaces.bin";
+        return false;
+    }
     // Meta blob (runtime form).
     {
         std::vector<uint8_t> metaBlob;

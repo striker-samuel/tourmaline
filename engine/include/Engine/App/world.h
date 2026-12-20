@@ -56,7 +56,8 @@ struct TerrainSource {
     [[nodiscard]] std::optional<glm::vec4> SamplePalette(worldchannels::PaletteBank bank,
                                                          float x,
                                                          float z) const;
-    bool basalt = false; // Optional volcanic rock palette for painted ecotopes.
+    bool basalt = false;                // Optional volcanic rock palette for painted ecotopes.
+    std::vector<uint8_t> surfaceMaps{}; // Optional terrain_surfaces mip chains.
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::

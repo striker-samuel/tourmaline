@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_ecotope.h"
+#include <Engine/Rendergraph/terrain_surfaces.h>
 
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,8 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
         }
         tour::TerrainSource source;
         ecotope::LoadTerrainSource(fs::path(path).parent_path(), source.hfield, source.masks);
+        if (!tour::terrain_surfaces::Read(asset.directory, source.surfaceMaps))
+            throw std::runtime_error("invalid terrain surfaces.bin");
         const auto& field = source.hfield;
         const auto& m = field.meta;
         const auto width = field.tilesPerAxis() * m.hRes;
