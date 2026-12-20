@@ -6,6 +6,7 @@
 // Only Table and Row describe buffer storage. Handle and Slice are local
 // values, so no additional words are required in a pass's push constants.
 #include "gpu_platform.hlsli"
+#include "gpu_rules.hlsli"
 
 namespace gpu {
 
@@ -31,11 +32,11 @@ template<typename T> Handle<T> MakeHandle(uint2 pair) {
 }
 
 template<typename T> bool IsLive(Row<T> row) {
-    return row.identity.y == 1u && row.identity.x != 0u;
+    return LiveIdentity(row.identity.x, row.identity.y);
 }
 
 template<typename T> bool Matches(Row<T> row, uint generation) {
-    return IsLive(row) && row.identity.x == generation;
+    return MatchIdentity(row.identity.x, row.identity.y, generation);
 }
 
 // For a GPU-owned output, e.g. synthetic instances. Slot allocation and
@@ -53,11 +54,6 @@ struct Slice {
     uint first;
     uint count;
 };
-
-// An empty span at the end is valid. Never use first+count for validation.
-bool ContainsRange(uint size, uint first, uint count) {
-    return first <= size && count <= size - first;
-}
 
 bool TryIndex(uint size, Slice slice, uint local, out uint slot) {
     slot = 0u;

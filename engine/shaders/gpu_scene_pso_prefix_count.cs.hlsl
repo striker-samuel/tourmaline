@@ -64,12 +64,9 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint indexCount = 0u;
     if (hasGeometry)
         indexCount = pc.geometry.Get().rows[geometryId].indexCount;
-    const uint cls = work.detail.z;
-    const bool valid = hasGeometry && indexCount != 0u &&
-                       work.identity.x != PSO_INVALID && work.identity.y != 0u &&
-                       cls < PSO_CLASSES;
-
-    gpu::BuildBins(lane.x, valid ? cls : PSO_INVALID);
+    const uint cls = gpu::IndexedBin(hasGeometry, indexCount, work.identity.x,
+                                     work.identity.y, work.detail.z, PSO_CLASSES);
+    gpu::BuildBins(lane.x, cls);
     if (lane.x < PSO_CLASSES)
         pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = gpu::BinCount(lane.x);
 }

@@ -83,13 +83,10 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     IndexedGeometry g = (IndexedGeometry)0;
     if (hasGeometry)
         g = pc.geometry.Get().rows[geometryId];
-    const uint cls = work.detail.z;
-    const bool valid = hasGeometry && g.indexCount != 0u &&
-                       work.identity.x != PSO_INVALID && work.identity.y != 0u &&
-                       cls < PSO_CLASSES;
-
-    gpu::BuildBins(lane.x, valid ? cls : 0xffffffffu);
-    if (!valid)
+    const uint cls = gpu::IndexedBin(hasGeometry, g.indexCount, work.identity.x,
+                                     work.identity.y, work.detail.z, PSO_CLASSES);
+    gpu::BuildBins(lane.x, cls);
+    if (cls == PSO_INVALID)
         return;
     const uint localRank = gpu::BinRank(lane.x, cls);
     const uint blockBase = pc.blockBases.Get().values[gid.x * PSO_CLASSES + cls];
@@ -98,11 +95,9 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 
     // Guards are diagnostic only. The host MUST handle the overflow flag
     // without dropping any scene draw before enabling this path.
-    const bool validLayout = offset <= pc.commandCapacity &&
-                             capacity <= pc.commandCapacity - offset;
-    if (!validLayout || blockBase >= capacity ||
-        localRank >= capacity - blockBase ||
-        offset + blockBase + localRank >= PSO_MAX_WORK) {
+    const uint destination = gpu::CommandSlot(pc.commandCapacity, PSO_MAX_WORK, offset, capacity,
+                                               blockBase, localRank);
+    if (destination == PSO_INVALID) {
         InterlockedOr(pc.classCounts.Get().overflow[cls], 2u);
         return;
     }
@@ -112,5 +107,5 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     cmd.firstIndex = g.firstIndex;
     cmd.vertexOffset = g.vertexOffset;
     cmd.firstInstance = i; // preserve original persistent instance validation
-    pc.indirect.Get().rows[offset + blockBase + localRank] = cmd;
+    pc.indirect.Get().rows[destination] = cmd;
 }

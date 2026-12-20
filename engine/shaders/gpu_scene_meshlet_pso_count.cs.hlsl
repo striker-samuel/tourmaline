@@ -37,8 +37,7 @@ void mainCS(uint3 gid: SV_GroupID, uint3 lane: SV_GroupThreadID) {
     // to the indirect-count buffer (otherwise graphics reads an unwritten slot).
     Candidate candidate=(Candidate)0;
     if(active) candidate=pc.candidates.Get().rows[i];
-    const uint cls=active && candidate.draw.y!=0u
-        ? candidate.meta.x : 0xffffffffu;
+    const uint cls = gpu::MeshletBin(active, candidate.draw.y, candidate.meta.x, PSO_CLASSES);
     gpu::BuildBins(lane.x, cls);
     if (lane.x < PSO_CLASSES)
         pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = gpu::BinCount(lane.x);

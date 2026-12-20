@@ -52,17 +52,16 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     // ternaries); declare-then-assign, the #301 scatter kernel's pattern.
     Candidate c=(Candidate)0;
     if(inRange) c=pc.candidates.Get().rows[i];
-    const uint cls=inRange?c.meta.x:0xffffffffu;
-    const bool valid=cls<CLASSES && c.draw.y!=0u;
-    gpu::BuildBins(lane.x, valid ? cls : 0xffffffffu);
-    if (!valid)
+    const uint cls = gpu::MeshletBin(inRange, c.draw.y, c.meta.x, CLASSES);
+    gpu::BuildBins(lane.x, cls);
+    if (cls == 0xffffffffu)
         return;
     const uint localRank = gpu::BinRank(lane.x, cls);
     const uint base=pc.blockBases.Get().values[gid.x*CLASSES+cls];
     const uint offset=pc.binOffsets[cls],capacity=pc.binCapacities[cls];
-    if(offset>pc.commandCapacity || capacity>pc.commandCapacity-offset ||
-       base>=capacity || localRank>=capacity-base ||
-       offset+base+localRank>=MAX_COMMANDS) {
+    const uint destination = gpu::CommandSlot(pc.commandCapacity, MAX_COMMANDS, offset, capacity,
+                                               base, localRank);
+    if (destination == 0xffffffffu) {
         InterlockedOr(pc.classCounts.Get().overflow[cls],2u);
         return;
     }
@@ -72,6 +71,6 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     cmd.firstIndex=c.draw.x;
     cmd.vertexOffset=asint(c.draw.z);
     cmd.firstInstance=c.draw.w;
-    pc.commands.Get().rows[offset+base+localRank]=cmd;
-    pc.clusterIds.Get().values[offset+base+localRank]=c.meta.y;
+    pc.commands.Get().rows[destination]=cmd;
+    pc.clusterIds.Get().values[destination]=c.meta.y;
 }
