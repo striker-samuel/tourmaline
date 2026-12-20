@@ -364,3 +364,41 @@ from 3.62 to 1.40 ms. Below the bank at (-343, 1320, -9950) it went from
 4.41 to 2.39 ms. The full volumetric composite including clouds measured
 0.21 and 0.20 ms respectively. The separate fog integration pass is
 outside those two composite measurements.
+
+### Forest descent with batched tree culling and mapped uploads
+
+Each flight publishes a table of resident tiles. A single compute dispatch
+per placement layer processes one workgroup per tile and auxiliary view.
+The graph still tracks each tile's inputs, visible indices and indirect
+commands. Rejected slices write zero instance counts even when a flight
+previously used that slice for a different view.
+
+Two 9,000-frame App runs on the RTX 5070 Ti repeated the route from
+`7fd92fdd` with the same ForestSummit package, fixed simulation, cached
+pipelines and immediate presentation. Both reached the water with 31
+bodies and 406 trunk impacts. Streaming, automatic GI, SSR, SSGI, full
+heightfield shadows, 24 contact steps, SMAA T2x and bilinear scaling
+from 2880 × 1620 to 3840 × 2160 stayed enabled. Times exclude startup.
+
+| Frame time | Before | Run 1 | Run 2 |
+| --- | ---: | ---: | ---: |
+| Mean | 13.26 ms | 10.42 ms | 10.48 ms |
+| p95 | 18.57 ms | 13.39 ms | 13.36 ms |
+| p99 | 20.14 ms | 14.46 ms | 14.47 ms |
+| Maximum | 36.33 ms | 16.72 ms | 17.06 ms |
+| Frames above 16.67 ms | 1,375 | 1 | 1 |
+| Frames at least 33 ms | 7 | 0 | 0 |
+
+The original frame 1977 waited 14.11 ms at the flight fence and then
+stalled again while submitting mapped writes. In a separate 670-frame
+replay starting at 26 seconds, removing those redundant submissions
+alone reduced the maximum from 35.50 to 18.81 ms. Command recording
+averaged 0.80 and 0.81 ms over the two full runs. Both remaining misses
+were on frame 8941, the restart after splashdown.
+
+Separate GPU timestamp runs measured frames 1820–1984. Mean summed
+`PlacementShadowCull` time went from 4.65 ms across 64 dispatches to
+0.19 ms in one dispatch. GPU frame p95 there fell from 18.90 to 13.71 ms.
+All 8,998 retired frames in a separate full descent executed the eight
+SSR passes. Together they averaged 1.25 ms with p95 of 1.53 ms, excluding
+planar capture and the shared depth hierarchy.

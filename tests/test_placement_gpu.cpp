@@ -2826,7 +2826,7 @@ int main() {
         rt->masks = &maskGrid;
         rt->tileSize = 8.0f;
         rt->haloMeters = 2.0f;
-        rt->slotBudget = 1;
+        rt->slotBudget = 3; // Two adjacent tiles and an unused slot in the batch test.
         rt->viewBudget = 2;
         rt->castDirectionalShadows = true;
         rt->reflectWater = true;
@@ -3266,6 +3266,39 @@ int main() {
             rm.FlushUploads();
             rm.WaitForUploads();
             Check(emptyView(shadow.indirect, 0), "gpu.placement-mirror-clears-stale-slice");
+
+            // Compare both rows against the independent camera path. The
+            // previously empty mirror slice must be rewritten on this flight.
+            const glm::vec4 pair(-8.f, 0.f, 8.f, 8.f);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->BeginFrame(rm, g, &pair, 1, deps);
+                const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                rt->RecordCullChain(
+                    rm, g, 0, drawSlabL, views, 0, eye, tour::kPlacementCullFrustum);
+                Check(rt->RecordAuxiliaryCulls(rm, g, 1, drawSlabL, views, 2, 4, eye, 0),
+                      "gpu.placement-batched-shadow-culls");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            uint32_t populated = 0;
+            for (size_t s = 0; s < rt->active.size(); ++s) {
+                if (!rt->active[s].published)
+                    continue;
+                const auto& aux = rt->shadowSets[s * rt->viewBudget + 1];
+                tour::PlacementIndirectCmd camera[3]{}, mirror[3]{};
+                Check(rm.DownloadDataFromBuffer(
+                          rt->VisSet(int32_t(s))->indirect, camera, sizeof(camera)) &&
+                          rm.DownloadDataFromBuffer(
+                              aux.indirect, mirror, sizeof(mirror), aux.CommandOffset(4)) &&
+                          std::memcmp(camera, mirror, sizeof(camera)) == 0,
+                      "gpu.placement-batched-mirror-matches-camera");
+                Check(emptyView(aux.indirect, aux.CommandOffset(1)),
+                      "gpu.placement-batched-empty-cascade");
+                if (camera[0].instanceCount || camera[1].instanceCount || camera[2].instanceCount)
+                    ++populated;
+            }
+            Check(populated == 2 && rt->shadowBatches[1].tiles.size() == 2,
+                  "gpu.placement-batch-only-published-tiles");
         }
         rt->Destroy(rg);
     }

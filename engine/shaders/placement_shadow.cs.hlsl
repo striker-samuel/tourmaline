@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// One workgroup per sun cascade plus an optional reflected view. The verdict mask
+// One workgroup per tile and sun cascade or reflected view. The verdict mask
 // and prototype counters live only inside the group (12 KiB at maximum
 // tile size). Only visible indices and complete indirect commands survive.
 #define PLACEMENT_INSTANCED_PASS
@@ -14,23 +14,19 @@
 struct ShadowIndices { uint v[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_TILE_INSTANCES]; };
 struct ShadowCommands { PlacementIndirectCmd c[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_PROTOS]; };
 
-// Mirrors PlacementWorldRuntime::ShadowPush.
+// Mirrors PlacementWorldRuntime::ShadowTile and ShadowPush.
+struct ShadowTile {
+    uint64_t instances, count, visible, indirect, alive, pad;
+    float4 canopyBounds;
+};
 struct ShadowPush {
-    GPU_PTR_READ(PlacementInstanceBuffer) instances;
-    GPU_PTR_READ(PlacementCountBuffer) count;
-    GPU_PTR_WRITE(ShadowIndices) visible;
-    GPU_PTR_WRITE(ShadowCommands) indirect;
-    GPU_PTR_READ(PlacementFlag2Buffer) alive;
+    uint64_t tiles;
     GPU_PTR_READ(RenderViewBuffer) renderViews;
     GPU_PTR_READ(PlacementProtoTableBuffer) protoTable;
-    uint viewBase;
-    uint flags;
+    uint64_t ground;
     float3 camPos;
     uint protoCount;
-    uint cascadeCount;
-    uint mirrorView;
-    uint64_t ground;
-    float4 canopyBounds;
+    uint viewBase, cascadeCount, mirrorView, flags;
 };
 GPU_PUSH(ShadowPush, pc);
 
@@ -40,13 +36,13 @@ groupshared uint bins[PLACEMENT_MAX_PROTOS];
 // Intersect the expanded tile column with this view's half-spaces.
 // Trees can move vertically when the terrain LOD changes. Leave Y unbounded
 // and reject only if no common height satisfies all six planes.
-bool ShadowColumnVisible(uint view)
+bool ShadowColumnVisible(uint view, float4 canopyBounds)
 {
     float lo = -3.e38, hi = 3.e38;
     [unroll] for (uint p = 0; p < 6; ++p) {
         float4 plane = pc.renderViews.Get().views[view].m_viewPlanes[p];
-        float support = dot(plane.xz, pc.canopyBounds.xy) + plane.w
-                      + dot(abs(plane.xz), pc.canopyBounds.zw) + .05;
+        float support = dot(plane.xz, canopyBounds.xy) + plane.w
+                      + dot(abs(plane.xz), canopyBounds.zw) + .05;
         if (plane.y > 0.)
             lo = max(lo, -support / plane.y);
         else if (plane.y < 0.)
@@ -60,13 +56,15 @@ bool ShadowColumnVisible(uint view)
 [numthreads(SHADOW_THREADS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    const uint capacity = pc.count.Get().capacity;
-    uint live = min(pc.count.Get().count, capacity);
-    const uint slice = group.x;
+    ShadowTile tile = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(group.x) * 64u).Get();
+    const float4 canopyBounds = tile.canopyBounds;
+    const uint capacity = GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get().capacity;
+    uint live = min(GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get().count, capacity);
+    const uint slice = group.y;
     const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
     // A rejected slice must still clear all its indirect commands.
-    if (live && pc.canopyBounds.z > 0. && (pc.flags & PLACEMENT_CULL_FRUSTUM)
-        && !ShadowColumnVisible(view))
+    if (live && canopyBounds.z > 0. && (pc.flags & PLACEMENT_CULL_FRUSTUM)
+        && !ShadowColumnVisible(view, canopyBounds))
         live = 0;
     for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
         mask[word] = 0;
@@ -75,9 +73,11 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
-        if ((pc.flags & PLACEMENT_CULL_ALIVE) != 0 && pc.alive.Get().v[slot].y == 0)
-            continue;
-        PlacementRenderInstance inst = pc.instances.Get().items[slot];
+        [branch] if (tile.alive != 0) {
+            if (GPU_PTR_READ(PlacementFlag2Buffer)(tile.alive).Get().v[slot].y == 0)
+                continue;
+        }
+        PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot];
         inst.position.y = PlacementGroundY(pc.ground, inst.position);
         const uint proto = min(inst.prototypeId, pc.protoCount - 1);
         const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
@@ -101,7 +101,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             cmd.vertexOffset = row.vertexOffset;
             cmd.firstInstance = offset;
             cmd.instanceCount = bins[proto];
-            pc.indirect.Get().c[slice * PLACEMENT_MAX_PROTOS + proto] = cmd;
+            GPU_PTR_WRITE(ShadowCommands)(tile.indirect).Get().c[slice * PLACEMENT_MAX_PROTOS + proto] = cmd;
             bins[proto] = offset;
             offset += cmd.instanceCount;
         }
@@ -111,9 +111,9 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
         if ((mask[slot / 32] & (1u << (slot % 32))) == 0)
             continue;
-        const uint proto = min(pc.instances.Get().items[slot].prototypeId, pc.protoCount - 1);
+        const uint proto = min(GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot].prototypeId, pc.protoCount - 1);
         uint index;
         InterlockedAdd(bins[proto], 1u, index);
-        pc.visible.Get().v[slice * capacity + index] = slot;
+        GPU_PTR_WRITE(ShadowIndices)(tile.visible).Get().v[slice * capacity + index] = slot;
     }
 }

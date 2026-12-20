@@ -2257,22 +2257,32 @@ struct PlacementWorldRuntime {
     smvk::Holder<smvk::ShaderModuleHandle> shadowModule;
     smvk::ShaderProgram shadowProgram{};
 
-    struct ShadowPush {
-        uint64_t instances, count, visible, indirect, alive, renderViews, protoTable;
-        uint32_t viewBase, flags;
-        glm::vec3 camPos;
-        uint32_t protoCount;
-        uint32_t cascadeCount, mirrorView;
-        uint64_t ground;
+    // One dispatch covers all published tiles and their light/mirror
+    // slices. Each flight owns the table and every output it points to.
+    struct ShadowTile {
+        uint64_t instances, count, visible, indirect, alive, pad;
         glm::vec4 canopyBounds; // world XZ centre, padded half-size
     };
-    static_assert(sizeof(ShadowPush) == 112 && offsetof(ShadowPush, canopyBounds) == 96 &&
-                  offsetof(ShadowPush, ground) == 88 && offsetof(ShadowPush, camPos) == 64 &&
-                  offsetof(ShadowPush, protoCount) == 76 && offsetof(ShadowPush, mirrorView) == 84);
+    static_assert(sizeof(ShadowTile) == 64 && offsetof(ShadowTile, canopyBounds) == 48);
+    struct ShadowBatch {
+        smvk::Holder<smvk::BufferHandle> table;
+        smvk::LogicalBufferHandle logical{};
+        std::vector<ShadowTile> tiles;
+    };
+    std::vector<ShadowBatch> shadowBatches;
+    struct ShadowPush {
+        uint64_t tiles, renderViews, protoTable, ground;
+        glm::vec3 camPos;
+        uint32_t protoCount;
+        uint32_t viewBase, cascadeCount, mirrorView, flags;
+    };
+    static_assert(sizeof(ShadowPush) == 64 && offsetof(ShadowPush, ground) == 24 &&
+                  offsetof(ShadowPush, camPos) == 32 && offsetof(ShadowPush, protoCount) == 44 &&
+                  offsetof(ShadowPush, viewBase) == 48 && offsetof(ShadowPush, flags) == 60);
     struct ShadowFrame {
         smvk::ShaderProgram* program;
         ShadowPush push;
-        uint32_t viewCount;
+        uint32_t tileCount, viewCount;
     };
     static void RecordShadowCull(smvk::CommandBuffer& cmd,
                                  const smvk::FrameContext& fc,
@@ -2280,7 +2290,7 @@ struct PlacementWorldRuntime {
         const auto& f = fc.rg->FrameData().Get<ShadowFrame>(pd.frameSlot);
         cmd.BindComputePipeline(*f.program);
         cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::All);
-        cmd.Dispatch(f.viewCount, 1, 1);
+        cmd.Dispatch(f.tileCount, f.viewCount, 1);
     }
 
     // ---- the owned stack ----
@@ -2544,6 +2554,18 @@ struct PlacementWorldRuntime {
                             .entryPoint = "mainCS",
                             .stage = smvk::ShaderStage::Compute};
             shadowProgram = {.shaders = {cs}, .shaderCount = 1};
+            shadowBatches.resize(viewBudget);
+            for (auto& batch : shadowBatches) {
+                batch.tiles.reserve(slotBudget);
+                batch.table = ctx.CreateBuffer(sizeof(ShadowTile) * slotBudget,
+                                               smvk::BufferType_Uniform,
+                                               "placement shadow tile table");
+                if (batch.table.empty())
+                    return false;
+                batch.logical = rg.AddExternalBuffer(batch.table, "placement shadow tile table");
+                if (batch.logical.empty())
+                    return false;
+            }
             shadowSets.resize(vis.size());
             const uint32_t count =
                 (castDirectionalShadows ? kShadowCascades : 0u) + (reflectWater ? 1u : 0u);
@@ -2570,6 +2592,10 @@ struct PlacementWorldRuntime {
         for (auto& set : shadowSets)
             set.Destroy(rg);
         shadowSets.clear();
+        for (auto& batch : shadowBatches)
+            if (!batch.logical.empty())
+                rg.FreeBuffer(batch.logical);
+        shadowBatches.clear();
         shadowProgram = smvk::ShaderProgram();
         shadowModule = {};
         program.Destroy(rg);
@@ -2620,48 +2646,66 @@ struct PlacementWorldRuntime {
         read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         write.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
         read.barrierMasks.stageMask = write.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+        auto& batch = shadowBatches[flight];
+        batch.tiles.clear();
+        smvk::RenderPass* passNode = nullptr;
         for (uint32_t s = 0; s < active.size(); ++s) {
             const auto& tile = active[s];
             if (!tile.published)
                 continue;
+            if (!passNode) {
+                passNode = &rg.AddComputePass("PlacementShadowCull");
+                passNode->AddBufferHint(views, read);
+                passNode->AddBufferHint(batch.logical, read);
+                if (ground[flight].address)
+                    passNode->AddBufferHint(ground[flight].input, read);
+                passNode->AddBufferHint(protoTableLogical, read);
+            }
             const auto& out = shadowSets[s * viewBudget + flight];
-            auto& rp = rg.AddComputePass("PlacementShadowCull");
-            rp.AddBufferHint(pass.instanceLogicals[s], read);
-            rp.AddBufferHint(pass.countLogicals[s], read);
+            passNode->AddBufferHint(pass.instanceLogicals[s], read);
+            passNode->AddBufferHint(pass.countLogicals[s], read);
             if (!tile.aliveL.empty())
-                rp.AddBufferHint(tile.aliveL, read);
-            rp.AddBufferHint(views, read);
-            if (ground[flight].address)
-                rp.AddBufferHint(ground[flight].input, read);
-            rp.AddBufferHint(protoTableLogical, read);
-            rp.AddBufferHint(out.visibleL, write);
-            rp.AddBufferHint(out.indirectL, write);
-            auto& frame = rg.PassFrameData<ShadowFrame>(rp);
-            frame.program = &shadowProgram;
-            frame.viewCount = cascades + uint32_t(mirror);
-            frame.push = {pass.TileInstancesAddress(ctx, s),
-                          pass.TileCountAddress(ctx, s),
-                          ctx.GetBufferDeviceAddress(out.visible),
-                          ctx.GetBufferDeviceAddress(out.indirect),
-                          tile.aliveBDA,
-                          viewsAddress,
-                          ctx.GetBufferDeviceAddress(protoTableBuffer),
-                          viewBase,
-                          kPlacementCullFrustum | kPlacementCullDistance |
-                              (tile.aliveBDA ? kPlacementCullAlive : 0u),
-                          eye,
-                          protoTableCount,
-                          cascades,
-                          mirrorView,
-                          ground[flight].address,
-                          {}};
+                passNode->AddBufferHint(tile.aliveL, read);
+            passNode->AddBufferHint(out.visibleL, write);
+            passNode->AddBufferHint(out.indirectL, write);
+            ShadowTile row{pass.TileInstancesAddress(ctx, s),
+                           pass.TileCountAddress(ctx, s),
+                           ctx.GetBufferDeviceAddress(out.visible),
+                           ctx.GetBufferDeviceAddress(out.indirect),
+                           tile.aliveBDA,
+                           0,
+                           {}};
             if (canopy && canopyPadding > 0.f && !layer->spline) {
                 const auto& d = tile.data.domain;
                 const auto half = .5f * (d.extentMax - d.extentMin);
-                frame.push.canopyBounds = glm::vec4(d.extentMin + half, half + canopyPadding);
+                row.canopyBounds = glm::vec4(d.extentMin + half, half + canopyPadding);
             }
-            rp.SetRecordFn(&RecordShadowCull);
+            batch.tiles.push_back(row);
         }
+        if (!passNode)
+            return true;
+        ctx.UploadDataToBuffer(batch.table,
+                               batch.tiles.data(),
+                               batch.tiles.size() * sizeof(ShadowTile),
+                               smvk::PipelineStageBit_Compute,
+                               smvk::AccessFlags::ShaderRead,
+                               0,
+                               0);
+        auto& frame = rg.PassFrameData<ShadowFrame>(*passNode);
+        frame.program = &shadowProgram;
+        frame.tileCount = uint32_t(batch.tiles.size());
+        frame.viewCount = cascades + uint32_t(mirror);
+        frame.push = {ctx.GetBufferDeviceAddress(batch.table),
+                      viewsAddress,
+                      ctx.GetBufferDeviceAddress(protoTableBuffer),
+                      ground[flight].address,
+                      eye,
+                      protoTableCount,
+                      viewBase,
+                      cascades,
+                      mirrorView,
+                      kPlacementCullFrustum | kPlacementCullDistance};
+        passNode->SetRecordFn(&RecordShadowCull);
         return true;
     }
 
