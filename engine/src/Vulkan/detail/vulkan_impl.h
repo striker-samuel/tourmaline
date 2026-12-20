@@ -1272,10 +1272,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     StringViewT CopyResourceName(const char* name);
     ShardedPool<ImageTag, Image> images_;
     ShardedPool<TextureTag, Texture> textures_;
-    // Buffer indices are CPU handles. Shaders use device addresses. A moving
-    // terrain view can exceed 512 simultaneous buffers when scene scratch
-    // grows while old placement tiles still await retirement.
-    ShardedPool<BufferTag, Buffer, 1024> buffers_;
+    // CPU handles only, independent of bindless descriptor capacity. Budget
+    // for 128 placement tiles (source, harvest, per-flight visible lists)
+    // plus scene scratch and buffers waiting for frame retirement.
+    ShardedPool<BufferTag, Buffer, 4096> buffers_;
     ShardedPool<ImageViewTag, ImageView> imageViews_;
 
     ShardedPool<SamplerTag, VkSampler> samplers_;

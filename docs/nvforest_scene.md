@@ -213,7 +213,61 @@ source layer uses up to 12 resident tiles and the regular shadow draws.
 
 ## Limits
 
-These distances are fixed at import. Moving the camera or painting density
-does not regenerate the forest. Close views away from the entry can reveal
+The original Forest and ForestMosaic use distances fixed at import.
+Moving the camera or painting density does not regenerate their trees. Close views away from the entry can reveal
 flat silhouettes. The project omits the aircraft, audio, source animation, dynamic
 lights and the sample's custom renderer.
+
+## GPU trees and the island descent
+
+For offline tree placement with blended colors and streaming collections,
+use `--mosaic` and substitute ForestMosaic in the project and scene names.
+For live GPU trees, use a separate output directory as follows.
+
+```powershell
+$bin = (Resolve-Path out/build/x64-Release).Path
+python tools/nvforest_scene.py out/forest/data out/forest/ForestCanopy --importer "$bin/Import.exe" --gpu-trees
+$project = (Resolve-Path out/forest/ForestCanopy).Path
+$model = "content/models/Woodland/Woodland.geometry"
+$scene = "$project/content/scenes/ForestCanopy.tour"
+& "$bin/Cook.exe" $project $model --tour $scene --lods off --meshlets on --lightmap off
+& "$bin/Pak.exe" $project $model --tour $scene --terrain "$project/content/terrain/ForestCanopy" --verify on --out-pak "$project/ForestCanopy.pak"
+```
+
+ForestCanopy keeps the original valley, river, rocks and ground cover.
+Its trees use eight layered atlas prototypes at all distances. The imported
+probability field approximates the distribution of the source plants.
+A deterministic GPU scatter over 625 m tiles creates the trees. The spline
+still supplies river stones. Both participate in depth, main, directional
+shadow and planar reflection rendering. Runtime trees have no individual
+ray-tracing instances. See [placement collections](ecotope_palette.md).
+
+To create a separate island, point the converter at a local rolling-ball
+SnowDescent source project with its original 40 km terrain, 31 rolling
+bodies, zones and Descent.statemachine. Choose an unused destination.
+
+```powershell
+python tools/forest_descent.py --base out/perf/SnowDescent --forest $project --out out/perf/ForestDescent --bin $bin
+$island = (Resolve-Path out/perf/ForestDescent).Path
+$env:TOURMALINE_PIPELINE_CACHE_DIR = "$island/.pipeline-cache"
+$env:TOURMALINE_FOREST_DESCENT = "$island/zones.json"
+$env:TOURMALINE_TERRAIN_WATER = "29"
+$env:TOURMALINE_TERRAIN_HFSHADOW = "full"
+$env:TOURMALINE_STREAMING = "1"
+$env:TOURMALINE_AA = "smaat2x"
+$env:TOURMALINE_CONTACT_SHADOWS = "1"
+$env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
+$env:TOURMALINE_RENDER_SCALE = "0.75"
+Push-Location $bin
+./App.exe --pak "$island/ForestDescent.pak" --with=terrain --no-dlss
+Pop-Location
+```
+
+Press J to switch between group tracking and panoramic framing. Set
+`TOURMALINE_DESCENT_START` to a time in seconds (e.g. 72) to advance the
+120 Hz simulation before the first frame. Clear both descent variables
+before loading a different scene. ForestDescent preserves the route and
+ball dynamics, uses static trunk contacts in the course solver and keeps
+a lower density on the course. It omits the original capture manifest,
+which predates the forests. The separate footprints branch's deformation
+and particle systems are outside this demo.

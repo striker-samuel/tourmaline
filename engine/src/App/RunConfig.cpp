@@ -812,6 +812,14 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
+    if ((v = Get("TOURMALINE_FOREST_DESCENT")) && *v) {
+        c.forestDescent = v;
+        if (const char* start = Get("TOURMALINE_DESCENT_START")) {
+            const float seconds = float(std::atof(start));
+            if (seconds > 0 && seconds <= 200)
+                c.descentStart = seconds;
+        }
+    }
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
     if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
         c.bistroTerrainZones = v;
@@ -1167,6 +1175,8 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
+        "TOURMALINE_FOREST_DESCENT",
+        "TOURMALINE_DESCENT_START",
         "TOURMALINE_BISTRO_TERRAIN_ZONES",
         "TOURMALINE_LODFULL",
         "TOURMALINE_SHADERLOD",

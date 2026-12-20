@@ -6,9 +6,8 @@
 // Contract: integer hashing only (32-bit lanes — GPU-safe, no Int64).
 // No sequential RNG. The same (graphSeed, node, tile, prim, candidate)
 // tuple MUST produce the same StableID on every thread order, every tile
-// streaming order, CPU or GPU. The HLSL mirror lives in
-// engine/shaders/placement_common.hlsli — keep the two bit-identical
-// (parity covered by CPU-side property tests; GPU readback in Phase 3).
+// streaming order, CPU or GPU. See engine/shaders/placement_shared.hlsl.h
+// for the common implementation and PlacementGpuTests for readback parity.
 
 #include <cstdint>
 

@@ -75,8 +75,12 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     // ---- Heightfield sample (mirrors HeightfieldDomain::sample). ----
     float2 j = PlacementRandom02(id, PLACEMENT_CH_POSITION);
-    float x = pc.prm.Get().extMinX + j.x * (pc.prm.Get().extMaxX - pc.prm.Get().extMinX);
-    float z = pc.prm.Get().extMinZ + j.y * (pc.prm.Get().extMaxZ - pc.prm.Get().extMinZ);
+    bool canopy = (pc.flags & 4u) != 0;
+    float2 loXZ = float2(pc.prm.Get().extMinX, pc.prm.Get().extMinZ);
+    float2 hiXZ = float2(pc.prm.Get().extMaxX, pc.prm.Get().extMaxZ);
+    float2 xz = canopy ? CanopyXZ(id, i, uint(sqrt(float(pc.candidateCount)) + 0.5f), loXZ, hiXZ)
+                       : loXZ + j * (hiXZ - loXZ);
+    float x = xz.x, z = xz.y;
     // A spline uses the same program, terrain halo and append path. Only
     // the position RNG is path-global so jitter crossing a tile edge has
     // exactly one owner even if the two tiles are streamed independently.
@@ -145,6 +149,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
     float q = PlacementQuantizeDensity(d * pc.prm.Get().densityScale);
     bool keep = (q >= 1.0f) || (PlacementRandom01(id, PLACEMENT_CH_DENSITY) < q);
+    if (canopy)
+        keep = CanopyAccept(id, d);
     if (!keep)
         return;
 
@@ -158,6 +164,10 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         + PlacementRandom01(id, PLACEMENT_CH_SCALE)
         * (pc.prm.Get().maxScale - pc.prm.Get().minScale);
 
+    if (canopy) {
+        proto = CanopySpecies(id, pc.prm.Get().protoCount);
+        sc = CanopyScale(id, pc.prm.Get().minScale, pc.prm.Get().maxScale);
+    }
     PlacementRenderInstance inst;
     inst.position = p;
     inst.rotation = PlacementQuatFromYaw((flags & 16u) != 0u ? tangentYaw : yaw);
@@ -165,6 +175,12 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     inst.prototypeId = proto;
     inst.stableLow = id.x;
     inst.customB = i;
+    if (canopy) {
+        float wet = PlacementSampleEcoMask(eco, 2u, x, z);
+        float heath = PlacementSampleEcoMask(eco, 0u, x, z);
+        inst.customB = uint(255.0f * saturate(0.5f + 0.5f * (wet - heath)
+                              + 0.085f * sin(yaw * 3.0f)) + 0.5f);
+    }
 
     // ---- Bounded append (the capacity guard; see placement_common). ----
     uint slot;

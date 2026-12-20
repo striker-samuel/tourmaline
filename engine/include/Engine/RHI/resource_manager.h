@@ -326,6 +326,9 @@ class ResourceManager {
     // Opacity micromaps read material textures, never the cubemap array.
     // Streaming a reflection key must not invalidate masked geometry.
     [[nodiscard]] uint64_t NonCubeTextureBindingRevision() const noexcept;
+    // Stable-slot mip replacements only affect acceleration data when the
+    // slot is an opacity input of the current ray tracing world.
+    [[nodiscard]] uint64_t RayTracingTextureRevision() const noexcept;
     // Live-texture listing for debug UIs (the texture inspector): one row
     // per live texture, pool order, NO content filter. RENDER THREAD ONLY —
     // the pool walk is unsynchronized (the ShardedPool forEach contract).

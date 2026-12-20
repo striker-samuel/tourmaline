@@ -167,6 +167,64 @@ def river_blob(points):
     return struct.pack("<4sIff", b"TRV1", len(flow), 1.35, 0.38) + flow.tobytes()
 
 
+def mosaic_paint(path, blocks=32, side=256):
+    """Author blended woodland habitats on a continuous, world-space field."""
+    rows = (("Meadow", 0, 0), ("Heath", 255, 0), ("Wetland", 0, 255),
+            ("Copper ridge", 238, 0), ("Lime glade", 60, 16), ("Cedar hollow", 0, 241))
+    with path.open("wb") as stream:
+        stream.write(struct.pack("<4sIIB", b"ECO1", blocks, side, len(rows)))
+        for name, heath, wet in rows:
+            stream.write(bytes([len(name)]) + name.encode("ascii") + bytes([heath, wet]))
+        # Sample at mask resolution. Quantize the mix, not the coordinates.
+        # Each horizontal run is shared by the GPU mask cook and tree tint bake.
+        step = 5000 / (side * blocks)
+        axis = (np.arange(side * blocks) + 0.5) * step - 2500
+        run = np.dtype([("n", "<u4"), ("ids", "u1", 4), ("weights", "u1", 4)])
+        for tz in range(blocks):
+            z = axis[tz * side:(tz + 1) * side, None]
+            for tx in range(blocks):
+                x = axis[tx * side:(tx + 1) * side]
+                field = (0.85 * np.sin(x / 47 + z / 91 + 0.7 * np.cos(z / 39))
+                         + 0.55 * np.sin(z / 23 - x / 35) + 0.22 * np.cos(x / 14 + z / 28))
+                band = np.rint(16 * np.clip(field, -1, 1)).astype("i").ravel()
+                start = np.r_[0, np.flatnonzero(np.diff(band)) + 1]
+                v = band[start]
+                records = np.zeros(len(v), dtype=run)
+                records["n"] = np.diff(np.r_[start, band.size])
+                records["ids"][:, 0] = 4
+                records["ids"][:, 1] = np.where(v < 0, 3, 5)
+                # Leave 16% of the original road and stream-bank response.
+                records["weights"][:, 1] = np.rint(np.abs(v) * 214 / 16)
+                records["weights"][:, 0] = 214 - records["weights"][:, 1]
+                stream.write(struct.pack("<I", band.size))
+                stream.write(records.tobytes())
+
+
+def mosaic_rules(meshes, uri, *, canopy_rows="3 4 5"):
+    """Bind the placement outputs to their painted habitat and actual footprint."""
+    groups = {}
+    for i, mesh in enumerate(meshes):
+        name = mesh["name"]
+        if name.startswith("Prototype_"):
+            rule = ("GPU canopy", canopy_rows)
+        elif "_habitat" in name:
+            zone = int(name.rsplit("_habitat", 1)[1])
+            rule = ("Detailed trees", str(3 + zone))
+        elif name.startswith("Grove_"):
+            rule = ("Layered branches" if name.endswith("_1") else "Canopy", "3 4 5")
+        elif name in ("Fern_B", "Nettles_A"):
+            rule = ("Hollow understory", "4 5")
+        else:
+            rule = ("Ground cover and rocks", "3 4 5")
+        op = "canopy" if name.startswith("Prototype_") else "placed"
+        groups.setdefault(rule, []).append(f'{op} "{uri}#mesh.{i}/prim.0"')
+    lines = ["ecotopes1"]
+    for (name, rows), members in groups.items():
+        lines.append(f'rule "{name}" {rows}')
+        lines.extend(members)
+    return "\n".join(lines) + "\n"
+
+
 def apply_ecotope_paint(path, attr, side=256):
     """Apply ECO1 to the forest's BGR habitat map before sampling tree roots."""
     if not path.exists():
@@ -645,7 +703,37 @@ class Model:
         write(self.path, json.dumps(self.doc))
 
 
-def place(height, density, scene, species, rng):
+def canopy_density(density, eye):
+    # Match the sparse-forest response used by the static reference. The
+    # green placement channel contains probabilities, never tree positions.
+    field = np.maximum(density["large"], density["medium"] // 3)
+    field = np.rint(np.sqrt(field.astype("f") * 255)).astype("u1")
+    centre = tuple(np.int32((np.asarray(eye)[[0, 2]] / 5000 + 0.5) * field.shape[0]))
+    cv2.circle(field, centre, round(14 * field.shape[0] / 5000), 0, -1)
+    return field
+
+
+def canopy_prototypes(model, species, atlas):
+    models, coords = atlas
+    ids = [species["large"][i] for i in (0, 1, 3, 5, 6, 8)]
+    ids.extend(species["medium"][i] for i in (1, 5))
+    for i in ids:
+        p = models[i].reshape(-1, 3).copy()
+        n = p.copy()
+        n[:, 1] = (p[:, 1] - p[:, 1].mean()) * 0.28 + 0.75 + np.ptp(p[:, 1]) * 0.13
+        n /= np.maximum(1e-6, np.linalg.norm(n, axis=1, keepdims=True))
+        p[:, 1] -= 0.45
+        base = np.arange(0, len(p), 4, dtype="u4")
+        indices = base[:, None] + np.array([0, 1, 2, 0, 2, 3], dtype="u4")
+        label = f"Prototype_{i}"
+        mesh = model.mesh(label, 1, p, n, coords[i].reshape(-1, 2), indices,
+                          instanced=True, colors=wind_channels(p[:, 1], 0.38, 0.5))
+        # The scene supplies one mesh/material binding per species for the
+        # placement pass. Keep these source nodes below the heightfield.
+        model.instance(mesh, label, (0, -100, 0))
+
+
+def place(height, density, scene, species, rng, *, ground_only=False):
     eye = np.asarray(scene["camera"]["eye"])[[0, 2]]
     batches = []
     # The outer forest spans the full world. Keep the smaller understory
@@ -656,6 +744,8 @@ def place(height, density, scene, species, rng):
         ("small", 195, 3000),
         ("groundcover", 80, 20000),
     ):
+        if ground_only and category != "groundcover":
+            continue
         per_ha = scene.get(
             "maxPlantsPerHectare"
             + ("GroundCover" if category == "groundcover" else category.capitalize()),
@@ -701,6 +791,8 @@ def place(height, density, scene, species, rng):
                 )
             )
         )
+    if ground_only:
+        return np.vstack(batches)
     # Carry the mid-storey into the far valleys. Thin, clustered stands
     # keep the silhouette budget independent of groundcover density.
     seeds = rng.uniform(-2480, 2480, (146000, 2))
@@ -1105,19 +1197,22 @@ def bank_placement(course, uri):
     )
 
 
-def project(source, output, importer, cache, reuse_terrain=False):
+def project(source, output, importer, cache, reuse_terrain=False, *, mosaic=False, gpu_trees=False):
     from nvforest_plants import bake_all
 
     scene = read(source / "nvidia_forest.nvforest")
     output.mkdir(exist_ok=True, parents=True)
     marker = output / "project.tourproj"
-    if marker.exists() and "name=NvidiaForest" not in marker.read_text().splitlines():
+    mosaic |= gpu_trees
+    name = "ForestCanopy" if gpu_trees else "ForestMosaic" if mosaic else "Forest"
+    project_name = name if mosaic else "NvidiaForest"
+    if marker.exists() and f"name={project_name}" not in marker.read_text().splitlines():
         raise ValueError(f"Refusing to overwrite an unrelated project at {marker}")
     if not marker.exists():
-        write(marker, f"name=NvidiaForest\nguid={uuid.uuid4().hex}\nversion=2\n")
+        write(marker, f"name={project_name}\nguid={uuid.uuid4().hex}\nversion=2\n")
     model_path = output / "content/models/Woodland/Woodland.gltf"
     model_path.parent.mkdir(parents=True, exist_ok=True)
-    folder = output / "content/terrain/Forest"
+    folder = output / "content/terrain" / name
     for license_path in [
         source / "LICENSE",
         *source.glob("biome/**/LICENSE"),
@@ -1131,8 +1226,8 @@ def project(source, output, importer, cache, reuse_terrain=False):
     plants, species, paths = [], {}, []
     for kind, group in catalog.items():
         species[kind] = []
-        for name in group:
-            paths.append(Path(name.replace("\\", "/")))
+        for plant_path in group:
+            paths.append(Path(plant_path.replace("\\", "/")))
             with np.load(cache / (paths[-1].stem + ".npz")) as data:
                 species[kind].append(len(plants))
                 plants.append((data["bounds"], data["images"]))
@@ -1146,10 +1241,15 @@ def project(source, output, importer, cache, reuse_terrain=False):
     print("Entry view", view, flush=True)
     attr = habitat_map(source, scene, banks)
     if not reuse_terrain:
-        terrain(folder, source, scene, height, density, attr)
+        fields = dict(density)
+        if gpu_trees:
+            fields["groundcover"] = canopy_density(density, scene["camera"]["eye"])
+        terrain(folder, source, scene, height, fields, attr)
         (folder / "rivers.bin").write_bytes(river_blob(course))
-    descriptor = folder / "Forest.terrain"
-    meta = folder / "Forest.terrain.meta"
+    descriptor = folder / f"{name}.terrain"
+    meta = folder / f"{name}.terrain.meta"
+    if mosaic and not (folder / "ecotopes.bin").exists():
+        mosaic_paint(folder / "ecotopes.bin")
     if not meta.exists():
         write(meta, f"guid={uuid.uuid4().hex}\nimporter=terrain\n")
     guid = next(
@@ -1157,7 +1257,12 @@ def project(source, output, importer, cache, reuse_terrain=False):
     )
     write(descriptor, f"terrain 1\nview {view}\n")
     model = Model(model_path)
-    points = place(height, density, scene, species, np.random.default_rng(20261112))
+    if gpu_trees:
+        species["groundcover"] = [i for i in species["groundcover"]
+                                  if not paths[i].stem.startswith("SM_Maple_")]
+        canopy_prototypes(model, species, atlases[1])
+    points = place(height, density, scene, species, np.random.default_rng(20261112),
+                   ground_only=gpu_trees)
     # Keep the largest flat crowns out of the starting clearing.
     broad = [i for i in species["large"] if not paths[i].stem.startswith("SM_Pine_")]
     points = points[~(np.isin(points[:, 3], broad) & (points[:, 6] < 38))]
@@ -1176,8 +1281,9 @@ def project(source, output, importer, cache, reuse_terrain=False):
     tint = 0.5 + 0.5 * (np.minimum(wet, 1 - heath) - heath)
     points = np.column_stack((points, tint + 0.085 * np.sin(points[:, 4] * 3)))
     del attr
-    for pine in (True, False):
-        points = close_plants(model, source, paths, points, species, pine=pine)
+    if not gpu_trees:
+        for pine in (True, False):
+            points = close_plants(model, source, paths, points, species, pine=pine)
     vegetation(model, points, atlases)
     ground_props(model, source, scene, height, density)
     rock = next(
@@ -1186,9 +1292,9 @@ def project(source, output, importer, cache, reuse_terrain=False):
         if mesh["name"] == "Rock_Forest_Pebbles"
     )
     uri = model_path.relative_to(output).with_suffix(".geometry").as_posix()
-    write(
-        folder / "spline.placement", bank_placement(course, f"{uri}#mesh.{rock}/prim.0")
-    )
+    if mosaic:
+        write(folder / "ecotopes.placement", mosaic_rules(model.doc["meshes"], uri))
+    write(folder / "spline.placement", bank_placement(course, f"{uri}#mesh.{rock}/prim.0"))
     model.save()
     print("Importing", model_path, flush=True)
     subprocess.run(
@@ -1214,8 +1320,8 @@ def project(source, output, importer, cache, reuse_terrain=False):
     }
     settings = "".join(f'editorSet -k "{k}" -v "{v}" ;\n' for k, v in lighting.items())
     write(
-        output / "content/scenes/Forest.tour",
-        f'//Name: Forest.tour\nreference -root -n 0 -source "content/models/Woodland/Woodland.geometry" '
+        output / "content/scenes" / f"{name}.tour",
+        f'//Name: {name}.tour\nreference -root -n 0 -source "{uri}" '
         f'-guid {geometry} -name "Woodland";\nterrainAsset -guid {guid} -width 8192 ;\n'
         + settings,
     )
@@ -1228,12 +1334,17 @@ def main():
     )
     parser.add_argument("output", type=Path, help="Dedicated output project directory")
     parser.add_argument("--importer", type=Path, required=True)
+    parser.add_argument("--mosaic", action="store_true", help="Generate the separate ForestMosaic project")
+    parser.add_argument("--gpu-trees", action="store_true", help="Generate ForestCanopy with GPU tree placement")
+    parser.add_argument("--plant-cache", type=Path, help="Reuse baked plant projections")
     args = parser.parse_args()
     project(
         args.source.resolve(),
         args.output.resolve(),
         args.importer.resolve(),
-        args.output / ".plant-cache",
+        args.plant_cache or args.output / ".plant-cache",
+        mosaic=args.mosaic,
+        gpu_trees=args.gpu_trees,
     )
 
 

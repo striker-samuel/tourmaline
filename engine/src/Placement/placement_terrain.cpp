@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "../../shaders/placement_shared.hlsl.h"
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
 #include <Engine/Placement/placement_terrain.h>
 
@@ -419,7 +421,8 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
                              const glm::vec2& rectMin,
                              const glm::vec2& rectMax,
                              uint32_t halo,
-                             HeightfieldData& out) {
+                             HeightfieldData& out,
+                             uint32_t stride) {
     out = HeightfieldData{};
     if (!field.valid())
         return false;
@@ -433,8 +436,13 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
     if (!WorldTexelWindow(
             meta, texel, rectMin, rectMax, int32_t(halo), worldTexels, ix0, ix1, iz0, iz1))
         return false;
-    const uint32_t w = uint32_t(ix1 - ix0 + 1);
-    const uint32_t h = uint32_t(iz1 - iz0 + 1);
+    if (!stride || stride > worldTexels)
+        return false;
+    // Snap to the global sample lattice, including the shared halo.
+    ix0 -= ix0 % int32_t(stride);
+    iz0 -= iz0 % int32_t(stride);
+    const uint32_t w = uint32_t(ix1 - ix0) / stride + 1;
+    const uint32_t h = uint32_t(iz1 - iz0) / stride + 1;
     out.width = w;
     out.height = h;
     // +half a texel: placement texel i == world texel (base+i)'s CENTER
@@ -442,12 +450,12 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
     out.origin = glm::vec3(meta.originX + (float(ix0) + 0.5f) * texel,
                            0.0f,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
-    out.spacing = glm::vec2(texel, texel);
+    out.spacing = glm::vec2(texel * float(stride));
     out.heights.resize((size_t)w * h);
-    for (int32_t iz = iz0; iz <= iz1; ++iz) {
+    for (int32_t iz = iz0; iz <= iz1; iz += int32_t(stride)) {
         const uint32_t tz = uint32_t(iz) / meta.hRes;
         const uint32_t py = uint32_t(iz) % meta.hRes;
-        for (int32_t ix = ix0; ix <= ix1; ++ix) {
+        for (int32_t ix = ix0; ix <= ix1; ix += int32_t(stride)) {
             const uint32_t tx = uint32_t(ix) / meta.hRes;
             const uint32_t pxx = uint32_t(ix) % meta.hRes;
             const auto& tile = field.Tile(size_t(tz) * n + tx);
@@ -457,7 +465,7 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
             // are a stale canonical default that diverges from a cooked
             // island (e.g. -43.889/292.24 vs -40/420), which floated placed
             // instances tens of meters above the real surface.
-            out.heights[(size_t(iz - iz0)) * w + size_t(ix - ix0)] =
+            out.heights[(size_t(iz - iz0) / stride) * w + size_t(ix - ix0) / stride] =
                 meta.baseY + (meta.ReadHeight(tile.data(), o) * (1.f / 65535.f)) * meta.range;
         }
     }
@@ -469,7 +477,8 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                          const glm::vec2& rectMin,
                          const glm::vec2& rectMax,
                          EcotopeMaskData& out,
-                         uint32_t halo) {
+                         uint32_t halo,
+                         uint32_t stride) {
     out = EcotopeMaskData{};
     if (!masks.Valid())
         return false;
@@ -479,21 +488,26 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
     if (!WorldTexelWindow(
             meta, texel, rectMin, rectMax, int32_t(halo), worldTexels, ix0, ix1, iz0, iz1))
         return false;
-    const uint32_t w = uint32_t(ix1 - ix0 + 1);
-    const uint32_t h = uint32_t(iz1 - iz0 + 1);
+    if (!stride || stride > worldTexels)
+        return false;
+    // Snap to the global sample lattice, including the shared halo.
+    ix0 -= ix0 % int32_t(stride);
+    iz0 -= iz0 % int32_t(stride);
+    const uint32_t w = uint32_t(ix1 - ix0) / stride + 1;
+    const uint32_t h = uint32_t(iz1 - iz0) / stride + 1;
     out.width = w;
     out.height = h;
     out.channels = 4; // RGBA = the paint layers (the FieldOp channel index)
     out.origin = glm::vec2(meta.originX + (float(ix0) + 0.5f) * texel,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
-    out.spacing = glm::vec2(texel, texel);
+    out.spacing = glm::vec2(texel * float(stride));
     out.weights.assign((size_t)4 * h * w, 0.0f);
-    for (int32_t iz = iz0; iz <= iz1; ++iz) {
-        for (int32_t ix = ix0; ix <= ix1; ++ix) {
+    for (int32_t iz = iz0; iz <= iz1; iz += int32_t(stride)) {
+        for (int32_t ix = ix0; ix <= ix1; ix += int32_t(stride)) {
             const auto texelValue = masks.Texel(uint32_t(ix), uint32_t(iz));
             for (uint32_t c = 0; c < 4; ++c)
-                out.weights[((size_t)c * h + size_t(iz - iz0)) * w + size_t(ix - ix0)] =
-                    float(texelValue[c]) * (1.0f / 255.0f);
+                out.weights[((size_t)c * h + size_t(iz - iz0) / stride) * w +
+                            size_t(ix - ix0) / stride] = float(texelValue[c]) * (1.0f / 255.0f);
         }
     }
     return out.valid();
@@ -505,7 +519,8 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
                           int32_t tileX,
                           int32_t tileZ,
                           float haloMeters,
-                          WorldTileData& out) {
+                          WorldTileData& out,
+                          uint32_t stride) {
     out = WorldTileData{};
     if (tileSize <= 0.0f || !field.valid() || !masks.Valid())
         return false;
@@ -523,7 +538,12 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     // so the normals' central differences stay interior).
     const float texel = meta.hTileSize / float(meta.hRes);
     const uint32_t halo = haloMeters > 0.0f ? uint32_t(std::ceil(haloMeters / texel)) : 0;
-    if (!HarvestWorldHeightfield(field, rectMin, rectMax, halo, out.heights))
+    if (!HarvestWorldHeightfield(field,
+                                 rectMin,
+                                 rectMax,
+                                 stride > 1 ? std::max(halo, stride) : halo,
+                                 out.heights,
+                                 stride))
         return false;
     // The domain extent = the HALF-OPEN tile rect (candidates live in
     // [min, max); the window around it is read-only halo).
@@ -535,9 +555,49 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     // values, causing visible instance-density seams between tiles.
     const float maskTexel = meta.gBlock / float(masks.tileRes);
     const uint32_t maskHalo = haloMeters > 0.0f ? uint32_t(std::ceil(haloMeters / maskTexel)) : 1u;
-    if (!HarvestWorldEcotope(meta, masks, rectMin, rectMax, out.eco, std::max(maskHalo, 1u)))
+    if (!HarvestWorldEcotope(
+            meta, masks, rectMin, rectMax, out.eco, std::max(maskHalo, stride), stride))
         return false;
     return true;
 }
 
+void QueryCanopy(const WorldTileData& data,
+                 TileID tile,
+                 std::span<const TrunkShape> prototypes,
+                 glm::vec2 lo,
+                 glm::vec2 hi,
+                 std::vector<TreeCylinder>& out) {
+    using namespace placement_shared;
+    const auto a = data.domain.extentMin, b = data.domain.extentMax;
+    if (prototypes.empty() || !data.eco.valid() || !data.heights.valid() ||
+        glm::any(glm::lessThanEqual(b, a)) || glm::any(glm::lessThanEqual(hi, lo)) ||
+        glm::any(glm::lessThanEqual(hi, a)) || glm::any(glm::greaterThanEqual(lo, b)))
+        return;
+    constexpr int side = CanopyConfig::Side;
+    const auto cells = [&](glm::vec2 p) {
+        return glm::ivec2(glm::clamp((p - a) / (b - a), 0.f, 1.f) * float(side));
+    };
+    const auto first = glm::max(cells(lo) - 1, glm::ivec2(0));
+    const auto last = glm::min(cells(hi) + 1, glm::ivec2(side));
+    for (int z = first.y; z < last.y; ++z)
+        for (int x = first.x; x < last.x; ++x) {
+            const uint32_t index = z * side + x;
+            const auto id = PlacementMakeStableID(
+                CanopyConfig::Seed, 0, CanopyConfig::Node, {tile.x, tile.y, tile.z}, 0, index);
+            const auto p = CanopyXZ(id, index, side, a, b);
+            if (glm::any(glm::lessThan(p, lo)) || glm::any(glm::greaterThanEqual(p, hi)) ||
+                !CanopyAccept(id, data.eco.Sample(1, p.x, p.y)))
+                continue;
+            const auto species = CanopySpecies(id, uint32_t(prototypes.size()));
+            const float scale = CanopyScale(id, CanopyConfig::MinScale, CanopyConfig::MaxScale);
+            const float y = data.heights.sampleHeight(p.x, p.y);
+            const auto& shape = prototypes[species];
+            out.push_back({{{id.x, id.y, id.z, id.w}},
+                           {p.x, y - .45f * scale, p.y},
+                           shape.radius * scale,
+                           shape.height * scale,
+                           species,
+                           scale});
+        }
+}
 } // namespace tour

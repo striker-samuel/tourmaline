@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/App/world.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
+#include <Engine/WorldPartition/EcotopeTable.h>
 
 #include <cassert>
 #include <iostream>
@@ -192,8 +194,45 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         err = "terrain/spline malformed";
         return false;
     }
+    // The paint is for editors/recooks. The runtime samples resolved masks and
+    // only needs the compact dependency table, even on a large painted world.
+    using Collections = worldchannels::EcotopeCollections;
+    const auto* palette = reader.Find(PakAssetKind::Terrain, worldchannels::EcotopeTable::Blob);
+    const auto* collections = reader.Find(PakAssetKind::Terrain, Collections::Blob);
+    if (collections) {
+        try {
+            auto c = std::make_shared<Collections>(
+                Collections::Decode(reader.Payload(*collections), size_t(nS) * nS));
+            // Catalog rows describe whole files. Keep the subresource URI as
+            // well so two primitives of one registered model remain distinct.
+            if (const auto* ids = reader.Find(PakAssetKind::Identity, kPakAssetIdsPath)) {
+                std::vector<PakAssetIdRow> rows;
+                if (!ParseAssetIdsBlob(reader.Payload(*ids), rows, err))
+                    return false;
+                std::unordered_map<std::string, uint64_t> meshes, textures;
+                for (const auto& row : rows) {
+                    if (row.kind == uint8_t(PakAssetKind::Mesh))
+                        meshes.emplace(row.path, row.id);
+                    if (row.kind == uint8_t(PakAssetKind::Texture))
+                        textures.emplace(row.path, row.id);
+                }
+                for (auto& a : c->assets) {
+                    if (a.kind == Collections::Kind::Material)
+                        continue;
+                    const auto& map = a.kind == Collections::Kind::Texture ? textures : meshes;
+                    if (auto it = map.find(a.uri.substr(0, a.uri.find('#'))); it != map.end())
+                        a.registryId = it->second;
+                }
+            }
+            terrainSource.ecotopeCollections = std::move(c);
+        } catch (const std::exception& e) {
+            err = e.what();
+            return false;
+        }
+    }
     const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS + (surfaces ? 1 : 0) +
-                          (rivers ? 1 : 0) + (spline ? 1 : 0);
+                          (rivers ? 1 : 0) + (spline ? 1 : 0) + (palette ? 1 : 0) +
+                          (collections ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

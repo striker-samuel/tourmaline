@@ -111,7 +111,11 @@ struct LodPagePin {
     std::function<void()> release; // unpin (after the synchronous upload)
 };
 using LodPageSource = std::function<std::optional<LodPagePin>(const char* uri)>;
-void SetLodPageSource(LodPageSource source);
+using LodPagePrefetch = std::function<void(const char* uri)>;
+inline LodPagePrefetch& LodPagePrefetchRef() {
+    static LodPagePrefetch prefetch;
+    return prefetch;
+}
 [[nodiscard]] LodPageSource& LodPageSourceRef();
 
 inline LodPageSource& LodPageSourceRef() {
@@ -120,8 +124,9 @@ inline LodPageSource& LodPageSourceRef() {
     static LodPageSource source;
     return source;
 }
-inline void SetLodPageSource(LodPageSource source) {
+inline void SetLodPageSource(LodPageSource source, LodPagePrefetch prefetch = {}) {
     LodPageSourceRef() = std::move(source);
+    LodPagePrefetchRef() = std::move(prefetch);
 }
 
 // The env gate (the DebugImageDumpArmed pattern: static-cached, read

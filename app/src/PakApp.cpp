@@ -13,6 +13,7 @@
 #include "BistroLiveDetail.h"
 #include "BistroTerrain.h"
 #include "DeployCheck.h"
+#include "ForestDescent.h"
 #include "Host.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
@@ -535,33 +536,42 @@ int RunPakApp(PakAppConfig cfg) {
                              " source skips '"
                           << pak << "': " << pager->OpenError() << "\n";
         }
-        tour::SetLodPageSource([pagers](const char* uri) -> std::optional<tour::LodPagePin> {
-            for (const std::shared_ptr<smvk::PakPager>& p : *pagers) {
-                const tour::PakTocEntry* e = p->Reader().Find(tour::PakAssetKind::Mesh, uri);
-                if (!e)
-                    continue;
-                std::string rerr;
-                smvk::PakPager::PinnedPage page = p->Read(*e, rerr);
-                if (!page)
-                    return std::nullopt; // the promote caller
-                                         // reports the miss
-                tour::LodPagePin pin;
-                pin.data = page.data();
-                pin.size = page.size();
-                // The PIN rides the release closure through a
-                // shared holder (std::function requires
-                // copy-constructible targets; the move-only
-                // PinnedPage cannot ride it directly): the LAST
-                // closure copy's destruction — after the dispatch
-                // scope drops the LodPagePin — unpins the pager
-                // page; the upload itself is synchronous staging,
-                // so the bytes are consumed before the release.
-                auto held = std::make_shared<smvk::PakPager::PinnedPage>(std::move(page));
-                pin.release = [held]() { (void)held; };
-                return pin;
-            }
-            return std::nullopt;
-        });
+        tour::SetLodPageSource(
+            [pagers](const char* uri) -> std::optional<tour::LodPagePin> {
+                for (const std::shared_ptr<smvk::PakPager>& p : *pagers) {
+                    const tour::PakTocEntry* e = p->Reader().Find(tour::PakAssetKind::Mesh, uri);
+                    if (!e)
+                        continue;
+                    std::string rerr;
+                    smvk::PakPager::PinnedPage page = p->Read(*e, rerr);
+                    if (!page)
+                        return std::nullopt; // the promote caller
+                                             // reports the miss
+                    tour::LodPagePin pin;
+                    pin.data = page.data();
+                    pin.size = page.size();
+                    // The PIN rides the release closure through a
+                    // shared holder (std::function requires
+                    // copy-constructible targets; the move-only
+                    // PinnedPage cannot ride it directly): the LAST
+                    // closure copy's destruction — after the dispatch
+                    // scope drops the LodPagePin — unpins the pager
+                    // page; the upload itself is synchronous staging,
+                    // so the bytes are consumed before the release.
+                    auto held = std::make_shared<smvk::PakPager::PinnedPage>(std::move(page));
+                    pin.release = [held]() { (void)held; };
+                    return pin;
+                }
+                return std::nullopt;
+            },
+            [pagers](const char* uri) {
+                for (const auto& pager : *pagers) {
+                    if (const auto* e = pager->Reader().Find(tour::PakAssetKind::Mesh, uri)) {
+                        pager->Prefetch(*e); // Low priority, deduplicated and never pinned.
+                        return;
+                    }
+                }
+            });
         std::cerr << "[GeometryStreaming] the LOD page source"
                      " carries "
                   << pagers->size() << " pak(s)\n";
@@ -680,6 +690,7 @@ int RunPakApp(PakAppConfig cfg) {
                                  placement = terrainPlacement.get(),
                                  placementShadows = cfg.run.bistroTerrainShadows,
                                  zoneMap = cfg.run.bistroTerrainZones,
+                                 forestDescent = cfg.run.forestDescent,
                                  waterLevel = cfg.run.terrainWaterLevel,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
@@ -895,6 +906,8 @@ int RunPakApp(PakAppConfig cfg) {
                     return nullptr;
                 }
             }
+            if (world && !forestDescent.empty())
+                bistro::DescentLight(world->m_hierarchy, bistro::ReadDescent(forestDescent));
             *worldHandle = world.get();
             return world;
         });
@@ -903,7 +916,9 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
-        if (cfg.run.bistroTerrain)
+        if (!cfg.run.forestDescent.empty())
+            passCfg.motionBlur = false;
+        if (cfg.run.bistroTerrain || !cfg.run.forestDescent.empty())
             passCfg.terrain = true;
         std::optional<bool> memoryAliasing; // the parsed token, applied below
         ApplyPassCsv(passCfg, cfg.cli.withCsv.c_str(), true, &memoryAliasing);
@@ -1157,6 +1172,12 @@ int RunPakApp(PakAppConfig cfg) {
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
         element.reset();
+        if (!cfg.run.forestDescent.empty())
+            app.AddElement(std::make_shared<bistro::ForestDescent>(renderer,
+                                                                   worldHandle,
+                                                                   cfg.run.forestDescent,
+                                                                   cfg.run.descentStart,
+                                                                   benchFrames > 0));
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

@@ -2581,8 +2581,9 @@ void WorldRenderer::DrawWorldMapWindow() {
             return {};
         return smvk::terrain::SampleHeight(m_terrain.hfield, p.x, p.y);
     };
-    const auto* rt = m_gpuPlacementRuntime;
-    const auto* paint = hasH && m_terrain.ecotopes && rt ? rt->masks : nullptr;
+    const auto layers = PlacementLayers();
+    const auto* paint =
+        hasH && m_terrain.ecotopes && !layers.empty() ? layers.front().runtime->masks : nullptr;
     tour::WorldMaskGrid worldGrid{};
     const auto* palette = hasH && m_world ? &m_world->terrainSource.hfield.meta.palette : nullptr;
     if (!paint && palette && palette->Active()) {
@@ -2618,7 +2619,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                 ImGui::Checkbox("Ecotopes", &m_map.ecotopes);
                 wm::hint("Heath in ochre, wetland in teal, meadow in green");
             }
-            if (rt)
+            if (!layers.empty())
                 ImGui::Checkbox("Published placement tiles", &m_map.tiles);
             ImGui::SeparatorText("Lighting");
             ImGui::Checkbox("GI volumes", &m_worldMapGiVolumes);
@@ -2696,8 +2697,10 @@ void WorldRenderer::DrawWorldMapWindow() {
     const float cw = canvas.size.x, ch = canvas.size.y, s = m_map.view.scale;
     const auto view = canvas.visible();
     const float vx0 = view.lo.x, vz0 = view.lo.y;
-    uint32_t published = 0;
-    if (rt) {
+    uint32_t published = 0, capacity = 0;
+    for (const auto& layer : layers) {
+        const auto* rt = layer.runtime;
+        capacity += rt->slotBudget;
         for (const auto& tile : rt->active) {
             if (!tile.published)
                 continue;
@@ -3217,9 +3220,9 @@ void WorldRenderer::DrawWorldMapWindow() {
                            nGiVolumes,
                            nLights,
                            nDecals);
-        if (rt)
+        if (!layers.empty())
             ImGui::Text(
-                "Placement %u / %u tiles    %.0f m each", published, rt->slotBudget, rt->tileSize);
+                "Placement %u / %u tiles    %zu layers", published, capacity, layers.size());
         ImGui::TextWrapped("GI lattice %u sites (convex %u + regular %u loaded)  "
                            "XZ cols in view %u  map dots %u  1px = %.1fm  drag / wheel",
                            nProbes,

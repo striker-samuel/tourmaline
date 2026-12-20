@@ -106,8 +106,12 @@ GbufferOutput mainPS(PSIn IN)
     {
         Texture2D baseTex =
             textures[NonUniformResourceIndex((uint)baseColorIdx)];
-        float3 baseTexel = baseTex.Sample(samplers[0], IN.uv).rgb;
-        f0Chroma = saturate(f0Chroma * baseTexel);
+        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
+#ifdef PLACEMENT_GBUFFER
+        if (IN.color.r < 0 && baseTexel.a * mat.diffuse.a < mat.params.x)
+            discard;
+#endif
+        f0Chroma = saturate(f0Chroma * baseTexel.rgb);
     }
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);
 }

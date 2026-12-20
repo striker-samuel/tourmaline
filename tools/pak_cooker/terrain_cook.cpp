@@ -5,6 +5,7 @@
 // validation + packed Terrain blobs + meta blob with per-tile min/max.
 
 #include "terrain_cook.h"
+#include "ecotope_collections.h"
 #include "terrain_channels.h"
 #include "world_height_bake.h"
 #include <Engine/WorldPartition/EcotopeTable.h>
@@ -156,6 +157,16 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
         return false;
     }
+    EcotopeCollections collections;
+    std::string rules;
+    const auto rulesPath = terrainDir + "/ecotopes.placement";
+    if (std::filesystem::exists(rulesPath)) {
+        if (!ReadFile(rulesPath, rules)) {
+            err = "terrain: cannot read " + rulesPath;
+            return false;
+        }
+        collections.tiles.resize(size_t(nS) * nS);
+    }
     // Full-size source RGBA8 masks, independently filtered at cook time.
     for (uint32_t tz = 0; tz < nS; ++tz) {
         for (uint32_t tx = 0; tx < nS; ++tx) {
@@ -179,7 +190,10 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
             // Resolve the IDs before any filtering. IDs are categorical.
-            ecotopes.Apply({px, bytes}, paint[tz * nS + tx]);
+            const auto tile = tz * nS + tx;
+            if (!collections.tiles.empty())
+                collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile]);
+            ecotopes.Apply({px, bytes}, paint[tile]);
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
@@ -187,6 +201,20 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 err = "terrain: AddBlob failed for " + path;
                 return false;
             }
+        }
+    }
+    if (!collections.tiles.empty()) {
+        try {
+            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes);
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
+                throw std::runtime_error("cannot write collections");
+            std::cout << "Ecotope collections: " << collections.rules.size() << " rules, "
+                      << collections.tiles.size() << " tiles, " << collections.assets.size()
+                      << " shared assets\n";
+        } catch (const std::exception& e) {
+            err = rulesPath + ": " + e.what();
+            return false;
         }
     }
     std::cout << "Terrain occlusion: " << raisedSamples

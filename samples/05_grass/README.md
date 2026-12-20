@@ -42,7 +42,7 @@ raw candidate count as a measured visible-blade count.
 ## WorldRenderer hookup
 
 The production WorldRenderer also exposes the *opt-in*
-`SetGpuPlacementRuntime(runtime, seeds, seedCount, interestRadius)`:
+`AddGpuPlacementRuntime(runtime, seeds, interestRadius)`. Before attachment,
 pass an external `PlacementWorldRuntime` whose `layer` and `masks`
 remain alive and whose optional `hfield` points at the world
 heightfield (or is null to borrow WorldRenderer's built terrain).

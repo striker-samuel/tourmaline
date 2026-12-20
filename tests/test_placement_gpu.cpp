@@ -51,6 +51,7 @@
 
 #include <Engine/App/world_page.h>
 #include <Engine/Placement/baked_placement_runtime.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
@@ -1883,6 +1884,55 @@ int main() {
                 rt->pass.DownloadTile(rm, uint32_t(foundSlot), gpu3, 4096, &overflow3);
             Check(n3 == oracle.size() && overflow3 == 0, "gpu.rt-edit-regenerates-parity");
         }
+        // The gameplay query regenerates only the nearby cells. Compare
+        // its centers and radii against a real GPU scatter after a repaint.
+        using Forest = tour::CanopyConfig;
+        for (auto& pixels : sTiles)
+            for (size_t i = 1; i < pixels.size(); i += 4)
+                pixels[i] = uint8_t((i * 13 + 19) % 256);
+        lb.program.graphSeed = Forest::Seed;
+        lb.program.nodeId = Forest::Node;
+        lb.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {1.f}}};
+        lb.program.acceptIndex = 0;
+        lb.config.candidatesPerTile = Forest::Side * Forest::Side;
+        lb.config.minScale = Forest::MinScale;
+        lb.config.maxScale = Forest::MaxScale;
+        rt->canopy = true;
+        ++deps2.terrain;
+        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        bool compared = false;
+        for (auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            std::vector<tour::TreeCylinder> trees;
+            const tour::TrunkShape shapes[] = {{.3f, 10.f}, {.15f, 5.f}};
+            tour::QueryCanopy(tile.data, tile.key.tile, shapes, {0, 0}, {4, 8}, trees);
+            tour::QueryCanopy(tile.data, tile.key.tile, shapes, {4, 0}, {8, 8}, trees);
+            std::vector<tour::RenderInstance> gpu;
+            uint32_t overflow = 1;
+            rt->pass.DownloadTile(rm, tile.slot, gpu, lb.config.candidatesPerTile, &overflow);
+            std::sort(gpu.begin(), gpu.end(), [](const auto& a, const auto& b) {
+                return a.stableLow < b.stableLow;
+            });
+            std::sort(trees.begin(), trees.end(), [](const auto& a, const auto& b) {
+                return a.id.w[0] < b.id.w[0];
+            });
+            compared = !overflow && gpu.size() == trees.size() && trees.size() > 100;
+            for (size_t i = 0; compared && i < trees.size(); ++i) {
+                const auto& tree = trees[i];
+                const auto root = gpu[i].position - glm::vec3(0, .45f * gpu[i].scale.x, 0);
+                compared =
+                    tree.id.w[0] == gpu[i].stableLow && tree.species == gpu[i].prototypeId &&
+                    glm::length(tree.root - root) < 1.e-4f &&
+                    std::abs(tree.scale - gpu[i].scale.x) < 1.e-5f &&
+                    std::abs(tree.radius - shapes[tree.species].radius * gpu[i].scale.x) < 1.e-5f;
+            }
+            std::printf("Canopy parity GPU %zu CPU %zu\n", gpu.size(), trees.size());
+            break;
+        }
+        Check(compared, "gpu.canopy-cpu-trunk-parity");
         rt->Destroy(rg);
     }
 

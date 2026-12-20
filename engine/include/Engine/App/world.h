@@ -39,6 +39,9 @@ namespace tour {
 
 class TextureStreamer;
 struct SplinePlacementAsset;
+namespace worldchannels {
+struct EcotopeCollections;
+}
 
 // Mapped worlds page verified terrain tiles. Memory-only readers without
 // a lifetime pin retain the standalone, owning vectors.
@@ -62,6 +65,7 @@ struct TerrainSource {
     std::vector<uint8_t> surfaceMaps{}; // Optional terrain_surfaces mip chains.
     WaterSettings water{};
     std::shared_ptr<const SplinePlacementAsset> splinePlacement;
+    std::shared_ptr<const worldchannels::EcotopeCollections> ecotopeCollections;
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::

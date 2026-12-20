@@ -82,6 +82,7 @@
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldPartition scene provider)
 #include <Engine/App/world_snapshot.h>
 #include <Engine/Placement/baked_placement_runtime.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
@@ -91,6 +92,7 @@
 #include <Engine/Utils/texture_loader.h>
 #include <Engine/Vfs/vfs.h>
 #include <Engine/WorldFields/WorldFieldProcedural.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -776,7 +778,8 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_settings.Water() = run.water;
     m_terrain.reliefMode = uint32_t(run.terrainRelief);
     m_terrain.grass = run.terrainGrass;
-    m_terrain.ecotopes = run.bistroTerrain && !run.bistroTerrainZones.empty();
+    m_terrain.ecotopes =
+        (run.bistroTerrain && !run.bistroTerrainZones.empty()) || !run.forestDescent.empty();
     // The terrain demo already raymarches the heightfield for distant
     // occluders. Keep the four local mesh projections fixed as the view
     // moves across a roof. Startup pins and live controls can override these.
@@ -852,21 +855,131 @@ namespace tour {
 // construction, everything resolves at onAttach (Run time, after the
 // host's Initialize). The dtor only releases what onDetach did not
 // (onDetach runs at host ::tour::profiler::Shutdown while every member is alive).
-struct WorldRenderer::TerrainSplineLayer {
+struct WorldRenderer::TerrainPlacementLayer {
     tour::WorldMaskGrid masks;
     tour::PlacementSystem::LayerBinding layer;
     tour::PlacementWorldRuntime runtime;
 };
 
-void WorldRenderer::LoadSplinePlacement() {
-    // The host can supply its own live placement layer instead.
-    if (!m_passes.terrain || !m_world || m_gpuPlacementRuntime)
+bool WorldRenderer::AddGpuPlacementRuntime(tour::PlacementWorldRuntime& runtime,
+                                           std::span<const tour::PlacementIndirectCmd> seeds,
+                                           float interestRadius,
+                                           uint32_t surfaceMaterial) {
+    if (m_placementAttached || m_bindingCount >= MaxPlacementLayers || seeds.empty() ||
+        seeds.size() > m_placementBindings.front().seeds.size() || !(interestRadius > 0) ||
+        !std::isfinite(interestRadius) || !runtime.slotBudget ||
+        runtime.slotBudget > MaxPlacementTiles || (runtime.canopy && surfaceMaterial == UINT32_MAX))
+        return false;
+    uint32_t slots = runtime.slotBudget;
+    for (const auto& layer : PlacementLayers()) {
+        if (layer.runtime == &runtime)
+            return false;
+        slots += layer.runtime->slotBudget;
+    }
+    if (slots > MaxPlacementTiles)
+        return false;
+    auto& binding = m_placementBindings[m_bindingCount++];
+    binding.runtime = &runtime;
+    binding.material = surfaceMaterial;
+    binding.radius = interestRadius;
+    binding.seedCount = uint32_t(seeds.size());
+    std::copy(seeds.begin(), seeds.end(), binding.seeds.begin());
+    return true;
+}
+
+void WorldRenderer::LoadTerrainPlacement() {
+    if (!m_passes.terrain || !m_world)
         return;
     const auto& src = m_world->terrainSource;
     const auto& asset = src.splinePlacement;
-    if (!src.hasTerrain || !asset)
+    if (!src.hasTerrain)
         return;
     const auto& meta = src.hfield.meta;
+    const auto loadCanopy = [&] {
+        const auto& collections = *src.ecotopeCollections;
+        auto owner = std::make_unique<TerrainPlacementLayer>();
+        owner->masks = {
+            &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages, meta.resolution};
+        auto& layer = owner->layer;
+        auto& rt = owner->runtime;
+        std::array<tour::PlacementIndirectCmd, worldchannels::EcotopeCollections::MaxCanopy>
+            seeds{};
+        uint32_t material = UINT32_MAX;
+        for (auto id : collections.canopy) {
+            const auto& uri = collections.assets[id].uri;
+            bool found = false;
+            for (const auto& item : m_world->drawItems) {
+                if (item.mesh >= m_world->meshLocations.size())
+                    continue;
+                const auto& loc = m_world->meshLocations[item.mesh];
+                if (!loc.cluster || loc.cluster->FindMeshByUri(uri) != loc.handle)
+                    continue;
+                const auto* mesh = m_world->GetMesh(item.mesh);
+                const auto* mat = m_world->GetMaterial(item.material);
+                if (!mesh || mesh->skinned || mesh->geometry.surfaces.size() != 1 || !mat ||
+                    mat->alphaMode != tour::AlphaMode::Mask ||
+                    (material != UINT32_MAX && item.material != material))
+                    continue;
+                const auto& geo = mesh->geometry;
+                const auto& surface = geo.surfaces.front();
+                if (!surface.indexCount)
+                    continue;
+                material = item.material;
+                auto& seed = seeds[layer.prototypes.size()];
+                seed.indexCount = surface.indexCount;
+                seed.firstIndex = surface.firstIndex;
+                seed.vertexOffset = surface.baseVertex;
+                tour::Prototype prototype{};
+                prototype.boundsMin = geo.aabbMin - glm::vec3(.5f);
+                prototype.boundsMax = geo.aabbMax + glm::vec3(.5f);
+                prototype.weight = 1;
+                prototype.maxDrawDistance = 0;
+                layer.prototypes.add(prototype);
+                found = true;
+                break;
+            }
+            if (!found) {
+                std::cerr << "[Placement] canopy needs a shared masked atlas and static mesh "
+                          << uri << "\n";
+                return;
+            }
+        }
+        layer.domainKind = tour::DomainKind::Heightfield;
+        layer.programId = CanopyConfig::Seed;
+        layer.program.graphSeed = layer.programId;
+        layer.program.nodeId = CanopyConfig::Node;
+        layer.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {1.f}}};
+        layer.program.acceptIndex = 0;
+        layer.config.candidatesPerTile = CanopyConfig::Side * CanopyConfig::Side;
+        layer.config.minSpacing = 0;
+        layer.config.minScale = CanopyConfig::MinScale;
+        layer.config.maxScale = CanopyConfig::MaxScale;
+        rt.layer = &layer;
+        rt.hfield = &src.hfield;
+        rt.masks = &owner->masks;
+        rt.canopy = true;
+        rt.tileSize = CanopyConfig::TileSize(meta);
+        rt.harvestStride = CanopyConfig::Stride(meta);
+        rt.haloMeters = tour::WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
+        const auto side = uint32_t(std::ceil(meta.worldSize / rt.tileSize));
+        rt.slotBudget = std::min(64u, side * side);
+        rt.maxInstancesPerTile = layer.config.candidatesPerTile;
+        rt.castDirectionalShadows = true;
+        if (!AddGpuPlacementRuntime(rt,
+                                    std::span(seeds).first(layer.prototypes.size()),
+                                    side <= 8 ? meta.worldSize : rt.tileSize * 3.45f,
+                                    material)) {
+            std::cerr << "[Placement] canopy exceeds placement budget\n";
+            return;
+        }
+        std::cerr << "[Placement] canopy species=" << layer.prototypes.size()
+                  << " candidates/tile=" << layer.config.candidatesPerTile << "\n";
+        m_terrainPlacementLayers.push_back(std::move(owner));
+    };
+    if (src.ecotopeCollections && !src.ecotopeCollections->canopy.empty())
+        loadCanopy();
+    if (!asset)
+        return;
     const char* reason = "no matching draw";
     for (const auto& item : m_world->drawItems) {
         if (item.mesh >= m_world->meshLocations.size())
@@ -883,7 +996,7 @@ void WorldRenderer::LoadSplinePlacement() {
         }
         const auto& geo = mesh->geometry;
         const auto& surface = geo.surfaces.front();
-        auto owner = std::make_unique<TerrainSplineLayer>();
+        auto owner = std::make_unique<TerrainPlacementLayer>();
         owner->masks = {
             &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages, meta.resolution};
         if (!surface.indexCount || !owner->masks.Valid()) {
@@ -924,13 +1037,95 @@ void WorldRenderer::LoadSplinePlacement() {
         seed.indexCount = surface.indexCount;
         seed.firstIndex = surface.firstIndex;
         seed.vertexOffset = surface.baseVertex;
-        SetGpuPlacementRuntime(&rt, &seed, 1, asset->radius, item.material);
-        m_splineLayer = std::move(owner);
+        if (!AddGpuPlacementRuntime(rt, {&seed, 1}, asset->radius, item.material)) {
+            reason = "placement budget exhausted";
+            break;
+        }
+        m_terrainPlacementLayers.push_back(std::move(owner));
         std::cerr << "[Placement] spline " << asset->mesh << " candidates=" << asset->count << "\n";
         return;
     }
     std::cerr << "[Placement] cannot bind spline prototype " << asset->mesh << " (" << reason
               << ", " << m_world->drawItems.size() << " draws)\n";
+}
+
+struct WorldRenderer::EcotopeStream {
+    std::shared_ptr<const worldchannels::EcotopeCollections> source;
+    worldchannels::EcotopeResidency residency;
+    uint64_t registry = UINT64_MAX;
+    std::vector<smvk::TextureHandle> textures;
+    std::vector<uint32_t> queuedLods;
+    size_t textureUploads = 0, pageHints = 0;
+    uint64_t peakBytes = 0, fullBytes = 0;
+    ~EcotopeStream() {
+        std::cerr << "[Ecotopes] entered=" << residency.entered << " exited=" << residency.exited
+                  << " acquired=" << residency.acquired << " released=" << residency.released
+                  << " textureUploads=" << textureUploads << " lodHints=" << pageHints
+                  << " peakMiB=" << (peakBytes >> 20) << " fullMiB=" << (fullBytes >> 20) << '\n';
+    }
+};
+
+void WorldRenderer::UpdateEcotopeStreaming(const worldpartition::StreamingInterest& interest) {
+    if (!m_world || !m_passes.terrain || !m_world->terrainSource.ecotopeCollections ||
+        (!m_textureStreamingEnabled && !m_geometryStreamingActive)) {
+        m_ecotopeStream.reset();
+        return;
+    }
+    SMVK_PROFILE_STREAM("EcotopeCollections");
+    const auto& src = m_world->terrainSource;
+    if (!m_ecotopeStream || m_ecotopeStream->source != src.ecotopeCollections) {
+        m_ecotopeStream = std::make_unique<EcotopeStream>();
+        m_ecotopeStream->source = src.ecotopeCollections;
+    }
+    auto& s = *m_ecotopeStream;
+    const auto& c = *s.source;
+    const auto& meta = src.hfield.meta;
+    const double scale = 1.0 / meta.gBlock;
+    // Same position and measured velocity as the field and placement interests.
+    const bool changed = s.residency.Update(c,
+                                            int(smvk::terrain::BlocksPerAxis(meta)),
+                                            (interest.position.x - meta.originX) * scale,
+                                            (interest.position.z - meta.originZ) * scale,
+                                            interest.velocity.x * scale * .75,
+                                            interest.velocity.z * scale * .75);
+    if (changed || s.registry != m_world->materialTextureRegistryRevision) {
+        s.registry = m_world->materialTextureRegistryRevision;
+        s.textures.clear();
+        s.queuedLods.clear();
+        for (auto id : s.residency.active) {
+            const auto& asset = c.assets[id];
+            using Kind = worldchannels::EcotopeCollections::Kind;
+            if (asset.kind == Kind::Texture && m_textureStreamingEnabled) {
+                for (const auto& page : m_world->pages) {
+                    if (!page)
+                        continue;
+                    if (auto h = page->FindTextureByUri(asset.uri))
+                        s.textures.push_back(*h);
+                }
+            } else if (asset.kind == Kind::Lod && m_geometryStreamingActive &&
+                       LodPagePrefetchRef()) {
+                for (const auto& page : m_world->pages) {
+                    if (!page)
+                        continue;
+                    const auto* lod = page->FindDeferredMeshLod(asset.uri);
+                    if (lod && !lod->promotedHandle.valid()) {
+                        s.queuedLods.push_back(id);
+                        break;
+                    }
+                }
+            }
+        }
+        std::cerr << "[Ecotopes] frame=" << m_frameCounter << " tiles=" << s.residency.tiles.size()
+                  << " assets=" << s.residency.active.size() << " textures=" << s.textures.size()
+                  << " pendingLods=" << s.queuedLods.size() << '\n';
+    }
+    // Unsubmitted requests disappear on a handoff. Submitted pages are
+    // unpinned LRU entries. Only real draw demand may promote GPU geometry.
+    for (unsigned i = 0; i < 4 && !s.queuedLods.empty() && LodPagePrefetchRef(); ++i) {
+        LodPagePrefetchRef()(c.assets[s.queuedLods.back()].uri.c_str());
+        s.queuedLods.pop_back();
+        ++s.pageHints;
+    }
 }
 
 WorldRenderer::WorldRenderer(tour::App& host) : m_host(host) {}
@@ -2845,6 +3040,10 @@ bool WorldRenderer::onAttach() {
         streamCfg.maxUpgradesPerFrame = 4;
         streamCfg.maxDowngradesPerFrame = 8;
         streamCfg.evictCooldownFrames = 60;
+        streamCfg.preferFullCutouts = m_opacityMicromapsEnabled &&
+                                      m_context->SupportsOpacityMicromaps() &&
+                                      (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
+                                       m_ambientMode == AmbientMode::SsProbes);
         // RunConfig::texstreamMipBias (ApplyRunConfig ran before
         // attach): the scaling study's asset-quality pin.
         streamCfg.mipBias = m_texstreamMipBias;
@@ -2885,7 +3084,7 @@ bool WorldRenderer::onAttach() {
     // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
-    LoadSplinePlacement();
+    LoadTerrainPlacement();
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()
               << " meshes=" << m_world->meshLocations.size()
               << " materials=" << m_world->materialLocations.size() << std::endl;
@@ -2920,40 +3119,44 @@ bool WorldRenderer::onAttach() {
     // its generation passes at the partition publication point. The
     // renderer still owns Vulkan resources and records view-specific
     // culling after the RenderView slab is built.
-    m_placementStreamProvider.SetCommitCallback(
-        [this](const glm::vec4* rects, size_t rectCount, uint64_t frameIndex) {
-            auto* rt = m_gpuPlacementRuntime;
-            if (!rt || !rt->layer || !rt->hfield || !rt->masks || m_gpuPlacementSeedCount == 0)
-                return false;
-            const uint32_t flights = m_swapchain->framesInFlight();
-            if (!rt->Valid()) {
-                rt->reflectWater =
-                    m_terrain.waterLevel.has_value() && m_placementSurfaceMaterial != UINT32_MAX;
-                rt->viewBudget = std::max(rt->viewBudget, flights);
-                if (!rt->Create(*m_context, *m_rendergraph))
+    m_placementAttached = true;
+    for (auto& binding : PlacementLayers()) {
+        binding.provider.SetCommitCallback(
+            [this, &binding](const glm::vec4* rects, size_t rectCount, uint64_t frameIndex) {
+                auto* rt = binding.runtime;
+                if (!rt || !rt->layer || !rt->hfield || !rt->masks || binding.seedCount == 0)
                     return false;
-            }
-            const bool textured = m_placementSurfaceMaterial != UINT32_MAX;
-            if (!textured && !m_gpuPlacementDraw)
-                m_gpuPlacementDraw = new tour::PlacementDrawPrograms();
-            const bool drawReady =
-                textured ? m_placementSurfaceDraw.Ensure(*m_context,
-                                                         tour::kPlacementInstancedVsPath,
-                                                         tour::PlacementDrawPrograms::kSurfacePs)
-                         : m_gpuPlacementDraw->Ensure(*m_context);
-            if (rt->viewBudget < flights || !drawReady ||
-                !rt->SeedIndirect(*m_context,
-                                  *m_rendergraph,
-                                  uint32_t(frameIndex % flights),
-                                  m_gpuPlacementSeeds,
-                                  m_gpuPlacementSeedCount))
-                return false;
-            tour::DependencyVersions deps{};
-            deps.terrain = m_gpuPlacementTerrainRevision;
-            rt->BeginFrame(*m_context, *m_rendergraph, rects, rectCount, deps);
-            return true;
-        });
-    m_worldPartition.AddProvider(&m_placementStreamProvider);
+                const uint32_t flights = m_swapchain->framesInFlight();
+                if (!rt->Valid()) {
+                    rt->reflectWater =
+                        m_terrain.waterLevel.has_value() && binding.material != UINT32_MAX;
+                    rt->viewBudget = std::max(rt->viewBudget, flights);
+                    if (!rt->Create(*m_context, *m_rendergraph))
+                        return false;
+                }
+                const bool textured = binding.material != UINT32_MAX;
+                if (!textured && !m_gpuPlacementDraw)
+                    m_gpuPlacementDraw = new tour::PlacementDrawPrograms();
+                const bool drawReady =
+                    textured
+                        ? m_placementSurfaceDraw.Ensure(*m_context,
+                                                        tour::kPlacementInstancedVsPath,
+                                                        tour::PlacementDrawPrograms::kSurfacePs)
+                        : m_gpuPlacementDraw->Ensure(*m_context);
+                if (rt->viewBudget < flights || !drawReady ||
+                    !rt->SeedIndirect(*m_context,
+                                      *m_rendergraph,
+                                      uint32_t(frameIndex % flights),
+                                      binding.seeds.data(),
+                                      binding.seedCount))
+                    return false;
+                tour::DependencyVersions deps{};
+                deps.terrain = m_gpuPlacementTerrainRevision;
+                rt->BeginFrame(*m_context, *m_rendergraph, rects, rectCount, deps);
+                return true;
+            });
+        m_worldPartition.AddProvider(&binding.provider);
+    }
     // The camera-driven district page streamer (partitioned-family worlds) is
     // a Scene-layer provider: its district `.geometry` residency rides the
     // shared interest/commit sequence (ScenePageStreamer::CommitFrame) instead
@@ -3653,7 +3856,10 @@ void WorldRenderer::onDetach() {
     // and GPU callback before resources are torn down; onAttach can then
     // register them again without duplicate provider pointers.
     m_worldPartition.ClearProviders();
-    m_placementStreamProvider.SetCommitCallback({});
+    m_ecotopeStream.reset();
+    for (auto& binding : PlacementLayers())
+        binding.provider.SetCommitCallback({});
+    m_placementAttached = false;
     m_worldFieldProvider.SetContext(nullptr);
     m_envTileProvider.SetRequestCallback({});
     m_envTileProvider.SetSource(nullptr, 0);
@@ -3665,13 +3871,14 @@ void WorldRenderer::onDetach() {
     m_host.WaitForDeviceIdle();
     for (auto& flight : m_resources.envTileFlights)
         flight = AppResources::EnvTileFlight{};
-    if (m_gpuPlacementRuntime)
-        m_gpuPlacementRuntime->Destroy(*m_rendergraph);
-    if (m_splineLayer) {
-        if (m_gpuPlacementRuntime == &m_splineLayer->runtime)
-            SetGpuPlacementRuntime(nullptr, nullptr, 0, 0);
-        m_splineLayer.reset();
+    for (auto& binding : PlacementLayers()) {
+        binding.runtime->Destroy(*m_rendergraph);
+        binding.ready = binding.casts = false;
+        binding.mirrorSlice = UINT32_MAX;
     }
+    // Terrain-owned bindings are appended after all host registrations.
+    m_bindingCount -= m_terrainPlacementLayers.size();
+    m_terrainPlacementLayers.clear();
     m_placementSurfaceDraw.Destroy();
     for (auto& inst : m_bakedPlacementInstances)
         if (inst.runtime && inst.runtime->Valid())
@@ -3777,7 +3984,6 @@ void WorldRenderer::onDetach() {
     m_rayTracingCachedInstances.clear();
     m_rayTracingDebugSummary = {};
     m_rayTracingInputs = {};
-    m_rayTracingCachedMasked = false;
     m_rayTracingCacheValid = false;
     m_viewportResources.motionVectors.Destroy(*m_rendergraph);
     m_viewportResources.renderDepth.Destroy(*m_rendergraph);
@@ -7739,10 +7945,12 @@ smvk::GpuDirectionalLightDescription WorldRenderer::UpdateLights(
     // The hidden prototype's scene bounds do not include procedural
     // instances. Cover the moving interest window outside the topology
     // cache so sunward, off-camera casters survive the light-depth fit.
-    if (m_gpuPlacementRuntime && m_gpuPlacementRuntime->castDirectionalShadows) {
+    for (auto& binding : PlacementLayers()) {
+        if (!binding.runtime->castDirectionalShadows)
+            continue;
         const glm::vec3 eye = m_cameraPositioner.cameraPosition_;
-        const glm::vec3 lo = eye - glm::vec3(m_gpuPlacementRadius);
-        const glm::vec3 hi = eye + glm::vec3(m_gpuPlacementRadius);
+        const glm::vec3 lo = eye - glm::vec3(binding.radius);
+        const glm::vec3 hi = eye + glm::vec3(binding.radius);
         casterFit.min = casterFit.valid ? glm::min(casterFit.min, lo) : lo;
         casterFit.max = casterFit.valid ? glm::max(casterFit.max, hi) : hi;
         casterFit.valid = true;
@@ -8469,20 +8677,22 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
     }
     {
         SMVK_PROFILE_STREAM("TexStreamingUpdate");
-        m_textureStreamer->Update(streamFrame);
+        if (m_ecotopeStream)
+            m_ecotopeStream->textureUploads +=
+                m_textureStreamer->Update(streamFrame, m_ecotopeStream->textures);
+        else
+            m_textureStreamer->Update(streamFrame);
     }
     const tour::TextureStreamingStats stats = m_textureStreamer->GetStats();
+    if (m_ecotopeStream) {
+        m_ecotopeStream->peakBytes = std::max(m_ecotopeStream->peakBytes, stats.residentBytes);
+        m_ecotopeStream->fullBytes = stats.fullBytes;
+    }
     const auto& config = m_textureStreamer->GetConfig();
     const bool canWarm = warming && stats.upgradesLastUpdate < config.maxUpgradesPerFrame &&
                          stats.residentBytes < config.budgetBytes;
     const bool warmed = canWarm && WarmViewTextures(renderExtent, stats.residentBytes, streamFrame);
     const bool published = warmed || stats.upgradesLastUpdate || stats.downgradesLastUpdate;
-    if (published) {
-        // Streamed base-color mip ranges can change in-place behind a
-        // stable bindless descriptor: refresh their baked alpha OMMs.
-        if (m_rayTracingCachedMasked)
-            m_rayTracingCacheValid = false;
-    }
     // Kick private chunks too. Warmup can stage after the stats sample.
     if (published || stats.stagedBytes || canWarm) {
         SMVK_PROFILE_STREAM("TexStreamingFlushUploads");
@@ -11845,12 +12055,14 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                         /*skipFiltered=*/false,
                                         msaa,
                                         f.gpuCascade.ready);
-    if (f.placementCascade != UINT32_MAX) {
-        auto& programs = self->m_placementSurfaceMaterial != UINT32_MAX
-                             ? self->m_placementSurfaceDraw
-                             : *self->m_gpuPlacementDraw;
+    for (auto& binding : self->PlacementLayers()) {
+        if (f.placementCascade == UINT32_MAX || !binding.casts)
+            continue;
+        auto& programs = binding.material != UINT32_MAX ? self->m_placementSurfaceDraw
+                                                        : *self->m_gpuPlacementDraw;
         cmd.BindStaticVertexFmt();
-        cmd.BindRenderPipeline(programs.depthOnly,
+        const bool canopy = binding.runtime->canopy;
+        cmd.BindRenderPipeline(canopy ? programs.cutoutDepth : programs.depthOnly,
                                tour::Static,
                                smvk::DepthSettings{.depthFunc = smvk::CompareOp::LessEqual,
                                                    .writeEnable = true,
@@ -11859,12 +12071,17 @@ void WorldRenderer::RecordShadowCascade(smvk::CommandBuffer& cmd,
                                smvk::BlendSettings{},
                                msaa,
                                smvk::RasterSettings{.cullMode = smvk::CullMode::None});
-        self->m_gpuPlacementRuntime->DrawVisible(*self->m_context,
-                                                 cmd,
-                                                 f.placementFlight,
-                                                 f.cascadePC.renderViews,
-                                                 f.casterViewIndex,
-                                                 f.placementCascade);
+        if (canopy) {
+            auto cutout = f.cascadePC;
+            cutout.materialId = binding.material;
+            cmd.PushConstants(0, sizeof(cutout), &cutout, smvk::ShaderStage::All);
+        }
+        binding.runtime->DrawVisible(*self->m_context,
+                                     cmd,
+                                     f.placementFlight,
+                                     f.cascadePC.renderViews,
+                                     f.casterViewIndex,
+                                     f.placementCascade);
     }
     if (f.tsEnd)
         cmd.WriteStageTimestamp(stage, /*begin=*/false);
@@ -12377,7 +12594,9 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             &planar.terrainFarProgram);
     }
     cmd.BindStaticVertexFmt();
-    if (f.placementSlice != UINT32_MAX) {
+    for (auto& binding : self->PlacementLayers()) {
+        if (!f.reflectPlacement || binding.mirrorSlice == UINT32_MAX)
+            continue;
         // The mirrored camera flips winding. Use its own indirect lists,
         // omit shadow-map reads and leave the geometry above the clip plane.
         cmd.BindRenderPipeline(self->m_placementSurfaceDraw.program,
@@ -12390,14 +12609,14 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                                     .frontFace = smvk::FrontFace::Clockwise});
         auto placementPC = f.pc;
         placementPC.numCascades = 0;
-        placementPC.materialId = self->m_placementSurfaceMaterial;
+        placementPC.materialId = binding.material;
         cmd.PushConstants(0, sizeof(placementPC), &placementPC, smvk::ShaderStage::All);
-        self->m_gpuPlacementRuntime->DrawVisible(*self->m_context,
-                                                 cmd,
-                                                 f.placementFlight,
-                                                 f.pc.renderViews,
-                                                 f.pc.mainRenderView,
-                                                 f.placementSlice);
+        binding.runtime->DrawVisible(*self->m_context,
+                                     cmd,
+                                     f.placementFlight,
+                                     f.pc.renderViews,
+                                     f.pc.mainRenderView,
+                                     binding.mirrorSlice);
     }
     self->m_world->forEachRenderItem(
         tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
@@ -12625,21 +12844,30 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      nullptr,
                                      f.waterReflection);
     }
-    if (self->m_gpuPlacementReady && self->m_gpuPlacementRuntime) {
-        auto& rt = *self->m_gpuPlacementRuntime;
-        const bool textured = self->m_placementSurfaceMaterial != UINT32_MAX;
+    for (auto& binding : self->PlacementLayers()) {
+        if (!binding.ready)
+            continue;
+        auto& rt = *binding.runtime;
+        const bool textured = binding.material != UINT32_MAX;
         auto& draw = textured ? self->m_placementSurfaceDraw : *self->m_gpuPlacementDraw;
+        auto depth = tour::PlacementDrawPrograms::OpaqueDepth();
+        if (rt.canopy && self->m_terrainGeometry.mainLoadsTerrainDepth) {
+            // Same wind, UVs and instance list as the masked depth pass.
+            // Reject occluded leaf layers before evaluating sun and fog.
+            depth.depthFunc = smvk::CompareOp::Equal;
+            depth.writeEnable = false;
+        }
         cmd.BindStaticVertexFmt();
         cmd.BindRenderPipeline(draw.program,
                                ::tour::Static,
-                               tour::PlacementDrawPrograms::OpaqueDepth(),
+                               depth,
                                noStencil,
                                smvk::BlendSettings::Opaque(),
                                msaaSettings,
                                smvk::RasterSettings{.cullMode = smvk::CullMode::None});
         auto placementPC = groundPC;
         if (textured)
-            placementPC.materialId = self->m_placementSurfaceMaterial;
+            placementPC.materialId = binding.material;
         cmd.PushConstants(0, sizeof(placementPC), &placementPC, smvk::ShaderStage::All);
         rt.DrawVisible(
             *self->m_context, cmd, f.placementFlight, f.renderViewsAddress, f.mainRenderView);
@@ -17632,6 +17860,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         interest.layerMask =
             tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::WorldField);
         interest.desired = tour::worldpartition::DesiredResidency::GpuReady;
+        UpdateEcotopeStreaming(interest);
         m_worldFieldPrevEye = m_cameraPositioner.cameraPosition_;
         m_worldFieldPrevEyeValid = true;
 
@@ -17659,26 +17888,30 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             interests[interestCount].desired = tour::worldpartition::DesiredResidency::GpuReady;
             ++interestCount;
         }
-        auto* rt = m_gpuPlacementRuntime;
-        if (rt && !rt->hfield && m_terrain.valid)
-            rt->hfield = &m_terrain.hfield;
-        const bool placementConfigured =
-            rt && rt->layer && rt->hfield && rt->masks && m_gpuPlacementSeedCount > 0;
-        if (placementConfigured) {
+        float radius = 0;
+        for (auto& binding : PlacementLayers()) {
+            auto* rt = binding.runtime;
+            if (!rt->hfield && m_terrain.valid)
+                rt->hfield = &m_terrain.hfield;
+            if (!rt->layer || !rt->hfield || !rt->masks) {
+                binding.provider.SetFrameSource(false, glm::vec4(0));
+                continue;
+            }
             const auto& meta = rt->hfield->meta;
-            m_placementStreamProvider.SetFrameSource(true,
-                                                     glm::vec4(meta.originX,
-                                                               meta.originZ,
-                                                               meta.originX + meta.worldSize,
-                                                               meta.originZ + meta.worldSize));
-            const size_t placementIndex = interestCount;
-            interests[placementIndex] = interest;
-            interests[placementIndex].radiusMeters = double(m_gpuPlacementRadius);
-            interests[placementIndex].layerMask =
+            binding.provider.SetFrameSource(true,
+                                            glm::vec4(meta.originX,
+                                                      meta.originZ,
+                                                      meta.originX + meta.worldSize,
+                                                      meta.originZ + meta.worldSize),
+                                            binding.radius);
+            radius = std::max(radius, binding.radius);
+        }
+        if (radius > 0) {
+            interests[interestCount] = interest;
+            interests[interestCount].radiusMeters = double(radius);
+            interests[interestCount].layerMask =
                 tour::worldpartition::StreamLayerBit(tour::worldpartition::StreamLayer::Placement);
             ++interestCount;
-        } else {
-            m_placementStreamProvider.SetFrameSource(false, glm::vec4(0.0f));
         }
         DrainEnvPageJobs();
         m_envTileProvider.SetWorld(m_envCooked ? m_envCookedWorld : m_activeMapId);
@@ -17862,7 +18095,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_world->materialValueRevision,
                                       m_world->materialTopologyRevision,
                                       m_world->materialTextureRegistryRevision,
-                                      m_context->NonCubeTextureBindingRevision(),
+                                      m_context->RayTracingTextureRevision(),
                                       m_opacityMicromapsEnabled,
                                       m_context->RayTracingWorldRevision()}
                      : RaySceneInputs{};
@@ -18063,7 +18296,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         }
         m_rayTracingInputs = rayInputs;
         m_rayTracingInputs.acceleration = m_context->RayTracingWorldRevision();
-        m_rayTracingCachedMasked = hasMasked;
         m_rayTracingCacheValid = published;
     }
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
@@ -19058,14 +19290,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool particlesRun = ParticlesActive() && m_spriteParticlesSubmitted;
     auto& meshPs = m_viewportResources.meshParticles;
     m_meshParticlesReady = false;
+    const auto& particlePalette = m_placementBindings.front();
     bool meshSimulationRun = false; // legacy name: visibility/draw only
     if (m_particlesEnabled && m_passes.particles && m_meshParticleTailSeconds > 0.0f &&
-        m_gpuPlacementSeedCount > 0 && meshPs.Valid() &&
+        m_bindingCount > 0 && meshPs.Valid() &&
         m_meshParticleDraw.Ensure(*m_context,
                                   "content/shaders/meshparticles_draw.vert.hlsl.spv",
                                   tour::kPlacementUnlitPsPath)) {
         meshSimulationRun = meshPs.SeedIndirect(
-            *m_context, *m_rendergraph, m_gpuPlacementSeeds, m_gpuPlacementSeedCount);
+            *m_context, *m_rendergraph, particlePalette.seeds.data(), particlePalette.seedCount);
     }
 
     // ---------------------------------------------------------------------
@@ -21649,35 +21882,39 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // changes while the feature is absent (the default).
     const auto recordPlacementCull =
         [&](smvk::LogicalBufferHandle hiz, uint64_t address, uint32_t info) {
-            m_gpuPlacementRuntime->RecordCullChain(
-                *m_context,
-                *m_rendergraph,
-                fb.frameIndex,
-                m_gpuPlacementViewLogical,
-                renderViewsAddress,
-                mainRenderView,
-                m_cameraPositioner.cameraPosition_,
-                tour::kPlacementCullFrustum | tour::kPlacementCullDistance,
-                hiz,
-                address,
-                info,
-                m_headlessPins.placementDiag ? m_frameCounter : 0u);
+            for (auto& binding : PlacementLayers()) {
+                if (!binding.ready)
+                    continue;
+                binding.runtime->RecordCullChain(
+                    *m_context,
+                    *m_rendergraph,
+                    fb.frameIndex,
+                    m_gpuPlacementViewLogical,
+                    renderViewsAddress,
+                    mainRenderView,
+                    m_cameraPositioner.cameraPosition_,
+                    tour::kPlacementCullFrustum | tour::kPlacementCullDistance,
+                    hiz,
+                    address,
+                    info,
+                    m_headlessPins.placementDiag ? m_frameCounter : 0u);
+            }
         };
     m_gpuPlacementReady = false;
-    if (m_placementStreamProvider.CommittedThisFrame() && m_gpuPlacementRuntime &&
-        mainRenderView != smvk::RenderViewSet::kInvalidIndex) {
+    for (auto& binding : PlacementLayers()) {
+        binding.ready = false;
+        if (!binding.provider.CommittedThisFrame() ||
+            mainRenderView == smvk::RenderViewSet::kInvalidIndex)
+            continue;
         if (m_gpuPlacementViewLogical.empty())
             m_gpuPlacementViewLogical =
                 m_rendergraph->AddExternalBuffer(m_renderViews.Buffer(), "GpuPlacementRenderViews");
         if (!m_gpuPlacementViewLogical.empty()) {
-            // On terrain, defer only camera binning until its occluder is available.
-            if (!terrainDepth)
-                recordPlacementCull({}, 0, 0);
-            m_gpuPlacementReady = true;
+            binding.ready = m_gpuPlacementReady = true;
             if (benchPhase && m_frameCounter % 60 == 0) {
                 uint32_t count = 0;
                 int minZ = INT_MAX, maxZ = INT_MIN;
-                for (const auto& tile : m_gpuPlacementRuntime->active) {
+                for (const auto& tile : binding.runtime->active) {
                     if (!tile.published)
                         continue;
                     ++count;
@@ -21688,13 +21925,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                              "[Placement] frame=%llu published=%u/%u tileZ=%d..%d\n",
                              static_cast<unsigned long long>(m_frameCounter),
                              count,
-                             m_gpuPlacementRuntime->slotBudget,
+                             binding.runtime->slotBudget,
                              count ? minZ : 0,
                              count ? maxZ : 0);
             }
         }
     }
 
+    // On terrain, defer only camera binning until its occluder is available.
+    if (!terrainDepth && m_gpuPlacementReady)
+        recordPlacementCull({}, 0, 0);
     // Baked placement (the authored PointInstancer cloud): static — upload the
     // camera-neighbour tiles + drive the per-tile PR03 chain. No terrain deps,
     // no regeneration, no separate commit callback (BeginFrame + RecordCullChain
@@ -21755,7 +21995,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             cull.renderViews = renderViewsAddress;
             cull.renderViewIndex = mainRenderView;
             cull.cullFlags = tour::kPlacementCullFrustum;
-            cull.binCount = m_gpuPlacementSeedCount;
+            cull.binCount = particlePalette.seedCount;
             cull.maxParticles = meshPs.desc.maxParticles;
             cull.camPos = m_cameraPositioner.cameraPosition_;
             cull.interpolationAlpha = m_renderTiming.particleInterpolationAlpha;
@@ -21764,8 +22004,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // The fallback is for hosts that supply seed commands directly.
             for (uint32_t i = 0; i < cull.binCount; ++i)
                 cull.meshBounds[i] = glm::vec4(0.0f, 0.0f, 0.0f, 4.0f);
-            if (m_gpuPlacementRuntime && m_gpuPlacementRuntime->layer) {
-                const auto& prototypes = m_gpuPlacementRuntime->layer->prototypes;
+            if (particlePalette.runtime && particlePalette.runtime->layer) {
+                const auto& prototypes = particlePalette.runtime->layer->prototypes;
                 for (uint32_t i = 0; i < cull.binCount && i < prototypes.size(); ++i) {
                     // ::tour::PrototypeTable exposes size()/at() (no
                     // operator[]) - the placement_pass.h pattern.
@@ -22185,29 +22425,36 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // can still cast into the valley. Keep the same alive and distance
     // filters, but cull independently against each actual light frustum.
     static_assert(NUM_CASCADES <= tour::PlacementWorldRuntime::kShadowCascades);
-    const uint32_t placementCascades =
-        cascadeViewsValid && m_gpuPlacementReady && m_gpuPlacementRuntime->castDirectionalShadows
-            ? NUM_CASCADES
-            : 0u;
-    const bool reflectPlacement = waterMirror && internalPlanarCapture && m_gpuPlacementReady &&
-                                  m_gpuPlacementRuntime->reflectWater;
-    const bool auxiliaryReady =
-        (placementCascades || reflectPlacement) &&
-        m_gpuPlacementRuntime->RecordAuxiliaryCulls(*m_context,
-                                                    *m_rendergraph,
-                                                    fb.frameIndex,
-                                                    m_gpuPlacementViewLogical,
-                                                    renderViewsAddress,
-                                                    cascadeViewBase,
-                                                    placementCascades,
-                                                    m_cameraPositioner.cameraPosition_,
-                                                    reflectPlacement ? planarView : UINT32_MAX);
-    const bool placementCasters = auxiliaryReady && placementCascades;
+    bool placementCasters = false;
+    for (auto& binding : PlacementLayers()) {
+        binding.casts = false;
+        binding.mirrorSlice = UINT32_MAX;
+        auto& rt = *binding.runtime;
+        if (!binding.ready)
+            continue;
+        const uint32_t cascades =
+            cascadeViewsValid && rt.castDirectionalShadows ? NUM_CASCADES : 0u;
+        const bool mirror = waterMirror && internalPlanarCapture && rt.reflectWater;
+        if ((cascades || mirror) && rt.RecordAuxiliaryCulls(*m_context,
+                                                            *m_rendergraph,
+                                                            fb.frameIndex,
+                                                            m_gpuPlacementViewLogical,
+                                                            renderViewsAddress,
+                                                            cascadeViewBase,
+                                                            cascades,
+                                                            m_cameraPositioner.cameraPosition_,
+                                                            mirror ? planarView : UINT32_MAX)) {
+            binding.casts = cascades > 0;
+            binding.mirrorSlice = mirror ? cascades : UINT32_MAX;
+            placementCasters |= binding.casts;
+        }
+    }
     const auto hintPlacement = [&](smvk::RenderPass& pass, ShadowCascadeFrame& frame, uint32_t ci) {
         frame.placementCascade = placementCasters ? ci : UINT32_MAX;
         frame.placementFlight = fb.frameIndex;
-        if (frame.placementCascade != UINT32_MAX)
-            m_gpuPlacementRuntime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
+        for (auto& binding : PlacementLayers())
+            if (binding.casts)
+                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
     };
     const bool spotViewsValid =
         spotSlotCount > 0 && spotViewBase != smvk::RenderViewSet::kInvalidIndex;
@@ -22979,16 +23226,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     };
     fc.seedDepthPrimed = terrainDepth || (gfxFilterOn && m_gfxRenderer.SeededThisFrame());
     if (terrainDepth) {
-        auto* placement = m_gpuPlacementReady
-                              ? (m_placementSurfaceMaterial != UINT32_MAX ? &m_placementSurfaceDraw
-                                                                          : m_gpuPlacementDraw)
-                              : nullptr;
-        fc.terrainGbufferPrimed = fc.ssrGbufferWanted && !fc.gbuffer2View.empty() &&
-                                  m_terrain.GbufferReady() &&
-                                  (!placement || placement->gbuffer.shaderCount == 2);
+        auto programs = [&](const PlacementBinding& binding) {
+            return binding.material != UINT32_MAX ? &m_placementSurfaceDraw : m_gpuPlacementDraw;
+        };
+        fc.terrainGbufferPrimed =
+            fc.ssrGbufferWanted && !fc.gbuffer2View.empty() && m_terrain.GbufferReady() &&
+            std::ranges::all_of(PlacementLayers(), [&](const auto& layer) {
+                return !layer.ready || programs(layer)->gbuffer.shaderCount == 2;
+            });
         addTerrainDepth(
             "TerrainDepth", fc.depthView, smvk::AttachmentLoadOp::Clear, fc.terrainGbufferPrimed);
-        if (placement) {
+        if (m_gpuPlacementReady) {
             smvk::LogicalBufferHandle logical{};
             uint64_t address = 0;
             uint32_t info = 0;
@@ -23016,22 +23264,30 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   frameData.cameraPos);
             recordPlacementCull(logical, address, info);
             const bool receivers = fc.terrainGbufferPrimed;
-            auto& pass =
-                fp.AddDepthPrepass(*m_rendergraph,
-                                   fc.depthView,
-                                   renderExtent,
-                                   "PlacementDepth",
-                                   smvk::AttachmentLoadOp::Load,
-                                   receivers ? fc.gbufferView : smvk::LogicalImageViewHandle{},
-                                   smvk::AttachmentLoadOp::Load,
-                                   receivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
-                                   smvk::AttachmentLoadOp::Load);
-            m_gpuPlacementRuntime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex);
-            auto& frame = m_rendergraph->PassFrameData<PlacementDepthFrame>(pass);
-            frame = {
-                m_gpuPlacementRuntime, receivers ? &placement->gbuffer : &placement->depthOnly, pc};
-            frame.pc.materialId = m_placementSurfaceMaterial;
-            pass.SetRecordFn(&RecordPlacementDepth);
+            for (auto& binding : PlacementLayers()) {
+                if (!binding.ready)
+                    continue;
+                auto* placement = programs(binding);
+                auto& pass =
+                    fp.AddDepthPrepass(*m_rendergraph,
+                                       fc.depthView,
+                                       renderExtent,
+                                       "PlacementDepth",
+                                       smvk::AttachmentLoadOp::Load,
+                                       receivers ? fc.gbufferView : smvk::LogicalImageViewHandle{},
+                                       smvk::AttachmentLoadOp::Load,
+                                       receivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
+                                       smvk::AttachmentLoadOp::Load);
+                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex);
+                auto& frame = m_rendergraph->PassFrameData<PlacementDepthFrame>(pass);
+                frame = {binding.runtime,
+                         receivers ? &placement->gbuffer
+                                   : (binding.runtime->canopy ? &placement->cutoutDepth
+                                                              : &placement->depthOnly),
+                         pc};
+                frame.pc.materialId = binding.material;
+                pass.SetRecordFn(&RecordPlacementDepth);
+            }
         }
     }
     // One-shot material census (TOURMALINE_MATERIAL_CENSUS): dumps
@@ -24308,9 +24564,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                       smvk::ClearDepthStencil(0, 0));
         auto& f = m_rendergraph->PassFrameData<PlanarCaptureFrame>(pass);
         f.placementFlight = fb.frameIndex;
-        f.placementSlice = reflectPlacement && auxiliaryReady ? placementCascades : UINT32_MAX;
-        if (f.placementSlice != UINT32_MAX)
-            m_gpuPlacementRuntime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
+        f.reflectPlacement = false;
+        for (auto& binding : PlacementLayers())
+            if (binding.mirrorSlice != UINT32_MAX) {
+                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
+                f.reflectPlacement = true;
+            }
         f.pc = pc;
         f.pc.mainRenderView = planarView;
         f.pc.renderViewIndex = planarView;
@@ -24672,8 +24931,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // and fixed-function indirect-command reads. DrawIndirect uses its
     // OWN stage, not AllGraphics; absent this edge the first-frame
     // instance count can be stale and the new tile won't rasterize.
-    if (m_gpuPlacementReady)
-        m_gpuPlacementRuntime->HintDraws(mainPass, m_gpuPlacementViewLogical, fb.frameIndex);
+    for (auto& binding : PlacementLayers())
+        if (binding.ready)
+            binding.runtime->HintDraws(mainPass, m_gpuPlacementViewLogical, fb.frameIndex);
     if (m_bakedPlacementReady) {
         smvk::BufferSyncRequest vertRead{};
         vertRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;

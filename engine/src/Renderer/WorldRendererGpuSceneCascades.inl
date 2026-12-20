@@ -90,7 +90,9 @@ const bool cacheableCascades = s_cacheCascadeDepth && shadowProgramsReady &&
     !fusedActive && !m_hierarchyRenderActive && !placementCount && !fc.skinDeformedValid &&
     !s_shadowHzb && !EvsmActive() && !interleaveRequested && !m_gpuSceneRasterLegacyCount &&
     !m_gpuSceneRasterHeldCount && !m_gpuSceneNativeSuffixPresent &&
-    !(m_gpuPlacementReady && m_gpuPlacementRuntime->castDirectionalShadows) &&
+    std::ranges::none_of(PlacementLayers(), [](const auto& layer) {
+        return layer.ready && layer.runtime->castDirectionalShadows;
+    }) &&
     m_viewportResources.directionalShadows.Valid() &&
     cascadeViewBase + NUM_CASCADES <= m_renderViews.Count();
 constexpr uint32_t allTiles = (1u << NUM_CASCADES) - 1u;

@@ -45,17 +45,52 @@ The ordinary mask remains the GPU input, so bilinear filtering and lower
 resolutions operate on continuous weights. A terrain without a paint
 layer uses its imported masks.
 
-## Follow-up for placement and streaming
+## Placement collections and streaming
 
-Ecotope placement rules should generate **asset collections per world
-tile**. Each collection should identify the contributing palette rows and
-placement rules and list stable project registry IDs for the meshes,
-materials, textures, impostors and procedural assets they require.
-Derive this from the indexed paint before reducing it to surface weights.
-Include both sides of a painted blend and the dependencies of each LOD.
+A terrain folder may include `ecotopes.placement`. Each rule names the
+contributing palette indices and one or more mesh URIs. For example,
 
-Use those collections for streaming prefetch and release. Deduplicate
-shared IDs across active tiles and retain an asset while any active
-collection needs it. Invalidate affected collections when paint, a rule,
-a row or its registry dependencies change. Collection generation and
-streaming are future work.
+```text
+ecotopes1
+rule "Ridge forest" 3 4 5
+canopy "content/models/Woodland/Woodland.geometry#mesh.0/prim.0"
+rule "Ground cover" 4 5
+placed "content/models/Woodland/Woodland.geometry#mesh.8/prim.0"
+```
+
+- `placed` restricts membership to tiles touched by the transformed mesh bounds.
+- `scatter` adds a dependency throughout the matching habitat.
+- `canopy` also registers a species in the GPU heightfield layer. Up to eight
+  static single-surface prototypes share one masked atlas. Their order defines
+  species identity. The green mask contains authored acceptance probability.
+  Keep this channel clear outside the intended habitat. Rule membership
+  controls asset requests, while the density field controls spawning.
+
+The cooker collects all contributors before resampling, including partially
+covered base rows. It writes one ECC2 table at `terrain/collections`, with
+indices into a shared dictionary of mesh, LOD, material and texture URIs.
+Project loads join these to registry IDs where available. Recook terrain
+after changing a palette, rule, paint layer or dependency.
+
+At runtime the requested area leads the camera by up to one terrain block.
+Half a block of exit hysteresis and reference counts keep shared assets
+active across handoffs. Terrain demand can use spare texture upload capacity
+and prefetch deferred mesh LODs through the pager. Releasing a hint leaves
+eviction to the streamer. Base scene geometry remains resident.
+
+## Live placement layers
+
+Register host layers with `WorldRenderer::AddGpuPlacementRuntime` before
+attachment. A renderer accepts up to eight layers and 128 total resident tile
+slots. Each owns its seed table, radius, provider, per-view visibility and
+indirect commands. The renderer shares shader programs between compatible
+draws. The caller owns the runtime and backing layers until detach. Check
+the return value for invalid, duplicate, late or over-budget registrations.
+A terrain can supply both a canopy palette and a spline layer.
+
+`engine/shaders/placement_shared.hlsl.h` supplies stable identity, channel
+random numbers, stratified positions, density acceptance, species and scale
+to HLSL and C++. `QueryCanopy` samples the corresponding harvested CPU
+window for a bounded XZ rectangle. Its static cylinders are independent of
+camera visibility and GPU append order. The Vulkan placement suite splits
+a tile into two CPU requests and matches the union against GPU readback.

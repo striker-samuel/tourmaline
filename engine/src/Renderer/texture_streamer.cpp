@@ -239,6 +239,30 @@ bool TextureStreamer::upgrade(Entry& e, uint32_t target, uint32_t frame, uint64_
     return true;
 }
 
+TextureStreamer::InitialCaps TextureStreamer::InitialShares(uint64_t freeBytes,
+                                                            size_t count,
+                                                            std::vector<uint64_t> opacitySizes,
+                                                            uint64_t tailBytes) {
+    if (!count || opacitySizes.size() > count)
+        return {};
+    const auto ordinary = count - opacitySizes.size();
+    const auto fair = freeBytes / count;
+    if (opacitySizes.empty())
+        return {fair, fair};
+    // Reserve half for ordinary tails when they are the majority, returning
+    // any space beyond their actual cooked size to high-res alpha.
+    const auto reserve =
+        std::min({tailBytes, freeBytes - freeBytes / 2, freeBytes - fair * opacitySizes.size()});
+    const auto budget = freeBytes - reserve;
+    std::sort(opacitySizes.begin(), opacitySizes.end());
+    uint64_t spent = 0, cap = 0;
+    for (size_t i = 0; i < opacitySizes.size(); ++i) {
+        cap = (budget - spent) / (opacitySizes.size() - i);
+        spent += std::min(cap, opacitySizes[i]);
+    }
+    return {ordinary ? (freeBytes - spent) / ordinary : 0, cap};
+}
+
 uint32_t TextureStreamer::InitialResidentBase(uint32_t fullMips,
                                               uint32_t baseLongSide,
                                               uint32_t minResidentMips,
@@ -360,7 +384,8 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
                                        uint32_t baseHeight,
                                        uint32_t arrayLayers,
                                        uint32_t residentBase,
-                                       const MipTails* tails) {
+                                       const MipTails* tails,
+                                       bool opacityInput) {
     if (handle.empty() || payloadData == nullptr || payloadSize == 0 || fullMips == 0 ||
         baseWidth == 0 || baseHeight == 0 || arrayLayers == 0 || residentBase >= fullMips ||
         fullMips >= MipTails{}.bytes.size())
@@ -385,6 +410,7 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
                 EstimateResidentBytes(baseWidth, baseHeight, i - 1, 1, arrayLayers);
     }
     e.residentBase = residentBase;
+    e.opacityInput = opacityInput;
     e.desiredBase = residentBase;
     e.lastRequestFrame = 0;
     e.lastChangeFrame = 0;
@@ -762,7 +788,8 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
     return true;
 }
 
-void TextureStreamer::Update(uint32_t frameIndex) {
+uint32_t TextureStreamer::Update(uint32_t frameIndex,
+                                 std::span<const smvk::TextureHandle> prefetch) {
     // Lock-wait split out as its own scope: contention here shows up as
     // TexStreamer_LockWait overlapping whoever holds the mutex (retarget
     // KTX decodes + uploads from the render thread, or StreamTexture
@@ -868,10 +895,35 @@ void TextureStreamer::Update(uint32_t frameIndex) {
         }
     }
 
+    // Collection hints are disposable. Share the demand uploader and staging
+    // ceiling, never raise desiredBase or trigger evictions for speculation.
+    // A visible request always owns any in-progress upload of that texture.
+    uint32_t prefetched = 0;
+    if (!downgradesDone && upgrades.empty() && config_.maxUpgradesPerFrame) {
+        for (auto handle : prefetch) {
+            auto it = entries_.find(EntryKey(handle));
+            if (it == entries_.end())
+                continue;
+            auto& e = it->second;
+            // A speculative alpha change could stall on a complete masked
+            // BLAS rebuild. Only actual demand may promote a budgeted mask.
+            if (e.opacityInput || e.errorPinned || !e.residentBase ||
+                total >= config_.budgetBytes ||
+                bytes(e, 0) - bytes(e, e.residentBase) > config_.budgetBytes - total)
+                continue;
+            // A single speculative upload per tick bounds decode/descriptor work.
+            if (upgrade(e, 0, frameIndex, total)) {
+                ++upgradesDone;
+                ++prefetched;
+            }
+            break;
+        }
+    }
     // Retain demand until the cooldown expires to avoid oscillating on
     // feedback that arrives less frequently than the frame tick.
     statsUpgrades_ = upgradesDone;
     statsDowngrades_ = downgradesDone;
+    return prefetched;
 }
 
 uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,

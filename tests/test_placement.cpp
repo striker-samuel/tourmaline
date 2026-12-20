@@ -2748,6 +2748,18 @@ void TestWorldBridge() {
               field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
           "place.world.eco-harvest-ok");
     Check(eco.valid() && eco.channels == 4, "place.world.eco-valid");
+    {
+        ::tour::WorldTileData a, b;
+        Check(::tour::BuildWorldTileDomain(field, grid, 8, -1, 0, 0, a, 2) &&
+                  ::tour::BuildWorldTileDomain(field, grid, 8, 0, 0, 0, b, 2),
+              "place.world.strided-neighbors");
+        Check(a.heights.spacing.x == 2 && b.eco.spacing.x == 2 &&
+                  a.heights.heights[a.heights.width - 1] == b.heights.heights[1] &&
+                  a.eco.weights[a.eco.width - 1] == b.eco.weights[1],
+              "place.world.strided-shared-halo");
+        Check(!::tour::BuildWorldTileDomain(field, grid, 8, -1, 0, 0, a, 0),
+              "place.world.refuse-zero-stride");
+    }
     // The eco window: x texels [6..11], z texels [8..13]; origin = the
     // base texel's center.
     Check(eco.width == 6 && eco.height == 6, "place.world.eco-window");

@@ -698,6 +698,9 @@ struct PlacementGpuTiles {
 struct PlacementDrawPrograms {
     static constexpr const char* kGbufferPs = "content/shaders/placement_gbuffer.frag.hlsl.spv";
     static constexpr const char* kSurfacePs = "content/shaders/placement_surface.frag.hlsl.spv";
+    static constexpr const char* kCutoutPs = "content/shaders/placement_cutout.frag.hlsl.spv";
+    smvk::Holder<smvk::ShaderModuleHandle> cutoutModule;
+    smvk::ShaderProgram cutoutDepth{};
     smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule, gbufferModule;
     smvk::ShaderProgram program{};
     smvk::ShaderProgram depthOnly{};
@@ -723,6 +726,8 @@ struct PlacementDrawPrograms {
             if (vsModule.empty())
                 vsModule = ctx.CreateShaderModule(
                     readFile(vsPath ? vsPath : kPlacementInstancedVsPath), "placementInstancedVS");
+            if (cutoutModule.empty() && psPath && std::string_view(psPath) == kSurfacePs)
+                cutoutModule = ctx.CreateShaderModule(readFile(kCutoutPs), "placementCutout");
             if (psModule.empty())
                 psModule = ctx.CreateShaderModule(readFile(psPath ? psPath : kPlacementUnlitPsPath),
                                                   "placementUnlitPS");
@@ -738,6 +743,12 @@ struct PlacementDrawPrograms {
         program = {.shaders = {vs, ps}, .shaderCount = 2};
         // Same instance transforms in the camera and light views.
         depthOnly = {.shaders = {vs}, .shaderCount = 1};
+        if (!cutoutModule.empty()) {
+            smvk::Shader mask{.module = cutoutModule,
+                              .entryPoint = "mainPS",
+                              .stage = smvk::ShaderStage::Fragment};
+            cutoutDepth = {.shaders = {vs, mask}, .shaderCount = 2};
+        }
         // Camera placements must cover any terrain receiver behind them.
         // Keep depth-only available when the optional fragment is absent.
         if (gbufferModule.empty()) {
@@ -760,6 +771,8 @@ struct PlacementDrawPrograms {
         depthOnly = smvk::ShaderProgram();
         gbuffer = smvk::ShaderProgram();
         gbufferModule = {};
+        cutoutDepth = smvk::ShaderProgram();
+        cutoutModule = {};
         vsModule = {};
         psModule = {};
     }
@@ -776,6 +789,8 @@ struct PlacementDrawPrograms {
             ctx, kPlacementInstancedVsPath, "placementInstancedVS", vsModule, retired);
         any |= SwapShaderModule(ctx, psPath, "placementPS", psModule, retired);
         any |= SwapShaderModule(ctx, kGbufferPs, "placementGbuffer", gbufferModule, retired);
+        if (!cutoutModule.empty())
+            any |= SwapShaderModule(ctx, kCutoutPs, "placementCutout", cutoutModule, retired);
         if (!any)
             return false;
         program = smvk::ShaderProgram();
@@ -2176,6 +2191,8 @@ struct PlacementConstraint {
 //     no count readback.
 // ---------------------------------------------------------------------------
 struct PlacementWorldRuntime {
+    bool canopy = false;
+    uint32_t harvestStride = 1;
     // ---- inputs (caller-owned, must outlive the runtime) ----
     const PlacementSystem::LayerBinding* layer = nullptr; // program+protos+config
     const smvk::terrain::TerrainHField* hfield = nullptr; // the world heights
@@ -2665,13 +2682,9 @@ struct PlacementWorldRuntime {
                                        pass.TileInstancesAddress(ctx, uint32_t(s)),
                                        renderViews,
                                        renderViewIndex,
-                                       0u};
+                                       canopy ? 0x80000000u : 0u};
             cmd.PushConstants(kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
-            for (uint32_t proto = 0; proto < protoTableCount; ++proto)
-                cmd.DrawIndexedIndirect(commands,
-                                        base + uint64_t(proto) * kPlacementIndirectStride,
-                                        1,
-                                        kPlacementIndirectStride);
+            cmd.DrawIndexedIndirect(commands, base, protoTableCount, kPlacementIndirectStride);
         }
     }
     // The prototype table the renderer registers once per mesh-table change:
@@ -2947,7 +2960,8 @@ struct PlacementWorldRuntime {
                                       a.key.tile.x,
                                       a.key.tile.z,
                                       haloMeters,
-                                      pending.data)) {
+                                      pending.data,
+                                      harvestStride)) {
                 std::fprintf(stderr,
                              "[Placement] world tile {%d,%d} "
                              "harvest refused; activation will retry\\n",
@@ -3080,6 +3094,8 @@ struct PlacementWorldRuntime {
                              pass.TileCountAddress(ctx, uint32_t(slot)),
                              at.params.Address(ctx),
                              push);
+            if (canopy)
+                push.flags |= 4u;
             if (!at.field.logical.empty())
                 at.field.Rasterize(rg, scatter.hfProgram, at.params.logical, push);
             smvk::RenderPass& eval =

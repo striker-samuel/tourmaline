@@ -258,7 +258,8 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
                           int32_t tileX,
                           int32_t tileZ,
                           float haloMeters,
-                          WorldTileData& out);
+                          WorldTileData& out,
+                          uint32_t stride = 1);
 
 // Harvests the [rectMin, rectMax) world-XZ window (+ halo texels) of the
 // tiled heights into a placement HeightfieldData (meters). Returns false
@@ -267,7 +268,8 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
                              const glm::vec2& rectMin,
                              const glm::vec2& rectMax,
                              uint32_t halo,
-                             HeightfieldData& out);
+                             HeightfieldData& out,
+                             uint32_t stride = 1);
 
 // Harvests the same window (optional halo — needed for bilinear
 // continuity at placement tile boundaries) of the S-tile paint channels into a placement
@@ -277,6 +279,7 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                          const glm::vec2& rectMin,
                          const glm::vec2& rectMax,
                          EcotopeMaskData& out,
-                         uint32_t halo = 0);
+                         uint32_t halo = 0,
+                         uint32_t stride = 1);
 
 } // namespace tour

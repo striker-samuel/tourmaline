@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     try:
         import nvforest_scene as forest
+        import forest_descent
         from nvforest_scene import np
         import vegetation_textures as textures
     except ModuleNotFoundError as e:
@@ -29,6 +30,32 @@ finally:
 
 @unittest.skipIf(forest is None, "Install the optional forest converter dependencies")
 class ForestTests(unittest.TestCase):
+    def test_island_canopy_bands_and_course(self):
+        x = np.zeros(5)
+        z = np.zeros(5)
+        y = np.array([29, 180, 640, 1150, 2050], dtype=float)
+        route = dict(origin=[0, 0, 1], spacing=1, length=100, lateral=[0, 0])
+        on_course, _, _ = forest_descent.woodland(x, z, y, route)
+        route["lateral"] = [100, 100]
+        off_course, rows, _ = forest_descent.woodland(x, z, y, route)
+        self.assertEqual(off_course[0], 0)
+        self.assertTrue(np.all(off_course[1:] > on_course[1:]))
+        self.assertTrue(np.all(on_course[1:] > 0))
+        self.assertEqual(rows[1:].tolist(), [0, 1, 2, 3])
+        rules = forest.mosaic_rules([{"name": "Prototype_0"}], "trees", canopy_rows="3 4 5 6")
+        self.assertIn('rule "GPU canopy" 3 4 5 6', rules)
+
+    def test_gpu_trees_store_prototypes_and_probabilities(self):
+        src = {"large": np.full((1024, 1024), 64, dtype="u1"),
+               "medium": np.zeros((1024, 1024), dtype="u1")}
+        src["large"][:10] = 0
+        weight = forest.canopy_density(src, (0, 4, 0))
+        self.assertEqual((weight[512, 512], weight[0, 0], weight[50, 50]), (0, 0, 128))
+        self.assertEqual(src["large"][512, 512], 64)
+        rules = forest.mosaic_rules([{"name": "Prototype_14"}, {"name": "Fern_B"}], "trees")
+        self.assertIn('canopy "trees#mesh.0/prim.0"', rules)
+        self.assertIn('placed "trees#mesh.1/prim.0"', rules)
+
     def test_river_profiles_and_spline_producer(self):
         import struct
 
@@ -112,6 +139,26 @@ class ForestTests(unittest.TestCase):
             self.assertEqual(
                 doc["buffers"][0]["byteLength"], path.with_suffix(".bin").stat().st_size
             )
+
+    def test_mosaic_palette_and_rules(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "ecotopes.bin"
+            forest.mosaic_paint(path, blocks=2, side=16)
+            attr = np.zeros((32, 32, 3), "u1")
+            attr[:, :, 1] = 92
+            forest.apply_ecotope_paint(path, attr, side=16)
+            self.assertTrue(np.all(attr[:, :, 1] == 92))
+            self.assertGreater(int(attr[:, :, 0].max()), 180)
+            self.assertGreater(int(attr[:, :, 2].max()), 180)
+            self.assertTrue(np.all(attr.astype("i")[:, :, [0, 2]].sum(axis=2) <= 255))
+            first = path.read_bytes()
+            forest.mosaic_paint(path, blocks=2, side=16)
+            self.assertEqual(first, path.read_bytes())
+        text = forest.mosaic_rules([{"name": "Grove_0_1"}, {"name": "Pine_habitat2"}],
+                                   "content/a.geometry")
+        self.assertIn('rule "Layered branches" 3 4 5', text)
+        self.assertIn('rule "Detailed trees" 5', text)
+        self.assertIn('placed "content/a.geometry#mesh.1/prim.0"', text)
 
     def test_indexed_habitat_reconversion(self):
         import struct

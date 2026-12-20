@@ -2625,20 +2625,38 @@ class WorldRenderer : public IRenderer {
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
-    struct TerrainSplineLayer;
-    std::unique_ptr<TerrainSplineLayer> m_splineLayer;
-    void LoadSplinePlacement();
-    tour::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
+    struct TerrainPlacementLayer;
+    std::vector<std::unique_ptr<TerrainPlacementLayer>> m_terrainPlacementLayers;
+    void LoadTerrainPlacement();
+
+  public:
+    static constexpr uint32_t MaxPlacementLayers = 8;
+    static constexpr uint32_t MaxPlacementTiles = 128;
+
+  private:
+    struct PlacementBinding {
+        tour::PlacementWorldRuntime* runtime = nullptr;
+        tour::PlacementStreamProvider provider;
+        std::array<tour::PlacementIndirectCmd, 8> seeds{};
+        uint32_t seedCount = 0;
+        uint32_t material = UINT32_MAX;
+        float radius = 64.f;
+        bool ready = false;
+        bool casts = false;
+        uint32_t mirrorSlice = UINT32_MAX;
+    };
+    // Stable storage for WorldPartition provider pointers across registrations.
+    std::array<PlacementBinding, MaxPlacementLayers> m_placementBindings{};
+    size_t m_bindingCount = 0;
+    bool m_placementAttached = false;
+    std::span<PlacementBinding> PlacementLayers() {
+        return {m_placementBindings.data(), m_bindingCount};
+    }
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     tour::PlacementDrawPrograms m_placementSurfaceDraw;
-    uint32_t m_placementSurfaceMaterial = UINT32_MAX;
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
-    tour::PlacementIndirectCmd m_gpuPlacementSeeds[8]{};
-    uint32_t m_gpuPlacementSeedCount = 0;
-    float m_gpuPlacementRadius = 64.0f;
     uint64_t m_gpuPlacementTerrainRevision = 0;
     bool m_gpuPlacementReady = false;
-    tour::PlacementStreamProvider m_placementStreamProvider;
     // Baked placement (the authored PointInstancer cloud): a static, host-
     // owned runtime fed the pre-bucketed tiles + resolved proto geometry.
     // No terrain deps / regeneration — the renderer only uploads resident
@@ -3407,18 +3425,13 @@ class WorldRenderer : public IRenderer {
     // sun cascade. The source meshes MUST already live in the static vertex
     // heap. The optional shared opaque material enables textured sun and
     // sky shading for all seeds. Otherwise the vertex tint path is used.
-    void SetGpuPlacementRuntime(tour::PlacementWorldRuntime* runtime,
-                                const tour::PlacementIndirectCmd* seeds,
-                                uint32_t seedCount,
-                                float interestRadius = 64.0f,
-                                uint32_t surfaceMaterial = UINT32_MAX) {
-        m_placementSurfaceMaterial = surfaceMaterial;
-        m_gpuPlacementRuntime = runtime;
-        m_gpuPlacementSeedCount = seedCount > 8 ? 8 : seedCount;
-        for (uint32_t i = 0; i < m_gpuPlacementSeedCount; ++i)
-            m_gpuPlacementSeeds[i] = seeds[i];
-        m_gpuPlacementRadius = interestRadius > 0.0f ? interestRadius : 64.0f;
-    }
+    // Register before attachment. Each runtime owns independent GPU lists,
+    // a camera radius and up to eight prototypes sharing one material.
+    // The first host binding is also the mesh-particle prototype palette.
+    [[nodiscard]] bool AddGpuPlacementRuntime(tour::PlacementWorldRuntime& runtime,
+                                              std::span<const tour::PlacementIndirectCmd> seeds,
+                                              float interestRadius = 64.0f,
+                                              uint32_t surfaceMaterial = UINT32_MAX);
     // Optional baked-placement draw feed (the authored PointInstancer cloud).
     // The renderer takes ownership of the runtime (its bucketed tiles + resolved
     // BakedProtoGeometry) and records the per-tile cull chain + draw. The source
@@ -3578,7 +3591,7 @@ class WorldRenderer : public IRenderer {
         m_externalParticleEmitters = std::move(rows);
     }
     // Mesh rows refer to the same indexed geometry prototype bins supplied
-    // by AttachGpuPlacementRuntime. GPU particles are not scene nodes.
+    // by AddGpuPlacementRuntime. GPU particles are not scene nodes.
     void SetExternalMeshParticleEmitters(std::vector<smvk::MeshParticleEmitterGpu> rows) {
         m_externalMeshParticleEmitters = std::move(rows);
     }
@@ -5399,7 +5412,7 @@ class WorldRenderer : public IRenderer {
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
         uint32_t placementFlight = 0;
-        uint32_t placementSlice = UINT32_MAX;
+        bool reflectPlacement = false;
         smvk::RenderView cullView{};
         glm::vec3 eye{};
         float maxDistance = 0;
@@ -5768,7 +5781,6 @@ class WorldRenderer : public IRenderer {
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};
-    bool m_rayTracingCachedMasked = false;
     bool m_rayTracingCacheValid = false;
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system). World-space (NOT viewport-scoped):
@@ -6340,6 +6352,9 @@ class WorldRenderer : public IRenderer {
     bool m_geometryStreamingActive = false;
     tour::GeometryStreamer m_geometryStreamer{};
     tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
+    struct EcotopeStream;
+    std::unique_ptr<EcotopeStream> m_ecotopeStream;
+    void UpdateEcotopeStreaming(const tour::worldpartition::StreamingInterest& interest);
     size_t m_textureWarmCursor = 0;
     uint32_t WarmViewTextures(smvk::Extent2D extent, uint64_t residentBytes, uint32_t streamFrame);
     // ---- Async readback ticket (exposure histogram + deferred-shadow
