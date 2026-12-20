@@ -134,11 +134,28 @@ The shader places samples on camera-relative shells, starting at 45 metres
 and increasing the spacing by 8.2% per shell. It jumps to the first shell
 intersecting the bank, takes up to 46 samples, skips light taps in empty space
 and stops when throughput falls below 0.8%. Three samples toward the sun
-estimate self-shadowing. A narrow forward lobe highlights backlit edges
-and a broader lobe approximates light scattered inside the bank. The
-shader fades distant samples toward the background using the world's
-distance scale and aerial perspective. Clouds have no temporal history or
-separate ground shadow map.
+estimate self-shadowing. A narrow forward lobe highlights backlit edges.
+Three approximate scattering orders reuse that optical depth at half,
+quarter and eighth strength. Each order carries less energy and scatters
+it more broadly, lifting dense interiors without extra texture reads.
+Distant samples fade toward the background using the world's distance
+scale and aerial perspective.
+
+Terrain and sky read the same cloud parameters and clock from the frame.
+For a lit terrain pixel the shader samples the projected weather grid once
+and takes four filtered samples through the lower bank toward the sun.
+The integral starts above the ground, so a peak can rise above its own
+cloud shadow. Long projections fade near the horizon. Storms reduce the
+shadow contrast because the weather system already attenuates sunlight.
+The result affects direct terrain light and snow glints. Sky light, GI,
+trees, other meshes and water keep their existing lighting. Thin cirrus
+does not cast a shadow.
+
+The cloud bank needs no separate shadow map, history or new pass. It can
+run in the atmospheric composite with local fog, heat shimmer and aerial
+perspective all off. Disabling the entire volumetric pass group removes
+both the visible bank and its terrain shadow. A baked probe captures one
+instant of the moving density.
 
 ### Moon and snowfall
 

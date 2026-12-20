@@ -16,6 +16,7 @@
 #define TERRAIN_NOPC
 #include "light.hlsli"
 #include "common.hlsli"
+#include "cloud_layers.hlsli"
 #include "environment.hlsli"
 
 // Must be defined after common.hlsli symbols.
@@ -146,6 +147,10 @@ float4 mainPS(VSOut IN) : SV_Target0
         float transmittance = exp(-min(2.f, saturate(IN.color.g) * projected));
         shadow = min(shadow, lerp(1.f, transmittance, fade));
     }
+    // World-space transmittance also works in reflected views. It affects
+    // the direct beam and snow glints, leaving indirect light alone.
+    [branch] if (frame.clouds.cloudUvScale > 0. && env.sunColor.w > 0. && NdotL * shadow > 0.)
+        shadow *= CloudSunVisibility(IN.worldPos, L, frame.time, frame.clouds);
     sunE *= shadow;
 
     float3 fogHdr;

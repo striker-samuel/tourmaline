@@ -43,7 +43,7 @@ struct PSOut
 };
 
 // Must match Engine/Rendergraph/volumetric.h VolumetricCompositePush
-// (112 bytes, cloud parameters at byte 64).
+// (64 bytes, shared cloud parameters live in FrameUniforms).
 struct VolumetricCompositePush
 {
     GPU_PTR_READ(FrameUniforms) frameUniforms; // invProj (view dist)
@@ -61,7 +61,6 @@ struct VolumetricCompositePush
     uint compositeFog;
     float heatPixels, waterY;
     uint pad;
-    CloudLayerParams clouds;
 };
 
 GPU_PUSH(VolumetricCompositePush, cp);
@@ -88,7 +87,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // Clear sky already contains the full atmospheric column.
     bool surface = ndcDepth > 0.0 && ndcDepth <= 1.0;
     float3 toHit = 0;
-    bool clouds = cp.clouds.cloudUvScale > 0;
+    bool clouds = frame.clouds.cloudUvScale > 0;
     [branch]
     if (((cp.aerialPerspective > 0.0 || cp.heatPixels > 0.0) && surface) || clouds)
     {
@@ -130,7 +129,7 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             float3 ray = toHit / dist;
             float hit = surface ? dist : 1e8;
             hdr = CloudLayers(hdr, frame.cameraPos, ray, hit, frame.time,
-                              frame.airScale.x * cp.aerialPerspective, frame.env, cp.clouds);
+                              frame.airScale.x * cp.aerialPerspective, frame.env, frame.clouds);
         }
     }
     [branch]

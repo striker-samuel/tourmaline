@@ -749,6 +749,20 @@ struct GiVolumeStatsBuffer
     uint pad[15];       // 68 128-byte round
 };
 
+struct CloudLayerParams
+{
+    uint cloudCoverage;
+    uint cloudShape;
+    float cloudUvScale;
+    float storm;
+    float2 wind;
+    float lowerY;
+    float upperY;
+    float2 cloudUvBias;
+    uint clampSampler;
+    uint pad;
+};
+
 struct FrameUniforms
 {
     float4x4 view;
@@ -1085,6 +1099,7 @@ uint decalCount;                                         // 776 0 = decals off
     uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
     uint diffusePad;                                       // 3540
     uint64_t diffuseGrid;                                  // 3544 per-flight SH9, 0 = absent
+    CloudLayerParams clouds;                               // 3552 shared by terrain and sky
 };
 
 // Deferred-shadow push constants + shared helpers (needs FrameUniforms

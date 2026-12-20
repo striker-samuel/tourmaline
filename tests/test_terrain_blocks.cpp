@@ -230,6 +230,20 @@ int main() {
         Check(RefinementPixels(width, 2, 0.f, 1.f, 1.f) == 0.f, "relief.disabled");
     }
     {
+        using tour::NeedsAtmosphereComposite;
+        tour::CloudLayerParams clouds{};
+        Check(!NeedsAtmosphereComposite(0, 0, clouds), "atmosphere.empty");
+        Check(NeedsAtmosphereComposite(.5f, 0, clouds), "atmosphere.aerial-only");
+        Check(NeedsAtmosphereComposite(0, 1, clouds), "atmosphere.heat-only");
+        clouds.uvScale = 1.f / 40000.f;
+        clouds.coverage = 3;
+        Check(!NeedsAtmosphereComposite(0, 0, clouds), "clouds.missing-volume");
+        clouds.shape = 0;
+        Check(NeedsAtmosphereComposite(0, 0, clouds), "clouds.visible-without-fog");
+        clouds.clampSampler = UINT32_MAX;
+        Check(!clouds.Active(), "clouds.missing-sampler");
+    }
+    {
         using tour::FogUsesSunAndSkyOnly;
         using tour::LightReachesFog;
         Check(!LightReachesFog({6000, 0, 0}, 80, 2050), "fog.remote-light");

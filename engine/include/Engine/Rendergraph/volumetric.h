@@ -50,10 +50,23 @@ struct CloudLayerParams {
     float windX = 0.f, windZ = 0.f, lowerY = 0.f, upperY = 0.f;
     float biasX = 0.f, biasZ = 0.f;
     uint32_t clampSampler = 0, pad = 0;
+
+    bool Active() const {
+        return uvScale > 0.f && coverage != UINT32_MAX && shape != UINT32_MAX &&
+               clampSampler != UINT32_MAX;
+    }
 };
 static_assert(sizeof(CloudLayerParams) == 48 && offsetof(CloudLayerParams, windX) == 16 &&
               offsetof(CloudLayerParams, biasX) == 32 &&
               offsetof(CloudLayerParams, clampSampler) == 40);
+
+// Even with the local fog integrator off, a bank that casts terrain
+// shadows must still appear in the full-resolution composite.
+inline bool NeedsAtmosphereComposite(float aerial,
+                                     float heatPixels,
+                                     const CloudLayerParams& clouds) {
+    return aerial > 0.f || heatPixels > 0.f || clouds.Active();
+}
 
 // VolLightInScatter treats nonpositive ranges as infinite. The fog march
 // caps even background rays at max(1 m, distance). Keep grazing spheres
@@ -134,7 +147,6 @@ inline const char* VolumetricQualityName(VolumetricQuality q) {
 }
 
 struct VolumetricDesc {
-    tour::CloudLayerParams clouds{};
     Format format = Format::RGBA16_Float; // must match the HDR target
     uint32_t steps = 16;                  // march steps, 4..128
     uint32_t resolutionDivisor = 1;       // MUST stay 1 (full-res composite;
@@ -274,7 +286,7 @@ static_assert(offsetof(VolumetricPush, numCascades) == 88,
 // integrate push's header note): the depth-aware bilateral upsample of
 // the half-res (scatter, throughput) + the HDR reconstruction. Must
 // match volumetric_composite.frag.hlsl VolumetricCompositePush
-// Weather starts on a 16-byte boundary.
+// The cloud bank is shared with terrain through FrameUniforms.
 struct VolumetricCompositePush {
     uint64_t frameUniforms = 0;                 // BDA (invProj for the view distances)
     uint32_t hdrTextureIndex = UINT32_MAX;      // the FROZEN scene HDR (pre-fog)
@@ -290,11 +302,9 @@ struct VolumetricCompositePush {
     uint32_t compositeFog = 1;
     float heatPixels = 0.f, waterY = -1.e6f;
     uint32_t pad = 0;
-    tour::CloudLayerParams clouds{};
 };
 static_assert(offsetof(VolumetricCompositePush, heatPixels) == 52 &&
-              offsetof(VolumetricCompositePush, clouds) == 64 &&
-              sizeof(VolumetricCompositePush) == 112);
+              sizeof(VolumetricCompositePush) == 64);
 
 // Default SPVs (fullscreen-triangle VS shared with tonemap; the split
 // PS pair - the old combined shader is retired).
@@ -929,7 +939,6 @@ struct VolumetricFog {
         cpush.heatPixels = settings.heatPixels;
         cpush.waterY = settings.waterY;
         cpush.compositeFog = withFog ? 1u : 0u;
-        cpush.clouds = settings.clouds;
 
         RenderPass& cpass = rg.AddPass(withFog ? "VolumetricComposite" : "AerialPerspective");
         if (withFog) {

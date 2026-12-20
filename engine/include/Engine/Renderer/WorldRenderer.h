@@ -1276,7 +1276,8 @@ struct FrameUniforms {
     uint32_t ssProbesWorldPosIndex =
         0; // 3536 current-slot world-position image (probe age + sky detection)
     uint32_t diffusePad = 0;
-    uint64_t diffuseGrid = 0; // 3544 per-flight SH9, within the original tail padding
+    uint64_t diffuseGrid = 0;  // 3544 per-flight SH9, within the original tail padding
+    CloudLayerParams clouds{}; // 3552 shared by terrain and sky
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
@@ -1412,11 +1413,12 @@ static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug off
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
-static_assert(sizeof(FrameUniforms) == 3552,
+static_assert(offsetof(FrameUniforms, clouds) == 3552);
+static_assert(sizeof(FrameUniforms) == 3600,
               "FrameUniforms size: HLSL mirror (the motion tail appended "
               "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520; the "
               "screen-space probes tail appends 3520 -> 3540 and the aligned "
-              "diffuse grid address fills 3544 -> 3552); "
+              "diffuse grid address fills 3544 -> 3552, clouds append 3552 -> 3600); "
               "the GI-blend tail grew the struct 2160 -> 2500; "
               "the §1.1 layer tables append 2500 -> 3140, the 64-bit telemetry BDA 8-aligns to "
               "3144 -> 3152, the octahedral atlas tail appends 3156 -> 3220, the compact "

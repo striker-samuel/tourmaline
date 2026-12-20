@@ -3155,7 +3155,7 @@ bool WorldRenderer::onAttach() {
         using Cover = worldchannels::CloudCoverChannel;
         if (const auto* cover = m_world->channels->Get<Cover>(Cover::Id)) {
             m_cloudLayers = clouds::Upload(*m_context, *cover, m_cloudCoverage, m_cloudShape);
-            if (m_cloudLayers.coverage == UINT32_MAX || m_cloudLayers.shape == UINT32_MAX) {
+            if (!m_cloudLayers.Active()) {
                 std::cerr << "[Clouds] cannot upload weather textures\n";
                 return false;
             }
@@ -18306,6 +18306,13 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Publish the same resident set to the frame fallback, tile cull and light buffer.
     UpdateCubemapStreaming(m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_));
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
+    const bool compositeEnabled = m_passes.volumetric && !DebugVisualizationActive() &&
+                                  !m_viewportResources.renderDepth.logicalView.empty() &&
+                                  m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX;
+    if (compositeEnabled && m_viewportResources.volumetric.Valid() && m_cloudLayers.Active()) {
+        frameData.clouds = m_cloudLayers;
+        frameData.clouds.storm = climate.storm;
+    }
     const auto hitchUniforms = hitchTick();
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
     UpdateMaterials(fb.frameIndex);
@@ -26667,16 +26674,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         volDesc.giRefreshDist = m_volumetricGiRefresh;
         volDesc.fieldCadence = m_volumetricFieldCadence;
         volDesc.heightBase = m_volumetricHeightBase;
-        volDesc.clouds = m_cloudLayers;
-        volDesc.clouds.storm = climate.storm;
         volDesc.heatPixels = climate.heatPixels;
         volDesc.waterY = m_terrain.waterLevel.value_or(-1.e6f);
         volDesc.aerialPerspective = atmosphere.aerialPerspective;
         m_viewportResources.volumetric.Ensure(*m_context, *m_rendergraph, renderExtent, volDesc);
-        const bool canComposite = m_passes.volumetric && m_viewportResources.volumetric.Valid() &&
-                                  !m_viewportResources.renderDepth.logicalView.empty() &&
-                                  m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-                                  !DebugVisualizationActive();
+        const bool canComposite = compositeEnabled && m_viewportResources.volumetric.Valid();
         const bool volOn = canComposite &&
                            m_volumetricEnabled
                            // Zero ANALYTIC density still marches when the world-field
@@ -26841,7 +26843,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             }
             useHdr(m_viewportResources.volumetric.postHdr.Current());
             volumetricEmitted = true;
-        } else if (canComposite && (volDesc.aerialPerspective > 0.f || volDesc.heatPixels > 0.f)) {
+        } else if (canComposite && NeedsAtmosphereComposite(volDesc.aerialPerspective,
+                                                            volDesc.heatPixels,
+                                                            frameData.clouds)) {
             auto& fog = m_viewportResources.volumetric;
             fog.AddComposite(*m_rendergraph,
                              sceneHdrView,
