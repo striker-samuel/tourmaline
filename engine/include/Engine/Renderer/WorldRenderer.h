@@ -3449,6 +3449,9 @@ class WorldRenderer : public IRenderer {
     void LoadBakedPlacementsFromWorld();
     // Republish edited heights at the host update boundary (before frame acquisition).
     bool RefreshTerrainSource();
+    void SetTerrainTracks(std::shared_ptr<TerrainTracks> tracks) {
+        m_terrain.tracks = std::move(tracks);
+    }
     void InvalidateTerrainMasks(std::span<const uint32_t> tiles) {
         m_terrain.MarkMaskTiles(tiles);
         InvalidateGpuPlacementTerrain();
@@ -4616,6 +4619,10 @@ class WorldRenderer : public IRenderer {
                                                 : m_contactShadowResolutionDivisor);
         return d;
     }
+    bool TerrainScreenShadows() const {
+        return m_passes.terrain && m_terrainEnabled && m_terrain.valid &&
+               !RayTracedSunShadowsActive() && m_debugView != ViewMode::ContactShadows;
+    }
     bool ContactShadowsActive() const {
         return m_passes.contactShadows &&
                (m_contactShadowsEnabled ||
@@ -5480,6 +5487,8 @@ class WorldRenderer : public IRenderer {
     // probe-ambient in-scatter + HG sun scatter. Off by default (opt-in;
     // zero density/intensity is a copy-through). Quality preset drives
     // march steps (full-res composite; hand edits flip to Custom). ----
+    CloudLayerParams m_cloudLayers{};
+    smvk::Holder<smvk::TextureHandle> m_cloudCoverage, m_cloudShape;
     bool m_volumetricEnabled = false;
     smvk::VolumetricQuality m_volumetricQuality = smvk::VolumetricQuality::Medium;
     int m_volumetricSteps = 16;            // march steps 4..128

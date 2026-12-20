@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -31,6 +32,7 @@
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include <Engine/Scene/terrain_tracks.h>
 
 namespace {
 int g_failures = 0;
@@ -3420,7 +3422,54 @@ void TestBakedPlacement() {
           "baked.ref-sidecar-path");
 }
 
+void TestTerrainTracks() {
+    using Tracks = tour::TerrainTracks;
+    Tracks tracks;
+    Tracks::Cache first, second;
+    auto storage = std::vector<uint8_t>(Tracks::Bytes);
+    Tracks::Directory table{};
+    int dirty = 0;
+    const auto publish = [&](glm::vec2 eye, Tracks::Cache& cache) {
+        dirty = 0;
+        tracks.Publish(eye, cache, [&](size_t offset, const void* src, size_t bytes) {
+            if (!offset) {
+                std::memcpy(&table, src, sizeof(table));
+                return;
+            }
+            ++dirty;
+            std::memcpy(storage.data() + offset, src, bytes);
+        });
+    };
+    const auto sample = [&](int x, int z) {
+        const unsigned slot = ((unsigned(z) >> 7) & 15u) * 16 + ((unsigned(x) >> 7) & 15u);
+        const auto offset = table.offsets[slot];
+        if (!offset)
+            return 0;
+        const int value = storage[offset + (unsigned(z) & 127u) * 128 + (unsigned(x) & 127u)];
+        return value > 127 ? value - 256 : value;
+    };
+    tracks.Stamp({-2, 0}, {2, 0}, .5f, .32f);
+    publish({}, first);
+    Check(dirty == 4 && sample(-1, -1) == sample(0, 0) && sample(0, 0) >= 30,
+          "terrain-tracks.swept-contact-crosses-four-pages");
+    Check(sample(0, 4) < 0 && sample(0, 9) == 0, "terrain-tracks.raised-edges");
+    tracks.Stamp({-2, 0}, {2, 0}, .5f, .08f);
+    publish({}, first);
+    Check(!dirty && sample(0, 0) >= 30, "terrain-tracks.no-repeat-upload-or-shallow-overwrite");
+    publish({}, second);
+    Check(dirty == 4, "terrain-tracks.independent-flights");
+    tracks.Stamp({256, 0}, {257, 0}, .5f, .16f);
+    publish({256, 0}, first);
+    Check(dirty == 4 && sample(2048, 0) == 16, "terrain-tracks.window-wrap");
+    publish({}, first);
+    Check(dirty == 4 && sample(0, 0) >= 30, "terrain-tracks.return-to-previous-window");
+    tracks.Clear();
+    publish({}, first);
+    Check(!dirty && !sample(0, 0), "terrain-tracks.replay-clears-page-mapping");
+}
+
 int main() {
+    TestTerrainTracks();
     TestSplineProducer();
     TestPaintedPointCloud();
     TestStableDeterminism();

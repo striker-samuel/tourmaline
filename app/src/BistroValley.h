@@ -89,10 +89,8 @@ struct ValleyMap {
     std::optional<Navigation> navigation;
 };
 
-// The same map paints the terrain masks in tools/bistro_terrain.py. The
-// runtime keeps the exact 3D volumes for the per-segment fog lookup.
-inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
-    ValleyMap result;
+inline tour::AtmosphereSettings ReadAtmosphereScale(const nlohmann::json& map) {
+    tour::AtmosphereSettings airSettings;
     if (map.contains("atmosphereScale")) {
         const auto& air = map.at("atmosphereScale");
         if (!air.is_object())
@@ -104,7 +102,7 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
                     continue;
                 const float f = value.get<float>();
                 if (std::isfinite(f) && f >= p.low && f <= p.high) {
-                    result.air.*p.field = f;
+                    airSettings.*p.field = f;
                     accepted = true;
                 }
                 break;
@@ -113,6 +111,14 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
                 throw std::runtime_error("invalid atmosphereScale setting " + key);
         }
     }
+    return airSettings;
+}
+
+// The same map paints the terrain masks in tools/bistro_terrain.py. The
+// runtime keeps the exact 3D volumes for the per-segment fog lookup.
+inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nlohmann::json& map) {
+    ValleyMap result;
+    result.air = ReadAtmosphereScale(map);
     const auto& zones = map.at("zones");
     if (!zones.is_array() || zones.empty() ||
         zones.size() + scene.tables.envs.size() >= tour::worldpartition::kEnvTileMaxRecords)

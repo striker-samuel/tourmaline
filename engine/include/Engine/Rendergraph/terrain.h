@@ -28,6 +28,7 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
 #include <Engine/platform.h>
 
@@ -56,6 +57,8 @@ struct TerrainGeometry {
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
     uint64_t grassAddress = 0;
+    uint64_t trackAddress = 0;
+    uint32_t screenVisibility = UINT32_MAX;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
     uint64_t address = 0;
@@ -138,6 +141,7 @@ struct TerrainField {
     // Baked state (valid == built from a ::tour::TerrainSource).
     TerrainHField hfield{}; // kept for queries (collision/T3 CPU)
     std::shared_ptr<tour::terrain_lod::Runtime> detail;
+    std::shared_ptr<tour::TerrainTracks> tracks;
     Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy

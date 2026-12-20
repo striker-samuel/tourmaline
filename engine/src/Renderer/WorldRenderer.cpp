@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "CloudLayers.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -114,6 +115,8 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
               s_benchRgResolveBuffers = 0.0, s_benchRgCompileHeap = 0.0,
               s_benchRgResolveViews = 0.0, s_benchRgSnapshotSync = 0.0,
               s_benchRgBarrierCompile = 0.0, s_benchRgRecord = 0.0, s_benchRgRecordFn = 0.0;
+static double s_benchComputeSubmitMs = 0;
+static uint64_t s_benchComputePasses = 0, s_benchComputeSubmits = 0, s_benchAsyncRequests = 0;
 
 // Descriptor defaults, pass sizing and static policy live in a separate
 // compilation fragment. Execution order and resource ownership stay here.
@@ -3085,6 +3088,19 @@ bool WorldRenderer::onAttach() {
     // per-app placement wiring.
     LoadBakedPlacementsFromWorld();
     LoadTerrainPlacement();
+    if (m_passes.volumetric && m_world->channels) {
+        using Cover = worldchannels::CloudCoverChannel;
+        if (const auto* cover = m_world->channels->Get<Cover>(Cover::Id)) {
+            m_cloudLayers = clouds::Upload(*m_context, *cover, m_cloudCoverage, m_cloudShape);
+            if (m_cloudLayers.coverage == UINT32_MAX || m_cloudLayers.shape == UINT32_MAX) {
+                std::cerr << "[Clouds] cannot upload weather textures\n";
+                return false;
+            }
+            std::cerr << "[Clouds] " << cover->Map().side << "x" << cover->Map().side
+                      << " world coverage, heights " << m_cloudLayers.lowerY << " / "
+                      << m_cloudLayers.upperY << " m\n";
+        }
+    }
     std::cerr << "[Scene] world resolved: nodes=" << m_world->m_hierarchy.hierarchy.size()
               << " meshes=" << m_world->meshLocations.size()
               << " materials=" << m_world->materialLocations.size() << std::endl;
@@ -3917,6 +3933,9 @@ void WorldRenderer::onDetach() {
     m_ssProbesModule = {};
     m_ssProbesBlurProgram = smvk::ShaderProgram();
     m_ssProbesBlurModule = {};
+    m_cloudLayers = {};
+    m_cloudCoverage = {};
+    m_cloudShape = {};
     if (m_terrain.detail) {
         m_terrain.ReleasePatchBindings(*m_rendergraph);
         m_terrain.Destroy();
@@ -7616,17 +7635,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
             m_fogShadowViewValid = false;
         }
     }
-
-    // Sun contact shadows (Engine/Rendergraph/contact_shadow.h):
-    // the lit body's bindless fetch index. THE gate is
-    // ContactShadowsActive() - the SAME predicate the pass-emission
-    // site calls (the probe-premix lesson: a publish the emission
-    // disagrees with makes Main sample a stale/unwritten
-    // visibility). UINT32_MAX publishes whenever the pass will not
-    // run this frame; the lit body's index guard turns that into a
-    // no-op.
-    data.contactShadowIndex =
-        ContactShadowsActive() ? m_viewportResources.contactShadows.OutputIndex() : UINT32_MAX;
 
     // The address is stable. Fill the slab after the graph has accepted the
     // current frame's DDGI passes and the camera-following origins are known.
@@ -11447,8 +11455,7 @@ struct GpuSceneCullChainFrame {
     bool indirectReady = false;
     tour::gpu_scene::CandidateValidator::MeshletCompactPlan meshletPlan{};
 };
-// Experimental A/B: keep the old global barriers as the default until
-// synchronization validation, visibility parity and GPU captures pass.
+// Keep narrower dependencies opt-in until other scenes and devices are validated.
 // Only intra-pass compute edges are changed; render-graph hints are untouched.
 void GpuSceneComputeDependency(smvk::CommandBuffer& cmd, bool consumesIndirect = false) {
     static const bool scoped = [] {
@@ -15369,6 +15376,12 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                     s_benchRgBarrierCompile / n,
                     s_benchRgRecord / n,
                     s_benchRgRecordFn / n);
+        std::printf("[perf] queues per frame compute passes %.1f async requests %.1f "
+                    "dedicated submits %.1f CPU submit %.4f ms\n",
+                    s_benchComputePasses / n,
+                    s_benchAsyncRequests / n,
+                    s_benchComputeSubmits / n,
+                    s_benchComputeSubmitMs / n);
         {
             // Top passes by RecordFn CPU time (sorted descending).
             std::vector<std::pair<double, std::string>> top;
@@ -15420,7 +15433,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
             // Per-async-pass split of the C stream (EVSM: pass 0 = the
             // H blur leg, pass 1 = the V leg): the SUM of the legs
             // against the aggregate blur stage above exposes the queue
-            // handoff + timeline-sync overhead (aggregate minus legs).
+            // gaps between the timed passes (aggregate minus legs).
             // Stages stay "(off)" on the emulated single-queue path
             // (no per-pass queries written — the inline passes are
             // covered by the per-pass Optick GPU scopes instead) and
@@ -15433,7 +15446,7 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                                 ? (std::to_string(s_benchStageMs[s] / sn) + "ms").c_str()
                                 : "(off)");
             }
-            std::printf(" (per-pass avg ms; sum vs the blur stage = handoff/sync)\n");
+            std::printf(" (per-pass avg ms; aggregate includes inter-pass gaps)\n");
         } else {
             std::printf(
                 "[perf] shadow GPU stage timings unavailable (no cross-queue timestamps)\n");
@@ -18322,6 +18335,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                           offset);
         }
     }
+    // A terrain-only screen march publishes via the ground draw header.
+    // Hardware ray visibility and the dedicated diagnostic view stay separate.
+    frameData.contactShadowIndex = ContactShadowsActive() && !TerrainScreenShadows()
+                                       ? m_viewportResources.contactShadows.OutputIndex()
+                                       : UINT32_MAX;
+
     PrepareScreenSpaceProbes(frameData, renderExtent);
     m_context->UploadDataToBuffer(m_resources.frameUniforms,
                                   &frameData,
@@ -23195,6 +23214,35 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // it, the flat-F0 fallback when absent).
     fc.gbuffer2View = fc.ssrGbufferWanted ? m_viewportResources.ssr.gbuffer2.logical
                                           : smvk::LogicalImageViewHandle{};
+    // Nearest/clamp sampler for SMAA: the edge pass reads the color input
+    // and the resolve fetches its samples with point filtering (official
+    // SMAASamplePoint; everything else in the chain stays linear).
+    uint32_t pointSampler = m_context->GetOrCreateSampler(
+        smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Nearest,
+                                .minFilter = smvk::Filter::Nearest,
+                                .mipmapMode = smvk::MipmapMode::Nearest,
+                                .addressU = smvk::AddressMode::ClampToEdge,
+                                .addressV = smvk::AddressMode::ClampToEdge,
+                                .addressW = smvk::AddressMode::ClampToEdge,
+                                .maxAnisotropy = 1.0f});
+    // Keep tree cards and other mesh silhouettes out of the depth used by
+    // the screen march. The graph orders this read before subsequent writes.
+    const bool terrainContacts = TerrainScreenShadows();
+    const bool contactShadowsOn = ContactShadowsActive() && (!terrainContacts || terrainDepth);
+    const auto addSunVisibility = [&]() {
+        const bool hardwareRay = RayTracedSunShadowsActive();
+        smvk::ContactShadowDesc csDesc = SunShadowTraceDesc();
+        csDesc.continuousSurface = terrainContacts;
+        m_viewportResources.contactShadows.AddPass(*m_rendergraph,
+                                                   m_viewportResources.renderDepth.logicalView,
+                                                   m_viewportResources.renderDepth.bindlessIndex,
+                                                   frameUniformsAddress,
+                                                   pointSampler,
+                                                   csDesc,
+                                                   hardwareRay ? "HardwareRayTracedSunShadows"
+                                                               : "SunContactShadows",
+                                                   hardwareRay);
+    };
     // Camera depth and the dedicated Hi-Z seed share geometry. Only the
     // camera pass has receivers. Keep the existing depth-only path when
     // MSAA is active, no consumer wants them, or a variant is unavailable.
@@ -23213,7 +23261,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                receivers ? fc.gbuffer2View : smvk::LogicalImageViewHandle{});
         if (!m_terrainGeometry.input.empty()) {
             smvk::BufferSyncRequest read{};
-            read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+            read.barrierMasks.stageMask =
+                smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment;
             read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
             pass.AddBufferHint(m_terrainGeometry.input, read);
         }
@@ -23236,6 +23285,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             });
         addTerrainDepth(
             "TerrainDepth", fc.depthView, smvk::AttachmentLoadOp::Clear, fc.terrainGbufferPrimed);
+        if (contactShadowsOn && terrainContacts) {
+            addSunVisibility();
+            m_terrainGeometry.screenVisibility = m_viewportResources.contactShadows.OutputIndex();
+        }
         if (m_gpuPlacementReady) {
             smvk::LogicalBufferHandle logical{};
             uint64_t address = 0;
@@ -24269,17 +24322,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 .addressV = smvk::AddressMode::ClampToEdge,
                                 .addressW = smvk::AddressMode::ClampToEdge,
                                 .maxAnisotropy = 1.0f});
-    // Nearest/clamp sampler for SMAA: the edge pass reads the color input
-    // and the resolve fetches its samples with point filtering (official
-    // SMAASamplePoint; everything else in the chain stays linear).
-    uint32_t pointSampler = m_context->GetOrCreateSampler(
-        smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Nearest,
-                                .minFilter = smvk::Filter::Nearest,
-                                .mipmapMode = smvk::MipmapMode::Nearest,
-                                .addressU = smvk::AddressMode::ClampToEdge,
-                                .addressV = smvk::AddressMode::ClampToEdge,
-                                .addressW = smvk::AddressMode::ClampToEdge,
-                                .maxAnisotropy = 1.0f});
     // ---------------------------------------------------------------------
     // AO moved to the SSGI post chain (below, after particles): Main now
     // EXPORTS the AO-sensitive lighting through the aoTerm MRT target and
@@ -24290,35 +24332,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // ---------------------------------------------------------------------
 
     // ---------------------------------------------------------------------
-    // Sun contact shadows (Engine/Rendergraph/contact_shadow.h): the
-    // pre-Main depth raymarch toward the sun - the short-range sun
-    // occlusion the CSM texel size cannot resolve, min'd with the
-    // cascade/EVSM factor in default_lit_body.hlsli's sun block.
-    //
-    // PLACEMENT: here - AFTER the final opaque depth (prepass + HZB +
-    // filter + motion-vector legs are all done above; in 1x mode Main
-    // only READS renderDepth) and BEFORE AddPass("Main") whose lit
-    // body samples the visibility (frame.contactShadowIndex). The 1x
-    // prepass depth is read in BOTH MSAA modes - the motion-vector
-    // argument: MSAA Main writes its own transient 2x target,
-    // renderDepth is the same opaque scene. The gate is the SHARED
-    // ContactShadowsActive() (identical to the frame-uniform publish
-    // a few hundred lines above).
-    // ---------------------------------------------------------------------
-    const bool contactShadowsOn = ContactShadowsActive();
-    if (contactShadowsOn) {
-        const bool hardwareRay = RayTracedSunShadowsActive();
-        const smvk::ContactShadowDesc csDesc = SunShadowTraceDesc();
-        m_viewportResources.contactShadows.AddPass(*m_rendergraph,
-                                                   m_viewportResources.renderDepth.logicalView,
-                                                   m_viewportResources.renderDepth.bindlessIndex,
-                                                   frameUniformsAddress,
-                                                   pointSampler,
-                                                   csDesc,
-                                                   hardwareRay ? "HardwareRayTracedSunShadows"
-                                                               : "SunContactShadows",
-                                                   hardwareRay);
-    }
+    // Non-terrain scenes and the hardware ray path need final opaque depth.
+    if (contactShadowsOn && !terrainContacts)
+        addSunVisibility();
 
     // ---------------------------------------------------------------------
     // DDGI (dynamic diffuse GI, Rendergraph/ddgi.h): two camera-following
@@ -24916,7 +24932,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool mainSkinValid = fc.skinDeformedValid;
     if (terrainActive && !m_terrainGeometry.input.empty()) {
         smvk::BufferSyncRequest read{};
-        read.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+        read.barrierMasks.stageMask =
+            smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment;
         read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         mainPass.AddBufferHint(m_terrainGeometry.input, read);
         if (!m_terrainGeometry.output.empty()) {
@@ -26324,6 +26341,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         volDesc.giRefreshDist = m_volumetricGiRefresh;
         volDesc.fieldCadence = m_volumetricFieldCadence;
         volDesc.heightBase = m_volumetricHeightBase;
+        volDesc.clouds = m_cloudLayers;
         volDesc.aerialPerspective = m_settings.Atmosphere().Sanitized().aerialPerspective;
         m_viewportResources.volumetric.Ensure(*m_context, *m_rendergraph, renderExtent, volDesc);
         const bool canComposite = m_passes.volumetric && m_viewportResources.volumetric.Valid() &&
@@ -27901,6 +27919,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         s_benchRgBarrierCompile += rgPhases.barrierCompile;
         s_benchRgRecord += rgPhases.record;
         s_benchRgRecordFn += rgPhases.recordFn;
+        const auto& queues = m_rendergraph->LastQueueStats();
+        s_benchComputeSubmitMs += queues.computeSubmitMs;
+        s_benchComputePasses += queues.computePasses;
+        s_benchComputeSubmits += queues.computeSubmits;
+        s_benchAsyncRequests += queues.requestedAsync;
     }
     if (m_captureQueued) {
         const bool scopedFrame = m_sequenceCaptureArmed && m_scopedCapture;

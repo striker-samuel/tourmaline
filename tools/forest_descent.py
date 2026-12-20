@@ -118,6 +118,18 @@ def trees(forest, folder):
     return mosaic_rules(meshes, "models/Trees/Trees.geometry", canopy_rows="3 4 5 6")
 
 
+def woodland_light(zone):
+    # Raking light across the descent. A long height falloff keeps haze on the
+    # peak while denser air down in the forest catches shadows between trunks.
+    zone["daylight"].update(sunAzimuth=135, sunElevation=14, sunIntensity=62000,
+                            sunColor=[1., .755, .50], skyIntensity=3050,
+                            skyColor=[.42, .61, 1.], fogColor=[.52, .66, .92],
+                            fogDensity=.000085, density=.00105, scattering=1.,
+                            heightBase=60, heightFalloff=.00049, anisotropy=.61,
+                            sunScattering=1.15, exposureEvBias=.05,
+                            manualExposure=.000043, exposureMin=.000012, exposureMax=.00014)
+
+
 def build(base, forest, out, tools):
     if out.exists():
         raise ValueError("Choose a fresh destination for ForestDescent")
@@ -128,7 +140,9 @@ def build(base, forest, out, tools):
     content = out / "content"
     shutil.copytree(base / "terrain", terrain)
     shutil.copytree(base / "content/models", content / "models")
-    for pattern in ("*.procedural", "*.procedural.meta", "*.statemachine", "zones.json"):
+    woodland_light(zone)
+    write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
+    for pattern in ("*.procedural", "*.procedural.meta", "*.statemachine"):
         for path in base.glob(pattern):
             shutil.copyfile(path, out / path.name)
     if (base / "content/credits").exists():

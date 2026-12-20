@@ -6,6 +6,7 @@
 #include "terrain_material.hlsli"
 #include "terrain_coverage.hlsli"
 #include "terrain_grain.hlsli"
+#include "terrain_tracks.hlsli"
 
 struct VSOut
 {
@@ -23,6 +24,7 @@ struct TerrainSurface
     float3 albedo;
     float roughness;
     float ambientVisibility;
+    float snow;
 };
 
 #include "terrain_relief.hlsli"
@@ -39,6 +41,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         blade.albedo = IN.color.rgb;
         blade.roughness = 0.86f;
         blade.ambientVisibility = 1.0f;
+        blade.snow = 0;
         return blade;
     }
     float2 xz = IN.worldPos.xz;
@@ -73,6 +76,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.shadowNormal = N;
     surface.albedo = albedo;
     surface.ambientVisibility = 1.0f;
+    surface.snow = 0;
     [branch] if (pcT.reliefSettings.z != 0xffffffffu)
     {
         float4 overview = textures[NonUniformResourceIndex(pcT.reliefSettings.z)]
@@ -82,5 +86,46 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     }
     surface.roughness = lerp(0.55f, material.a, dry);
     ApplyTerrainRelief(surface, IN.worldPos, IN.color.rb, max(length(dxWorld), length(dyWorld)), elevation);
+    [branch] if (pcT.tracks != 0)
+    {
+        float snowLine = vk::RawBufferLoad<float>(pcT.tracks + 12u);
+        if (snowLine > 0.0f)
+        {
+            // Match the descent cover. Cold powder replaces the cracked
+            // rock detail. Dry heath grades into darker wet sand at sea level.
+            float snow = smoothstep(snowLine - 150.f, snowLine + 50.f, elevation)
+                       * smoothstep(.19f, .52f, N.y + .05f * grain.x);
+            float sand = (1.f - smoothstep(680.f,930.f,IN.worldPos.y)) * saturate(IN.color.r);
+            float shore = IN.worldPos.y - pcT.waterLevel;
+            float beachDry = smoothstep(1.f,7.5f,shore + 1.8f * grain.x);
+            float wind = (1.f-smoothstep(.1f,.5f,footprint))
+                       * sin(dot(xz,float2(2.4f,4.6f)) + grain.x * 6.f);
+            float3 dune = lerp(float3(.94f,.78f,.51f), material.rgb * 1.10f,
+                               smoothstep(34.f,210.f,shore + 12.f * grain.x));
+            float3 sandColor = lerp(material.rgb * float3(.24f,.21f,.18f), dune, beachDry)
+                             * (1.f + .10f * grain.x + .05f * wind);
+            surface.albedo = lerp(surface.albedo, sandColor, sand);
+            surface.roughness = lerp(surface.roughness, lerp(.26f,.80f,beachDry), sand);
+            surface.snow = snow;
+            float3 powder = float3(.84f,.92f,1.f) * (1.f + .094f * grain.x);
+            surface.albedo = lerp(surface.albedo, powder, snow);
+            surface.roughness = lerp(surface.roughness, .88f, snow);
+            float2 powderSlope = .062f * grain.yz;
+            if (snow > 0.f && footprint < .17f)
+                powderSlope += .085f * TerrainGrain(xz, footprint, .28f, float2(.8f,-.6f)).yz;
+            surface.normal = normalize(lerp(surface.normal,N,saturate(snow + sand))
+                                     + float3(powderSlope.x, 0, powderSlope.y) * snow
+                                     + float3(.025f,0,.048f) * wind * sand);
+        }
+        float3 rut = TerrainTrackSample(pcT.tracks, xz, true);
+        float packed = saturate(rut.x * 5.0f);
+        float bank = saturate(-rut.x * 7.0f);
+        float3 slopeChange = float3(rut.y, 0, rut.z);
+        surface.normal = normalize(surface.normal + slopeChange * surface.normal.y);
+        surface.shadowNormal = normalize(surface.shadowNormal + slopeChange * surface.shadowNormal.y);
+        surface.albedo *= 1.0f - packed * lerp(.35f, .18f, IN.color.b) + .16f * bank;
+        surface.ambientVisibility *= 1.0f - .28f * packed;
+        surface.roughness *= 1.0f - .25f * packed;
+    }
     return surface;
 }

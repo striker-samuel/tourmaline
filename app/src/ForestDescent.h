@@ -9,6 +9,7 @@
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
+#include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <SDL3/SDL_keyboard.h>
 #include <filesystem>
@@ -32,13 +33,59 @@ inline nlohmann::json ReadDescent(const std::string& path) {
     return config;
 }
 
-inline void DescentLight(tour::TransformHierarchy& scene, const nlohmann::json& map) {
+inline void DescentLight(tour::World& world, const nlohmann::json& map) {
+    auto& scene = world.m_hierarchy;
+    if (map.contains("clouds")) {
+        tour::worldchannels::CloudCover clouds;
+        const auto& config = map.at("clouds");
+        if (!config.is_object())
+            throw std::runtime_error("expected a clouds object");
+        for (const auto& [key, value] : config.items()) {
+            if (key == "coverage")
+                continue;
+            if (!value.is_number())
+                throw std::runtime_error("expected numeric cloud setting " + key);
+            if (key == "lowerY")
+                clouds.lowerY = value.get<float>();
+            else if (key == "upperY")
+                clouds.upperY = value.get<float>();
+            else if (key == "windX")
+                clouds.windX = value.get<float>();
+            else if (key == "windZ")
+                clouds.windZ = value.get<float>();
+            else
+                throw std::runtime_error("unknown cloud setting " + key);
+        }
+        const auto grid = config.find("coverage");
+        if (grid == config.end() || !grid->is_array() || grid->size() < 2 || grid->size() > 256)
+            throw std::runtime_error("expected a square cloud coverage grid with 2 to 256 rows");
+        clouds.side = uint32_t(grid->size());
+        for (const auto& row : *grid) {
+            if (!row.is_array() || row.size() != clouds.side)
+                throw std::runtime_error("cloud coverage must be square");
+            for (const auto& weight : row) {
+                if (!weight.is_number_integer() || weight < 0 || weight > 255)
+                    throw std::runtime_error("expected byte cloud coverage");
+                clouds.coverage.push_back(weight.get<uint8_t>());
+            }
+        }
+        if (!clouds.Valid())
+            throw std::runtime_error("invalid cloud elevations or wind");
+        if (!world.channels)
+            world.channels = std::make_unique<tour::worldchannels::WorldChannels>(1);
+        const auto& meta = world.terrainSource.hfield.meta;
+        if (!tour::worldchannels::CloudCoverChannel::Install(
+                *world.channels, meta.originX, meta.originZ, meta.worldSize, std::move(clouds)))
+            throw std::runtime_error("cannot install cloud coverage");
+    }
     auto light = map.at("daylight");
     auto& settings = scene.renderSettings;
     settings.autoExposure = light.at("autoExposure");
     settings.bloomEnabled = light.at("bloomEnabled");
     settings.bloomThreshold = light.at("bloomThreshold");
     settings.exposureEvBias = light.at("exposureEvBias");
+    settings.exposureMin = light.at("exposureMin");
+    settings.exposureMax = light.at("exposureMax");
     for (auto key : {"autoExposure",
                      "bloomEnabled",
                      "bloomThreshold",
@@ -48,9 +95,14 @@ inline void DescentLight(tour::TransformHierarchy& scene, const nlohmann::json& 
         light.erase(key);
     auto& env = scene.defaultEnvironment;
     env.fogQuality = 2;
-    env.volumetricSteps = 48;
-    env.volumetricMaxDistance = 2050.f;
+    env.volumetricSteps = 56;
+    env.volumetricMaxDistance = 1450.f;
+    env.volumetricUseSun = true;
     ApplyAtmosphere(env, light, &settings);
+    // Keep the authored sun through bind-time light election. The scene
+    // resolver seeds volumetrics and exposure only for authored environments.
+    scene.environment = env;
+    scene.envAuthored = true;
 }
 
 // The course solver runs independently of graphics (including when seeking).
@@ -58,7 +110,7 @@ inline void DescentLight(tour::TransformHierarchy& scene, const nlohmann::json& 
 // camera-dependent simulation and no collision bodies for distant trees.
 class LocalForest {
   public:
-    void Update(const tour::World& world, const MountainDescent& run) {
+    void Update(const tour::World& world, glm::vec2 center) {
         const auto& src = world.terrainSource;
         const auto count = src.ecotopeCollections ? src.ecotopeCollections->canopy.size() : 0;
         if (!count)
@@ -82,8 +134,6 @@ class LocalForest {
                 shapes_.push_back({std::clamp(height * .016f, .11f, .47f), height * .60f});
             }
         }
-        const float u = float(run.station);
-        const glm::vec2 center(run.CourseX(u), run.summit.z - u);
         if (valid_ && glm::distance(center, anchor_) < 16.f)
             return;
         anchor_ = center;
@@ -139,6 +189,8 @@ class ForestDescent final : public tour::IAppElement {
         : renderer_(renderer), world_(std::move(world)), config_(ReadDescent(path)),
           run_(config_.at("descent")), seek_(unsigned(120 * seek)), fixed_(fixed) {
         run_.bumps.heightCm = config_.value("snowBumpsCm", 0);
+        tracks_->bumpHeight = run_.bumps.heightCm * .01f;
+        tracks_->snowLine = config_.at("assetPalettes").at("powder").at("snowLine");
     }
     const char* ElementName() const override {
         return "ForestDescent";
@@ -149,6 +201,7 @@ class ForestDescent final : public tour::IAppElement {
             aspect_ = float(extent.width) / extent.height;
     }
     void onDetach() override {
+        renderer_.SetTerrainTracks({});
         std::fprintf(stderr,
                      "[Descent] elapsed=%.2f station=%.1f ballHits=%u treeHits=%u\n",
                      run_.elapsed,
@@ -177,20 +230,25 @@ class ForestDescent final : public tour::IAppElement {
             return smvk::terrain::SampleMaskRGBA(masks, meta, meta.worldSize, x, z);
         };
         auto step = [&] {
-            forest_.Update(world, run_);
+            const float u = float(run_.station);
+            forest_.Update(world, {run_.CourseX(u), run_.summit.z - u});
             if (run_.Step(ground, paint, forest_.trunks)) {
                 std::fprintf(stderr,
                              "[Descent] water reached. %zu bodies, %u trunk impacts\n",
                              run_.bodies.size(),
                              run_.treeHits);
                 run_.Reset();
+                tracks_->Clear();
+                last_ = {};
+                canopyLift_ = 0;
                 run_.Step(ground, paint);
             }
+            StampContacts();
         };
         for (; seek_; --seek_) {
             step();
             if (!(seek_ & 1))
-                (void)run_.Frame(2 * MountainDescent::StepSeconds, aspect_, ground);
+                (void)Camera(2 * MountainDescent::StepSeconds, ground);
         }
         ticks_ += fixed_ ? 2. : std::clamp(double(dt), 0., .05) * 120.;
         const int steps = int(ticks_);
@@ -213,26 +271,85 @@ class ForestDescent final : public tour::IAppElement {
             tour::markAsChanged(scene, int(node));
         }
         tour::recalculateGlobalTransforms(scene);
-        const auto frame = run_.Frame(steps * MountainDescent::StepSeconds, aspect_, ground);
+        const auto frame = Camera(steps * MountainDescent::StepSeconds, ground);
         renderer_.CameraPositioner().lookAt(
             frame.eye, frame.target, tour::ResolveLookAtUp(frame.eye, frame.target));
         renderer_.SetSceneFovY(frame.fovY);
         if (frame.cut)
             renderer_.NotifyCameraCut();
         if (frame.cut || !frames_ || frames_ % 120 == 0)
-            std::fprintf(stderr,
-                         "[Descent] t=%.2f shot=%s station=%.1f y=%.1f trunks=%zu hits=%u\n",
-                         run_.elapsed,
-                         run_.Shot().data(),
-                         run_.station,
-                         run_.subjects[1].center.y,
-                         forest_.trunks.size(),
-                         run_.treeHits);
+            std::fprintf(
+                stderr,
+                "[Descent] t=%.2f shot=%s station=%.1f y=%.1f trunks=%zu hits=%u trackPages=%zu\n",
+                run_.elapsed,
+                run_.Shot().data(),
+                run_.station,
+                run_.subjects[1].center.y,
+                forest_.trunks.size(),
+                run_.treeHits,
+                tracks_->Pages());
         ++frames_;
     }
 
   private:
+    template <class Ground> tour::CinematicFrame Camera(float dt, Ground& ground) {
+        auto frame = run_.Frame(dt, aspect_, ground);
+        // Avoid cutting through nearby crowns. Allow branches farther down
+        // the sight line to frame the pack. Ease back down after leaving a grove.
+        float need = 0;
+        const glm::vec2 eye(frame.eye.x, frame.eye.z);
+        const glm::vec2 ray = glm::vec2(frame.target.x, frame.target.z) - eye;
+        const float inv = 1.f / std::max(glm::dot(ray, ray), .01f);
+        // Wide shots can put the eye outside the collision query.
+        const float u = float(run_.station);
+        const glm::vec2 pack(run_.CourseX(u), run_.summit.z - u);
+        const bool remote = glm::distance(eye, pack) > 40.f;
+        if (remote)
+            viewForest_.Update(**world_, eye);
+        for (const auto& tree : remote ? viewForest_.trunks : forest_.trunks) {
+            const glm::vec2 delta = glm::vec2(tree.root.x, tree.root.z) - eye;
+            const float t = std::clamp(glm::dot(delta, ray) * inv, 0.f, .42f);
+            const float height = tree.height / .60f;
+            const float radius = std::clamp(.19f * height, 1.5f, 4.f);
+            const float distance = glm::length(delta - t * ray);
+            if (distance > radius + 10.f)
+                continue;
+            const float y = glm::mix(frame.eye.y, frame.target.y, t);
+            const float clearance = (tree.root.y + height + 1.f - y) / (1.f - t);
+            const float weight = 1.f - glm::smoothstep(radius, radius + 10.f, distance);
+            need = std::max(need, weight * clearance);
+        }
+        canopyLift_ = frame.cut ? need : std::max(need, canopyLift_ - 9.f * dt);
+        frame.eye.y += canopyLift_;
+        return frame;
+    }
+
+    void StampContacts() {
+        for (size_t i = 0; i < run_.bodies.size(); ++i) {
+            const auto& body = run_.bodies[i];
+            const auto& ball = run_.group[i];
+            const auto& center = run_.subjects[i].center;
+            auto& prev = last_[i];
+            const float depth = body.penetration - body.air;
+            if (depth < .005f || body.waterAge >= 0) {
+                prev.reset();
+                continue;
+            }
+            const glm::vec2 p(center.x, center.z - body.contactOffset);
+            if (prev && glm::distance(*prev, p) < .1f)
+                continue;
+            const float halfWidth =
+                ball.halfLength + (ball.shape == MountainDescent::Shape::Cylinder
+                                       ? 0.f
+                                       : std::sqrt(depth * (2.f * ball.radius - depth)));
+            tracks_->Stamp(
+                prev.value_or(p), p, halfWidth, depth, center.y > tracks_->snowLine ? 1.f : .35f);
+            prev = p;
+        }
+    }
     void Bind(tour::World& world) {
+        renderer_.SeedAtmosphere(ReadAtmosphereScale(config_));
+        renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;
         for (size_t i = 0; i < run_.group.size(); ++i) {
             const glm::vec3 spawn(-879.f + 4.f * float(i), 3265.f, -113.f);
@@ -253,12 +370,15 @@ class ForestDescent final : public tour::IAppElement {
     std::shared_ptr<tour::World*> world_;
     nlohmann::json config_;
     MountainDescent run_;
-    LocalForest forest_;
+    LocalForest forest_, viewForest_;
+    std::shared_ptr<tour::TerrainTracks> tracks_ = std::make_shared<tour::TerrainTracks>();
+    std::array<std::optional<glm::vec2>, MountainDescent::MaxBalls> last_{};
     std::vector<tour::NodeId> nodes_;
     std::vector<std::pair<tour::NodeId, size_t>> lights_;
     unsigned seek_, frames_ = 0;
     bool fixed_, jDown_ = false;
     float aspect_ = 16.f / 9;
+    float canopyLift_ = 0;
     double ticks_ = 0;
 };
 } // namespace app::bistro

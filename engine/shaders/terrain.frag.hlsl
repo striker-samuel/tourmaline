@@ -26,6 +26,42 @@
 
 static const float PI = 3.14159265359f;
 
+// Schlick with ice F0. The macro normal controls the grazing envelope,
+// while the half vector below selects the individual flashing facets.
+float SnowGlintGain(float NoV)
+{
+    float m = 1.f - saturate(NoV);
+    float m2 = m * m;
+    float fresnel = .018f + .982f * m2 * m2 * m;
+    // Compress the near-horizon peak so a crystal cannot blow out a track.
+    return 4.25f * fresnel / (.13f + fresnel);
+}
+
+// Facets are entirely local to the snow pixel shader. Each crystal has
+// a fixed world orientation. Moving the view sweeps the specular lobe
+// across those normals without animation, billboards or screen-space rays.
+float SnowGlints(float2 xz, float2 dx, float2 dy, float3 halfVector, float pitch)
+{
+    float2 cell = floor(xz / pitch);
+    uint2 key = asuint(int2(cell));
+    uint seed = key.x * 1597334677u + key.y * 3812015801u;
+    uint4 bits = seed + uint4(0, 0x9e3779b9u, 0x85ebca6bu, 0xc2b2ae35u);
+    bits = (bits ^ (bits >> 16)) * 2246822519u;
+    bits = (bits ^ (bits >> 13)) * 3266489917u;
+    float4 h = float4(bits >> 8) * (1.f / 16777216.f);
+    float2 axis;
+    sincos(6.2831853f * h.w, axis.x, axis.y);
+    axis *= sqrt(1.f - h.z * h.z);
+    float3 crystal = float3(axis.x,h.z,axis.y);
+    float flash = exp2(175.f * (dot(crystal,halfVector) - 1.f));
+    float2 d = xz - (cell + .2f + .6f*h.xy) * pitch;
+    float det = dx.x*dy.y - dx.y*dy.x;
+    float2 pixel = abs(float2(d.x*dy.y-d.y*dy.x, dx.x*d.y-dx.y*d.x)) / max(1e-8f,abs(det));
+    float footprint = max(length(dx),length(dy)) / pitch;
+    float core = exp2(-1.28f*dot(pixel,pixel));
+    return flash * core * (1.f-smoothstep(.08f,.23f,footprint));
+}
+
 float4 mainPS(VSOut IN) : SV_Target0
 {
     float2 uv = (IN.worldPos.xz - float2(pcT.originX, pcT.originZ)) * pcT.invWorldSize;
@@ -73,10 +109,12 @@ float4 mainPS(VSOut IN) : SV_Target0
         shadow = TerrainSunVisibility(IN.worldPos, ground.shadowNormal, L, IN.pos.xy);
         // Only Main has the camera depth that produced contact / RT visibility.
         // Mirrored views pass hfShadow=0 and must never sample this screen.
-        if (frame.contactShadowIndex != 0xffffffffu)
+        uint visibilitySlot = pcT.reliefSettings.w != 0xffffffffu
+            ? pcT.reliefSettings.w : frame.contactShadowIndex;
+        if (visibilitySlot != 0xffffffffu && pcT.grassPass == 0u)
         {
             float2 screen = IN.pos.xy * frame.invViewportSize;
-            float visibility = textures[NonUniformResourceIndex(frame.contactShadowIndex)]
+            float visibility = textures[NonUniformResourceIndex(visibilitySlot)]
                 .SampleLevel(samplers[0], screen, 0).r;
             shadow = min(shadow, saturate(visibility));
         }
@@ -95,6 +133,17 @@ float4 mainPS(VSOut IN) : SV_Target0
     float3 skyE = EnvSurfaceLighting(IN.worldPos, N, frame, fogHdr, fogDensity);
     skyE = DistantTerrainDiffuse(frame, IN.worldPos, N, skyE);
     float3 color = albedo * (sunE / PI + skyE * ground.ambientVisibility);
+    float2 dxSnow = ddx(IN.worldPos.xz), dySnow = ddy(IN.worldPos.xz);
+    [branch] if (ground.snow > 0.0f && viewDepth < 240.0f && shadow > 0.0f)
+    {
+        float3 V = (frame.cameraPos.xyz - IN.worldPos) / max(viewDepth,1e-4f);
+        float3 H = normalize(L+V+1e-6f);
+        float glitter = SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.28f)
+                      + SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.83f);
+        float fade = 1.f - smoothstep(145.f,240.f,viewDepth);
+        float gain = SnowGlintGain(dot(N, V));
+        color += sunE * float3(.89f,.96f,1.f) * (gain * glitter * fade * ground.snow);
+    }
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);
     color = lerp(color, fogHdr, fog);

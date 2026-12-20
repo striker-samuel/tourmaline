@@ -5,6 +5,7 @@
 #include "common.hlsli"
 #include "dof.hlsli"
 #include "atmosphere.hlsli"
+#include "cloud_layers.hlsli"
 #include "gpu_platform.hlsli"
 
 // Volumetric fog COMPOSITE (the full-resolution half of the perf
@@ -42,7 +43,7 @@ struct PSOut
 };
 
 // Must match Engine/Rendergraph/volumetric.h VolumetricCompositePush
-// (56 bytes). uint64 BDA leads; scalars after.
+// (112 bytes, cloud parameters at byte 64).
 struct VolumetricCompositePush
 {
     GPU_PTR_READ(FrameUniforms) frameUniforms; // invProj (view dist)
@@ -58,6 +59,8 @@ struct VolumetricCompositePush
                                // falloff grows with distance)
     float aerialPerspective;
     uint compositeFog;
+    uint pad0, pad1, pad2;
+    CloudLayerParams clouds;
 };
 
 GPU_PUSH(VolumetricCompositePush, cp);
@@ -82,13 +85,24 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
     // Use the finite surface distance before the local fog clamp. Far
     // terrain may have positive reversed depth below the DoF threshold.
     // Clear sky already contains the full atmospheric column.
+    bool surface = ndcDepth > 0.0 && ndcDepth <= 1.0;
+    bool clouds = cp.clouds.cloudUvScale > 0;
     [branch]
-    if (cp.aerialPerspective > 0.0 && ndcDepth > 0.0 && ndcDepth <= 1.0)
+    if ((cp.aerialPerspective > 0.0 && surface) || clouds)
     {
-        float3 v = DofUnprojectView(IN.uv * 2.0 - 1.0, ndcDepth, frame.invProj);
+        float3 v = DofUnprojectView(IN.uv * 2.0 - 1.0, surface ? ndcDepth : 1.0, frame.invProj);
         float3 toHit = mul(frame.invView, float4(v, 0.0)).xyz;
-        hdr = AtmosphereAerial(hdr, toHit, frame.env.skyZenith, frame.env.sunDirection.xyz,
-            frame.env.sunColor, frame.atmosphere, frame.airScale, cp.aerialPerspective);
+        if (cp.aerialPerspective > 0.0 && surface)
+            hdr = AtmosphereAerial(hdr, toHit, frame.env.skyZenith, frame.env.sunDirection.xyz,
+                frame.env.sunColor, frame.atmosphere, frame.airScale, cp.aerialPerspective);
+        [branch]
+        if (clouds)
+        {
+            float dist = max(length(toHit), 1e-6);
+            float3 ray = toHit / dist;
+            float hit = surface ? dist : 1e8;
+            hdr = CloudLayers(hdr, frame.cameraPos, ray, hit, frame.time, frame.env, cp.clouds);
+        }
     }
     [branch]
     if (cp.compositeFog == 0u)

@@ -49,8 +49,8 @@
 // occluders, which are the effect's point).
 
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
 
 #include <algorithm>
@@ -76,7 +76,7 @@ struct ContactShadowPush {
     float startBias = 0.01f;   // ray start + self-hit delta floor (m)
     uint32_t steps = 12;       // march samples, 4..32
     uint32_t samplerIndex = 0; // point/clamp (hard depth taps)
-    uint32_t pad0 = 0;
+    uint32_t continuousSurface = 0;
 };
 static_assert(sizeof(ContactShadowPush) == 56);
 
@@ -93,6 +93,7 @@ struct ContactShadowDesc {
     float startBias = 0.01f;
     uint32_t steps = 12;            // 4..32
     uint32_t resolutionDivisor = 2; // 1 = full, 2 = half (benchmark both)
+    bool continuousSurface = false;
 };
 
 inline constexpr const char* kContactShadowCsPath = "content/shaders/contact_shadow.cs.hlsl.spv";
@@ -386,7 +387,7 @@ struct SunContactShadows {
         push.startBias = (std::max)(d.startBias, 0.0f);
         push.steps = std::clamp(d.steps, 4u, 32u);
         push.samplerIndex = pointSamplerIndex;
-        push.pad0 = 0;
+        push.continuousSurface = d.continuousSurface ? 1u : 0u;
 
         RenderPass& pass = rg.AddComputePass(name ? name : "SunContactShadows");
         {

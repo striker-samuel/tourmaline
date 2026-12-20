@@ -39,10 +39,15 @@ struct TerrainPushBlock
 #else
     uint firstVisible;
     uint grassPass;
+#ifdef TERRAIN_GRASS
     GPU_PTR_READ(TerrainGrassBatches) grass;
+#else
+    // Soil and grass are independent draws with the same 64-byte header.
+    uint64_t tracks;
+#endif
 #endif
     uint4 reliefSlots;
-    uint4 reliefSettings; // x = relief mode, y = editor overlay, z = overview slot or UINT_MAX
+    uint4 reliefSettings; // mode, editor overlay, overview slot, terrain-only contact slot
     GPU_PTR_READ(FrameUniforms) frameUniforms;
     GPU_PTR_READ(LightBuffer) bLights;
     GPU_PTR_READ(MaterialsBuffer) bMats;

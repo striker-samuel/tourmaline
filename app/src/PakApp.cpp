@@ -907,7 +907,7 @@ int RunPakApp(PakAppConfig cfg) {
                 }
             }
             if (world && !forestDescent.empty())
-                bistro::DescentLight(world->m_hierarchy, bistro::ReadDescent(forestDescent));
+                bistro::DescentLight(*world, bistro::ReadDescent(forestDescent));
             *worldHandle = world.get();
             return world;
         });
@@ -916,8 +916,12 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
-        if (!cfg.run.forestDescent.empty())
+        if (!cfg.run.forestDescent.empty()) {
             passCfg.motionBlur = false;
+            passCfg.volumetric = true;
+            if (!cfg.run.volumetric)
+                cfg.run.volumetric = tour::OnOffPin::On;
+        }
         if (cfg.run.bistroTerrain || !cfg.run.forestDescent.empty())
             passCfg.terrain = true;
         std::optional<bool> memoryAliasing; // the parsed token, applied below

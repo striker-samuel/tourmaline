@@ -65,6 +65,8 @@ struct Flight {
     Holder<BufferHandle> patches, commands;
     LogicalBufferHandle input{}, output{};
     size_t capacity = 0, riverCapacity = 0;
+    std::weak_ptr<tour::TerrainTracks> trackOwner;
+    std::unique_ptr<tour::TerrainTracks::Cache> trackCache;
 };
 struct Runtime {
     std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
@@ -916,6 +918,8 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     geometry.riverAddress = 0;
     geometry.riverCount = 0;
     geometry.grassAddress = 0;
+    geometry.trackAddress = 0;
+    geometry.screenVisibility = UINT32_MAX;
     geometry.grassCount = 0;
     geometry.drawAddress = 0;
     geometry.input = {};
@@ -1206,12 +1210,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     // Append the ribbon stream to this flight's patch allocation. Main
     // already declares its vertex read, and growing one flight never
     // changes the capacity or addresses still in use by another.
-    if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size()) {
+    if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size() ||
+        (tracks && !dst.trackCache)) {
         size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
         auto next =
             ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
-                                 riverCapacity * sizeof(tour::RiverSegment),
+                                 riverCapacity * sizeof(tour::RiverSegment) +
+                                 (tracks ? tour::TerrainTracks::Bytes : 0),
                              BufferType_Uniform,
                              "terrain selected patches");
         if (next.empty())
@@ -1226,6 +1232,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         dst.patches = std::move(next);
         dst.capacity = count;
         dst.riverCapacity = riverCapacity;
+        dst.trackCache = tracks ? std::make_unique<tour::TerrainTracks::Cache>() : nullptr;
+        dst.trackOwner = tracks;
     }
     if (!patches.empty())
         ctx.UploadDataToBuffer(dst.patches,
@@ -1236,6 +1244,25 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     geometry.input = dst.input;
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
+    if (tracks) {
+        if (dst.trackOwner.lock() != tracks) {
+            *dst.trackCache = {};
+            dst.trackOwner = tracks;
+        }
+        const size_t base = dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                            dst.riverCapacity * sizeof(tour::RiverSegment);
+        tracks->Publish(
+            {eye.x, eye.z}, *dst.trackCache, [&](size_t offset, const void* src, size_t bytes) {
+                ctx.UploadDataToBuffer(dst.patches,
+                                       src,
+                                       bytes,
+                                       PipelineStageBit_AllGraphics,
+                                       AccessFlags::ShaderRead,
+                                       0,
+                                       base + offset);
+            });
+        geometry.trackAddress = geometry.address + base;
+    }
     if (!rivers.empty()) {
         const size_t offset =
             dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch);
@@ -1431,7 +1458,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             uint32_t reliefMode = 0;
             uint32_t channelView = 0; // terrain_push.hlsli reliefSettings.y
             uint32_t overviewSlot = UINT32_MAX;
-            uint32_t padding = 0;
+            uint32_t screenVisibility = UINT32_MAX;
         };
         static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
                       offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48 &&
@@ -1440,11 +1467,13 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                             indirect ? geometry.drawAddress : 0,
                             indirect ? 5u * groups : 0u,
                             0,
-                            0,
+                            geometry.trackAddress,
                             detail->reliefSlots,
                             detail->reliefReady ? reliefMode : 0u,
                             pass == tour::TerrainPass::Main ? uint32_t(channelView) : 0u,
-                            detail->overviewSlot};
+                            detail->overviewSlot,
+                            pass == tour::TerrainPass::Main ? geometry.screenVisibility
+                                                            : UINT32_MAX};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)

@@ -7,6 +7,7 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_grain.hlsli"
+#include "terrain_tracks.hlsli"
 
 struct VSOut
 {
@@ -145,6 +146,16 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
         * (0.5f * pcT.range * pcT.invWorldSize / pcT.invAtlasRes);
     float3 world = p.world;
+    [branch] if (pcT.tracks != 0)
+    {
+        float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
+        float3 bumps = TerrainBumps(world.xz, amount) *
+                       smoothstep(.15f, 1.3f, world.y - pcT.waterLevel);
+        float3 rut = TerrainTrackSample(pcT.tracks, world.xz);
+        world.y += bumps.x - rut.x;
+        // The fragment stage samples the full-resolution groove slope.
+        extraSlope += bumps.yz;
+    }
     if (skirt)
         world.y -= 3.0f;
     float4x4 viewProj = pcT.frameUniforms.Get().viewProj;

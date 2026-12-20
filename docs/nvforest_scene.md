@@ -256,6 +256,8 @@ $env:TOURMALINE_TERRAIN_HFSHADOW = "full"
 $env:TOURMALINE_STREAMING = "1"
 $env:TOURMALINE_AA = "smaat2x"
 $env:TOURMALINE_CONTACT_SHADOWS = "1"
+$env:TOURMALINE_RAYTRACED_SHADOWS = "0"
+$env:TOURMALINE_GPU_SCENE_SCOPED_BARRIERS = "1"
 $env:TOURMALINE_BENCH_OUTPUT = "3840x2160"
 $env:TOURMALINE_RENDER_SCALE = "0.75"
 Push-Location $bin
@@ -269,5 +271,22 @@ Press J to switch between group tracking and panoramic framing. Set
 before loading a different scene. ForestDescent preserves the route and
 ball dynamics, uses static trunk contacts in the course solver and keeps
 a lower density on the course. It omits the original capture manifest,
-which predates the forests. The separate footprints branch's deformation
-and particle systems are outside this demo.
+which predates the forests. The demo reads the copied project's daylight,
+atmosphere scale and cloud cover, with a low sun and volumetric scattering.
+
+The CPU reconstructs nearby trunks from the same placement rules as the
+GPU. These cylinders participate in the rolling simulation. They are static
+proxies for woody stems and exclude the crown. The camera checks a second
+window when a wide shot leaves the simulation neighborhood.
+
+Rollers stamp snow and sand at 120 Hz. Signed centimetres and raised banks
+live in sparse 16 m pages at eight samples per metre. Each flight uploads
+only changed pages and a directory for a 256 m square around the camera.
+The tracks survive camera cuts until the run resets. Deformation affects
+terrain positions and shading. Rollers still use the authored surface and
+penetration model for physics. The original particle system is separate.
+
+With terrain enabled, screen-space sun contacts march the terrain prepass
+before procedural placement adds any vegetation to depth. Only the terrain
+samples that visibility. Trees retain directional shadow maps. Hardware
+sun rays and the contact debug view use their own full-scene paths.
