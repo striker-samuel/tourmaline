@@ -2305,6 +2305,8 @@ bool WorldRenderer::onAttach() {
         sizeof(smvk::GpuDirectionalLightDescription) * m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
         "directional cascade buffer");
+    m_resources.directionalCascadeLogical = m_rendergraph->AddExternalBuffer(
+        m_resources.directionalCascadeBuffer, "directional cascade buffer");
     m_resources.fpLightsBuffer = m_context->CreateBuffer(
         sizeof(smvk::ForwardPlusLight) * FP_MAX_LIGHTS * m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
@@ -25642,17 +25644,21 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // light-buffer read hint remains (upload -> read ordering).
         const bool particleTilesUsable =
             m_passes.forwardPlusCull && !dsOn && m_viewportResources.forwardPlus.Valid();
-        if (particleTilesUsable) {
-            smvk::Particles::AddDrawLightHints(particlePass,
-                                               m_resources.fpLightsLogical,
-                                               m_viewportResources.forwardPlus.tileCountsLogical,
-                                               m_viewportResources.forwardPlus.tileIndicesLogical);
-        } else {
-            smvk::BufferSyncRequest fpLightRead{};
-            fpLightRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-            fpLightRead.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
-            particlePass.AddBufferHint(m_resources.fpLightsLogical, fpLightRead);
-        }
+        const auto addLightReads = [&](smvk::RenderPass& pass) {
+            if (particleTilesUsable) {
+                smvk::Particles::AddDrawLightHints(
+                    pass,
+                    m_resources.fpLightsLogical,
+                    m_viewportResources.forwardPlus.tileCountsLogical,
+                    m_viewportResources.forwardPlus.tileIndicesLogical);
+            } else {
+                smvk::BufferSyncRequest fpLightRead{};
+                fpLightRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                fpLightRead.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
+                pass.AddBufferHint(m_resources.fpLightsLogical, fpLightRead);
+            }
+        };
+        addLightReads(particlePass);
         smvk::ParticlesDrawPush drawPush{};
         drawPush.frameUniforms = frameUniformsAddress;
         drawPush.particles = ps.ParticlesAddress(*m_context);
@@ -25684,6 +25690,46 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         "GroundDustDraw");
         smvk::ParticlesDrawPush dustPush = drawPush;
         dustPush.renderMode = 1;
+        addLightReads(dustPass);
+        // Lit flakes, leaves and spray share the premultiplied pass. Their
+        // vertex shader samples the same atlas and flight slice as Main.
+        const auto& atlas = m_viewportResources.directionalShadows;
+        if (m_passes.directionalShadows && atlas.Valid() && fc.pc.cascadeBuffer) {
+            dustPush.numCascades = fc.pc.numCascades;
+            dustPush.cascadeBuffer = fc.pc.cascadeBuffer;
+            dustPush.comparisonSamplerId = fc.pc.comparisonSamplerId;
+            smvk::BufferSyncRequest splitRead{};
+            splitRead.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            splitRead.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+            dustPass.AddBufferHint(m_resources.directionalCascadeLogical, splitRead);
+            smvk::ImageSyncRequest shadowRead{};
+            shadowRead.barrierMasks = splitRead.barrierMasks;
+            if (EvsmActive()) {
+                auto& evsm = m_viewportResources.evsmDir;
+                dustPush.shadowMapIndex = evsm.BlurredBindlessIndex(*m_context, fb.frameIndex);
+                shadowRead.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
+                dustPass.AddImageHint(evsm.blurredLogical[evsm.SampleSlot(fb.frameIndex)],
+                                      shadowRead);
+            } else {
+                dustPush.shadowMapIndex = m_context->GetBindlessIndex(atlas.bindless);
+                shadowRead.layout = smvk::ImageLayout::DepthStencilReadOnlyOptimal;
+                dustPass.AddImageHint(atlas.logicalView, shadowRead);
+            }
+        }
+        // Like the terrain draw, sample the immutable world height atlas.
+        // This path stays available when volumetric fog is disabled.
+        if (terrainActive && m_terrainHfShadow >= 2 && m_terrainHfSteps > 0 &&
+            m_terrain.shadowHeightSlot != UINT32_MAX && m_terrain.atlasRes) {
+            const auto& meta = m_terrain.hfield.meta;
+            dustPush.shadowHeightSlot = m_terrain.shadowHeightSlot;
+            dustPush.hfSteps = m_terrainHfSteps;
+            dustPush.originX = meta.originX;
+            dustPush.originZ = meta.originZ;
+            dustPush.invWorldSize = 1.f / meta.worldSize;
+            dustPush.baseY = meta.baseY;
+            dustPush.range = meta.range;
+            dustPush.invAtlasRes = 1.f / float(m_terrain.atlasRes);
+        }
         ParticlesDrawFrame& dustFrame = m_rendergraph->PassFrameData<ParticlesDrawFrame>(dustPass);
         dustFrame.push = dustPush;
         dustFrame.mixed = true;

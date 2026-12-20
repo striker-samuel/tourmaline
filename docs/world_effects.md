@@ -220,9 +220,15 @@ Finer texture features can disappear at that spacing. On restart the
 descent detaches the old track pages at once and releases up to 16 per
 update to spread the cost of freeing the previous run's tracks.
 
-Use `GpuLitSprites` for flakes, streaks and spray. Their
-intensity multiplies sky, sun and local lighting. They do not sample
-shadow maps. `GpuSprites` retains its emission for effects such as sparks.
+Use `GpuLitSprites` for flakes, streaks, powder and spray, and `GpuLeaves`
+for torn grass. The vertex shader evaluates sun visibility at the
+interpolated particle centre. All six vertices use that point so an
+entire flake or blade darkens together. The shader uses the same
+directional cascades and cloud cover as the ground. Full heightfield
+shadows test the ray from the airborne particle's height, even with
+volumetric fog disabled. Sky fill and local lights remain independent
+of sun visibility. Particles do not cast shadows or sample local shadow
+maps. `GpuSprites` retains its emission for effects such as sparks.
 
 Submit solved contacts through `WorldEffects::AddContact`. Set the
 surface name to match a `SurfaceContact` producer and supply the world

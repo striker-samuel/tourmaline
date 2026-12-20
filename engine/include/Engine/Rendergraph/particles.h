@@ -26,8 +26,10 @@
 //      facing quads expanded in the VS from SV_VertexID/SV_InstanceID (no
 //      vertex buffer; dead slots collapse to off-screen degenerates, so the
 //      draw is a fixed Draw(6, maxParticles) with zero CPU involvement).
-//      Additive HDR blend against the resolved HDR target, depth-tested
-//      read-only against the prepass depth. The fragment shader lights each
+//      Additive and premultiplied passes over resolved HDR, depth-tested
+//      read-only against the prepass depth. Lit sprites evaluate sun
+//      visibility at their interpolated center in the vertex shader.
+//      The fragment shader lights each
 //      particle through the Forward+ per-tile light lists — same tile
 //      fetch as default_lit_body.hlsli — plus a brute-force fallback loop
 //      when the tile lists are not fresh (deferred-shadow pipeline owns
@@ -216,27 +218,41 @@ struct ParticlesSimPush {
 };
 static_assert(sizeof(ParticlesSimPush) == 64);
 
-// Must match particles_draw.vert/frag.hlsl ParticlesDrawPush (80 bytes).
+// Must match particles_draw.vert/frag.hlsl ParticlesDrawPush (128 bytes).
 // fpTileCountX == 0 tells the fragment shader the tile lists are NOT fresh
 // this frame (deferred-shadow pipeline owns the lights): it then falls back
 // to a capped brute-force loop over the light buffer.
 struct ParticlesDrawPush {
-    uint64_t frameUniforms = 0;      // 0
-    uint64_t particles = 0;          // 8  pool BDA
-    uint64_t emitters = 0;           // 16 flight-slice emitter params BDA
-    uint64_t fpLights = 0;           // 24 ForwardPlusLightBuffer BDA
-    uint64_t fpTileCounts = 0;       // 32
-    uint64_t fpTileIndices = 0;      // 40
-    uint32_t fpTileCountX = 0;       // 48 0 = brute-force light fallback
-    uint32_t fpLightCount = 0;       // 52
-    uint32_t fpTileSize = 0;         // 56
-    uint32_t fpMaxPerTile = 0;       // 60
-    uint32_t maxParticles = 0;       // 64 instance cap for the VS guard
-    uint32_t renderMode = 0;         // 68 0 additive particles, 1 alpha ground dust
-    float interpolationAlpha = 1.0f; // 72
-    uint32_t pad2 = 0;               // 76
+    uint64_t frameUniforms = 0;             // 0
+    uint64_t particles = 0;                 // 8  pool BDA
+    uint64_t emitters = 0;                  // 16 flight-slice emitter params BDA
+    uint64_t fpLights = 0;                  // 24 ForwardPlusLightBuffer BDA
+    uint64_t fpTileCounts = 0;              // 32
+    uint64_t fpTileIndices = 0;             // 40
+    uint32_t fpTileCountX = 0;              // 48 0 = brute-force light fallback
+    uint32_t fpLightCount = 0;              // 52
+    uint32_t fpTileSize = 0;                // 56
+    uint32_t fpMaxPerTile = 0;              // 60
+    uint32_t maxParticles = 0;              // 64 instance cap for the VS guard
+    uint32_t renderMode = 0;                // 68 0 additive particles, 1 alpha ground dust
+    float interpolationAlpha = 1.0f;        // 72
+    uint32_t numCascades = 0;               // 76
+    uint64_t cascadeBuffer = 0;             // 80 per-flight split transforms
+    uint32_t shadowMapIndex = UINT32_MAX;   // 88 depth or blurred EVSM
+    uint32_t comparisonSamplerId = 0;       // 92
+    uint32_t shadowHeightSlot = UINT32_MAX; // 96
+    int32_t hfSteps = 0;                    // 100
+    float originX = 0, originZ = 0;         // 104
+    float invWorldSize = 0;                 // 112
+    float baseY = 0;                        // 116
+    float range = 0;                        // 120
+    float invAtlasRes = 0;                  // 124
 };
-static_assert(sizeof(ParticlesDrawPush) == 80);
+static_assert(sizeof(ParticlesDrawPush) == 128);
+static_assert(offsetof(ParticlesDrawPush, cascadeBuffer) == 80 &&
+              offsetof(ParticlesDrawPush, shadowHeightSlot) == 96 &&
+              offsetof(ParticlesDrawPush, invWorldSize) == 112 &&
+              offsetof(ParticlesDrawPush, invAtlasRes) == 124);
 
 inline constexpr const char* kParticlesEmitCsPath = "content/shaders/particles_emit.cs.hlsl.spv";
 inline constexpr const char* kParticlesSimCsPath = "content/shaders/particles_sim.cs.hlsl.spv";

@@ -249,7 +249,9 @@ bodies, zones and Descent.statemachine. Choose an unused destination.
 ```powershell
 python tools/forest_descent.py --base out/perf/SnowDescent --forest $project --out out/perf/ForestDescent --bin $bin
 $island = (Resolve-Path out/perf/ForestDescent).Path
-$env:TOURMALINE_PIPELINE_CACHE_DIR = "$island/.pipeline-cache"
+if (!$env:TOURMALINE_PIPELINE_CACHE_DIR) {
+    $env:TOURMALINE_PIPELINE_CACHE_DIR = "$island/.pipeline-cache"
+}
 $env:TOURMALINE_FOREST_DESCENT = "$island/zones.json"
 $env:TOURMALINE_TERRAIN_WATER = "29"
 $env:TOURMALINE_TERRAIN_HFSHADOW = "full"
@@ -279,6 +281,24 @@ timings use `--bench 9000 --disable_control --present immediate` and
 `TOURMALINE_SSR=1`. The `game` column of `[perf] sections` includes the
 course simulation and camera. The renderer reports command recording
 separately under `[perf] rg phases`.
+
+For a fullscreen recording of the 500-body run, reuse the environment
+above and start the interactive App with the following options.
+
+```powershell
+$env:TOURMALINE_DESCENT_START = "0"
+$env:TOURMALINE_SSR = "1"
+$env:TOURMALINE_CONTACT_SHADOWS_STEPS = "24"
+Push-Location $bin
+./App.exe --pak "$island/ForestDescent.pak" --no-dlss --descent-500 --fullscreen
+Pop-Location
+```
+
+Check the `[EXTENT]` line before labeling a video. Fullscreen follows
+the display mode and the recording covers the swapchain output. The
+windowed benchmark size can differ. The course loops after splashdown.
+Preserve the demo package, its zones file, camera state machines and
+the shared pipeline cache when clearing benchmark captures.
 
 Press J to switch between group tracking and panoramic framing. Set
 `TOURMALINE_DESCENT_START` to a time in seconds (e.g. 72) to advance the

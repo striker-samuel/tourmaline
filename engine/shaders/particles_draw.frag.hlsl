@@ -6,25 +6,17 @@
 // (tile index from SV_Position, min(count, perTile) entries, emitter-index
 // guard), with a particle-appropriate evaluation: Frostbite windowed
 // falloff, spot cone, wrap-around NdotL (soft volume, no hard backface),
-// no shadows (particles shade above that detail level).
+// no local shadows. Lit flakes, leaves, powder and streaks receive
+// directional shadows through the visibility in the vertex color alpha.
 //
 // When the tile lists are NOT fresh (deferred-shadow pipeline owns the
 // lights that frame: fpTileCountX == 0), the shader falls back to a capped
 // brute-force loop over the light buffer so particles stay lit in both
 // pipeline states.
 //
-// The sun is the env block's directional, evaluated unconditionally
-// (outside the F+ gating: sun-only scenes with fpLightCount == 0 light
-// too). UpdateLights builds the PBR/CSM bLights[0] straight from the same
-// frameEnv that fills FrameUniforms.env, so the env copy here IS the
-// scene sun (sunDirection.xyz = dir TO sun, sunColor.rgb * sunColor.w =
-// lux) — same wrap-around NdotL, same no-shadow policy as the F+ terms
-// (particles shade above that detail level), so interiors keep lit
-// particles even where surfaces sit in CSM shadow.
-//
-// Output is additive HDR (BlendSettings::Add in the app): premultiplied by
-// the sprite falloff alpha, sanitized to half-float range like every other
-// HDR writer.
+// The sun remains independent of the Forward+ light count. Only the
+// direct term takes sun visibility. Sky fill, local lights and emissive
+// effects keep their own contributions in shadow.
 
 #define PARTICLES_DRAW_TYPES
 #define PARTICLES_PASS // keep the scene-wide pc push out of scope
@@ -208,7 +200,7 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
     float3 sunDir = normalize(frame.env.sunDirection.xyz + 1e-9);
     float sunNdotL = saturate(dot(N, sunDir) * 0.5 + 0.5);
     lit += frame.env.sunColor.rgb
-        * (max(frame.env.sunColor.w, 0.0) * sunNdotL);
+        * (max(frame.env.sunColor.w, 0.0) * sunNdotL * IN.color.a);
 
     // Weather particles scatter incident light. Intensity is a response
     // multiplier, so even white powder goes dark in an unlit environment.

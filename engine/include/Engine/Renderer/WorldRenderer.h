@@ -1481,6 +1481,7 @@ struct AppResources {
     smvk::Holder<smvk::BufferHandle>
         directionalCascadeBuffer;                    // GpuDirectionalLightDescription per frame
     smvk::Holder<smvk::BufferHandle> fpLightsBuffer; // ForwardPlusLight * FP_MAX_LIGHTS per frame
+    smvk::LogicalBufferHandle directionalCascadeLogical{};
     smvk::LogicalBufferHandle fpLightsLogical{}; // rendergraph alias (stable: buffer never resized)
     // Decal ring (ForwardPlusDecal * FP_MAX_DECALS per flight frame):
     // rebuilt + uploaded every frame from the WORLD's decal entities

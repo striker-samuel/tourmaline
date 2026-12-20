@@ -66,7 +66,12 @@ void TestStructAbi() {
           "pt.abi.sim-wind");
     Check(sizeof(smvk::ParticlesSimPush) == 64, "pt.abi.sim-push-size");
     Check(offsetof(smvk::ParticlesSimPush, cameraX) == 48, "pt.abi.sim-push-camera");
-    Check(sizeof(smvk::ParticlesDrawPush) == 80, "pt.abi.draw-push-size");
+    Check(sizeof(smvk::ParticlesDrawPush) == 128, "pt.abi.draw-push-size");
+    const smvk::ParticlesDrawPush unshadowed{};
+    Check(unshadowed.numCascades == 0 && unshadowed.cascadeBuffer == 0 &&
+              unshadowed.shadowMapIndex == UINT32_MAX && unshadowed.hfSteps == 0 &&
+              unshadowed.shadowHeightSlot == UINT32_MAX,
+          "pt.draw.unbound-shadow-inputs");
     Check(offsetof(smvk::ParticlesDrawPush, fpTileCountX) == 48, "pt.abi.draw-push-tilecountx");
     Check(offsetof(smvk::ParticlesDrawPush, maxParticles) == 64, "pt.abi.draw-push-maxparticles");
     Check(offsetof(smvk::ParticlesEmitPush, frameSeed) == 44, "pt.abi.emit-push-frameseed");

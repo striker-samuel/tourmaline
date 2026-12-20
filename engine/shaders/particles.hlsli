@@ -117,7 +117,7 @@ struct ParticlesSimPush
     uint windHi;                                  // 60 optional wind BDA high
 };
 
-// particles_draw.vert/frag.hlsl (80 bytes). fpTileCountX == 0 tells the
+// particles_draw.vert/frag.hlsl (128 bytes). fpTileCountX == 0 tells the
 // pixel shader the Forward+ tile lists are not fresh this frame (deferred
 // shadows own the lights): it falls back to a capped brute-force loop.
 // Only the draw pair defines PARTICLES_DRAW_TYPES (the emit/sim stages
@@ -138,7 +138,17 @@ struct ParticlesDrawPush
     uint maxParticles;  // 64 VS instance guard
     uint renderMode;    // 68 0 = additive, 1 = ground dust
     float interpolationAlpha; // 72
-    uint pad2;          // 76
+    uint numCascades;   // 76
+    GPU_PTR_READ(DirectionalCascadeBuffer) cascadeBuffer; // 80
+    uint shadowMapIndex; // 88
+    uint comparisonSamplerId; // 92
+    uint shadowHeightSlot; // 96
+    int hfSteps;        // 100
+    float originX, originZ; // 104
+    float invWorldSize; // 112
+    float baseY;        // 116
+    float range;        // 120
+    float invAtlasRes;  // 124
 };
 #endif // PARTICLES_DRAW_TYPES
 
