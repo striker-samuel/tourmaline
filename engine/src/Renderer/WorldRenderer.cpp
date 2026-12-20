@@ -67,6 +67,7 @@
 
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/gpu_scene_admission.h> // GpuSceneAdmissionFailure histogram (Epoch 0)
+#include <Engine/Renderer/gpu_scene_meshlet_temporal.h>
 #include <Engine/Renderer/gpu_scene_transparent_bin.h> // stage B depth-bin push ABI + oracle
 #include <Engine/Renderer/gpu_scene_transparent_order.h> // stage B count/scan/scatter ABI + order oracle
 #include <Engine/Renderer/static_impostor_gpu.h>
@@ -12720,9 +12721,15 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                      smvk::ShaderProgram& program,
                                      smvk::CullMode cull,
                                      const smvk::MSAASettings& msaa) {
+            // The temporal G-buffer and main replay use the same mesh shader
+            // and current visibility bits. Only shade covered cutout samples
+            // at their winning depth. Keep the shader alpha test for ties.
+            auto depth = opaqueDepth;
+            if (cls >= 2u && f.maskedDepthReplay)
+                depth.depthFunc = smvk::CompareOp::Equal;
             cmd.BindRenderPipeline(program,
                                    ::tour::Empty,
-                                   opaqueDepth,
+                                   depth,
                                    noStencil,
                                    smvk::BlendSettings::Opaque(),
                                    msaa,
@@ -23226,6 +23233,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         else if (sharedSeedAvailable)
             fc.gpuSceneDepthPrimed = true;
     }
+    bool nativeSuffixDepthReady = !m_gpuSceneNativeSuffixPresent;
     bool taskTemporalActive = m_gpuSceneTaskMeshActive && m_gpuSceneTaskTemporalReady &&
                               !depthSplit && !gfxFilterOn && !cullingFrozen &&
                               m_gpuSceneTaskTemporalClearProgram.shaderCount == 1;
@@ -23627,6 +23635,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                m_gpuSceneRasterMaskedBackCount != 0,
                                                m_gpuSceneRasterMaskedDoubleSidedCount != 0,
                                                m_gpuSceneRasterProjectLitCount != 0);
+                    nativeSuffixDepthReady = remainderPrimed;
                 }
                 gpuDepthPrimed = remainderPrimed;
                 fc.gpuSceneDepthPrimed = gpuDepthPrimed;
@@ -23719,6 +23728,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // MASK cutouts share the program: the FS alpha-tests only when
     // shadingModel == Masked (Cull Back phase, like the prepass).
     // ---------------------------------------------------------------------
+    const gpu_scene::TaskDepthCoverage taskDepth{
+        taskTemporalActive, fc.gpuSceneDepthPrimed, nativeSuffixDepthReady};
     if (m_passes.motionVectors && m_viewportResources.motionVectors.Valid()) {
         const bool stableTopology =
             m_world && m_world->gpuSceneTopologyRevision == m_prevGpuSceneTopologyRevision;
@@ -23732,10 +23743,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             const char* e = std::getenv("TOURMALINE_GPU_SCENE_MOTION");
             return !e || std::strcmp(e, "0") != 0;
         }();
+        // Terrain seeds camera motion from this same depth. A mixed view
+        // also needs coverage of all indexed draws outside the meshlets.
         const bool completeTaskDepth =
-            s_gpuSceneMotion && taskTemporalActive && fc.gpuSceneDepthPrimed &&
-            m_passes.forwardPlusPrepass && !terrainDepth && !placementCount &&
-            !m_hierarchyRenderActive && !cullingFrozen && !m_gpuSceneNativeSuffixPresent &&
+            s_gpuSceneMotion && taskDepth.CoversAllGpuGeometry() && m_passes.forwardPlusPrepass &&
+            !placementCount && !m_hierarchyRenderActive && !cullingFrozen &&
             m_gpuSceneRasterLegacyCount == 0 && m_gpuSceneRasterHeldCount == 0 &&
             m_transparentMode == tour::TransparentMode::Blended && m_gpuSceneDatabaseReady &&
             m_world;
@@ -23785,7 +23797,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 // Terrain uses absolute world-space VP, including each frame's jitter.
                 // Keep the relative origin path for the GPU scene static shortcut.
                 glm::dmat4 clipToPrevClip(1.0);
-                if (!clearMotion && staticMotionOnly) {
+                if (!clearMotion && staticMotionOnly && !terrainDepth) {
                     const glm::dvec3 origin = m_cameraPositioner.cameraPosition_;
                     const glm::dmat4 currentVP =
                         glm::dmat4(frameData.viewProj) * glm::translate(origin);
@@ -24822,6 +24834,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.sceneNativeSuffix = sceneNativeSuffix;
     mainFrame.sceneGiVariant = sceneGiVariant;
     mainFrame.sceneTaskTemporalActive = sceneTaskTemporalActive;
+    mainFrame.maskedDepthReplay = taskDepth.CanMatchMaskedDepth(
+        fc.ssrGbufferWanted, mainFrame.useMsaa, m_debugView == ViewMode::Lit && !m_wireframe);
     mainFrame.sceneTaskPlan = sceneTaskPlan;
     mainFrame.sceneRasterTwoSided = sceneRasterTwoSided;
     mainFrame.sceneRasterMasked = sceneRasterMasked;

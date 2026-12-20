@@ -4490,6 +4490,7 @@ class WorldRenderer : public IRenderer {
         bool sceneNativeSuffix = false;
         uint32_t sceneGiVariant = 0;
         bool sceneTaskTemporalActive = false;
+        bool maskedDepthReplay = false;
         tour::gpu_scene::TaskMeshDispatchPlan sceneTaskPlan{};
         bool sceneRasterTwoSided = false;
         bool sceneRasterMasked = false;
