@@ -59,6 +59,7 @@
 #include <Engine/Memory/memory.h>
 #include <Engine/Profile/aftermath_sdk.h>
 #include <Engine/Profile/profile.h>
+#include <Engine/RHI/compute_capabilities.h>
 #include <Engine/RHI/swapchain.h>
 #include <Engine/RHI/vulkan_layer_filter.h>
 #include <Engine/Renderer/mesh.h> // ValidateVertexLayout (pipeline build)
@@ -152,6 +153,7 @@ static bool g_primitiveQueriesEnabled = false;
 // captured at device creation. The task-dispatch X/Y grid is sized from
 // maxTaskWorkGroupCount; the old hardcoded 1024x1024 silently zeroed the
 // dispatch (y > maxY) on scenes exceeding 1M task groups.
+static smvk::ComputeCapabilities g_computeCapabilities{};
 static smvk::MeshShaderLimits g_meshShaderLimits{};
 static bool g_rayQueriesSupported = false;
 static bool g_opacityMicromapsSupported = false;
@@ -2610,6 +2612,22 @@ bool smvk::VulkanCore::Init() {
 
         vkGetPhysicalDeviceFeatures2(physicalDevice_, &vkFeatures10_);
         vkGetPhysicalDeviceProperties2(physicalDevice_, &vkPhysicalDeviceProperties2_);
+        {
+            const auto& limits = vkPhysicalDeviceProperties2_.properties.limits;
+            const auto& subgroups = vkPhysicalDeviceVulkan11Properties_;
+            const auto ops = subgroups.subgroupSupportedOperations;
+            g_computeCapabilities = {
+                .maxThreads = limits.maxComputeWorkGroupInvocations,
+                .maxWidth = limits.maxComputeWorkGroupSize[0],
+                .sharedBytes = limits.maxComputeSharedMemorySize,
+                .subgroupWidth = subgroups.subgroupSize,
+                .minSubgroupWidth = vkPhysicalDeviceVulkan13Properties_.minSubgroupSize,
+                .maxSubgroupWidth = vkPhysicalDeviceVulkan13Properties_.maxSubgroupSize,
+                .computeSubgroups = (subgroups.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0,
+                .basic = (ops & VK_SUBGROUP_FEATURE_BASIC_BIT) != 0,
+                .ballot = (ops & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0,
+                .arithmetic = (ops & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0};
+        }
         // Capture the selected device's name for smvk::ActiveDeviceName()
         // (the stats HUD's GPU line) — straight off the properties query
         // above, the ACTUAL picked device.
@@ -3298,6 +3316,7 @@ inline smvk::VulkanCore::~VulkanCore() {
     g_meshShaderSupported = false;
     g_meshQueriesEnabled = false;
     g_primitiveQueriesEnabled = false;
+    g_computeCapabilities = {};
     g_meshShaderLimits = {};
     g_rayQueriesSupported = false;
     g_opacityMicromapsSupported = false;
@@ -16369,6 +16388,9 @@ uint32_t smvk::CountedIndirectLimit() {
 }
 bool smvk::SupportsMeshShaders() {
     return g_meshShaderSupported;
+}
+const smvk::ComputeCapabilities& smvk::GetComputeCapabilities() {
+    return g_computeCapabilities;
 }
 const smvk::MeshShaderLimits& smvk::GetMeshShaderLimits() {
     return g_meshShaderLimits;

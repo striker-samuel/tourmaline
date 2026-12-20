@@ -132,6 +132,63 @@ normal devices without a GPU. Compile the backend query and shader variants.
 Exercise the production selection path and verify that the fallback shader
 does not require the missing feature.
 
+### Production policy
+
+Vulkan copies compute limits, subgroup operations, stage support and the
+default and supported range of widths from the selected physical device.
+The [RHI snapshot](../engine/include/Engine/RHI/compute_capabilities.h)
+is reset at device teardown. The engine's
+[work scan policy](../engine/include/Engine/Renderer/algorithm_profile.h)
+selects the first stage of GPU Scene's three-dispatch work prefix. The
+group and add stages stay identical. All three renderer loading sites use
+the same selection. The first request logs the choice and its reason.
+
+| Condition in priority order | Outcome |
+| --- | --- |
+| Fewer than 256 invocations, X limit below 256 or less than 1024 shared bytes | Leave the parallel chain unavailable. Existing readiness checks handle the missing programs. |
+| Missing compute subgroup support, basic, ballot or arithmetic operations | Shared scan |
+| Fewer than 1032 shared bytes or default width outside 32, 64 and 128 | Shared scan |
+| Remaining devices | Wave scan. If loading that module fails, try the shared scan. |
+
+The width cutoff is an initial heuristic to keep full waves per group at
+eight or fewer. No pipeline requests a fixed subgroup size. The model
+applies specifically to this work prefix. Other passes retain their own
+requirements. CPU SIMD dispatch continues to select among available CPU
+instruction sets independently.
+
+The [wave implementation](../engine/shaders/gpu_wave_prefix.hlsli)
+reserves one contiguous input interval per active wave using a shared
+counter. A lane reads and writes by its assigned index. Wave arrival order
+therefore changes which physical thread handles each element and leaves
+the logical order intact. Each wave stores its total at its first logical
+slot and zeroes the rest. The minimum power-of-two divisor of all active
+populations divides every starting slot. Adding preceding totals at that
+stride covers every earlier wave, including for a partial or mixed group.
+The stride can fall to one. The final logical lane publishes the block
+sum. Inactive rows contribute zero. Scratch costs 256 words plus two
+control words. The shared implementation uses only the 256 words.
+
+### Reproduce the headless checks
+
+From the repository root with C++20, DXC and SPIRV-Tools available, run
+
+```powershell
+cmake -S tests/simd -B out/simd -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/simd --parallel 1
+ctest --test-dir out/simd --output-on-failure
+python tools/check_hlsl_gpu_tables.py
+python -m unittest discover -s tools/tests -p "test_shader_interfaces.py" -v
+```
+
+With a full engine build, build `ShaderBindingTests` and run the
+`shader_binding_policy` and `engine_shader_bindings` CTest cases.
+The HLSL check compares both scan interfaces, rejects any subgroup
+dependency in the shared scan and checks required wave capabilities.
+The [device model tests](../tests/simd/test_algorithm_profile.cpp)
+cover limited devices, missing operations, full and irregular waves,
+shuffled arrival order, empty tails and unsigned wraparound. Hardware
+execution and performance measurements are separate rollout gates.
+
 ## Rollout and measurement
 
 Each change has its own commit. Revert in reverse order when dependencies

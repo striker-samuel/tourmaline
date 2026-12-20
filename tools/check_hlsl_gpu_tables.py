@@ -9,6 +9,11 @@ import re
 import subprocess
 import tempfile
 
+if __package__:
+    from .compare_shader_interfaces import interface
+else:
+    from compare_shader_interfaces import interface
+
 
 ROOT = Path(__file__).resolve().parents[1]
 STARTER = ROOT / "templates/gpu_table/resolve.cs.hlsl"
@@ -43,6 +48,19 @@ def verify(args, temp):
         return subprocess.check_output([args.spirv_dis, str(binary)], text=True)
 
     for opt in ("-Od", "-O3"):
+        signatures = []
+        for name in ("block", "wave"):
+            prefix = compile_shader(ROOT / f"engine/shaders/gpu_scene_work_prefix_{name}.cs.hlsl", opt)
+            raw = subprocess.check_output([args.spirv_dis, "--raw-id", str(binary)], text=True)
+            signatures.append(interface(raw))
+            require(("OpGroupNonUniform" in prefix) == (name == "wave"),
+                    f"Unexpected subgroup requirement for {name} work scan")
+            if name == "wave":
+                groups = set(re.findall(r"OpCapability (GroupNonUniform\w*)", prefix))
+                require("GroupNonUniformArithmetic" in groups and "GroupNonUniformBallot" in groups
+                        and groups <= {"GroupNonUniform", "GroupNonUniformArithmetic",
+                                       "GroupNonUniformBallot"}, f"Unexpected wave capabilities: {groups}")
+        require(signatures[0] == signatures[1], "Work scan variants disagree on resource layout")
         algorithms = compile_shader(STARTER.with_name("algorithms.cs.hlsl"), opt)
         require("OpControlBarrier" in algorithms and "OpGroupNonUniform" not in algorithms,
                 "Portable algorithms need shared barriers and no subgroup operations")

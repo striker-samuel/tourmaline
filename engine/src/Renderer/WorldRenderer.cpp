@@ -88,6 +88,7 @@
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/RHI/gpu_data.h>
+#include <Engine/Renderer/algorithm_profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Renderer/decal_gpu_records.h>
 #include <Engine/Renderer/light_gpu_records.h>
@@ -610,6 +611,59 @@ bool WorldRenderer::RefreshTerrainSource() {
     m_context->FlushUploads();
     InvalidateGpuPlacementTerrain();
     return true;
+}
+
+void WorldRenderer::EnsureGpuSceneWorkScanPrograms() {
+    if (m_gpuSceneWorkScanPrograms[0].shaderCount && m_gpuSceneWorkScanPrograms[1].shaderCount &&
+        m_gpuSceneWorkScanPrograms[2].shaderCount)
+        return;
+    const auto& caps = smvk::GetComputeCapabilities();
+    const auto profile = SelectWorkScan(caps);
+    const bool log = !m_workScanProfileLogged;
+    m_workScanProfileLogged = true;
+    if (log)
+        std::fprintf(stderr,
+                     "[GpuSceneWork] scan=%s subgroup=%u range=%u..%u shared=%u (%s)\n",
+                     profile.BlockShader() ? profile.BlockShader() : "unavailable",
+                     caps.subgroupWidth, caps.minSubgroupWidth, caps.maxSubgroupWidth,
+                     caps.sharedBytes, profile.reason);
+    if (profile.path == WorkScanPath::Unavailable)
+        return;
+
+    auto load = [&](uint32_t slot, const char* path) {
+        try {
+            auto bytes = tour::Read(path);
+            auto module = m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
+            if (!module.empty()) {
+                m_gpuSceneWorkScanModules[slot] = std::move(module);
+                smvk::Shader cs{.module = m_gpuSceneWorkScanModules[slot],
+                                .entryPoint = "mainCS",
+                                .stage = smvk::ShaderStage::Compute};
+                m_gpuSceneWorkScanPrograms[slot] = {.shaders = {cs}, .shaderCount = 1};
+                return true;
+            }
+        } catch (const std::exception& e) {
+            if (log)
+                std::fprintf(stderr, "[GpuSceneWork] %s: %s\n", path, e.what());
+        }
+        return false;
+    };
+    const char* paths[] = {profile.BlockShader(),
+                           "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
+                           "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
+    for (uint32_t i = 0; i < 3u; ++i) {
+        if (m_gpuSceneWorkScanPrograms[i].shaderCount || load(i, paths[i]))
+            continue;
+        if (i == 0 && profile.path == WorkScanPath::Wave) {
+            if (log)
+                std::fprintf(stderr, "[GpuSceneWork] trying shared scan after wave load failure\n");
+            if (load(i, WorkScanProfile::SharedBlock))
+                continue;
+        }
+        if (log)
+            std::fprintf(stderr, "[GpuSceneWork] parallel work scan unavailable\n");
+        return;
+    }
 }
 
 void WorldRenderer::Configure(WorldRendererConfig passes) {
@@ -20335,27 +20389,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             } catch (...) {
                             }
                         }
-                        static constexpr const char* prodScanPaths[3] = {
-                            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-                            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-                            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-                        for (uint32_t i = 0; i < 3u; ++i) {
-                            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                                continue;
-                            try {
-                                auto bytes = tour::Read(prodScanPaths[i]);
-                                m_gpuSceneWorkScanModules[i] = m_context->CreateShaderModule(
-                                    std::move(bytes), "gpuSceneWorkScanCS");
-                                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                                    .entryPoint = "mainCS",
-                                                    .stage = smvk::ShaderStage::Compute};
-                                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs},
-                                                                     .shaderCount = 1};
-                                }
-                            } catch (...) {
-                            }
-                        }
+                        EnsureGpuSceneWorkScanPrograms();
                     }
                     if (tryFused && m_gpuSceneCompactPrograms[0].shaderCount == 1 &&
                         m_gpuSceneCompactPrograms[1].shaderCount == 1 &&
@@ -20595,26 +20629,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             } catch (...) {
             }
         }
-        static constexpr const char* scanPaths[3] = {
-            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-        for (uint32_t i = 0; i < 3u; ++i) {
-            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                continue;
-            try {
-                auto bytes = tour::Read(scanPaths[i]);
-                m_gpuSceneWorkScanModules[i] =
-                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
-                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                    .entryPoint = "mainCS",
-                                    .stage = smvk::ShaderStage::Compute};
-                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
-                }
-            } catch (...) {
-            }
-        }
+        EnsureGpuSceneWorkScanPrograms();
         const bool chainProgramsReady = m_gpuSceneWorkScanPrograms[0].shaderCount == 1 &&
                                         m_gpuSceneWorkScanPrograms[1].shaderCount == 1 &&
                                         m_gpuSceneWorkScanPrograms[2].shaderCount == 1 &&
@@ -20898,32 +20913,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 }
             }
         }
-        static constexpr const char* scanPaths[3] = {
-            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-        for (uint32_t i = 0; i < 3u; ++i) {
-            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                continue;
-            try {
-                auto bytes = tour::Read(scanPaths[i]);
-                m_gpuSceneWorkScanModules[i] =
-                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
-                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                    .entryPoint = "mainCS",
-                                    .stage = smvk::ShaderStage::Compute};
-                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
-                }
-            } catch (...) {
-                static bool logged = false;
-                if (!logged) {
-                    std::fprintf(stderr,
-                                 "[GpuSceneRaster] parallel work scan unavailable; fallback\n");
-                    logged = true;
-                }
-            }
-        }
+        EnsureGpuSceneWorkScanPrograms();
         static constexpr const char* indirectPaths[2] = {
             "content/shaders/gpu_scene_indirect_args.cs.hlsl.spv",
             "content/shaders/gpu_scene_indirect_verify.cs.hlsl.spv"};

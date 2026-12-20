@@ -13,7 +13,8 @@ else()
 endif()
 
 # The same tests can also build standalone from tests/simd.
-add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp simd/test_shared_rules.cpp simd/test_algorithms.cpp)
+add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp simd/test_shared_rules.cpp simd/test_algorithms.cpp
+    simd/test_algorithm_profile.cpp)
 target_link_libraries(SimdTests PRIVATE engine)
 target_include_directories(SimdTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/src/Utils/simd")
 add_test(NAME simd_tests COMMAND SimdTests)
