@@ -132,6 +132,42 @@ float4 mainPS(WaterIn input) : SV_Target0
     float3 L = normalize(env.sunDirection.xyz + 1e-9f);
     float t = frame.time;
     float footprint = max(length(ddx(p)), length(ddy(p)));
+    [branch] if (pcT.waterModel == WATER_SWASH)
+    {
+        // World-anchored, procedural foam texture. The swash advances and
+        // breaks into smaller bubbles before the following wave arrives.
+        t *= input.flow.w;
+        float band = input.river.z;
+        float2 coast = input.river.xy;
+        float swell = TerrainGrain(coast, footprint, 13.f, float2(.8f,.6f)).x;
+        // Two oblique wave trains break at different points along the
+        // contour. The slower swell leaves gaps between groups of breakers.
+        float wave = sin(t * 1.65f - dot(coast, float2(.13f,.073f)) + swell * 4.f);
+        float set = sin(t * .71f + dot(coast, float2(.053f,-.092f)) - swell * 2.f);
+        float strength = smoothstep(-.85f,.55f,set + .45f * swell);
+        float runup = .5f + .36f * wave + .14f * set;
+        float lace = TerrainGrain(p + .34f * runup, footprint, 1.3f, float2(.6f,-.8f)).x;
+        float bubbles = TerrainGrain(p - .16f * runup, footprint, .34f, float2(.96f,.28f)).x;
+        float patches = TerrainGrain(p, footprint, 4.7f, float2(.28f,.96f)).x;
+        float across = band + .26f * patches + .19f * lace + .1f * bubbles;
+        float front = .21f + .36f * runup + .19f * strength + .11f * swell;
+        float ridge = 1.f - smoothstep(.024f,.11f,abs(across - front));
+        float froth = (1.f - smoothstep(.12f,front,across)) *
+                      smoothstep(-.28f,.22f,lace + .66f * bubbles + .12f);
+        float breakup = smoothstep(-.37f,.14f,patches + .24f * lace + .33f * strength);
+        float alpha = max(.81f * ridge, froth) * breakup * lerp(.28f,1.f,strength) * input.river.w *
+                      smoothstep(0,.12f,band) * (1.f-smoothstep(.78f,1.f,band));
+        float3 fogHdr;
+        float fogDensity;
+        float3 up = float3(0,1,0);
+        float3 sky = EnvSurfaceLighting(P, up, frame, fogHdr, fogDensity);
+        float visibility = TerrainSunVisibility(P, up, L, input.pos.xy);
+        if (onMap && pcT.hfShadow >= 2 && L.y > 0 && visibility > 0)
+            visibility = min(visibility, TerrainRaymarchShadow(uv, P.y, L, distanceToEye));
+        float3 light = sky + env.sunColor.rgb * (max(env.sunColor.w,0) * saturate(L.y) * visibility * kInvPi);
+        float fog = ComputeFogFactorDensity(distanceToEye, P.y, env, fogDensity);
+        return float4(SanitizeHdr(lerp(input.flow.rgb * float3(.71f,.79f,.78f) * light, fogHdr, fog)), saturate(alpha));
+    }
     float2 slope = 0;
     float2 swellSlope = 0;
     float foam = 0;
@@ -167,6 +203,8 @@ float4 mainPS(WaterIn input) : SV_Target0
     }
     else if (ocean)
     {
+        float4 waves = asfloat(pcT.reliefSettings);
+        t *= waves.x;
         float3 wind = TerrainGrain(p - t * float2(1.7f, 3.8f), footprint, 94.0f, float2(0.96f,0.28f));
         float3 swell = TerrainGrain(p - t * float2(3.2f, 2.4f), footprint, 19.0f, float2(0.8f,0.6f));
         float3 chop = TerrainGrain(p - t * float2(0.7f, 1.5f), footprint, 1.35f, float2(0.6f,-0.8f));
@@ -178,9 +216,11 @@ float4 mainPS(WaterIn input) : SV_Target0
               + 0.032f * Wave(sea, footprint * 2.1f, float2(-0.6f,0.8f), 4.3f, t, 2.4f * chop.x)
               + 0.068f * Ripple(p, footprint, float2(0.12, 0.99), 0.73f, 0.81f, t)
               + 0.065f * Ripple(p, footprint, float2(0.87, 0.49), 0.22f, 0.53f, t);
+        slope = waves.y * swellSlope + waves.z * (slope - swellSlope);
+        swellSlope *= waves.y;
         float surf = (1.0f - smoothstep(0.3f, 3.2f, depth)) * smoothstep(0.0f, 0.25f, depth);
         float crest = 0.5f * swell.x + 0.65f * chop.x + length(slope);
-        foam = max(surf * smoothstep(0.06f, 0.46f, crest), smoothstep(0.56f, 0.74f, crest));
+        foam = saturate(waves.w * max(surf * smoothstep(0.06f, 0.46f, crest), smoothstep(0.56f, 0.74f, crest)));
     }
     else
     {

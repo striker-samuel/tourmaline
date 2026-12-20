@@ -24,6 +24,7 @@ struct RiverSegments { RiverSegment items[65536]; };
 static const uint WATER_LAKE = 0u;
 static const uint WATER_OCEAN = 1u;
 static const uint WATER_RIVER = 2u;
+static const uint WATER_SWASH = 3u;
 #else
 struct TerrainGrassBatches { uint4 batches[1024]; };
 #endif
@@ -46,7 +47,12 @@ struct TerrainPushBlock
     uint64_t tracks;
 #endif
 #endif
+#if defined(TERRAIN_GRASS) || defined(TERRAIN_WATER)
+    uint64_t surfaceAddress;
+    uint64_t windVolumes;
+#else
     uint4 reliefSlots;
+#endif
     uint4 reliefSettings; // mode, editor overlay, overview slot, terrain-only contact slot
     GPU_PTR_READ(FrameUniforms) frameUniforms;
     GPU_PTR_READ(LightBuffer) bLights;

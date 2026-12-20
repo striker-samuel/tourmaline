@@ -180,6 +180,8 @@ StyleCopReport.xml
 *_h.h
 *.ilk
 *.meta
+# Source identities for the reusable procedural graph assets.
+!/tools/procedurals/*.procedural.meta
 *.obj
 *.iobj
 *.pch

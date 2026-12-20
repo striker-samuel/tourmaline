@@ -82,12 +82,14 @@
 
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldPartition scene provider)
 #include <Engine/App/world_snapshot.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Utils/shader_hot_reload.h> // the frame-tick consume (the hot-reload seam)
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/Utils/texture_loader.h>
@@ -3088,6 +3090,33 @@ bool WorldRenderer::onAttach() {
     // Auto-load the prespecified baked placement instancers the world loader
     // registered (::tour::World::LoadBakedPlacement) — one runtime per cloud, no
     // per-app placement wiring.
+    if (const auto& fx = m_world->terrainSource.effects) {
+        if (m_passes.worldEffects && !m_headlessPins.terrainPinned)
+            m_passes.terrain = true;
+        fx->ApplyLight(m_world->m_hierarchy);
+        auto& clock = m_settings.TimeOfDay();
+        if (!clock.enabled && fx->daySeconds > 0 && m_headlessPins.probeSweep.empty()) {
+            clock.enabled = clock.playing = true;
+            clock.daySeconds = fx->daySeconds;
+            clock.hour = std::fmod(
+                fx->startHour + m_headlessPins.descentStart * 24.f / fx->daySeconds, 24.f);
+        }
+        if (!m_terrain.waterLevel)
+            m_terrain.waterLevel = fx->water;
+        if (fx->ecotopes.snowLine > 0 && !m_terrain.tracks) {
+            m_terrain.tracks = std::make_shared<TerrainTracks>();
+            m_terrain.tracks->snowLine = fx->ecotopes.snowLine;
+            m_terrain.tracks->bumpHeight = fx->bumps;
+        }
+        const auto& map = fx->ecotopes;
+        std::fprintf(stderr,
+                     "[WorldEffects] %zu graphs, %zu sprite, %zu wind, %zu mesh, %zu foam routes\n",
+                     map.procedurals.size(),
+                     map.spriteCount,
+                     map.fieldCount,
+                     map.meshCount,
+                     map.foamCount);
+    }
     LoadBakedPlacementsFromWorld();
     LoadTerrainPlacement();
     if (m_passes.volumetric && m_world->channels) {
@@ -3669,6 +3698,11 @@ bool WorldRenderer::onAttach() {
             else if (!m_terrain.EnsureWaterShaders(*m_context)) {
                 std::cerr << "[WorldRenderer] terrain water shaders unavailable\n";
                 m_terrain.waterLevel.reset();
+            } else if (const auto& fx = m_world->terrainSource.effects;
+                       m_terrain.waterLevel && fx && fx->ecotopes.UsesShoreline()) {
+                // Coast blocks can first enter view well into a flight. Compile
+                // the contour kernel here, before recording the first frame.
+                m_rendergraph->PrecompileComputePipeline(m_terrain.shorelineProgram);
             }
         } else {
             std::cerr << "[WorldRenderer] terrain pass on but the pak "
@@ -3940,6 +3974,12 @@ void WorldRenderer::onDetach() {
     m_cloudShape = {};
     if (m_terrain.detail) {
         m_terrain.ReleasePatchBindings(*m_rendergraph);
+        m_terrain.surfaces.reset();
+        m_terrain.windVolumes.Clear();
+        m_terrain.surfaceWind = {};
+        m_terrain.waves = glm::vec4(1.f);
+        m_terrain.waveSpray = false;
+        m_terrain.tracks.reset();
         m_terrain.Destroy();
         m_terrain.DestroyShaders();
         m_terrainGeometry = {};
@@ -7069,7 +7109,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.cameraOriginLow = camOrigin.low;
     }
 
-    data.time = static_cast<float>(m_renderTiming.shaderTimeSeconds);
+    // Keep cloud and wave phase identical across all six views.
+    data.time = m_headlessPins.probeSweep.empty()
+                    ? static_cast<float>(m_renderTiming.shaderTimeSeconds)
+                    : 0.f;
     data.viewportSize = {width_, height_};
     data.invViewportSize = {1.0f / width_, 1.0f / height_};
 
@@ -9647,6 +9690,9 @@ void WorldRenderer::ResolveSceneLights() {
     if (m_world->m_hierarchy.envAuthored) {
         const tour::SceneEnv& se = m_world->m_hierarchy.environment;
         PushVolumetricEnv(se);
+        // Explicit world weather opts in before the run overrides below.
+        if (const auto& fx = m_world->terrainSource.effects; fx && !fx->daylight.is_null())
+            m_volumetricEnabled = se.fogQuality == 2 && se.volumetrics > 0.f;
         // Postfx look seed (bloom/tonemap/exposure/AO/SSR/motion
         // blur/DOF/AA/cubemap - the ::tour::App panels' settings): from the
         // RENDER SETTINGS (the split look - ::tour::TransformHierarchy::renderSettings;
@@ -10801,11 +10847,76 @@ void WorldRenderer::SpawnParticleBurst(const glm::vec3& pos,
     m_particleBursts.push_back(std::move(burst));
 }
 
-uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam) {
+static void EvaluateWorldEffects(const World& world,
+                                 const WorldEffects& fx,
+                                 glm::vec3 eye,
+                                 float time,
+                                 ProceduralFrame& frame,
+                                 smvk::terrain::TerrainField& terrain) {
+    using Wind = tour::worldchannels::WindChannel;
+    using Program = tour::ProceduralProgram;
+    const auto& channels = world.channels;
+    const auto* wind = channels ? channels->Get<Wind>(Wind::Id) : nullptr;
+    const auto& src = world.terrainSource;
+    const auto& m = src.hfield.meta;
+    const smvk::terrain::MaskSet masks{
+        &src.masks, smvk::terrain::BlocksPerAxis(m), 256, src.maskPages};
+    const auto bodies = std::span(fx.motion).first(std::min(fx.bodyCount, fx.motion.size()));
+    // A stable source for a single moving box regardless of body count.
+    const auto anchor = std::max_element(
+        bodies.begin(), bodies.end(), [](auto& a, auto& b) { return a.radius < b.radius; });
+    const float speed = bodies.empty() ? 0.f : glm::length(anchor->velocity);
+    struct Sample {
+        glm::vec3 center;
+        Program::Inputs inputs;
+        std::array<float, MapEcotopes::Count> weights{};
+    };
+    auto sample = [&](glm::vec3 p) {
+        Sample s{p, {time, 1.f, wind ? wind->Velocity(p.x, p.z, time) : glm::vec2(0), speed, 0}};
+        if (p.x >= m.originX && p.x < m.originX + m.worldSize && p.z >= m.originZ &&
+            p.z < m.originZ + m.worldSize) {
+            s.inputs.height = smvk::terrain::SampleHeight(src.hfield, p.x, p.z);
+            s.weights = fx.ecotopes.Weights(
+                smvk::terrain::SampleMaskRGBA(masks, m, m.worldSize, p.x, p.z), s.inputs.height);
+        }
+        return s;
+    };
+    const auto camera = sample(eye);
+    const auto moving = bodies.empty() ? camera : sample(anchor->center);
+    frame.Clear();
+    for (const auto& binding : fx.ecotopes.procedurals) {
+        auto site = [&](const Sample& s) {
+            tour::ProceduralFrame::Site result{s.center, s.inputs};
+            if (binding.slot != MapEcotopes::Count)
+                result.inputs.weight = s.weights[binding.slot];
+            return result;
+        };
+        if (!frame.Append(binding.program, site(camera), site(moving), bodies, binding.slot))
+            throw std::runtime_error("invalid procedural frame budget");
+    }
+    terrain.windVolumes = frame.wind;
+    terrain.surfaceWind = camera.inputs.wind;
+    terrain.waves = frame.Waves();
+    terrain.waveSpray = false;
+    for (size_t i = 0; i < frame.spriteCount; ++i) {
+        auto& row = frame.sprites[i];
+        if (row.life.w == float(smvk::kParticleShape_Shore)) {
+            terrain.waveSpray = true;
+            row.position.y = terrain.waterLevel.value_or(0.f);
+        }
+    }
+    if (fx.ecotopes.meshCount || fx.ecotopes.foamCount)
+        terrain.surfaces = frame.surfaces;
+}
+
+uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
+                                        float dt,
+                                        const glm::vec3& cam,
+                                        std::span<const smvk::ParticleEmitterGpu> weather) {
     smvk::Particles& ps = m_viewportResources.particles;
     if (!ParticlesActive())
         return 0;
-    if (m_particleDemo.emitters.empty() && m_externalParticleEmitters.empty() &&
+    if (weather.empty() && m_particleDemo.emitters.empty() && m_externalParticleEmitters.empty() &&
         m_particleBursts.empty())
         return 0;
     // Optick: the CPU emitter update (ambient recentering, burst
@@ -10840,6 +10951,8 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame, float dt, const g
     } else {
         rows.assign(m_particleDemo.emitters.begin(), m_particleDemo.emitters.end());
     }
+    // Weather keeps stable slots, including zero-weight sites.
+    rows.insert(rows.end(), weather.begin(), weather.end());
     // Graph-authored sources reserve stable slots after demo emitters.
     // Never overwrite the built-in indices used by ambient presets.
     for (const auto& e : m_externalParticleEmitters) {
@@ -10881,8 +10994,13 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
         return true;
     if (!m_context || !m_rendergraph || !m_swapchain)
         return false;
-    const bool spriteRequested = m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
-                                 !m_externalParticleEmitters.empty() || !m_particleBursts.empty();
+    // A world with GPU shoreline producers needs this frame's contour, so
+    // submit its sprite pool in the graph alongside the terrain instead.
+    const bool worldSprites = m_passes.terrain && m_world && m_world->terrainSource.effects &&
+                              m_world->terrainSource.effects->ecotopes.spriteCount;
+    const bool spriteRequested =
+        !worldSprites && (m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
+                          !m_externalParticleEmitters.empty() || !m_particleBursts.empty());
     const bool meshRequested =
         !m_externalMeshParticleEmitters.empty() || m_meshParticleTailSeconds > 0.0f;
     if (!spriteRequested && !meshRequested)
@@ -14792,8 +14910,8 @@ void WorldRenderer::EnsureCaptureTarget(smvk::Extent2D extent) {
             m_scopedFrames.reserve(kScopedCaptureFrames);
         }
     }
-    if (!m_captureImage.empty() && m_captureExtent.width == extent.width &&
-        m_captureExtent.height == extent.height)
+    if (!m_captureImage.empty() && m_captureLinear == !m_radiancePath.empty() &&
+        m_captureExtent.width == extent.width && m_captureExtent.height == extent.height)
         return;
     if (!m_captureLogical.empty()) {
         m_rendergraph->FreeImageView(m_captureLogical);
@@ -14803,7 +14921,8 @@ void WorldRenderer::EnsureCaptureTarget(smvk::Extent2D extent) {
     m_captureImage = {};
     smvk::ImageCreateInfo ci{};
     ci.extent = {extent.width, extent.height, 1};
-    ci.format = smvk::Format::RGBA8_SRGB; // same store path as the swapchain
+    m_captureLinear = !m_radiancePath.empty();
+    ci.format = m_captureLinear ? smvk::Format::RGBA32_Float : smvk::Format::RGBA8_SRGB;
     ci.usage = smvk::ImageUsage::ColorAttachment | smvk::ImageUsage::TransferSrc;
     ci.mipLevels = 1;
     ci.arrayLayers = 1;
@@ -16769,7 +16888,7 @@ void WorldRenderer::RunTransparentBinValidation(uint32_t frameIndex,
 void WorldRenderer::PollCaptureReadback() {
     if (!m_captureReadbackPending)
         return;
-    if (m_deferBenchmarkCapture && m_captureAtFrame >= 0 &&
+    if (m_radiancePath.empty() && m_deferBenchmarkCapture && m_captureAtFrame >= 0 &&
         m_frameCounter >= uint64_t(m_captureAtFrame) && !m_snapshotSequence.Enabled() &&
         !m_giExportIrradianceArmed && !m_giExportSpecularArmed && !m_giExportConstantArmed &&
         !m_giExportEnvSpecArmed && !m_giExportRawEnvSpecArmed && !m_giExportInitSpecArmed &&
@@ -16779,7 +16898,20 @@ void WorldRenderer::PollCaptureReadback() {
     // landed - safe to stall for the readback.
     m_captureReadbackPending = false;
     m_host.WaitForDeviceIdle();
-    if (m_scopedCapture && !m_scopedFrames.empty()) {
+    if (!m_radiancePath.empty()) {
+        std::vector<float> pixels(size_t(m_captureExtent.width) * m_captureExtent.height * 4);
+        const auto bytes = pixels.size() * sizeof(float);
+        if (!m_captureLinear ||
+            !m_context->DownloadDataFromImage(
+                m_captureImage, smvk::ImageLayout::ColorAttachmentOptimal, pixels.data(), bytes))
+            throw std::runtime_error("linear probe readback failed");
+        std::ofstream out(m_radiancePath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(pixels.data()), std::streamsize(bytes));
+        out.close();
+        if (!out)
+            throw std::runtime_error("failed to write probe face " + m_radiancePath);
+        m_radiancePath.clear();
+    } else if (m_scopedCapture && !m_scopedFrames.empty()) {
         ExportScopedSnapshotBatch();
     } else if (m_sequenceReadbackPending) {
         m_sequenceReadbackPending = false;
@@ -18013,8 +18145,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     auto& clock = m_settings.TimeOfDay();
     daynight::Advance(clock, m_renderTiming.shaderDeltaSeconds);
     const bool bakingSun = m_ddgiSolarBake && (!m_ddgiBakeAutoStarted || m_ddgiBakeEnabled);
-    const auto lighting =
-        bakingSun ? gi::BakeSun(m_ddgiSolarBake->key) : daynight::Evaluate(clock, m_giBlendAlpha);
+    const auto lighting = !m_headlessPins.probeSweep.empty() ? gi::BakeSun(m_probeSweepKey)
+                          : bakingSun ? gi::BakeSun(m_ddgiSolarBake->key)
+                                      : daynight::Evaluate(clock, m_giBlendAlpha);
     if (lighting.active != m_clockLighting.active ||
         (lighting.active &&
          (std::abs(lighting.daylight - m_clockLighting.daylight) > .3f ||
@@ -18073,7 +18206,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             frameEnv.fogMode = 1; // exp2 analytic fallback
     }
     // Publish the same resident set to the frame fallback, tile cull and light buffer.
-    UpdateCubemapStreaming(m_cameraPositioner.cameraPosition_);
+    UpdateCubemapStreaming(m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_));
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
     const auto hitchUniforms = hitchTick();
     const smvk::GpuDirectionalLightDescription dirLight = UpdateLights(fb.frameIndex, frameEnv);
@@ -19308,9 +19441,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const auto rfT1 = bench_clk::now();
 
     // ------------------------------------------------------------------
-    // GPU simulation was submitted by the host before this frame. Only
-    // visibility and draw work belongs to this graph.
-    const bool particlesRun = ParticlesActive() && m_spriteParticlesSubmitted;
+    // Ordinary game particles use the host step. Map producers also consume
+    // the current frame's GPU contours, below, without a blocking submit.
+    bool particlesRun = ParticlesActive() && m_spriteParticlesSubmitted;
+    uint32_t particleFlight = 0;
     auto& meshPs = m_viewportResources.meshParticles;
     m_meshParticlesReady = false;
     const auto& particlePalette = m_placementBindings.front();
@@ -19396,6 +19530,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Otherwise an uncropped water plane can use it directly in Main.
     smvk::PlanarReflectionSettings waterSettings{};
     const bool terrainActive = m_passes.terrain && m_terrainEnabled && m_terrain.valid;
+    ProceduralFrame weather;
+    if (terrainActive && m_world->terrainSource.effects)
+        EvaluateWorldEffects(*m_world,
+                             *m_world->terrainSource.effects,
+                             frameData.cameraPos,
+                             frameData.time,
+                             weather,
+                             m_terrain);
     m_terrain.spatialWater = frameData.worldPalette.Varies(worldchannels::PaletteBank::Water) ||
                              frameData.worldPalette.Varies(worldchannels::PaletteBank::Shallows);
     if (terrainActive) {
@@ -19413,6 +19555,53 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  fb.frameIndex,
                                  warmTerrain ? &m_settings.warmup_.viewProjection : nullptr,
                                  m_settings.Water());
+    }
+    if (weather.spriteCount && m_headlessPins.probeSweep.empty() && m_passes.particles &&
+        m_particlesEnabled) {
+        auto& ps = m_viewportResources.particles;
+        if (ps.Ensure(
+                *m_context, *m_rendergraph, m_swapchain->framesInFlight(), MakeParticlesDesc())) {
+            particleFlight = fb.frameIndex;
+            const auto dt = std::clamp(m_renderTiming.shaderDeltaSeconds, 0.f, 1.f / 30.f);
+            const auto count =
+                UpdateParticles(particleFlight, dt, frameData.cameraPos, weather.Emitters());
+            auto& emitPass = ps.AddEmitPass(*m_rendergraph);
+            smvk::BufferSyncRequest read{};
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            if (m_terrainGeometry.shorelineAddress)
+                emitPass.AddBufferHint(m_terrainGeometry.shorelineOutput, read);
+            auto& emit = m_rendergraph->PassFrameData<ParticlesEmitFrame>(emitPass).push;
+            emit = {ps.EmittersAddress(*m_context, particleFlight),
+                    ps.EmitterStateAddress(*m_context),
+                    ps.ParticlesAddress(*m_context),
+                    ps.FreeListAddress(*m_context),
+                    count,
+                    ps.desc.maxParticles,
+                    dt,
+                    1664525u * uint32_t(m_frameCounter) + 1013904223u,
+                    m_terrainGeometry.shorelineAddress};
+            emitPass.SetRecordFn(&WorldRenderer::RecordParticlesEmit, this);
+            auto& simPass = ps.AddSimPass(*m_rendergraph);
+            const uint64_t wind = m_terrainGeometry.windAddress;
+            if (wind)
+                simPass.AddBufferHint(m_terrainGeometry.input, read);
+            auto& sim = m_rendergraph->PassFrameData<ParticlesSimFrame>(simPass).push;
+            sim = {};
+            sim.particles = ps.ParticlesAddress(*m_context);
+            sim.freeList = ps.FreeListAddress(*m_context);
+            sim.emitters = ps.EmittersAddress(*m_context, particleFlight);
+            sim.gravityY = m_particleDemo.gravityY;
+            sim.dt = dt;
+            sim.maxParticles = ps.desc.maxParticles;
+            sim.cameraX = frameData.cameraPos.x;
+            sim.cameraY = frameData.cameraPos.y;
+            sim.cameraZ = frameData.cameraPos.z;
+            sim.windLo = uint32_t(wind);
+            sim.windHi = uint32_t(wind >> 32);
+            simPass.SetRecordFn(&WorldRenderer::RecordParticlesSim, this);
+            particlesRun = true;
+        }
     }
     const bool terrainCoverage = m_terrainGeometry.HasGround() || m_terrainGeometry.ocean ||
                                  !m_terrainGeometry.wetBlocks.empty() ||
@@ -22264,12 +22453,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (m_probePremix.Ensure(
                 *m_context, *m_rendergraph, smvk::probepremix::kDefaultBlendSize, captureMips) &&
             ProbeEntryCount() > 0) {
-            m_probePremix.AppendPasses(*m_rendergraph,
-                                       fpLightsAddress,
-                                       fpLightCount,
-                                       ProbeEntryCount(),
-                                       m_cameraPositioner.cameraPosition_,
-                                       m_cubemapSampler);
+            m_probePremix.AppendPasses(
+                *m_rendergraph,
+                fpLightsAddress,
+                fpLightCount,
+                ProbeEntryCount(),
+                m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_),
+                m_cubemapSampler,
+                m_reflectionProbeFocus.has_value());
         }
     }
 
@@ -24934,6 +25125,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const uint64_t mainSkinBda = fc.skinDeformedBda;
     const uint32_t mainSkinBase = fc.skinDeformedBase;
     const bool mainSkinValid = fc.skinDeformedValid;
+    if (terrainActive && !m_terrainGeometry.shorelineOutput.empty()) {
+        smvk::BufferSyncRequest read{};
+        read.barrierMasks.stageMask =
+            smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_DrawIndirect;
+        read.barrierMasks.accessMask =
+            smvk::AccessFlags::ShaderRead | smvk::AccessFlags::IndirectCommandRead;
+        mainPass.AddBufferHint(m_terrainGeometry.shorelineOutput, read);
+    }
     if (terrainActive && !m_terrainGeometry.input.empty()) {
         smvk::BufferSyncRequest read{};
         read.barrierMasks.stageMask =
@@ -25326,7 +25525,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::ParticlesDrawPush drawPush{};
         drawPush.frameUniforms = frameUniformsAddress;
         drawPush.particles = ps.ParticlesAddress(*m_context);
-        drawPush.emitters = ps.EmittersAddress(*m_context, 0);
+        drawPush.emitters = ps.EmittersAddress(*m_context, particleFlight);
         drawPush.interpolationAlpha = m_renderTiming.particleInterpolationAlpha;
         drawPush.fpLights = fpLightsAddress;
         drawPush.fpTileCounts = fpTileCountsAddress;
@@ -27174,6 +27373,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             (void)ReloadGiVolumesHotSwap();
         }
         if (m_captureQueued) {
+            if (!m_radiancePath.empty()) {
+                for (const auto& layer : PlacementLayers()) {
+                    if (!layer.runtime)
+                        continue;
+                    const auto& tiles = layer.runtime->active;
+                    if (std::any_of(tiles.begin(), tiles.end(), [&](const auto& tile) {
+                            return tile.slot >= 0 && (!tile.published || !layer.ready);
+                        }))
+                        throw std::runtime_error("GPU placements incomplete during probe sweep");
+                }
+            }
             if (m_captureReadbackPending) {
                 m_deferBenchmarkCapture = false;
                 PollCaptureReadback();
@@ -27254,10 +27464,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 "TonemapCapture",
                 motionView,
                 motionBindless,
-                // The capture grades the same image the player sees —
-                // clipping annotations included (TonemapCapture pairs
-                // with the Tonemap call's debug id above).
-                tonemapDebugView,
+                // Mode 5 copies linear scene radiance into the float target.
+                m_captureLinear ? 5u : tonemapDebugView,
                 m_motionDebugScale,
                 {},
                 UINT32_MAX,

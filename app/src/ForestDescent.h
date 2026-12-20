@@ -6,10 +6,10 @@
 #include "MountainDescent.h"
 #include <Engine/App/Element.h>
 #include <Engine/App/world.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
-#include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <SDL3/SDL_keyboard.h>
 #include <filesystem>
@@ -31,78 +31,6 @@ inline nlohmann::json ReadDescent(const std::string& path) {
         throw std::runtime_error("cannot open descent camera " + graph.string());
     camera["source"] = std::string(std::istreambuf_iterator<char>(source), {});
     return config;
-}
-
-inline void DescentLight(tour::World& world, const nlohmann::json& map) {
-    auto& scene = world.m_hierarchy;
-    if (map.contains("clouds")) {
-        tour::worldchannels::CloudCover clouds;
-        const auto& config = map.at("clouds");
-        if (!config.is_object())
-            throw std::runtime_error("expected a clouds object");
-        for (const auto& [key, value] : config.items()) {
-            if (key == "coverage")
-                continue;
-            if (!value.is_number())
-                throw std::runtime_error("expected numeric cloud setting " + key);
-            if (key == "lowerY")
-                clouds.lowerY = value.get<float>();
-            else if (key == "upperY")
-                clouds.upperY = value.get<float>();
-            else if (key == "windX")
-                clouds.windX = value.get<float>();
-            else if (key == "windZ")
-                clouds.windZ = value.get<float>();
-            else
-                throw std::runtime_error("unknown cloud setting " + key);
-        }
-        const auto grid = config.find("coverage");
-        if (grid == config.end() || !grid->is_array() || grid->size() < 2 || grid->size() > 256)
-            throw std::runtime_error("expected a square cloud coverage grid with 2 to 256 rows");
-        clouds.side = uint32_t(grid->size());
-        for (const auto& row : *grid) {
-            if (!row.is_array() || row.size() != clouds.side)
-                throw std::runtime_error("cloud coverage must be square");
-            for (const auto& weight : row) {
-                if (!weight.is_number_integer() || weight < 0 || weight > 255)
-                    throw std::runtime_error("expected byte cloud coverage");
-                clouds.coverage.push_back(weight.get<uint8_t>());
-            }
-        }
-        if (!clouds.Valid())
-            throw std::runtime_error("invalid cloud elevations or wind");
-        if (!world.channels)
-            world.channels = std::make_unique<tour::worldchannels::WorldChannels>(1);
-        const auto& meta = world.terrainSource.hfield.meta;
-        if (!tour::worldchannels::CloudCoverChannel::Install(
-                *world.channels, meta.originX, meta.originZ, meta.worldSize, std::move(clouds)))
-            throw std::runtime_error("cannot install cloud coverage");
-    }
-    auto light = map.at("daylight");
-    auto& settings = scene.renderSettings;
-    settings.autoExposure = light.at("autoExposure");
-    settings.bloomEnabled = light.at("bloomEnabled");
-    settings.bloomThreshold = light.at("bloomThreshold");
-    settings.exposureEvBias = light.at("exposureEvBias");
-    settings.exposureMin = light.at("exposureMin");
-    settings.exposureMax = light.at("exposureMax");
-    for (auto key : {"autoExposure",
-                     "bloomEnabled",
-                     "bloomThreshold",
-                     "exposureEvBias",
-                     "exposureMin",
-                     "exposureMax"})
-        light.erase(key);
-    auto& env = scene.defaultEnvironment;
-    env.fogQuality = 2;
-    env.volumetricSteps = 56;
-    env.volumetricMaxDistance = 1450.f;
-    env.volumetricUseSun = true;
-    ApplyAtmosphere(env, light, &settings);
-    // Keep the authored sun through bind-time light election. The scene
-    // resolver seeds volumetrics and exposure only for authored environments.
-    scene.environment = env;
-    scene.envAuthored = true;
 }
 
 // The course solver runs independently of graphics (including when seeking).
@@ -188,9 +116,10 @@ class ForestDescent final : public tour::IAppElement {
                   bool fixed)
         : renderer_(renderer), world_(std::move(world)), config_(ReadDescent(path)),
           run_(config_.at("descent")), seek_(unsigned(120 * seek)), fixed_(fixed) {
-        run_.bumps.heightCm = config_.value("snowBumpsCm", 0);
-        tracks_->bumpHeight = run_.bumps.heightCm * .01f;
-        tracks_->snowLine = config_.at("assetPalettes").at("powder").at("snowLine");
+        const auto& balls = config_.at("descent").at("balls");
+        for (size_t i = 0; i < balls.size(); ++i)
+            if (balls[i].value("finish", "") == "Chrome")
+                reflectionSubject_ = i;
     }
     const char* ElementName() const override {
         return "ForestDescent";
@@ -202,6 +131,7 @@ class ForestDescent final : public tour::IAppElement {
     }
     void onDetach() override {
         renderer_.SetTerrainTracks({});
+        renderer_.SetReflectionProbeFocus(std::nullopt);
         std::fprintf(stderr,
                      "[Descent] elapsed=%.2f station=%.1f ballHits=%u treeHits=%u\n",
                      run_.elapsed,
@@ -238,6 +168,7 @@ class ForestDescent final : public tour::IAppElement {
                              run_.bodies.size(),
                              run_.treeHits);
                 run_.Reset();
+                haveMotion_ = false;
                 tracks_->Clear();
                 last_ = {};
                 canopyLift_ = 0;
@@ -257,6 +188,20 @@ class ForestDescent final : public tour::IAppElement {
         ticks_ -= steps;
         for (int i = 0; i < steps; ++i)
             step();
+        if (const auto& effects = src.effects) {
+            static_assert(MountainDescent::MaxBalls <= tour::WindVolumes::Capacity);
+            effects->bodyCount = 0;
+            for (size_t i = 0; i < run_.subjects.size(); ++i) {
+                const auto p = run_.subjects[i].center;
+                if (haveMotion_) {
+                    auto v = (p - previous_[i]) / (float(steps) * MountainDescent::StepSeconds);
+                    if (glm::dot(v, v) > .01f)
+                        effects->motion[effects->bodyCount++] = {p, v, run_.group[i].radius};
+                }
+                previous_[i] = p;
+            }
+            haveMotion_ = true;
+        }
         auto& scene = world.m_hierarchy;
         for (size_t i = 0; i < nodes_.size(); ++i) {
             const auto& body = run_.bodies[i];
@@ -275,6 +220,8 @@ class ForestDescent final : public tour::IAppElement {
         renderer_.CameraPositioner().lookAt(
             frame.eye, frame.target, tour::ResolveLookAtUp(frame.eye, frame.target));
         renderer_.SetSceneFovY(frame.fovY);
+        if (reflectionSubject_ && *reflectionSubject_ < run_.subjects.size())
+            renderer_.SetReflectionProbeFocus(run_.subjects[*reflectionSubject_].center);
         if (frame.cut)
             renderer_.NotifyCameraCut();
         if (frame.cut || !frames_ || frames_ % 120 == 0)
@@ -349,6 +296,12 @@ class ForestDescent final : public tour::IAppElement {
     }
     void Bind(tour::World& world) {
         renderer_.SeedAtmosphere(ReadAtmosphereScale(config_));
+        const auto& fx = world.terrainSource.effects;
+        if (!fx)
+            throw std::runtime_error("ForestDescent requires a cooked world.effects definition");
+        tracks_->bumpHeight = fx->bumps;
+        run_.bumps.heightCm = uint8_t(std::lround(100.f * fx->bumps));
+        tracks_->snowLine = fx->ecotopes.snowLine;
         renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;
         for (size_t i = 0; i < run_.group.size(); ++i) {
@@ -375,6 +328,9 @@ class ForestDescent final : public tour::IAppElement {
     std::array<std::optional<glm::vec2>, MountainDescent::MaxBalls> last_{};
     std::vector<tour::NodeId> nodes_;
     std::vector<std::pair<tour::NodeId, size_t>> lights_;
+    std::array<glm::vec3, MountainDescent::MaxBalls> previous_{};
+    bool haveMotion_ = false;
+    std::optional<size_t> reflectionSubject_;
     unsigned seek_, frames_ = 0;
     bool fixed_, jDown_ = false;
     float aspect_ = 16.f / 9;

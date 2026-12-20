@@ -37,6 +37,7 @@ struct WorldRendererConfig {
     bool ui = true;              // separated ImGui target + composite
     bool msaa = true;            // 2x MSAA Main (when device supports it)
     bool skydome = true;         // fullscreen-triangle sky in Main
+    bool worldEffects = true;    // load terrain and weather authored by the world
     bool terrain = false;        // tiled heightfield dressing in Main (off by default)
     bool smaa = true;            // SMAA post-process chain (mode via UI AA combo)
     bool deferredShadows = true; // tiled/zBin deferred-shadow pipeline (H toggles at runtime)
@@ -67,6 +68,7 @@ struct WorldRendererConfig {
         c.ui = false;
         c.msaa = false;
         c.skydome = false;
+        c.worldEffects = false;
         c.terrain = false;
         c.smaa = false;
         c.deferredShadows = false;

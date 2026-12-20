@@ -248,6 +248,7 @@ struct RunConfig {
     bool bistroLiveDetail = false;      // host's opt-in packed Bistro adapter
     bool placementDiag = false;         // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;         // GPU scatter over the 40 km test scene
+    std::string probeSweep;             // offline capture plan for a rendered static world
     std::string forestDescent;          // path to the rolling course and camera settings
     float descentStart = 0.f;           // deterministic seek in simulation seconds
     bool bistroTerrainShadows = true;   // directional shadows from placed shells

@@ -403,7 +403,7 @@ class MountainDescent {
             for (size_t i = 0; i < subjects.size(); ++i) {
                 framing[i] = subjects[i];
                 auto d = subjects[i].center - center;
-                if (!panoramic_)
+                if (treeHits && !panoramic_)
                     framing[i].center =
                         center + d * std::min(1.f, 16.f / std::max(.01f, glm::length(d)));
                 mean += framing[i].center;

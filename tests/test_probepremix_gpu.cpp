@@ -27,7 +27,8 @@
 //      pc.dstIndex - the bindless storage-array indexing), and the
 //      weights pass's selection reads back exactly (count 1, the
 //      source cube's bindless index, exclusive weight 1 - the inner
-//      dominant case).
+//      dominant case). The outdoor case moves across overlapping cores
+//      and the outer boundary, checking the weights, time pair and box.
 //
 // The MIX pass's CONTENT parity (every blended texel = the weighted
 // sum of the sources, per mip) is the TOURMALINE_PROBE_PREMIX=0|1
@@ -41,6 +42,7 @@
 // megabytes). CI-excluded like the other GPU tests (hosted runners
 // lack a display/ICD); plain local ctest runs it on a real GPU.
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -153,6 +155,17 @@ int main() {
         std::vector<smvk::ForwardPlusLight> tail(kTailEntries);
         tail[0] = smvk::MakeProbeLightEntry(
             poi, 10.0f, 5.0f, cubeIndex, 2, poi, poi, int32_t(secondaryIndex), 0.625f);
+        // A second capture for moving through overlapping cores and then
+        // down the fade. Use a distinct pair and time weight on the right.
+        tail[1] = smvk::MakeProbeLightEntry(poi + glm::vec3(16, 0, 0),
+                                            10.f,
+                                            5.f,
+                                            secondaryIndex,
+                                            2,
+                                            poi,
+                                            poi,
+                                            int32_t(cubeIndex),
+                                            .25f);
         lightsBuf = rm.CreateBuffer(sizeof(smvk::ForwardPlusLight) * kTailEntries,
                                     smvk::BufferType_Storage,
                                     "premix-test lights tail");
@@ -273,6 +286,39 @@ int main() {
     Check(sel.boxMinus[0] == 10.0f && sel.boxMinus[1] == 10.0f && sel.boxMinus[2] == 10.0f &&
               sel.boxPlus[0] == 10.0f,
           "premix.smoke.selection.box");
+
+    auto sample = [&](float offset, bool smooth) {
+        rg.NewFrame();
+        Check(premix.AppendPasses(
+                  rg, lightsBda, 0, 2, poi + glm::vec3(offset, 0, 0), samplerIndex, smooth),
+              "premix.move.append");
+        rm.UpdateDescriptors();
+        auto fb = swap.AcquireFramebuffer();
+        smvk::FrameContext fc{};
+        fc.rg = &rg;
+        rg.Execute(fb, &fc);
+        swap.EndAndPresentFramebuffer(fb);
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        smvk::probepremix::BlendSelectionGpu s{};
+        Check(rm.DownloadDataFromBuffer(smvk::BufferHandle(premix.selectionBuffer), &s, sizeof(s)),
+              "premix.move.readback");
+        return s;
+    };
+    Check(sample(8.f, false).count == 1, "premix.indoor.exclusive");
+    const auto both = sample(8.f, true);
+    Check(both.count == 2 && both.weights[0] == .5f && both.weights[1] == .5f &&
+              both.pos[0] == poi.x + 8.f,
+          "premix.outdoor.both.cores");
+    Check(both.pad0 == 0x39003400u || both.pad0 == 0x34003900u, "premix.outdoor.time.pair");
+    const auto fade = sample(12.5f, true);
+    Check(fade.count == 2 && std::abs(fade.weights[0] - 2.f / 3.f) < 1.e-5f &&
+              std::abs(fade.pos[0] - (poi.x + 32.f / 3.f)) < 1.e-4f,
+          "premix.outdoor.normalized.fade");
+    const auto before = sample(14.99f, true);
+    const auto after = sample(15.01f, true);
+    Check(before.count == 2 && after.count == 1 && std::abs(before.pos[0] - after.pos[0]) < .001f,
+          "premix.outdoor.continuous.exit");
 
     std::cout << g_checks - g_failures << "/" << g_checks << " checks passed\n";
     return g_failures == 0 ? 0 : 1;

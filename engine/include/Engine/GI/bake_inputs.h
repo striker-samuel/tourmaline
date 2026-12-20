@@ -195,6 +195,9 @@ std::string GiVolumeBakeUnitHash(const BakeCellGrid& grid,
 // both a changed seen cell AND new content in a formerly-empty
 // traversed cell dirty the capture.
 struct CubemapBakeConfigHashInputs {
+    // Rendered faces include terrain and procedural geometry outside
+    // the mesh cell index. A change invalidates the set and its rows.
+    std::string radianceHash;
     uint32_t size = 128;
     uint32_t rays = 128;
     uint32_t spp = 32; // transport paths per texel (bumping this re-captures)

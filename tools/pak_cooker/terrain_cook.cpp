@@ -8,7 +8,9 @@
 #include "ecotope_collections.h"
 #include "terrain_channels.h"
 #include "world_height_bake.h"
+#include <Engine/Graph/world_effects.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
+#include <artifact_cache/assetdb.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -156,6 +158,39 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                         std::move(pyramid))) {
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
         return false;
+    }
+    const auto root = std::filesystem::path(terrainDir);
+    const auto definition = root / "world.effects";
+    if (std::filesystem::exists(definition)) {
+        try {
+            std::map<std::string, std::filesystem::path> registry;
+            if (std::filesystem::exists(root / "effects")) {
+                for (const auto& entry :
+                     std::filesystem::recursive_directory_iterator(root / "effects")) {
+                    if (entry.path().extension() != ".procedural" || !entry.is_regular_file())
+                        continue;
+                    std::string id, error;
+                    if (!smvk::cache::ReadAssetMeta(entry.path().generic_string(), id, error) ||
+                        id.empty())
+                        throw std::runtime_error(
+                            "missing asset identity: " + entry.path().string() + " " + error);
+                    if (!registry.emplace(id, entry.path()).second)
+                        throw std::runtime_error("duplicate procedural asset " + id);
+                }
+            }
+            auto data = tour::WorldEffects::Encode(
+                nlohmann::json::parse(std::ifstream(definition)), [&](const std::string& id) {
+                    if (!registry.contains(id))
+                        throw std::runtime_error("unresolved procedural asset " + id);
+                    return tour::ProceduralGraph::Load(registry.at(id));
+                });
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, tour::WorldEffects::Blob, std::move(data)))
+                throw std::runtime_error("cannot add effects blob");
+        } catch (const std::exception& e) {
+            err = std::string("world.effects: ") + e.what();
+            return false;
+        }
     }
     EcotopeCollections collections;
     std::string rules;

@@ -2945,6 +2945,42 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // uniform --cubemap-grid lattice (see cubemap_placement.h).
     std::vector<glm::vec3> positions;
     std::vector<glm::vec2> radii; // parallel to positions: x = influence, y = fade
+    // RCF2 holds width, probe count and key count. Each float4 (position,
+    // support radius) precedes key-major, Vulkan-order linear RGBA32F faces.
+    // These are rendered by the game host, including streamed geometry.
+    const auto& binding = cluster.m_hierarchy.giCapturesSource;
+    const auto rendered = binding.empty()
+                              ? std::vector<uint8_t>{}
+                              : ReadLooseBakeFile(args.contentDir, binding + ".radiance");
+    const size_t faceBytes = size_t(args.cubemapSize) * args.cubemapSize * 16;
+    uint32_t header[4]{};
+    size_t stride = 0;
+    if (!rendered.empty()) {
+        if (rendered.size() >= sizeof(header))
+            std::memcpy(header, rendered.data(), sizeof(header));
+        stride = sizeof(glm::vec4) + 6 * faceBytes * header[3];
+        if ((header[3] != 1 && header[3] != tour::gi::SolarKeyCount) ||
+            std::memcmp(header, "RCF2", 4) || header[1] != args.cubemapSize || !header[2] ||
+            header[2] > smvk::kForwardPlusMaxProbes ||
+            rendered.size() != sizeof(header) + stride * header[2] || !args.cubemapPos.empty() ||
+            !args.cubemapExtraPos.empty() || !cluster.m_hierarchy.tables.cubemaps.empty()) {
+            tool::err() << "[CUBE] invalid or conflicting rendered probe set " << binding
+                        << std::endl;
+            return false;
+        }
+        for (size_t i = 0; i < header[2]; ++i) {
+            glm::vec4 p{};
+            std::memcpy(&p, rendered.data() + sizeof(header) + stride * i, sizeof(p));
+            if (!(glm::length(glm::vec3(p)) < 1.e7f && p.w > 0 && p.w < 1.e6f)) {
+                tool::err() << "[CUBE] invalid rendered probe position or radius" << std::endl;
+                return false;
+            }
+            positions.emplace_back(p);
+            radii.emplace_back(p.w * .2f, p.w * .8f);
+        }
+        tool::err() << "[CUBE] rendered HDR probes=" << positions.size() << " keys=" << header[3]
+                    << std::endl;
+    }
     for (const std::string& spec : args.cubemapPos) {
         glm::vec3 p{};
         if (std::sscanf(spec.c_str(), "%f,%f,%f", &p.x, &p.y, &p.z) != 3) {
@@ -3222,7 +3258,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                     << std::flush;
     }
     // Placement-derived rows come first and are never pinned.
-    pinned.insert(pinned.begin(), positions.size() - pinned.size(), 0);
+    pinned.insert(pinned.begin(), positions.size() - pinned.size(), !rendered.empty());
 
     // AUTHORED captures (tour createCubemap / editor cubemap nodes):
     // pinned probes harvested from the definition's cluster — position
@@ -3317,6 +3353,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         }
     }
     ::tour::CubemapBakeConfigHashInputs cfgHash{};
+    if (!rendered.empty())
+        cfgHash.radianceHash = ::tour::BakeInputHash(rendered.data(), rendered.size());
     cfgHash.nightCapture = args.cubemapNight.value_or(
         std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.hasNight; }));
     cfgHash.solarCapture = args.cubemapSolar.value_or(
@@ -3328,6 +3366,10 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         std::any_of(oldRows.begin(), oldRows.end(), [](const auto& r) { return r.diffuseOnly; }));
     const int keyCount =
         cfgHash.solarCapture ? tour::gi::SolarKeyCount : (cfgHash.nightCapture ? 2 : 1);
+    if (!rendered.empty() && (uint32_t(keyCount) != header[3] || diffuseOnly)) {
+        tool::err() << "[CUBE] rendered sweep keys must match the full cubemap bake" << std::endl;
+        return false;
+    }
     std::vector<std::vector<tour::gi::DiffuseSH9>> diffuse(positions.size());
     cfgHash.size = args.cubemapSize;
     cfgHash.rays = args.cubemapRays;
@@ -3407,7 +3449,13 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // captures over every interior pixel at weight 1.0 (the lit walk
         // could never reach the interior probes).
         glm::vec3 fitMin(0.0f), fitMax(0.0f);
-        {
+        if (!rendered.empty()) {
+            // The offline mesh-only BVH cannot tell us the distance to
+            // a rendered mountainside. Use the authored outdoor bounds.
+            const glm::vec3 extent(radii[cap].x + radii[cap].y);
+            fitMin = origin - extent;
+            fitMax = origin + extent;
+        } else {
             constexpr uint32_t kFitGrid = 16;
             constexpr float kFitReach = 60.0f;
             float planeDist[smvk::kCubemapFaceCount] = {};
@@ -3595,6 +3643,19 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
                 faces[f].assign(size_t(S) * S * 4, 0.0f);
             std::vector<std::future<void>> futures;
             for (uint32_t f = 0; f < smvk::kCubemapFaceCount; ++f) {
+                if (!rendered.empty()) {
+                    std::memcpy(faces[f].data(),
+                                rendered.data() + sizeof(header) + cap * stride +
+                                    sizeof(glm::vec4) +
+                                    (endpoint * smvk::kCubemapFaceCount + f) * faceBytes,
+                                faceBytes);
+                    for (float v : faces[f])
+                        if (!(v >= 0 && v <= 65504.f)) {
+                            tool::err() << "[CUBE] invalid rendered radiance" << std::endl;
+                            return false;
+                        }
+                    continue;
+                }
                 futures.push_back(pool.enqueue([&, f] {
                     for (uint32_t y = 0; y < S; ++y) {
                         for (uint32_t x = 0; x < S; ++x) {
@@ -3900,7 +3961,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         cluster.m_hierarchy.giCapturesSource = manifestVfs;
         cluster.m_hierarchy.giCapturesGuid.clear();
         {
-            std::string folded;
+            std::string folded = cfgHash.radianceHash;
             for (const auto& row : rows)
                 row.AppendToBakeFold(folded);
             cluster.m_hierarchy.giCapturesHash = ::tour::BakeInputHash(folded);

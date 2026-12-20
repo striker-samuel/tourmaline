@@ -34,8 +34,7 @@
 //
 // Emitter carry: rate*dt is fractional, so exact scheduling needs a
 // persistent accumulator. It lives on the GPU (emitterStateBuffer) so a
-// parameter upload can never clobber it; the CPU-side emitter rows carry a
-// `tail.x` field the CPU leaves at 0.
+// parameter upload can never clobber it.
 //
 // Buffers (all BufferType_Storage, device-local, BDA-addressed):
 //   particles    – ParticleGpu * maxParticles, single GPU-owned copy
@@ -83,10 +82,10 @@ namespace smvk {
 // ---------------------------------------------------------------------------
 struct alignas(16) ParticleGpu {
     glm::vec4 posLife = glm::vec4(0.0f);  // 0  xyz world pos, w life remaining (s)
-    glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w unused
+    glm::vec4 velSize = glm::vec4(0.0f);  // 16 xyz velocity (m/s), w preview generation
     glm::vec4 colorRot = glm::vec4(0.0f); // 32 rgb spawn tint, w rotation (rad)
     glm::vec4 params = glm::vec4(0.0f);   // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
-    glm::vec4 previousPosLife = glm::vec4(0.0f); // 64
+    glm::vec4 previousPosLife = glm::vec4(0.0f);  // 64
     glm::vec4 previousColorRot = glm::vec4(0.0f); // 80
 };
 static_assert(sizeof(ParticleGpu) == 96);
@@ -98,6 +97,8 @@ static constexpr uint32_t kParticleShape_Cone =
 static constexpr uint32_t kParticleShape_Sphere = 1; // uniform in the ball, velocity outward random
 static constexpr uint32_t kParticleShape_Point = 2;
 static constexpr uint32_t kParticleShape_Ground = 3; // XZ disc, low horizontal drift
+static constexpr uint32_t kParticleShape_Shore = 5;  // a GPU contour segment
+static constexpr uint32_t kParticleShape_Box = 4; // uniform box, cone velocity, tail.z visibility
 static constexpr float kParticleRender_Dust =
     1.0f; // emitter tail.y  // center point, velocity cone around the axis
 
@@ -127,9 +128,7 @@ static constexpr float kParticleRender_Dust =
 //            through the opposite - rain falls out the bottom and
 //            re-enters at the top, dust drifts forever).
 // tail:      y = 1 for ground dust (alpha pass, procedural opacity).
-//            x = GPU-OWNED fractional spawn carry. Uploaded rows must leave
-//            it 0; the emit compute owns it via the separate emitterState
-//            buffer (kept in the struct only for layout symmetry with HLSL).
+//            x = preview generation, zero for ordinary game emitters.
 // ---------------------------------------------------------------------------
 struct alignas(16) ParticleEmitterGpu {
     glm::vec4 position = glm::vec4(0.0f, 0.0f, 0.0f, 0.1f);  // 0
@@ -140,7 +139,8 @@ struct alignas(16) ParticleEmitterGpu {
     glm::vec4 life = glm::vec4(1.5f, 3.5f, 60.0f,
                                static_cast<float>(kParticleShape_Cone)); // 80
     glm::vec4 fade = glm::vec4(0.08f, 0.35f, 0.25f, 0.0f);               // 96
-    glm::vec4 tail = glm::vec4(0.0f); // 112 carry (GPU-owned) + pads
+    glm::vec4 tail = glm::vec4(
+        0.0f); // 112 preview generation, mode (-aspect for streak), visibility, local wind response
 };
 static_assert(sizeof(ParticleEmitterGpu) == 128);
 static_assert(sizeof(ParticleEmitterGpu) % 16 == 0);
@@ -153,7 +153,7 @@ struct ParticlesDesc {
     const char* name = "particles";
 };
 
-// Must match particles_emit.cs.hlsl ParticlesEmitPush (48 bytes).
+// Must match particles_emit.cs.hlsl ParticlesEmitPush (56 bytes).
 struct ParticlesEmitPush {
     uint64_t emitters = 0;     // 0  flight-slice emitter params BDA
     uint64_t emitterState = 0; // 8  GPU carry array BDA
@@ -163,10 +163,11 @@ struct ParticlesEmitPush {
     uint32_t maxParticles = 0; // 36
     float dt = 0.0f;           // 40
     uint32_t frameSeed = 0;    // 44 RNG stream salt (monotonic frame)
+    uint64_t shoreline = 0;    // 48 contour buffer, optional
 };
-static_assert(sizeof(ParticlesEmitPush) == 48);
+static_assert(sizeof(ParticlesEmitPush) == 56 && offsetof(ParticlesEmitPush, shoreline) == 48);
 
-// Must match particles_sim.cs.hlsl ParticlesSimPush (48 bytes).
+// Must match particles_sim.cs.hlsl ParticlesSimPush (64 bytes).
 struct ParticlesSimPush {
     uint64_t particles = 0;    // 0  pool BDA
     uint64_t freeList = 0;     // 8  free-list stack BDA
@@ -176,14 +177,14 @@ struct ParticlesSimPush {
     float gravityZ = 0.0f;     // 32
     float dt = 0.0f;           // 36
     uint32_t maxParticles = 0; // 40
-    uint32_t pad0 = 0;         // 44
+    uint32_t windLo = 0;       // 44 low half of optional local wind BDA
     // Ambient (camera-box) wrapping: particles of an emitter with
     // fade.w > 0 toroidally wrap into this box around the camera (see
     // particles_sim.cs.hlsl). Always pushed (harmless for world emitters).
     float cameraX = 0.0f; // 48 camera world pos (ambient wrap center)
     float cameraY = 0.0f; // 52
     float cameraZ = 0.0f; // 56
-    uint32_t pad1 = 0;    // 60
+    uint32_t windHi = 0;  // 60 high half
 };
 static_assert(sizeof(ParticlesSimPush) == 64);
 
@@ -192,20 +193,20 @@ static_assert(sizeof(ParticlesSimPush) == 64);
 // this frame (deferred-shadow pipeline owns the lights): it then falls back
 // to a capped brute-force loop over the light buffer.
 struct ParticlesDrawPush {
-    uint64_t frameUniforms = 0; // 0
-    uint64_t particles = 0;     // 8  pool BDA
-    uint64_t emitters = 0;      // 16 flight-slice emitter params BDA
-    uint64_t fpLights = 0;      // 24 ForwardPlusLightBuffer BDA
-    uint64_t fpTileCounts = 0;  // 32
-    uint64_t fpTileIndices = 0; // 40
-    uint32_t fpTileCountX = 0;  // 48 0 = brute-force light fallback
-    uint32_t fpLightCount = 0;  // 52
-    uint32_t fpTileSize = 0;    // 56
-    uint32_t fpMaxPerTile = 0;  // 60
-    uint32_t maxParticles = 0;  // 64 instance cap for the VS guard
-    uint32_t renderMode = 0;    // 68 0 additive particles, 1 alpha ground dust
+    uint64_t frameUniforms = 0;      // 0
+    uint64_t particles = 0;          // 8  pool BDA
+    uint64_t emitters = 0;           // 16 flight-slice emitter params BDA
+    uint64_t fpLights = 0;           // 24 ForwardPlusLightBuffer BDA
+    uint64_t fpTileCounts = 0;       // 32
+    uint64_t fpTileIndices = 0;      // 40
+    uint32_t fpTileCountX = 0;       // 48 0 = brute-force light fallback
+    uint32_t fpLightCount = 0;       // 52
+    uint32_t fpTileSize = 0;         // 56
+    uint32_t fpMaxPerTile = 0;       // 60
+    uint32_t maxParticles = 0;       // 64 instance cap for the VS guard
+    uint32_t renderMode = 0;         // 68 0 additive particles, 1 alpha ground dust
     float interpolationAlpha = 1.0f; // 72
-    uint32_t pad2 = 0;          // 76
+    uint32_t pad2 = 0;               // 76
 };
 static_assert(sizeof(ParticlesDrawPush) == 80);
 
@@ -476,8 +477,8 @@ struct Particles {
         return Create(ctx, rg, frames, d, emitCsPath, simCsPath, drawVsPath, drawPsPath);
     }
 
-    // Emitter ring upload: `rows` are the CPU's live parameters (tail.x
-    // carry is ignored — the GPU owns scheduling state). Uploads one full
+    // Emitter ring upload: rows include the preview generation. The GPU
+    // owns fractional scheduling state separately. Uploads one full
     // maxEmitters row set (zero-filled past `count`) into this frame's
     // flight slice; returns the live emitter count.
     uint32_t UpdateEmitters(ResourceManager& ctx,
@@ -489,7 +490,7 @@ struct Particles {
         count = std::min(count, desc.maxEmitters);
         std::vector<ParticleEmitterGpu> slice(desc.maxEmitters);
         for (uint32_t i = 0; i < count; ++i)
-            slice[i] = rows[i]; // tail.x stays 0: carry lives in emitterState
+            slice[i] = rows[i];
         const size_t frameStride = sizeof(ParticleEmitterGpu) * desc.maxEmitters;
         ctx.UploadDataToBuffer(emittersBuffer,
                                slice.data(),

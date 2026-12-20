@@ -45,6 +45,69 @@ class ForestTests(unittest.TestCase):
         rules = forest.mosaic_rules([{"name": "Prototype_0"}], "trees", canopy_rows="3 4 5 6")
         self.assertIn('rule "GPU canopy" 3 4 5 6', rules)
 
+    def test_effects_stage_only_references_and_preserve_project_overrides(self):
+        import json
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            terrain = root / "terrain"
+            terrain.mkdir()
+            library = Path(forest_descent.__file__).with_name("procedurals")
+            graphs = list(library.glob("*.procedural"))
+            self.assertGreaterEqual(len(graphs), 6)
+            for graph in graphs:
+                self.assertTrue(Path(str(graph) + ".meta").is_file(), graph.name)
+            meta = (library / "alpine.procedural.meta").read_text()
+            guid = dict(line.split("=", 1) for line in meta.splitlines())["guid"]
+            (root / "override.procedural.meta").write_text(meta)
+            override = (library / "alpine.procedural").read_text().replace("2150", "2440")
+            (root / "override.procedural").write_text(override)
+            zone = {"version": 2, "ecotopes": {"summit": {"mask": "snow", "assets": "a"}},
+                    "assetPalettes": {"a": {"snowLine": 1650, "procedurals": [guid]}}}
+            forest_descent.stage_effects(root, terrain, zone)
+            definition = json.loads((terrain / "world.effects").read_text())
+            spray, = definition["procedurals"]
+            self.assertEqual(definition["assetPalettes"], zone["assetPalettes"])
+            assets = terrain / "effects"
+            self.assertEqual({p.stem for p in assets.glob("*.procedural")}, {guid, spray})
+            self.assertEqual((assets / (guid + ".procedural")).read_text(), override)
+            (root / "duplicate.procedural.meta").write_text(meta)
+            with self.assertRaisesRegex(ValueError, "Duplicate procedural GUID"):
+                forest_descent.stage_effects(root, terrain, zone)
+
+    def test_solar_stream_order(self):
+        import struct
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            poses = [(0., 1., 2.), (3., 4., 5.)]
+            for i in range(120):
+                np.full((4, 4, 4), i+1, dtype="<f4").tofile(root / f"{i}.rgba32f")
+            forest_descent.write_probe_stream(root, poses, 1, 10)
+            with (root / "capture").open("rb") as stream:
+                self.assertEqual(struct.unpack("<4sIII", stream.read(16)), (b"RCF2", 1, 2, 10))
+                for i, pose in enumerate(poses):
+                    self.assertEqual(struct.unpack("<4f", stream.read(16)), (*pose, 650.))
+                    faces = np.fromfile(stream, "<f4", count=10*6*4).reshape(10, 6, 4)
+                    for key in range(10):
+                        start = 1 + 60*i + 6*key
+                        np.testing.assert_array_equal(faces[key, :, 0], np.arange(start, start+6))
+                self.assertEqual(stream.read(1), b"")
+
+    def test_linear_face_orientation_and_filter(self):
+        image = np.zeros((8, 8, 4), dtype="<f4")
+        image[1, 0, 0] = 16000
+        image[6, 6, 1] = 32000
+        result = forest_descent.probe_face(image, 2)
+        self.assertEqual(result.shape, (2, 2, 4))
+        self.assertEqual(result[0, 1, 0], 1000)
+        self.assertEqual(result[1, 0, 1], 2000)
+        with self.assertRaises(ValueError):
+            forest_descent.probe_face(image[:7], 2)
+        image[0, 0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            forest_descent.probe_face(image, 2)
+
     def test_gpu_trees_store_prototypes_and_probabilities(self):
         src = {"large": np.full((1024, 1024), 64, dtype="u1"),
                "medium": np.zeros((1024, 1024), dtype="u1")}

@@ -39,6 +39,7 @@ namespace tour {
 
 class TextureStreamer;
 struct SplinePlacementAsset;
+struct WorldEffects;
 namespace worldchannels {
 struct EcotopeCollections;
 }
@@ -64,6 +65,7 @@ struct TerrainSource {
     bool basalt = false;                // Optional volcanic rock palette for painted ecotopes.
     std::vector<uint8_t> surfaceMaps{}; // Optional terrain_surfaces mip chains.
     WaterSettings water{};
+    std::shared_ptr<WorldEffects> effects;
     std::shared_ptr<const SplinePlacementAsset> splinePlacement;
     std::shared_ptr<const worldchannels::EcotopeCollections> ecotopeCollections;
 };

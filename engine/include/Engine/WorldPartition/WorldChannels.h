@@ -21,7 +21,7 @@ using ChannelId = uint64_t;
 using WorldId = worldpartition::WorldId;
 using WorldCellKey = worldpartition::WorldCellKey;
 enum class Domain : uint8_t { Surface2D, Volume3D, SpatialObjects };
-enum class ValueKind : uint8_t { Float32, UInt8, Vector3, Opaque };
+enum class ValueKind : uint8_t { Float32, UInt8, Vector3, Opaque, Vector2 };
 enum class SampleStatus : uint8_t { Ready, NotResident, Unavailable };
 
 struct ChannelDesc {

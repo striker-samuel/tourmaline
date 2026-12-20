@@ -17,6 +17,7 @@
 #include "Host.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
+#include "ProbeSweep.h"
 #include "ProjectRuntime.h"
 #include "RuntimeProcedurals.h"
 #include "ShapeSceneLoader.h"
@@ -208,9 +209,10 @@ void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
             flag = &passCfg.msaa;
         else if (tok == "skydome")
             flag = &passCfg.skydome;
-        else if (tok == "terrain")
+        else if (tok == "terrain") {
+            passCfg.worldEffects = enable;
             flag = &passCfg.terrain;
-        else if (tok == "ui")
+        } else if (tok == "ui")
             flag = &passCfg.ui;
         else if (tok == "cull")
             flag = &passCfg.forwardPlusCull;
@@ -690,7 +692,6 @@ int RunPakApp(PakAppConfig cfg) {
                                  placement = terrainPlacement.get(),
                                  placementShadows = cfg.run.bistroTerrainShadows,
                                  zoneMap = cfg.run.bistroTerrainZones,
-                                 forestDescent = cfg.run.forestDescent,
                                  waterLevel = cfg.run.terrainWaterLevel,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
@@ -906,8 +907,6 @@ int RunPakApp(PakAppConfig cfg) {
                     return nullptr;
                 }
             }
-            if (world && !forestDescent.empty())
-                bistro::DescentLight(*world, bistro::ReadDescent(forestDescent));
             *worldHandle = world.get();
             return world;
         });
@@ -916,13 +915,9 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
-        if (!cfg.run.forestDescent.empty()) {
+        if (!cfg.run.forestDescent.empty())
             passCfg.motionBlur = false;
-            passCfg.volumetric = true;
-            if (!cfg.run.volumetric)
-                cfg.run.volumetric = tour::OnOffPin::On;
-        }
-        if (cfg.run.bistroTerrain || !cfg.run.forestDescent.empty())
+        if (cfg.run.bistroTerrain)
             passCfg.terrain = true;
         std::optional<bool> memoryAliasing; // the parsed token, applied below
         ApplyPassCsv(passCfg, cfg.cli.withCsv.c_str(), true, &memoryAliasing);
@@ -1176,7 +1171,9 @@ int RunPakApp(PakAppConfig cfg) {
         // element destruction to after ~App and leak the GPU handles).
         app.AddElement(element);
         element.reset();
-        if (!cfg.run.forestDescent.empty())
+        if (!cfg.run.probeSweep.empty())
+            app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
+        else if (!cfg.run.forestDescent.empty())
             app.AddElement(std::make_shared<bistro::ForestDescent>(renderer,
                                                                    worldHandle,
                                                                    cfg.run.forestDescent,

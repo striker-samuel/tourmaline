@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Time","xy":[0,0]},
+    {"id":2,"type":"Multiply","xy":[185,0],"values":{"b":1.65}},
+    {"id":3,"type":"Sin","xy":[370,0]},
+    {"id":4,"type":"Add","xy":[545,0],"values":{"b":1}},
+    {"id":5,"type":"Parameter","xy":[540,180],"name":"dropletsPerSecond","values":{"value":1800}},
+    {"id":6,"type":"Multiply","xy":[760,0]},
+    {"id":7,"type":"WaveSpray","xy":[970,0],"values":{"waveSpeed":1,"swell":1,"chop":1,"whitecaps":1,"radius":1.25,"vy":4.8,"spread":0.74,"life":0.38,"lifeRange":0.46,"gravity":1,"drag":0.3}},
+    {"id":8,"type":"GpuSprites","xy":[1240,0],"values":{"size":0.078,"endRatio":0.18,"intensity":3700,"red":0.80,"green":0.89,"blue":1}}
+  ],
+  "links": [[1,1,2,"a"],[2,2,3,"radians"],[3,3,4,"a"],[4,4,6,"a"],[5,5,6,"b"],[6,6,7,"rate"],[7,7,8,"source"]]
+}

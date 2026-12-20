@@ -2121,6 +2121,17 @@ class WorldRenderer : public IRenderer {
     // acquire); it stalls (device idle) and exports the PNG only on the
     // pending frame.
     void PollCaptureReadback();
+    // Offline probes use a linear float target before bloom, exposure and display mapping.
+    void SetProbeSweepKey(uint8_t key) {
+        m_probeSweepKey = key;
+    }
+    void QueueRadianceCapture(std::string path) {
+        if (path.empty() || m_captureQueued || m_captureReadbackPending ||
+            m_snapshotSequence.Enabled())
+            throw std::logic_error("radiance capture requires an exclusive capture target");
+        m_radiancePath = std::move(path);
+        m_captureQueued = true;
+    }
     // Only a host that guarantees FinishSnapshotSequence may defer a benchmark PNG.
     void DeferBenchmarkCapture() {
         m_deferBenchmarkCapture = true;
@@ -3449,6 +3460,11 @@ class WorldRenderer : public IRenderer {
     void LoadBakedPlacementsFromWorld();
     // Republish edited heights at the host update boundary (before frame acquisition).
     bool RefreshTerrainSource();
+    // Follow a reflective subject independently of cinematic camera cuts.
+    // Passing nullopt restores camera-centered room priority.
+    void SetReflectionProbeFocus(std::optional<glm::vec3> position) {
+        m_reflectionProbeFocus = position;
+    }
     void SetTerrainTracks(std::shared_ptr<TerrainTracks> tracks) {
         m_terrain.tracks = std::move(tracks);
     }
@@ -3948,7 +3964,10 @@ class WorldRenderer : public IRenderer {
     }
     // Re-uploads the emitter parameter ring slice (every frame; carry lives
     // GPU-side) and returns the live emitter count.
-    uint32_t UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam);
+    uint32_t UpdateParticles(uint32_t currentFrame,
+                             float dt,
+                             const glm::vec3& cam,
+                             std::span<const smvk::ParticleEmitterGpu> weather = {});
     // Demo default emitters (embers + drifting motes at the scene origin).
     void SeedParticleEmitters();
 
@@ -4057,6 +4076,8 @@ class WorldRenderer : public IRenderer {
     // A/B comparison path (TOURMALINE_PROBE_PREMIX=0|1; the material
     // falls back to it whenever the pre-mix is off or the selection is
     // empty - the fallback is the zero-regression contract).
+    uint8_t m_probeSweepKey = 0;
+    std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
     // ---- JHFAA-style shading-normal validity correction ----------------
@@ -5853,6 +5874,8 @@ class WorldRenderer : public IRenderer {
     // sampling).
     bool EnsureInlineTarget(smvk::Extent2D extent);
     bool m_captureQueued = false; // emit the capture pass this frame
+    std::string m_radiancePath;
+    bool m_captureLinear = false;
     bool m_deferBenchmarkCapture = false;
     bool m_captureReadbackPending = false; // read back after the submit (DrawFrame)
     // Sequence data is sampled while the captured frame is being built,

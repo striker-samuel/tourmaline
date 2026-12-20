@@ -89,6 +89,14 @@ void mainCS(uint3 groupId : SV_GroupID)
     float axisLen = length(axis);
     axis = axisLen > 1e-5 ? axis / axisLen : float3(0, 1, 0);
 
+    // The same append counter and segments drive ribbons and airborne
+    // droplets. Skip empty coastlines before touching the free list.
+    uint segments = 0;
+    [branch] if (em.life.w == PARTICLE_SHAPE_SHORE) {
+        if (pcEmit.shoreline == 0) return;
+        segments = vk::RawBufferLoad<uint>(pcEmit.shoreline + 4u);
+        if (!segments) return;
+    }
     for (uint k = 0; k < quota; ++k)
     {
         uint slot;
@@ -110,6 +118,23 @@ void mainCS(uint3 groupId : SV_GroupID)
         {
             pos = em.position.xyz + em.position.w * ParticleRandInBall(rng);
             vel = ParticleRandUnit(rng) * speed;
+        }
+        else if (shape == PARTICLE_SHAPE_SHORE)
+        {
+            uint segment = ParticleHash(rng) % segments;
+            float4 ab = vk::RawBufferLoad<float4>(pcEmit.shoreline + 32u + 16u * segment);
+            float2 crossing = lerp(ab.xy, ab.zw, ParticleRand01(rng));
+            float3 source = float3(crossing.x, em.position.y, crossing.y);
+            SampleCone(source, axis, em.position.w, em.direction.w, speed, rng, pos, vel);
+        }
+        else if (shape == (uint)PARTICLE_SHAPE_BOX)
+        {
+            SampleCone(em.position.xyz, axis, 0.0, em.direction.w, speed, rng, pos, vel);
+            float3 offset;
+            offset.x = ParticleRand01(rng);
+            offset.y = ParticleRand01(rng);
+            offset.z = ParticleRand01(rng);
+            pos += (2.0 * offset - 1.0) * em.position.w;
         }
         else if (shape == (uint)PARTICLE_SHAPE_GROUND)
         {
@@ -151,7 +176,7 @@ void mainCS(uint3 groupId : SV_GroupID)
 
         ParticleGpu p;
         p.posLife = float4(pos, life);
-        p.velSize = float4(vel, 0.0);
+        p.velSize = float4(vel, em.tail.x); // preview generation, zero for gameplay
         p.colorRot = float4(tint, ParticleRand01(rng) * 6.2831853);
         p.params = float4(1.0 / life, (float)e,
             em.size.z * (ParticleRand01(rng) < 0.5 ? -1.0 : 1.0),

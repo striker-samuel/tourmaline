@@ -1,6 +1,7 @@
 """Build a separate woodland version of a local SnowDescent project."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -34,12 +35,6 @@ def woodland(x, z, y, route):
 
 
 def paint(folder, route):
-    meta = folder / "terrain.meta"
-    write(meta, meta.read_text().rstrip() + """
-palette.ground.meadow=749444,0.93
-palette.ground.heath=d8ae73,0.68
-palette.ground.wetland=f4f8ff,0.82
-""")
     height = np.empty((4096, 4096), dtype="f")
     for j in range(4):
         for i in range(4):
@@ -67,11 +62,8 @@ palette.ground.wetland=f4f8ff,0.82
                 density[slope > 1.08] = 0
                 path = folder / f"m_{i:02}_{j:02}.png"
                 rgba = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-                # The original game shader used altitude for snow. Carry it
-                # into the palette so the standard terrain pass sees it too.
-                snow = np.clip((y - 1450 + 80 * np.sin(x / 182 + z / 95)) / 250, 0, 1)
-                rgba[:, :, 0] = np.rint(255 * snow)
-                rgba[:, :, 2] = np.rint(rgba[:, :, 2] * np.clip((560 - y) / 230, 0, 1))
+                # Woodland owns only the placement channel. Keep the original
+                # ground weights and coverage for rendering and contact physics.
                 rgba[:, :, 1] = density
                 png(path, rgba)
                 totals += np.bincount(lo.ravel(), weights=density.ravel(), minlength=4)
@@ -118,19 +110,147 @@ def trees(forest, folder):
     return mosaic_rules(meshes, "models/Trees/Trees.geometry", canopy_rows="3 4 5 6")
 
 
-def woodland_light(zone):
-    # Raking light across the descent. A long height falloff keeps haze on the
-    # peak while denser air down in the forest catches shadows between trunks.
-    zone["daylight"].update(sunAzimuth=135, sunElevation=14, sunIntensity=62000,
-                            sunColor=[1., .755, .50], skyIntensity=3050,
-                            skyColor=[.42, .61, 1.], fogColor=[.52, .66, .92],
-                            fogDensity=.000085, density=.00105, scattering=1.,
-                            heightBase=60, heightFalloff=.00049, anisotropy=.61,
-                            sunScattering=1.15, exposureEvBias=.05,
-                            manualExposure=.000043, exposureMin=.000012, exposureMax=.00014)
+def probe_face(image, side):
+    """Convert a 4x supersampled right-handed camera to Vulkan cube UVs."""
+    # A right-handed lookAt points screen-right opposite to Vulkan cube U.
+    # Average in radiance space before GGX, preserving linear highlights.
+    image = image.reshape(side*4, side*4, 4)[:, ::-1]
+    pixels = image.reshape(side, 4, side, 4, 4).mean(axis=(1, 3))
+    if not np.isfinite(pixels).all() or pixels[:, :, :3].max() <= 0:
+        raise ValueError("invalid rendered probe face")
+    return pixels.astype("<f4")
 
 
-def build(base, forest, out, tools):
+def write_probe_stream(root, poses, side, keys):
+    """Match Cook's RCF2 order and publish only after all faces validate."""
+    with (root / "capture").open("wb") as stream:
+        stream.write(struct.pack("<4sIII", b"RCF2", side, len(poses), keys))
+        for i, pose in enumerate(poses):
+            stream.write(struct.pack("<4f", *pose, 650.))
+            for key in range(keys):
+                for face in range(6):
+                    index = (i*keys + key)*6 + face
+                    image = np.fromfile(root / f"{index}.rgba32f", dtype="<f4")
+                    stream.write(probe_face(image, side).tobytes())
+
+
+def capture_probes(out, bins, terrain, zones, run, static_scene):
+    """Render the static map, including GPU placement, before cooking moving actors."""
+    import tempfile
+    import uuid
+
+    content = out / "content"
+    descent = zones["descent"]
+    env_tour = out / "ForestEnvironment.tour"
+    env_tour.write_text("\n".join(static_scene) + "\n", encoding="utf-8")
+    n = 128
+    stations = [32, 365, 705, 1050, 1400, 1750, 2100, 2450, 2840, 3250, 3650,
+                4120, 4600, 5090, 5590, 6090, 6590, 7090, 7590, 8040, 8490, 8940, 9320]
+    meta = dict(line.split("=", 1) for line in (terrain / "terrain.meta").read_text().splitlines())
+    poses, tiles = [], {}
+    for s in stations:
+        x = float(np.interp(s/descent["spacing"], np.arange(len(descent["lateral"])),
+                            descent["lateral"]))
+        z = descent["origin"][2] - s
+        u, v = (x+20000)*.0001, (z+20000)*.0001
+        tile = terrain / f"h_{int(u):02}_{int(v):02}.png"
+        if tile not in tiles:
+            tiles[tile] = cv2.imread(str(tile), cv2.IMREAD_UNCHANGED)[:, :, 2::-1]
+        hi, lo = tiles[tile][int(v%1*1024), int(u%1*1024), :2]
+        y = float(meta["baseY"]) + (int(hi)*256 + int(lo))*float(meta["range"])/65535
+        poses.append([x, max(29, y) + 10., z])
+    with tempfile.TemporaryDirectory(dir=out) as folder:
+        root = Path(folder)
+        pak = root / "ForestEnvironment.pak"
+        run("Cook", content, "--tour", env_tour, "--lods", "off", "--lightmap", "off")
+        run("Pak", content, "--tour", env_tour, "--terrain", terrain, "--out-pak", pak)
+        plan = root / "sweep.json"
+        # The host validates this count and supplies the shared adaptive BakeSun keys.
+        keys = 10
+        plan.write_text(json.dumps(dict(positions=poses, keyCount=keys)), encoding="utf-8")
+        env = {k:v for k,v in os.environ.items() if not k.startswith("TOURMALINE_")}
+        settings = dict(PROBE_SWEEP=plan, VOLUMETRIC=1,
+                        TERRAIN_HFSHADOW="full", DDGI=0, AA="off",
+                        BENCH_OUTPUT=f"{4*n}x{4*n}", RENDER_SCALE=1, RNG_SEED=42)
+        if "TOURMALINE_PIPELINE_CACHE_DIR" in os.environ:
+            settings["PIPELINE_CACHE_DIR"] = os.environ["TOURMALINE_PIPELINE_CACHE_DIR"]
+        env.update({"TOURMALINE_"+key: str(value) for key,value in settings.items()})
+        exe = bins.resolve() / ("Benchmark.exe" if os.name == "nt" else "Benchmark")
+        # ProbeSweep holds the first view for 48 ticks, then 12 per remaining face.
+        frames = len(poses) * (48 + (6*keys-1)*12) + 32
+        subprocess.run([exe, "--pak", pak, "--bench", str(frames), "--disable_control",
+                        "--present", "immediate", "--no-dlss", "--without", "motion,ssr,dof"],
+                       cwd=bins, env=env, check=True)
+        identity = out / "capture-id"
+        if not identity.exists():
+            identity.write_text(uuid.uuid4().hex, encoding="ascii")
+        base = uuid.UUID(identity.read_text(encoding="ascii")).hex
+        manifest = f"gi/cubemaps/{base}.cubemanifest"
+        asset = content / (manifest + ".radiance")
+        asset.parent.mkdir(exist_ok=True, parents=True)
+        write_probe_stream(root, poses, n, keys)
+        (root/"capture").replace(asset)
+        return manifest
+
+
+def cook(out, tools, lines, bake):
+    def run(name, *args):
+        subprocess.run([tools / name, *args], cwd=tools, check=True)
+
+    terrain, content = out / "terrain", out / "content"
+    tour = out / "ForestDescent.tour"
+    flags = []
+    if bake:
+        # Keep the root and tree prototypes. Roll* actors and their lights
+        # are transient and must never be embedded in the static reflection.
+        static_scene = [s for s in lines if s.startswith("reference ") or
+                        (s.startswith("source ") and '-name "Trees"' in s)]
+        manifest = capture_probes(out, tools, terrain, read(out / "zones.json"), run, static_scene)
+        lines = [*lines, f'giAsset -kind captures -source "{manifest}";']
+        flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off",
+                 "--cubemap-solar", "on"]
+    write(tour, "\n".join(lines) + "\n")
+    run("Cook", content, "--tour", tour, "--lods", "off", "--lightmap", "off", *flags)
+    run("Pak", content, "--tour", tour, "--terrain", terrain, "--verify", "on",
+        "--out-pak", out / "ForestDescent.pak")
+
+
+def stage_effects(base, terrain, zone):
+    """Keep palette bindings by GUID. Project-authored assets override the samples."""
+    library = Path(__file__).with_name("procedurals")
+    folder = terrain / "effects"
+    folder.mkdir(exist_ok=True)
+    def identity(meta):
+        fields = dict(line.split("=", 1) for line in meta.read_text(encoding="utf-8").splitlines()
+                      if "=" in line)
+        return fields["guid"]
+
+    table = {}
+    for directory in (library, base):
+        local = {}
+        for meta in directory.glob("*.procedural.meta"):
+            guid = identity(meta)
+            if guid in local:
+                raise ValueError(f"Duplicate procedural GUID {guid} in {directory}")
+            local[guid] = meta
+        table.update(local)
+    effects = {k: zone[k] for k in ("version", "ecotopes", "assetPalettes", "daylight",
+                                    "wind", "clouds", "snowBumpsCm") if k in zone}
+    spray = identity(library / "breakers.procedural.meta")
+    effects["procedurals"] = list(dict.fromkeys([*zone.get("procedurals", []), spray]))
+    # Let the low sun reach the water before dusk on the longer wooded course.
+    effects.update(waterLevel=29, startHour=5.95, daySeconds=312)
+    keys = set(effects["procedurals"])
+    for row in effects["assetPalettes"].values():
+        keys.update(row.get("procedurals", []))
+    for guid in sorted(keys):
+        meta = table[guid]
+        shutil.copyfile(meta, folder / (guid + ".procedural.meta"))
+        shutil.copyfile(meta.with_suffix(""), folder / (guid + ".procedural"))
+    write(terrain / "world.effects", json.dumps(effects, indent=2) + "\n")
+
+
+def build(base, forest, out, tools, bake=True):
     if out.exists():
         raise ValueError("Choose a fresh destination for ForestDescent")
     zone = read(base / "zones.json")
@@ -140,36 +260,31 @@ def build(base, forest, out, tools):
     content = out / "content"
     shutil.copytree(base / "terrain", terrain)
     shutil.copytree(base / "content/models", content / "models")
-    woodland_light(zone)
     write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
-    for pattern in ("*.procedural", "*.procedural.meta", "*.statemachine"):
-        for path in base.glob(pattern):
-            shutil.copyfile(path, out / path.name)
+    stage_effects(base, terrain, zone)
+    for path in base.glob("*.statemachine"):
+        shutil.copyfile(path, out / path.name)
     if (base / "content/credits").exists():
         shutil.copytree(base / "content/credits", content / "credits")
     shutil.copytree(forest / "credits", out / "credits")
     rules = trees(forest, content / "models/Trees")
     write(terrain / "ecotopes.placement", rules)
     paint(terrain, zone["descent"])
-    tour = out / "ForestDescent.tour"
     # The original capture manifest describes an empty slope. Do not copy
     # baked radiance for a different map.
     lines = [s.replace("SnowIsland", "ForestDescent") for s in
              (base / "SnowIsland.tour").read_text().splitlines() if not s.startswith("giAsset ")]
     lines.append('source -n 0 -p "models/Trees/Trees.geometry" -name "Trees" -resident -t 0 -5000 0 0 0 0;')
-    write(tour, "\n".join(lines) + "\n")
-    for name, args in (
-        ("Import", [content / "models/Trees/Trees.gltf", "--lods", "off", "--impostor", "off", "--force"]),
-        ("Cook", [content, "--tour", tour, "--lods", "off", "--lightmap", "off"]),
-        ("Pak", [content, "--tour", tour, "--terrain", terrain, "--verify", "on",
-                 "--out-pak", out / "ForestDescent.pak"]),
-    ):
-        subprocess.run([tools / name, *args], cwd=tools, check=True)
+    subprocess.run([tools / "Import", content / "models/Trees/Trees.gltf", "--lods", "off",
+                    "--impostor", "off", "--force"], cwd=tools, check=True)
+    cook(out, tools, lines, bake)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for opt in ("base", "forest", "out", "bin"):
         parser.add_argument("--" + opt, required=True, type=Path)
+    parser.add_argument("--skip-probes", action="store_true", help="Quick preview without the GPU reflection bake")
     args = parser.parse_args()
-    build(args.base.resolve(), args.forest.resolve(), args.out.resolve(), args.bin.resolve())
+    build(args.base.resolve(), args.forest.resolve(), args.out.resolve(), args.bin.resolve(),
+          bake=not args.skip_probes)

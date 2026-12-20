@@ -26,6 +26,7 @@
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/baked_placement_pak.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
@@ -230,9 +231,34 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
             return false;
         }
     }
-    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS + (surfaces ? 1 : 0) +
-                          (rivers ? 1 : 0) + (spline ? 1 : 0) + (palette ? 1 : 0) +
-                          (collections ? 1 : 0);
+    const auto* effects = reader.Find(PakAssetKind::Terrain, WorldEffects::Blob);
+    if (effects) {
+        try {
+            auto fx =
+                std::make_shared<WorldEffects>(WorldEffects::Decode(reader.Payload(*effects)));
+            fx->ecotopes.ApplyMaterials(meta.palette);
+            if (!channels)
+                channels = std::make_unique<worldchannels::WorldChannels>(1);
+            if (fx->wind &&
+                !worldchannels::WindChannel::Install(
+                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->wind)))
+                throw std::runtime_error("invalid world wind channel");
+            if (fx->cloud &&
+                !worldchannels::CloudCoverChannel::Install(
+                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->cloud)))
+                throw std::runtime_error("invalid world cloud channel");
+            // The installed channels now own the decoded grids.
+            fx->wind.reset();
+            fx->cloud.reset();
+            terrainSource.effects = std::move(fx);
+        } catch (const std::exception& e) {
+            err = std::string("world.effects: ") + e.what();
+            return false;
+        }
+    }
+    const size_t legacy = (effects ? 1 : 0) + 1 + size_t(nH) * nH + size_t(nS) * nS +
+                          (surfaces ? 1 : 0) + (rivers ? 1 : 0) + (spline ? 1 : 0) +
+                          (palette ? 1 : 0) + (collections ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

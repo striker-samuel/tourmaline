@@ -23,6 +23,7 @@
 // roots once for depth and shading. Reflection uses a separate root list.
 
 #include <Engine/App/world.h>
+#include <Engine/Graph/procedural_surface.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/Renderer.h>
@@ -30,6 +31,7 @@
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
+#include <Engine/WorldPartition/WindVolumes.h>
 #include <Engine/platform.h>
 
 #include <glm/glm.hpp>
@@ -53,6 +55,17 @@ struct TerrainGeometry {
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
     bool ocean = false;
+    smvk::LogicalBufferHandle shorelineOutput{};
+    smvk::BufferHandle shorelineDraw{};
+    uint64_t shorelineAddress = 0;
+    struct MeshDraw {
+        uint64_t address;
+        uint32_t vertices, candidates;
+    };
+    std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
+    std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
+    uint32_t meshCount = 0, foamCount = 0;
+    uint64_t windAddress = 0;
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
@@ -142,6 +155,11 @@ struct TerrainField {
     TerrainHField hfield{}; // kept for queries (collision/T3 CPU)
     std::shared_ptr<tour::terrain_lod::Runtime> detail;
     std::shared_ptr<tour::TerrainTracks> tracks;
+    std::optional<tour::ProceduralSurfaces> surfaces;
+    tour::WindLayers windVolumes;
+    glm::vec2 surfaceWind{};
+    bool waveSpray = false;
+    glm::vec4 waves{1.f}; // speed, swell, chop, whitecaps
     Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
@@ -179,6 +197,8 @@ struct TerrainField {
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
+    Holder<ShaderModuleHandle> shorelineModule;
+    ShaderProgram shorelineProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);
     [[nodiscard]] bool GbufferReady() const {
         return DepthReady() && gbufferProgram.shaderCount == 2 &&

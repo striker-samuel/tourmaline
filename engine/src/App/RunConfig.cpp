@@ -812,6 +812,8 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
+    if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
+        c.probeSweep = v;
     if ((v = Get("TOURMALINE_FOREST_DESCENT")) && *v) {
         c.forestDescent = v;
         if (const char* start = Get("TOURMALINE_DESCENT_START")) {
@@ -1175,6 +1177,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
+        "TOURMALINE_PROBE_SWEEP",
         "TOURMALINE_FOREST_DESCENT",
         "TOURMALINE_DESCENT_START",
         "TOURMALINE_BISTRO_TERRAIN_ZONES",

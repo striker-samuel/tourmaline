@@ -57,7 +57,11 @@ void TestStructAbi() {
     Check(def.tail.x == 0.0f, "pt.abi.emitter-default-carry-zero");
 
     // Push layouts (must match particles_emit/sim/draw.hlsl mirrors).
-    Check(sizeof(smvk::ParticlesEmitPush) == 48, "pt.abi.emit-push-size");
+    Check(sizeof(smvk::ParticlesEmitPush) == 56, "pt.abi.emit-push-size");
+    Check(offsetof(smvk::ParticlesEmitPush, shoreline) == 48, "pt.abi.emit-push-contour");
+    Check(offsetof(smvk::ParticlesSimPush, windLo) == 44 &&
+              offsetof(smvk::ParticlesSimPush, windHi) == 60,
+          "pt.abi.sim-wind");
     Check(sizeof(smvk::ParticlesSimPush) == 64, "pt.abi.sim-push-size");
     Check(offsetof(smvk::ParticlesSimPush, cameraX) == 48, "pt.abi.sim-push-camera");
     Check(sizeof(smvk::ParticlesDrawPush) == 80, "pt.abi.draw-push-size");

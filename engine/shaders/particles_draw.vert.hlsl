@@ -112,6 +112,15 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
             max(em.size.x, 1e-4f),
             max(em.size.y, 1e-4f),
             t);
+    if (em.life.w == PARTICLE_SHAPE_BOX && em.fade.w > 0.0)
+    {
+        // Hide the toroidal wrap and keep near-eye flakes off the lens.
+        // Scale live particles too when crossing into a different ecotope.
+        float distanceToEye = length(posLife.xyz - pcDraw.frameUniforms.Get().cameraPos);
+        float visibility = smoothstep(.08, .27, distanceToEye / em.fade.w)
+                         * (1.0 - smoothstep(.76, 1.0, distanceToEye / em.fade.w));
+        size *= visibility * saturate(em.tail.z);
+    }
 
     float2 corner =
         kQuadCorners[vertId < 6u ? vertId : 0u];
@@ -123,6 +132,16 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
         corner.x * c - corner.y * s,
         corner.x * s + corner.y * c);
 
+    [branch] if (em.tail.y < -1.f)
+    {
+        // Velocity-aligned sprites shorten as they turn toward the eye.
+        float3 v = pcDraw.particles.Get().particles[instance].velSize.xyz;
+        float3 viewV = mul(pcDraw.frameUniforms.Get().view, float4(v, 0.f)).xyz;
+        float projected = length(viewV.xy);
+        float2 axis = projected > .001f ? viewV.xy / projected : float2(1.f, 0.f);
+        float aspect = lerp(1.f, -em.tail.y, projected / max(.001f, length(viewV)));
+        spun = axis * (corner.x * aspect) + float2(-axis.y, axis.x) * corner.y;
+    }
     float2 offset = spun * size;
 
     float4 centerClip = mul(

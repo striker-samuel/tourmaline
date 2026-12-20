@@ -16,6 +16,7 @@
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
@@ -506,6 +507,58 @@ int main() {
             Check(!::tour::PakReader::Open(forgeEpoch(image, kSmp5, kKpm5), lerr),
                   "hfield.pak-smp5-rejected");
         }
+    }
+
+    {
+        using Fx = tour::WorldEffects;
+        const std::string guid(32, 'b');
+        const auto definition = nlohmann::json::parse(R"({
+            "version":2, "waterLevel":29, "startHour":5.95, "daySeconds":312,
+            "ecotopes":{"cliff":{"assets":"powder","mask":"snow"}},
+            "assetPalettes":{"powder":{"snowLine":1650}},
+            "wind":{"grid":[[[0,5],[0,5]],[[0,5],[0,5]]]},
+            "procedurals":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]})");
+        auto bytes = Fx::Encode(definition, [&](const std::string& id) {
+            Check(id == guid, "effects.resolve-by-guid");
+            return tour::ProceduralGraph::Read(nlohmann::json::parse(R"({
+                "version":1,"nodes":[
+                    {"id":1,"type":"WaveSpray","xy":[0,0],"values":{"rate":450,"swell":1.75}},
+                    {"id":2,"type":"GpuSprites","xy":[200,0]}],
+                "links":[[1,1,2,"source"]]})"));
+        });
+        tour::PakWriter writer;
+        Check(writer.AddBlob(tour::PakAssetKind::Terrain, Fx::Blob, bytes), "effects.write");
+        auto image = writer.Finalize();
+        std::string error;
+        auto pak = tour::PakReader::Open(image, error);
+        auto fx = Fx::Decode(pak->Payload(*pak->Find(tour::PakAssetKind::Terrain, Fx::Blob)));
+        Check(fx.wind && fx.water == 29 && fx.ecotopes.snowLine == 1650 && fx.daySeconds == 312,
+              "effects.weather-roundtrip");
+        Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Alpine] == 1.f,
+              "effects.alpine-weight");
+        const auto& binding = fx.ecotopes.procedurals.at(0);
+        tour::ProceduralFrame frame;
+        Check(binding.guid == guid && frame.Append(binding.program, {}, {}, {}) &&
+                  frame.spriteCount == 1 && frame.sprites[0].life.z == 450 &&
+                  frame.sprites[0].life.w == smvk::kParticleShape_Shore,
+              "effects.standalone-gpu-shore-emitter");
+        Check(fx.ecotopes.UsesShoreline() && !tour::MapEcotopes{}.UsesShoreline(),
+              "effects.precompile-shore-without-foam");
+        Check(frame.Waves().y == 1.75f, "effects.wave-surface-parameters");
+        auto malformed = nlohmann::json::from_cbor(bytes);
+        auto rejects = [](const auto& data) {
+            try {
+                (void)Fx::Decode(nlohmann::json::to_cbor(data));
+            } catch (const std::exception&) {
+                return true;
+            }
+            return false;
+        };
+        malformed["version"] = 2;
+        Check(rejects(malformed), "effects.reject-unknown-format");
+        malformed["version"] = 1;
+        malformed["assets"].clear();
+        Check(rejects(malformed), "effects.reject-missing-graph");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

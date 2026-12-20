@@ -58,17 +58,16 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     float3 fieldN = normalize(float3(-slope.x, 1.0f, -slope.y));
     float3 N = normalize(lerp(fieldN, IN.normal, smoothstep(0.7f, 2.0f, footprint / pitch)));
     // Fine soil breakup stays fixed in world space across all block LODs.
-    float3 grain = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f))
-                 + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
+    float3 broad = TerrainGrain(xz, footprint, 26.0f, float2(0.80f, 0.60f));
+    float3 grain = broad + TerrainGrain(xz, footprint, 7.1f, float2(0.96f, -0.28f))
                  + TerrainGrain(xz, footprint, 2.3f, float2(0.28f, 0.96f))
                  + TerrainGrain(xz, footprint, 0.61f, float2(0.6f, -0.8f));
     N = normalize(N - float3(grain.y, 0.0f, grain.z) * 0.045f);
     float elevation = IN.worldPos.y + 55.0f * grain.x;
     float4 material = TerrainGroundMaterial(IN.color.rgb, N.y, pcT.ecotopes, elevation);
     float3 albedo = material.rgb * (1.0f + 0.24f * grain.x);
-    // Narrow band of damp soil above the waterline, tied to the
-    // rasterized height so it follows every geometry LOD.
-    float dry = smoothstep(0.0f, 1.1f, IN.worldPos.y - pcT.waterLevel);
+    float shore = IN.worldPos.y - pcT.waterLevel;
+    float dry = smoothstep(0.0f, pcT.tracks != 0 ? 3.f : 1.1f, shore);
     albedo = lerp(float3(0.16, 0.135, 0.09) * (1.0 + 0.26 * grain.x), albedo, dry);
 
     TerrainSurface surface;
@@ -91,31 +90,40 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         float snowLine = vk::RawBufferLoad<float>(pcT.tracks + 12u);
         if (snowLine > 0.0f)
         {
-            // Match the descent cover. Cold powder replaces the cracked
-            // rock detail. Dry heath grades into darker wet sand at sea level.
-            float snow = smoothstep(snowLine - 150.f, snowLine + 50.f, elevation)
-                       * smoothstep(.19f, .52f, N.y + .05f * grain.x);
-            float sand = (1.f - smoothstep(680.f,930.f,IN.worldPos.y)) * saturate(IN.color.r);
-            float shore = IN.worldPos.y - pcT.waterLevel;
-            float beachDry = smoothstep(1.f,7.5f,shore + 1.8f * grain.x);
-            float wind = (1.f-smoothstep(.1f,.5f,footprint))
-                       * sin(dot(xz,float2(2.4f,4.6f)) + grain.x * 6.f);
-            float3 dune = lerp(float3(.94f,.78f,.51f), material.rgb * 1.10f,
-                               smoothstep(34.f,210.f,shore + 12.f * grain.x));
-            float3 sandColor = lerp(material.rgb * float3(.24f,.21f,.18f), dune, beachDry)
-                             * (1.f + .10f * grain.x + .05f * wind);
-            surface.albedo = lerp(surface.albedo, sandColor, sand);
-            surface.roughness = lerp(surface.roughness, lerp(.26f,.80f,beachDry), sand);
+            // The descent paints meadow and dry heath into the ecotope mask.
+            // Heath becomes a dune field below the tree line. Keep wetland
+            // and the unpainted rock on the original material path.
+            if (IN.worldPos.y < 930.0f)
+            {
+                float2 cover = TerrainRunCover(IN.color.rgb, IN.worldPos.y);
+                float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
+                float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
+                float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
+                    PaletteWeights(IN.color.rb), material);
+                float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * MeadowGrowth(xz));
+                // Pale windblown sand above a darker, smoother intertidal strip.
+                // Both bands follow the actual terrain and the configured ocean.
+                float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
+                // Reuse the soil noise for broad wet tongues and smaller dry
+                // patches. Keep the sand saturated at the waterline itself.
+                float wetReach = 1.f + .85f * broad.x;
+                float beachDry = smoothstep(1.25f, 7.5f, shore / wetReach + clamp(grain.x, -1.f, 1.f));
+                float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
+                float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
+                            * (1.f + .10f * grain.x + .05f * wind);
+                surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
+                               + grass * cover.x + sand * cover.y;
+                surface.roughness = lerp(surface.roughness,soil.a,cover.x);
+                surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
+                surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
+                                         + float3(.025f,0,.048f) * wind * cover.y);
+            }
+            float snow = TerrainSnowCover(snowLine, elevation, N.y + 0.11f * grain.x);
             surface.snow = snow;
-            float3 powder = float3(.84f,.92f,1.f) * (1.f + .094f * grain.x);
+            float3 powder = TerrainPowder * (1.0f + 0.055f * grain.x);
             surface.albedo = lerp(surface.albedo, powder, snow);
-            surface.roughness = lerp(surface.roughness, .88f, snow);
-            float2 powderSlope = .062f * grain.yz;
-            if (snow > 0.f && footprint < .17f)
-                powderSlope += .085f * TerrainGrain(xz, footprint, .28f, float2(.8f,-.6f)).yz;
-            surface.normal = normalize(lerp(surface.normal,N,saturate(snow + sand))
-                                     + float3(powderSlope.x, 0, powderSlope.y) * snow
-                                     + float3(.025f,0,.048f) * wind * sand);
+            surface.roughness = lerp(surface.roughness, 0.88f, snow);
+            surface.normal = normalize(lerp(surface.normal, N, snow));
         }
         float3 rut = TerrainTrackSample(pcT.tracks, xz, true);
         float packed = saturate(rut.x * 5.0f);
@@ -123,7 +131,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         float3 slopeChange = float3(rut.y, 0, rut.z);
         surface.normal = normalize(surface.normal + slopeChange * surface.normal.y);
         surface.shadowNormal = normalize(surface.shadowNormal + slopeChange * surface.shadowNormal.y);
-        surface.albedo *= 1.0f - packed * lerp(.35f, .18f, IN.color.b) + .16f * bank;
+        surface.albedo *= 1.0f - packed * lerp(.35f, .18f, surface.snow) + .16f * bank;
         surface.ambientVisibility *= 1.0f - .28f * packed;
         surface.roughness *= 1.0f - .25f * packed;
     }
