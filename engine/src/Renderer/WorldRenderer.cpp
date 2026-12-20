@@ -21118,6 +21118,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool workProgramsAvailable = m_gpuSceneWorkPrograms[0].shaderCount == 1 &&
                                                    m_gpuSceneWorkPrograms[1].shaderCount == 1 &&
                                                    m_gpuSceneWorkPrograms[2].shaderCount == 1;
+                // Use this frame's inputs for both the work dispatch and
+                // its CPU reference. m_lodFrameInputs is populated later.
+                const tour::gpu_scene::GpuLodView mainLodView{
+                    m_cameraPositioner.cameraPosition_, m_lodPixelBudget,
+                    float(renderExtent.height), glm::radians(kCameraFovYDegrees),
+                    m_lodEnabled, m_headlessPins.gpuSceneMinPixels};
                 const bool workPrepared =
                     compactReady && workProgramsAvailable &&
                     m_gpuSceneValidator.PrepareWorkExpansion(
@@ -21128,22 +21134,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         selected.candidateCount,
                         workSelect,
                         workPrefix,
-                        workScatter);
-                // GPU-scene and ::tour::World LODs consume the same per-frame pixel
-                // budget, projection and camera; only the hysteresis cache
-                // remains CPU-owned until persistent GPU LOD history lands.
-                if (workPrepared) {
-                    // m_lodFrameInputs is initialized later when AppFrameContext
-                    // is assembled. Use this frame's authoritative values
-                    // here rather than last frame's cached view.
-                    workSelect.minDetailPixels = m_headlessPins.gpuSceneMinPixels;
-                    workSelect.lodEyeBudget =
-                        glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
-                    workSelect.lodProjection = glm::vec4(float(renderExtent.height),
-                                                         glm::radians(kCameraFovYDegrees),
-                                                         m_lodEnabled ? 1.0f : 0.0f,
-                                                         0.0f);
-                }
+                        workScatter,
+                        0, 0, &mainLodView);
                 tour::gpu_scene::ParallelWorkBlockPush workBlock{};
                 tour::gpu_scene::ParallelWorkGroupPush workGroups{};
                 tour::gpu_scene::ParallelWorkAddPush workAdd{};

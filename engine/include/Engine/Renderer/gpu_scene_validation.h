@@ -249,6 +249,7 @@ struct GpuLodView {
     float viewportHeight = 1080.0f;
     float fovY = 0.7853982f;
     bool enabled = false;
+    float minDetailPixels = 0.0f;
 };
 
 [[nodiscard]] inline float GpuLodPixelScale(const Instance& instance,
@@ -258,9 +259,9 @@ struct GpuLodView {
     const glm::vec3 center = glm::vec3(instance.worldPosition.high) - view.eye +
                              glm::vec3(instance.worldPosition.low) + bx * instance.localSphere.x +
                              by * instance.localSphere.y + bz * instance.localSphere.z;
-    const float radius =
-        instance.localSphere.w *
-        std::sqrt(std::max(glm::dot(bx, bx) + glm::dot(by, by) + glm::dot(bz, bz), 0.0f));
+    // The perspective work selector uses the longest basis column for
+    // both sphere-surface distance and the local simplification error.
+    const float radius = instance.localSphere.w * scale;
     const float distance = std::max(glm::length(center) - radius, 0.0f);
     if (!view.enabled || !(view.pixelBudget >= 0.0f) || !std::isfinite(view.pixelBudget) ||
         !(view.viewportHeight > 0.0f) || !(view.fovY > 0.0f && view.fovY < 3.14159f) ||
@@ -286,6 +287,11 @@ struct GpuLodView {
             continue;
 
         const float pixelScale = GpuLodPixelScale(*inst, view);
+        constexpr uint32_t forceKeep = InstanceFlagSkinned | kInstanceOverrideMask;
+        if (view.minDetailPixels > 0.0f && (inst->refs.w & forceKeep) == 0u &&
+            inst->localSphere.w > 0.0f && pixelScale > 0.0f &&
+            2.0f * inst->localSphere.w * pixelScale < view.minDetailPixels)
+            continue;
         bool found = false;
         std::vector<SceneSubmeshWork> selected;
         for (uint32_t level = 0; level < mesh->lodCount; ++level) {
@@ -293,7 +299,7 @@ struct GpuLodView {
                 continue;
             const auto& lodRow = db.lods.Rows()[mesh->firstLod + level];
             const Lod& lod = lodRow.value;
-            if (lodRow.identity.y != 1u ||
+            if (lodRow.identity.y != 1u || (lod.flags & LodFlagShadowOnly) != 0u ||
                 (lod.flags & (LodFlagResident | LodFlagFilterable)) !=
                     (LodFlagResident | LodFlagFilterable) ||
                 lod.submeshCount == 0u || lod.submeshCount > 16u ||
@@ -316,7 +322,8 @@ struct GpuLodView {
                     glm::uvec4(level,
                                slot,
                                ((inst->refs.w & InstanceFlagDoubleSided) != 0u ? 1u : 0u) |
-                                   ((inst->refs.w & InstanceFlagMasked) != 0u ? 2u : 0u),
+                                   ((inst->refs.w & InstanceFlagMasked) != 0u ? 2u : 0u) |
+                                   ((inst->refs.w & InstanceFlagProjectLit) != 0u ? 4u : 0u),
                                subRow.value.passMask);
                 candidate.push_back(work);
             }
@@ -747,7 +754,8 @@ class CandidateValidator {
                                             WorkPrefixPush& prefix,
                                             WorkScatterPush& scatter,
                                             uint64_t instancesOverride = 0,
-                                            uint32_t instanceCountOverride = 0) {
+                                            uint32_t instanceCountOverride = 0,
+                                            const GpuLodView* mainView = nullptr) {
         // Validation reserves 16 submesh work records per candidate for
         // arbitrary reference fixtures. Production supports the current
         // one-submesh-per-LOD database and reserves one work per candidate.
@@ -805,7 +813,8 @@ class CandidateValidator {
             return false;
 
         if (f.validate) {
-            f.expectedWork = ReferenceExpandWork(db, f.expectedCompact);
+            f.expectedWork = ReferenceExpandWork(db, f.expectedCompact,
+                                                 mainView ? *mainView : GpuLodView{});
             if (f.expectedWork.size() > maxWork) {
                 f.expectedWork.clear();
                 return false;
@@ -814,6 +823,12 @@ class CandidateValidator {
             f.expectedWork.clear();
         }
         select = {};
+        if (mainView) {
+            select.minDetailPixels = mainView->minDetailPixels;
+            select.lodEyeBudget = glm::vec4(mainView->eye, mainView->pixelBudget);
+            select.lodProjection = glm::vec4(mainView->viewportHeight, mainView->fovY,
+                                             mainView->enabled ? 1.0f : 0.0f, 0.0f);
+        }
         select.compact = compact;
         select.compactOffsets = compactOffsets;
         select.instances = instanceBda;

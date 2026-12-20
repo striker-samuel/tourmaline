@@ -416,9 +416,8 @@ template <typename Batches>
     const glm::dvec3 bx(inst->basisX), by(inst->basisY), bz(inst->basisZ);
     const glm::dvec3 local(inst->localSphere);
     const glm::dvec3 center = translation + bx * local.x + by * local.y + bz * local.z;
-    const double radius = double(inst->localSphere.w) *
-                          std::sqrt(glm::dot(bx, bx) + glm::dot(by, by) + glm::dot(bz, bz));
-    if (!std::isfinite(radius) || radius < 0.0)
+    const double localRadius = inst->localSphere.w;
+    if (!std::isfinite(localRadius) || localRadius < 0.0)
         return true;
     for (int k = 0; k < 3; ++k)
         if (!std::isfinite(center[k]))
@@ -428,8 +427,19 @@ template <typename Batches>
         const double signedDistance = glm::dot(glm::dvec3(p), center) + p.w;
         if (!std::isfinite(signedDistance))
             return true;
-        const double slack = 0.02 + 2e-6 * (std::abs(signedDistance) + radius + 1.0);
-        if (signedDistance < -(radius + slack))
+        if (signedDistance >= 0.0)
+            continue;
+        // Match GpuScenePlaneReach in gpu_scene_cull_view.hlsli. Project
+        // the transformed sphere onto this plane's normal. The looser
+        // all-directions bound used to build leaves overestimates even
+        // an identity transform by sqrt(3), producing false mismatches.
+        const glm::dvec3 normal(p);
+        const glm::dvec3 axis(glm::dot(bx, normal), glm::dot(by, normal), glm::dot(bz, normal));
+        const double reach = localRadius * glm::length(axis);
+        if (!std::isfinite(reach))
+            return true;
+        const double slack = 0.02 + 2e-6 * (std::abs(signedDistance) + reach + 1.0);
+        if (signedDistance < -(reach + slack))
             return false;
     }
     return true;

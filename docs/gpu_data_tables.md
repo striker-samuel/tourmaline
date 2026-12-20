@@ -155,3 +155,32 @@ multiple flights, empty snapshots, range overflow, exact tail offsets,
 pointer identity, failed partial writes and replay. See the
 [capture manual](agent_cli_tools.md#tourcapture-reproducible-screenshot-regression)
 and [GPU Scene validation](gpu_scene_validation.md) for GPU checks.
+
+### Transition results
+
+The Windows Release comparison used commit `4aafe5d5` as the reference,
+a GeForce RTX 5070 Ti (617.42), the same shared pipeline cache and the
+SponzaV2 package. The compiled engine shader packages had identical SHA-256
+digests. The layout check covered all eight scene payloads, all eight
+identity-bearing rows and their shared `DoubleFloat3` type.
+
+For pixel comparisons, `tourcapture.py` captured frame 36 of 48 with the
+startup camera locked, seed `1832250844613140190`, AA and auto-exposure
+off, `--no-dlss` and 2880x1620 rendering scaled bilinearly to 3840x2160.
+`pixel_compare.py --stride 1 --threshold 0` checked all 8,294,400 pixels.
+
+| Comparison | Changed pixels | Largest absolute channel change |
+| --- | ---: | ---: |
+| Reference vs repeat of the same executable | 6,832 | 2/255 |
+| Reference vs migrated renderer | 6,638 | 2/255 |
+| Reference vs migrated renderer, SSR and SSGI disabled on both | 0 | 0 |
+
+The first two runs show small variation with screen-space effects enabled.
+These results cover one scene and viewpoint. They establish no timing gain.
+
+A separate 135-frame run used `TOURMALINE_GPU_SCENE_VALIDATE=1` and
+`TOURMALINE_GPU_SCENE_TASK_MESH=0`. Both builds initially reported 22
+culling disagreements. Correcting the CPU reference's plane reach and
+perspective work selection brought the comparison to zero mismatches on
+447 candidates, 68 compacted instances, 68 submesh records and 68 records
+consumed by the indirect dispatch. The shaders were unchanged.
