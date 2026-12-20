@@ -1806,6 +1806,13 @@ target_link_libraries(SourceSceneTests PRIVATE source_import)
 set_target_properties(SourceSceneTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME source_scene_tests COMMAND SourceSceneTests)
 
+# Typed wire records, publication retries and fixed flight slices (CPU-only).
+add_executable(GpuDataTableTests test_gpu_data_table.cpp)
+target_link_libraries(GpuDataTableTests PRIVATE engine)
+set_target_properties(GpuDataTableTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+tourmaline_stage_sdl3(GpuDataTableTests)
+add_test(NAME gpu_data_table_tests COMMAND GpuDataTableTests)
+
 # smvk raw-payload tables: 8-byte and 16-byte ABIs, all-flight publication.
 add_executable(SmvkRawTableTests test_smvk_raw_table.cpp)
 target_include_directories(SmvkRawTableTests PRIVATE

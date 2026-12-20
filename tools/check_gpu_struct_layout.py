@@ -24,7 +24,7 @@ HLSL_FILES = [
     ROOT / "engine/shaders/double_float.hlsli",
     ROOT / "engine/shaders/gpu_scene.hlsli",
 ]
-ANNOTATION = re.compile(r"(?:^|\n)\s*(?://\s*)?GPU_STRUCT_NAME\((\w+)\)\s*\n\s*struct\s+(?:alignas\(\d+\)\s+)?(\w+)\s*\{", re.M)
+ANNOTATION = re.compile(r"(?:^|\n)\s*(?://\s*)?(GPU_STRUCT_NAME|GPU_TABLE_PAYLOAD)\((\w+)\)\s*\n\s*struct\s+(?:alignas\(\d+\)\s+)?(\w+)\s*\{", re.M)
 MEMBER = re.compile(r"^\s*(?:(?:const|volatile)\s+)?[\w:<> ,]+\s+(\w+)(?:\s*\[[^\]]*\])?\s*(?:\{[^;]*\}|=[^;]*)?;\s*(?://.*)?$")
 SPV_MEMBER = re.compile(r'OpMemberName\s+(%\S+)\s+(\d+)\s+"([^"]+)"')
 SPV_OFFSET = re.compile(r'OpMemberDecorate\s+(%\S+)\s+(\d+)\s+Offset\s+(\d+)')
@@ -38,9 +38,9 @@ def declarations(path, cpp):
     source = path.read_text(encoding="utf-8")
     found = {}
     for match in ANNOTATION.finditer(source):
-        shader_name, name = match.groups()
+        marker, shader_name, name = match.groups()
         # Walk braces, not a regex that stops on aggregate member initializers.
-        brace = source.index("{", match.start(2) + len(name))
+        brace = source.index("{", match.start(3) + len(name))
         depth = 1
         end = brace + 1
         while depth and end < len(source):
@@ -64,7 +64,19 @@ def declarations(path, cpp):
         ns = namespaces[-1].group(1) if cpp and namespaces else ""
         if shader_name in found:
             raise ValueError(f"{path}: duplicate annotation {shader_name}")
-        found[shader_name] = (f"{ns}::{name}" if ns else name, fields, path)
+        cpp_name = f"{ns}::{name}" if ns else name
+        found[shader_name] = (cpp_name, fields, path)
+        if marker == "GPU_TABLE_PAYLOAD":
+            if not cpp:
+                raise ValueError(f"{path}: GPU_TABLE_PAYLOAD is a C++ marker")
+            row_name = shader_name + "Row"
+            if row_name in found:
+                raise ValueError(f"{path}: duplicate annotation {row_name}")
+            # Probe the actual published entry type, including the identity
+            # trailer. A single flight is sufficient for the layout check.
+            prefix = f"{ns}::" if ns else ""
+            entry = f"{prefix}Table<{cpp_name}, 1>::Entry"
+            found[row_name] = (entry, ["value", "identity"], path)
     return found
 
 
@@ -166,6 +178,10 @@ def verify(cxx, dxc, spirv_dis, cpp_files, hlsl_files):
         includes = "\n".join(f'#include "{p.as_posix()}"' for p in headers)
         code = [includes, "#include <cstddef>", "#include <iostream>", "int main() {"]
         for key, (typename, fields, _) in sorted(cpu.items()):
+            # A template argument list can contain commas, which would
+            # otherwise be interpreted as extra arguments to offsetof.
+            code.append(f" using Layout_{key} = {typename};")
+            typename = f"Layout_{key}"
             code.append(f' std::cout << "{key}|size|" << sizeof({typename}) << "\\n";')
             for field in fields:
                 code.append(f' std::cout << "{key}|{field}|" << offsetof({typename}, {field}) << "\\n";')
@@ -182,7 +198,7 @@ def verify(cxx, dxc, spirv_dis, cpp_files, hlsl_files):
                        "/I" + str(ROOT / "engine/include"),
                        "/I" + str(ROOT / "core/include"),
                        "/I" + str(ROOT / "external/glm"),
-                       str(source), "/Fe:" + str(exe)]
+                       str(source), "/Fo:" + str(temp / "layout.obj"), "/Fe:" + str(exe)]
         run(command)
         cpu_layout = {}
         for line in run([str(exe)]).splitlines():

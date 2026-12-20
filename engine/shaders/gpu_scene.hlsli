@@ -99,14 +99,46 @@ struct GpuSceneLeaf {
 
 // GPU row identity: x generation, y alive. ALWAYS validate both when
 // a future GPU consumer follows a generational reference.
-struct GpuSceneMeshRow { GpuSceneMesh value; uint4 identity; };
-struct GpuSceneLodRow { GpuSceneLod value; uint4 identity; };
-struct GpuSceneSubmeshRow { GpuSceneSubmesh value; uint4 identity; };
-struct GpuSceneInstanceRow { GpuSceneInstance value; uint4 identity; };
-struct GpuSceneHierarchyInstanceRow { GpuSceneHierarchyInstance value; uint4 identity; };
-struct GpuSceneHierarchyTransformRow { GpuSceneHierarchyTransform value; uint4 identity; };
-struct GpuSceneLeafRow { GpuSceneLeaf value; uint4 identity; };
-struct GpuSceneLeafMemberRow { GpuSceneLeafMember value; uint4 identity; };
+// GPU_STRUCT_NAME(GpuSceneMeshRow)
+struct GpuSceneMeshRow {
+    GpuSceneMesh value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneLodRow)
+struct GpuSceneLodRow {
+    GpuSceneLod value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneSubmeshRow)
+struct GpuSceneSubmeshRow {
+    GpuSceneSubmesh value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneInstanceRow)
+struct GpuSceneInstanceRow {
+    GpuSceneInstance value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneHierarchyInstanceRow)
+struct GpuSceneHierarchyInstanceRow {
+    GpuSceneHierarchyInstance value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneHierarchyTransformRow)
+struct GpuSceneHierarchyTransformRow {
+    GpuSceneHierarchyTransform value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneLeafRow)
+struct GpuSceneLeafRow {
+    GpuSceneLeaf value;
+    uint4 identity;
+};
+// GPU_STRUCT_NAME(GpuSceneLeafMemberRow)
+struct GpuSceneLeafMemberRow {
+    GpuSceneLeafMember value;
+    uint4 identity;
+};
 
 // The placement's LINEAR part, applied to a column vector: scale, then Z, Y,
 // X rotation (degrees) — the same T*Rx*Ry*Rz*S order as the CPU

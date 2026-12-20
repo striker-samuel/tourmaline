@@ -1,31 +1,31 @@
-# GPU scene database — storage/publication phase
+# GPU Scene database
 
-This is the first GPUIR-inspired **data infrastructure** step. GPUIR's
-key separation is persistent render-scene tables vs transient visibility
-and draw commands. This PR implements the former, not the latter.
+The scene database uses the [typed GPU table interface](gpu_data_tables.md)
+to publish persistent records independently of transient visibility and
+draw commands.
 
 ## Tables and ownership
 
 `tour::gpu_scene::Database<FrameCount>` holds independent tables:
 
-- `Mesh`: LOD range, geometry residency mask, flags
-- `Lod`: submesh range, per-mesh simplification error
-- `Submesh`: geometry ID, material ID, pipeline bucket, pass mask
-- `Instance`: DoubleFloat absolute position, float32 basis, local sphere,
-  mesh/material/leaf references, flags
-- `Leaf`: high/low world bound center, conservative half-extents, future
-  contiguous membership range (NOT populated by this PR)
+- `Mesh` stores an LOD range, geometry residency mask and flags
+- `Lod` carries the submesh range and per-mesh simplification error
+- `Submesh` binds geometry and material IDs, a pipeline bucket and a pass mask
+- `Instance` carries a DoubleFloat position, float32 basis, local sphere,
+  mesh/material/leaf references and flags
+- `HierarchyInstance` and `HierarchyTransform` store shared hierarchy ranges and placements
+- `Leaf` and `LeafMember` describe spatial bounds and contiguous membership
 
 Every row is a standard-layout, 16-byte-aligned payload plus a 16-byte
 `uint4 identity` trailer (`generation, alive, 0, 0`). CPU handles
 are typed `Handle<T>{slot,generation}`. Deletion writes a tombstone and
-bumps the generation; reuse does not let a stale handle refer to a new
-row. The table also permanently retires a slot when incrementing the
+bumps the generation. Reuse invalidates old handles. The table also permanently retires a slot when incrementing the
 generation would wrap.
 
-Row strides: Mesh/Lod/Submesh **32 B**, Instance **128 B**,
-Leaf **80 B**. See mirrored HLSL record declarations in
-`engine/shaders/gpu_scene.hlsli`. No shader reads these records yet.
+Mesh, Lod, Submesh and LeafMember rows occupy 32 bytes. Instance uses
+144 bytes, each hierarchy row uses 112 bytes and Leaf uses 80 bytes.
+See the [page sizes](gpu_scene_vma_pages.md) and
+[shader checks](gpu_struct_layout_tests.md).
 
 ## Dirty publication and flight safety
 
@@ -33,33 +33,15 @@ Edits append a slot to each frame-flight's pending queue **once**.
 Multiple writes before reuse coalesce into the latest payload. When
 `Publish(flight)` is called, the relevant queue is sorted and adjacent
 slots are combined into contiguous upload ranges. Publishing one flight
-does NOT clear changes awaiting other flights. This is O(dirty log)
-rather than O(all scene rows) each frame.
+leaves other flights pending. Sorting takes O(d log d) for d dirty rows.
 
-`gpu_scene_upload.cpp` is an optional RHI publisher: each table has an
-independent storage-buffer mirror for every frame in flight. Buffers
-grow geometrically; reallocation uploads the complete current table,
-ordinary updates upload only coalesced dirty byte ranges. Old holders
-retire through ResourceManager's existing resource lifetime machinery.
-A failed allocation leaves queued changes available for retry.
-
-**Caller contract**: call before recording consumers, on an acquired
-flight slot whose previous GPU use has completed. Call the existing
-RHI upload flush and declare the appropriate buffer hazards before
-GPU reads (future integration). Do not reuse a flight while it is
-still in use. Do not use an incomplete partial publication.
-
-## Deferred integration
-
-- This module does NOT yet mirror World nodes or entity spawn/destroy
-  events. No render thread constructs a Database/Uploader yet.
-- No individual instance culling, leaf membership, LOD selection,
-  draw generation, or geometry residency publication is wired yet.
-- No changes to GfxDraw, temporal seed/remainder, HZB, materials,
-  or rasterization.
-- Future consuming shaders should read `GpuScene*Row`, validate
-  generation + live bit and resolve each high/low instance position
-  against the per-view origin before any float32 culling/raster math.
+`gpu_scene_upload.cpp` uses `TableMirror` for independent storage buffers
+per flight. Each grows in whole-row pages. After acquisition and fencing,
+publish the complete snapshot on reallocation, then coalesced dirty ranges.
+The RHI holder retires the former allocation. A failed publication keeps
+the affected journal retryable and hides the entire flight's address set.
+Flush uploads and declare appropriate buffer hazards before GPU reads.
+See [world synchronization](gpu_scene_world.md) for registration.
 
 ## Tests
 
@@ -71,5 +53,6 @@ still in use. Do not use an incomplete partial publication.
 - independent tables, no-update frames and 100,000 instances with
   a single-row change
 
-The Vulkan upload publisher is not device-tested in this PR; it needs
-integration/validation on a running renderer before use by GPU shaders.
+`GpuDataTableTests` also checks the typed mirror, retry behavior and
+fixed flight ranges. Use [GPU validation](gpu_scene_validation.md) to
+compare GPU verdicts with the CPU on a running renderer.

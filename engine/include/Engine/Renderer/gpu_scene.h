@@ -42,7 +42,7 @@ inline constexpr uint32_t kMaxSubmeshesPerLod = 16;
 
 // Every table has persistent SLOT indices. Generation + live status travel
 // with each GPU row so future consumers can reject stale references.
-GPU_STRUCT_NAME(GpuSceneMesh)
+GPU_TABLE_PAYLOAD(GpuSceneMesh)
 struct alignas(16) Mesh {
     uint32_t firstLod = 0;
     uint32_t lodCount = 0;
@@ -124,7 +124,7 @@ inline constexpr uint32_t kDitherCloseupFlags = InstanceFlagDitherCloseup | Inst
     return baseFlags | setMask;
 }
 
-GPU_STRUCT_NAME(GpuSceneLod)
+GPU_TABLE_PAYLOAD(GpuSceneLod)
 struct alignas(16) Lod {
     uint32_t firstSubmesh = 0;
     uint32_t submeshCount = 0;
@@ -132,7 +132,7 @@ struct alignas(16) Lod {
     uint32_t flags = 0;
 };
 
-GPU_STRUCT_NAME(GpuSceneSubmesh)
+GPU_TABLE_PAYLOAD(GpuSceneSubmesh)
 struct alignas(16) Submesh {
     uint32_t geometryId = InvalidIndex;
     uint32_t materialId = InvalidIndex;
@@ -140,7 +140,7 @@ struct alignas(16) Submesh {
     uint32_t passMask = 0;
 };
 
-GPU_STRUCT_NAME(GpuSceneInstance)
+GPU_TABLE_PAYLOAD(GpuSceneInstance)
 struct alignas(16) Instance {
     tour::DoubleFloat3 worldPosition{};
     glm::vec4 basisX{1.0f, 0.0f, 0.0f, 0.0f};
@@ -165,7 +165,7 @@ struct alignas(16) Instance {
 // reading a pre-baked per-cell world basis.
 //
 // One placement of a shared sub-hierarchy range.
-GPU_STRUCT_NAME(GpuSceneHierarchyInstance)
+GPU_TABLE_PAYLOAD(GpuSceneHierarchyInstance)
 struct alignas(16) HierarchyInstance {
     uint32_t hierarchyStart = 0; // first node of the shared sub-hierarchy
     uint32_t hierarchyCount = 0; // node count (the range [start, start+count))
@@ -187,7 +187,7 @@ struct alignas(16) HierarchyInstance {
 // plus its cell-root-relative transform. The HierarchyInstance.transformStart
 // indexes this table; the GPU composes world = placement * local (placement =
 // the instance's translate/rotate/scale, local = this row's `local`).
-GPU_STRUCT_NAME(GpuSceneHierarchyTransform)
+GPU_TABLE_PAYLOAD(GpuSceneHierarchyTransform)
 struct alignas(16) HierarchyTransform {
     glm::uvec4 refs{InvalidIndex}; // mesh slot, mesh generation, material, flags
     glm::vec4 localSphere{0.0f};   // xyz mesh-local center, w radius
@@ -200,12 +200,12 @@ inline constexpr uint32_t LeafFlagBoundsComplete = 1u << 0;
 
 // A leaf contains a contiguous span of LeafMember rows; each member
 // points at an Instance slot+generation rather than a frame-local draw.
-GPU_STRUCT_NAME(GpuSceneLeafMember)
+GPU_TABLE_PAYLOAD(GpuSceneLeafMember)
 struct alignas(16) LeafMember {
     glm::uvec4 ref{InvalidIndex, 0u, 0u, 0u};
 };
 
-GPU_STRUCT_NAME(GpuSceneLeaf)
+GPU_TABLE_PAYLOAD(GpuSceneLeaf)
 struct alignas(16) Leaf {
     tour::DoubleFloat3 worldCenter{};
     glm::vec4 halfExtents{0.0f}; // xyz conservative; w reserved

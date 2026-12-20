@@ -25,6 +25,19 @@ class GpuLayoutTests(unittest.TestCase):
             self.assertEqual(found["ShaderData"][:2],
                              ("foo::bar::CpuData", ["first", "refs"]))
 
+    def test_table_payload_probes_the_published_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.h"
+            path.write_text(
+                "namespace scene {\nGPU_TABLE_PAYLOAD(GpuMesh)\n"
+                "struct alignas(16) Mesh { uint32_t first; };\n}\n", encoding="utf-8")
+            found = layout.declarations(path, True)
+            self.assertEqual(found["GpuMesh"][:2], ("scene::Mesh", ["first"]))
+            self.assertEqual(found["GpuMeshRow"][:2],
+                             ("scene::Table<scene::Mesh, 1>::Entry", ["value", "identity"]))
+            with self.assertRaisesRegex(ValueError, "C\\+\\+ marker"):
+                layout.declarations(path, False)
+
     def test_shader_comment_annotation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample.hlsli"
