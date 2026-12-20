@@ -1892,7 +1892,8 @@ int main() {
                 pixels[i] = uint8_t((i * 13 + 19) % 256);
         lb.program.graphSeed = Forest::Seed;
         lb.program.nodeId = Forest::Node;
-        lb.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {1.f}}};
+        rt->maskChannel = 1;
+        lb.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {0.f}}};
         lb.program.acceptIndex = 0;
         lb.config.candidatesPerTile = Forest::Side * Forest::Side;
         lb.config.minScale = Forest::MinScale;
@@ -1908,8 +1909,19 @@ int main() {
                 continue;
             std::vector<tour::TreeCylinder> trees;
             const tour::TrunkShape shapes[] = {{.3f, 10.f}, {.15f, 5.f}};
-            tour::QueryCanopy(tile.data, tile.key.tile, shapes, {0, 0}, {4, 8}, trees);
-            tour::QueryCanopy(tile.data, tile.key.tile, shapes, {4, 0}, {8, 8}, trees);
+            // Compare the GPU's single uploaded plane to the original
+            // four-channel CPU world, independent of the remap.
+            tour::WorldTileData source;
+            Check(tile.data.eco.channels == 1 && tour::BuildWorldTileDomain(field,
+                                                                            maskGrid,
+                                                                            rt->tileSize,
+                                                                            tile.key.tile.x,
+                                                                            tile.key.tile.z,
+                                                                            rt->haloMeters,
+                                                                            source),
+                  "gpu.canopy-density-plane");
+            tour::QueryCanopy(source, tile.key.tile, shapes, {0, 0}, {4, 8}, trees);
+            tour::QueryCanopy(source, tile.key.tile, shapes, {4, 0}, {8, 8}, trees);
             std::vector<tour::RenderInstance> gpu;
             uint32_t overflow = 1;
             rt->pass.DownloadTile(rm, tile.slot, gpu, lb.config.candidatesPerTile, &overflow);

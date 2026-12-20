@@ -452,21 +452,21 @@ bool HarvestWorldHeightfield(const smvk::terrain::TerrainHField& field,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
     out.spacing = glm::vec2(texel * float(stride));
     out.heights.resize((size_t)w * h);
-    for (int32_t iz = iz0; iz <= iz1; iz += int32_t(stride)) {
-        const uint32_t tz = uint32_t(iz) / meta.hRes;
-        const uint32_t py = uint32_t(iz) % meta.hRes;
-        for (int32_t ix = ix0; ix <= ix1; ix += int32_t(stride)) {
-            const uint32_t tx = uint32_t(ix) / meta.hRes;
-            const uint32_t pxx = uint32_t(ix) % meta.hRes;
-            const auto& tile = field.Tile(size_t(tz) * n + tx);
-            const size_t o = size_t(py) * meta.hRes + pxx;
-            // Use the field's OWN meta mapping (baseY/range), never the
-            // terrain_pack.h constants (kTerrainBaseY/kTerrainRange) — those
-            // are a stale canonical default that diverges from a cooked
-            // island (e.g. -43.889/292.24 vs -40/420), which floated placed
-            // instances tens of meters above the real surface.
-            out.heights[(size_t(iz - iz0) / stride) * w + size_t(ix - ix0) / stride] =
-                meta.baseY + (meta.ReadHeight(tile.data(), o) * (1.f / 65535.f)) * meta.range;
+    for (uint32_t row = 0; row < h; ++row) {
+        const uint32_t iz = uint32_t(iz0) + row * stride;
+        for (uint32_t col = 0; col < w;) {
+            const uint32_t ix = uint32_t(ix0) + col * stride;
+            const auto& tile = field.Tile(size_t(iz / meta.hRes) * n + ix / meta.hRes);
+            const uint32_t start = ix % meta.hRes;
+            const size_t base = size_t(iz % meta.hRes) * meta.hRes + start;
+            const uint32_t count = std::min(w - col, 1u + (meta.hRes - 1u - start) / stride);
+            // Preserve the cooked height scale and the shared halo lattice.
+            for (uint32_t j = 0; j < count; ++j)
+                out.heights[size_t(row) * w + col + j] =
+                    meta.baseY +
+                    (meta.ReadHeight(tile.data(), base + j * stride) * (1.f / 65535.f)) *
+                        meta.range;
+            col += count;
         }
     }
     return out.valid();
@@ -478,9 +478,10 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
                          const glm::vec2& rectMax,
                          EcotopeMaskData& out,
                          uint32_t halo,
-                         uint32_t stride) {
+                         uint32_t stride,
+                         uint32_t maskChannel) {
     out = EcotopeMaskData{};
-    if (!masks.Valid())
+    if (!masks.Valid() || (maskChannel != UINT32_MAX && maskChannel >= 4))
         return false;
     const float texel = meta.gBlock / float(masks.tileRes);
     const uint32_t worldTexels = masks.tilesPerAxis * masks.tileRes;
@@ -497,18 +498,42 @@ bool HarvestWorldEcotope(const smvk::terrain::TerrainMeta& meta,
     const uint32_t h = uint32_t(iz1 - iz0) / stride + 1;
     out.width = w;
     out.height = h;
-    out.channels = 4; // RGBA = the paint layers (the FieldOp channel index)
+    out.channels = maskChannel == UINT32_MAX ? 4u : 1u;
     out.origin = glm::vec2(meta.originX + (float(ix0) + 0.5f) * texel,
                            meta.originZ + (float(iz0) + 0.5f) * texel);
     out.spacing = glm::vec2(texel * float(stride));
-    out.weights.assign((size_t)4 * h * w, 0.0f);
-    for (int32_t iz = iz0; iz <= iz1; iz += int32_t(stride)) {
-        for (int32_t ix = ix0; ix <= ix1; ix += int32_t(stride)) {
-            const auto texelValue = masks.Texel(uint32_t(ix), uint32_t(iz));
-            for (uint32_t c = 0; c < 4; ++c)
-                out.weights[((size_t)c * h + size_t(iz - iz0) / stride) * w +
-                            size_t(ix - ix0) / stride] = float(texelValue[c]) * (1.0f / 255.0f);
+    out.weights.resize(size_t(out.channels) * h * w);
+    // Keep a page lease for each contiguous run, including partial tiles
+    // and halos. Resolve the packed channel offsets once per column.
+    const uint32_t size = masks.tileRes;
+    std::vector<std::array<size_t, 4>> columns(size);
+    const auto origin = masks.resolution.MaskOffsets(0, 0, size);
+    for (uint32_t x = 0; x < size; ++x) {
+        columns[x] = masks.resolution.MaskOffsets(x, 0, size);
+        for (size_t c = 0; c < 4; ++c)
+            columns[x][c] -= origin[c];
+    }
+    for (uint32_t row = 0; row < h;) {
+        const uint32_t z = uint32_t(iz0) + row * stride;
+        const uint32_t rows = std::min(h - row, 1u + (size - 1u - z % size) / stride);
+        for (uint32_t col = 0; col < w;) {
+            const uint32_t x = uint32_t(ix0) + col * stride;
+            const auto& tile = masks.Tile(size_t(z / size) * masks.tilesPerAxis + x / size);
+            const uint32_t start = x % size;
+            const uint32_t count = std::min(w - col, 1u + (size - 1u - start) / stride);
+            for (uint32_t r = 0; r < rows; ++r) {
+                const auto line = masks.resolution.MaskOffsets(0, z % size + r * stride, size);
+                for (uint32_t plane = 0; plane < out.channels; ++plane) {
+                    const uint32_t c = maskChannel == UINT32_MAX ? plane : maskChannel;
+                    const auto* src = tile.data() + line[c];
+                    float* dst = out.weights.data() + (size_t(plane) * h + row + r) * w + col;
+                    for (uint32_t j = 0; j < count; ++j)
+                        dst[j] = float(src[columns[start + j * stride][c]]) * (1.f / 255.f);
+                }
+            }
+            col += count;
         }
+        row += rows;
     }
     return out.valid();
 }
@@ -520,7 +545,8 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
                           int32_t tileZ,
                           float haloMeters,
                           WorldTileData& out,
-                          uint32_t stride) {
+                          uint32_t stride,
+                          uint32_t maskChannel) {
     out = WorldTileData{};
     if (tileSize <= 0.0f || !field.valid() || !masks.Valid())
         return false;
@@ -555,8 +581,14 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     // values, causing visible instance-density seams between tiles.
     const float maskTexel = meta.gBlock / float(masks.tileRes);
     const uint32_t maskHalo = haloMeters > 0.0f ? uint32_t(std::ceil(haloMeters / maskTexel)) : 1u;
-    if (!HarvestWorldEcotope(
-            meta, masks, rectMin, rectMax, out.eco, std::max(maskHalo, stride), stride))
+    if (!HarvestWorldEcotope(meta,
+                             masks,
+                             rectMin,
+                             rectMax,
+                             out.eco,
+                             std::max(maskHalo, stride),
+                             stride,
+                             maskChannel))
         return false;
     return true;
 }

@@ -64,3 +64,70 @@ the main build timer from 0.0853 to 0.0434–0.0436 ms. Frame p95 was
 run had a 17.370 ms p99. Keep this option local to the forest experiments
 until a matched hardware counter capture and wider scene testing establish
 a benefit. See [the barrier experiment](gpu_scene_barrier_hzb_optimization.md).
+
+## Moving scenes and the restart
+
+ForestDescent uses live DDGI. Its dominant synchronization cost was outside
+the async compute queue. Each changing instance list went through
+`WaitForUploads()`, device idle, a synchronous acceleration build and
+descriptor writes for every flight. In Nsight Systems, most of the CPU wait
+preceded device idle. The short `vkDeviceWaitIdle` call by itself hid the
+cost of draining the graphics submitter.
+
+The swapchain renderer now stages compatible transforms for the next graph
+execution. The backend checks the hit material, geometry, opacity revisions,
+heap addresses and allocation identities. The first motion allocates
+persistent TLAS storage, build/update scratch and mapped instance inputs
+per flight. For this 40-instance scene the requested sizes sum to 23,824
+bytes per flight, before allocator overhead. The shared initial structure
+remains live for earlier readers. Topology changes, resource replacement
+and incompatible materials retain synchronous publication.
+
+The acquired slot builds its first TLAS and updates only its own descriptor.
+It compares motion against its own last pose. A slot therefore catches up
+even if the other slot recorded the final move. The existing maintenance
+budget selects a periodic fresh TLAS build in the same graphics command
+buffer. An acceleration-build dependency precedes the work and a
+build-to-compute barrier publishes it to ray queries. No additional queue
+handoff is required.
+
+At the loop transition the camera jumps from the shore to the summit.
+The canopy now gathers only its density plane and traverses contiguous
+rows of paged data. Large activations use up to three workers plus the
+render thread for read-only terrain sampling. The shared file cursor stays
+locked during reads. CRC checks and decompression use independent data.
+The render thread still uploads and publishes the complete set in the
+original order. The Vulkan placement test compares the projected plane
+against the original four-channel CPU source.
+
+To reproduce, use the [ForestDescent settings](nvforest_scene.md), set
+`TOURMALINE_CONTACT_SHADOWS_STEPS=24`, `TOURMALINE_SSR=1`,
+`TOURMALINE_HITCH_LOG=16.67`, and run the cached Release App with
+`--bench 9000 --disable_control --with=terrain --no-dlss`. The start
+time is zero. Capture frame 7431 for image comparison. For separate
+diagnostics, set `TOURMALINE_DESCENT_START=27` and use immediate
+presentation. Skip 25 presents then sample 100 for the Nsight Systems
+CPU wait data. Use a three-frame GPU Trace starting after 60 frames
+for the switch counter, with clocks unaltered.
+
+| ForestDescent at 4K, 0.75 scale | Before | Per-flight refits and placement changes |
+| --- | ---: | ---: |
+| Mean CPU work | 10.96 ms | 2.26 ms |
+| Mean GPU time | 8.91 ms | 8.94 ms |
+| Mean frame time | 12.93 ms | 11.23 ms |
+| Frame p95 / p99 | 16.25 / 17.05 ms | 14.23 / 16.55 ms |
+| Maximum including restart | 64.38 ms | 28.89 ms |
+| Frames above 16.67 ms | 219 | 85 |
+
+Both runs used the original forest copy lighting, SMAA T2x, bilinear scaling
+and the same 31 bodies with 431 trunk hits. Frame 8879 took 16.94 ms in
+the new run, including 7.32 ms to activate the 56 placement tiles. The
+largest remaining spike was away from restart. Average absolute RGB channel
+difference on frame 7431 was 0.23 on a scale of 255.
+
+Nsight Systems reported median CPU semaphore waits of 13.45 ms before
+and zero afterward, with the frame fence now accounting for 11.25 ms.
+That fence limits frames in flight. These numbers include GPU backpressure.
+The matched Nsight Graphics samples recorded 96, 95, 88 graphics-queue
+subchannel switches before and 83, 68, 67 afterward. This is a three-frame
+diagnostic on one GPU. Do not extrapolate the percentage to other scenes.

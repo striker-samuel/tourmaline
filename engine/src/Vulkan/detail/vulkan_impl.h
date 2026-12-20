@@ -1236,6 +1236,39 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
         VmaAllocation allocation = VK_NULL_HANDLE;
     };
     std::vector<RtOpacityMicromap> rtOpacityMicromaps_;
+    // A static world has one shared TLAS. Keep it alive for older flights
+    // during the transition to moving instances. BLAS and hit materials
+    // stay immutable until a synchronous scene change.
+    struct RtBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VkDeviceAddress address = 0;
+        void* mapped = nullptr;
+    };
+    void DropRtBuffer(RtBuffer& buffer);
+    bool AllocRtBuffer(VkDeviceSize bytes,
+                       VkBufferUsageFlags usage,
+                       bool hostVisible,
+                       RtBuffer& out);
+    bool CreateRtAcceleration(VkDeviceSize bytes,
+                              VkAccelerationStructureTypeKHR type,
+                              RtAcceleration& out);
+    struct RtFlight {
+        RtAcceleration tlas{};
+        RtBuffer instances{}, scratch{};
+        TlasMaintenanceState maintenance{};
+        std::vector<TlasTransform> transforms;
+        uint64_t revision = 0;
+    };
+    std::array<RtFlight, smvk::limits::MaxFramesInFlight> rtFlights_{};
+    uint64_t rtMotionRevision_ = 0;
+    VkDeviceSize rtTlasSize_ = 0, rtScratchSize_ = 0, rtScratchAlignment_ = 0;
+    std::vector<RayTracingInstance> rtBaseInstances_;
+    std::vector<TlasTransform> rtMotionTransforms_;
+    void ClearRtMotion();
+    bool StageRayTracingTransforms(std::span<const RayTracingInstance> instances,
+                                   uint64_t textureRevision);
+    void RecordRayTracingMotion(VkCommandBuffer cmd, uint32_t flight);
     RtAcceleration rtTlas_{};
     TlasLayout rtTlasLayout_;
     TlasMaintenanceState rtTlasMaintenance_;

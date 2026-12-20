@@ -32,7 +32,11 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Utils/thread_pool.h>
 #include <Engine/platform.h>
+#include <atomic>
+#include <chrono>
+#include <future>
 
 #include <algorithm>
 #include <cmath>
@@ -2192,7 +2196,13 @@ struct PlacementConstraint {
 // ---------------------------------------------------------------------------
 struct PlacementWorldRuntime {
     bool canopy = false;
+    // Large camera cuts can replace an entire cohort in one frame. Only
+    // immutable CPU terrain reads run on workers. Slot retirement, uploads,
+    // command recording and publication remain serialized in request order.
+    std::unique_ptr<smvk::ThreadPool> harvestWorkers;
+    bool triedWorkers = false;
     uint32_t harvestStride = 1;
+    uint32_t maskChannel = UINT32_MAX; // single input maps to graph plane 0
     // ---- inputs (caller-owned, must outlive the runtime) ----
     const PlacementSystem::LayerBinding* layer = nullptr; // program+protos+config
     const smvk::terrain::TerrainHField* hfield = nullptr; // the world heights
@@ -2902,6 +2912,10 @@ struct PlacementWorldRuntime {
                 programRevision = rev;
             }
         }
+        using Clock = std::chrono::steady_clock;
+        const auto beginTick = Clock::now();
+        double harvestMs = 0;
+        size_t sourceBytes = 0;
         // 1) The residency tick (tokens + half-open interest math).
         std::vector<PlacementSystem::ActivationRequest> acts;
         std::vector<glm::vec4> boundedInterests;
@@ -2942,7 +2956,54 @@ struct PlacementWorldRuntime {
         // leave the previous published tile intact for the next retry.
         uint32_t conTrioThisFrame = 0;
         const bool wantsCon = layer->config.minSpacing > 0.0f;
-        for (const auto& a : acts) {
+        auto harvest = [&](size_t i, WorldTileData& dst) {
+            const auto& id = acts[i].key.tile;
+            return BuildWorldTileDomain(
+                *hfield, *masks, tileSize, id.x, id.z, haloMeters, dst, harvestStride, maskChannel);
+        };
+        std::vector<WorldTileData> prepared;
+        if (canopy && !wantsCon && acts.size() >= 8) {
+            if (!triedWorkers) {
+                triedWorkers = true;
+                try {
+                    harvestWorkers = std::make_unique<smvk::ThreadPool>(3);
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "[Placement] serial harvest (%s)\n", e.what());
+                }
+            }
+            if (harvestWorkers) {
+                const auto start = Clock::now();
+                prepared.resize(acts.size());
+                std::atomic<size_t> next{0};
+                auto work = [&] {
+                    for (;;) {
+                        const auto i = next.fetch_add(1, std::memory_order_relaxed);
+                        if (i >= prepared.size())
+                            return;
+                        if (!harvest(i, prepared[i]))
+                            prepared[i] = {};
+                    }
+                };
+                std::array<std::future<void>, 3> jobs;
+                try {
+                    for (size_t j = 0; j < harvestWorkers->size(); ++j)
+                        jobs[j] = harvestWorkers->enqueue(work);
+                    work();
+                    for (auto& job : jobs)
+                        if (job.valid())
+                            job.get();
+                } catch (...) {
+                    // A failing source or enqueue must not outlive the borrowed inputs.
+                    for (auto& job : jobs)
+                        if (job.valid())
+                            job.wait();
+                    throw;
+                }
+                harvestMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            }
+        }
+        for (size_t i = 0; i < acts.size(); ++i) {
+            const auto& a = acts[i];
             const auto cancel = [&]() {
                 (void)system.CancelActivation(a.key, a.generation, a.regenerate);
             };
@@ -2954,14 +3015,12 @@ struct PlacementWorldRuntime {
             // staging object's rendergraph handles are explicitly released
             // on failure; no failed job leaves a generating CPU token.
             ActiveTile pending;
-            if (!BuildWorldTileDomain(*hfield,
-                                      *masks,
-                                      tileSize,
-                                      a.key.tile.x,
-                                      a.key.tile.z,
-                                      haloMeters,
-                                      pending.data,
-                                      harvestStride)) {
+            const auto start = Clock::now();
+            if (!prepared.empty()) {
+                pending.data = std::move(prepared[i]);
+                pending.data.domain.field = &pending.data.heights;
+            }
+            if (prepared.empty() ? !harvest(i, pending.data) : !pending.data.heights.valid()) {
                 std::fprintf(stderr,
                              "[Placement] world tile {%d,%d} "
                              "harvest refused; activation will retry\\n",
@@ -2970,6 +3029,9 @@ struct PlacementWorldRuntime {
                 cancel();
                 continue;
             }
+            harvestMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            sourceBytes += (pending.data.heights.heights.size() + pending.data.eco.weights.size()) *
+                           sizeof(float);
             if (!pending.hf.Upload(ctx, rg, pending.data.heights)) {
                 pending.Destroy(rg);
                 cancel();
@@ -3161,6 +3223,14 @@ struct PlacementWorldRuntime {
             (void)slots.Finish(slot, a.key, slots.slots[size_t(slot)].generation);
             (void)system.PublishActivation(a.key, a.generation);
         }
+        if (acts.size() >= 16)
+            std::fprintf(
+                stderr,
+                "[Placement] activation tiles=%zu bytes=%zu harvest=%.3f ms total=%.3f ms\n",
+                acts.size(),
+                sourceBytes,
+                harvestMs,
+                std::chrono::duration<double, std::milli>(Clock::now() - beginTick).count());
     }
 
     // ---- THE CULL CHAIN (per view) -------------------------------------

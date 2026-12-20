@@ -951,7 +951,9 @@ void WorldRenderer::LoadTerrainPlacement() {
         layer.programId = CanopyConfig::Seed;
         layer.program.graphSeed = layer.programId;
         layer.program.nodeId = CanopyConfig::Node;
-        layer.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {1.f}}};
+        // Density is the sole canopy input. Harvest just that packed channel.
+        rt.maskChannel = 1;
+        layer.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {0.f}}};
         layer.program.acceptIndex = 0;
         layer.config.candidatesPerTile = CanopyConfig::Side * CanopyConfig::Side;
         layer.config.minSpacing = 0;
@@ -18293,7 +18295,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             if (rtInstances.empty()) {
                 m_host.WaitForDeviceIdle();
                 m_context->ClearRayTracingWorld();
-            } else if (!m_context->BuildRayTracingWorld(rtInstances, allowTlasRefit)) {
+            } else if (!(allowTlasRefit && fb.swapchain && !m_inlineOutput &&
+                         m_context->StageRayTracingTransforms(rtInstances)) &&
+                       !m_context->BuildRayTracingWorld(rtInstances, allowTlasRefit)) {
                 published = false;
                 // A failed build must not expose the previous world's TLAS.
                 m_host.WaitForDeviceIdle();

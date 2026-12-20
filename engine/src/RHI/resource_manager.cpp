@@ -601,6 +601,13 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
     return impl_->vulkan.BuildRayTracingWorld(
         instances, allowTlasRefit, RayTracingTextureRevision());
 }
+bool ResourceManager::StageRayTracingTransforms(std::span<const RayTracingInstance> instances) {
+    // No geometry uploads or descriptor replacements in this path.
+    if (!impl_->vulkan.StageRayTracingTransforms(instances, RayTracingTextureRevision()))
+        return false;
+    ++impl_->rayTracingWorldRevision;
+    return true;
+}
 uint64_t ResourceManager::RayTracingMaterialAddress() const {
     return impl_->vulkan.RayTracingMaterialAddress();
 }

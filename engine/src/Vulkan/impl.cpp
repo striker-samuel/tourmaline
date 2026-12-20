@@ -15077,6 +15077,10 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     // GPU event emitted inside a recording lambda) writes its timestamp
     // pairs into this context.
     SMVK_PROFILE_GPU_CONTEXT(cmd);
+    // The acquired flight is retired. Publish its ray scene in the graphics
+    // prefix before any consumer or graphics-to-compute signal.
+    if (fb.swapchain)
+        vctx.RecordRayTracingMotion(cmd, flight);
 
     // ---- True-async-compute split (EVSM prefilter, SameFrame) ----
     // AsyncCompute-marked passes run on the dedicated compute queue while

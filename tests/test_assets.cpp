@@ -319,6 +319,22 @@ void TestPakRoundTrip() {
     if (tex) {
         auto payload = r->Payload(*tex);
         Check(payload.size() == 4 && payload[0] == 1, "pak.payload");
+        std::atomic<int> failures{};
+        auto readPage = [&] {
+            for (int i = 0; i < 32; ++i) {
+                auto copy = r->PayloadCopyUncached(*tex);
+                if (copy.size() != 4 || copy[0] != 1)
+                    ++failures;
+                if (!copy.empty())
+                    copy[0] = 0;
+            }
+        };
+        std::thread a(readPage), b(readPage);
+        std::string verifyError;
+        Check(r->VerifyAll(verifyError), "pak.parallel-verify");
+        a.join();
+        b.join();
+        Check(failures == 0 && payload[0] == 1, "pak.uncached-concurrent-private-copies");
     }
     Check(r->Find(tour::PakAssetKind::Mesh, "textures/a.ktx2") == nullptr, "pak.find.kindmiss");
 
@@ -336,6 +352,13 @@ void TestPakRoundTrip() {
         if (rBad) {
             const auto* tex2 = rBad->Find(tour::PakAssetKind::Texture, "textures/a.ktx2");
             if (tex2) {
+                bool badCopy = false;
+                try {
+                    (void)rBad->PayloadCopyUncached(*tex2);
+                } catch (const std::runtime_error&) {
+                    badCopy = true;
+                }
+                Check(badCopy, "pak.corrupt.uncached-page-throws");
                 try {
                     (void)rBad->Payload(*tex2);
                 } catch (const std::runtime_error&) {

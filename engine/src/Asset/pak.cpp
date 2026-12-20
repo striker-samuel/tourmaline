@@ -1364,26 +1364,29 @@ std::vector<uint8_t> PakReader::PayloadCopyUncached(const PakTocEntry& entry) co
     if (addr < base || (addr - base) % sizeof(PakTocEntry) != 0 ||
         (addr - base) / sizeof(PakTocEntry) >= entries_.size())
         throw std::invalid_argument("pak uncached page entry is not owned by this reader");
-    // The file handle is shared with Payload() and VerifyAll(): positional
-    // IO must be serialized. No decompressed_[idx], verified_ or cached
-    // page bytes are retained, so residency retirement releases memory.
-    std::lock_guard<std::mutex> lock(*lazyMutex_);
-    std::vector<uint8_t> stored(static_cast<size_t>(entry.size));
+    // Only the shared file cursor needs serialization. Immutable image
+    // spans and private file reads can verify and decode concurrently.
+    std::vector<uint8_t> fileBytes;
+    std::span<const uint8_t> stored;
     if (file_) {
+        fileBytes.resize(static_cast<size_t>(entry.size));
+        std::lock_guard<std::mutex> lock(*lazyMutex_);
         file_->f.clear();
         file_->f.seekg(std::streamoff(entry.offset), std::ios::beg);
-        file_->f.read(reinterpret_cast<char*>(stored.data()), std::streamsize(stored.size()));
-        if (file_->f.gcount() != std::streamsize(stored.size()))
+        file_->f.read(reinterpret_cast<char*>(fileBytes.data()), std::streamsize(fileBytes.size()));
+        if (file_->f.gcount() != std::streamsize(fileBytes.size()))
             throw std::runtime_error("pak uncached page read failed: " + entry.path);
+        stored = fileBytes;
     } else {
-        const auto blob =
-            image_.subspan(static_cast<size_t>(entry.offset), static_cast<size_t>(entry.size));
-        std::copy(blob.begin(), blob.end(), stored.begin());
+        stored = image_.subspan(static_cast<size_t>(entry.offset), static_cast<size_t>(entry.size));
     }
     if (PakCrc32(stored.data(), stored.size()) != entry.contentCrc)
         throw std::runtime_error("pak uncached page CRC mismatch: " + entry.path);
-    if ((entry.flags & PakEntryFlag_Lz4) == 0)
-        return stored;
+    if ((entry.flags & PakEntryFlag_Lz4) == 0) {
+        if (file_)
+            return fileBytes;
+        return {stored.begin(), stored.end()};
+    }
     std::vector<uint8_t> decompressed;
     if (!DecompressPakBlob(stored, true, decompressed))
         throw std::runtime_error("pak uncached page LZ4 decode failed: " + entry.path);

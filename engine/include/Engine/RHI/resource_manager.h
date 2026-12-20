@@ -60,6 +60,16 @@ struct RayTracingInstance {
 };
 static_assert(sizeof(RayTracingInstance) == 112);
 
+// A transform edit may reuse both the BLAS and the immutable hit record.
+// Any changed field outside the transform requires full publication.
+inline bool SameRayTracingSurface(const RayTracingInstance& a, const RayTracingInstance& b) {
+    return a.firstIndex == b.firstIndex && a.indexCount == b.indexCount &&
+           a.baseVertex == b.baseVertex && a.vertexCount == b.vertexCount &&
+           a.opacityMode == b.opacityMode && a.opacityTextureIndex == b.opacityTextureIndex &&
+           a.opacityFactor == b.opacityFactor && a.opacityCutoff == b.opacityCutoff &&
+           a.albedoEmissive == b.albedoEmissive && a.pbr == b.pbr;
+}
+
 // True when the device was created with VK_EXT_mesh_shader enabled
 // (taskShader + meshShader features, probed, never required). Gates the
 // mesh-shader gfx filter path; the compute+indexed CPU fallback stays
@@ -387,6 +397,10 @@ class ResourceManager {
     // The backend independently validates the live BLAS layout.
     bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
                               bool allowTlasRefit = false);
+    // Swapchain renderer only, once per frame before graph execution. The
+    // retired flight records the TLAS build before any ray consumers. False
+    // requests the normal synchronous path for a changed or unsupported scene.
+    [[nodiscard]] bool StageRayTracingTransforms(std::span<const RayTracingInstance> instances);
     bool RayTracingWorldReady() const;
     // The acceleration structure is shared by renderers using this device.
     // Read on the render thread to detect replacement by another viewport.

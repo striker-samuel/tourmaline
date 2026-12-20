@@ -2750,6 +2750,16 @@ void TestWorldBridge() {
               field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
           "place.world.eco-harvest-ok");
     Check(eco.valid() && eco.channels == 4, "place.world.eco-valid");
+    for (uint32_t c = 0; c < 4; ++c) {
+        ::tour::EcotopeMaskData one;
+        Check(
+            ::tour::HarvestWorldEcotope(field.meta, grid, {-2.f, 0.f}, {4.f, 6.f}, one, 0, 1, c) &&
+                one.channels == 1 && one.weights.size() * 4 == eco.weights.size() &&
+                std::equal(one.weights.begin(),
+                           one.weights.end(),
+                           eco.weights.begin() + c * one.weights.size()),
+            "place.world.single-mask-plane");
+    }
     {
         ::tour::WorldTileData a, b;
         Check(::tour::BuildWorldTileDomain(field, grid, 8, -1, 0, 0, a, 2) &&
