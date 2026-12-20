@@ -215,6 +215,52 @@ def cook(out, tools, lines, bake):
         "--out-pak", out / "ForestDescent.pak")
 
 
+DESCENT_CLOCK = {"startHour": 16.76, "daySeconds": 3890}
+
+
+def light_descent(zone):
+    """Keep the sun low across the forest and above the horizon at the coast."""
+    zone.update(**DESCENT_CLOCK)
+    zone["daylight"] = {
+        **zone.get("daylight", {}),
+        "sunIntensity": 91800, "sunColor": [1, .745, .52],
+        "skyIntensity": 2020, "skyColor": [.23, .46, 1],
+        "fogColor": [.285, .47, .89], "fogDensity": .000084,
+        "heightBase": 985, "heightFalloff": .0022, "density": .00112,
+        "scattering": .94, "sunScattering": 3.25, "anisotropy": .51,
+        "manualExposure": .000062, "autoExposure": True, "exposureEvBias": .45,
+        "exposureMin": .000028, "exposureMax": .000143,
+        "bloomEnabled": True, "bloomThreshold": 820, "bloomIntensity": .125,
+    }
+    zone["weather"] = descent_weather(zone)
+
+
+def descent_weather(zone):
+    # The forest catches shafts between trunks. Keep the sky visible
+    # above the storm bank and preserve the horizon over open water.
+    climate = {
+        "snow": (7, "heavyStorm", .18, .34),
+        "meadow": (20, "clear", 1, 1),
+        "heath": (37, "clear", .18, .47),
+        "wetland": (17, "clear", .28, .57),
+    }
+    weather = dict(zone.get("weather", {}))
+    weather.setdefault("stormExtinction", .00072)
+    weather.setdefault("heatPixels", 4.5)
+    weather.setdefault("windGain", 1.1)
+    weather.setdefault("lapseRate", 11)
+    weather.setdefault("nightCooling", 10)
+    rows = {k: dict(v) for k, v in weather.get("ecotopes", {}).items()}
+    for name, row in zone["ecotopes"].items():
+        temp, state, density, sun = climate[row["mask"]]
+        values = rows.setdefault(name, {})
+        values.setdefault("temperatureC", temp)
+        values.setdefault("profile", state)
+        values.setdefault("fogDensityScale", density)
+        values.setdefault("sunScatterScale", sun)
+    return {**weather, "ecotopes": rows}
+
+
 def stage_effects(base, terrain, zone, weather=None):
     """Keep palette bindings by GUID. Project-authored assets override the samples."""
     library = Path(__file__).with_name("procedurals")
@@ -241,19 +287,13 @@ def stage_effects(base, terrain, zone, weather=None):
     for setting in ("ssr", "ssgi", "diffuseProbes"):
         effects[setting] = zone.get(setting, True)
     effects["moonIntensity"] = zone.get("moonIntensity", 3300)
-    temperatures = {"snow": 7, "meadow": 20, "heath": 37, "wetland": 17}
-    effects.setdefault("weather", {
-        "ecotopes": {name: {"temperatureC": temperatures[row["mask"]],
-                            "profile": "heavyStorm" if row["mask"] == "snow" else "clear"}
-                     for name, row in effects["ecotopes"].items()},
-        "stormExtinction": 0.00135, "heatPixels": 4.5, "windGain": 1.1,
-        "lapseRate": 11, "nightCooling": 10,
-    })
+    if "weather" not in effects:
+        effects["weather"] = descent_weather(zone)
     if weather is not None:
         effects["weather"] = {**effects["weather"], "active": weather}
     effects["procedurals"] = list(dict.fromkeys([*zone.get("procedurals", []), shore, debris]))
-    # Let the low sun reach the water before dusk on the longer wooded course.
-    effects.update(waterLevel=29, startHour=5.95, daySeconds=312)
+    effects["waterLevel"] = 29
+    effects.update({key: zone.get(key, value) for key, value in DESCENT_CLOCK.items()})
     keys = set(effects["procedurals"])
     for row in effects["assetPalettes"].values():
         keys.update(row.get("procedurals", []))
@@ -274,6 +314,7 @@ def build(base, forest, out, tools, bake=True, weather=None):
     content = out / "content"
     shutil.copytree(base / "terrain", terrain)
     shutil.copytree(base / "content/models", content / "models")
+    light_descent(zone)
     write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
     stage_effects(base, terrain, zone, weather)
     for path in base.glob("*.statemachine"):

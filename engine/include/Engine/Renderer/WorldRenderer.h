@@ -4081,6 +4081,7 @@ class WorldRenderer : public IRenderer {
     // empty - the fallback is the zero-regression contract).
     uint8_t m_probeSweepKey = 0;
     float m_previousStorm = -1.f;
+    glm::vec2 m_previousFogScale{1.f};
     std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};

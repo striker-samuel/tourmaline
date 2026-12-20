@@ -27,6 +27,42 @@
 
 static const float PI = 3.14159265359f;
 
+// The ridge atlas has no rolling microrelief or live track pages. Trace
+// these against the same bed on both sides of the comparison so changing
+// mesh LOD cannot turn a height mismatch into a shadow on the whole patch.
+float TerrainLocalSun(float2 uv, float2 xz, float bed, float rut, float3 L, float distanceToEye)
+{
+    float horizontal = length(L.xz);
+    if (!pcT.tracks || pcT.surfaceMode == 1u || distanceToEye >= 112.f ||
+        horizontal < 1e-4f || L.y <= 0.f)
+        return 1.f;
+    float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
+    float2 dir = L.xz / horizontal;
+    float slope = L.y / horizontal;
+    float receiver = bed + TerrainBumps(xz, amount).x *
+        smoothstep(.15f, 1.3f, bed - pcT.waterLevel) - rut;
+    float visibility = 1.f;
+    // Begin one track texel away. Farther taps cover the 4.6 m bumps
+    // and overlap the first coarse heightfield samples.
+    static const float taps[8] = {.15f, .32f, .65f, 1.2f, 2.f, 3.3f, 5.4f, 8.6f};
+    [loop] for (uint i = 0; i < 8; ++i) {
+        float t = taps[i];
+        float2 offset = dir * t;
+        float2 sampleUv = uv + offset * pcT.invWorldSize;
+        if (any(sampleUv < 0.f) || any(sampleUv > 1.f))
+            break;
+        float h = pcT.baseY + TerrainHeight01(pcT.atlasSlot, sampleUv) * pcT.range;
+        float2 q = xz + offset;
+        h += TerrainBumps(q, amount).x * smoothstep(.15f, 1.3f, h - pcT.waterLevel)
+           - TerrainTrackSample(pcT.tracks, q).x;
+        float width = .032f + .046f * t;
+        visibility = min(visibility, smoothstep(-width, width, receiver + slope * t + width - h));
+        if (visibility <= 0.f)
+            break;
+    }
+    return lerp(visibility, 1.f, smoothstep(75.f, 112.f, distanceToEye));
+}
+
 // Schlick with ice F0. The macro normal controls the grazing envelope,
 // while the half vector below selects the individual flashing facets.
 float SnowGlintGain(float NoV)
@@ -137,6 +173,9 @@ float4 mainPS(VSOut IN) : SV_Target0
         {
             float groundY = pcT.baseY + TerrainHeight01(pcT.atlasSlot, uv) * pcT.range;
             shadow = min(shadow, TerrainRaymarchShadow(uv, groundY, L, viewDepth));
+            [branch] if (shadow > 0.f && pcT.hfSteps > 0)
+                shadow = min(shadow, TerrainLocalSun(uv, IN.worldPos.xz, groundY,
+                                                     ground.trackDepth, L, viewDepth));
         }
     }
     // Unresolved forest beyond the last directional cascade. The same

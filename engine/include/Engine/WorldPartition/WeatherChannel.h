@@ -26,6 +26,8 @@ struct WeatherProfile {
     struct Climate {
         WeatherState state = WeatherState::Clear;
         float temperatureC = 20.f;
+        float fogDensityScale = 1.f;
+        float sunScatterScale = 1.f;
     };
     std::array<Climate, MapEcotopes::Count> climate{};
     float stormExtinction = .0016f;
@@ -73,6 +75,10 @@ struct WeatherProfile {
                     row.state = State(value.get<std::string>());
                 else if (field == "temperatureC")
                     row.temperatureC = number(value, 80.f, -100.f);
+                else if (field == "fogDensityScale")
+                    row.fogDensityScale = number(value, 4.f);
+                else if (field == "sunScatterScale")
+                    row.sunScatterScale = number(value, 4.f);
                 else
                     throw std::runtime_error("unknown weather control " + field);
             }
@@ -85,6 +91,7 @@ struct WeatherSample {
     WeatherState state = WeatherState::Clear;
     float storm = 0.f, heat = 0.f, temperatureC = 0.f;
     float windScale = 1.f, extinction = 0.f, heatPixels = 0.f;
+    float fogDensityScale = 1.f, sunScatterScale = 1.f;
 };
 
 class WeatherChannel final : public IWorldChannel {
@@ -112,10 +119,13 @@ class WeatherChannel final : public IWorldChannel {
                          float previous = -1.f,
                          float dt = 0.f) const {
         float temperature = 20.f, severity = 0.f;
+        float fog = 1.f, scatter = 1.f;
         for (size_t i = 0; i < weights.size(); ++i) {
             const auto& row = profile_.climate[i];
             temperature += (row.temperatureC - 20.f) * weights[i];
             severity += float(row.state) * weights[i];
+            fog += (row.fogDensityScale - 1.f) * weights[i];
+            scatter += (row.sunScatterScale - 1.f) * weights[i];
         }
         // Profiles are daytime temperatures at the atmospheric datum. Use
         // physical height here, never the camera's optional sky altitude bias.
@@ -140,7 +150,9 @@ class WeatherChannel final : public IWorldChannel {
                 temperature,
                 1.f + storm * profile_.windGain,
                 storm * profile_.stormExtinction,
-                heat * profile_.heatPixels};
+                heat * profile_.heatPixels,
+                std::clamp(fog, 0.f, 4.f),
+                std::clamp(scatter, 0.f, 4.f)};
     }
 
   private:

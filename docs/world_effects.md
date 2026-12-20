@@ -21,8 +21,8 @@ the alpine flake graph.
 {
   "version": 2,
   "waterLevel": 29,
-  "startHour": 5.95,
-  "daySeconds": 312,
+  "startHour": 16.76,
+  "daySeconds": 3890,
   "procedurals": [
     "b285fa9d6c824e619f782ebd8659293d",
     "1c3907fed613479394ec4bb679e070f8"
@@ -32,11 +32,11 @@ the alpine flake graph.
   "atmosphereScale": { "referenceY": 29, "heightScale": 1.1, "distanceScale": 1.45 },
   "weather": {
     "ecotopes": {
-      "summit": { "profile": "heavyStorm", "temperatureC": 7 },
-      "dune": { "profile": "clear", "temperatureC": 37 }
+      "summit": { "profile": "heavyStorm", "temperatureC": 7, "fogDensityScale": 0.18, "sunScatterScale": 0.34 },
+      "dune": { "profile": "clear", "temperatureC": 37, "fogDensityScale": 0.18, "sunScatterScale": 0.47 }
     },
     "lapseRate": 11, "nightCooling": 10,
-    "stormExtinction": 0.00135, "windGain": 1.1, "heatPixels": 4.5
+    "stormExtinction": 0.00072, "windGain": 1.1, "heatPixels": 4.5
   },
   "ecotopes": {
     "dune": { "mask": "heath", "assets": "sand" },
@@ -97,6 +97,13 @@ the ray length by `distanceScale` and uses a depth test to protect
 silhouettes. The displacement limit is in internal pixels. This is a
 local weather model. It does not integrate a changing temperature
 along the ray or relight baked reflection probes.
+
+Each weather ecotope accepts `fogDensityScale` and `sunScatterScale`.
+Both default to 1 and accept values from 0 to 4. The first scales base
+volumetric density before adding storm extinction. The second scales
+the sun contribution to volumetric scattering. Both follow the camera's
+ecotope weights. A short exponential blend smooths crossings in live
+views. Reflection captures evaluate each station independently.
 
 ### Cloud volume
 
@@ -209,7 +216,9 @@ down. Negative depth piles material up without filling an existing rut.
 distance at the start and repeat length. The first and last image rows
 should match for a seamless repeat. Both paths write signed centimetres
 to the existing 12.5 cm terrain grid. Only changed pages need uploading.
-Finer texture features can disappear at that spacing.
+Finer texture features can disappear at that spacing. On restart the
+descent detaches the old track pages at once and releases up to 16 per
+update to spread the cost of freeing the previous run's tracks.
 
 Use `GpuLitSprites` for flakes, streaks and spray. Their
 intensity multiplies sky, sun and local lighting. They do not sample
@@ -272,6 +281,14 @@ spacing, prototype bounds, scale range and light elevation. The estimate
 fades in across the last cascade. It represents average canopy cover, so
 it cannot project individual tree silhouettes.
 
+Full shadows start the sunlight ray inside the receiver's heightfield
+cell to catch nearby ridges. On tracked surfaces a second ray takes up
+to eight samples between 0.15 and 8.6 metres. It tests the same bumps
+and signed track displacement at the receiver and along the ray. This
+local shadow fades out between 75 and 112 metres of view depth. The
+coarse heightfield march continues out to four kilometres. Each stage
+keeps the minimum visibility to avoid counting the same shadow twice.
+
 Before reading the terrain under each tree, the shadow cull shader tests
 a whole placement tile against each cascade and reflected view. It pads
 the tile rectangle by the largest scaled prototype radius about its pivot
@@ -309,9 +326,11 @@ instrumentation for frame pacing.
 ## Forest descent verification
 
 The rolling demo and the standalone camera use the same packaged assets.
-The demo supplies the bodies and the camera choreography. A 312-second day
-starts at 05:57 to keep the shore in low sunlight. The optional reflection
-bake renders 23 positions with 10 solar keys each. It captures the terrain,
+The demo supplies the bodies and the camera choreography. The forest
+descent now starts at 16:46 with a 3,890-second day, reaching about
+17:41 after 150 seconds. The low sun casts long shadows in the woods.
+The dunes and coast have less scattering to keep the horizon visible.
+The optional reflection bake renders 23 positions with 10 solar keys each. It captures the terrain,
 vegetation, sky and water, excludes the moving actors and transient sprites,
 and stores 128-pixel cubemap faces. Clouds retain their captured phase in
 reflections even as the live sky animates.
@@ -402,3 +421,30 @@ Separate GPU timestamp runs measured frames 1820–1984. Mean summed
 All 8,998 retired frames in a separate full descent executed the eight
 SSR passes. Together they averaged 1.25 ms with p95 of 1.53 ms, excluding
 planar capture and the shared depth hierarchy.
+
+### Low sun and local terrain shadows
+
+Two more 9,000-frame runs used the same route, GPU and rendering settings
+with the afternoon clock, ecotope fog controls, local terrain shadows and
+rebaked cubemaps. The larger pack uses `--descent-500` and follows its
+own collision trajectory. Both runs reached the sea.
+
+| Measurement | 31 bodies | 500 bodies |
+| --- | ---: | ---: |
+| Mean frame time | 10.40 ms | 10.88 ms |
+| p95 | 13.40 ms | 13.99 ms |
+| p99 | 14.63 ms | 14.95 ms |
+| Maximum | 16.90 ms | 16.89 ms |
+| Mean game update | 0.46 ms | 2.27 ms |
+| Mean graph recording | 0.76 ms | 0.79 ms |
+| Trunk impacts | 406 | 4,584 |
+
+Both missed 16.67 ms once, on restart. The placement system activated
+56 tiles together, taking 6.95 ms and 6.55 ms respectively. The ordinary
+run kept the same trunk impact count as the original morning flight.
+
+To check shadow contrast, capture frame 73 with
+`TOURMALINE_DESCENT_START=64` and toggle `TOURMALINE_FOG_CSM` for the
+forest shafts. Start at 138 seconds and compare `full` and `near` terrain
+shadows for the sand ruts. This comparison keeps cascades on. It changes
+all heightfield contributions, including fog and distant canopy shading.

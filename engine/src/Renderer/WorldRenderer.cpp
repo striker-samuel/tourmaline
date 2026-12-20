@@ -18245,9 +18245,18 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                                             : -1.f,
                             m_renderTiming.shaderDeltaSeconds)
             : worldchannels::WeatherSample{};
-    if (m_headlessPins.probeSweep.empty() && !bakingSun)
+    // The local fog bank follows the ecotope blend. Smooth fast crossings
+    // but keep each bake station independent of the previous view.
+    glm::vec2 fogScale(climate.fogDensityScale, climate.sunScatterScale);
+    if (m_headlessPins.probeSweep.empty() && !bakingSun) {
+        if (m_previousStorm >= 0.f)
+            fogScale = glm::mix(fogScale,
+                                m_previousFogScale,
+                                std::exp(-2.5f * std::max(0.f, m_renderTiming.shaderDeltaSeconds)));
+        m_previousFogScale = fogScale;
         m_previousStorm = climate.storm;
-    const float frameDensity = m_volumetricDensity + climate.extinction;
+    }
+    const float frameDensity = m_volumetricDensity * fogScale.x + climate.extinction;
     if (hitchBudgetMs > 0 && m_frameCounter % 60 == 1 && m_world &&
         m_world->terrainSource.effects && m_world->terrainSource.effects->weather)
         std::cerr << "[Weather] profile=" << worldchannels::WeatherNames[size_t(climate.state)]
@@ -26662,7 +26671,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         volDesc.density = frameDensity;
         volDesc.intensity = m_volumetricIntensity;
         volDesc.anisotropy = glm::mix(m_volumetricAnisotropy, .15f, climate.storm);
-        volDesc.sunScale = m_volumetricSun;
+        volDesc.sunScale = m_volumetricSun * fogScale.y;
         volDesc.giScale = m_volumetricGi;
         volDesc.useGi = m_volumetricUseGi ? 1u : 0u;
         volDesc.useSun = m_volumetricUseSun ? 1u : 0u;

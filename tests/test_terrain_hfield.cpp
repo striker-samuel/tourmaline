@@ -563,7 +563,7 @@ int main() {
             "moonIntensity":7500,
             "atmosphereScale":{"heightScale":2,"referenceY":100,"distanceScale":1.5},
             "ssr":true,"ssgi":true,"diffuseProbes":true,
-            "weather":{"ecotopes":{"cliff":{"profile":"heavyStorm","temperatureC":4},"dunes":{"temperatureC":38}},
+            "weather":{"ecotopes":{"cliff":{"profile":"heavyStorm","temperatureC":4,"fogDensityScale":0.2,"sunScatterScale":0.5},"dunes":{"temperatureC":38}},
                        "heatPixels":4,"lapseRate":10,"nightCooling":8},
             "ecotopes":{"dunes":{"assets":"sand","mask":"heath"},"cliff":{"assets":"powder","mask":"snow"}},
             "assetPalettes":{"powder":{"snowLine":1650},"sand":{}},
@@ -600,6 +600,8 @@ int main() {
         Check(mixed.state == tour::worldchannels::WeatherState::Storm && mixed.storm == .55f &&
                   Near(mixed.temperatureC, 11.f) && mixed.extinction > 0 && mixed.windScale > 1,
               "effects.ecotope-temperature-and-vertical-scale");
+        Check(Near(mixed.fogDensityScale, .6f) && Near(mixed.sunScatterScale, .75f),
+              "effects.ecotope-shaft-blend");
         const auto summit = weather.Sample({0, 0, 0, 1}, 1, 600, air);
         const auto moving = weather.Sample({0, 0, 0, 1}, 1, 600, air, 0.f, .2f);
         Check(summit.storm == 1.f && moving.state == summit.state && moving.storm > 0 &&
@@ -707,6 +709,9 @@ int main() {
         auto invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["ecotopes"]["ocean"] = {{"temperatureC", 10}};
         Check(rejects(invalidWeather), "effects.reject-unknown-weather-ecotope");
+        invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["ecotopes"]["cliff"]["fogDensityScale"] = -1;
+        Check(rejects(invalidWeather), "effects.reject-negative-fog-scale");
         invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["stormStrength"] = 1.5;
         Check(rejects(invalidWeather), "effects.reject-out-of-range-weather");

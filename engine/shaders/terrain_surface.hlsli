@@ -24,6 +24,7 @@ struct TerrainSurface
     float3 albedo;
     float roughness;
     float ambientVisibility;
+    float trackDepth; // signed displacement sampled at the receiver
     float snow;
     float scatter; // loose powder weight after compaction
 };
@@ -44,6 +45,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         blade.ambientVisibility = 1.0f;
         blade.snow = 0;
         blade.scatter = 0;
+        blade.trackDepth = 0;
         return blade;
     }
     float2 xz = IN.worldPos.xz;
@@ -79,6 +81,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.ambientVisibility = 1.0f;
     surface.snow = 0;
     surface.scatter = 0;
+    surface.trackDepth = 0;
     [branch] if (pcT.reliefSettings.z != 0xffffffffu)
     {
         float4 overview = textures[NonUniformResourceIndex(pcT.reliefSettings.z)]
@@ -131,6 +134,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             surface.normal = normalize(lerp(surface.normal, N, snow));
         }
         float3 rut = TerrainTrackSample(pcT.tracks, xz, true);
+        surface.trackDepth = rut.x;
         float packed = saturate(rut.x * 5.0f);
         float bank = saturate(-rut.x * 7.0f);
         // A compressed base scatters less than freshly heaped powder.

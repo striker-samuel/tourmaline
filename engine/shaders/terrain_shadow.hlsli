@@ -63,18 +63,17 @@ float TerrainRaymarchShadow(float2 uv, float groundY, float3 toSun, float viewDe
     float2 dir = toSun.xz * (pcT.invWorldSize / horizontal);
     float slope = toSun.y / horizontal;
     float pitch = pcT.invAtlasRes / pcT.invWorldSize;
-    // Near the eye leave contact-scale detail to the shadow maps. Increase
-    // sampling density toward the receiver and widen the penumbra as the
-    // blocker recedes. Distance is horizontal metres, independent of LOD.
-    float start = max(pitch * 1.25f, lerp(4.0f, 1.0f, smoothstep(0, 250, viewDepth)));
-    float bias = max(0.06f, pitch * 0.045f);
+    // A ridge can start in the receiver's own bilinear cell. Sample
+    // within that cell before opening the stride out towards the horizon.
+    float start = max(.5f, pitch * lerp(.25f, .75f, smoothstep(80.f, 450.f, viewDepth)));
+    float bias = max(.06f, start * .035f);
     float spread = min(0.016f, slope * 0.45f);
     float end = min(reach, (pcT.baseY + pcT.range - groundY) / max(slope - spread, 1e-5f));
     if (end <= start)
         return 1.0f;
     int count = clamp(pcT.hfSteps, 4, 64);
     float invCount = rcp(float(count));
-    float stride = min(pitch, (end - start) * invCount);
+    float stride = min(.55f * pitch, (end - start) * invCount);
     float extra = end - start - stride * count;
     float visibility = 1.0f;
     [loop]

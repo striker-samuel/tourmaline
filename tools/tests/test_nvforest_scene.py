@@ -67,7 +67,9 @@ class ForestTests(unittest.TestCase):
             forest_descent.stage_effects(root, terrain, zone)
             definition = json.loads((terrain / "world.effects").read_text())
             spray, debris = definition["procedurals"]
-            self.assertEqual(definition["weather"]["ecotopes"], {"summit": {"profile": "heavyStorm", "temperatureC": 7}})
+            summit = definition["weather"]["ecotopes"]["summit"]
+            self.assertEqual((summit["profile"], summit["temperatureC"]), ("heavyStorm", 7))
+            self.assertLess(summit["sunScatterScale"], 1)
             zone["atmosphereScale"] = {"referenceY": 29, "heightScale": 2}
             zone["weather"] = {"ecotopes": {"summit": {"profile": "storm"}}}
             forest_descent.stage_effects(root, terrain, zone)
@@ -86,6 +88,18 @@ class ForestTests(unittest.TestCase):
             (root / "duplicate.procedural.meta").write_text(meta)
             with self.assertRaisesRegex(ValueError, "Duplicate procedural GUID"):
                 forest_descent.stage_effects(root, terrain, zone)
+
+    def test_descent_light_reaches_the_coast_and_keeps_fog_in_woods(self):
+        zone = {"ecotopes": {"ridge": {"mask": "snow"}, "woods": {"mask": "meadow"},
+                             "beach": {"mask": "heath"}, "water": {"mask": "wetland"}}}
+        forest_descent.light_descent(zone)
+        self.assertGreater(zone["startHour"], 16)
+        self.assertLess(zone["startHour"] + 150 * 24 / zone["daySeconds"], 18)
+        rows = zone["weather"]["ecotopes"]
+        for name in ("ridge", "beach", "water"):
+            self.assertGreater(rows["woods"]["fogDensityScale"], rows[name]["fogDensityScale"])
+            self.assertGreater(rows["woods"]["sunScatterScale"], rows[name]["sunScatterScale"])
+        self.assertTrue(zone["daylight"]["autoExposure"])
 
     def test_solar_stream_order(self):
         import struct
