@@ -35,7 +35,22 @@ class TerrainTracks {
     float snowLine = 0;
     void Clear() {
         pages_.clear();
+        retired_.clear();
         // Keep revision increasing, including on a replay at the same origin.
+    }
+    // A replay invalidates the directory immediately. Keep at most one
+    // old run of CPU tiles, invisible to both Stamp and Publish. The clock
+    // stays monotonic so a flight cache cannot reuse stale track contents.
+    void RetirePages() {
+        retired_.clear();
+        retired_.swap(pages_);
+    }
+    size_t ReleaseRetiredPages(size_t budget) {
+        while (budget && !retired_.empty()) {
+            retired_.erase(retired_.begin());
+            --budget;
+        }
+        return retired_.size();
     }
     size_t Pages() const {
         return pages_.size();
@@ -202,7 +217,7 @@ class TerrainTracks {
     static uint64_t Key(int x, int z) {
         return (uint64_t(uint32_t(x)) << 32u) | uint32_t(z);
     }
-    std::unordered_map<uint64_t, Tile> pages_;
+    std::unordered_map<uint64_t, Tile> pages_, retired_;
     uint64_t clock_ = 0;
 };
 

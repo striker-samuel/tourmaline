@@ -53,7 +53,7 @@ inline tour::CinematicCameraAsset ReadCinematicCamera(const nlohmann::json& came
 // Course coordinates are horizontal metres from the summit towards -Z.
 class MountainDescent {
   public:
-    explicit MountainDescent(const nlohmann::json& data)
+    explicit MountainDescent(const nlohmann::json& data, bool stress500 = false)
         : cameraData_(ReadCinematicCamera(data.at("camera"))), camera_(cameraData_) {
         const auto xyz = data.at("origin").get<std::array<float, 3>>();
         summit = {xyz[0], xyz[1], xyz[2]};
@@ -73,7 +73,7 @@ class MountainDescent {
         halfRateDistance_ = data.value("halfRateDistance", 85.f);
         const auto& balls = data.at("balls");
         if (!(halfRateDistance_ >= 0 && halfRateDistance_ < 40000) || !balls.is_array() ||
-            balls.size() < 3 || balls.size() > MaxBalls)
+            balls.size() < 3 || balls.size() > MaxAuthored)
             throw std::runtime_error("invalid descent group or tick distance");
         for (const auto& row : balls) {
             Ball b{row.at("lane"),
@@ -98,6 +98,8 @@ class MountainDescent {
                 throw std::runtime_error("invalid descent ball");
             group.push_back(b);
         }
+        if (stress500)
+            FillStressPack();
         bodies.resize(group.size());
         subjects.resize(group.size());
         if (data.value("panoramic", false))
@@ -111,7 +113,10 @@ class MountainDescent {
     tour::SurfaceBumps bumps{};
     static constexpr float SeaLevel = 29.f;
     static constexpr float StepSeconds = 1.f / 120.f;
-    static constexpr unsigned MaxBalls = 32;
+    static constexpr unsigned MaxAuthored = 32;
+    static constexpr unsigned MaxBalls = 500;
+    // Each extra body reuses an authored sphere's geometry and material.
+    std::vector<size_t> stressSources;
     enum class Shape { Sphere, Cylinder, Capsule };
     struct Ball {
         float lane, advance, radius, bounce, sink;
@@ -508,7 +513,7 @@ class MountainDescent {
         }
     }
 
-    // At most 32 bodies. Keep pair contacts at 120 Hz even when a distant
+    // Keep pair contacts at 120 Hz even when a distant
     // body's vertical solver is interpolating. Use a rounded axle for the
     // rollers, so a sphere can pass beside an end without hitting a large
     // bounding sphere. Vertical support remains owned by the terrain solver.
@@ -576,6 +581,43 @@ class MountainDescent {
             if (!touched)
                 break;
         }
+    }
+
+    void FillStressPack() {
+        const size_t authored = group.size();
+        std::vector<size_t> spheres;
+        for (size_t i = 0; i < authored; ++i)
+            if (group[i].shape == Shape::Sphere && group[i].radius <= .8f)
+                spheres.push_back(i);
+        if (spheres.empty())
+            throw std::runtime_error("--descent-500 requires a sphere of radius <= 0.8 m");
+        // Walk a staggered lattice in mirrored pairs. Keep the start clear
+        // of the authored bodies, including the chrome sphere and rollers.
+        group.reserve(MaxBalls);
+        for (int col = 0; col < 17 && group.size() < MaxBalls; ++col)
+            for (int row = 0; row < 24 && group.size() < MaxBalls; ++row)
+                for (int sign : {-1, 1}) {
+                    if (group.size() == MaxBalls)
+                        break;
+                    const float x = sign * (col + .5f + .25f * (row & 1)) * 1.75f;
+                    const float z = (row - 11.5f) * 1.75f;
+                    const size_t source = spheres[stressSources.size() % spheres.size()];
+                    Ball b = group[source];
+                    if (std::any_of(
+                            group.begin(), group.begin() + authored, [&](const Ball& other) {
+                                const float r = other.Bound() + b.radius + .05f;
+                                const glm::vec2 d(x - other.lane, z - other.advance);
+                                return glm::dot(d, d) < r * r;
+                            }))
+                        continue;
+                    b.lane = x;
+                    b.advance = z;
+                    b.launch.x = -.18f * x;
+                    group.push_back(b);
+                    stressSources.push_back(source);
+                }
+        if (group.size() != MaxBalls)
+            throw std::runtime_error("insufficient free space at the descent start");
     }
 
     float Lateral(float s) const {

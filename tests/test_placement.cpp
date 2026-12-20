@@ -3473,9 +3473,17 @@ void TestTerrainTracks() {
     Check(dirty == 4 && sample(2048, 0) == 16, "terrain-tracks.window-wrap");
     publish({}, first);
     Check(dirty == 4 && sample(0, 0) >= 30, "terrain-tracks.return-to-previous-window");
-    tracks.Clear();
+    const size_t oldPages = tracks.Pages();
+    tracks.RetirePages();
     publish({}, first);
-    Check(!dirty && !sample(0, 0), "terrain-tracks.replay-clears-page-mapping");
+    Check(!dirty && !sample(0, 0) && !tracks.Pages(), "terrain-tracks.replay-clears-page-mapping");
+    Check(oldPages > 1 && tracks.ReleaseRetiredPages(1) == oldPages - 1,
+          "terrain-tracks.replay-bounded-release");
+    tracks.Stamp({0, 0}, {0, 0}, .5f, .15f);
+    publish({}, first);
+    Check(dirty && sample(0, 0) == 15 && tracks.ReleaseRetiredPages(oldPages) == 0,
+          "terrain-tracks.replay-new-stamp-survives-release");
+    tracks.Clear();
 
     tour::StampPalette palette, foreign;
     // Asymmetric with a padding byte after each row. Local +u points

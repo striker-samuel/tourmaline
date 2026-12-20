@@ -252,6 +252,10 @@ void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
 } // namespace
 
 int RunPakApp(PakAppConfig cfg) {
+    if (cfg.cli.descent500 && (cfg.run.forestDescent.empty() || !cfg.run.probeSweep.empty())) {
+        std::cerr << "--descent-500 requires TOURMALINE_FOREST_DESCENT without a probe sweep.\n";
+        return EXIT_FAILURE;
+    }
     if (!cfg.run.PrepareContentDir(cfg.cli.contentDir))
         return EXIT_FAILURE;
     if (!cfg.run.contentDir.empty()) {
@@ -687,7 +691,17 @@ int RunPakApp(PakAppConfig cfg) {
         // hook + stops touching the world before the renderer tears it
         // down).
         auto worldHandle = std::make_shared<tour::World*>();
+        std::shared_ptr<bistro::ForestDescent> descent;
+        if (!cfg.run.forestDescent.empty() && cfg.run.probeSweep.empty())
+            descent = std::make_shared<bistro::ForestDescent>(
+                renderer,
+                worldHandle,
+                cfg.run.forestDescent,
+                cfg.run.descentStart,
+                cfg.cli.benchFrames > 0 || cfg.cli.benchMoveSpeed > 0 || cfg.cli.benchTurnRate != 0,
+                cfg.cli.descent500);
         renderer.SetWorldSource([preloadFuture,
+                                 descent,
                                  projectFutures,
                                  entryPakIndex,
                                  entrySceneName,
@@ -906,6 +920,8 @@ int RunPakApp(PakAppConfig cfg) {
                     std::make_shared<app::AssetManager>(*session, *world, &ctx, rendererRaw);
                 world->OwnGameAssets(std::move(assets));
             }
+            if (world && descent)
+                descent->PrepareStress(*world);
             if (world && placement) {
                 try {
                     placement->Attach(*world, *rendererRaw, placementShadows, waterLevel, zoneMap);
@@ -1180,12 +1196,8 @@ int RunPakApp(PakAppConfig cfg) {
         element.reset();
         if (!cfg.run.probeSweep.empty())
             app.AddElement(std::make_shared<app::ProbeSweep>(renderer, cfg.run.probeSweep));
-        else if (!cfg.run.forestDescent.empty())
-            app.AddElement(std::make_shared<bistro::ForestDescent>(renderer,
-                                                                   worldHandle,
-                                                                   cfg.run.forestDescent,
-                                                                   cfg.run.descentStart,
-                                                                   benchFrames > 0));
+        else if (descent)
+            app.AddElement(descent);
         if (cfg.cli.benchPasses)
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.

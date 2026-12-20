@@ -57,6 +57,7 @@ void PrintUsage(const char* prog) {
         << "  --bench_move flies forward at constant velocity (default 4 m/s) past warmup\n"
         << "  --bench_turn yaws at a constant rate (default 30 deg/s, negative = left) past "
            "warmup; stacks with --bench_move\n"
+        << "  --descent-500 stress the forest descent with 500 simulated rolling bodies\n"
         << "  --bench-passes emits retired GPU frame and pass timings as JSON lines after --bench\n"
         << "  --bench also pins fixed manual exposure (no auto-exposure)\n"
         << "  --bench also forces vsync off (uncapped immediate present; --present wins)\n"
@@ -194,6 +195,8 @@ bool ParsePakAppArgs(int argc, const char* argv[], ViewerOptions& opts, int& exi
             opts.withoutCsv = a + 10;
         } else if (std::strcmp(a, "--bench-passes") == 0) {
             opts.benchPasses = true;
+        } else if (std::strcmp(a, "--descent-500") == 0) {
+            opts.descent500 = true;
         } else if (std::strcmp(a, "--bench") == 0 && i + 1 < argc) {
             const char* v = argv[++i];
             long long n = 0;

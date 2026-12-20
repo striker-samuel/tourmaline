@@ -265,6 +265,21 @@ Push-Location $bin
 Pop-Location
 ```
 
+Add `--descent-500` to the App command to stress the CPU on the same
+course. This keeps the original 31 rolling bodies and spawns 469 extra
+spheres at load time using existing meshes and materials. The flag needs
+`TOURMALINE_FOREST_DESCENT` and an authored sphere with radius at most
+0.8 m. No recook is needed. Omit the flag for the authored pack.
+
+All 500 bodies participate in collisions, terrain tracks and rendering.
+The pair solver still runs at 120 Hz, with the usual vertical update
+cadence for distant bodies. Wind and contact particles each keep a
+32-entry budget per update, with authored bodies first. For repeatable
+timings use `--bench 9000 --disable_control --present immediate` and
+`TOURMALINE_SSR=1`. The `game` column of `[perf] sections` includes the
+course simulation and camera. The renderer reports command recording
+separately under `[perf] rg phases`.
+
 Press J to switch between group tracking and panoramic framing. Set
 `TOURMALINE_DESCENT_START` to a time in seconds (e.g. 72) to advance the
 120 Hz simulation before the first frame. Clear both descent variables

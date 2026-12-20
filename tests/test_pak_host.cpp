@@ -39,6 +39,7 @@
 #include "BistroValley.h"
 #include "DeployCheck.h"
 #include "Host.h"
+#include "MountainDescent.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProjectRuntime.h"
@@ -220,6 +221,49 @@ void TestEcotopeLighting() {
     }
 }
 
+void TestDescentStress() {
+    using app::bistro::MountainDescent;
+    auto data = nlohmann::json::parse(R"({
+        "origin":[0,600,0], "length":512, "side":64, "spacing":200,
+        "lateral":[0,0,0,0,0,0],
+        "camera":{"source":"statemachine 1\nentry Follow\nstate Follow\n",
+                  "shots":{"Follow":{"offset":[0,4,10]}},
+                  "panoramic":{"Follow":{"offset":[0,12,30]}}},
+        "balls":[{"lane":0,"advance":0,"radius":3,"bounce":0.2,"sink":0.1},
+                 {"lane":6,"advance":0,"radius":0.7,"bounce":0.2,"sink":0.1},
+                 {"lane":-6,"advance":0,"radius":0.5,"bounce":0.2,"sink":0.1}]
+    })");
+    MountainDescent normal(data);
+    MountainDescent pack(data, true);
+    Check(normal.group.size() == 3 && normal.stressSources.empty() && pack.group.size() == 500 &&
+              pack.stressSources.size() == 497,
+          "descent.stress-count");
+    bool valid = true;
+    for (size_t i = normal.group.size(); i < pack.group.size(); ++i) {
+        const auto& b = pack.group[i];
+        const auto source = pack.stressSources[i - normal.group.size()];
+        valid &= source < normal.group.size() && normal.group[source].radius == b.radius &&
+                 std::abs(b.lane) < pack.side * .5f && std::abs(b.advance) < 22.f;
+        for (size_t j = 0; j < i; ++j) {
+            const auto& a = pack.group[j];
+            valid &= std::hypot(a.lane - b.lane, a.advance - b.advance) >= a.Bound() + b.Bound();
+        }
+    }
+    Check(valid, "descent.stress-distinct-launches");
+    const auto ground = [](float, float z) { return 600.f + .2f * z; };
+    const auto paint = [](float, float) { return glm::vec4(0); };
+    pack.Step(ground, paint);
+    const auto initial = pack.subjects.back().center;
+    for (int i = 0; i < 180; ++i)
+        pack.Step(ground, paint);
+    Check(glm::length(pack.subjects.back().center - initial) > 0.f,
+          "descent.stress-last-ball-simulated");
+    pack.Reset();
+    pack.Step(ground, paint);
+    Check(pack.bodies.size() == 500 && pack.subjects.back().center == initial,
+          "descent.stress-restart");
+}
+
 void TestCliParse() {
     app::ViewerOptions opts;
     Check(ParseOk(
@@ -230,6 +274,10 @@ void TestCliParse() {
     Check(ParseOk({"App", "--project=demo.tapp", "--content-dir=store"}, opts) &&
               opts.contentDir == "store",
           "cli.content-dir.manifest");
+    Check(ParseOk({"App", "--pak=x.pak", "--descent-500"}, opts) && opts.descent500,
+          "cli.descent-500");
+    Check(ParseOk({"App", "--pak=x.pak"}, opts) && !opts.descent500,
+          "cli.descent-authored-default");
     int benchExit = 0;
     Check(ParseOk({"App", "--pak=x.pak", "--bench-passes", "--bench=12"}, opts) &&
               opts.benchPasses && opts.benchFrames == 12,
@@ -2268,6 +2316,7 @@ int main() {
     setenv("TOURMALINE_LEGACY_STATIC_FALLBACK", "1", 1);
 #endif
     TestParallelCrcFirstUse();
+    TestDescentStress();
     TestCliParse();
     TestBistroValley();
     TestEcotopeLighting();

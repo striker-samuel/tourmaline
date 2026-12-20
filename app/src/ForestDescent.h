@@ -114,14 +114,39 @@ class ForestDescent final : public tour::IAppElement {
                   std::shared_ptr<tour::World*> world,
                   const std::string& path,
                   float seek,
-                  bool fixed)
+                  bool fixed,
+                  bool stress500)
         : renderer_(renderer), world_(std::move(world)), config_(ReadDescent(path)),
-          run_(config_.at("descent")), seek_(unsigned(120 * seek)), fixed_(fixed) {
+          run_(config_.at("descent"), stress500), seek_(unsigned(120 * seek)), fixed_(fixed) {
         const auto& balls = config_.at("descent").at("balls");
         for (size_t i = 0; i < balls.size(); ++i)
             if (balls[i].value("finish", "") == "Chrome")
                 reflectionSubject_ = i;
     }
+    // Finish spawning before the renderer allocates scene tables and registers
+    // GPU instances. Keep the durable handles across the single page merge.
+    void PrepareStress(tour::World& world) {
+        if (run_.stressSources.empty())
+            return;
+        extra_.clear();
+        const auto roots = AuthoredRoots(world);
+        for (size_t source : run_.stressSources) {
+            const auto& b = run_.group[roots.size() + extra_.size()];
+            glm::mat4 transform(b.radius);
+            transform[3] = glm::vec4(run_.summit + glm::vec3(b.lane, b.radius, -b.advance), 1);
+            auto mesh = world.SpawnMeshFromNode(roots[source], transform, UINT32_MAX);
+            if (!mesh)
+                throw std::runtime_error("cannot instance a rolling sphere");
+            extra_.push_back(mesh);
+        }
+        world.ResolveAndFixup_pages();
+        std::fprintf(stderr,
+                     "[Descent] CPU stress: %zu authored + %zu spawned = %zu bodies at 120 Hz\n",
+                     roots.size(),
+                     extra_.size(),
+                     run_.group.size());
+    }
+
     const char* ElementName() const override {
         return "ForestDescent";
     }
@@ -143,6 +168,9 @@ class ForestDescent final : public tour::IAppElement {
     void onUpdate(float dt) override {
         if (!*world_)
             return;
+        // Release last run's CPU pages in small batches away from the
+        // teleport, when terrain and vegetation also have to change tiles.
+        tracks_->ReleaseRetiredPages(16);
         auto& world = **world_;
         if (nodes_.empty())
             Bind(world);
@@ -172,7 +200,7 @@ class ForestDescent final : public tour::IAppElement {
                              run_.treeHits);
                 run_.Reset();
                 haveMotion_ = false;
-                tracks_->Clear();
+                tracks_->RetirePages();
                 last_ = {};
                 strokes_ = {};
                 canopyLift_ = 0;
@@ -196,7 +224,9 @@ class ForestDescent final : public tour::IAppElement {
         for (int i = 0; i < steps; ++i)
             step();
         if (const auto& effects = src.effects) {
-            static_assert(MountainDescent::MaxBalls <= tour::WindVolumes::Capacity);
+            // All bodies solve contacts and leave tracks. Preserve the authored
+            // pack's priority in the bounded particle and wind inputs.
+            static_assert(MountainDescent::MaxAuthored <= tour::WindVolumes::Capacity);
             effects->bodyCount = 0;
             for (size_t i = 0; i < run_.subjects.size(); ++i) {
                 const auto& hit = run_.bodies[i].contact;
@@ -204,7 +234,7 @@ class ForestDescent final : public tour::IAppElement {
                     effects->AddContact(
                         {hit.surface, hit.point, hit.velocity, hit.distance, hit.impact});
                 const auto p = run_.subjects[i].center;
-                if (haveMotion_) {
+                if (haveMotion_ && effects->bodyCount < effects->motion.size()) {
                     auto v = (p - previous_[i]) / (float(steps) * MountainDescent::StepSeconds);
                     if (glm::dot(v, v) > .01f)
                         effects->motion[effects->bodyCount++] = {p, v, run_.group[i].radius};
@@ -310,6 +340,21 @@ class ForestDescent final : public tour::IAppElement {
             prev = p;
         }
     }
+    std::vector<tour::NodeId> AuthoredRoots(const tour::World& world) const {
+        std::vector<tour::NodeId> roots;
+        const auto& scene = world.m_hierarchy;
+        for (size_t i = 0; i < config_.at("descent").at("balls").size(); ++i) {
+            const glm::vec3 spawn(-879.f + 4.f * float(i), 3265.f, -113.f);
+            const auto matches = [&](const auto& r) {
+                return glm::length(glm::vec3(scene.globalTransform[r.node][3]) - spawn) < .01f;
+            };
+            auto it = std::find_if(world.drawItems.begin(), world.drawItems.end(), matches);
+            if (it == world.drawItems.end() || scene.hierarchy[it->node].parent != -1)
+                throw std::runtime_error("ForestDescent is missing a rolling body root");
+            roots.push_back(it->node);
+        }
+        return roots;
+    }
     void Bind(tour::World& world) {
         const auto& fx = world.terrainSource.effects;
         if (!fx)
@@ -320,21 +365,27 @@ class ForestDescent final : public tour::IAppElement {
         run_.snowLine = tracks_->snowLine;
         renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;
-        for (size_t i = 0; i < run_.group.size(); ++i) {
-            const glm::vec3 spawn(-879.f + 4.f * float(i), 3265.f, -113.f);
-            const auto matches = [&](const auto& r) {
-                return glm::length(glm::vec3(scene.globalTransform[r.node][3]) - spawn) < .01f;
-            };
-            auto it = std::find_if(world.drawItems.begin(), world.drawItems.end(), matches);
-            if (it == world.drawItems.end() || scene.hierarchy[it->node].parent != -1)
-                throw std::runtime_error("ForestDescent is missing a rolling body root");
-            nodes_.push_back(it->node);
+        nodes_ = AuthoredRoots(world);
+        for (size_t i = 0; i < nodes_.size(); ++i) {
+            const auto p = glm::vec3(scene.globalTransform[nodes_[i]][3]);
             for (const auto& light : scene.tables.lights)
-                if (matches(light) && light.node != it->node &&
-                    scene.hierarchy[light.node].parent == -1)
+                if (light.node != nodes_[i] && scene.hierarchy[light.node].parent == -1 &&
+                    glm::length(glm::vec3(scene.globalTransform[light.node][3]) - p) < .01f)
                     lights_.emplace_back(light.node, i);
         }
+        for (auto handle : extra_) {
+            const auto node = world.MeshEntityNode(handle);
+            if (node == UINT32_MAX || tour::IsStaticNode(scene, int(node)) ||
+                std::none_of(world.drawItems.begin(), world.drawItems.end(), [&](const auto& draw) {
+                    return draw.node == node;
+                }))
+                throw std::runtime_error("missing dynamic stress mesh after world merge");
+            nodes_.push_back(node);
+        }
+        if (nodes_.size() != run_.group.size())
+            throw std::runtime_error("descent render and simulation counts differ");
     }
+    std::vector<smvk::MeshEntityHandle> extra_;
     tour::WorldRenderer& renderer_;
     std::shared_ptr<tour::World*> world_;
     nlohmann::json config_;
