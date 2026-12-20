@@ -311,7 +311,12 @@ uint4 GpuSceneComputeVerdict(uint candidate) {
     return value;
 }
 
+#include "gpu_algorithms.hlsli"
 groupshared uint gsVotes[64];
+struct VoteScratch {
+    uint Load(uint i) { return gsVotes[i]; }
+    void Store(uint i, uint v) { gsVotes[i] = v; }
+};
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
@@ -330,14 +335,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
     // publish the per-group count so the caller can skip the count kernel.
     // Count exactly what the retired kernel counted, including the y != 0
     // generation gate and the partial final group / zero-candidate cases.
-    gsVotes[gtid.x] =
+    const uint vote =
         (value.x != 0xFFFFFFFFu && value.y != 0u && value.z != 0u) ? 1u : 0u;
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint s = 32u; s > 0u; s >>= 1u) {
-        if (gtid.x < s)
-            gsVotes[gtid.x] += gsVotes[gtid.x + s];
-        GroupMemoryBarrierWithGroupSync();
-    }
+    VoteScratch data;
+    gpu::Plus<uint> add;
+    const uint total = gpu::GroupReduce(gtid.x, 64u, 64u, vote, 0u, data, add);
     if (gtid.x == 0u)
-        pcS.groupCounts.Get().values[gid.x] = gsVotes[0];
+        pcS.groupCounts.Get().values[gid.x] = total;
 }

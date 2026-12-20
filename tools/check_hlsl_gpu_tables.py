@@ -43,6 +43,9 @@ def verify(args, temp):
         return subprocess.check_output([args.spirv_dis, str(binary)], text=True)
 
     for opt in ("-Od", "-O3"):
+        algorithms = compile_shader(STARTER.with_name("algorithms.cs.hlsl"), opt)
+        require("OpControlBarrier" in algorithms and "OpGroupNonUniform" not in algorithms,
+                "Portable algorithms need shared barriers and no subgroup operations")
         asm = compile_shader(STARTER, opt)
         push = re.findall(r'OpName (%\S+) "type\.ConstantBuffer\.Push"', asm)
         require(len(push) == 1, "Missing or ambiguous starter push block")
@@ -90,7 +93,7 @@ def verify(args, temp):
     mismatch.write_text("struct Other { float4 color; };\n" +
                         source.replace("MakeHandle<Item>", "MakeHandle<Other>"), encoding="utf-8")
     compile_shader(mismatch, reject=r"error: .*TryResolve")
-    print("Verified table layouts and bounds, handle type rejection and adaptive wave shaders")
+    print("Verified group algorithms, table layouts and bounds, handle type rejection and adaptive wave shaders")
 
 
 def main():

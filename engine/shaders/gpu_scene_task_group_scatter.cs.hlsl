@@ -21,6 +21,10 @@ struct Push {
     uint meshCount;
 };
 GPU_PUSH(Push,pc);
+#include "gpu_algorithms.hlsli"
+struct WorkOffsets {
+    uint Load(uint i) { return pc.taskOffsets.Get().values[i]; }
+};
 [numthreads(128,1,1)]
 void mainCS(uint3 tid:SV_DispatchThreadID) {
     const uint i=tid.x;
@@ -32,12 +36,11 @@ void mainCS(uint3 tid:SV_DispatchThreadID) {
     if (total>pc.taskGroupCapacity || total>GS_MAX_TASK_GROUPS ||
         i>=total) return;
     // upper_bound on prefix offsets: skip all zero-count work rows.
-    uint lo=0u,hi=pc.workCapacity;
-    while (lo<hi) {
-        const uint mid=lo+(hi-lo+1u)/2u;
-        if (pc.taskOffsets.Get().values[mid]<=i) lo=mid;
-        else hi=mid-1u;
-    }
+    WorkOffsets offsets;
+    gpu::Less<uint> less;
+    const uint end = gpu::UpperBound(offsets, pc.workCapacity, i, less);
+    if (end == 0u) return;
+    const uint lo = end - 1u;
     if (lo>=live) return;
     const GsWorkRow work=pc.work.Get().rows[lo];
     const uint meshId=work.identity.z;

@@ -92,10 +92,12 @@ void CheckTails(const detail::Kernels& ops) {
 
 void CheckShaderMasks();
 void CheckSharedRules();
+void CheckAlgorithms();
 
 int main() {
     CheckShaderMasks();
     CheckSharedRules();
+    CheckAlgorithms();
     size_t cursor = 0;
     tour::simd::ForEachNativeBlock(
         45,

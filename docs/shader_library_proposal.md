@@ -85,6 +85,40 @@ non-power-of-two logical lengths and payload order. Compile real consumers
 and a reusable example. Check the optimized SPIR-V and compare with CPU
 oracles. No claim of device parity follows from compilation alone.
 
+### Algorithms and contracts
+
+[The shared header](../engine/shaders/gpu_algorithms.hlsli) uses a caller-owned
+scratch policy with `Load(i)` and `Store(i, value)`. Give each group one
+array of at least `width` elements. The C++ test policy adds `Sync()` with
+a C++20 barrier. In HLSL all lanes call the same operation with the same
+positive physical width and logical count, including lanes past the valid
+input. Use initialized dummy values for those lanes. The last barrier in
+each operation permits immediate reuse of scratch.
+
+| Function | Contract | Work per group |
+| --- | --- | --- |
+| `GroupScan` | Ordered, associative combine and two-sided identity. Returns inclusive, exclusive and total. | O(width log width) |
+| `GroupReduce` | Same operator, any physical width. All lanes receive the total. | O(width) combines |
+| `GroupStableSort` | Power-of-two physical width, strict weak ordering. Key, payload and original slot travel together. Only the first count outputs are valid. | O(width log² width) |
+| `LowerBound`, `UpperBound` | Sorted source with `Load(i)`. May return count. | O(log count) per query |
+
+Logical count is in [0, width] for group operations. Floating-point addition
+can round differently under reassociation. Define an ordering for NaNs
+before using floating-point keys. These functions do not synchronize
+different workgroups.
+
+[The example](../templates/gpu_table/algorithms.cs.hlsl) sorts independent
+runs of up to 64 rows, finds equal ranges and computes payload totals.
+Production uses the scan for work prefixes, the reduction for visible
+instance counts, and upper bound for both task and meshlet expansion.
+The latter excludes the terminal prefix after checking the total.
+Sort remains available to callers with bounded, independent runs.
+
+Run `python tools/check_hlsl_gpu_tables.py` for DXC and SPIR-V checks.
+The [native tests](../tests/simd/test_algorithms.cpp) run the same templates
+with one thread per lane and compare them against standard searches, stable
+sort and serial composition of affine transforms.
+
 ## 4. Select implementations from capabilities
 
 Expose device capabilities through RHI data types and keep algorithm policy

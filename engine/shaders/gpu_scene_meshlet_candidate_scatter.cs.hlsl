@@ -151,6 +151,10 @@ bool MeshletOccluded(float4 bound, GpuSceneInstance inst) {
     const BoundProjection bp=ProjectBound(bound,model,ctx);
     return bp.testable && bp.onTarget && BoundHzbOccluded(bp,ctx);
 }
+#include "gpu_algorithms.hlsli"
+struct WorkOffsets {
+    uint Load(uint i) { return pc.meshletOffsets.Get().values[i]; }
+};
 [numthreads(128,1,1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint i=tid.x;
@@ -165,12 +169,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     pc.candidates.Get().rows[i]=candidate;
     // Monotonic prefix may contain repeated values for zero-count work.
     // upper_bound(offsets,i)-1 obtains the owning original work slot.
-    uint lo=0u,hi=workCount;
-    while (lo<hi) {
-        const uint mid=lo+(hi-lo+1u)/2u;
-        if (pc.meshletOffsets.Get().values[mid]<=i) lo=mid;
-        else hi=mid-1u;
-    }
+    WorkOffsets offsets;
+    gpu::Less<uint> less;
+    const uint end = gpu::UpperBound(offsets, workCount, i, less);
+    if (end == 0u) return;
+    const uint lo = end - 1u;
     if (lo>=workCount) return;
     const uint slot=lo, lane=i-pc.meshletOffsets.Get().values[slot];
     const WorkRow w=pc.work.Get().rows[slot];
