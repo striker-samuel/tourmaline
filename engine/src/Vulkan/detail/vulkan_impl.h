@@ -1588,7 +1588,14 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     bool StageTimersSupported() const {
         return stageTimersSupported_;
     }
-    static constexpr uint32_t kMaxGpuPassTimers = 192;
+    // A forest can spend hundreds of slots on tile culling before Main.
+    // Reserve room in the pool, but only reset and stamp the extended range
+    // when a profiling client explicitly asks for it before frame acquisition.
+    static constexpr uint32_t kDefaultGpuPassTimers = 192;
+    static constexpr uint32_t kMaxGpuPassTimers = 1024;
+    void SetDetailedGpuPassTiming(bool enabled) {
+        passTimerLimit_ = enabled ? kMaxGpuPassTimers : kDefaultGpuPassTimers;
+    }
     static constexpr uint32_t kPassTimerBase = 2 + 2 * kGpuStageCount;
     void BeginGpuPassCapture(uint32_t flight) {
         if (flight < smvk::limits::MaxFramesInFlight)
@@ -1597,7 +1604,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     int RecordGpuPass(uint32_t flight, const char* name) {
         if (!stageTimersSupported_ || flight >= smvk::limits::MaxFramesInFlight ||
             timestampPools_[flight] == VK_NULL_HANDLE ||
-            recordedGpuPasses_[flight].size() >= kMaxGpuPassTimers)
+            recordedGpuPasses_[flight].size() >= passTimerLimit_)
             return -1;
         auto& entries = recordedGpuPasses_[flight];
         entries.push_back({name ? name : "UnnamedRenderPass", 0.0, false});
@@ -1753,6 +1760,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // stage-timer write (the raster stages too: one device without
     // cross-queue timestamps would still poison the pool pulls).
     bool stageTimersSupported_ = false;
+    uint32_t passTimerLimit_ = kDefaultGpuPassTimers;
     std::vector<smvk::GpuPassTiming> recordedGpuPasses_[smvk::limits::MaxFramesInFlight];
     std::vector<smvk::GpuPassTiming> lastGpuPasses_;
 

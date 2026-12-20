@@ -53,12 +53,17 @@ namespace {
 
 // Acquire retires the previous submission in this flight slot. Remember its
 // measured frame number, so neither warmup nor a repeated last-frame value
-// substitutes for the tail still in flight. No extra queries or GPU waits.
+// substitutes for the tail still in flight. No extra GPU waits.
 class BenchPassRecorder final : public tour::IAppElement {
   public:
     explicit BenchPassRecorder(tour::App& host) : m_host(host) {}
     const char* ElementName() const override {
         return "BenchPassRecorder";
+    }
+    bool onAttach() override {
+        if (auto* swap = m_host.GetSwapchain())
+            swap->SetDetailedGpuPassTiming(true);
+        return true;
     }
     void onResize(smvk::Extent2D) override {
         m_submitted.clear();
@@ -78,6 +83,8 @@ class BenchPassRecorder final : public tour::IAppElement {
         m_submitted[slot] = ++m_measured;
     }
     void onDetach() override {
+        if (auto* swap = m_host.GetSwapchain())
+            swap->SetDetailedGpuPassTiming(false);
         // Keep formatting and stdout traffic outside the benchmark window.
         // Preserve repeated names (e.g. cascades), missing data and pass order.
         for (const auto& frame : m_frames) {

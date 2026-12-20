@@ -484,7 +484,7 @@ void TerrainField::DestroyShaders() {
     cullModule = {};
     cullProgram = ShaderProgram();
     waterProgram = smvk::ShaderProgram();
-    shorelineProgram = {};
+    shorelineProgram = smvk::ShaderProgram();
     shorelineModule = {};
     waterVsModule = {};
     waterPsModule = {};

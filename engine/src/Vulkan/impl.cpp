@@ -12085,8 +12085,7 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         vkCmdResetQueryPool(commandBuffers[currentFrame_],
                             timestampPools_[currentFrame_],
                             0,
-                            VulkanSwapchain::kPassTimerBase +
-                                2 * VulkanSwapchain::kMaxGpuPassTimers);
+                            VulkanSwapchain::kPassTimerBase + 2 * passTimerLimit_);
         vkCmdWriteTimestamp(commandBuffers[currentFrame_],
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                             timestampPools_[currentFrame_],
