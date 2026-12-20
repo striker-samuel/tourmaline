@@ -4,6 +4,7 @@
 
 #include "BistroValley.h"
 #include "MountainDescent.h"
+#include "SnowTrackStamps.h"
 #include <Engine/App/Element.h>
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
@@ -173,6 +174,7 @@ class ForestDescent final : public tour::IAppElement {
                 haveMotion_ = false;
                 tracks_->Clear();
                 last_ = {};
+                strokes_ = {};
                 canopyLift_ = 0;
                 run_.Step(ground, paint);
             }
@@ -289,6 +291,7 @@ class ForestDescent final : public tour::IAppElement {
             const float depth = body.penetration - body.air;
             if (depth < .005f || body.waterAge >= 0) {
                 prev.reset();
+                strokes_[i] = {};
                 continue;
             }
             const glm::vec2 p(center.x, center.z - body.contactOffset);
@@ -298,8 +301,12 @@ class ForestDescent final : public tour::IAppElement {
                 ball.halfLength + (ball.shape == MountainDescent::Shape::Cylinder
                                        ? 0.f
                                        : std::sqrt(depth * (2.f * ball.radius - depth)));
-            tracks_->Stamp(
-                prev.value_or(p), p, halfWidth, depth, center.y > tracks_->snowLine ? 1.f : .35f);
+            if (tour::snow::AlpineWeight(tracks_->snowLine, center.y) > 0.f) {
+                snowStamps_.Sweep(
+                    *tracks_, strokes_[i], i, ball.shape, prev.value_or(p), p, halfWidth, depth);
+            } else {
+                tracks_->Stamp(prev.value_or(p), p, halfWidth, depth, .35f);
+            }
             prev = p;
         }
     }
@@ -335,6 +342,8 @@ class ForestDescent final : public tour::IAppElement {
     LocalForest forest_, viewForest_;
     std::shared_ptr<tour::TerrainTracks> tracks_ = std::make_shared<tour::TerrainTracks>();
     std::array<std::optional<glm::vec2>, MountainDescent::MaxBalls> last_{};
+    SnowTrackStamps snowStamps_;
+    std::array<SnowTrackStamps::Stroke, MountainDescent::MaxBalls> strokes_{};
     std::vector<tour::NodeId> nodes_;
     std::vector<std::pair<tour::NodeId, size_t>> lights_;
     std::array<glm::vec3, MountainDescent::MaxBalls> previous_{};

@@ -3476,6 +3476,48 @@ void TestTerrainTracks() {
     tracks.Clear();
     publish({}, first);
     Check(!dirty && !sample(0, 0), "terrain-tracks.replay-clears-page-mapping");
+
+    tour::StampPalette palette, foreign;
+    // Asymmetric with a padding byte after each row. Local +u points
+    // east for a roller heading north (-Z), then south for +X.
+    const std::array<uint8_t, 6> ramp{0, 255, 42, 0, 255, 42};
+    const auto id = palette.Add("ramp", 2, 2, ramp, 3);
+    const auto bad = foreign.Add("ramp", 2, 2, ramp, 3);
+    Check(id && id == palette.Find("ramp") && !palette.Resolve(bad) &&
+              !palette.Add("ramp", 1, 1, ramp) && !palette.Add("bad", 2, 2, ramp, 6),
+          "terrain-tracks.palette-validates-owner-pitch-and-name");
+    const auto* mask = palette.Resolve(id);
+    const auto waves = palette.Add("wave", 1, 3, std::array<uint8_t, 3>{0, 255, 0});
+    Check(mask && mask->Sample(.5f, .5f) == .5f && mask->Sample(1.1f, 0.f) == 0.f &&
+              palette.SizeBytes() == 7,
+          "terrain-tracks.bilinear-coverage");
+    tracks.StampTexture(palette, bad, {}, {0, -1}, {2, 2}, .4f);
+    tracks.StampTexture(palette, id, {}, {}, {2, 2}, .4f);
+    Check(!tracks.Pages(), "terrain-tracks.invalid-texture-does-not-allocate");
+    tracks.StampTexture(palette, id, {}, {0, -1}, {2, 2}, .4f);
+    publish({}, first);
+    Check(dirty == 4 && sample(7, 0) == 39 && sample(-8, 0) == 1 && sample(8, 0) == 0,
+          "terrain-tracks.texture-across-four-pages");
+    tracks.StampTexture(palette, id, {}, {1, 0}, {4, 2}, -.64f);
+    publish({}, first);
+    Check(sample(7, 0) == 39 && sample(0, 15) == -63 && sample(0, -16) == -1,
+          "terrain-tracks.oriented-bank-preserves-compaction");
+    tracks.Clear();
+    tracks.StampSweep(palette, waves, {-2, 0}, {2, 0}, .5f, .32f, 0.f, 2.f);
+    publish({}, first);
+    std::array<int, 32> whole{};
+    for (int i = 0; i < 32; ++i)
+        whole[i] = sample(i - 16, 0);
+    Check(whole[0] == 2 && whole[7] == 30 && whole[16] == 2,
+          "terrain-tracks.profile-repeats-with-travel");
+    tracks.Clear();
+    tracks.StampSweep(palette, waves, {-2, 0}, {-.5f, 0}, .5f, .32f, 0.f, 2.f);
+    tracks.StampSweep(palette, waves, {-.5f, 0}, {2, 0}, .5f, .32f, 1.5f, 2.f);
+    publish({}, first);
+    bool continuous = true;
+    for (int i = 0; i < 32; ++i)
+        continuous &= whole[i] == sample(i - 16, 0);
+    Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
 }
 
 int main() {

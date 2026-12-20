@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/WorldFields/StampPalette.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -40,55 +41,48 @@ class TerrainTracks {
         return pages_.size();
     }
 
-    // Sweep the contact footprint, retaining the deepest impression. Displaced
-    // material piles up at the sides but never fills another roller's rut.
+    // A continuous sweep avoids gaps even when the body travels further
+    // than its diameter between updates.
     void Stamp(glm::vec2 a, glm::vec2 b, float radius, float depth, float clumpiness = 0.f) {
-        if (!(radius > 0 && radius <= 16 && depth > 0 && std::isfinite(depth) &&
-              glm::all(glm::lessThan(glm::abs(a), glm::vec2(1e6f))) &&
-              glm::all(glm::lessThan(glm::abs(b - a), glm::vec2(64.f)))))
+        Sweep(a, b, radius, depth, clumpiness, nullptr, 0.f);
+    }
+
+    // A rolling mask runs across the width of the contact and repeats along
+    // the path. Pass cumulative distance at a to keep the phase continuous.
+    void StampSweep(const StampPalette& palette,
+                    StampPalette::Id id,
+                    glm::vec2 a,
+                    glm::vec2 b,
+                    float radius,
+                    float depth,
+                    float distance,
+                    float period) {
+        const auto* mask = palette.Resolve(id);
+        if (mask && std::isfinite(distance) && period > 0.f && std::isfinite(period))
+            Sweep(a, b, radius, depth, 0.f, mask, distance / period, 1.f / period);
+    }
+
+    // Oriented individual imprints. A negative depth deposits material,
+    // respecting the same deepest-contact rule as swept compression.
+    void StampTexture(const StampPalette& palette,
+                      StampPalette::Id id,
+                      glm::vec2 center,
+                      glm::vec2 forward,
+                      glm::vec2 size,
+                      float depth) {
+        const auto* mask = palette.Resolve(id);
+        const float length = glm::length(forward);
+        if (!mask || !(length > 1e-6f && std::isfinite(length) && size.x > 0.f && size.y > 0.f &&
+                       size.x <= 32.f && size.y <= 32.f))
             return;
-        const float reach = std::max(radius * 1.45f, .22f);
-        const glm::ivec2 lo(glm::floor((glm::min(a, b) - reach) * float(Rate)));
-        const glm::ivec2 hi(glm::floor((glm::max(a, b) + reach) * float(Rate)));
-        const auto axis = b - a;
-        const float inv = 1.f / std::max(glm::dot(axis, axis), .000001f);
-        const float width = std::max(.15f, radius);
-        const float cm = std::min(depth * 100.f, 127.f);
-        for (int pz = Cell(lo.y); pz <= Cell(hi.y); ++pz) {
-            for (int px = Cell(lo.x); px <= Cell(hi.x); ++px) {
-                auto& page = pages_[Key(px, pz)];
-                const glm::ivec2 base(px * Page, pz * Page);
-                auto first = glm::max(lo - base, glm::ivec2(0));
-                auto last = glm::min(hi - base, glm::ivec2(Page - 1));
-                bool changed = false;
-                for (int z = first.y; z <= last.y; ++z) {
-                    for (int x = first.x; x <= last.x; ++x) {
-                        auto d = (glm::vec2(base + glm::ivec2(x, z)) + .5f) / float(Rate) - a;
-                        d -= axis * std::clamp(glm::dot(d, axis) * inv, 0.f, 1.f);
-                        float r2 = glm::dot(d, d) / (width * width);
-                        if (r2 > 2.1f)
-                            continue;
-                        // World-space clumps stay put as successive sweeps overlap a bank.
-                        uint32_t h = (uint32_t(base.x + x) >> 2) * 1597334677u +
-                                     (uint32_t(base.y + z) >> 2) * 3812015801u;
-                        h = (h ^ (h >> 16)) * 2246822519u;
-                        const float clump = (float(h >> 24) / 127.5f - 1.f) * clumpiness;
-                        r2 *= 1.f + .10f * clump;
-                        float ridge = std::max(0.f, 1.f - std::abs(r2 - 1.46f) * 1.68f);
-                        ridge *= (.32f + .18f * clump);
-                        const int value =
-                            int(std::round(cm * (glm::smoothstep(0.f, 1.f, 1.f - r2) - ridge)));
-                        auto& old = page.data[z * Page + x];
-                        if ((value > 0 && value > old) || (value < 0 && old <= 0 && value < old)) {
-                            old = int8_t(value);
-                            changed = true;
-                        }
-                    }
-                }
-                if (changed)
-                    page.revision = ++clock_;
-            }
-        }
+        forward /= length;
+        const glm::vec2 right(-forward.y, forward.x);
+        const auto reach = .5f * (glm::abs(right) * size.x + glm::abs(forward) * size.y);
+        const auto u = right / size.x, v = forward / size.y;
+        Raster(center, center, reach, depth, [&](glm::vec2 p, glm::ivec2) {
+            const auto d = p - center;
+            return std::copysign(mask->Sample(.5f + glm::dot(d, u), .5f + glm::dot(d, v)), depth);
+        });
     }
 
     template <class Upload> void Publish(glm::vec2 eye, Cache& cache, Upload upload) const {
@@ -114,6 +108,90 @@ class TerrainTracks {
     }
 
   private:
+    void Sweep(glm::vec2 a,
+               glm::vec2 b,
+               float radius,
+               float depth,
+               float clumpiness,
+               const StampPalette::Mask* profile,
+               float phase,
+               float frequency = 0.f) {
+        if (!(radius > 0.f && radius <= 16.f && depth > 0.f && std::isfinite(clumpiness) &&
+              std::isfinite(phase) && std::isfinite(frequency)))
+            return;
+        const auto axis = b - a;
+        const float length = glm::length(axis);
+        const auto along = length > 1e-6f ? axis / length : glm::vec2(0, -1);
+        const glm::vec2 across(-along.y, along.x);
+        const float width = std::max(.15f, radius);
+        const float scale = 1.f / (width * width);
+        const glm::vec2 reach(std::max(radius * 1.45f, .22f));
+        Raster(a, b, reach, depth, [&](glm::vec2 p, glm::ivec2 cell) {
+            const auto d = p - a;
+            const float s = glm::dot(d, along);
+            const auto delta = d - along * std::clamp(s, 0.f, length);
+            float r2 = glm::dot(delta, delta) * scale;
+            if (r2 > 2.1f)
+                return 0.f;
+            if (profile) {
+                // Sample caps at the extension of the same travel phase.
+                // Repeated contacts must not erase the imprint between steps.
+                const float v = phase + s * frequency;
+                const float side = std::copysign(std::sqrt(r2), glm::dot(d, across));
+                const float pressure = profile->Sample(.5f + .5f * side, v - std::floor(v));
+                const float lip = std::max(0.f, 1.f - std::abs(r2 - 1.42f) * 2.2f);
+                return pressure - .15f * lip * lip;
+            }
+            uint32_t h =
+                (uint32_t(cell.x) >> 2) * 1597334677u + (uint32_t(cell.y) >> 2) * 3812015801u;
+            h = (h ^ (h >> 16)) * 2246822519u;
+            const float clump = (float(h >> 24) / 127.5f - 1.f) * clumpiness;
+            r2 *= 1.f + .10f * clump;
+            float ridge = std::max(0.f, 1.f - std::abs(r2 - 1.46f) * 1.68f);
+            ridge *= (.32f + .18f * clump);
+            return glm::smoothstep(0.f, 1.f, 1.f - r2) - ridge;
+        });
+    }
+
+    template <class Pressure>
+    void Raster(glm::vec2 a, glm::vec2 b, glm::vec2 reach, float depth, Pressure pressure) {
+        if (!(depth != 0.f && std::isfinite(depth) &&
+              glm::all(glm::lessThan(glm::abs(a), glm::vec2(1e6f))) &&
+              glm::all(glm::lessThan(glm::abs(b - a), glm::vec2(64.f)))))
+            return;
+        const glm::ivec2 lo(glm::floor((glm::min(a, b) - reach) * float(Rate)));
+        const glm::ivec2 hi(glm::floor((glm::max(a, b) + reach) * float(Rate)));
+        const float cm = std::min(std::abs(depth) * 100.f, 127.f);
+        for (int pz = Cell(lo.y); pz <= Cell(hi.y); ++pz) {
+            for (int px = Cell(lo.x); px <= Cell(hi.x); ++px) {
+                auto& page = pages_[Key(px, pz)];
+                const glm::ivec2 base(px * Page, pz * Page);
+                auto first = glm::max(lo - base, glm::ivec2(0));
+                auto last = glm::min(hi - base, glm::ivec2(Page - 1));
+                bool changed = false;
+                for (int z = first.y; z <= last.y; ++z) {
+                    for (int x = first.x; x <= last.x; ++x) {
+                        const auto cell = base + glm::ivec2(x, z);
+                        const auto point = (glm::vec2(cell) + .5f) / float(Rate);
+                        const float amount = pressure(point, cell);
+                        if (amount == 0.f)
+                            continue;
+                        const int value = int(std::round(cm * amount));
+                        if (!value)
+                            continue;
+                        auto& old = page.data[z * Page + x];
+                        if ((value > 0 && value > old) || (value < 0 && old <= 0 && value < old)) {
+                            old = int8_t(value);
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed)
+                    page.revision = ++clock_;
+            }
+        }
+    }
+
     struct Tile {
         Samples data{};
         uint64_t revision = 0;

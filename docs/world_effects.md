@@ -179,6 +179,27 @@ leave sheer rock exposed. The descent increases snow softness by up to
 65% below the summit. Tracks are limited to 127 cm by the signed byte
 storage. Visual grain and the local contact slope can differ slightly.
 
+The forest descent uses three rolling pressure textures and eight
+loose snow masks. [SnowTrackStamps](../app/src/SnowTrackStamps.h)
+generates the 20 KiB of linear R8 texels once per session. A sphere
+cuts a rounded groove, a cylinder compresses a broad strip and a capsule
+rounds the shoulders of its flatter centre. The profile repeats every
+eight metres of ground contact. Loose clumps alternate sides at variable
+distances. Losing contact starts a fresh stroke on landing. Sand retains
+its smoother swept footprint.
+
+For custom tracks, add a single-channel image or atlas rectangle to
+[`StampPalette`](../engine/include/Engine/WorldFields/StampPalette.h)
+with `Add(name, width, height, pixels, pitch)`. Keep its returned ID with
+that palette. `TerrainTracks::StampTexture` places the mask at a world XZ
+position with a heading and full size in metres. Positive depth presses
+down. Negative depth piles material up without filling an existing rut.
+`StampSweep` takes the contact segment, half-width, depth, cumulative
+distance at the start and repeat length. The first and last image rows
+should match for a seamless repeat. Both paths write signed centimetres
+to the existing 12.5 cm terrain grid. Only changed pages need uploading.
+Finer texture features can disappear at that spacing.
+
 Use `GpuLitSprites` for flakes, streaks and spray. Their
 intensity multiplies sky, sun and local lighting. They do not sample
 shadow maps. `GpuSprites` retains its emission for effects such as sparks.
