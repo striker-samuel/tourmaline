@@ -878,6 +878,7 @@ RunConfig RunConfig::Parse() {
                 v);
     }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
+    c.statsHud = ToInt(Get("TOURMALINE_STATS_HUD"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
         c.ssrStencilView = std::atoi(v);
@@ -1081,6 +1082,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BENCH_OUTPUT=%ux%u", benchWidth, benchHeight);
     if (benchHidden)
         std::fprintf(stderr, " BENCH_HIDDEN=1");
+    if (statsHud)
+        std::fprintf(stderr, " STATS_HUD=1");
     if (hitchLogMs > 0)
         std::fprintf(stderr, " HITCH_LOG=%.1fms", static_cast<double>(hitchLogMs));
     if (renderScale > 0)
@@ -1251,6 +1254,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_LEAN",
         "TOURMALINE_BENCH_OUTPUT",
         "TOURMALINE_BENCH_HIDDEN",
+        "TOURMALINE_STATS_HUD",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",
         "TOURMALINE_MATERIAL_CENSUS",

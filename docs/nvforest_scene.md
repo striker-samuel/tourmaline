@@ -287,6 +287,7 @@ above and start the interactive App with the following options.
 
 ```powershell
 $env:TOURMALINE_DESCENT_START = "0"
+$env:TOURMALINE_STATS_HUD = "1" # Start with the Ctrl+T overlay visible.
 $env:TOURMALINE_SSR = "1"
 $env:TOURMALINE_CONTACT_SHADOWS_STEPS = "24"
 Push-Location $bin
@@ -299,6 +300,14 @@ the display mode and the recording covers the swapchain output. The
 windowed benchmark size can differ. The course loops after splashdown.
 Preserve the demo package, its zones file, camera state machines and
 the shared pipeline cache when clearing benchmark captures.
+
+For a reflection check, watch the chrome ball as it passes through the
+trees. The prepass marks visible canopy texels after alpha testing.
+SSR accepts both sides of those cards and refines hits to individual
+depth pixels on polished surfaces (roughness up to 0.10). The usual
+distance, depth and screen-edge checks still apply. Trees hidden from
+the camera or outside the image can appear only through the fallback
+reflection probes.
 
 Press J to switch between group tracking and panoramic framing. Set
 `TOURMALINE_DESCENT_START` to a time in seconds (e.g. 72) to advance the

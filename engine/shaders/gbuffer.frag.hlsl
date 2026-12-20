@@ -26,8 +26,8 @@
 // not the white-mirror approximation the trace's flat F0=1 tinted
 // everything; the banner gold is PER-TEXEL, in the baseColor texture,
 // so the texel tap is the payload that tints correctly), A =
-// materialId/255 (the palette door — future per-material LUT lookups;
-// clamped, 255 = overflow = the flat-F0 fallback). Clear (1,1,1,0) =
+// a material key (0..253 = material, 254 = two-sided crown, 255 =
+// unindexed). Clear (1,1,1,0) =
 // white chroma + material 0 = exactly today's flat behavior.
 //
 // Bound in the Forward+ depth prepass Phase 1 (solid) so the G-buffer
@@ -115,8 +115,7 @@ GbufferOutput mainPS(PSIn IN)
     // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
     // baseColor texel (the SAME tap the lit path's base color does —
     // the banner's gold is per-texel; the factor alone is a flat gray
-    // that would gray the reflections), A = materialId/255 (clamped —
-    // 255 = overflow = the flat-F0 fallback). No baseColor texture =
+    // that would gray the reflections), A = material key. No baseColor texture =
     // the factor alone (the flat material color).
     float3 f0Chroma = saturate(mat.diffuse.rgb);
     const int baseColorIdx = mat.tex.x;
@@ -135,6 +134,8 @@ GbufferOutput mainPS(PSIn IN)
     if (canopy)
         f0Chroma = saturate(PlacementCrownTint(f0Chroma, IN.color.b * 2.f - 1.f,
             leafMask < 0 ? PlacementLeafMask(f0Chroma) : leafMask));
-#endif
+    return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId, canopy);
+#else
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);
+#endif
 }

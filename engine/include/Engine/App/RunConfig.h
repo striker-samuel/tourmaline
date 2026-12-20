@@ -293,6 +293,7 @@ struct RunConfig {
     uint32_t benchWidth = 0;
     uint32_t benchHeight = 0;
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
+    bool statsHud = false;    // initial Ctrl+T state for interactive runs and recordings
     bool materialCensus = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;

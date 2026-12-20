@@ -645,6 +645,7 @@ void WorldRenderer::Configure(WorldRendererConfig passes, const RunConfig& run) 
     ApplyRunConfig(run);
 }
 void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
+    m_showHud = run.statsHud;
     if (run.detailRadius)
         m_settings.SetDetailRadius(*run.detailRadius);
     if (run.planarReflection) {

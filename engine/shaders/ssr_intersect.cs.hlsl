@@ -8,6 +8,7 @@
 #include "vertex_pack.hlsli"
 #include "hzb.hlsli"
 #include "ssr_compute.hlsli"
+#include "gbuffer_material.hlsli"
 #include "gpu_platform.hlsli"
 
 // SSR intersect (SSSR intersect port — see FidelityFX-SDK-v1.1.4
@@ -347,13 +348,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
         }
     }
 
-    // Per-ray finest mip (MIRROR FIX): the old init started mirror rays
-    // (roughness < 0.0001) at mip 0 while the loop condition demanded
-    // curMip >= sp.mostDetailedMip (1) - mirrors NEVER entered the
-    // traversal, fell straight through with pos = the origin, and the
-    // validation's 2px self-reject killed them. The SDK's intent: the
-    // mirror's finest mip IS 0. One definition, used by the init, the
-    // loop condition, and the validHit test below.
+    // Keep the initial advance, traversal and hit test on the same finest
+    // mip. A polished receiver needs the individual texel behind a cutout.
     const int finestMip = is_mirror
         ? 0
         : int(min(sp.mostDetailedMip, uint(max(mipCount - 1, 0))));
@@ -462,11 +458,6 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     float surfZ = depthTex.Load(int3(hitPx, 0)).r;
     if (DofIsBackgroundOrGarbage(surfZ))
         SSR_MISS()
-    SsrGb hg = SsrGbTap(hitPx);
-    // Backface: the ray struck the camera-hidden side.
-    float3 hitViewN = mul((float3x3)frame.view, hg.normal);
-    if (dot(hitViewN, Rview) > 0.0f)
-        SSR_MISS()
     float3 hitViewPos = SsrUnprojectView(
         hit.xy * 2.0f - 1.0f, surfZ, frame.invProj);
     // Ray-length budget: the screen-space walk has no world-length
@@ -486,6 +477,19 @@ void mainCS(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
     float confidence = conf * border.x * border.y;
     if (confidence <= 0.0f)
         SSR_MISS()
+
+    // Test the HIT material only after distance and thickness validation.
+    // Both sides of a canopy card are visible. Its outward crown normal
+    // describes light response and cannot identify the back of a solid.
+    float3 hitViewN = mul((float3x3)frame.view, SsrGbTap(hitPx).normal);
+    [branch] if (dot(hitViewN, Rview) > 0.0f)
+    {
+        if (sp.gbuffer2TextureIndex == 0xffffffffu)
+            SSR_MISS()
+        Texture2D hitKeys = textures[NonUniformResourceIndex(sp.gbuffer2TextureIndex)];
+        if (!GbufferIsCrown(hitKeys.Load(int3(hitPx, 0)).a))
+            SSR_MISS()
+    }
 
     // All rejects early-returned above: confidence > 0 is guaranteed
     // here (the old confidence-0 fallthrough branch is gone with the

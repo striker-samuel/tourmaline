@@ -34,6 +34,12 @@
 
 namespace {
 
+namespace material {
+using uint = std::uint32_t;
+using std::round;
+#include "../engine/shaders/gbuffer_material.hlsli"
+} // namespace material
+
 int g_failures = 0;
 int g_checks = 0;
 
@@ -45,6 +51,21 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestSsrMaterialKey() {
+    // Exercise the shader helpers through the same UNORM8 quantization as
+    // the hit texel. No solid may bypass backface rejection by its ID.
+    auto encoded = [](uint32_t id, bool crown) {
+        return std::round(material::GbufferMaterialKey(id, crown) * 255.f) / 255.f;
+    };
+    bool ok = true;
+    for (uint32_t id = 0; id <= 255; ++id) {
+        const float key = encoded(id, false);
+        ok &= !material::GbufferIsCrown(key) && material::GbufferIsCrown(encoded(id, true));
+        ok &= std::round(key * 255.f) == float(id < 254 ? id : 255);
+    }
+    Check(ok && encoded(UINT32_MAX, false) == 1.f, "ssr.crown-key-unorm8");
 }
 
 void TestSsrTaaToggle() {
@@ -216,6 +237,7 @@ void TestSsrDitherEpoch() {
 } // namespace
 
 int main() {
+    TestSsrMaterialKey();
     TestSsrTaaToggle();
     TestSsrDitherEpoch();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
