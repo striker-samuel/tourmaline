@@ -2689,9 +2689,14 @@ int Run(const PakArgs& c) {
                             };
                             tour::CubemapBakeConfigHashInputs cfgHash =
                                 tour::CanonicalCubemapCfgHash(esNode);
+                            const auto faces =
+                                ReadLooseBakeFile(args.contentDir, manifestVfs + ".radiance");
+                            if (!faces.empty())
+                                cfgHash.radianceHash =
+                                    tour::BakeInputHash(faces.data(), faces.size());
                             // The set-level fast path: the recorded fold
                             // matches → every row is fresh.
-                            std::string folded;
+                            std::string folded = cfgHash.radianceHash;
                             for (const auto& row : rows)
                                 row.AppendToBakeFold(folded);
                             const bool setFresh = !sn.giCapturesHash.empty() &&
@@ -3134,7 +3139,11 @@ int Run(const PakArgs& c) {
     // synthetic textures in the asset pool. The .cubemanifest (if any) is
     // text inside a Texture payload — served by path, decoded by the
     // cubemap manifest parser, never as an image.
+    const std::set<std::string> excludedPaths(args.excludeVfsPaths.begin(),
+                                              args.excludeVfsPaths.end());
     for (auto& [vfsPath, ktx] : cubemapKtx) {
+        if (excludedPaths.contains(vfsPath))
+            continue;
         std::vector<uint8_t> payload =
             tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(ktx));
         if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
@@ -3154,6 +3163,8 @@ int Run(const PakArgs& c) {
     // through the overlay by the same paths). Same path-embed pattern
     // as the .cubemanifest text above.
     for (auto& [vfsPath, bytes] : giBlobs) {
+        if (excludedPaths.contains(vfsPath))
+            continue;
         std::vector<uint8_t> payload =
             tour::BuildTexturePayload(vfsPath, -1, -1, -1, -1, std::span<const uint8_t>(bytes));
         if (!writer.AddBlob(tour::PakAssetKind::Texture, vfsPath, std::move(payload))) {
@@ -3190,14 +3201,17 @@ int Run(const PakArgs& c) {
         return 1;
     if (!args.shaderList.empty() && !PackShaderList(args.shaderList, writer))
         return 1;
-    // ---- content-set blobs (asset-only paks; the recipe build) ---------
-    // Direct VFS embeds: no scene, no clusters — the SHARED-TEXTURE pak.
-    // ::tour::PakBackend serves them by path so any mounted pak's materials can
-    // reference them (the cross-pak interop contract). Source images
-    // transcode to KTX2 sRGB (authored color content — linear content
-    // ships as authored .ktx2); .ktx2 and text manifests embed verbatim
-    // (the same path-embed pattern as the manifests above).
+    // A recipe can explicitly own a material texture or bake that the
+    // scene serializer already wrote. Preserve that representation (and
+    // its color-space policy). Unreferenced claims still need a payload.
+    std::set<std::string> embeddedTextures;
+    for (const auto& entry : writer.Entries())
+        if (entry.kind == tour::PakAssetKind::Texture)
+            embeddedTextures.insert(entry.path);
+    std::set<std::string> explicitSounds;
     for (const std::string& vfsPath : args.contentSet) {
+        if (embeddedTextures.contains(smvk::vfs::Normalize(vfsPath)))
+            continue;
         if (!vfs.Exists(vfsPath)) {
             tool::err() << "Content-set path not found through the VFS: " << vfsPath << std::endl;
             return 1;
@@ -3216,6 +3230,7 @@ int Run(const PakArgs& c) {
             // path, the runtime decodes via LoadWavFromMemory). Never
             // transcoded.
             const size_t wavBytes = bytes->size();
+            explicitSounds.insert(smvk::vfs::Normalize(vfsPath));
             if (!writer.AddBlob(tour::PakAssetKind::Sound, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set AddBlob failed: " << vfsPath << std::endl;
                 return 1;
@@ -3393,13 +3408,8 @@ int Run(const PakArgs& c) {
         std::sort(soundPaths.begin(), soundPaths.end());
         soundPaths.erase(std::unique(soundPaths.begin(), soundPaths.end()), soundPaths.end());
         for (const std::string& vfsPath : soundPaths) {
-            bool excluded = false;
-            for (const std::string& ex : args.excludeVfsPaths)
-                if (ex == vfsPath) {
-                    excluded = true;
-                    break;
-                }
-            if (excluded)
+            if (excludedPaths.contains(vfsPath) ||
+                explicitSounds.contains(smvk::vfs::Normalize(vfsPath)))
                 continue;
             auto bytes = vfs.TryRead(vfsPath);
             if (!bytes || bytes->empty()) {

@@ -1430,14 +1430,13 @@ static_assert(sizeof(EngineGlobals) == 16,
 // BOTTOM_OF_PIPE on the compute queue — a stage that is legal there,
 // unlike the ALL_GRAPHICS stage the Optick Vulkan backend uses (the
 // reason async passes get CPU-only Optick scopes). The pair measures
-// the pass's own GPU cost; the GAP between pass k's end and pass k+1's
-// begin is the queue handoff + timeline-semaphore sync overhead.
-// EVSM's H->V blur chain is the canonical 2-pass user. Frames with
+// the pass's own GPU cost. The aggregate also includes the time
+// between adjacent passes. EVSM uses two legs per cascade. Frames with
 // more async passes than slots keep the aggregate kGpuStageEvsmBlur
 // (only the first kGpuAsyncPassMaxTimers passes get pairs); the
 // emulated (single-queue) path writes none of them — the inline
 // passes are covered by the ordinary per-pass Optick GPU scopes.
-static constexpr uint32_t kGpuAsyncPassMaxTimers = 4;
+static constexpr uint32_t kGpuAsyncPassMaxTimers = 8;
 enum GpuStageTimer : uint32_t {
     kGpuStagePcfRaster = 0, // PCF shadow raster (cascade + spot tiles)
     kGpuStageEvsmCasters,   // EVSM moment (depth-only caster) passes

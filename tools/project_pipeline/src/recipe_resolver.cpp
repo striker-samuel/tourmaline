@@ -18,7 +18,9 @@
 //      stable tiebreak; the plan's pak order IS the mount order
 
 #include <project_pipeline/recipe_resolver.h>
+#include <project_pipeline/build_pipeline.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -141,6 +143,17 @@ bool ExpandPattern(const fs::path& root, const std::string& pattern, std::set<st
     return true;
 }
 
+bool ProjectReference(const Project& project, const std::string& ref) {
+    const fs::path path(ref);
+    if (path.empty() || path.has_root_path() || ref.find(':') != std::string::npos ||
+        ref.find('\\') != std::string::npos ||
+        std::find(path.begin(), path.end(), "..") != path.end())
+        return false;
+    std::error_code ec;
+    const auto rel = fs::relative(fs::path(project.root) / path, project.root, ec);
+    return !ec && !rel.empty() && *rel.begin() != "..";
+}
+
 // Loads + validates one scene tour (BuildProject's contract): the tour
 // loads, has a root reference, the root is project-relative and its
 // artifact exists. Non-root references contribute their geometry
@@ -153,7 +166,8 @@ bool ExpandPattern(const fs::path& root, const std::string& pattern, std::set<st
 bool CollectSceneArtifacts(const Project& project,
                            const std::string& scene,
                            std::vector<std::string>& artifacts,
-                           std::string& err) {
+                           std::string& err,
+                           bool allowMissing = false) {
     std::error_code ec;
     const fs::path tourAbs = fs::path(project.root) / fs::path(scene);
     if (!fs::is_regular_file(tourAbs, ec)) {
@@ -174,7 +188,7 @@ bool CollectSceneArtifacts(const Project& project,
     // VFS input. PROJECT-RELATIVE only (an absolute reference breaks
     // mesh-URI registration — the same rejection BuildProject applies).
     const std::string& rootRef = doc.references[0].source;
-    if (fs::path(rootRef).is_absolute()) {
+    if (!ProjectReference(project, rootRef)) {
         err =
             "the tour's root reference must be project-relative: '" + rootRef + "' (" + scene + ")";
         return false;
@@ -191,7 +205,9 @@ bool CollectSceneArtifacts(const Project& project,
         // and list the parts — the authoring layer stays agnostic.
         const std::vector<std::string> parts =
             smvk::assets::PartitionedPartFiles(fs::path(project.root) / fs::path(rootRef));
-        if (parts.empty()) {
+        if (parts.empty() && allowMissing && LowerExt(rootRef) == ".geometry")
+            artifacts.push_back(rootRef);
+        else if (parts.empty()) {
             err = "the tour's referenced artifact is missing: '" + rootRef + "' (" + scene + ")";
             return false;
         }
@@ -210,7 +226,7 @@ bool CollectSceneArtifacts(const Project& project,
         const tour::ReferenceCmd& ref = doc.references[i];
         if (!ref.enabled || ref.source.empty())
             continue; // an unloaded placeholder carries no dependency
-        if (fs::path(ref.source).is_absolute()) {
+        if (!ProjectReference(project, ref.source)) {
             err = "the tour's reference must be project-relative: '" + ref.source + "' (" + scene +
                   ")";
             return false;
@@ -226,7 +242,9 @@ bool CollectSceneArtifacts(const Project& project,
             if (!fs::is_regular_file(fs::path(project.root) / fs::path(ref.source), ec)) {
                 const std::vector<std::string> parts = smvk::assets::PartitionedPartFiles(
                     fs::path(project.root) / fs::path(ref.source));
-                if (parts.empty()) {
+                if (parts.empty() && allowMissing && LowerExt(ref.source) == ".geometry")
+                    artifacts.push_back(ref.source);
+                else if (parts.empty()) {
                     err = "the tour's referenced artifact is missing: '" + ref.source + "' (" +
                           scene + ")";
                     return false;
@@ -275,7 +293,50 @@ bool PakDependsOn(const std::vector<RecipePak>& paks,
     return false;
 }
 
+void ApplyRecipeSettings(const ProjectRecipe& recipe, BuildPlan& out) {
+    out.projectName = recipe.projectName;
+    out.materialPacking = recipe.materialPacking;
+    out.bakeGi = recipe.bakeGi;
+    out.bakeCubemaps = recipe.bakeCubemaps;
+    out.bakeSdf = recipe.bakeSdf;
+    out.importLods = recipe.importLods;
+    out.importLodRatios = recipe.importLodRatios;
+    out.importLodError = recipe.importLodError;
+    out.importImpostor = recipe.importImpostor;
+    out.importImpostorRes = recipe.importImpostorRes;
+    out.importBoxProxy = recipe.importBoxProxy;
+}
+
 } // namespace
+
+bool PrepareRecipePlan(const Project& project,
+                       const ProjectRecipe& recipe,
+                       BuildPlan& out,
+                       std::string& err) {
+    // Bootstrap missing families with the recipe's actual import settings.
+    // The strict pass resolves partition outputs and expands globs only
+    // after those derived files exist.
+    BuildPlan missing;
+    ApplyRecipeSettings(recipe, missing);
+    for (const auto& pak : recipe.paks) {
+        if (pak.scene.empty())
+            continue;
+        std::vector<std::string> artifacts;
+        if (!CollectSceneArtifacts(project, pak.scene, artifacts, err, true))
+            return false;
+        PlanPak pending;
+        for (const auto& artifact : artifacts) {
+            std::error_code ec;
+            if (!fs::is_regular_file(fs::path(project.root) / artifact, ec))
+                pending.sceneArtifacts.push_back(artifact);
+        }
+        if (!pending.sceneArtifacts.empty())
+            missing.paks.push_back(std::move(pending));
+    }
+    if (!missing.paks.empty() && !RefreshPlanImports(project, missing, nullptr, err))
+        return false;
+    return ResolveRecipe(project, recipe, out, err);
+}
 
 bool ResolveRecipe(const Project& project,
                    const ProjectRecipe& recipe,
@@ -292,17 +353,7 @@ bool ResolveRecipe(const Project& project,
               " first)";
         return false;
     }
-    out.projectName = recipe.projectName;
-    out.materialPacking = recipe.materialPacking;
-    out.bakeGi = recipe.bakeGi;
-    out.bakeCubemaps = recipe.bakeCubemaps;
-    out.bakeSdf = recipe.bakeSdf;
-    out.importLods = recipe.importLods;
-    out.importLodRatios = recipe.importLodRatios;
-    out.importLodError = recipe.importLodError;
-    out.importImpostor = recipe.importImpostor;
-    out.importImpostorRes = recipe.importImpostorRes;
-    out.importBoxProxy = recipe.importBoxProxy;
+    ApplyRecipeSettings(recipe, out);
 
     // ---- 1) the entry scene is owned by exactly one pak --------------
     // (the parser already verified ownership exists; a hand-built

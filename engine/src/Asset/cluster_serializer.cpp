@@ -461,6 +461,28 @@ struct Cursor {
         const float x = f32(), y = f32(), z = f32();
         return glm::vec3(x, y, z);
     }
+    struct MaterialPrefix {
+        std::string uri;
+        ::tour::MaterialValues values{};
+        uint32_t shading = 0, alpha = 0;
+        float cutoff = 0;
+        uint32_t ds = 0;
+    };
+    MaterialPrefix materialPrefix() {
+        MaterialPrefix p;
+        p.uri = str();
+        if (!ok || off + sizeof(p.values) > img.size()) {
+            ok = false;
+            return p;
+        }
+        memcpy(&p.values, img.data() + off, sizeof(p.values));
+        off += sizeof(p.values);
+        p.shading = u32();
+        p.alpha = u32();
+        p.cutoff = f32();
+        p.ds = u32();
+        return p;
+    }
     // Authored-environment record (mirrors PutSceneEnv): 16 floats in
     // fixed order + the skybox URI. Sets ok=false on truncation (the
     // caller keeps defaults).
@@ -1192,12 +1214,18 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
-            PutU32(blob, static_cast<uint32_t>(c->projection));
+            // Projection tag 2 carries a physical perspective lens.
+            if (c->physical() && !c->lens.valid())
+                return fail("invalid physical lens: " + uri);
+            PutU32(blob, c->physical() ? 2u : static_cast<uint32_t>(c->projection));
             PutF32(blob, c->fovYDeg);
             PutF32(blob, c->orthoHalfH);
             PutF32(blob, c->nearClip);
             PutF32(blob, c->farClip);
             PutStr(blob, c->name);
+            if (c->physical())
+                for (const auto& p : tour::kLensProperties)
+                    PutF32(blob, c->lens.*p.member);
 
             if (!writer.AddBlob(::tour::PakAssetKind::Camera, uri, std::move(blob)))
                 return fail("invalid camera uri: " + uri);
@@ -3136,8 +3164,24 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     // [tailFirstMip, end) and registers with the streamer for demand
     // upgrades. Payload bytes stay borrowed (pinned above).
     ParallelTextureStats digestStats;
+    const auto matEntries = reader.BlobsOfKind(::tour::PakAssetKind::Material);
     std::unordered_map<int, Holder<TextureHandle>> digestHolders;
     if (!digestLoads.empty()) {
+        std::unordered_set<std::string> opacityInputs;
+        if (streamer->GetConfig().preferFullCutouts) {
+            for (const auto* e : matEntries) {
+                Cursor c{reader.Payload(*e), 0};
+                const auto p = c.materialPrefix();
+                if (p.alpha != uint32_t(::tour::AlphaMode::Mask))
+                    continue;
+                const auto base = c.str();
+                for (int k = 1; k < 5; ++k)
+                    c.skipStr();
+                const auto casts = c.u32();
+                if (c.ok && casts && !base.empty() && p.values.layerMaterials.w <= 1)
+                    opacityInputs.insert(base);
+            }
+        }
         std::vector<KtxTailJob> jobs;
         jobs.reserve(digestLoads.size());
         for (size_t i = 0; i < digestLoads.size(); ++i) {
@@ -3148,6 +3192,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 t.payload.ktxBytes.data(),
                 t.payload.ktxBytes.size(),
                 t.uri,
+                opacityInputs.contains(t.uri),
             });
         }
         digestHolders = LoadStreamingTailTexturesParallel(
@@ -3218,27 +3263,19 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     }
 
     // --- Materials ------------------------------------------------------------
-    const auto matEntries = reader.BlobsOfKind(::tour::PakAssetKind::Material);
     std::vector<::tour::WorldPageMaterialHandle> matByPakId;
     matByPakId.reserve(matEntries.size());
     for (const ::tour::PakTocEntry* e : matEntries) {
         Cursor c{reader.Payload(*e), 0};
-        const std::string uri = c.str();
         // ::tour::Material blob, strict: the CURRENT ::tour::MaterialValues layout and
         // ALL trailing fields (texture URIs, castsShadows). Paks are
         // cooked artifacts of this build — older layouts fail loudly and
         // get recooked; no runtime tolerance of stale shapes.
-        ::tour::MaterialValues values{};
-        if (c.off + sizeof(::tour::MaterialValues) > c.img.size())
+        auto [uri, values, shading, alpha, cutoff, ds] = c.materialPrefix();
+        if (!c.ok)
             return fail("truncated material values (pak cooked with an "
                         "older layout - recook the pak): " +
                         e->path);
-        memcpy(&values, c.img.data() + c.off, sizeof(::tour::MaterialValues));
-        c.off += sizeof(::tour::MaterialValues);
-        const uint32_t shading = c.u32();
-        const uint32_t alpha = c.u32();
-        const float cutoff = c.f32();
-        const uint32_t ds = c.u32();
         std::string texUris[5];
         for (int k = 0; k < 5; ++k)
             texUris[k] = c.str();
@@ -3879,13 +3916,20 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         const float nearClip = c.f32();
         const float farClip = c.f32();
         const std::string name = c.str();
+        ::tour::SceneCamera cam;
+        if (proj == 2) {
+            cam.lens.enabled = true;
+            for (const auto& p : tour::kLensProperties)
+                cam.lens.*p.member = c.f32();
+            if (!cam.lens.valid())
+                return fail("invalid physical lens in: " + e->path);
+        }
         if (!c.ok)
             return fail("truncated camera blob: " + e->path);
-        if (proj > 1)
+        if (proj > 2)
             return fail("bad camera projection in: " + e->path);
         if (c.off != c.img.size())
             return fail("trailing bytes in camera blob: " + e->path);
-        ::tour::SceneCamera cam;
         cam.projection = (proj == 1) ? ::tour::SceneCamera::Projection::Orthographic
                                      : ::tour::SceneCamera::Projection::Perspective;
         cam.fovYDeg = fovY;

@@ -812,6 +812,16 @@ RunConfig RunConfig::Parse() {
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
+    if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
+        c.probeSweep = v;
+    if ((v = Get("TOURMALINE_FOREST_DESCENT")) && *v) {
+        c.forestDescent = v;
+        if (const char* start = Get("TOURMALINE_DESCENT_START")) {
+            const float seconds = float(std::atof(start));
+            if (seconds > 0 && seconds <= 200)
+                c.descentStart = seconds;
+        }
+    }
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
     if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
         c.bistroTerrainZones = v;
@@ -868,6 +878,7 @@ RunConfig RunConfig::Parse() {
                 v);
     }
     c.benchHidden = ToInt(Get("TOURMALINE_BENCH_HIDDEN"), 0) == 1;
+    c.statsHud = ToInt(Get("TOURMALINE_STATS_HUD"), 0) == 1;
     c.materialCensus = Present("TOURMALINE_MATERIAL_CENSUS");
     if ((v = Get("TOURMALINE_SSR_STENCILVIEW")) != nullptr)
         c.ssrStencilView = std::atoi(v);
@@ -1071,6 +1082,8 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " BENCH_OUTPUT=%ux%u", benchWidth, benchHeight);
     if (benchHidden)
         std::fprintf(stderr, " BENCH_HIDDEN=1");
+    if (statsHud)
+        std::fprintf(stderr, " STATS_HUD=1");
     if (hitchLogMs > 0)
         std::fprintf(stderr, " HITCH_LOG=%.1fms", static_cast<double>(hitchLogMs));
     if (renderScale > 0)
@@ -1095,6 +1108,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TEXTURE_FILTER",
         "TOURMALINE_TERRAIN",
         "TOURMALINE_TEXSTREAM_MIP_BIAS",
+        "TOURMALINE_RAYTRACED_SHADOWS", // WorldRenderer hardware sunlight override
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
         "TOURMALINE_TERRAIN_RELIEF",
@@ -1166,6 +1180,9 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_PLACEMENT_DIAG",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
+        "TOURMALINE_PROBE_SWEEP",
+        "TOURMALINE_FOREST_DESCENT",
+        "TOURMALINE_DESCENT_START",
         "TOURMALINE_BISTRO_TERRAIN_ZONES",
         "TOURMALINE_LODFULL",
         "TOURMALINE_SHADERLOD",
@@ -1237,6 +1254,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_LEAN",
         "TOURMALINE_BENCH_OUTPUT",
         "TOURMALINE_BENCH_HIDDEN",
+        "TOURMALINE_STATS_HUD",
         "TOURMALINE_NORMAL_FIX",
         "TOURMALINE_NORMAL_FIX_DEBUG",
         "TOURMALINE_MATERIAL_CENSUS",

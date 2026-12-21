@@ -70,11 +70,13 @@ void SsrUnpackRayCoords(uint packed, out uint2 coord, out bool copyH, out bool c
     copyD = ((packed >> 31) & 1u) != 0u;
 }
 
-// Mirror reflections (roughness < 0.0001) always shoot a full ray and
-// never reduce (same rule as FidelityFX SSSR IsMirrorReflection).
+// The G-buffer clamps roughness to 0.04, so a near-zero threshold
+// made full-resolution refinement unreachable. Trace polished surfaces
+// down to individual pixels, even in a sparsely occupied wave. The
+// original roughness still controls the GGX cone and reconstruction.
 bool SsrIsMirrorReflection(float roughness)
 {
-    return roughness < 0.0001f;
+    return roughness <= 0.10f;
 }
 
 static const float SSR_PI = 3.14159265358979f;

@@ -3,7 +3,9 @@
 The renderer reconstructs camera motion from depth automatically when
 the task/mesh prepass covers the static scene and history is valid. Camera
 movement alone is safe. Changes to instance data, global transforms or
-topology, skinning and mixed geometry ownership keep geometry replay enabled.
+topology, skinning and incomplete depth coverage keep geometry replay enabled.
+An indexed draw outside the meshlet set must also have a successful prepass.
+A successful temporal seed alone cannot establish full coverage.
 For a complete task view, the initial frame and camera cuts use a zero
 motion clear. Set `TOURMALINE_MOTION_DEPTH_STATIC=0` for the geometry
 reference or `=1` to request the existing shortcut for a known static scene.
@@ -12,8 +14,15 @@ are reused until the instance table revision changes.
 
 Terrain views use the same fullscreen camera pass by default when the
 ground has primed the depth prepass. The pass reads the 1x depth of the
-ground, opaque procedural placements and scene meshes. Geometry replay
-loads that result and overwrites visible mesh pixels with object motion.
+ground, opaque procedural placements and scene meshes. Static views with
+complete task and indexed depth can reuse that camera pass alone. Terrain
+keeps the absolute world-space camera matrices, including frame jitter.
+When placements or moving objects need geometry replay, it loads the
+camera result and overwrites visible mesh pixels with object motion.
+Vegetation wind moves vertices without changing the instance revision.
+A world with wind-enabled plant material therefore keeps geometry motion
+even when the static shortcut is requested. The current and previous GPU
+Scene view origins carry the matching wind times in their high W lanes.
 A smaller replay limited to dynamic overrides remains a proposal.
 
 ## Goal

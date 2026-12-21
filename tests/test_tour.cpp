@@ -2050,7 +2050,7 @@ void TestTerrainVerbs() {
     c.text = "raise";
     // Paint only the first tile. Replay must build the untouched ones too.
     c.vec4 = glm::vec4(18.0f, 28.0f, 4.0f, 0.0f);
-    c.number = 2.0;                               // strength
+    c.number = 2.0; // strength
     doc.commands.push_back(c);
     c = tour::Command{};
     c.verb = tour::Verb::TerrainPaint;
@@ -3080,6 +3080,23 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     c.vec4 = glm::vec4(4.0f, 5.0f, 6.0f, 1.0f);
     doc.commands.push_back(c);
     std::string err;
+    auto setLens = [&](const char* key, double value) {
+        tour::Command cmd{};
+        cmd.verb = tour::Verb::SetCamAttr;
+        cmd.node = tour::kCreateCameraRefBase;
+        cmd.text = key;
+        cmd.number = value;
+        doc.commands.push_back(cmd);
+    };
+    doc.editorSettings.emplace_back("camera.default", "ref 0");
+    setLens("physical", 1);
+    setLens("aperture", 2.8);
+    setLens("focalLengthMm", 85);
+    setLens("sensorHeightMm", 18);
+    setLens("focusDistance", 4);
+    setLens("iso", 400);
+    setLens("shutterSpeed", 250);
+    setLens("exposureCompensation", -1);
     Check(tour::SaveTour(TempTour(), doc, err), "camera save");
     {
         std::ifstream in(TempTour(), std::ios::binary);
@@ -3094,8 +3111,8 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     tour::Doc back;
     std::vector<std::string> warns;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "camera load");
-    Check(back.commands.size() == 3, "camera command count");
-    if (back.commands.size() == 3) {
+    Check(back.commands.size() == doc.commands.size(), "camera command count");
+    if (back.commands.size() == doc.commands.size()) {
         const auto& cc = back.commands[0];
         Check(cc.verb == tour::Verb::CreateCamera && cc.text == "Shot_1" && cc.vec.x == 1.0f &&
                   cc.svec.y == 20.0f && cc.vec4.y == 35.0f,
@@ -3129,6 +3146,11 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         f2.close();
         tour::Doc b2;
         Check(!tour::LoadTour(TempTour(), b2, err, nullptr), "camera bad attr rejected");
+        for (auto line : {"setCamAttr -n 1 -at aperture -v 0;",
+                          "setCamAttr -n 1 -at physical -v 2;",
+                          "setCamAttr -n 1 -at iso -v nan;",
+                          "setCamAttr -n 1 -at focusDistance -v -1;"})
+            Check(!tour::LoadTourFromString(line, b2, err), "camera rejects invalid lens");
     }
     // Replay: node + pool def + link + -ref attr + position.
     {
@@ -3139,6 +3161,8 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::string rerr;
         Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "camera replay node");
+        Check(cluster->m_hierarchy.defaultCameraNode == 1,
+              "saved physical shot is the default camera");
         const ::tour::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
         Check(it != nullptr, "camera replay link");
         if (it != nullptr) {
@@ -3148,6 +3172,18 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
                       def->projection == ::tour::SceneCamera::Projection::Perspective &&
                       def->name == "Shot_1",
                   "camera replay lens+name");
+            Check(def && def->physical() && def->lens.aperture == 2.8f &&
+                      def->lens.focalLengthMm == 85 && def->lens.sensorHeightMm == 18 &&
+                      def->lens.focusDistance == 4 && def->lens.iso == 400 &&
+                      def->lens.shutterSpeed == 250 && def->lens.exposureCompensation == -1 &&
+                      def->verticalFovDeg() == def->lens.verticalFovDeg(),
+                  "camera replay physical lens");
+            if (def) {
+                auto copy = *def;
+                copy.projection = tour::SceneCamera::Projection::Orthographic;
+                Check(!copy.physical() && copy.verticalFovDeg() == 40,
+                      "orthographic bypasses lens");
+            }
         }
         // Position channel rebuilt the translate (rotation stayed 10/20/30).
         const glm::vec3 t(cluster->m_hierarchy.localTransform[1][3]);
@@ -4431,8 +4467,9 @@ void TestMaterialContactFlag() {
     skin.skinDualLobe = true;
     const auto skinHandle = cluster->CreateMaterial(skin);
     const tour::Material* skinMat = cluster->materials.get(skinHandle);
-    Check(skinMat && tour::MaterialFlagsFromWord(skinMat->values.emissiveFactor.w) ==
-                         (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+    Check(skinMat &&
+              tour::MaterialFlagsFromWord(skinMat->values.emissiveFactor.w) ==
+                  (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
           "skin import preserves contact shadows");
     // Tour attr: setMatAttr contactShadows 0 opts out; the emissive
     // write in the SAME tour must not resurrect or clear anything.
@@ -4470,9 +4507,11 @@ void TestMaterialContactFlag() {
         Check(tour::LoadTour(TempTour(), doc, err, &warns), "skin tour parse");
         Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "skin tour replay");
         const auto* enabled = cluster->materials.get(cluster->materials.getHandle(mOff.index()));
-        const auto* disabled = cluster->materials.get(cluster->materials.getHandle(skinHandle.index()));
-        Check(enabled && tour::MaterialFlagsFromWord(enabled->values.emissiveFactor.w) ==
-                             (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+        const auto* disabled =
+            cluster->materials.get(cluster->materials.getHandle(skinHandle.index()));
+        Check(enabled &&
+                  tour::MaterialFlagsFromWord(enabled->values.emissiveFactor.w) ==
+                      (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
               "contact edit preserves skin");
         Check(disabled && tour::MaterialFlagsFromWord(disabled->values.emissiveFactor.w) ==
                               tour::kMaterialFlagReceiveContactShadows,
@@ -4817,6 +4856,35 @@ void TestMayaNodeNamePropagation() {
           "paths never target stale leaf");
 }
 
+void TestTerrainAsset() {
+    using namespace tour;
+    const std::string source = "terrainAsset -guid 0123456789abcdef0123456789abcdef -width 4096;\n";
+    Doc doc;
+    std::string err;
+    Check(LoadTourFromString(
+              source + "terrainHeight -n 0 -v 0;\nterrainHeight -n 16777215 -v 65535;\n", doc, err),
+          "terrain project reference and sparse edits parse");
+    const auto path = TempTour();
+    Doc restored;
+    Check(SaveTour(path, doc, err) && LoadTour(path, restored, err) &&
+              restored.terrainGuid == "0123456789abcdef0123456789abcdef" &&
+              restored.terrainWidth == 4096 && restored.terrainHeights == doc.terrainHeights &&
+              restored.terrainHeights.size() == 2,
+          "terrain asset round trip with R16 extremes");
+    std::remove(path.c_str());
+    for (const char* bad : {"terrainAsset -guid ../escape -width 1;",
+                            "terrainHeight -n 16777216 -v 1;",
+                            "terrainHeight -n 0 -v 65536;",
+                            "terrainHeight -n 4294967296 -v 1;",
+                            "terrainHeight -n 0 -v 1;\nterrainHeight -n 0 -v 2;"})
+        Check(!LoadTourFromString(source + bad, restored, err),
+              "malformed terrain record rejected");
+    Check(!LoadTourFromString("terrainHeight -n 0 -v 0;", restored, err),
+          "terrain edits need a binding");
+    Check(!LoadTourFromString(source + source, restored, err),
+          "duplicate terrain binding rejected");
+}
+
 void TestShapePlacements() {
     using namespace tour;
     std::string err;
@@ -5012,6 +5080,7 @@ int main() {
     TestAuthoredHlodRecipe();
     TestLightCookieBakeRecords();
     TestShapePlacements();
+    TestTerrainAsset();
     TestPhysicsAuthoring();
     TestRequiredNodeNames();
     TestMayaNodeNamePropagation();

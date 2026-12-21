@@ -8,6 +8,7 @@
 // notice in LICENSE for details.
 
 #pragma once
+#include <Engine/Camera/physical_camera.h>
 
 #include <cassert>
 #include <cmath>
@@ -118,6 +119,13 @@ struct SceneCamera {
     float nearClip = 0.1f;
     float farClip = 1000.0f;
     std::string name;
+    PhysicalCamera lens;
+    bool physical() const {
+        return projection == Projection::Perspective && lens.enabled;
+    }
+    float verticalFovDeg() const {
+        return physical() ? lens.verticalFovDeg() : std::clamp(fovYDeg, 1.f, 179.f);
+    }
 };
 
 // Authored/runtime decal (tiled projected splat; see smvk::ForwardPlusDecal

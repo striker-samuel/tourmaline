@@ -280,8 +280,11 @@ inline constexpr uint32_t kPlacementScatterDomain_PointCloud = 3;
 
 inline constexpr uint32_t kPlacementFlag_HasNormals = 1u << 0;
 inline constexpr uint32_t kPlacementFlag_HasUVs = 1u << 1;
+inline constexpr uint32_t kPlacementFlag_Spline = 1u << 2;
+inline constexpr uint32_t kPlacementFlag_MirrorOffset = 1u << 3;
+inline constexpr uint32_t kPlacementFlag_AlignSpline = 1u << 4;
 
-// Must match placement_domains.hlsli PlacementDomainParams (192 bytes).
+// Must match placement_domains.hlsli PlacementDomainParams (232 bytes).
 //
 // PR02: the density moved into the uploaded program (instrBDA tail) —
 // the params carry the per-LAYER scalars only. density became
@@ -353,7 +356,8 @@ struct PlacementScatterPush {
     uint64_t outInstances = 0;
     uint64_t outCount = 0;
     uint64_t params = 0; // BDA of PlacementDomainParams
-    uint64_t pad0 = 0;
+    uint32_t fieldImage = 0;
+    uint32_t fieldSize = 0;
     uint32_t seedLo = 0;
     uint32_t seedHi = 0;
     uint32_t nodeId = 0;
@@ -439,7 +443,7 @@ inline constexpr uint32_t kPlacementCullAlive = 2;
 inline constexpr uint32_t kPlacementCullDistance = 4;
 inline constexpr uint32_t kPlacementCullDiagnostic = 8;
 
-// Must match placement_cull.hlsli PlacementCullPush (96 bytes, dx-layout).
+// Must match placement_cull.hlsli PlacementCullPush (104 bytes, dx-layout).
 // The kernels SELF-BOUND the live count from the count buffer
 // (min(raw, capacity)); the dispatch width is the CPU-known capacity.
 // The per-proto conservative spheres + draw distances live in the proto
@@ -460,6 +464,7 @@ struct PlacementCullPush {
     uint64_t hiz = 0;              // current-view MIN pyramid, zero disables
     glm::vec3 camPos{0.0f};        // species-distance origin (per-view CPU data)
     float maxInstanceScale = 1.0f; // radius scaling bound (config.maxScale)
+    uint64_t ground = 0;
 };
 // Fail open if a view cannot be represented in the existing push layout.
 constexpr uint32_t PlacementHizInfo(uint32_t width, uint32_t height, uint32_t mips) {
@@ -468,7 +473,7 @@ constexpr uint32_t PlacementHizInfo(uint32_t width, uint32_t height, uint32_t mi
     return width | (height << 14u) | (mips << 28u);
 }
 static_assert(offsetof(PlacementCullPush, hizInfo) == 68 && offsetof(PlacementCullPush, hiz) == 72);
-static_assert(sizeof(PlacementCullPush) == 96,
+static_assert(sizeof(PlacementCullPush) == 104 && offsetof(PlacementCullPush, ground) == 96,
               "PlacementCullPush moved — update placement_cull.hlsli");
 
 inline constexpr const char* kPlacementCullCsPath = "content/shaders/placement_cull.cs.hlsl.spv";

@@ -57,6 +57,7 @@ endif()
 
 target_include_directories(Editor
     PRIVATE
+        ${CMAKE_SOURCE_DIR}/external/clay
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         # Reuses the engine's ABI-checked FrameUniforms + PushConstants
         # (common.hlsli layout, static_asserted in WorldRenderer.h).

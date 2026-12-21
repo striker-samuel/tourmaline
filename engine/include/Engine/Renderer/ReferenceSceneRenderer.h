@@ -3,7 +3,7 @@
 #pragma once
 
 // GPU-independent, deterministic camera path tracer over a *finalized*
-// GiTraceScene snapshot. Geometry intersection is performed by its Embree
+// GiTraceScene snapshot. Geometry intersection is performed by its TinyBVH
 // backend. This API intentionally owns neither a World nor an RHI device:
 // editors, test fixtures and offline tools can all render the same snapshot.
 //
@@ -59,7 +59,7 @@ struct ReferenceImage {
 class ReferenceSceneRenderer {
   public:
     // scene must be finalized before Render() and remain immutable until
-    // return. The texture store, materials and Embree BVH are read-only.
+    // return. The texture store, materials and TinyBVH BVH are read-only.
     // Cancel may be flipped from another thread; a cancelled image is
     // deliberately returned empty, never a partially complete artifact.
     // completedRows is optional and can be polled during an async render.
@@ -70,4 +70,4 @@ class ReferenceSceneRenderer {
                                  std::atomic<uint32_t>* completedRows = nullptr);
 };
 
-} // namespace tourer
+} // namespace tour

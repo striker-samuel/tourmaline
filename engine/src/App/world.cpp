@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/App/world.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
+#include <Engine/WorldPartition/EcotopeTable.h>
 
 #include <cassert>
 #include <iostream>
@@ -24,13 +26,17 @@
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/baked_placement_pak.h>
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Scene/scene.h>
 #include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
@@ -169,7 +175,93 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     // Legacy paks have 273 rows; newer paks add 16 shadow-height
     // rows + one max hierarchy. Validate required paths below, and
     // require either all optional occlusion rows or none.
-    const size_t legacy = 1 + size_t(nH) * nH + size_t(nS) * nS;
+    const auto* surfaces = reader.Find(PakAssetKind::Terrain, terrain_surfaces::Blob);
+    if (surfaces) {
+        auto bytes = reader.Payload(*surfaces);
+        if (!terrain_surfaces::Valid(bytes)) {
+            err = "terrain/surfaces malformed";
+            return false;
+        }
+        terrainSource.surfaceMaps.assign(bytes.begin(), bytes.end());
+    }
+    const auto* rivers = reader.Find(PakAssetKind::Terrain, terrain_rivers::Blob);
+    if (rivers && !terrain_rivers::Decode(reader.Payload(*rivers), terrainSource.water)) {
+        err = "terrain/rivers malformed";
+        return false;
+    }
+    const auto* spline = reader.Find(PakAssetKind::Terrain, SplinePlacementAsset::Blob);
+    if (spline &&
+        !SplinePlacementAsset::Decode(reader.Payload(*spline), terrainSource.splinePlacement)) {
+        err = "terrain/spline malformed";
+        return false;
+    }
+    // The paint is for editors/recooks. The runtime samples resolved masks and
+    // only needs the compact dependency table, even on a large painted world.
+    using Collections = worldchannels::EcotopeCollections;
+    const auto* palette = reader.Find(PakAssetKind::Terrain, worldchannels::EcotopeTable::Blob);
+    const auto* collections = reader.Find(PakAssetKind::Terrain, Collections::Blob);
+    if (collections) {
+        try {
+            auto c = std::make_shared<Collections>(
+                Collections::Decode(reader.Payload(*collections), size_t(nS) * nS));
+            // Catalog rows describe whole files. Keep the subresource URI as
+            // well so two primitives of one registered model remain distinct.
+            if (const auto* ids = reader.Find(PakAssetKind::Identity, kPakAssetIdsPath)) {
+                std::vector<PakAssetIdRow> rows;
+                if (!ParseAssetIdsBlob(reader.Payload(*ids), rows, err))
+                    return false;
+                std::unordered_map<std::string, uint64_t> meshes, textures;
+                for (const auto& row : rows) {
+                    if (row.kind == uint8_t(PakAssetKind::Mesh))
+                        meshes.emplace(row.path, row.id);
+                    if (row.kind == uint8_t(PakAssetKind::Texture))
+                        textures.emplace(row.path, row.id);
+                }
+                for (auto& a : c->assets) {
+                    if (a.kind == Collections::Kind::Material)
+                        continue;
+                    const auto& map = a.kind == Collections::Kind::Texture ? textures : meshes;
+                    if (auto it = map.find(a.uri.substr(0, a.uri.find('#'))); it != map.end())
+                        a.registryId = it->second;
+                }
+            }
+            terrainSource.ecotopeCollections = std::move(c);
+        } catch (const std::exception& e) {
+            err = e.what();
+            return false;
+        }
+    }
+    const auto* effects = reader.Find(PakAssetKind::Terrain, WorldEffects::Blob);
+    if (effects) {
+        try {
+            auto fx =
+                std::make_shared<WorldEffects>(WorldEffects::Decode(reader.Payload(*effects)));
+            fx->ecotopes.ApplyMaterials(meta.palette);
+            if (!channels)
+                channels = std::make_unique<worldchannels::WorldChannels>(1);
+            if (fx->wind &&
+                !worldchannels::WindChannel::Install(
+                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->wind)))
+                throw std::runtime_error("invalid world wind channel");
+            if (fx->cloud &&
+                !worldchannels::CloudCoverChannel::Install(
+                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->cloud)))
+                throw std::runtime_error("invalid world cloud channel");
+            if (fx->weather && !channels->Register(std::make_unique<worldchannels::WeatherChannel>(
+                                   channels->World(), meta.worldSize, nS * 256u, *fx->weather)))
+                throw std::runtime_error("invalid world weather channel");
+            // The installed channels now own the decoded grids.
+            fx->wind.reset();
+            fx->cloud.reset();
+            terrainSource.effects = std::move(fx);
+        } catch (const std::exception& e) {
+            err = std::string("world.effects: ") + e.what();
+            return false;
+        }
+    }
+    const size_t legacy = (effects ? 1 : 0) + 1 + size_t(nH) * nH + size_t(nS) * nS +
+                          (surfaces ? 1 : 0) + (rivers ? 1 : 0) + (spline ? 1 : 0) +
+                          (palette ? 1 : 0) + (collections ? 1 : 0);
     const size_t occlusion = size_t(nH) * nH + 1;
     if (blobs.size() != legacy && blobs.size() != legacy + occlusion) {
         err = "Terrain blob count mismatch (expected legacy or occlusion layout)";

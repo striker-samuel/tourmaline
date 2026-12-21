@@ -8,6 +8,13 @@
 
 #include "gpu_platform.hlsli"
 
+// Render variants in tail.y, shared with ParticleEmitterGpu on the CPU.
+// For leaves and streamers size.z carries aspect instead of angular velocity.
+#define PARTICLE_DUST 1.f
+#define PARTICLE_FLAKE 2.f
+#define PARTICLE_POWDER 3.f
+#define PARTICLE_LEAF 4.f
+#define PARTICLE_STRANDS 5.f
 #define MAX_PARTICLES 65536
 #define MAX_PARTICLE_EMITTERS 16
 
@@ -16,6 +23,8 @@
 #define PARTICLE_SHAPE_SPHERE 1
 #define PARTICLE_SHAPE_POINT 2
 #define PARTICLE_SHAPE_GROUND 3
+#define PARTICLE_SHAPE_BOX 4
+#define PARTICLE_SHAPE_SHORE 5
 
 // GPU particle (64 bytes). posLife.w <= 0 = dead slot (the draw VS collapses
 // it to an off-screen degenerate; the sim pass recycles the slot).
@@ -24,7 +33,7 @@
 struct ParticleGpu
 {
     float4 posLife;   // 0  xyz world pos, w life remaining (s)
-    float4 velSize;   // 16 xyz velocity (m/s), w unused
+    float4 velSize;   // 16 xyz velocity (m/s), w preview generation
     float4 colorRot;  // 32 rgb spawn tint, w rotation (rad)
     float4 params;    // 48 x invLifeMax, y emitterIdx, z rotSpeed, w seed
     float4 previousPosLife;
@@ -32,8 +41,7 @@ struct ParticleGpu
 };
 
 // GPU emitter (128 bytes). See the C++ header for the field-by-field doc;
-// tail.x is the GPU-owned fractional spawn carry (lives in the separate
-// emitterState buffer at runtime — kept here for layout symmetry only).
+// Fractional spawn carry lives in the separate emitterState buffer.
 struct ParticleEmitterGpu
 {
     float4 position;  // 0   xyz center, w spawn radius (m)
@@ -43,7 +51,7 @@ struct ParticleEmitterGpu
     float4 size;      // 64  x sizeStart, y sizeEnd (m), z rotSpeed (rad/s), w seed
     float4 life;      // 80  x lifeMin, y lifeMax (s), z rate (per s), w shape
     float4 fade;      // 96  x fadeIn, y fadeOut, z colorJitter, w ambient wrap half-extent (m; 0 = world emitter)
-    float4 tail;      // 112 x carry (GPU-owned), y = ground-dust render mode
+    float4 tail;      // 112 x preview generation, y = render variant or -streak aspect, z = box visibility, w = wind response
 };
 
 // BDA-addressed buffer views (typed pointers, forwardplus.cs.hlsl style).
@@ -74,7 +82,7 @@ struct ParticleFreeListBuffer
 
 // ---- Push constants (one per stage family; sizes asserted on the C++ side).
 
-// particles_emit.cs.hlsl (48 bytes).
+// particles_emit.cs.hlsl (64 bytes).
 struct ParticlesEmitPush
 {
     GPU_PTR_READ(ParticleEmitterBuffer) emitters;      // 0
@@ -85,6 +93,8 @@ struct ParticlesEmitPush
     uint maxParticles;                                      // 36
     float dt;                                               // 40
     uint frameSeed;                                         // 44
+    uint64_t shoreline; // 48
+    uint64_t contacts;  // 56, ParticleContactGpu records in this flight
 };
 
 // particles_sim.cs.hlsl (64 bytes). Gravity + the ambient wrap camera
@@ -100,14 +110,14 @@ struct ParticlesSimPush
     float gravityZ;                               // 32
     float dt;                                     // 36
     uint maxParticles;                            // 40
-    uint pad0;                                    // 44
+    uint windLo;                                  // 44 optional wind BDA low
     float cameraX;                                // 48 ambient wrap center
     float cameraY;                                // 52
     float cameraZ;                                // 56
-    uint pad1;                                    // 60
+    uint windHi;                                  // 60 optional wind BDA high
 };
 
-// particles_draw.vert/frag.hlsl (80 bytes). fpTileCountX == 0 tells the
+// particles_draw.vert/frag.hlsl (128 bytes). fpTileCountX == 0 tells the
 // pixel shader the Forward+ tile lists are not fresh this frame (deferred
 // shadows own the lights): it falls back to a capped brute-force loop.
 // Only the draw pair defines PARTICLES_DRAW_TYPES (the emit/sim stages
@@ -128,7 +138,17 @@ struct ParticlesDrawPush
     uint maxParticles;  // 64 VS instance guard
     uint renderMode;    // 68 0 = additive, 1 = ground dust
     float interpolationAlpha; // 72
-    uint pad2;          // 76
+    uint numCascades;   // 76
+    GPU_PTR_READ(DirectionalCascadeBuffer) cascadeBuffer; // 80
+    uint shadowMapIndex; // 88
+    uint comparisonSamplerId; // 92
+    uint shadowHeightSlot; // 96
+    int hfSteps;        // 100
+    float originX, originZ; // 104
+    float invWorldSize; // 112
+    float baseY;        // 116
+    float range;        // 120
+    float invAtlasRes;  // 124
 };
 #endif // PARTICLES_DRAW_TYPES
 

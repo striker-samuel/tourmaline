@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/Camera/physical_camera.h>
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
 // arrive as a resolved tour::World whose clusters/resources are already
@@ -1276,7 +1277,8 @@ struct FrameUniforms {
     uint32_t ssProbesWorldPosIndex =
         0; // 3536 current-slot world-position image (probe age + sky detection)
     uint32_t diffusePad = 0;
-    uint64_t diffuseGrid = 0; // 3544 per-flight SH9, within the original tail padding
+    uint64_t diffuseGrid = 0;  // 3544 per-flight SH9, within the original tail padding
+    CloudLayerParams clouds{}; // 3552 shared by terrain and sky
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
@@ -1412,11 +1414,12 @@ static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug off
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
-static_assert(sizeof(FrameUniforms) == 3552,
+static_assert(offsetof(FrameUniforms, clouds) == 3552);
+static_assert(sizeof(FrameUniforms) == 3600,
               "FrameUniforms size: HLSL mirror (the motion tail appended "
               "relativeViewProj + cameraOriginHigh/Low 3424 -> 3520; the "
               "screen-space probes tail appends 3520 -> 3540 and the aligned "
-              "diffuse grid address fills 3544 -> 3552); "
+              "diffuse grid address fills 3544 -> 3552, clouds append 3552 -> 3600); "
               "the GI-blend tail grew the struct 2160 -> 2500; "
               "the §1.1 layer tables append 2500 -> 3140, the 64-bit telemetry BDA 8-aligns to "
               "3144 -> 3152, the octahedral atlas tail appends 3156 -> 3220, the compact "
@@ -1479,6 +1482,7 @@ struct AppResources {
     smvk::Holder<smvk::BufferHandle>
         directionalCascadeBuffer;                    // GpuDirectionalLightDescription per frame
     smvk::Holder<smvk::BufferHandle> fpLightsBuffer; // ForwardPlusLight * FP_MAX_LIGHTS per frame
+    smvk::LogicalBufferHandle directionalCascadeLogical{};
     smvk::LogicalBufferHandle fpLightsLogical{}; // rendergraph alias (stable: buffer never resized)
     // Decal ring (ForwardPlusDecal * FP_MAX_DECALS per flight frame):
     // rebuilt + uploaded every frame from the WORLD's decal entities
@@ -1912,6 +1916,11 @@ class WorldRenderer : public IRenderer {
         m_planarReflectionCapture = std::move(capture);
     }
 
+    // Snapshot the lens. Editor worlds can be replaced while the renderer
+    // stays attached. Passing an inactive lens resumes the scene's post FX.
+    void SetPhysicalCamera(const PhysicalCamera& lens) {
+        m_physicalCamera = lens.enabled && lens.valid() ? lens : PhysicalCamera{};
+    }
     void SetSceneFovY(float degrees) {
         m_sceneFovYDeg = degrees > 1.0f ? degrees : kCameraFovYDegrees;
     }
@@ -2121,6 +2130,17 @@ class WorldRenderer : public IRenderer {
     // acquire); it stalls (device idle) and exports the PNG only on the
     // pending frame.
     void PollCaptureReadback();
+    // Offline probes use a linear float target before bloom, exposure and display mapping.
+    void SetProbeSweepKey(uint8_t key) {
+        m_probeSweepKey = key;
+    }
+    void QueueRadianceCapture(std::string path) {
+        if (path.empty() || m_captureQueued || m_captureReadbackPending ||
+            m_snapshotSequence.Enabled())
+            throw std::logic_error("radiance capture requires an exclusive capture target");
+        m_radiancePath = std::move(path);
+        m_captureQueued = true;
+    }
     // Only a host that guarantees FinishSnapshotSequence may defer a benchmark PNG.
     void DeferBenchmarkCapture() {
         m_deferBenchmarkCapture = true;
@@ -2515,7 +2535,7 @@ class WorldRenderer : public IRenderer {
         m_dofEnabled = v;
     }
     bool DofEnabled() const {
-        return m_dofEnabled;
+        return m_dofEnabled || m_physicalCamera.enabled;
     }
     void SetSsrEnabled(bool v) {
         m_ssrEnabled = v;
@@ -2625,17 +2645,38 @@ class WorldRenderer : public IRenderer {
     // Persistent, per-flight scene database — no render consumer yet.
     // Separate opt-in vegetation path: never overrides the GPU-scene
     // validation culler or the renderer's normal scene draw list.
-    tour::PlacementWorldRuntime* m_gpuPlacementRuntime = nullptr;
+    struct TerrainPlacementLayer;
+    std::vector<std::unique_ptr<TerrainPlacementLayer>> m_terrainPlacementLayers;
+    void LoadTerrainPlacement();
+
+  public:
+    static constexpr uint32_t MaxPlacementLayers = 8;
+    static constexpr uint32_t MaxPlacementTiles = 128;
+
+  private:
+    struct PlacementBinding {
+        tour::PlacementWorldRuntime* runtime = nullptr;
+        tour::PlacementStreamProvider provider;
+        std::array<tour::PlacementIndirectCmd, 8> seeds{};
+        uint32_t seedCount = 0;
+        uint32_t material = UINT32_MAX;
+        float radius = 64.f;
+        bool ready = false;
+        bool casts = false;
+        uint32_t mirrorSlice = UINT32_MAX;
+    };
+    // Stable storage for WorldPartition provider pointers across registrations.
+    std::array<PlacementBinding, MaxPlacementLayers> m_placementBindings{};
+    size_t m_bindingCount = 0;
+    bool m_placementAttached = false;
+    std::span<PlacementBinding> PlacementLayers() {
+        return {m_placementBindings.data(), m_bindingCount};
+    }
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     tour::PlacementDrawPrograms m_placementSurfaceDraw;
-    uint32_t m_placementSurfaceMaterial = UINT32_MAX;
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
-    tour::PlacementIndirectCmd m_gpuPlacementSeeds[8]{};
-    uint32_t m_gpuPlacementSeedCount = 0;
-    float m_gpuPlacementRadius = 64.0f;
     uint64_t m_gpuPlacementTerrainRevision = 0;
     bool m_gpuPlacementReady = false;
-    tour::PlacementStreamProvider m_placementStreamProvider;
     // Baked placement (the authored PointInstancer cloud): a static, host-
     // owned runtime fed the pre-bucketed tiles + resolved proto geometry.
     // No terrain deps / regeneration — the renderer only uploads resident
@@ -3304,16 +3345,18 @@ class WorldRenderer : public IRenderer {
     // fovY is in radians and whose depth maps [near, far] -> [1, 0]
     // (reversed-Z: near maps to depth 1, far to 0, like the old infinite
     // form, whose limit it recovers as far -> infinity).
+    float ActiveFovYDeg() const {
+        if (m_camFovDegOverride)
+            return std::clamp(*m_camFovDegOverride, 1.f, 179.f);
+        return m_physicalCamera.enabled ? m_physicalCamera.verticalFovDeg() : m_sceneFovYDeg;
+    }
     void UpdateCameraAspect(smvk::Extent2D extent) {
         if (extent.width == 0 || extent.height == 0)
             return;
         // The scene's default-camera lens (m_sceneFovYDeg/
         // m_sceneNearClip/m_sceneFarClip, set by the default-camera
         // framing at load), overridden by the TOURMALINE_FOV pin when set.
-        const float fovYDeg = m_camFovDegOverride.has_value()
-                                  ? std::clamp(*m_camFovDegOverride, 1.0f, 179.0f)
-                                  : m_sceneFovYDeg;
-        m_camera.setPerspective(glm::radians(fovYDeg),
+        m_camera.setPerspective(glm::radians(ActiveFovYDeg()),
                                 float(extent.width) / float(extent.height),
                                 m_sceneNearClip,
                                 kMainViewFarPlane);
@@ -3404,18 +3447,13 @@ class WorldRenderer : public IRenderer {
     // sun cascade. The source meshes MUST already live in the static vertex
     // heap. The optional shared opaque material enables textured sun and
     // sky shading for all seeds. Otherwise the vertex tint path is used.
-    void SetGpuPlacementRuntime(tour::PlacementWorldRuntime* runtime,
-                                const tour::PlacementIndirectCmd* seeds,
-                                uint32_t seedCount,
-                                float interestRadius = 64.0f,
-                                uint32_t surfaceMaterial = UINT32_MAX) {
-        m_placementSurfaceMaterial = surfaceMaterial;
-        m_gpuPlacementRuntime = runtime;
-        m_gpuPlacementSeedCount = seedCount > 8 ? 8 : seedCount;
-        for (uint32_t i = 0; i < m_gpuPlacementSeedCount; ++i)
-            m_gpuPlacementSeeds[i] = seeds[i];
-        m_gpuPlacementRadius = interestRadius > 0.0f ? interestRadius : 64.0f;
-    }
+    // Register before attachment. Each runtime owns independent GPU lists,
+    // a camera radius and up to eight prototypes sharing one material.
+    // The first host binding is also the mesh-particle prototype palette.
+    [[nodiscard]] bool AddGpuPlacementRuntime(tour::PlacementWorldRuntime& runtime,
+                                              std::span<const tour::PlacementIndirectCmd> seeds,
+                                              float interestRadius = 64.0f,
+                                              uint32_t surfaceMaterial = UINT32_MAX);
     // Optional baked-placement draw feed (the authored PointInstancer cloud).
     // The renderer takes ownership of the runtime (its bucketed tiles + resolved
     // BakedProtoGeometry) and records the per-tile cull chain + draw. The source
@@ -3431,8 +3469,24 @@ class WorldRenderer : public IRenderer {
     // (World::LoadBakedPlacement, populated by the world loader). Creates a
     // runtime per cloud + wires it — no per-app placement code.
     void LoadBakedPlacementsFromWorld();
-    // The host calls this after changing the world's height/mask data;
-    // every interested placement tile will then regenerate.
+    // Republish edited heights at the host update boundary (before frame acquisition).
+    bool RefreshTerrainSource();
+    // Follow a reflective subject independently of cinematic camera cuts.
+    // Passing nullopt restores camera-centered room priority.
+    void SetReflectionProbeFocus(std::optional<glm::vec3> position) {
+        m_reflectionProbeFocus = position;
+    }
+    void SetTerrainTracks(std::shared_ptr<TerrainTracks> tracks) {
+        m_terrain.tracks = std::move(tracks);
+    }
+    void InvalidateTerrainMasks(std::span<const uint32_t> tiles) {
+        m_terrain.MarkMaskTiles(tiles);
+        InvalidateGpuPlacementTerrain();
+    }
+    void SetTerrainChannelView(TerrainChannelView view) {
+        m_terrain.channelView = view;
+    }
+    // Invalidate placement only when the source tiles have already been updated.
     void InvalidateGpuPlacementTerrain() {
         ++m_gpuPlacementTerrainRevision;
     }
@@ -3475,7 +3529,7 @@ class WorldRenderer : public IRenderer {
     // Reads the same members as the panel rows it replaces (see the
     // Stats tab + panel header); the panel keeps controls, explanations
     // and detail breakdowns.
-    void DrawHudOverlay();
+    void DrawHudOverlay(const DebugUiFrame& frame);
     // Debug-view hint (auto-visible while a debug visualization is
     // active): a small top-center textbox naming the active view and its
     // COLOR CODING — the compact replacement for the per-view
@@ -3567,7 +3621,7 @@ class WorldRenderer : public IRenderer {
         m_externalParticleEmitters = std::move(rows);
     }
     // Mesh rows refer to the same indexed geometry prototype bins supplied
-    // by AttachGpuPlacementRuntime. GPU particles are not scene nodes.
+    // by AddGpuPlacementRuntime. GPU particles are not scene nodes.
     void SetExternalMeshParticleEmitters(std::vector<smvk::MeshParticleEmitterGpu> rows) {
         m_externalMeshParticleEmitters = std::move(rows);
     }
@@ -3803,6 +3857,7 @@ class WorldRenderer : public IRenderer {
     // camera.default typed field): when the scene carries an authored
     // DEFAULT CAMERA, its perspective lens replaces the App defaults in
     // UpdateCameraAspect (generic framing leaves these untouched).
+    PhysicalCamera m_physicalCamera;
     float m_sceneFovYDeg = kCameraFovYDegrees;
     float m_sceneNearClip = default_near_clip;
     // TOURMALINE_FOV override (degrees): applied over the authored lens
@@ -3921,7 +3976,11 @@ class WorldRenderer : public IRenderer {
     }
     // Re-uploads the emitter parameter ring slice (every frame; carry lives
     // GPU-side) and returns the live emitter count.
-    uint32_t UpdateParticles(uint32_t currentFrame, float dt, const glm::vec3& cam);
+    uint32_t UpdateParticles(uint32_t currentFrame,
+                             float dt,
+                             const glm::vec3& cam,
+                             std::span<const smvk::ParticleEmitterGpu> weather = {},
+                             std::span<smvk::ParticleContactGpu> contacts = {});
     // Demo default emitters (embers + drifting motes at the scene origin).
     void SeedParticleEmitters();
 
@@ -4030,6 +4089,10 @@ class WorldRenderer : public IRenderer {
     // A/B comparison path (TOURMALINE_PROBE_PREMIX=0|1; the material
     // falls back to it whenever the pre-mix is off or the selection is
     // empty - the fallback is the zero-regression contract).
+    uint8_t m_probeSweepKey = 0;
+    float m_previousStorm = -1.f;
+    glm::vec2 m_previousFogScale{1.f};
+    std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
     // ---- JHFAA-style shading-normal validity correction ----------------
@@ -4330,6 +4393,7 @@ class WorldRenderer : public IRenderer {
     static void RecordSdsm(smvk::CommandBuffer&, const smvk::FrameContext&, const smvk::PassData&);
     struct ParticlesEmitFrame {
         smvk::ParticlesEmitPush push{};
+        uint32_t contactCount = 0;
     };
     struct ParticlesSimFrame {
         smvk::ParticlesSimPush push{};
@@ -4479,6 +4543,7 @@ class WorldRenderer : public IRenderer {
         bool sceneNativeSuffix = false;
         uint32_t sceneGiVariant = 0;
         bool sceneTaskTemporalActive = false;
+        bool maskedDepthReplay = false;
         tour::gpu_scene::TaskMeshDispatchPlan sceneTaskPlan{};
         bool sceneRasterTwoSided = false;
         bool sceneRasterMasked = false;
@@ -4590,6 +4655,10 @@ class WorldRenderer : public IRenderer {
         d.resolutionDivisor = uint32_t(wantsRay ? m_rayTracedSunShadowResolutionDivisor
                                                 : m_contactShadowResolutionDivisor);
         return d;
+    }
+    bool TerrainScreenShadows() const {
+        return m_passes.terrain && m_terrainEnabled && m_terrain.valid &&
+               !RayTracedSunShadowsActive() && m_debugView != ViewMode::ContactShadows;
     }
     bool ContactShadowsActive() const {
         return m_passes.contactShadows &&
@@ -4738,6 +4807,9 @@ class WorldRenderer : public IRenderer {
     // numbers removed from the panel header + Stats tab (which keep
     // controls, explanations and detail breakdowns).
     bool m_showHud = false;
+    // Regular primitive query slot 0 belongs to GPU Scene indexed draws.
+    static constexpr uint32_t TerrainQuerySlot = 1;
+    static constexpr uint32_t PlacementQuerySlot = 2;
     // The debug PANEL (the right-hand "Tourmaline - Debug" sidebar): TAB
     // toggles it (keybind::DEBUG_PANEL_TOGGLE; the window's close X flips
     // the same flag). Defaults OFF — hosts render a clean scene by
@@ -5387,7 +5459,7 @@ class WorldRenderer : public IRenderer {
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
         uint32_t placementFlight = 0;
-        uint32_t placementSlice = UINT32_MAX;
+        bool reflectPlacement = false;
         smvk::RenderView cullView{};
         glm::vec3 eye{};
         float maxDistance = 0;
@@ -5455,6 +5527,8 @@ class WorldRenderer : public IRenderer {
     // probe-ambient in-scatter + HG sun scatter. Off by default (opt-in;
     // zero density/intensity is a copy-through). Quality preset drives
     // march steps (full-res composite; hand edits flip to Custom). ----
+    CloudLayerParams m_cloudLayers{};
+    smvk::Holder<smvk::TextureHandle> m_cloudCoverage, m_cloudShape;
     bool m_volumetricEnabled = false;
     smvk::VolumetricQuality m_volumetricQuality = smvk::VolumetricQuality::Medium;
     int m_volumetricSteps = 16;            // march steps 4..128
@@ -5756,7 +5830,6 @@ class WorldRenderer : public IRenderer {
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};
-    bool m_rayTracingCachedMasked = false;
     bool m_rayTracingCacheValid = false;
     // ---- World voxel fields (Engine/WorldFields — the atlas-backed
     // virtual world volume system). World-space (NOT viewport-scoped):
@@ -5820,6 +5893,8 @@ class WorldRenderer : public IRenderer {
     // sampling).
     bool EnsureInlineTarget(smvk::Extent2D extent);
     bool m_captureQueued = false; // emit the capture pass this frame
+    std::string m_radiancePath;
+    bool m_captureLinear = false;
     bool m_deferBenchmarkCapture = false;
     bool m_captureReadbackPending = false; // read back after the submit (DrawFrame)
     // Sequence data is sampled while the captured frame is being built,
@@ -6040,6 +6115,8 @@ class WorldRenderer : public IRenderer {
     // Effective tonemap exposure: adapted when auto is on, the pass is in
     // the set and the meter is live; manual otherwise.
     float EffectiveExposure() const {
+        if (m_physicalCamera.enabled)
+            return m_physicalCamera.exposure();
         const bool active =
             m_autoExposureEnabled && m_passes.exposure && m_viewportResources.exposure.Valid();
         return active ? m_exposureAdapted : m_manualExposure;
@@ -6328,6 +6405,9 @@ class WorldRenderer : public IRenderer {
     bool m_geometryStreamingActive = false;
     tour::GeometryStreamer m_geometryStreamer{};
     tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
+    struct EcotopeStream;
+    std::unique_ptr<EcotopeStream> m_ecotopeStream;
+    void UpdateEcotopeStreaming(const tour::worldpartition::StreamingInterest& interest);
     size_t m_textureWarmCursor = 0;
     uint32_t WarmViewTextures(smvk::Extent2D extent, uint64_t residentBytes, uint32_t streamFrame);
     // ---- Async readback ticket (exposure histogram + deferred-shadow

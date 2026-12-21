@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -58,6 +59,7 @@ struct DofDesc {
     Format format = Format::RGBA16_Float; // must match the HDR target
     Format cocFormat = Format::R8_UNorm;  // packed signed CoC target
     bool hqBokeh = false;                 // false = low single-pass, true = CoC + bokeh
+    float cocRadiusAtInfinity = 0;        // pixels, zero selects the artist focus range
     float focusDistance = 8.0f;           // in-focus plane (m, view distance)
     float focusRange = 2.0f;              // sharp half-depth around focus (m)
     float maxRadiusPx = 12.0f;            // low-pass clamp (px)
@@ -82,11 +84,12 @@ struct DofLowPush {
     float maxRadiusPx = 12.0f;
     float texelX = 0.0f;
     float texelY = 0.0f;
-    uint32_t pad1 = 0;
+    float cocRadiusAtInfinity = 0;
     uint32_t pad2 = 0;
     uint32_t pad3 = 0;
 };
 static_assert(sizeof(DofLowPush) == 56);
+static_assert(offsetof(DofLowPush, cocRadiusAtInfinity) == 44);
 
 // Must match dof_coc.frag.hlsl DofCocPush (48 bytes with tail pad).
 struct DofCocPush {
@@ -98,11 +101,12 @@ struct DofCocPush {
     float maxRadiusPx = 24.0f;
     float invDepthW = 0.0f; // 1 / full-res depth width (kept for parity)
     float invDepthH = 0.0f;
-    uint32_t pad1 = 0;
+    float cocRadiusAtInfinity = 0;
     uint32_t pad2 = 0;
     uint32_t pad3 = 0; // tail pad: sizeof rounds to 8-byte struct alignment
 };
 static_assert(sizeof(DofCocPush) == 48);
+static_assert(offsetof(DofCocPush, cocRadiusAtInfinity) == 36);
 
 // Must match dof_bokeh.frag.hlsl DofBokehPush (56 bytes).
 struct DofBokehPush {
@@ -424,7 +428,7 @@ struct DepthOfField {
             push.maxRadiusPx = (std::max)(0.0f, overrideDesc.maxRadiusPx);
             push.texelX = 1.0f / static_cast<float>(std::max(1u, passExtent.width));
             push.texelY = 1.0f / static_cast<float>(std::max(1u, passExtent.height));
-            push.pad1 = 0;
+            push.cocRadiusAtInfinity = overrideDesc.cocRadiusAtInfinity;
             push.pad2 = 0;
 
             RenderPass& pass = rg.AddPass(lowName ? lowName : "DofLow");
@@ -452,7 +456,7 @@ struct DepthOfField {
             push.maxRadiusPx = (std::max)(0.0f, overrideDesc.bokehMaxRadiusPx);
             push.invDepthW = 1.0f / static_cast<float>(std::max(1u, passExtent.width));
             push.invDepthH = 1.0f / static_cast<float>(std::max(1u, passExtent.height));
-            push.pad1 = 0;
+            push.cocRadiusAtInfinity = overrideDesc.cocRadiusAtInfinity;
 
             RenderPass& pass = rg.AddPass(cocName ? cocName : "DofCoc");
             pass.SetOffset(0, 0)

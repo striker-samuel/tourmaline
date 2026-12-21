@@ -50,7 +50,7 @@ set(TOURMALINE_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR})
 # binary dir above; when a game repo embeds this tree (add_subdirectory
 # through a pinned submodule) the exes run from the GAME's build root while
 # this tree's own binary dir sits one level deeper. Shared-runtime DLL
-# staging (DXC, OptickCore, SDL3, prebuilt Embree + its TBB, Aftermath)
+# staging (DXC, OptickCore, SDL3, Aftermath)
 # must therefore target CMAKE_BINARY_DIR or the embedded Cook/GiBaker/Pak/
 # Project tools fail to launch (0xC0000135, DLL not found).
 set(TOURMALINE_RUNTIME_DIR ${CMAKE_BINARY_DIR})
@@ -144,90 +144,6 @@ endif()
 
 # LZ4 (vendored block codec for cooked pak blobs)
 add_subdirectory(external/lz4)
-
-# Embree ray-tracing backend for the bake transport (REQUIRED, not
-# optional: the engine links it unconditionally and gates the Embree
-# traversal path on SMVK_GI_EMBREE). Two routes:
-#
-#   PREBUILT (preferred when provided): an official upstream binary
-#     package (dynamic embree4 + bundled TBB runtime), located via
-#     -DEMBREE_PREBUILT_DIR=<package root> or a system install found by
-#     find_package(embree CONFIG). The imported `embree` target matches
-#     the source route's name, so the engine link line is identical;
-#     the embree4/tbb12/tbbmalloc DLLs stage at the build root (see
-#     engine/CMakeLists.txt). The CI uses this on Windows - the Embree
-#     TUs are the majority of the full-tree compile time there.
-#
-#   SOURCE (the fallback): the vendored external/embree tree - upstream
-#     master snapshot, 2026-10-01 era (still versioned 4.4.1), trimmed:
-#     no docs/tutorials/tests/superbuild. Static lib, internal tasking
-#     (no TBB), triangle geometry only (the bake only traces triangles -
-#     the rest of Embree's geometry types stay off to keep the build
-#     lean). Fetched by install_dependencies.(ps1|sh); see
-#     THIRD_PARTY_NOTICES.md.
-#
-# PREBUILT-FIRST DEFAULT: the vendored Embree source is this tree's
-# largest single compile (~400 TUs; ci.yml notes 2.5+ HOURS on the
-# AVX-512 kernels without sccache). When EMBREE_PREBUILT_DIR is not set,
-# probe the canonical prebuilt locations before paying that cost:
-#   1. $ENV{EMBREE_PREBUILT_DIR}  - a machine-wide default, no -D needed
-#   2. external/embree-prebuilt   - install_dependencies.ps1 fetches the
-#      official 4.4.1 x64 Windows binary package here (subset: bin/lib/
-#      include)
-#   3. C:/embree                  - the CI cache location (ci.yml/tests.yml)
-# Nothing probed -> the vendored source route, exactly as before. The
-# probe re-runs whenever EMBREE_PREBUILT_DIR is empty (a package fetched
-# AFTER a first configure is picked up on reconfigure); to force the
-# source route on a machine with a probed package, remove it (or unset
-# $ENV{EMBREE_PREBUILT_DIR}) so the probe finds nothing.
-if(NOT EMBREE_PREBUILT_DIR)
-    set(_embree_probe "")
-    if(DEFINED ENV{EMBREE_PREBUILT_DIR} AND NOT "$ENV{EMBREE_PREBUILT_DIR}" STREQUAL "")
-        set(_embree_probe "$ENV{EMBREE_PREBUILT_DIR}")
-    elseif(WIN32)
-        if(EXISTS "${TOURMALINE_SOURCE_DIR}/external/embree-prebuilt/lib/cmake")
-            set(_embree_probe "${TOURMALINE_SOURCE_DIR}/external/embree-prebuilt")
-        elseif(EXISTS "C:/embree/lib/cmake")
-            set(_embree_probe "C:/embree")
-        endif()
-    endif()
-    if(_embree_probe)
-        # A normal variable, deliberately NOT persisted to the cache: a
-        # wiped/deleted package dir simply re-falls-back to source on the
-        # next configure instead of pointing the cache at a ghost path.
-        set(EMBREE_PREBUILT_DIR "${_embree_probe}")
-        message(STATUS "Embree: prebuilt package auto-detected at ${_embree_probe} "
-            "(pass -DEMBREE_PREBUILT_DIR=\"\" for the vendored source route)")
-    endif()
-    unset(_embree_probe)
-endif()
-set(EMBREE_PREBUILT_DIR "" CACHE PATH
-    "Prebuilt Embree package root (contains lib/cmake/embree*); overrides the vendored source build")
-if(EMBREE_PREBUILT_DIR)
-    if(NOT EXISTS "${EMBREE_PREBUILT_DIR}/lib/cmake")
-        message(FATAL_ERROR "EMBREE_PREBUILT_DIR does not look like an Embree package root "
-            "(expected lib/cmake/ under it): ${EMBREE_PREBUILT_DIR}")
-    endif()
-    list(PREPEND CMAKE_PREFIX_PATH "${EMBREE_PREBUILT_DIR}")
-    message(STATUS "Embree: prebuilt package preferred from ${EMBREE_PREBUILT_DIR}")
-endif()
-find_package(embree 4 CONFIG QUIET)
-if(embree_FOUND)
-    message(STATUS "Embree: PREBUILT package (dynamic + TBB; config at ${embree_DIR})")
-else()
-    message(STATUS "Embree: vendored source tree (static, internal tasking, triangle-only)")
-    set(EMBREE_STATIC_LIB ON CACHE BOOL "" FORCE)
-    set(EMBREE_TUTORIALS OFF CACHE BOOL "" FORCE)
-    set(EMBREE_TASKING_SYSTEM "INTERNAL" CACHE STRING "" FORCE)
-    set(EMBREE_GEOMETRY_CURVE OFF CACHE BOOL "" FORCE)
-    set(EMBREE_GEOMETRY_SUBDIVISION OFF CACHE BOOL "" FORCE)
-    set(EMBREE_GEOMETRY_USER OFF CACHE BOOL "" FORCE)
-    set(EMBREE_GEOMETRY_INSTANCE OFF CACHE BOOL "" FORCE)
-    set(EMBREE_GEOMETRY_INSTANCE_ARRAY OFF CACHE BOOL "" FORCE)
-    set(EMBREE_RAY_MASK OFF CACHE BOOL "" FORCE)
-    set(EMBREE_FILTER_FUNCTION OFF CACHE BOOL "" FORCE)
-    add_subdirectory(external/embree)
-endif()
 
 # SDL3 - windowing, input (keyboard/mouse/gamepad) and audio.
 # Windows: the vendored PREBUILT dev package (install_dependencies.ps1
@@ -596,11 +512,6 @@ endif()
 file(GENERATE OUTPUT "${TOURMALINE_RUNTIME_DIR}/tourmaline-content-dir.txt"
      CONTENT "${TOURMALINE_CONTENT_DIR}\n")
 add_subdirectory(engine)
-# Embree backend wiring (see the options block above): the engine links
-# the static lib — Embree is the ONLY bake-transport backend (a hard
-# dependency; the builtin binned-SAH nodes only back the cold
-# ClosestDistance point-query path).
-target_link_libraries(engine PRIVATE embree)
 # Jolt: PRIVATE — the engine's public API exposes only Tourmaline-owned
 # physics handles/descriptions (the migration's hard constraint: no JPH
 # types in scene data or public headers); Jolt stays an implementation
@@ -631,7 +542,7 @@ endif()
 if(TOURMALINE_IS_TOP_LEVEL)
   add_subdirectory(tools/import)
   add_subdirectory(tools/tourinit)
-  add_subdirectory(tools/reference_scene) # CPU Embree reference scene renderer for Material Lab
+  add_subdirectory(tools/reference_scene) # CPU TinyBVH reference scene renderer for Material Lab
   # Demo content fetch: downloads the rolling 'demo-content' GitHub
   # release (the cooked sponza_10 project - .tapp manifest + its
   # content-addressed pak - and the Animated Knight's knight.pak,

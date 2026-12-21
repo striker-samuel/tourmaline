@@ -103,7 +103,7 @@ GbufferOutput mainPS(float4 pos : SV_Position, PSIn IN)
         n = -n; // the lit family's back-face flip (see PSIn)
     // Layer 2 (the F0 chroma — see gbuffer.frag.hlsl): baseColorFactor x
     // the baseColor texel (a fresh tap — the alpha fetch above is scoped
-    // to the discard gate), A = materialId/255.
+    // to the discard gate), A = material key.
     float3 f0Chroma = saturate(mat.diffuse.rgb);
     const int baseColorIdx2 = mat.tex.x;
     if (baseColorIdx2 >= 0)

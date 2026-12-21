@@ -18,8 +18,7 @@
 namespace editor {
 using namespace placement;
 
-bool EditorApp::ExtractPlacementMesh(uint32_t worldNode,
-                                     tour::PlacementMeshData& out) const {
+bool EditorApp::ExtractPlacementMesh(uint32_t worldNode, tour::PlacementMeshData& out) const {
     using namespace tour;
     // Mesh extraction reads the node's RETAINED upload (the same CPU
     // geometry the picker uses — uniform across glTF imports and pak
@@ -112,8 +111,7 @@ bool EditorApp::BuildPlacementPointCloud(int strokeIndex,
             return false; // no silent world-space drift on reimport
         }
         const glm::mat4& parent = scene.globalTransform[it->second];
-        if (out.positions.size() + stroke.points.size() >
-            tour::kPlacementMaxTileInstances) {
+        if (out.positions.size() + stroke.points.size() > tour::kPlacementMaxTileInstances) {
             error = "PointCloud exceeds 65,536 GPU candidates; split the graph/source";
             return false;
         }
@@ -368,7 +366,30 @@ void EditorApp::RefreshPlacementPreview() {
         // Bound to a live terrain group? Scatter over the PAINTED heights
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
-        if (cr.terrainBind != UINT32_MAX) {
+        if (cr.terrainBind == kSceneTerrain) {
+            // Harvest only the painted window. A dense mask of the full
+            // world would shrink an individual brush stamp below one texel.
+            const auto& focus = ActiveCam().target;
+            glm::vec2 lo(focus.x, focus.z), hi = lo;
+            const auto& stamps = m_placement.paintStamps[m_placement.active];
+            if (!stamps.empty()) {
+                lo = hi = glm::vec2(stamps.back().x, stamps.back().z);
+                for (const auto& stamp : stamps) {
+                    const glm::vec2 p(stamp.x, stamp.z);
+                    lo = glm::min(lo, p - stamp.radius);
+                    hi = glm::max(hi, p + stamp.radius);
+                }
+            }
+            if (!m_landscape.loaded() ||
+                !HarvestWorldHeightfield(
+                    m_world->terrainSource.hfield, lo - 32.f, hi + 32.f, 1, terrainStorage)) {
+                pv.ok = false;
+                pv.error = "Scatter needs a scene terrain under the brush.";
+                pv.dirty = false;
+                return;
+            }
+            live = true;
+        } else if (cr.terrainBind != UINT32_MAX) {
             auto it = m_terrainGroups.find(cr.terrainBind);
             if (it != m_terrainGroups.end() && !it->second.deleted) {
                 terrainStorage = it->second.data.heights;
@@ -465,14 +486,15 @@ void EditorApp::RefreshPlacementPreview() {
     // Rejected overlay sample (accept stage only, no constraint; capped).
     uint32_t shown = 0;
     for (uint32_t i = 0; i < n && shown < 1500; ++i) {
-        ::tour::StableID id = ::tour::MakeStableID(cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
+        ::tour::StableID id = ::tour::MakeStableID(
+            cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
         ::tour::DomainSample s = (cr.domainKind == ::tour::DomainKind::Grid)
-                             ? gridStorage.sample(id, i)
-                             : (cr.domainKind == ::tour::DomainKind::Heightfield
-                                    ? terrainDom.sample(id)
-                                    : (cr.domainKind == ::tour::DomainKind::PointCloud
-                                           ? pv.pointCloud.sample(i)
-                                           : ::tour::SampleMeshSurface(meshStorage, id)));
+                                     ? gridStorage.sample(id, i)
+                                     : (cr.domainKind == ::tour::DomainKind::Heightfield
+                                            ? terrainDom.sample(id)
+                                            : (cr.domainKind == ::tour::DomainKind::PointCloud
+                                                   ? pv.pointCloud.sample(i)
+                                                   : ::tour::SampleMeshSurface(meshStorage, id)));
         std::vector<float> values = ::tour::EvaluateProgram(cr.program, s, lb.ecotope);
         if (!::tour::AcceptCandidate(values[cr.program.acceptIndex], id, cr.config.densityScale)) {
             pv.rejected.push_back(PreviewPoint{s.p, 0, i, id});

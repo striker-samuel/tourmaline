@@ -61,10 +61,12 @@ struct MeshPlanRef {
 // bytes = a payload-only redeploy, no recompile.
 [[nodiscard]] std::string PakLayoutFingerprint(const PakReader& reader);
 
-// The LIST fold (the generator + the runtime gate share it): the
-// mount-ordered pak names + their per-pak layout fingerprints. The
-// names are the MANIFEST's logical pak ids (never the
-// content-addressed file names — those are the publication layer).
+// Extract the publish digest from <stem>-<16 lowercase hex>.pak.
+// Plain names return an empty string.
+[[nodiscard]] std::string PakContentDigest(const std::string& fileName);
+
+// The generator and runtime fold manifest filenames in mount order,
+// excluding only the content digest so payload-only updates stay compatible.
 [[nodiscard]] std::string FoldPakLayouts(const std::string* pakNames,
                                          const std::string* pakFingerprints,
                                          size_t pakCount);

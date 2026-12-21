@@ -26,17 +26,28 @@ struct TlasLayout {
 };
 
 enum class TlasMaintenanceReason {
-    Initial, Invalidated, LayoutChanged, TextureChanged, Rebalance, Refit
+    Initial,
+    Invalidated,
+    LayoutChanged,
+    TextureChanged,
+    Rebalance,
+    Refit
 };
 
 inline const char* TlasMaintenanceReasonName(TlasMaintenanceReason reason) {
     switch (reason) {
-    case TlasMaintenanceReason::Initial: return "initial";
-    case TlasMaintenanceReason::Invalidated: return "invalidated";
-    case TlasMaintenanceReason::LayoutChanged: return "layout";
-    case TlasMaintenanceReason::TextureChanged: return "texture";
-    case TlasMaintenanceReason::Rebalance: return "rebalance";
-    case TlasMaintenanceReason::Refit: return "refit";
+    case TlasMaintenanceReason::Initial:
+        return "initial";
+    case TlasMaintenanceReason::Invalidated:
+        return "invalidated";
+    case TlasMaintenanceReason::LayoutChanged:
+        return "layout";
+    case TlasMaintenanceReason::TextureChanged:
+        return "texture";
+    case TlasMaintenanceReason::Rebalance:
+        return "rebalance";
+    case TlasMaintenanceReason::Refit:
+        return "refit";
     }
     return "unknown";
 }
@@ -44,7 +55,9 @@ inline const char* TlasMaintenanceReasonName(TlasMaintenanceReason reason) {
 struct TlasMaintenanceDecision {
     TlasMaintenanceReason reason = TlasMaintenanceReason::Initial;
     uint64_t moved = 0;
-    bool Refit() const { return reason == TlasMaintenanceReason::Refit; }
+    bool Refit() const {
+        return reason == TlasMaintenanceReason::Refit;
+    }
 };
 
 struct TlasMaintenanceState {
@@ -55,9 +68,12 @@ struct TlasMaintenanceState {
 
     TlasMaintenanceDecision Plan(const TlasLayout& previous,
                                  const TlasLayout& next,
-                                 bool ready, bool allowRefit) const {
-        if (!ready) return {TlasMaintenanceReason::Initial};
-        if (!allowRefit) return {TlasMaintenanceReason::Invalidated};
+                                 bool ready,
+                                 bool allowRefit) const {
+        if (!ready)
+            return {TlasMaintenanceReason::Initial};
+        if (!allowRefit)
+            return {TlasMaintenanceReason::Invalidated};
         if (previous.geometry != next.geometry ||
             previous.blasForInstance != next.blasForInstance ||
             previous.transforms.size() != next.transforms.size() ||
@@ -73,11 +89,22 @@ struct TlasMaintenanceState {
         if (next.hasMasked && previous.textureRevision != next.textureRevision)
             return {TlasMaintenanceReason::TextureChanged};
 
+        return PlanMotion(previous.transforms, next.transforms);
+    }
+
+    // A flight can lag the scene by several updates. Compare against what
+    // this slot actually built, including when another slot saw motion stop.
+    TlasMaintenanceDecision PlanMotion(const std::vector<TlasTransform>& previous,
+                                       const std::vector<TlasTransform>& next) const {
+        if (previous.empty())
+            return {TlasMaintenanceReason::Initial};
+        if (previous.size() != next.size())
+            return {TlasMaintenanceReason::LayoutChanged};
         uint64_t moved = 0;
-        for (std::size_t i = 0; i < next.transforms.size(); ++i)
-            if (previous.transforms[i] != next.transforms[i])
+        for (std::size_t i = 0; i < next.size(); ++i)
+            if (previous[i] != next[i])
                 ++moved;
-        const uint64_t population = next.transforms.size();
+        const uint64_t population = next.size();
         // UPDATE preserves tree topology. Moving many instances exhausts
         // the budget faster; one mover cannot refit forever either.
         if (moved && (motionRefits >= kMaxMotionRefits ||

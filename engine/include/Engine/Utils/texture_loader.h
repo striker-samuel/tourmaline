@@ -98,6 +98,7 @@ struct KtxTailJob {
     const void* data = nullptr;
     size_t dataSize = 0;
     std::string debugName;
+    bool opacityInput = false;
 };
 
 // Parallel tail-split creation over a batch of payloads: per job, one

@@ -43,11 +43,16 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     if (tid.x >= sp.outWidth || tid.y >= sp.outHeight)
         return;
     const FrameUniforms frame = sp.frameUniforms.Get();
-    const float2 uv = (float2(tid.xy) + 0.5f) /
-        float2(sp.outWidth, sp.outHeight);
+    // At half resolution the output centre lies on a depth-texel boundary.
+    // Reconstruct from the exact texel we read. Mixing that depth with the
+    // boundary UV pushes distant receivers into their own shadow casters.
+    const float2 invDepth = float2(sp.invDepthW, sp.invDepthH);
+    const uint2 depthSize = uint2(round(rcp(invDepth)));
+    const uint2 pixel = min(((2u * tid.xy + 1u) * depthSize) /
+                            (2u * uint2(sp.outWidth, sp.outHeight)), depthSize - 1u);
+    const float2 uv = (float2(pixel) + 0.5f) * invDepth;
     Texture2D depthTex = textures[NonUniformResourceIndex(sp.depthTextureIndex)];
-    SamplerState hardSampler = samplers[NonUniformResourceIndex(sp.samplerIndex)];
-    const float depth = depthTex.SampleLevel(hardSampler, uv, 0).r;
+    const float depth = depthTex.Load(int3(pixel, 0)).r;
 
     // Skip sky, invalid depth, and empty receivers. They are always lit.
     float visibility = 1.0f;

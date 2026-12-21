@@ -32,7 +32,11 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Utils/thread_pool.h>
 #include <Engine/platform.h>
+#include <atomic>
+#include <chrono>
+#include <future>
 
 #include <algorithm>
 #include <cmath>
@@ -698,6 +702,9 @@ struct PlacementGpuTiles {
 struct PlacementDrawPrograms {
     static constexpr const char* kGbufferPs = "content/shaders/placement_gbuffer.frag.hlsl.spv";
     static constexpr const char* kSurfacePs = "content/shaders/placement_surface.frag.hlsl.spv";
+    static constexpr const char* kCutoutPs = "content/shaders/placement_cutout.frag.hlsl.spv";
+    smvk::Holder<smvk::ShaderModuleHandle> cutoutModule;
+    smvk::ShaderProgram cutoutDepth{};
     smvk::Holder<smvk::ShaderModuleHandle> vsModule, psModule, gbufferModule;
     smvk::ShaderProgram program{};
     smvk::ShaderProgram depthOnly{};
@@ -723,6 +730,8 @@ struct PlacementDrawPrograms {
             if (vsModule.empty())
                 vsModule = ctx.CreateShaderModule(
                     readFile(vsPath ? vsPath : kPlacementInstancedVsPath), "placementInstancedVS");
+            if (cutoutModule.empty() && psPath && std::string_view(psPath) == kSurfacePs)
+                cutoutModule = ctx.CreateShaderModule(readFile(kCutoutPs), "placementCutout");
             if (psModule.empty())
                 psModule = ctx.CreateShaderModule(readFile(psPath ? psPath : kPlacementUnlitPsPath),
                                                   "placementUnlitPS");
@@ -738,6 +747,12 @@ struct PlacementDrawPrograms {
         program = {.shaders = {vs, ps}, .shaderCount = 2};
         // Same instance transforms in the camera and light views.
         depthOnly = {.shaders = {vs}, .shaderCount = 1};
+        if (!cutoutModule.empty()) {
+            smvk::Shader mask{.module = cutoutModule,
+                              .entryPoint = "mainPS",
+                              .stage = smvk::ShaderStage::Fragment};
+            cutoutDepth = {.shaders = {vs, mask}, .shaderCount = 2};
+        }
         // Camera placements must cover any terrain receiver behind them.
         // Keep depth-only available when the optional fragment is absent.
         if (gbufferModule.empty()) {
@@ -760,6 +775,8 @@ struct PlacementDrawPrograms {
         depthOnly = smvk::ShaderProgram();
         gbuffer = smvk::ShaderProgram();
         gbufferModule = {};
+        cutoutDepth = smvk::ShaderProgram();
+        cutoutModule = {};
         vsModule = {};
         psModule = {};
     }
@@ -776,6 +793,8 @@ struct PlacementDrawPrograms {
             ctx, kPlacementInstancedVsPath, "placementInstancedVS", vsModule, retired);
         any |= SwapShaderModule(ctx, psPath, "placementPS", psModule, retired);
         any |= SwapShaderModule(ctx, kGbufferPs, "placementGbuffer", gbufferModule, retired);
+        if (!cutoutModule.empty())
+            any |= SwapShaderModule(ctx, kCutoutPs, "placementCutout", cutoutModule, retired);
         if (!any)
             return false;
         program = smvk::ShaderProgram();
@@ -1505,10 +1524,22 @@ struct PlacementParamsGpu {
         logical = {};
         params = {};
     }
-    bool Upload(smvk::ResourceManager& ctx, smvk::RenderGraph& rg, const PlacementDomainParams& p) {
+    bool Upload(smvk::ResourceManager& ctx,
+                smvk::RenderGraph& rg,
+                PlacementDomainParams p,
+                const PlacementSpline* spline = nullptr) {
         Destroy(rg);
-        params = ctx.CreateBuffer(
-            sizeof(PlacementDomainParams), smvk::BufferType_Storage, "placement scatter params");
+        // Keep the arc table in the same immutable tile allocation. Its BDA
+        // shares the existing graph dependency and retirement of the params.
+        constexpr size_t offset = (sizeof(p) + 15u) & ~size_t(15);
+        static_assert(sizeof(glm::vec4) == 16);
+        const auto path = spline ? spline->packed() : std::span<const glm::vec4>{};
+        if (((p.flags & kPlacementFlag_Spline) != 0) != bool(spline) ||
+            (spline && (!spline->valid() || path.size() != p.vertCount)))
+            return false;
+        params = ctx.CreateBuffer(spline ? offset + path.size_bytes() : sizeof(p),
+                                  smvk::BufferType_Storage,
+                                  "placement scatter params");
         if (params.empty()) {
             smvk::OnResourceExhaustion("placement scatter params buffer");
             return false;
@@ -1517,6 +1548,19 @@ struct PlacementParamsGpu {
         if (logical.empty()) {
             smvk::OnResourceExhaustion("placement scatter params logical");
             return false;
+        }
+        if (spline) {
+            const auto address = ctx.GetBufferDeviceAddress(params);
+            if (!address)
+                return false;
+            p.posBDA = address + offset;
+            ctx.UploadDataToBuffer(params,
+                                   path.data(),
+                                   path.size_bytes(),
+                                   smvk::PipelineStageBit_Compute,
+                                   smvk::AccessFlags::ShaderRead,
+                                   0,
+                                   offset);
         }
         ctx.UploadDataToBuffer(params,
                                &p,
@@ -1542,7 +1586,7 @@ inline bool FillScatterParams(const PlacementSystem::LayerBinding& layer,
                               const PlacementEcoView& eco,
                               const ScatterBDAs& bdas,
                               PlacementDomainParams& out) {
-    if (!program.Valid())
+    if (!program.Valid() || (layer.spline && layer.domainKind != DomainKind::Heightfield))
         return false;
     // The eco gate: a program that READS the painted layer refuses
     // when the LAYER carries no mask or the view is unresolved
@@ -1620,6 +1664,17 @@ inline bool FillScatterParams(const PlacementSystem::LayerBinding& layer,
         out.extMinZ = layer.heightfield->extentMin.y;
         out.extMaxX = layer.heightfield->extentMax.x;
         out.extMaxZ = layer.heightfield->extentMax.y;
+        if (layer.spline) {
+            if (!layer.spline->valid() || !bdas.heights ||
+                layer.config.candidatesPerTile > kPlacementMaxTileInstances)
+                return false;
+            out.flags |= kPlacementFlag_Spline;
+            if (layer.spline->settings().bothSides)
+                out.flags |= kPlacementFlag_MirrorOffset;
+            if (layer.spline->settings().align)
+                out.flags |= kPlacementFlag_AlignSpline;
+            out.vertCount = uint32_t(layer.spline->packed().size());
+        }
         return hf->valid();
     }
     return false;
@@ -1635,6 +1690,8 @@ inline bool BuildScatterPush(const PlacementSystem::LayerBinding& layer,
     out.outInstances = instancesBDA;
     out.outCount = countBDA;
     out.params = paramsBDA;
+    if (layer.spline && layer.spline->settings().area)
+        out.flags |= 2u;
     out.seedLo = (uint32_t)(layer.program.graphSeed & 0xFFFFFFFFull);
     out.seedHi = (uint32_t)(layer.program.graphSeed >> 32);
     out.nodeId = layer.program.nodeId;
@@ -2138,6 +2195,19 @@ struct PlacementConstraint {
 //     no count readback.
 // ---------------------------------------------------------------------------
 struct PlacementWorldRuntime {
+    bool canopy = false;
+    struct GroundBinding {
+        smvk::LogicalBufferHandle input{};
+        uint64_t address = 0;
+    };
+    std::vector<GroundBinding> ground; // per-flight terrain selection
+    // Large camera cuts can replace an entire cohort in one frame. Only
+    // immutable CPU terrain reads run on workers. Slot retirement, uploads,
+    // command recording and publication remain serialized in request order.
+    std::unique_ptr<smvk::ThreadPool> harvestWorkers;
+    bool triedWorkers = false;
+    uint32_t harvestStride = 1;
+    uint32_t maskChannel = UINT32_MAX; // single input maps to graph plane 0
     // ---- inputs (caller-owned, must outlive the runtime) ----
     const PlacementSystem::LayerBinding* layer = nullptr; // program+protos+config
     const smvk::terrain::TerrainHField* hfield = nullptr; // the world heights
@@ -2187,19 +2257,32 @@ struct PlacementWorldRuntime {
     smvk::Holder<smvk::ShaderModuleHandle> shadowModule;
     smvk::ShaderProgram shadowProgram{};
 
+    // One dispatch covers all published tiles and their light/mirror
+    // slices. Each flight owns the table and every output it points to.
+    struct ShadowTile {
+        uint64_t instances, count, visible, indirect, alive, pad;
+        glm::vec4 canopyBounds; // world XZ centre, padded half-size
+    };
+    static_assert(sizeof(ShadowTile) == 64 && offsetof(ShadowTile, canopyBounds) == 48);
+    struct ShadowBatch {
+        smvk::Holder<smvk::BufferHandle> table;
+        smvk::LogicalBufferHandle logical{};
+        std::vector<ShadowTile> tiles;
+    };
+    std::vector<ShadowBatch> shadowBatches;
     struct ShadowPush {
-        uint64_t instances, count, visible, indirect, alive, renderViews, protoTable;
-        uint32_t viewBase, flags;
+        uint64_t tiles, renderViews, protoTable, ground;
         glm::vec3 camPos;
         uint32_t protoCount;
-        uint32_t cascadeCount, mirrorView;
+        uint32_t viewBase, cascadeCount, mirrorView, flags;
     };
-    static_assert(sizeof(ShadowPush) == 88 && offsetof(ShadowPush, camPos) == 64 &&
-                  offsetof(ShadowPush, protoCount) == 76 && offsetof(ShadowPush, mirrorView) == 84);
+    static_assert(sizeof(ShadowPush) == 64 && offsetof(ShadowPush, ground) == 24 &&
+                  offsetof(ShadowPush, camPos) == 32 && offsetof(ShadowPush, protoCount) == 44 &&
+                  offsetof(ShadowPush, viewBase) == 48 && offsetof(ShadowPush, flags) == 60);
     struct ShadowFrame {
         smvk::ShaderProgram* program;
         ShadowPush push;
-        uint32_t viewCount;
+        uint32_t tileCount, viewCount;
     };
     static void RecordShadowCull(smvk::CommandBuffer& cmd,
                                  const smvk::FrameContext& fc,
@@ -2207,7 +2290,7 @@ struct PlacementWorldRuntime {
         const auto& f = fc.rg->FrameData().Get<ShadowFrame>(pd.frameSlot);
         cmd.BindComputePipeline(*f.program);
         cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::All);
-        cmd.Dispatch(f.viewCount, 1, 1);
+        cmd.Dispatch(f.tileCount, f.viewCount, 1);
     }
 
     // ---- the owned stack ----
@@ -2227,6 +2310,7 @@ struct PlacementWorldRuntime {
     smvk::Holder<smvk::BufferHandle> protoTableBuffer;
     smvk::LogicalBufferHandle protoTableLogical{};
     uint32_t protoTableCount = 0;
+    float canopyPadding = 0.f;
     // The seed cache: SeedIndirect is called EVERY frame (the per-frame
     // publication commit) but must only re-upload when the mesh table
     // actually changed — an unchanged seed set is a no-op return. The
@@ -2309,7 +2393,78 @@ struct PlacementWorldRuntime {
     // Per-slot harvest + uploads (live while the slot is tenanted; the
     // Holders' deferred destroy retires an evicted tenant's buffers
     // behind the frames still reading them).
+    // Persist the raster with its tile so other procedural consumers can
+    // reuse the same world-space falloff until eviction or a path edit.
+    struct SplineField {
+        smvk::Holder<smvk::ImageHandle> image;
+        smvk::Holder<smvk::ImageViewHandle> view;
+        smvk::Holder<smvk::BindlessImageHandle> binding;
+        smvk::LogicalImageViewHandle logical{};
+        uint32_t index = 0;
+
+        bool Create(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
+            smvk::ImageCreateInfo ci{};
+            ci.extent = {PlacementSpline::Resolution, PlacementSpline::Resolution, 1};
+            ci.format = smvk::Format::R32_Float;
+            ci.usage = smvk::ImageUsage::Storage | smvk::ImageUsage::Sampled;
+            ci.mipLevels = ci.arrayLayers = 1;
+            ci.name = "placement spline field";
+            image = ctx.CreateImage(ci, nullptr);
+            if (image.empty())
+                return false;
+            smvk::ImageViewCreateInfo vi{};
+            vi.viewType = smvk::ImageViewType::View2D;
+            vi.format = smvk::Format::Undefined;
+            vi.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+            vi.name = ci.name;
+            view = ctx.CreateImageView(image, vi);
+            if (view.empty())
+                return false;
+            binding = ctx.CreateBindlessImage(view, smvk::ImageLayout::General);
+            if (binding.empty())
+                return false;
+            index = ctx.GetBindlessIndex(binding);
+            logical = rg.AddExternalImageView(view, ci.format, ci.name);
+            return !logical.empty();
+        }
+        void Destroy(smvk::RenderGraph& rg) {
+            if (!logical.empty())
+                rg.FreeImageView(logical);
+            logical = {};
+            binding = {};
+            view = {};
+            image = {};
+        }
+        void Hint(smvk::RenderPass& rp, bool write) const {
+            smvk::ImageSyncRequest use{};
+            use.barrierMasks.accessMask =
+                write ? smvk::AccessFlags::ShaderWrite : smvk::AccessFlags::ShaderRead;
+            use.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            use.layout = smvk::ImageLayout::General;
+            rp.AddImageHint(logical, use);
+        }
+        void Rasterize(smvk::RenderGraph& rg,
+                       smvk::ShaderProgram& program,
+                       smvk::LogicalBufferHandle params,
+                       PlacementScatterPush& push) const {
+            auto& rp = rg.AddComputePass("PlacementSplineRaster");
+            smvk::BufferSyncRequest read{};
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            rp.AddBufferHint(params, read);
+            Hint(rp, true);
+            push.fieldImage = index;
+            push.fieldSize = PlacementSpline::Resolution;
+            auto& f = rg.PassFrameData<ScatterEvalFrame>(rp);
+            f.program = &program;
+            f.push = push;
+            f.push.flags |= 1u;
+            f.push.candidateCount = push.fieldSize * push.fieldSize;
+            rp.SetRecordFn(&RecordScatterEval);
+        }
+    };
     struct ActiveTile {
+        SplineField field;
         TileKey key{};
         uint64_t generation = 0;
         int32_t slot = -1;
@@ -2330,6 +2485,7 @@ struct PlacementWorldRuntime {
         smvk::LogicalBufferHandle aliveL{};
         uint64_t aliveBDA = 0;
         void Destroy(smvk::RenderGraph& rg) {
+            field.Destroy(rg);
             hf.Destroy(rg);
             eco.Destroy(rg);
             params.Destroy(rg);
@@ -2379,6 +2535,7 @@ struct PlacementWorldRuntime {
         // (the runtime harvests the mask per tile itself).
         if (!program.Upload(ctx, rg, layer->program, layer->programId, 0, masks ? 4u : 0u))
             return false;
+        ground.resize(viewBudget);
         slots.Init(slotBudget);
         vis.resize(size_t(slotBudget) * size_t(viewBudget));
         for (auto& v : vis)
@@ -2397,6 +2554,18 @@ struct PlacementWorldRuntime {
                             .entryPoint = "mainCS",
                             .stage = smvk::ShaderStage::Compute};
             shadowProgram = {.shaders = {cs}, .shaderCount = 1};
+            shadowBatches.resize(viewBudget);
+            for (auto& batch : shadowBatches) {
+                batch.tiles.reserve(slotBudget);
+                batch.table = ctx.CreateBuffer(sizeof(ShadowTile) * slotBudget,
+                                               smvk::BufferType_Uniform,
+                                               "placement shadow tile table");
+                if (batch.table.empty())
+                    return false;
+                batch.logical = rg.AddExternalBuffer(batch.table, "placement shadow tile table");
+                if (batch.logical.empty())
+                    return false;
+            }
             shadowSets.resize(vis.size());
             const uint32_t count =
                 (castDirectionalShadows ? kShadowCascades : 0u) + (reflectWater ? 1u : 0u);
@@ -2423,6 +2592,10 @@ struct PlacementWorldRuntime {
         for (auto& set : shadowSets)
             set.Destroy(rg);
         shadowSets.clear();
+        for (auto& batch : shadowBatches)
+            if (!batch.logical.empty())
+                rg.FreeBuffer(batch.logical);
+        shadowBatches.clear();
         shadowProgram = smvk::ShaderProgram();
         shadowModule = {};
         program.Destroy(rg);
@@ -2473,39 +2646,66 @@ struct PlacementWorldRuntime {
         read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
         write.barrierMasks.accessMask = smvk::AccessFlags::ShaderWrite;
         read.barrierMasks.stageMask = write.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+        auto& batch = shadowBatches[flight];
+        batch.tiles.clear();
+        smvk::RenderPass* passNode = nullptr;
         for (uint32_t s = 0; s < active.size(); ++s) {
             const auto& tile = active[s];
             if (!tile.published)
                 continue;
+            if (!passNode) {
+                passNode = &rg.AddComputePass("PlacementShadowCull");
+                passNode->AddBufferHint(views, read);
+                passNode->AddBufferHint(batch.logical, read);
+                if (ground[flight].address)
+                    passNode->AddBufferHint(ground[flight].input, read);
+                passNode->AddBufferHint(protoTableLogical, read);
+            }
             const auto& out = shadowSets[s * viewBudget + flight];
-            auto& rp = rg.AddComputePass("PlacementShadowCull");
-            rp.AddBufferHint(pass.instanceLogicals[s], read);
-            rp.AddBufferHint(pass.countLogicals[s], read);
+            passNode->AddBufferHint(pass.instanceLogicals[s], read);
+            passNode->AddBufferHint(pass.countLogicals[s], read);
             if (!tile.aliveL.empty())
-                rp.AddBufferHint(tile.aliveL, read);
-            rp.AddBufferHint(views, read);
-            rp.AddBufferHint(protoTableLogical, read);
-            rp.AddBufferHint(out.visibleL, write);
-            rp.AddBufferHint(out.indirectL, write);
-            auto& frame = rg.PassFrameData<ShadowFrame>(rp);
-            frame.program = &shadowProgram;
-            frame.viewCount = cascades + uint32_t(mirror);
-            frame.push = {pass.TileInstancesAddress(ctx, s),
-                          pass.TileCountAddress(ctx, s),
-                          ctx.GetBufferDeviceAddress(out.visible),
-                          ctx.GetBufferDeviceAddress(out.indirect),
-                          tile.aliveBDA,
-                          viewsAddress,
-                          ctx.GetBufferDeviceAddress(protoTableBuffer),
-                          viewBase,
-                          kPlacementCullFrustum | kPlacementCullDistance |
-                              (tile.aliveBDA ? kPlacementCullAlive : 0u),
-                          eye,
-                          protoTableCount,
-                          cascades,
-                          mirrorView};
-            rp.SetRecordFn(&RecordShadowCull);
+                passNode->AddBufferHint(tile.aliveL, read);
+            passNode->AddBufferHint(out.visibleL, write);
+            passNode->AddBufferHint(out.indirectL, write);
+            ShadowTile row{pass.TileInstancesAddress(ctx, s),
+                           pass.TileCountAddress(ctx, s),
+                           ctx.GetBufferDeviceAddress(out.visible),
+                           ctx.GetBufferDeviceAddress(out.indirect),
+                           tile.aliveBDA,
+                           0,
+                           {}};
+            if (canopy && canopyPadding > 0.f && !layer->spline) {
+                const auto& d = tile.data.domain;
+                const auto half = .5f * (d.extentMax - d.extentMin);
+                row.canopyBounds = glm::vec4(d.extentMin + half, half + canopyPadding);
+            }
+            batch.tiles.push_back(row);
         }
+        if (!passNode)
+            return true;
+        ctx.UploadDataToBuffer(batch.table,
+                               batch.tiles.data(),
+                               batch.tiles.size() * sizeof(ShadowTile),
+                               smvk::PipelineStageBit_Compute,
+                               smvk::AccessFlags::ShaderRead,
+                               0,
+                               0);
+        auto& frame = rg.PassFrameData<ShadowFrame>(*passNode);
+        frame.program = &shadowProgram;
+        frame.tileCount = uint32_t(batch.tiles.size());
+        frame.viewCount = cascades + uint32_t(mirror);
+        frame.push = {ctx.GetBufferDeviceAddress(batch.table),
+                      viewsAddress,
+                      ctx.GetBufferDeviceAddress(protoTableBuffer),
+                      ground[flight].address,
+                      eye,
+                      protoTableCount,
+                      viewBase,
+                      cascades,
+                      mirrorView,
+                      kPlacementCullFrustum | kPlacementCullDistance};
+        passNode->SetRecordFn(&RecordShadowCull);
         return true;
     }
 
@@ -2522,6 +2722,8 @@ struct PlacementWorldRuntime {
         indirectRead.barrierMasks.accessMask = smvk::AccessFlags::IndirectCommandRead;
         indirectRead.barrierMasks.stageMask = smvk::PipelineStageBit_DrawIndirect;
         drawPass.AddBufferHint(views, vertexRead);
+        if (view < ground.size() && ground[view].address)
+            drawPass.AddBufferHint(ground[view].input, vertexRead);
         for (size_t s = 0; s < active.size(); ++s) {
             const auto* vs = VisSet(int32_t(s), view);
             if (!vs)
@@ -2555,13 +2757,10 @@ struct PlacementWorldRuntime {
                                        pass.TileInstancesAddress(ctx, uint32_t(s)),
                                        renderViews,
                                        renderViewIndex,
-                                       0u};
+                                       canopy ? 0x80000000u : 0u,
+                                       ground[view].address};
             cmd.PushConstants(kPlacementVsPushOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
-            for (uint32_t proto = 0; proto < protoTableCount; ++proto)
-                cmd.DrawIndexedIndirect(commands,
-                                        base + uint64_t(proto) * kPlacementIndirectStride,
-                                        1,
-                                        kPlacementIndirectStride);
+            cmd.DrawIndexedIndirect(commands, base, protoTableCount, kPlacementIndirectStride);
         }
     }
     // The prototype table the renderer registers once per mesh-table change:
@@ -2590,11 +2789,13 @@ struct PlacementWorldRuntime {
             std::memcmp(protoSeedCache.data(), seeds, n * sizeof(PlacementIndirectCmd)) == 0)
             return true;
         std::vector<PlacementProtoRow> rows(n);
+        float maxPivotRadius = 0.f;
         for (uint32_t i = 0; i < n; ++i) {
             const Prototype& p = layer->prototypes.at(i);
             const glm::vec3 center = (p.boundsMin + p.boundsMax) * 0.5f;
             const glm::vec3 halfDiag = (p.boundsMax - p.boundsMin) * 0.5f;
             rows[i].bounds = glm::vec4(center, glm::length(halfDiag));
+            maxPivotRadius = std::max(maxPivotRadius, glm::length(center) + rows[i].bounds.w);
             rows[i].drawDistance = p.maxDrawDistance;
             rows[i].indexCount = seeds[i].indexCount;
             rows[i].firstIndex = seeds[i].firstIndex;
@@ -2615,6 +2816,7 @@ struct PlacementWorldRuntime {
                                0);
         protoTableLogical = rg.AddExternalBuffer(protoTableBuffer, "placement proto table");
         protoTableCount = n;
+        canopyPadding = maxPivotRadius * layer->config.maxScale;
         protoSeedCache.assign(seeds, seeds + n);
         protoSeedProtoCount = protoCount;
         return !protoTableLogical.empty();
@@ -2656,6 +2858,8 @@ struct PlacementWorldRuntime {
         // An edit to any generation input must invalidate resident tiles
         // even when the caller has not bumped a dependency version.
         mix(layer.config.candidatesPerTile);
+        if (layer.spline)
+            mix(layer.spline->hash());
         mix(glm::floatBitsToUint(layer.config.densityScale));
         mix(glm::floatBitsToUint(layer.config.minScale));
         mix(glm::floatBitsToUint(layer.config.maxScale));
@@ -2686,7 +2890,8 @@ struct PlacementWorldRuntime {
                                     size_t interestCount,
                                     float tileSize,
                                     size_t maxTiles,
-                                    std::vector<glm::vec4>& out) {
+                                    std::vector<glm::vec4>& out,
+                                    const PlacementSpline* spline = nullptr) {
         out.clear();
         if (!interests || !(tileSize > 0.0f) || maxTiles == 0)
             return;
@@ -2715,6 +2920,11 @@ struct PlacementWorldRuntime {
                         z > std::numeric_limits<int32_t>::max())
                         continue;
                     const TileID key{int32_t(x), 0, int32_t(z)};
+                    if (spline) {
+                        const glm::vec2 lo = glm::vec2(float(x), float(z)) * tileSize;
+                        if (!spline->overlaps(lo, lo + tileSize))
+                            continue;
+                    }
                     if (std::find(keys.begin(), keys.end(), key) != keys.end())
                         continue;
                     const double dx = (double(x) + 0.5) * tileSize - cx;
@@ -2771,11 +2981,19 @@ struct PlacementWorldRuntime {
                 programRevision = rev;
             }
         }
+        using Clock = std::chrono::steady_clock;
+        const auto beginTick = Clock::now();
+        double harvestMs = 0;
+        size_t sourceBytes = 0;
         // 1) The residency tick (tokens + half-open interest math).
         std::vector<PlacementSystem::ActivationRequest> acts;
         std::vector<glm::vec4> boundedInterests;
-        BudgetTileInterests(
-            interests, interestCount, tileSize, size_t(slotBudget), boundedInterests);
+        BudgetTileInterests(interests,
+                            interestCount,
+                            tileSize,
+                            size_t(slotBudget),
+                            boundedInterests,
+                            layer->spline);
         system.UpdateResidency(layer->programId,
                                tileSize,
                                boundedInterests.data(),
@@ -2807,7 +3025,54 @@ struct PlacementWorldRuntime {
         // leave the previous published tile intact for the next retry.
         uint32_t conTrioThisFrame = 0;
         const bool wantsCon = layer->config.minSpacing > 0.0f;
-        for (const auto& a : acts) {
+        auto harvest = [&](size_t i, WorldTileData& dst) {
+            const auto& id = acts[i].key.tile;
+            return BuildWorldTileDomain(
+                *hfield, *masks, tileSize, id.x, id.z, haloMeters, dst, harvestStride, maskChannel);
+        };
+        std::vector<WorldTileData> prepared;
+        if (canopy && !wantsCon && acts.size() >= 8) {
+            if (!triedWorkers) {
+                triedWorkers = true;
+                try {
+                    harvestWorkers = std::make_unique<smvk::ThreadPool>(3);
+                } catch (const std::exception& e) {
+                    std::fprintf(stderr, "[Placement] serial harvest (%s)\n", e.what());
+                }
+            }
+            if (harvestWorkers) {
+                const auto start = Clock::now();
+                prepared.resize(acts.size());
+                std::atomic<size_t> next{0};
+                auto work = [&] {
+                    for (;;) {
+                        const auto i = next.fetch_add(1, std::memory_order_relaxed);
+                        if (i >= prepared.size())
+                            return;
+                        if (!harvest(i, prepared[i]))
+                            prepared[i] = {};
+                    }
+                };
+                std::array<std::future<void>, 3> jobs;
+                try {
+                    for (size_t j = 0; j < harvestWorkers->size(); ++j)
+                        jobs[j] = harvestWorkers->enqueue(work);
+                    work();
+                    for (auto& job : jobs)
+                        if (job.valid())
+                            job.get();
+                } catch (...) {
+                    // A failing source or enqueue must not outlive the borrowed inputs.
+                    for (auto& job : jobs)
+                        if (job.valid())
+                            job.wait();
+                    throw;
+                }
+                harvestMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            }
+        }
+        for (size_t i = 0; i < acts.size(); ++i) {
+            const auto& a = acts[i];
             const auto cancel = [&]() {
                 (void)system.CancelActivation(a.key, a.generation, a.regenerate);
             };
@@ -2819,13 +3084,12 @@ struct PlacementWorldRuntime {
             // staging object's rendergraph handles are explicitly released
             // on failure; no failed job leaves a generating CPU token.
             ActiveTile pending;
-            if (!BuildWorldTileDomain(*hfield,
-                                      *masks,
-                                      tileSize,
-                                      a.key.tile.x,
-                                      a.key.tile.z,
-                                      haloMeters,
-                                      pending.data)) {
+            const auto start = Clock::now();
+            if (!prepared.empty()) {
+                pending.data = std::move(prepared[i]);
+                pending.data.domain.field = &pending.data.heights;
+            }
+            if (prepared.empty() ? !harvest(i, pending.data) : !pending.data.heights.valid()) {
                 std::fprintf(stderr,
                              "[Placement] world tile {%d,%d} "
                              "harvest refused; activation will retry\\n",
@@ -2834,6 +3098,9 @@ struct PlacementWorldRuntime {
                 cancel();
                 continue;
             }
+            harvestMs += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            sourceBytes += (pending.data.heights.heights.size() + pending.data.eco.weights.size()) *
+                           sizeof(float);
             if (!pending.hf.Upload(ctx, rg, pending.data.heights)) {
                 pending.Destroy(rg);
                 cancel();
@@ -2864,7 +3131,9 @@ struct PlacementWorldRuntime {
             bdas.heights = pending.hf.Address(ctx);
             PlacementDomainParams prm{};
             if (!FillScatterParams(tileLayer, pv, ecoView, bdas, prm) ||
-                !pending.params.Upload(ctx, rg, prm)) {
+                !pending.params.Upload(ctx, rg, prm, tileLayer.spline) ||
+                (tileLayer.spline && tileLayer.spline->settings().band &&
+                 !pending.field.Create(ctx, rg))) {
                 std::fprintf(stderr,
                              "[Placement] world tile {%d,%d} "
                              "scatter params refused; activation will retry\\n",
@@ -2956,6 +3225,10 @@ struct PlacementWorldRuntime {
                              pass.TileCountAddress(ctx, uint32_t(slot)),
                              at.params.Address(ctx),
                              push);
+            if (canopy)
+                push.flags |= 4u;
+            if (!at.field.logical.empty())
+                at.field.Rasterize(rg, scatter.hfProgram, at.params.logical, push);
             smvk::RenderPass& eval =
                 PlacementScatterPrograms::AddScatterPass(rg,
                                                          pass,
@@ -2963,6 +3236,8 @@ struct PlacementWorldRuntime {
                                                          {at.hf.heightsL},
                                                          at.params.logical,
                                                          "PlacementWorldScatter");
+            if (!at.field.logical.empty())
+                at.field.Hint(eval, false);
             ScatterEvalFrame& eFrame = rg.PassFrameData<ScatterEvalFrame>(eval);
             eFrame.program = &scatter.hfProgram;
             eFrame.push = push;
@@ -3017,6 +3292,14 @@ struct PlacementWorldRuntime {
             (void)slots.Finish(slot, a.key, slots.slots[size_t(slot)].generation);
             (void)system.PublishActivation(a.key, a.generation);
         }
+        if (acts.size() >= 16)
+            std::fprintf(
+                stderr,
+                "[Placement] activation tiles=%zu bytes=%zu harvest=%.3f ms total=%.3f ms\n",
+                acts.size(),
+                sourceBytes,
+                harvestMs,
+                std::chrono::duration<double, std::milli>(Clock::now() - beginTick).count());
     }
 
     // ---- THE CULL CHAIN (per view) -------------------------------------
@@ -3116,6 +3399,13 @@ struct PlacementWorldRuntime {
 
             smvk::RenderPass& cull = PlacementCullPrograms::AddCullPass(
                 rg, pass, uint32_t(s), vs, at.aliveL, renderViewsLogical);
+            if (ground[view].address) {
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                cull.AddBufferHint(ground[view].input, read);
+                cullPush.ground = ground[view].address;
+            }
             if (hizInfo && hizAddress && !hizLogical.empty()) {
                 smvk::BufferSyncRequest read{};
                 read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;

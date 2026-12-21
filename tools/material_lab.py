@@ -353,7 +353,7 @@ def run_reference(args, cases):
         if good:
             (folder / "reference.json").write_text(json.dumps({
                 "case_signature": case["signature"], "command": command,
-                "source": command[2], "backend": "Embree",
+                "source": command[2], "backend": "TinyBVH",
                 "reference_model": "engine_GI_metallic_roughness",
                 "exposure": args.exposure, "spp": args.spp,
                 "bounces": args.bounces}, indent=2) + "\n", encoding="utf-8")

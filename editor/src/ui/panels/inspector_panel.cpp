@@ -14,7 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
-#include "editor_node_plugs.h"
+#include "editor_node_flags.h"
 #include "editor_transform_trs.h"
 #include "modal_bindings.h"
 #include "ui/inspector/section_registry.h"
@@ -139,46 +139,22 @@ void EditorApp::DrawInspector() {
         case EditVerb::Rename:
             mark("Name", 1);
             break;
-        case EditVerb::SetStatic:
-            mark("Static", 1);
-            break;
-        case EditVerb::SetLightmap:
-            mark("Bake lightmaps", 1);
-            break;
-        case EditVerb::SetNoLightmap:
-            mark("Exclude lightmaps", 1);
-            break;
-        case EditVerb::SetDitherCloseup:
-            mark("Dither closeup", 1);
-            break;
-        case EditVerb::SetCastsVolumetricShadow:
-            mark("Volumetric shadow", 1);
-            break;
-        case EditVerb::SetIgnoreSdfBake:
-            mark("Ignore SDF bake", 1);
-            break;
-        case EditVerb::SetVisibility:
-            mark("Visibility", 1);
-            break;
         case EditVerb::AssignMaterial:
             mark("Material", 1);
             break;
         default:
+            for (const auto& flag : plugs::flags)
+                if (flag.edit == cmd.verb)
+                    mark(flag.plug.label.data(), 1);
             break;
         }
     }
     const std::string nodeName = ::tour::getNodeName(scene, int(node));
-    for (const auto& entry : {std::pair{tour::OverrideAttr::Visibility, "Visibility"},
-                              {tour::OverrideAttr::Material, "Material"},
-                              {tour::OverrideAttr::Lightmap, "Bake lightmaps"},
-                              {tour::OverrideAttr::NoLightmap, "Exclude lightmaps"},
-                              {tour::OverrideAttr::DitherCloseup, "Dither closeup"},
-                              {tour::OverrideAttr::Static, "Static"},
-                              {tour::OverrideAttr::VolumetricShadow, "Volumetric shadow"},
-                              {tour::OverrideAttr::IgnoreSdfBake, "Ignore SDF bake"}}) {
-        if (LastWideRuleFor(entry.first, nodeName))
-            mark(entry.second, 2);
-    }
+    for (const auto& flag : plugs::flags)
+        if (LastWideRuleFor(flag.rule, nodeName))
+            mark(flag.plug.label.data(), 2);
+    if (LastWideRuleFor(tour::OverrideAttr::Material, nodeName))
+        mark("Material", 2);
     const attr::ScopedOverrideLabels highlightedProperties(&provenance);
     if (m_selection.size() > 1)
         ImGui::TextDisabled("multi-select: %zu nodes (primary #%u)", m_selection.size(), node);
@@ -293,7 +269,9 @@ void EditorApp::DrawInspector() {
     {
         uint32_t receiveMask =
             node < scene.metadata.size() ? scene.metadata[node].lightLayerMask : 0xffffffffu;
-        if (ImGui::InputScalar("Receive light channels",
+        attr::LabelCell("Receive light channels", "32-bit hexadecimal channel mask");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputScalar("##Receive light channels",
                                ImGuiDataType_U32,
                                &receiveMask,
                                nullptr,
@@ -319,11 +297,13 @@ void EditorApp::DrawInspector() {
         ImGui::Separator();
         const char* tname = li->type == ::tour::SceneLight::Type::Directional ? "Directional (sun)"
                             : li->type == ::tour::SceneLight::Type::Spot      ? "Spot"
-                                                                        : "Point";
+                                                                              : "Point";
         ImGui::Text("Light: %s '%s'", tname, li->name.c_str());
         {
             uint32_t emitMask = li->layerMask;
-            if (ImGui::InputScalar("Emit light channels",
+            attr::LabelCell("Emit light channels", "32-bit hexadecimal channel mask");
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputScalar("##Emit light channels",
                                    ImGuiDataType_U32,
                                    &emitMask,
                                    nullptr,
@@ -622,135 +602,32 @@ void EditorApp::DrawInspector() {
     DrawExportSettingsSection(node);
 
     ImGui::SeparatorText("Node flags");
-    // Static subtree (transform freeze): the root mark affects the WHOLE
-    // tree (::tour::TransformHierarchy::staticRoot) — frozen transforms after the initial
-    // build (skip per-frame updates + BVH rebuilds) + mega-mesh collapse
-    // eligibility at cook.
-    {
-        bool self = node < scene.staticRoot.size() && scene.staticRoot[node] != 0;
-        if (attr::Check("Static",
-                        &self,
-                        "Transforms freeze after the initial build (skip "
-                        "per-frame updates + BVH rebuilds); cook may collapse "
-                        "the subtree into one block")) {
+    for (const auto& flag : plugs::flags) {
+        tour::plugs::Value local;
+        if (!tour::plugs::Read(scene, node, flag.plug.path, local))
+            continue;
+        bool value = local.boolean;
+        const bool lightmap = flag.edit == EditVerb::SetLightmap;
+        const bool excluded = lightmap && node < scene.noLightmap.size() && scene.noLightmap[node];
+        if (excluded)
+            value = false;
+        if (attr::Check(flag.plug.label.data(), &value, flag.help)) {
             EditCmd c{};
-            c.verb = EditVerb::SetStatic;
+            c.verb = flag.edit;
             c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
+            c.beforeFlag = local.boolean != flag.inverted;
+            c.afterFlag = value != flag.inverted;
             Do(c);
         }
-    }
-
-    // Lightmap participation: opt-IN (default off) + legacy opt-out.
-    // A mesh charts only when opted in here AND not excluded below.
-    {
-        bool self = node < scene.lightmap.size() && scene.lightmap[node] != 0;
-        if (attr::Check("Bake lightmaps",
-                        &self,
-                        "A mesh charts only when opted in here AND not "
-                        "excluded below")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetLightmap;
-            c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
-            Do(c);
+        if (lightmap) {
+            const bool effective =
+                tour::IsLightmapNode(scene, int(node)) && !tour::IsNoLightmapNode(scene, int(node));
+            if (effective != value)
+                ImGui::TextDisabled("Inherited bake setting: %s", effective ? "on" : "off");
         }
-    }
-    {
-        bool self = node < scene.noLightmap.size() && scene.noLightmap[node] != 0;
-        if (attr::Check("Exclude lightmaps",
-                        &self,
-                        "The legacy opt-out; the opt-in above is still "
-                        "required")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetNoLightmap;
-            c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
-            Do(c);
-        }
-    }
-
-    // Dither on camera closeup (subtree flag; the GPU fade is LIVE — per
-    // frame, per draw, no rebake needed: the renderer re-resolves the flag
-    // every frame, so a checkbox toggle reflects on the next frame).
-    {
-        bool self = node < scene.ditherCloseup.size() && scene.ditherCloseup[node] != 0;
-        if (attr::Check("Dither closeup",
-                        &self,
-                        "1 m fully hidden .. 8 m solid, screen-door fade from "
-                        "the subtree anchor; LIVE per frame (no rebake)")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetDitherCloseup;
-            c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
-            Do(c);
-        }
-    }
-
-    // Volumetric-shadow caster mark (SELF flag - the coarse fog tile):
-    // the dedicated god-ray shadow pass renders ONLY flagged meshes
-    // (large occluders). Live per frame (the renderer re-resolves the
-    // flag each frame via the CastVolumetricShadow iterator bit).
-    {
-        bool self = ::tour::IsCastsVolumetricShadowNode(scene, int(node));
-        if (attr::Check("Volumetric shadow",
-                        &self,
-                        "Large occluders only (buildings, roofs, walls, "
-                        "cliffs): the coarse fog-shadow tile; small props and "
-                        "foliage belong to the surface CSM's detail. LIVE per "
-                        "frame.")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetCastsVolumetricShadow;
-            c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
-            Do(c);
-        }
-    }
-
-    // Static-SDF bake opt-out (SELF flag - per mesh node): flagged nodes'
-    // meshes are excluded from the mesh-local .geometry.sdf sidecar. Bake-
-    // time only (takes effect on the next cook), thin features that smear
-    // into voxel columns.
-    {
-        bool self = ::tour::IsIgnoreSdfBakeNode(scene, int(node));
-        if (attr::Check("Ignore SDF bake",
-                        &self,
-                        "Exclude this mesh from the static-SDF sidecar bake "
-                        "(thin features — poles, railings — that smear into "
-                        "voxel columns). Takes effect on the next cook.")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetIgnoreSdfBake;
-            c.node = node;
-            c.afterFlag = self;
-            c.beforeFlag = !self;
-            Do(c);
-        }
-    }
-
-    // Visibility is an ordinary editable property, not a separate
-    // override-summary subsection.
-    {
-        bool visible = !::tour::IsHiddenNode(scene, int(node));
-        if (attr::Check("Visibility",
-                        &visible,
-                        "Effective visibility is inherited from ancestors; "
-                        "local values take precedence over wide rules")) {
-            EditCmd c{};
-            c.verb = EditVerb::SetVisibility;
-            c.node = node;
-            c.afterFlag = !visible;
-            c.beforeFlag = visible;
-            Do(c);
-        }
-        if (HasLocalOverride(node, tour::OverrideAttr::Visibility)) {
-            if (ImGui::SmallButton("Clear local visibility override"))
-                ClearLocalOverrides(node, tour::OverrideAttr::Visibility);
-        }
+        if (flag.edit == EditVerb::SetVisibility && HasLocalOverride(node, flag.rule) &&
+            ImGui::SmallButton("Clear local visibility override"))
+            ClearLocalOverrides(node, flag.rule);
     }
 
     // Environment participation is a regular editor property like Static.
@@ -795,35 +672,9 @@ void EditorApp::DrawInspector() {
                               group);
                 attr::Readonly("Heightmap", hm);
             }
-            attr::Enum("Brush",
-                       &m_paintOp,
-                       "Raise\0Lower\0Flatten\0Smooth\0Rake\0",
-                       "The height paint operation");
-            attr::Float(
-                "Radius", &m_paintRadius, 0.25f, 0.5f, 256.0f, "%.1f", "The brush radius (m)");
-            attr::Float("Strength",
-                        &m_paintStrength,
-                        0.01f,
-                        0.01f,
-                        64.0f,
-                        "%.2f",
-                        "The per-stamp height delta scale");
-            ImGui::Checkbox("Pen pressure to strength", &m_penPressureToStrength);
-            ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius", &m_penPressureToRadius);
-            DrawBrushPresetControls(false);
-            if (attr::Check("Paint mode",
-                            &m_paintTerrain,
-                            "While on, a mouse or pen in a 3D viewport paints the "
-                            "selected terrain instead of picking. Each stamp "
-                            "is one undoable command; paint persists as tour "
-                            "terrainPaint verbs (deterministic replay).")) {
-                if (m_paintTerrain)
-                    m_paintScatter = false;
-                // (The old "surface the Terrain toolbar tab" hint went
-                // with the tabs — the paint cluster is ALWAYS in the
-                // top toolbar's Terrain section now.)
-            }
+            bool paint = m_tool == Tool::Sculpt;
+            if (attr::Check("Sculpt", &paint, "Use the brush on this terrain group"))
+                ActivateTool(paint ? Tool::Sculpt : Tool::Select);
         }
     }
 
@@ -907,9 +758,7 @@ void EditorApp::DrawInspector() {
              EditVerb::AttachTriggerVolume,
              tour::FindTriggerVolume(scene, node) != nullptr},
             {"GI Volume", EditVerb::AttachGiVolume, FindGiVolume(scene, node) != nullptr},
-            {"Audio Room",
-             EditVerb::AttachAudioRoom,
-             tour::FindAudioRoom(scene, node) != nullptr},
+            {"Audio Room", EditVerb::AttachAudioRoom, tour::FindAudioRoom(scene, node) != nullptr},
         };
         bool any = false;
         for (const ComponentChoice& choice : choices) {

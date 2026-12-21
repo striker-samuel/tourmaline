@@ -44,6 +44,13 @@
 
 namespace smvk::project {
 
+// The writer-only preparation used by ids and build under ProjectBuildSession.
+// Derives missing scene geometry before strict resolution. ResolveRecipe stays read-only.
+bool PrepareRecipePlan(const Project& project,
+                       const ProjectRecipe& recipe,
+                       BuildPlan& out,
+                       std::string& err);
+
 bool ResolveRecipe(const Project& project,
                    const ProjectRecipe& recipe,
                    BuildPlan& out,

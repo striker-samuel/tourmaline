@@ -200,6 +200,15 @@ float3 SanitizeHdr(float3 c)
     return clamp(c, float3(0.0f, 0.0f, 0.0f), float3(kMaxFiniteHalf, kMaxFiniteHalf, kMaxFiniteHalf));
 }
 
+// A very bright emitter may exceed the screen-space firefly cap in only
+// one channel. Apply the same gain to all channels to preserve its hue in
+// reflected and bounced light, including the temporal history.
+float3 LimitScreenRadiance(float3 color, float peak)
+{
+    float3 c = SanitizeHdr(color);
+    return c * (peak / max(peak, max(c.r, max(c.g, c.b))));
+}
+
 // -------------------------------------------------------------------------
 // Dithered (screen-door) transparency for AlphaMode::Blend materials.
 // Opaque pipeline state (depth write on, blending off); pixels are kept
@@ -364,6 +373,7 @@ float MaterialChannelSample(float4 rgba, int channel)
 #define MATERIAL_RECEIVE_CONTACT_SHADOWS (1u << 0)
 #define MATERIAL_CLOTH_SHEEN           (1u << 1)
 #define MATERIAL_SKIN_DUAL_LOBE        (1u << 2)
+#define MATERIAL_VEGETATION           (1u << 3)
 
 struct MaterialsBuffer
 {
@@ -739,6 +749,20 @@ struct GiVolumeStatsBuffer
     uint pad[15];       // 68 128-byte round
 };
 
+struct CloudLayerParams
+{
+    uint cloudCoverage;
+    uint cloudShape;
+    float cloudUvScale;
+    float storm;
+    float2 wind;
+    float lowerY;
+    float upperY;
+    float2 cloudUvBias;
+    uint clampSampler;
+    uint pad;
+};
+
 struct FrameUniforms
 {
     float4x4 view;
@@ -1075,6 +1099,7 @@ uint decalCount;                                         // 776 0 = decals off
     uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
     uint diffusePad;                                       // 3540
     uint64_t diffuseGrid;                                  // 3544 per-flight SH9, 0 = absent
+    CloudLayerParams clouds;                               // 3552 shared by terrain and sky
 };
 
 // Deferred-shadow push constants + shared helpers (needs FrameUniforms

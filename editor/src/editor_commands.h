@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "scene_terrain.h"
 #include <Engine/Placement/brush_tip.h>
 // Editor CRUD command stack (Maya-style): every scene edit is a command
 // with an exact inverse, giving unlimited undo/redo. The stack IS the
@@ -21,6 +22,7 @@
 
 // ::tour::SceneAudioSource (the ::tour::AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
+#include <Engine/Camera/physical_camera.h>
 #include <Engine/Scene/scene_payloads.h>
 
 namespace editor {
@@ -219,6 +221,7 @@ struct EditCmd {
     glm::vec4 beforeVec4{0.0f};
     double beforeNum = 0.0;
     bool beforeFlag = false, afterFlag = false;
+    bool beforeExclusion = false;         // exact undo of enabling a legacy-excluded lightmap
     uint32_t beforeMaterial = UINT32_MAX; // AssignMaterial undo (world idx)
     uint32_t beforeParent = UINT32_MAX;   // Parent undo (world id)
     // CreateLight payload (live-world domain: type 1 = point, 2 = spot;
@@ -272,7 +275,8 @@ struct EditCmd {
     // name in afterText, parent in node2):
     glm::vec3 camRot{0.0f};     // local rotation degrees (editor convention)
     uint32_t camProjection = 0; // 0 = perspective, 1 = orthographic
-    float camFovY = 50.0f;      // perspective vertical fov (deg)
+    tour::PhysicalCamera camLens;
+    float camFovY = 50.0f; // perspective vertical fov (deg)
     float camNear = 0.1f;
     float camFar = 1000.0f;
     float camOrthoHalfH = 10.0f; // ortho half-height (m)
@@ -350,6 +354,7 @@ struct EditCmd {
     // sample box (row-major, x-major within rows), captured at first
     // forward execution and reused by undo. Box coords are inclusive
     // global-grid sample indices.
+    std::vector<TerrainChange> landscapePatch;
     std::string terrainOp;
     tour::brush::Tip terrainTip;
     std::vector<float> terrainBefore;

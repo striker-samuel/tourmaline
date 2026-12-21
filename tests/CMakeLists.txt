@@ -576,7 +576,7 @@ set_target_properties(TourTests PROPERTIES
 
 add_test(NAME tour_tests COMMAND TourTests)
 
-# Fixture light-cookie baking (Embree ray-sampled spot cookie -> .texture
+# Fixture light-cookie baking (TinyBVH ray-sampled spot cookie -> .texture
 # asset -> cluster pool -> cookie-uri resolution). Links source_import for the
 # shared smvk::assets texture library the bake writes through.
 project(LightCookieTests)
@@ -1353,9 +1353,8 @@ add_dependencies(ProjectPipelineTests Cook GiBaker Pak)
 # contributor's machine) cooks + publishes the content-addressed paks
 # + the game.tapp manifest; then the deployment halves run headless
 # IN-PROCESS: DeployCheck (pak VerifyAll + content-addressed digest)
-# over every published pak, the deployed catalog fingerprint vs the
-# runtime fold (the compiled-catalog contract GameProject.exe checks at
-# boot), every VFS-servable [ids] row reading its bytes, and a scene
+# over every published pak, pre-cook identities checked against the
+# runtime registry, every VFS-servable row reading its bytes, and a scene
 # load through the public clusterLoader seam. The GameProject EXE
 # itself compiles in every top-level configure (CI build verification
 # covers that leg); its GPU launch stays dev-side (golden_capture).
@@ -1376,6 +1375,7 @@ target_include_directories(ProjectE2eTests
 
 target_link_libraries(ProjectE2eTests
 	PRIVATE
+		project_pipeline
 		engine
 		artifact_cache
 )
@@ -1388,7 +1388,10 @@ add_test(NAME project_e2e_tests COMMAND ProjectE2eTests)
 
 # Project.exe (the CLI under test) + the stage tools it spawns are
 # build prerequisites, not runtime finds.
-add_dependencies(ProjectE2eTests Project Cook GiBaker Pak)
+add_dependencies(ProjectE2eTests Project Cook GiBaker Pak EngineScene_shaderpak)
+
+# Build a second, independent consumer against actual generated headers.
+include(project_catalog_fixture.cmake)
 
 # SDL3 is linked PUBLIC via engine: stage the DLL next to each test exe.
 tourmaline_stage_sdl3(AssetTests)
@@ -1908,3 +1911,10 @@ target_include_directories(GpuSceneLeafBakeTests PRIVATE ${CMAKE_SOURCE_DIR}/eng
 target_compile_features(GpuSceneLeafBakeTests PRIVATE cxx_std_20)
 set_target_properties(GpuSceneLeafBakeTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME gpu_scene_leaf_bake_tests COMMAND GpuSceneLeafBakeTests)
+
+# Declarative editor layout is CPU-only, including nested component tests.
+add_executable(EditorLayoutTests test_editor_layout.cpp
+    ${CMAKE_SOURCE_DIR}/editor/src/ui/layout.cpp)
+target_include_directories(EditorLayoutTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/editor/src ${CMAKE_SOURCE_DIR}/external/clay)
+add_test(NAME editor_layout_tests COMMAND EditorLayoutTests)

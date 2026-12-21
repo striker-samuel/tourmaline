@@ -107,7 +107,90 @@ void panelGesture(const fs::path& dir) {
     check(panel.cancel(), "escape cancels active gesture");
     frame(440, false);
     check(panel.save() && !panel.dirty(), "save through panel");
+    ImGui::NewFrame();
+    ImGui::Begin("World Channels");
+    check(panel.bindScene(fs::absolute(dir)), "channel view shares the map source");
+    panel.channelControls({0, 0});
+    panel.paint({-50, 60}, 1, 1, false);
+    panel.finishViewport(false);
+    check(panel.dirty(), "viewport channel gesture modifies the shared source");
+    auto* bound = panel.bound(fs::absolute(dir));
+    bound->undo();
+    check(!panel.dirty(), "a single undo restores all viewport dabs");
+    panel.paint({-50, 60}, 1, 1, false);
+    panel.finishViewport(true);
+    check(!panel.dirty(), "viewport cancel restores touched tiles");
+    ImGui::End();
+    ImGui::Render();
     ImGui::DestroyContext();
+}
+
+void indexedPaint(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    Document d;
+    d.load(dir);
+    d.ecotopes.rows.push_back({"Marsh", 0, 255});
+    d.ecotopes.rows.push_back({"Dry ridge", 255, 0});
+    const glm::vec2 p(-65.5f, -20.5f);
+    Brush brush;
+    brush.radius = 8;
+    brush.flow = brush.hardness = 1;
+    brush.channels.first = 3;
+    brush.channels.second = 4;
+    brush.channels.blend = 0.25f;
+    d.stroke(p, brush);
+    d.finish();
+    const auto mix = d.painted(p);
+    check(mix.index[0] == 3 && mix.index[1] == 4 && mix.weight[0] == 191 && mix.weight[1] == 64,
+          "paint two palette IDs with normalized weights");
+    check(d.sample(p) == Pixel(64, 77, 191, 255), "resolve IDs without averaging ordinal numbers");
+    std::vector<std::vector<uint8_t>> masks(4);
+    std::vector<uint64_t> revisions;
+    std::vector<uint32_t> changed;
+    auto publish = [&]() { return d.publish(masks, d.resolution, revisions, changed); };
+    check(publish() == 4 && publish() == 0, "initialize indexed preview");
+    auto old = masks;
+    d.ecotopes.rows[3].wetland = 100;
+    check(publish() == 1 && changed.front() == 0 && masks != old,
+          "repaint only tiles using edited row");
+    check(d.sample(p) == Pixel(64, 77, 75, 255) && d.painted(p) == mix, "row edit keeps indices");
+    d.save();
+    Document fresh;
+    fresh.load(dir);
+    check(fresh.ecotopes == d.ecotopes && fresh.painted(p) == mix && fresh.sample(p) == d.sample(p),
+          "round trip table and IDs");
+    smvk::terrain::TerrainHField terrain;
+    std::vector<std::vector<uint8_t>> source;
+    LoadTerrainSource(dir, terrain, source);
+    check(masks == source, "cold editor preview matches incremental tile uploads");
+    d.undo();
+    check(!d.painted(p).Total() && publish() == 1, "undo across palette edits");
+    d.redo();
+    check(d.painted(p) == mix && publish() == 1 && masks == source, "redo uses current palette");
+    brush.channels.first = 31;
+    d.stroke(p, brush);
+    d.finish();
+    check(!d.dirtyCount(), "unavailable preset row cannot overwrite paint");
+    auto bytes = EcotopeTable::Read(dir);
+    const auto reject = [&](auto bad) {
+        try {
+            EcotopeTable::Decode(bad, 2, 256, [](unsigned, auto) {});
+            return false;
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+    };
+    bytes.pop_back();
+    check(reject(bytes), "truncated palette rejected");
+    std::ofstream(dir / EcotopeTable::File, std::ios::binary) << "external";
+    bool refused = false;
+    try {
+        d.save();
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    check(refused, "protect external table edits");
 }
 
 void test(const fs::path& dir) {
@@ -121,14 +204,35 @@ void test(const fs::path& dir) {
     b.radius = 6;
     b.hardness = 1;
     b.flow = 1;
+    std::vector<std::vector<uint8_t>> masks(4);
+    std::vector<uint64_t> revisions;
+    auto profile = d.resolution;
+    profile.overrides[size_t(tour::worldchannels::Surface::Density)] =
+        tour::worldchannels::Resolution::Quarter;
+    std::vector<uint32_t> changed;
+    auto publish = [&]() { return d.publish(masks, profile, revisions, changed); };
+    d.stroke({0, 0}, b);
+    check(publish() == 4 && changed.size() == 4 && d.drawing(), "preview across tile seams");
+    const auto first = masks;
+    d.breakSegment();
+    check(d.drawing() && !d.lastHit(), "interrupted segment retains the undo gesture");
+    d.stroke({3, 0}, b);
+    check(publish() && masks != first && !publish(), "preview repeated dabs on the same tile");
+    d.cancel();
+    check(publish() == 4 && !d.dirtyCount(), "cancel republishes all original tiles");
     d.stroke({0, 0}, b);
     d.finish();
     check(d.dirtyCount() == 4, "cross both tile seams");
+    check(publish() == 4 && masks[0].size() == profile.MaskBytes(256) && !publish(),
+          "publish changed mask revisions once with mixed resolutions");
+    const auto painted = masks;
     check(d.sample({0, 0}) == Pixel(0, 77, 0, 0), "preserve holes");
     check(d.sample({-1, -1}) == Pixel(0, 77, 255, 255), "wetland with placement preserved");
     d.undo();
     check(d.dirtyCount() == 0 && d.canRedo(), "undo seam stroke");
+    check(publish() == 4 && masks != painted, "undo republishes original mask bytes");
     d.redo();
+    check(publish() == 4 && masks == painted, "redo restores packed bytes exactly");
     d.save();
     check(!d.dirtyCount(), "clean on save");
     Document loaded;
@@ -136,6 +240,8 @@ void test(const fs::path& dir) {
     check(loaded.sample({1, -1}) == Pixel(0, 77, 255, 255), "reopen");
     d.undo();
     check(d.dirtyCount() == 4, "undo past save");
+    revisions.clear();
+    check(publish() == 4 && masks != painted, "new scene sees shared undo since last save");
     d.redo();
     b.mode = Mode::Restore;
     d.stroke({0, 0}, b);
@@ -255,8 +361,10 @@ int main(int argc, char** argv) {
     int result = 0;
     try {
         test(dir);
-        fixture(dir);
-        panelGesture(dir);
+        indexedPaint(dir / "palette");
+        fs::create_directory(dir / "panel");
+        fixture(dir / "panel");
+        panelGesture(dir / "panel");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

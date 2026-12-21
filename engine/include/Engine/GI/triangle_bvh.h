@@ -2,24 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// Triangle-level BVH for the GI baker: raycasting (primary/shadow rays) and
-// closest-point distance queries (probe placement / relocation / brick
-// refinement). Embree (external/embree) is THE transport backend — a hard
-// dependency: the ray/occlusion traversal is unconditional, and an Embree
-// device/scene failure is fatal (never a fallback). The engine's Utils/bvh.h
-// is a mesh-AABB BVH for CPU frustum culling; GI needs triangle-accurate
-// intersection, so this is a separate, CPU-only acceleration structure (no
-// GPU use). The builtin binned-SAH nodes below stay ONLY for the cold
-// point-distance query (ClosestDistance — Embree has no triangle
-// closest-point query).
-//
+// CPU triangle queries for GI, light cookies and reference rendering.
+// One TinyBVH owns the topology for ray, visibility and distance queries.
 // Conventions:
 //  - Rays are two-sided (no backface culling): rooms and thin geometry must
 //    be hit from both sides; the caller flips the geometric normal to face
 //    the incoming ray for shading.
 //  - ClosestDistance returns the unsigned distance to the closest point on
-//    any triangle (0 when inside solid geometry; a signed test is the
-//    caller's job, e.g. via ray-crossing parity).
+//    any triangle (use ray parity for a signed test).
 
 #include <cmath>
 #include <cstdint>
@@ -32,13 +22,11 @@
 namespace tour {
 // (self-sufficient: no smvk types referenced - no bridge needed)
 
+namespace detail {
+struct TriangleAcceleration;
+}
 class TriangleBvh {
   public:
-    // All five specials declared here, defined out-of-line (triangle_bvh.cpp):
-    // the unique_ptr<EmbreeContext> member is incomplete in this header,
-    // and an inline-defaulted special (MSVC instantiates a defaulted ctor
-    // with its exception-cleanup path in every using TU) drags
-    // ~unique_ptr — and its incomplete-type delete — into foreign TUs.
     TriangleBvh();
     ~TriangleBvh();
     TriangleBvh(const TriangleBvh&) = delete;
@@ -53,9 +41,7 @@ class TriangleBvh {
     };
 
     // Triangles are consumed as a prebuilt vertex + index soup; `triCount`
-    // is indices.size() / 3. Triangle k uses indices[3k..3k+2]. Builds BOTH
-    // the builtin binned-SAH nodes (for ClosestDistance) and the Embree
-    // scene (for Raycast/AnyHit) — Embree is the ONLY transport.
+    // is indices.size() / 3. Triangle k uses indices[3k..3k+2].
     void Build(std::span<const glm::vec3> positions, std::span<const uint32_t> indices);
 
     bool Empty() const {
@@ -65,17 +51,8 @@ class TriangleBvh {
         return triCount_;
     }
 
-    // Vertex positions of triangle k (k = original triangle index into
-    // the build soup; the BVH reorder table triIndices_ is resolved by
-    // the CALLER — traversal passes triIndices_[slot], direct users pass
-    // k itself. Never index triIndices_ here: doing so applies the
-    // reorder twice and shades/traces the wrong triangle).
-    void TriangleVertices(uint32_t k, glm::vec3& v0, glm::vec3& v1, glm::vec3& v2) const {
-        const uint32_t i = k * 3;
-        v0 = positions_[indices_[i + 0]];
-        v1 = positions_[indices_[i + 1]];
-        v2 = positions_[indices_[i + 2]];
-    }
+    // Triangle IDs always address the original index soup.
+    void TriangleVertices(uint32_t k, glm::vec3& v0, glm::vec3& v1, glm::vec3& v2) const;
 
     glm::vec3 TriangleNormal(uint32_t k) const {
         glm::vec3 v0, v1, v2;
@@ -104,36 +81,7 @@ class TriangleBvh {
     float ClosestDistance(const glm::vec3& point, glm::vec3* outClosestPoint = nullptr) const;
 
   private:
-    // 40-byte node: padded float[4] AABB rows. Leaf: leftFirst = first
-    // triangle index, triCount > 0. Inner: leftFirst = left child index
-    // (right = left + 1), triCount = 0.
-    struct Node {
-        float aabbMin[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        float aabbMax[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        uint32_t leftFirst = 0;
-        uint32_t triCount = 0;
-    };
-    static_assert(sizeof(Node) == 40);
-
-    void BuildNode(uint32_t nodeIndex, uint32_t first, uint32_t count, uint32_t depth);
-    bool Split(uint32_t first, uint32_t count, uint32_t& axis, float& splitPos, uint32_t& mid);
-    void UpdateNodeBounds(Node& node, uint32_t first, uint32_t count);
-
-    std::vector<glm::vec3> positions_;
-    std::vector<uint32_t> indices_;    // original soup
-    std::vector<uint32_t> triIndices_; // BVH-ordered triangle indirections
-    std::vector<Node> nodes_;
-    uint32_t usedNodes_ = 0;
+    std::unique_ptr<detail::TriangleAcceleration> tree_;
     uint32_t triCount_ = 0;
-    glm::vec3 boundsMin_{0.0f};
-    glm::vec3 boundsMax_{0.0f};
-    // Embree traversal state (the transport backend, always built): shares
-    // positions_/indices_ zero-copy (rtcSetSharedGeometryBuffer — the
-    // vectors are stable after Build, so the device pointers stay valid for
-    // the BVH's lifetime). Forward-declared so this header never includes
-    // embree.h (engine targets build without it).
-    struct EmbreeContext;
-    std::unique_ptr<EmbreeContext> embree_;
 };
-
 } // namespace tour

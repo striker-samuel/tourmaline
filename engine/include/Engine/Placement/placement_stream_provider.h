@@ -33,9 +33,10 @@ class PlacementStreamProvider final : public tour::worldpartition::IWorldStreamP
 
     // A disabled/missing placement layer must never publish stale requests.
     // Bounds are the authoritative world heightfield's XZ rectangle.
-    void SetFrameSource(bool enabled, const glm::vec4& worldBounds) {
+    void SetFrameSource(bool enabled, const glm::vec4& worldBounds, double radiusLimit = 0) {
         enabled_ = enabled && worldBounds.z > worldBounds.x && worldBounds.w > worldBounds.y;
         bounds_ = worldBounds;
+        radiusLimit_ = radiusLimit;
     }
 
     const char* ProviderName() const override {
@@ -57,7 +58,8 @@ class PlacementStreamProvider final : public tour::worldpartition::IWorldStreamP
             if (!(in.radiusMeters > 0.0) || !std::isfinite(in.radiusMeters) ||
                 !std::isfinite(in.position.x) || !std::isfinite(in.position.z))
                 continue;
-            const double r = in.radiusMeters;
+            const double r =
+                radiusLimit_ > 0 ? std::min(in.radiusMeters, radiusLimit_) : in.radiusMeters;
             // Clip in double precision before converting to the placement
             // runtime's float rectangles. WorldPartition retains the
             // authoritative double-precision interest coordinates.
@@ -123,6 +125,7 @@ class PlacementStreamProvider final : public tour::worldpartition::IWorldStreamP
     };
     bool enabled_ = false;
     bool committed_ = false;
+    double radiusLimit_ = 0;
     glm::vec4 bounds_{0.0f};
     std::vector<glm::vec4> rects_;
     std::vector<RequestMetadata> metadata_;

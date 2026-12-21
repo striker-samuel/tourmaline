@@ -35,7 +35,10 @@
 #include "vertex_pack.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_ground.hlsli"
 #include "gpu_platform.hlsli"
+#include "double_float.hlsli"
+#include "vegetation_wind.hlsli"
 
 // VS debug re-test bit (PlacementVsPush.cullFlags): re-run the legacy
 // guard-based frustum test and collapse failures (compare switch only).
@@ -47,13 +50,16 @@ struct PlacementVsMainPush
     // addresses, 192 bytes); the tail below is what the app pushes at
     // offset 192 (see kPlacementVsPushOffset).
     float4x4 _pad0;
-    float4x4 _pad1;
+    GPU_PTR_READ(FrameUniforms) frameUniforms;         // 64
+    uint2 _pad1;
+    float4 _padLights[3];
     float4x4 _pad2;
     GPU_PTR_READ(PlacementVisibleBuffer) visible;     // 192
     GPU_PTR_READ(PlacementInstanceBuffer) instances;   // 200
     GPU_PTR_READ(RenderViewBuffer) renderViews;       // 208
     uint renderViewIndex;  // 216
     uint cullFlags;        // 220 (debug re-test switch; 0 = trust the chain)
+    uint64_t ground;       // 224 per-flight terrain surface
 };
 
 GPU_PUSH(PlacementVsMainPush, pcPV);
@@ -102,6 +108,7 @@ VSOut mainVS(VSIn IN)
     // degenerate-collapse waste of the pre-chain VS is gone).
     uint source = pcPV.visible.Get().v[idx];
     PlacementRenderInstance inst = pcPV.instances.Get().items[source];
+    inst.position.y = PlacementGroundY(pcPV.ground, inst.position);
 
     // DEBUG compare switch (PLACEMENT_CULL_DEBUG_RETEST): the legacy
     // guard-based conservative frustum re-test, kept while the chain is
@@ -150,6 +157,12 @@ VSOut mainVS(VSIn IN)
     model[3] = float4(0.0f, 0.0f, 0.0f, 1.0f);
 
     float4 world = mul(model, float4(IN.position, 1.0f));
+    bool canopy = (pcPV.cullFlags & 0x80000000u) != 0u;
+    if (canopy) {
+        float3 eye = pcPV.frameUniforms.Get().cameraPos.xyz;
+        world.xyz = eye + VegetationWind(world.xyz - eye, eye, pcPV.frameUniforms.Get().time,
+                                         IN.color.rg, sx);
+    }
     OUT.worldPos = world.xyz;
     float4x4 viewProj =
         pcPV.renderViews.Get().views[pcPV.renderViewIndex].m_viewProjectionMatrix;
@@ -157,7 +170,7 @@ VSOut mainVS(VSIn IN)
 
     // Per-vertex authored tint (grass dark-root / bright-tip gradient,
     // flowers, stones); the previous hardcoded white discarded it.
-    OUT.color = IN.color.rgb;
+    OUT.color = canopy ? float3(-1, 0, (inst.customB & 255u) / 255.0f) : IN.color.rgb;
     OUT.uv = IN.uv;
     OUT.lightmapUv = float2(0.0f, 0.0f);
     OUT.lmChunk = 0xFFFFFFFFu;

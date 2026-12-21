@@ -12,6 +12,7 @@
 // rule's value (later locals are never clobbered).
 
 #include "editor_app.h"
+#include "editor_node_flags.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -29,26 +30,12 @@ namespace {
 
 bool SameAttr(editor::EditVerb verb, tour::OverrideAttr attr) {
     using tour::OverrideAttr;
-    switch (verb) {
-    case editor::EditVerb::SetVisibility:
-        return attr == OverrideAttr::Visibility;
-    case editor::EditVerb::AssignMaterial:
-        return attr == OverrideAttr::Material;
-    case editor::EditVerb::SetNoLightmap:
-        return attr == OverrideAttr::NoLightmap;
-    case editor::EditVerb::SetLightmap:
-        return attr == OverrideAttr::Lightmap;
-    case editor::EditVerb::SetDitherCloseup:
-        return attr == OverrideAttr::DitherCloseup;
-    case editor::EditVerb::SetStatic:
-        return attr == OverrideAttr::Static;
-    case editor::EditVerb::SetCastsVolumetricShadow:
-        return attr == OverrideAttr::VolumetricShadow;
-    case editor::EditVerb::SetIgnoreSdfBake:
-        return attr == OverrideAttr::IgnoreSdfBake;
-    default:
-        return false;
-    }
+    for (const auto& flag : plugs::flags)
+        if (verb == flag.edit)
+            return attr == flag.rule;
+    return (verb == EditVerb::AssignMaterial && attr == OverrideAttr::Material) ||
+           (verb == EditVerb::SetNoLightmap && attr == OverrideAttr::NoLightmap) ||
+           (verb == EditVerb::SetIgnoreSdfBake && attr == OverrideAttr::IgnoreSdfBake);
 }
 
 // Photoshop-style layer eyeball drawn with raw draw-list primitives (the
@@ -105,13 +92,11 @@ bool EditorApp::HasLocalPlugOverride(uint32_t node, const std::string& plug) con
         if (c.node != node)
             continue;
         using EV = EditVerb;
-        if ((plug == "node.visibility" && c.verb == EV::SetVisibility) ||
-            (plug == "node.static" && c.verb == EV::SetStatic) ||
-            (plug == "node.material" && c.verb == EV::AssignMaterial) ||
-            (plug == "node.lightmap" && c.verb == EV::SetLightmap) ||
+        for (const auto& flag : plugs::flags)
+            if (plug == flag.plug.path && c.verb == flag.edit)
+                return true;
+        if ((plug == "node.material" && c.verb == EV::AssignMaterial) ||
             (plug == "node.noLightmap" && c.verb == EV::SetNoLightmap) ||
-            (plug == "node.ditherCloseup" && c.verb == EV::SetDitherCloseup) ||
-            (plug == "node.volumetricShadow" && c.verb == EV::SetCastsVolumetricShadow) ||
             (plug == "node.ignoreSdfBake" && c.verb == EV::SetIgnoreSdfBake))
             return true;
         if (c.verb == EV::SetGiVolumeAttr &&
@@ -233,15 +218,14 @@ void EditorApp::ApplyOverrideRule(OverrideRule& r) {
     int touched = 0;
     for (uint32_t n : hits) {
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
-                                                     : HasLocalOverride(n, r.attr))
+                                               : HasLocalOverride(n, r.attr))
             continue; // local wins: never touch
         OverrideApplied a{};
         a.node = n;
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
-            if (!tour::plugs::Read(scene, n, r.plug, before) ||
-                before == r.value ||
+            if (!tour::plugs::Read(scene, n, r.plug, before) || before == r.value ||
                 !tour::plugs::Write(scene, n, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
@@ -371,13 +355,12 @@ void EditorApp::UnapplyOverrideRule(OverrideRule& r) {
         if (n >= scene.hierarchy.size())
             continue;
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(n, r.plug)
-                                                     : HasLocalOverride(n, r.attr))
+                                               : HasLocalOverride(n, r.attr))
             continue; // a local owns this node now: never clobber
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value current;
-            if (tour::plugs::Read(scene, n, r.plug, current) &&
-                current == r.value &&
+            if (tour::plugs::Read(scene, n, r.plug, current) && current == r.value &&
                 tour::plugs::Write(scene, n, r.plug, it->beforeValue))
                 RefreshNodeDrawState(n);
             break;
@@ -517,10 +500,10 @@ bool EditorApp::AddOverrideRule(tour::OverrideAttr attr,
     const OverrideRule& back = m_overrideRules.back();
     Log("Override #" + std::to_string(back.id) + " added (" +
         tour::DescribeOverride(tour::OverrideRule{.attr = back.attr,
-                                                              .pattern = back.pattern,
-                                                              .flag = back.flag,
-                                                              .material = 0,
-                                                              .enabled = back.enabled}) +
+                                                  .pattern = back.pattern,
+                                                  .flag = back.flag,
+                                                  .material = 0,
+                                                  .enabled = back.enabled}) +
         ", matched " + std::to_string(back.lastMatches) + " nodes, wrote " +
         std::to_string(back.applied.size()) + ").");
     AutosaveTour();
@@ -711,7 +694,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         if (!r.enabled || r.pattern.empty())
             continue;
         if (r.attr == tour::OverrideAttr::Plug ? HasLocalPlugOverride(node, r.plug)
-                                                     : HasLocalOverride(node, r.attr))
+                                               : HasLocalOverride(node, r.attr))
             continue; // a local still owns it
         bool already = false;
         for (const auto& a : r.applied)
@@ -737,8 +720,7 @@ void EditorApp::ReassertWideOverrides(uint32_t node) {
         switch (r.attr) {
         case tour::OverrideAttr::Plug: {
             tour::plugs::Value before;
-            if (!tour::plugs::Read(scene, node, r.plug, before) ||
-                before == r.value ||
+            if (!tour::plugs::Read(scene, node, r.plug, before) || before == r.value ||
                 !tour::plugs::Write(scene, node, r.plug, r.value))
                 break;
             a.beforeValue = std::move(before);
@@ -988,16 +970,12 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
         statusRow("Material", OverrideAttr::Material, buf);
     }
     {
-        const bool eff = ::tour::IsNoLightmapNode(scene, int(node));
-        statusRow("Lightmap", OverrideAttr::NoLightmap, eff ? "excluded" : "baked");
-    }
-    {
-        const bool eff = ::tour::IsDitherCloseupNode(scene, int(node));
-        statusRow("Dither", OverrideAttr::DitherCloseup, eff ? "on" : "off");
-    }
-    {
-        const bool eff = ::tour::IsIgnoreSdfBakeNode(scene, int(node));
-        statusRow("SDF", OverrideAttr::IgnoreSdfBake, eff ? "excluded" : "baked");
+        const bool eff =
+            tour::IsLightmapNode(scene, int(node)) && !tour::IsNoLightmapNode(scene, int(node));
+        statusRow("Bake lightmaps", OverrideAttr::Lightmap, eff ? "on" : "off");
+        statusRow("Dither",
+                  OverrideAttr::DitherCloseup,
+                  tour::IsDitherCloseupNode(scene, int(node)) ? "on" : "off");
     }
     // ---- which wide rules touch this node (evaluated-state debugging) ----
     {
@@ -1018,10 +996,8 @@ void EditorApp::DrawInspectorOverrides(uint32_t node) {
                 any = true;
             }
             if (r.attr == OverrideAttr::Material)
-                ImGui::BulletText("#%u %s -> mat.%u",
-                                  r.id,
-                                  tour::OverrideAttrName(r.attr),
-                                  r.materialWorld);
+                ImGui::BulletText(
+                    "#%u %s -> mat.%u", r.id, tour::OverrideAttrName(r.attr), r.materialWorld);
             else
                 ImGui::BulletText(
                     "#%u %s = %d", r.id, tour::OverrideAttrName(r.attr), r.flag ? 1 : 0);
@@ -1046,10 +1022,26 @@ void EditorApp::DrawOverridesPanel() {
                           "matches many nodes — the point of wide overrides.");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(130.0f);
-    const char* kAttrs = "Visibility\0Material\0NoLightmap\0DitherCloseup\0Static\0Volumetric "
-                         "shadow\0Bake lightmaps\0Ignore SDF bake\0Typed plug...\0";
-    ImGui::Combo("##attr", &m_overrideAttrSel, kAttrs);
-    if (m_overrideAttrSel == 1) {
+    struct Choice {
+        OverrideAttr attr;
+        const char* label;
+    };
+    static const auto choices = [] {
+        std::vector<Choice> rows;
+        for (const auto& f : plugs::flags)
+            rows.push_back({f.rule, f.plug.label.data()});
+        rows.push_back({OverrideAttr::Material, "Material"});
+        rows.push_back({OverrideAttr::Plug, "Typed plug..."});
+        return rows;
+    }();
+    if (ImGui::BeginCombo("##attr", choices[m_overrideAttrSel].label)) {
+        for (int i = 0; i < int(choices.size()); ++i)
+            if (ImGui::Selectable(choices[i].label, m_overrideAttrSel == i))
+                m_overrideAttrSel = i;
+        ImGui::EndCombo();
+    }
+    const auto attr = choices[m_overrideAttrSel].attr;
+    if (attr == OverrideAttr::Material) {
         // Material value picker (world slots, like the Inspector combo).
         ImGui::SameLine();
         ImGui::SetNextItemWidth(160.0f);
@@ -1071,7 +1063,7 @@ void EditorApp::DrawOverridesPanel() {
             }
             ImGui::EndCombo();
         }
-    } else if (m_overrideAttrSel == 8) {
+    } else if (attr == OverrideAttr::Plug) {
         using namespace tour::plugs;
         m_overridePlugSel = std::clamp(m_overridePlugSel, 0, int(std::size(kDescriptors)) - 1);
         const Descriptor& selected = kDescriptors[m_overridePlugSel];
@@ -1080,6 +1072,8 @@ void EditorApp::DrawOverridesPanel() {
         if (ImGui::BeginCombo("##plug", selected.path.data())) {
             for (size_t k = 0; k < std::size(kDescriptors); ++k) {
                 const Descriptor& d = kDescriptors[k];
+                if (!editor::plugs::Authorable(d.path))
+                    continue;
                 const std::string label = std::string(d.nodeType) + ": " + std::string(d.path);
                 if (ImGui::Selectable(label.c_str(), int(k) == m_overridePlugSel))
                     m_overridePlugSel = int(k);
@@ -1109,12 +1103,9 @@ void EditorApp::DrawOverridesPanel() {
         ImGui::SameLine();
         ImGui::Checkbox(flagLabel, &m_overrideFlagVal);
         if (ImGui::IsItemHovered()) {
-            if (m_overrideAttrSel == 0)
+            if (attr == OverrideAttr::Visibility)
                 ImGui::SetTooltip("VISIBILITY on: matched nodes "
                                   "render. Off: matched nodes hide.");
-            else if (m_overrideAttrSel == 2)
-                ImGui::SetTooltip("NoLightmap on: matched nodes "
-                                  "bake probe/sky-lit (excluded from the atlas).");
             else
                 ImGui::SetTooltip("On: matched nodes enable the selected flag.");
         }
@@ -1132,21 +1123,12 @@ void EditorApp::DrawOverridesPanel() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Add rule")) {
-        const OverrideAttr attrs[] = {OverrideAttr::Visibility,
-                                      OverrideAttr::Material,
-                                      OverrideAttr::NoLightmap,
-                                      OverrideAttr::DitherCloseup,
-                                      OverrideAttr::Static,
-                                      OverrideAttr::VolumetricShadow,
-                                      OverrideAttr::Lightmap,
-                                      OverrideAttr::IgnoreSdfBake,
-                                      OverrideAttr::Plug};
-        const OverrideAttr attr = attrs[std::clamp(m_overrideAttrSel, 0, 8)];
-        const uint32_t mat = (m_overrideAttrSel == 1) ? uint32_t(m_overrideMatSel) : UINT32_MAX;
+        const uint32_t mat =
+            attr == OverrideAttr::Material ? uint32_t(m_overrideMatSel) : UINT32_MAX;
         // VISIBILITY inverts here: the form's checkbox is the
         // attribute's OWN state ("On" = visible), the stored rule
         // flag is the legacy hidden bit.
-        const bool flag = m_overrideAttrSel == 0 ? !m_overrideFlagVal : m_overrideFlagVal;
+        const bool flag = attr == OverrideAttr::Visibility ? !m_overrideFlagVal : m_overrideFlagVal;
         bool added = false;
         if (attr == OverrideAttr::Plug) {
             using namespace tour::plugs;
@@ -1186,7 +1168,8 @@ void EditorApp::DrawOverridesPanel() {
             ImGui::SetNextItemWidth(250.0f);
             if (ImGui::BeginCombo(id, kDescriptors[selected].path.data())) {
                 for (size_t i = 0; i < std::size(kDescriptors); ++i)
-                    if (ImGui::Selectable(kDescriptors[i].path.data(), int(i) == selected))
+                    if (editor::plugs::Authorable(kDescriptors[i].path) &&
+                        ImGui::Selectable(kDescriptors[i].path.data(), int(i) == selected))
                         selected = int(i);
                 ImGui::EndCombo();
             }
@@ -1278,9 +1261,8 @@ void EditorApp::DrawOverridesPanel() {
             ImGui::TextDisabled("%u", r.id);
             // Attribute.
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(r.attr == OverrideAttr::Plug
-                                       ? r.plug.c_str()
-                                       : tour::OverrideAttrName(r.attr));
+            ImGui::TextUnformatted(r.attr == OverrideAttr::Plug ? r.plug.c_str()
+                                                                : tour::OverrideAttrName(r.attr));
             // Pattern (in-place retarget, Enter to re-apply).
             ImGui::TableNextColumn();
             {

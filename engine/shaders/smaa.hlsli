@@ -1108,13 +1108,30 @@ float4 SMAAResolvePS(float2 texcoord,
     float4 current = SMAASamplePoint(currentColorTex, texcoord);
 
     // Reproject current coordinates and fetch previous pixel:
-    float4 previous = SMAASamplePoint(previousColorTex, texcoord + velocity);
+    float2 prevUV = texcoord + velocity;
+    float4 previous = SMAASamplePoint(previousColorTex, prevUV);
 
     // Attenuate the previous pixel if the velocity is different:
     float delta = abs(current.a * current.a - previous.a * previous.a) / 5.0;
     float weight = 0.5 * saturate(1.0 - sqrt(delta) * SMAA_REPROJECTION_WEIGHT_SCALE);
 
-    // Blend the pixels according to the calculated weight:
+    // Velocity magnitude cannot identify a disocclusion when foreground
+    // and background travel at similar speeds. A bilinear edge in the
+    // previous subsample can then leave a second outline on exposed snow.
+    // Bound that history by the current spatially antialiased neighborhood.
+    if (any(prevUV < 0.f) || any(prevUV >= 1.f))
+        return current;
+    [branch] if (weight > 0.f && any(abs(current.rgb - previous.rgb) > 2.f / 255.f))
+    {
+        SamplerState pointSampler = samplers[NonUniformResourceIndex(sp.pointSamplerIndex)];
+        float3 a = currentColorTex.SampleLevel(pointSampler, texcoord, 0, int2(-1, 0)).rgb;
+        float3 b = currentColorTex.SampleLevel(pointSampler, texcoord, 0, int2(1, 0)).rgb;
+        float3 c = currentColorTex.SampleLevel(pointSampler, texcoord, 0, int2(0, -1)).rgb;
+        float3 d = currentColorTex.SampleLevel(pointSampler, texcoord, 0, int2(0, 1)).rgb;
+        float3 lo = min(current.rgb, min(min(a, b), min(c, d)));
+        float3 hi = max(current.rgb, max(max(a, b), max(c, d)));
+        previous.rgb = clamp(previous.rgb, lo, hi);
+    }
     return lerp(current, previous, weight);
     #else
     // Just blend the pixels:

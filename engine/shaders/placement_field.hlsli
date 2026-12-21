@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// placement_field.hlsli — GPU mirror of placement_ir.h + placement_eval.h.
-// THE program evaluator (PR02): the kernels run the actual graph SSA —
+// placement_field.hlsli â€” GPU mirror of placement_ir.h + placement_eval.h.
+// THE program evaluator (PR02): the kernels run the actual graph SSA â€”
 // PlacementEvaluateField implements every FieldOp, mirroring the CPU
 // EvaluateProgram instruction-for-instruction (same degenerate-case
 // handling, same numeric safeguards; last-ULP float divergence is
@@ -55,7 +55,7 @@ struct PlacementInstrBuffer
 // The ecotope weight mask (PR04): a channel-planar float grid over
 // world XZ. Must match C++ EcotopeMaskData's layout
 // ([c][z][x], channels*height*width floats) + the same texel mapping
-// (origin/spacing, the 1.001 edge clamp) and bilinear composition —
+// (origin/spacing, the 1.001 edge clamp) and bilinear composition â€”
 // painting density must never reshuffle unrelated stable IDs.
 struct PlacementEcoBuffer { float w[1048576]; }; // 4M floats max (16MB)
 struct PlacementEcoMask
@@ -71,7 +71,7 @@ struct PlacementEcoMask
     float sz;      // 36
 };
 
-// Bilinear, edge-clamped ecotope weight — mirrors C++
+// Bilinear, edge-clamped ecotope weight â€” mirrors C++
 // EcotopeMaskData::Sample exactly (including the defensive 0 on an
 // out-of-range channel; validated programs never send one).
 float PlacementSampleEcoMask(PlacementEcoMask eco, uint channel,
@@ -88,8 +88,9 @@ float PlacementSampleEcoMask(PlacementEcoMask eco, uint channel,
     float w10 = eco.weights.Get().w[base + 1];
     float w01 = eco.weights.Get().w[base + eco.w];
     float w11 = eco.weights.Get().w[base + eco.w + 1];
-    return w00 * (1 - fx) * (1 - fz) + w10 * fx * (1 - fz)
-         + w01 * (1 - fx) * fz + w11 * fx * fz;
+    precise float weight = w00 * (1 - fx) * (1 - fz) + w10 * fx * (1 - fz)
+                         + w01 * (1 - fx) * fz + w11 * fx * fz;
+    return weight;
 }
 
 float PlacementValueNoise2D(float x, float z, uint seedLo, uint seedHi) {
@@ -133,7 +134,7 @@ float PlacementSmoothstepF(float e0, float e1, float x) {
 //   - Noise2 feeds (p.x * p0 + p1, p.z * p0 + p2) through the same
 //     lattice-hash value noise with the graph seed.
 // Returns values[acceptIndex] (the density BEFORE densityScale and
-// quantization — the caller applies those in the contract order:
+// quantization â€” the caller applies those in the contract order:
 //   q = QuantizeDensity(d * densityScale);
 //   keep = Random01(id, Density) < q).
 // ---------------------------------------------------------------------------

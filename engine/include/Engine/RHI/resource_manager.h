@@ -60,6 +60,16 @@ struct RayTracingInstance {
 };
 static_assert(sizeof(RayTracingInstance) == 112);
 
+// A transform edit may reuse both the BLAS and the immutable hit record.
+// Any changed field outside the transform requires full publication.
+inline bool SameRayTracingSurface(const RayTracingInstance& a, const RayTracingInstance& b) {
+    return a.firstIndex == b.firstIndex && a.indexCount == b.indexCount &&
+           a.baseVertex == b.baseVertex && a.vertexCount == b.vertexCount &&
+           a.opacityMode == b.opacityMode && a.opacityTextureIndex == b.opacityTextureIndex &&
+           a.opacityFactor == b.opacityFactor && a.opacityCutoff == b.opacityCutoff &&
+           a.albedoEmissive == b.albedoEmissive && a.pbr == b.pbr;
+}
+
 // True when the device was created with VK_EXT_mesh_shader enabled
 // (taskShader + meshShader features, probed, never required). Gates the
 // mesh-shader gfx filter path; the compute+indexed CPU fallback stays
@@ -196,8 +206,9 @@ class ResourceManager {
     void UnmapBuffer(BufferHandle handle);
 
     // Opt-in upload tickets: admission checked before returning.
-    // Poll is nonblocking and does not flush. Device-local destination
-    // buffers only in v1; host-visible uploads use the legacy path.
+    // Poll is nonblocking and does not flush. Mapped destinations issue a
+    // graphics timeline point. Use UploadDataToBuffer for ordinary writes
+    // to an owned range when the next submission is the first consumer.
     [[nodiscard]] UploadRequest RequestBufferUpload(BufferHandle dst,
                                                     const void* data,
                                                     size_t bytes,
@@ -326,6 +337,9 @@ class ResourceManager {
     // Opacity micromaps read material textures, never the cubemap array.
     // Streaming a reflection key must not invalidate masked geometry.
     [[nodiscard]] uint64_t NonCubeTextureBindingRevision() const noexcept;
+    // Stable-slot mip replacements only affect acceleration data when the
+    // slot is an opacity input of the current ray tracing world.
+    [[nodiscard]] uint64_t RayTracingTextureRevision() const noexcept;
     // Live-texture listing for debug UIs (the texture inspector): one row
     // per live texture, pool order, NO content filter. RENDER THREAD ONLY —
     // the pool walk is unsynchronized (the ShardedPool forEach contract).
@@ -384,6 +398,10 @@ class ResourceManager {
     // The backend independently validates the live BLAS layout.
     bool BuildRayTracingWorld(std::span<const RayTracingInstance> instances,
                               bool allowTlasRefit = false);
+    // Swapchain renderer only, once per frame before graph execution. The
+    // retired flight records the TLAS build before any ray consumers. False
+    // requests the normal synchronous path for a changed or unsupported scene.
+    [[nodiscard]] bool StageRayTracingTransforms(std::span<const RayTracingInstance> instances);
     bool RayTracingWorldReady() const;
     // The acceleration structure is shared by renderers using this device.
     // Read on the render thread to detect replacement by another viewport.

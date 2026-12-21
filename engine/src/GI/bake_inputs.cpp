@@ -430,6 +430,8 @@ std::string CubemapBakeUnitHash(const BakeCellGrid& grid,
                                 const std::vector<CellId>& reachCells) {
     Hasher hs;
     hs.feed("cubemap");
+    if (!cfg.radianceHash.empty())
+        hs.feed(cfg.radianceHash);
     if (cfg.nightCapture)
         hs.feed("night-v1");
     if (cfg.solarCapture)

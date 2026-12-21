@@ -7,18 +7,23 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <string>
 #include <vector>
 
+#include "../editor/src/scene_terrain.h"
+#include "../engine/src/Renderer/CloudNoise.h"
 #include "../tools/pak_cooker/terrain_channels.h"
 #include <Engine/App/world.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
+#include <Engine/Rendergraph/terrain_quadtree.h>
 
 namespace {
 
@@ -66,6 +71,58 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        const auto volume = tour::clouds::ShapeVolume();
+        constexpr auto side = tour::clouds::Side;
+        Check(volume.size() == 4 * side * side * side && volume == tour::clouds::ShapeVolume(),
+              "cloud shape is a repeatable RGBA8 volume");
+        for (unsigned c : {0u, 1u, 2u, 3u}) {
+            for (unsigned stride : {1u, side, side * side}) {
+                double outer = 0, inner = 0;
+                for (unsigned i = 0; i < side * side * side; ++i) {
+                    const auto wrap = i / stride % side == side - 1;
+                    const auto j = wrap ? i - (side - 1) * stride : i + stride;
+                    (wrap ? outer : inner) += std::abs(volume[4 * i + c] - volume[4 * j + c]);
+                }
+                Check(inner > 0 && outer > 0 && outer * (side - 1) < 2 * inner,
+                      "cloud varies across each axis and wraps without a discontinuity");
+            }
+        }
+        Check(tour::snow::AlpineWeight(0, 4000) == 0 && tour::snow::AlpineWeight(1650, 1200) == 0 &&
+                  tour::snow::AlpineWeight(1650, 1500) > 0 &&
+                  tour::snow::AlpineWeight(1650, 1770) == 1,
+              "alpine cover fades below the cliff and leaves lowland grass clear");
+        Check(std::abs(tour::snow::PowderDepth(1650, 2500) - 1.27f) < 1e-5f &&
+                  std::abs(tour::snow::PowderDepth(1650, 4200) - .98f) < 1e-5f &&
+                  tour::snow::PowderDepth(1650, 3700) > tour::snow::PowderDepth(1650, 4200),
+              "sheltered powder is thicker and fits signed track centimetres");
+        Check(tour::snow::TerrainSnowCover(1650, 2500, .50f) == 1 &&
+                  tour::snow::TerrainSnowCover(1650, 2500, .10f) == 0 &&
+                  tour::snow::TerrainSnowCover(1650, 4100, .50f) < .6f,
+              "sheltered slopes retain snow while vertical faces and summit stay exposed");
+    }
+    {
+        auto field = MakeField(.0f);
+        field.meta.heightR16 = true;
+        for (auto& tile : field.tiles)
+            tile.resize(field.meta.HeightBytes());
+        glm::vec3 hit{};
+        using editor::SceneTerrain;
+        Check(SceneTerrain::intersect(field, {0, 2500, 0}, {0, -1, 0}, 3000, hit) &&
+                  Near(hit.y, -40),
+              "vertical terrain pick from above height bounds");
+        Check(!SceneTerrain::intersect(field, {0, 100, 0}, {0, -1, 0}, 100, hit),
+              "foreground mesh limits terrain picking");
+        Check(!SceneTerrain::intersect(field, {-3000, 50, 0}, {0, -1, 0}, 1000, hit),
+              "outside pick misses rather than clamping to edge");
+        const auto old = SceneTerrain::set(field, 32, 65535);
+        Check(old == 0 && Near(smvk::terrain::GlobalH01At(field, 32, 0), 1) &&
+                  Near(smvk::terrain::GlobalH01At(field, 31, 0), 0),
+              "R16 stamp crosses height tile boundary");
+        Check(SceneTerrain::set(field, 32, old) == 65535 &&
+                  Near(smvk::terrain::GlobalH01At(field, 32, 0), 0),
+              "restoring a terrain stroke is exact");
+    }
     using namespace smvk::terrain;
 
     {
@@ -483,6 +540,197 @@ int main() {
             Check(!::tour::PakReader::Open(forgeEpoch(image, kSmp5, kKpm5), lerr),
                   "hfield.pak-smp5-rejected");
         }
+    }
+
+    {
+        using Lookup = tour::terrain_lod::SurfaceLookup;
+        Lookup roots;
+        roots.Reset(4);
+        roots.Set(0, 0, 0, 8, 3);
+        roots.Set(1, 0, 0, 4, 17);
+        roots.Set(1, 4, 0, 2, 19);
+        Check(roots.entries[0] == 3 && roots.entries[1] == (Lookup::Branch | 4) &&
+                  roots.entries[2] == Lookup::Missing && roots.entries[4 + 3 * 8 + 3] == 17 &&
+                  roots.entries[4 + 8 + 5] == 19 && roots.entries[4 + 8 + 6] == Lookup::Missing,
+              "terrain.canopy-coarse-and-mixed-leaf-lookup");
+        roots.Reset(4);
+        Check(roots.entries.size() == 4 && roots.entries[1] == Lookup::Missing,
+              "terrain.canopy-no-stale-leaves");
+        using Fx = tour::WorldEffects;
+        const std::string guid(32, 'b');
+        const auto definition = nlohmann::json::parse(R"({
+            "version":2, "waterLevel":29, "startHour":5.95, "daySeconds":312,
+            "moonIntensity":7500,
+            "atmosphereScale":{"heightScale":2,"referenceY":100,"distanceScale":1.5},
+            "ssr":true,"ssgi":true,"diffuseProbes":true,
+            "weather":{"ecotopes":{"cliff":{"profile":"heavyStorm","temperatureC":4,"fogDensityScale":0.2,"sunScatterScale":0.5},"dunes":{"temperatureC":38}},
+                       "heatPixels":4,"lapseRate":10,"nightCooling":8},
+            "ecotopes":{"dunes":{"assets":"sand","mask":"heath"},"cliff":{"assets":"powder","mask":"snow"}},
+            "assetPalettes":{"powder":{"snowLine":1650},"sand":{}},
+            "clouds":{"coverage":[[0,128],[255,128]],"convection":[[255,0],[128,0]]},
+            "wind":{"grid":[[[0,5],[0,5]],[[0,5],[0,5]]]},
+            "procedurals":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]})");
+        auto bytes = Fx::Encode(definition, [&](const std::string& id) {
+            Check(id == guid, "effects.resolve-by-guid");
+            return tour::ProceduralGraph::Read(nlohmann::json::parse(R"({
+                "version":1,"nodes":[
+                    {"id":1,"type":"WaveSpray","xy":[0,0],"values":{"rate":450,"swell":1.75}},
+                    {"id":2,"type":"GpuSprites","xy":[200,0]}],
+                "links":[[1,1,2,"source"]]})"));
+        });
+        tour::PakWriter writer;
+        Check(writer.AddBlob(tour::PakAssetKind::Terrain, Fx::Blob, bytes), "effects.write");
+        auto image = writer.Finalize();
+        std::string error;
+        auto pak = tour::PakReader::Open(image, error);
+        auto fx = Fx::Decode(pak->Payload(*pak->Find(tour::PakAssetKind::Terrain, Fx::Blob)));
+        Check(fx.cloud && fx.cloud->coverage == std::vector<uint8_t>{0, 128, 255, 128} &&
+                  fx.cloud->convection == std::vector<uint8_t>{255, 0, 128, 0},
+              "effects.cloud-coverage-and-convection-roundtrip");
+        Check(fx.wind && fx.water == 29 && fx.ecotopes.snowLine == 1650 && fx.daySeconds == 312,
+              "effects.weather-roundtrip");
+        Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Alpine] == 1.f,
+              "effects.alpine-weight");
+        Check(fx.weather.has_value(), "effects.weather-present");
+        tour::worldchannels::WeatherChannel weather(1, 100, 256, fx.weather.value());
+        auto air = fx.atmosphere;
+        Check(air.distanceScale == 1.5f && air.referenceY == 100 && air.heightScale == 2,
+              "effects.atmosphere-scale-cooked");
+        const auto mixed = weather.Sample({0, .5f, 0, .5f}, 1, 600, air);
+        Check(mixed.state == tour::worldchannels::WeatherState::Storm && mixed.storm == .55f &&
+                  Near(mixed.temperatureC, 11.f) && mixed.extinction > 0 && mixed.windScale > 1,
+              "effects.ecotope-temperature-and-vertical-scale");
+        Check(Near(mixed.fogDensityScale, .6f) && Near(mixed.sunScatterScale, .75f),
+              "effects.ecotope-shaft-blend");
+        const auto summit = weather.Sample({0, 0, 0, 1}, 1, 600, air);
+        const auto moving = weather.Sample({0, 0, 0, 1}, 1, 600, air, 0.f, .2f);
+        Check(summit.storm == 1.f && moving.state == summit.state && moving.storm > 0 &&
+                  moving.storm < summit.storm && fx.ssr.value() && fx.ssgi.value() &&
+                  fx.diffuseProbes.value(),
+              "effects.fixed-bake-and-weather-transition");
+        auto night = weather.Sample({0, 1, 0, 0}, 0, 100, air);
+        Check(night.heatPixels == 0 && night.temperatureC == 30 &&
+                  weather.Sample({0, 1, 0, 0}, 1, 100, air).heatPixels == 4 &&
+                  weather.Sample({0, 1, 0, 0}, 1, 750, air).heatPixels == 0,
+              "effects.desert-heat-follows-temperature");
+        tour::daynight::Settings clock;
+        clock.enabled = true;
+        clock.hour = 0;
+        auto light = tour::daynight::Evaluate(clock);
+        tour::SceneEnv env{};
+        const auto nightSky = env.skyColor;
+        fx.ApplyMoon(env, light);
+        Check(env.skyColor.b > nightSky.b, "effects.moon-diffuse-sky");
+        Check(env.sunIntensity == 7500 && env.sunElevation > 0 && light.sun.elevation < 0 &&
+                  env.sunColor.b > env.sunColor.r,
+              "effects.moon-above-night-horizon");
+        clock.hour = 12;
+        env.sunIntensity = 100;
+        fx.ApplyMoon(env, tour::daynight::Evaluate(clock));
+        Check(env.sunIntensity == 100, "effects.moon-leaves-daylight-alone");
+        const auto& binding = fx.ecotopes.procedurals.at(0);
+        tour::ProceduralFrame frame;
+        Check(binding.guid == guid && frame.Append(binding.program, {}, {}, {}) &&
+                  frame.spriteCount == 1 && frame.sprites[0].life.z == 450 &&
+                  frame.sprites[0].life.w == smvk::kParticleShape_Shore,
+              "effects.standalone-gpu-shore-emitter");
+        Check(frame.Waves().y == 1.75f, "effects.wave-surface-parameters");
+        const auto flurries = tour::ProceduralProgram::Compile(
+            tour::ProceduralGraph::Read(nlohmann::json::parse(R"({"version":1,"nodes":[
+            {"id":1,"type":"Storm"},{"id":2,"type":"Heat"},{"id":3,"type":"CameraBox"},
+            {"id":4,"type":"GpuLitSprites"}],"links":[[1,1,3,"rate"],[2,2,4,"intensity"],
+            [3,3,4,"source"]]})")));
+        tour::ProceduralFrame::Site site{};
+        site.inputs.storm = .75f;
+        site.inputs.heat = .25f;
+        tour::ProceduralFrame flurry;
+        Check(flurry.Append(flurries, site, {}, {}) && flurry.sprites[0].life.z == .75f &&
+                  flurry.sprites[0].color.w == .25f &&
+                  flurry.sprites[0].tail.y == smvk::kParticleRender_Flake,
+              "effects.weather-graph-inputs-and-lit-response");
+        const auto graphPath = std::filesystem::path(__FILE__).parent_path().parent_path() /
+                               "tools/procedurals/alpine.procedural";
+        const auto alpine =
+            tour::ProceduralProgram::Compile(tour::ProceduralGraph::Load(graphPath));
+        const auto flakes = [&](float height, float temperature) {
+            tour::ProceduralProgram::Inputs inputs{};
+            inputs.height = height;
+            inputs.temperatureC = temperature;
+            inputs.storm = 1.f;
+            return alpine.Evaluate(inputs).outputs[0];
+        };
+        const auto cliff = flakes(3000, -5), summitFlakes = flakes(4200, -5);
+        const auto middle = flakes(3650, -5);
+        Check(cliff.box.rate > middle.box.rate && middle.box.rate > summitFlakes.box.rate &&
+                  summitFlakes.box.rate > 0 && flakes(3000, 4).box.rate == 0 &&
+                  cliff.sprites.size > summitFlakes.sprites.size &&
+                  cliff.box.radius < summitFlakes.box.radius,
+              "alpine flurries increase below the summit and stop in warm air");
+        const auto leaves = tour::ProceduralProgram::Compile(
+            tour::ProceduralGraph::Read(nlohmann::json::parse(R"({"version":1,"nodes":[
+            {"id":1,"type":"SurfaceContact","name":"grass","values":{"minSpeed":18,"perMeter":2,"burst":7}},
+            {"id":2,"type":"GpuLeaves"}],"links":[[1,1,2,"source"]]})")));
+        std::array<tour::ProceduralFrame::Contact, 4> hits{
+            {{"grass", {1, 2, 3}, {17, 0, 0}, 2, 8},
+             {"sand", {}, {30, 0, 0}, 1, 5},
+             {"grass", {4, 5, 6}, {25, 0, 0}, 2, 3},
+             {"grass", {7, 8, 9}, {25, 0, 0}, 1, 0}}};
+        Check(frame.Append(leaves, {}, {}, {}, 4, hits) && frame.spriteCount == 2 &&
+                  frame.spawnCount == 2 && frame.spawns[0].position.x == 4 &&
+                  frame.spawns[0].count == 11 && frame.spawns[1].count == 2 &&
+                  frame.spawns[0].emitter == 1 && frame.sprites[1].tail.y > 2.f,
+              "effects.high-speed-grass-hits-share-stable-emitter");
+        frame.Clear();
+        Check(frame.Append(leaves, {}, {}, {}) && !frame.spawnCount && frame.sprites[0].life.z == 0,
+              "effects.no-stale-or-ambient-contact-emission");
+        auto malformed = nlohmann::json::from_cbor(bytes);
+        auto rejects = [](const auto& data) {
+            try {
+                (void)Fx::Decode(nlohmann::json::to_cbor(data));
+            } catch (const std::exception&) {
+                return true;
+            }
+            return false;
+        };
+        using Clouds = tour::worldchannels::CloudCoverChannel;
+        tour::worldchannels::WorldChannels channels(1);
+        Check(fx.cloud && Clouds::Install(channels, 0, 0, 100, *fx.cloud),
+              "weather cloud channel installs");
+        const auto* sky = channels.Get<Clouds>(Clouds::Id);
+        Check(sky && Near(sky->Coverage(0, 50), .5f) && Near(sky->Convection(50, 0), .5f) &&
+                  Near(sky->Convection(200, 200), 0.f),
+              "cloud coverage and convection interpolate independently");
+        auto invalidClouds = malformed;
+        invalidClouds["definition"]["clouds"]["convection"][1].push_back(256);
+        Check(rejects(invalidClouds), "effects.reject-mismatched-cloud-grids");
+        invalidClouds = malformed;
+        invalidClouds["definition"]["clouds"]["convection"][1][1] = -1;
+        Check(rejects(invalidClouds), "effects.reject-negative-convection");
+        auto invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["ecotopes"]["ocean"] = {{"temperatureC", 10}};
+        Check(rejects(invalidWeather), "effects.reject-unknown-weather-ecotope");
+        invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["ecotopes"]["cliff"]["fogDensityScale"] = -1;
+        Check(rejects(invalidWeather), "effects.reject-negative-fog-scale");
+        invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["stormStrength"] = 1.5;
+        Check(rejects(invalidWeather), "effects.reject-out-of-range-weather");
+        invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["ecotopes"]["cliff"]["profile"] = "hail";
+        Check(rejects(invalidWeather), "effects.reject-unknown-weather-profile");
+        auto fixedWeather = malformed;
+        fixedWeather["definition"]["weather"]["active"] = "storm";
+        auto fixed = Fx::Decode(nlohmann::json::to_cbor(fixedWeather));
+        const tour::worldchannels::WeatherChannel fixedChannel(1, 100, 256, *fixed.weather);
+        const auto dry = fixedChannel.Sample({0, 1, 0, 0}, 1, 100, air);
+        Check(dry.state == tour::worldchannels::WeatherState::Storm && dry.storm == .55f &&
+                  dry.temperatureC == 38,
+              "effects.fixed-weather-preserves-ecotope-temperature");
+        malformed["version"] = 2;
+        Check(rejects(malformed), "effects.reject-unknown-format");
+        malformed["version"] = 1;
+        malformed["assets"].clear();
+        Check(rejects(malformed), "effects.reject-missing-graph");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

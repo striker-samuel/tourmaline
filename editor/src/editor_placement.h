@@ -49,6 +49,8 @@
 #include <Engine/Placement/placement_tile.h>
 
 namespace editor::placement {
+// Reserved Terrain node binding for a scene's registered tile source.
+inline constexpr int kSceneTerrain = INT32_MAX;
 
 // Small tolerant string/number helpers shared by the model and the
 // EditorApp integration TUs.
@@ -202,8 +204,7 @@ using KnobValue = std::variant<float, Float2, Float3, Int2>;
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name);
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value);
 
-template <typename T>
-std::optional<T> ReadKnobAs(const PNode& node, const std::string& name) {
+template <typename T> std::optional<T> ReadKnobAs(const PNode& node, const std::string& name) {
     auto value = ReadKnob(node, name);
     if (value)
         if (const auto* typed = std::get_if<T>(&*value))
@@ -239,12 +240,12 @@ struct CompileResult {
     std::vector<int> instrToNode; // program.instrs[i] came from editor node id
     tour::TileGenConfig config;
     tour::PrototypeTable prototypes;
-    tour::GridDomain grid;       // valid when domainKind == Grid
-    uint32_t meshNode = UINT32_MAX;         // valid when domainKind == MeshSurface
-    tour::TerrainParams terrain; // valid when Heightfield
-    int pointStroke = -1;                   // PointCloud: -1 = all painted strokes
-    uint32_t terrainBind = UINT32_MAX;      // Heightfield: LIVE terrain group
-                                            // world node (painted heights)
+    tour::GridDomain grid;             // valid when domainKind == Grid
+    uint32_t meshNode = UINT32_MAX;    // valid when domainKind == MeshSurface
+    tour::TerrainParams terrain;       // valid when Heightfield
+    int pointStroke = -1;              // PointCloud: -1 = all painted strokes
+    uint32_t terrainBind = UINT32_MAX; // Heightfield: LIVE terrain group
+                                       // world node (painted heights)
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     uint64_t seed = 0;
     bool gpuOk = true;      // MVP: always true; framework for BAKE_ONLY
@@ -278,8 +279,8 @@ struct PreviewCache {
     tour::PlacementMeshData mesh;
     tour::PlacementPointCloudData pointCloud; // resolved world points
     tour::HeightfieldData terrainField;       // generated analytic terrain
-    tour::EcotopeMaskData paintMask;    // persistent while preview layer is registered
-    tour::HeightfieldDomain terrainDom; // points at terrainField
+    tour::EcotopeMaskData paintMask;          // persistent while preview layer is registered
+    tour::HeightfieldDomain terrainDom;       // points at terrainField
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     std::vector<PreviewPoint> accepted; // sorted (system order)
     std::vector<PreviewPoint> rejected; // capped sample

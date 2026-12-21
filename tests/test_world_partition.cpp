@@ -344,6 +344,14 @@ int main() {
             return true;
         });
         p.AddProvider(&placement);
+        tour::PlacementStreamProvider bank;
+        bank.SetFrameSource(true, glm::vec4(-256.f, -256.f, 256.f, 256.f), 8.0);
+        glm::vec4 bankRect{};
+        bank.SetCommitCallback([&](const glm::vec4* rects, size_t count, uint64_t) {
+            bankRect = rects[0];
+            return count == 1;
+        });
+        p.AddProvider(&bank);
         wp::StreamingInterest fields{};
         fields.radiusMeters = 30.0;
         fields.layerMask = wp::StreamLayerBit(wp::StreamLayer::WorldField);
@@ -359,10 +367,14 @@ int main() {
               "placement.partition-commit");
         Check(lastRect == glm::vec4(192.0f, 192.0f, 256.0f, 256.0f),
               "placement.partition-clipped-rect");
-        Check(p.RequestCount() == 1 && p.Requests()[0].layer == wp::StreamLayer::Placement &&
-                  p.Requests()[0].cell == wp::WorldCellKey{0, 0},
+        Check(bank.CommittedThisFrame() && bankRect == glm::vec4(216.f, 216.f, 232.f, 232.f),
+              "placement.independent-layer-radii");
+        Check(p.RequestCount() == 2 && p.Requests()[0].layer == wp::StreamLayer::Placement &&
+                  p.Requests()[0].cell == wp::WorldCellKey{0, 0} &&
+                  p.Requests()[1].cell == wp::WorldCellKey{0, 0},
               "placement.partition-half-open-root-request");
         // Disabling a runtime must clear prior frame's pending views.
+        bank.SetFrameSource(false, glm::vec4(0.0f));
         placement.SetFrameSource(false, glm::vec4(0.0f));
         p.UpdateFrame(12);
         Check(!placement.CommittedThisFrame() && placement.InterestRectCount() == 0 &&

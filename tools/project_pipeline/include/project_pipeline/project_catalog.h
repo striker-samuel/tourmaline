@@ -31,6 +31,7 @@
 // the LAST generation; regenerating another recipe re-activates its
 // rows (ids are never lost across recipes in one project).
 
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
@@ -41,6 +42,10 @@
 #include "build_plan.h"
 #include "project.h"
 
+namespace tour {
+class ContentRegistry;
+}
+
 namespace smvk::project {
 
 struct CatalogEntry {
@@ -49,9 +54,7 @@ struct CatalogEntry {
     std::string path;   // project-relative (the plan's identity — the
                         // runtime pairs it with the pak + the manifest)
     std::string pak;    // the owning pak id
-    std::string kind;   // "scene"|"texture"|"mesh"|"sound" (the retired
-                        // table's typed keys; empty on active rows is
-                        // NOT valid — the generator always fills it)
+    std::string kind;   // Canonical catalog kind name (also retained on tombstones).
 };
 
 struct ProjectCatalog {
@@ -85,6 +88,18 @@ struct ProjectCatalog {
     std::vector<CatalogEntry> statemachines; // 0x9xxx
     std::vector<CatalogEntry> navmeshes;     // 0xAxxx
     std::vector<CatalogEntry> shapes;        // 0xBxxx
+    // Active buckets in ABI order. Each view borrows this catalog. Keep
+    // names, kind bytes and row selection together across both language
+    // bindings, the deployment fingerprint, #ids and CLI inspection.
+    struct Bucket {
+        uint8_t kind;
+        const char* type;
+        const char* ns;
+        const char* cName;
+        const std::vector<CatalogEntry>& entries;
+    };
+    [[nodiscard]] std::array<Bucket, 11> Buckets() const;
+
     // The per-graph CUE tables (parsed from the authored text at
     // catalog time — the same loud-validation discipline as the schema
     // collection): cue names in authored (ordinal) order, id-sorted
@@ -128,6 +143,9 @@ struct ProjectCatalog {
                                       std::string& err);
 
 // ---- THE COMPILED STATIC PLANS (Phase 6; the private header) --------
+// No matching cook yet. PlansPakCount = 0 refuses any deployed set.
+[[nodiscard]] std::string EmptyPlansHeader();
+
 // Emits `project_plans.h` (the HEADER_DIR beside project.h — PRIVATE,
 // never part of the game-facing catalog): one tour::MeshPlanRef
 // constant per mesh asset (the pak mount index + the family's BASE
@@ -135,21 +153,22 @@ struct ProjectCatalog {
 // TOC position or a runtime path join), plus PlansPakCount +
 // PlansLayoutHash (the fold of every assumption the compiled reads
 // make: the pak list + each pak's slot table + the mesh-plan join —
-// content bytes excluded, so a payload-only redeploy needs no
-// recompile; the runtime gate compares the DEPLOYED paks against it
-// and fails closed).
+// the publish digest is excluded so a payload-only update is compatible).
 //
 // `pakDir` is the published-paks directory (the manifest's [paks]
 // names are the content-addressed files). NO paks on disk at all
 // (a fresh tree before the first build) emits the EMPTY header
 // (PlansPakCount 0 — the gate refuses any deployed pak against it);
-// SOME paks missing is an inconsistent publish and FAILS loudly.
+// With publishedFiles, use the manifest's exact names and mount order.
+// Every listed pak is then required, even if none can be opened.
+// Without a manifest, plain recipe outputs support direct/unpublished use.
 // A catalog mesh whose family the pak's mesh plan does not carry
 // fails loudly (a version skew — never a silent skip).
 [[nodiscard]] bool EmitPlansHeader(const ProjectCatalog& c,
                                    const std::string& pakDir,
                                    std::string& text,
-                                   std::string& err);
+                                   std::string& err,
+                                   const std::vector<std::string>* publishedFiles = nullptr);
 
 // ---- the generation stamp + the EOF metadata -----------------------
 // project.h is TWO artifacts in one file: the constexpr C++ catalog
@@ -214,13 +233,9 @@ struct HeaderMetadata {
     std::map<std::string, PakFingerprint> paks;  // keyed by file name
 };
 
-// Builds the catalog from the resolved plan against the registry:
-// ensures content ids for every scene + every owned mesh/texture asset
-// (BakeFiles are bake plumbing, not game-loadable content — no ids in
-// v1), tombstones registry rows whose assets vanished from the plan,
-// records the pak table. `contentDeps` collects every content file the
-// generation touched (the CMake DEPFILE feed — rebuild the header when
-// the content set changes).
+// Reconcile the resolved assets with the registry. A read-only database
+// selects inspection mode, which requires existing identities and never
+// mints sidecars, allocates IDs or changes active flags.
 bool GenerateProjectCatalog(const Project& project,
                             const BuildPlan& plan,
                             smvk::cache::AssetDatabase& db,
@@ -231,12 +246,8 @@ bool GenerateProjectCatalog(const Project& project,
 // The catalog semantics fingerprint (see GenerationStamp::contentHash).
 [[nodiscard]] std::string ComputeCatalogContentHash(const ProjectCatalog& c);
 
-// The catalog IDENTITY fingerprint (the shared fold, appmanifest.h's
-// ComputeCatalogFingerprint): over the entries in emission order,
-// folding (id, kind byte, pakIndex, path) — the SAME value the
-// generated header emits as project::CatalogFingerprint and the
-// published .tapp carries on its `catalog` line. One fold, no drift
-// between the compiled and deployed halves.
+// The generated identity fingerprint folds (id, kind, path) in ABI order.
+// Runtime discovery computes the same value from each package's #ids rows.
 [[nodiscard]] uint64_t CatalogFingerprintOf(const ProjectCatalog& c);
 
 // The header text (pure — the caller decides where it lands): the C++
@@ -285,12 +296,14 @@ bool CollectAssetFingerprints(const Project& project,
 // Discover published files through their own #ids tables. Results follow
 // catalog.paks order. A refresh preserves verification only when the last
 // verified file, its bytes, ownership and source fingerprints still match.
+// With a selected release, only its mounted records participate.
 bool DiscoverPakFingerprints(const std::string& pakDir,
                              const ProjectCatalog& catalog,
                              const std::vector<AssetFingerprint>& assets,
                              const HeaderMetadata& prev,
                              std::vector<PakFingerprint>& out,
-                             std::string& err);
+                             std::string& err,
+                             const tour::ContentRegistry* release = nullptr);
 
 // THE stamp-policy entry — both writers (the ids command and the
 // recipe build) go through here. Composes the new header text against
@@ -308,6 +321,17 @@ void ComposeProjectHeader(const ProjectCatalog& c,
                           std::string& text,
                           GenerationStamp& stamp,
                           bool& changed);
+
+struct ProjectOutput {
+    std::string path;
+    std::string text;
+};
+
+// Prepare and close all changed outputs first, then replace each file by
+// same-filesystem rename in order. The release pointer, if present, goes
+// last. On failure roll back earlier replacements. No cross-file atomicity
+// is promised for process termination or power loss.
+bool PublishProjectFiles(const std::vector<ProjectOutput>& outputs, std::string& err);
 
 // Write-only-on-change: reads the existing file and writes only when
 // the text differs (an unchanged catalog never touches the mtime, so

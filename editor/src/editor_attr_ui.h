@@ -27,6 +27,7 @@
 // field takes the REST of the row (-1 width: no hardcoded trailing
 // gap; callers that need a trailing button size it themselves).
 #include "editor_numeric.h"
+#include "ui/layout.h"
 #include <algorithm>
 #include <cmath>
 #include <imgui.h>
@@ -87,6 +88,18 @@ inline void LabelCell(const char* name, const char* hint) {
     const float colW = LabelColumnWidth();
     const float startX = ImGui::GetCursorPosX();
     const bool stacked = available < colW + 112.0f;
+    // Most rows in a section share the same width. Resolve the horizontal
+    // tracks once per width change. Wrapped labels keep their natural height.
+    struct Tracks {
+        float width = -1;
+        ui::Rect label, value;
+    };
+    static thread_local Tracks tracks;
+    if (!stacked && tracks.width != available) {
+        tracks.width = available;
+        ui::Render({0, 0, available, 1}, ui::Row({}, 12,
+            ui::Slot({colW - 12, ui::Fill}, tracks.label), ui::Slot({}, tracks.value)));
+    }
     int overrideKind = 0;
     if (overrideLabels) {
         const auto it = overrideLabels->find(shown);
@@ -101,7 +114,7 @@ inline void LabelCell(const char* name, const char* hint) {
         ImGui::TextWrapped("%s", shown);
     } else {
         const float nameW = ImGui::CalcTextSize(shown).x;
-        ImGui::SetCursorPosX(startX + std::max(0.0f, colW - 12.0f - nameW));
+        ImGui::SetCursorPosX(startX + std::max(0.0f, tracks.label.w - nameW));
         ImGui::TextUnformatted(shown);
     }
     if (overrideKind)
@@ -116,7 +129,7 @@ inline void LabelCell(const char* name, const char* hint) {
         ImGui::SetTooltip("%s", hint);
     if (!stacked) {
         ImGui::SameLine(0.0f, 0.0f);
-        ImGui::SetCursorPosX(startX + colW);
+        ImGui::SetCursorPosX(startX + tracks.value.x);
     }
 }
 

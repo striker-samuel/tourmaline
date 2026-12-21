@@ -3,6 +3,9 @@
 
 #include "common.hlsli"
 #include "gbuffer_output.hlsli"
+#ifdef PLACEMENT_GBUFFER
+#include "placement_canopy.hlsli"
+#endif
 
 // Thin G-buffer writer (SSSR-style receiver layer — see
 // Rendergraph/ssr.h + ssr.frag.hlsl): pairs with default.vert.hlsl
@@ -23,8 +26,8 @@
 // not the white-mirror approximation the trace's flat F0=1 tinted
 // everything; the banner gold is PER-TEXEL, in the baseColor texture,
 // so the texel tap is the payload that tints correctly), A =
-// materialId/255 (the palette door — future per-material LUT lookups;
-// clamped, 255 = overflow = the flat-F0 fallback). Clear (1,1,1,0) =
+// a material key (0..253 = material, 254 = two-sided crown, 255 =
+// unindexed). Clear (1,1,1,0) =
 // white chroma + material 0 = exactly today's flat behavior.
 //
 // Bound in the Forward+ depth prepass Phase 1 (solid) so the G-buffer
@@ -39,6 +42,7 @@ struct PSIn
 {
 #ifdef PLACEMENT_GBUFFER
     [[vk::location(0)]] float3 color : COLOR0;
+    [[vk::location(4)]] float4 tangent : TANGENT;
 #endif
     // Location 1 = default.vert's uv (material texture coordinates — the
     // metallicRoughness tap below needs them); location 3 = the world
@@ -83,22 +87,35 @@ GbufferOutput mainPS(PSIn IN)
     // then correctly emitted zero rays and SSR silently died.
     float roughness = mat.params.z;
     float metallic = mat.params.y;
+#ifdef PLACEMENT_GBUFFER
+    const bool canopy = IN.color.r < 0;
+    float leafMask = -1.f;
+#endif
     const int mrIdx = mat.tex.y;
     if (mrIdx >= 0)
     {
         Texture2D mrTex = textures[NonUniformResourceIndex((uint)mrIdx)];
         float4 mrSample = mrTex.Sample(samplers[0], IN.uv);
         roughness *= mrSample.g;
-        metallic *= mrSample.b;
+#ifdef PLACEMENT_GBUFFER
+        if (canopy && (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u)
+            leafMask = mrSample.a;
+        else
+#endif
+            metallic *= mrSample.b;
     }
     float3 n = normalize(IN.normal);
+#ifdef PLACEMENT_GBUFFER
+    if (canopy)
+        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv);
+    else
+#endif
     if (!IN.isFrontFace)
         n = -n; // the lit family's back-face flip (see PSIn)
     // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
     // baseColor texel (the SAME tap the lit path's base color does —
     // the banner's gold is per-texel; the factor alone is a flat gray
-    // that would gray the reflections), A = materialId/255 (clamped —
-    // 255 = overflow = the flat-F0 fallback). No baseColor texture =
+    // that would gray the reflections), A = material key. No baseColor texture =
     // the factor alone (the flat material color).
     float3 f0Chroma = saturate(mat.diffuse.rgb);
     const int baseColorIdx = mat.tex.x;
@@ -106,8 +123,19 @@ GbufferOutput mainPS(PSIn IN)
     {
         Texture2D baseTex =
             textures[NonUniformResourceIndex((uint)baseColorIdx)];
-        float3 baseTexel = baseTex.Sample(samplers[0], IN.uv).rgb;
-        f0Chroma = saturate(f0Chroma * baseTexel);
+        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
+#ifdef PLACEMENT_GBUFFER
+        if (IN.color.r < 0 && baseTexel.a * mat.diffuse.a < mat.params.x)
+            discard;
+#endif
+        f0Chroma = saturate(f0Chroma * baseTexel.rgb);
     }
+#ifdef PLACEMENT_GBUFFER
+    if (canopy)
+        f0Chroma = saturate(PlacementCrownTint(f0Chroma, IN.color.b * 2.f - 1.f,
+            leafMask < 0 ? PlacementLeafMask(f0Chroma) : leafMask));
+    return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId, canopy);
+#else
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);
+#endif
 }

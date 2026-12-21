@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -29,7 +30,9 @@
 #include <Engine/Placement/placement_prototype.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/placement_tile.h>
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/placement_pass.h>
+#include <Engine/Scene/terrain_tracks.h>
 
 namespace {
 int g_failures = 0;
@@ -47,6 +50,70 @@ using tour::RandomChannel;
 using tour::StableID;
 using tour::TileID;
 } // namespace
+
+void TestSplineProducer() {
+    using namespace tour;
+    PlacementSpline path;
+    SplineAsset curve{{{0, 0, 4}, {2, 0, 4}, {10, 0, 4}}};
+    const std::array<float, 3> offsets{1, 1, 1};
+    Check(path.Build(
+              curve, offsets, {.lift = -0.2f, .jitter = 0, .bothSides = true, .align = true}, 1),
+          "place.spline-build");
+    const auto revision = path.hash();
+    Check(!path.Build(SplineAsset{{{0, 0, 0}, {0, 1, 0}}}) && path.hash() == revision,
+          "place.spline-degenerate-atomic");
+    HeightfieldData field;
+    field.width = field.height = 2;
+    field.spacing = {10, 10};
+    field.heights = {5, 5, 5, 5};
+    HeightfieldDomain hf{&field, {0, 0}, {5, 10}};
+    PlacementSystem::LayerBinding lb;
+    lb.domainKind = DomainKind::Heightfield;
+    lb.heightfield = &hf;
+    lb.spline = &path;
+    lb.program.instrs = {OpConst(1.f)};
+    lb.program.acceptIndex = 0;
+    lb.config.candidatesPerTile = 5;
+    lb.config.minSpacing = 0;
+    const auto a = EvaluateTile(lb, {});
+    hf.extentMin.x = 5;
+    hf.extentMax.x = 10;
+    auto b = EvaluateTile(lb, {1, 0, 0});
+    Check(a.size() == 2 && b.size() == 3, "place.spline-half-open");
+    b.insert(b.begin(), a.begin(), a.end());
+    bool exact = b.size() == 5;
+    for (size_t i = 0; i < b.size(); ++i)
+        exact &=
+            glm::distance(b[i].position, glm::vec3(1 + 2 * i, 4.8f, i % 2 ? 3.f : 5.f)) < 1e-4f &&
+            b[i].customB == i && b[i].rotation == glm::vec4(0, 0, 0, 1);
+    Check(exact, "place.spline-distance-lift-mirror-align");
+    const glm::vec4 bounds{-100, -100, 100, 100};
+    std::vector<glm::vec4> tiles;
+    PlacementWorldRuntime::BudgetTileInterests(&bounds, 1, 10, 16, tiles, &path);
+    Check(tiles.size() == 3, "place.spline-restrict-streaming");
+    auto hash = PlacementWorldRuntime::ProgramRevisionHash(lb, {}, 4);
+    curve.closed = true;
+    curve.points[1].z = 6;
+    Check(path.Build(curve) && hash != PlacementWorldRuntime::ProgramRevisionHash(lb, {}, 4),
+          "place.spline-edit-revision");
+    auto parse = [](std::string value) {
+        std::shared_ptr<const SplinePlacementAsset> asset;
+        return SplinePlacementAsset::Decode(
+            {reinterpret_cast<const uint8_t*>(value.data()), value.size()}, asset);
+    };
+    const std::string src =
+        "spline1 mesh rock instances 32 0.1 2 300 44 -1 curve 4 0 0 0 1 0 1 knot 0 0 1 knot 5 5 2";
+    Check(path.Build(curve, {}, {.band = 2, .area = true}) &&
+              path.coverage(*lb.heightfield, {9.98f, 4}) > 0.95f &&
+              !path.Build(curve, {}, {.area = true}) &&
+              !path.Build(curve, {}, {.band = 2, .area = true, .align = true}),
+          "place.spline-raster-field");
+    Check(parse("spline1 mesh rock instances 32 0.1 2 300 44 -1 curve 4 0 0 0 1 0 1 band 2 1 knot "
+                "0 0 1 knot 5 5 2") &&
+              !parse(src + " band 2 0") && parse(src) && !parse(src + " knot 10") &&
+              !parse(src + " junk") && !parse("spline1 mesh rock"),
+          "place.spline-parse");
+}
 
 void TestPaintedPointCloud() {
     using namespace tour;
@@ -1998,7 +2065,7 @@ void TestConBruteForce() {
 
 void TestDrawFeed() {
     using namespace tour;
-    Check(sizeof(::tour::PlacementVsPush) == 32, "place.draw.push-32B");
+    Check(sizeof(::tour::PlacementVsPush) == 40, "place.draw.push-40B");
     Check(offsetof(::tour::PlacementVsPush, visible) == 0, "place.draw.visible-offset");
     Check(offsetof(::tour::PlacementVsPush, instances) == 8, "place.draw.instances-offset");
     Check(offsetof(::tour::PlacementVsPush, cullFlags) == 28, "place.draw.flags-offset");
@@ -2019,7 +2086,7 @@ void TestDrawFeed() {
     Check(!::tour::PlacementHizInfo(0, 1, 1) && !::tour::PlacementHizInfo(1, 16384, 1) &&
               !::tour::PlacementHizInfo(1, 1, 16) && !::tour::PlacementCullPush{}.hizInfo,
           "place.draw.hiz-fail-open");
-    Check(sizeof(::tour::PlacementCullPush) == 96, "place.draw.cull-push-96B");
+    Check(sizeof(::tour::PlacementCullPush) == 104, "place.draw.cull-push-104B");
     Check(offsetof(::tour::PlacementCullPush, protoTable) == 48 &&
               offsetof(::tour::PlacementCullPush, camPos) == 80,
           "place.draw.cull-push-tail");
@@ -2706,6 +2773,28 @@ void TestWorldBridge() {
               field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),
           "place.world.eco-harvest-ok");
     Check(eco.valid() && eco.channels == 4, "place.world.eco-valid");
+    for (uint32_t c = 0; c < 4; ++c) {
+        ::tour::EcotopeMaskData one;
+        Check(
+            ::tour::HarvestWorldEcotope(field.meta, grid, {-2.f, 0.f}, {4.f, 6.f}, one, 0, 1, c) &&
+                one.channels == 1 && one.weights.size() * 4 == eco.weights.size() &&
+                std::equal(one.weights.begin(),
+                           one.weights.end(),
+                           eco.weights.begin() + c * one.weights.size()),
+            "place.world.single-mask-plane");
+    }
+    {
+        ::tour::WorldTileData a, b;
+        Check(::tour::BuildWorldTileDomain(field, grid, 8, -1, 0, 0, a, 2) &&
+                  ::tour::BuildWorldTileDomain(field, grid, 8, 0, 0, 0, b, 2),
+              "place.world.strided-neighbors");
+        Check(a.heights.spacing.x == 2 && b.eco.spacing.x == 2 &&
+                  a.heights.heights[a.heights.width - 1] == b.heights.heights[1] &&
+                  a.eco.weights[a.eco.width - 1] == b.eco.weights[1],
+              "place.world.strided-shared-halo");
+        Check(!::tour::BuildWorldTileDomain(field, grid, 8, -1, 0, 0, a, 0),
+              "place.world.refuse-zero-stride");
+    }
     // The eco window: x texels [6..11], z texels [8..13]; origin = the
     // base texel's center.
     Check(eco.width == 6 && eco.height == 6, "place.world.eco-window");
@@ -3366,7 +3455,105 @@ void TestBakedPlacement() {
           "baked.ref-sidecar-path");
 }
 
+void TestTerrainTracks() {
+    using Tracks = tour::TerrainTracks;
+    Tracks tracks;
+    Tracks::Cache first, second;
+    auto storage = std::vector<uint8_t>(Tracks::Bytes);
+    Tracks::Directory table{};
+    int dirty = 0;
+    const auto publish = [&](glm::vec2 eye, Tracks::Cache& cache) {
+        dirty = 0;
+        tracks.Publish(eye, cache, [&](size_t offset, const void* src, size_t bytes) {
+            if (!offset) {
+                std::memcpy(&table, src, sizeof(table));
+                return;
+            }
+            ++dirty;
+            std::memcpy(storage.data() + offset, src, bytes);
+        });
+    };
+    const auto sample = [&](int x, int z) {
+        const unsigned slot = ((unsigned(z) >> 7) & 15u) * 16 + ((unsigned(x) >> 7) & 15u);
+        const auto offset = table.offsets[slot];
+        if (!offset)
+            return 0;
+        const int value = storage[offset + (unsigned(z) & 127u) * 128 + (unsigned(x) & 127u)];
+        return value > 127 ? value - 256 : value;
+    };
+    tracks.Stamp({-2, 0}, {2, 0}, .5f, .32f);
+    publish({}, first);
+    Check(dirty == 4 && sample(-1, -1) == sample(0, 0) && sample(0, 0) >= 30,
+          "terrain-tracks.swept-contact-crosses-four-pages");
+    Check(sample(0, 4) < 0 && sample(0, 9) == 0, "terrain-tracks.raised-edges");
+    tracks.Stamp({-2, 0}, {2, 0}, .5f, .08f);
+    publish({}, first);
+    Check(!dirty && sample(0, 0) >= 30, "terrain-tracks.no-repeat-upload-or-shallow-overwrite");
+    publish({}, second);
+    Check(dirty == 4, "terrain-tracks.independent-flights");
+    tracks.Stamp({256, 0}, {257, 0}, .5f, .16f);
+    publish({256, 0}, first);
+    Check(dirty == 4 && sample(2048, 0) == 16, "terrain-tracks.window-wrap");
+    publish({}, first);
+    Check(dirty == 4 && sample(0, 0) >= 30, "terrain-tracks.return-to-previous-window");
+    const size_t oldPages = tracks.Pages();
+    tracks.RetirePages();
+    publish({}, first);
+    Check(!dirty && !sample(0, 0) && !tracks.Pages(), "terrain-tracks.replay-clears-page-mapping");
+    Check(oldPages > 1 && tracks.ReleaseRetiredPages(1) == oldPages - 1,
+          "terrain-tracks.replay-bounded-release");
+    tracks.Stamp({0, 0}, {0, 0}, .5f, .15f);
+    publish({}, first);
+    Check(dirty && sample(0, 0) == 15 && tracks.ReleaseRetiredPages(oldPages) == 0,
+          "terrain-tracks.replay-new-stamp-survives-release");
+    tracks.Clear();
+
+    tour::StampPalette palette, foreign;
+    // Asymmetric with a padding byte after each row. Local +u points
+    // east for a roller heading north (-Z), then south for +X.
+    const std::array<uint8_t, 6> ramp{0, 255, 42, 0, 255, 42};
+    const auto id = palette.Add("ramp", 2, 2, ramp, 3);
+    const auto bad = foreign.Add("ramp", 2, 2, ramp, 3);
+    Check(id && id == palette.Find("ramp") && !palette.Resolve(bad) &&
+              !palette.Add("ramp", 1, 1, ramp) && !palette.Add("bad", 2, 2, ramp, 6),
+          "terrain-tracks.palette-validates-owner-pitch-and-name");
+    const auto* mask = palette.Resolve(id);
+    const auto waves = palette.Add("wave", 1, 3, std::array<uint8_t, 3>{0, 255, 0});
+    Check(mask && mask->Sample(.5f, .5f) == .5f && mask->Sample(1.1f, 0.f) == 0.f &&
+              palette.SizeBytes() == 7,
+          "terrain-tracks.bilinear-coverage");
+    tracks.StampTexture(palette, bad, {}, {0, -1}, {2, 2}, .4f);
+    tracks.StampTexture(palette, id, {}, {}, {2, 2}, .4f);
+    Check(!tracks.Pages(), "terrain-tracks.invalid-texture-does-not-allocate");
+    tracks.StampTexture(palette, id, {}, {0, -1}, {2, 2}, .4f);
+    publish({}, first);
+    Check(dirty == 4 && sample(7, 0) == 39 && sample(-8, 0) == 1 && sample(8, 0) == 0,
+          "terrain-tracks.texture-across-four-pages");
+    tracks.StampTexture(palette, id, {}, {1, 0}, {4, 2}, -.64f);
+    publish({}, first);
+    Check(sample(7, 0) == 39 && sample(0, 15) == -63 && sample(0, -16) == -1,
+          "terrain-tracks.oriented-bank-preserves-compaction");
+    tracks.Clear();
+    tracks.StampSweep(palette, waves, {-2, 0}, {2, 0}, .5f, .32f, 0.f, 2.f);
+    publish({}, first);
+    std::array<int, 32> whole{};
+    for (int i = 0; i < 32; ++i)
+        whole[i] = sample(i - 16, 0);
+    Check(whole[0] == 2 && whole[7] == 30 && whole[16] == 2,
+          "terrain-tracks.profile-repeats-with-travel");
+    tracks.Clear();
+    tracks.StampSweep(palette, waves, {-2, 0}, {-.5f, 0}, .5f, .32f, 0.f, 2.f);
+    tracks.StampSweep(palette, waves, {-.5f, 0}, {2, 0}, .5f, .32f, 1.5f, 2.f);
+    publish({}, first);
+    bool continuous = true;
+    for (int i = 0; i < 32; ++i)
+        continuous &= whole[i] == sample(i - 16, 0);
+    Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
+}
+
 int main() {
+    TestTerrainTracks();
+    TestSplineProducer();
     TestPaintedPointCloud();
     TestStableDeterminism();
     TestChannels();

@@ -209,6 +209,7 @@ bool WriteFileBytes(const std::filesystem::path& path,
         return false;
     }
     out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    out.close();
     if (!out.good()) {
         err = "write failed '" + path.generic_string() + "'";
         return false;
@@ -342,10 +343,10 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
         for (const tour::Track& t : clip.tracks) {
             const char* attr = (t.channel == tour::Channel::Rotate)  ? "rotate"
                                : (t.channel == tour::Channel::Scale) ? "scale"
-                                                                               : "translate";
+                                                                     : "translate";
             const char* interp = (t.spline == tour::Spline::Step)         ? "step"
                                  : (t.spline == tour::Spline::CatmullRom) ? "catmullrom"
-                                                                                    : "linear";
+                                                                          : "linear";
             o << "track -joint " << t.joint;
             if (!t.name.empty())
                 o << " -name \"" << t.name << "\"";
@@ -359,10 +360,10 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
         }
         for (const auto& track : clip.blendShapes) {
             using tour::BlendShapeSpline;
-            const char* interp = track.spline == BlendShapeSpline::Step ? "step"
-                               : track.spline == BlendShapeSpline::CatmullRom ? "catmullrom"
-                               : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
-                               : "linear";
+            const char* interp = track.spline == BlendShapeSpline::Step          ? "step"
+                                 : track.spline == BlendShapeSpline::CatmullRom  ? "catmullrom"
+                                 : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
+                                                                                 : "linear";
             const auto precision = o.precision();
             o << std::setprecision(17);
             o << "blendshape -node " << track.node << " -target " << track.target;
@@ -610,8 +611,11 @@ void WriteMaterialAsset(const std::filesystem::path& path,
     o << "doubleSided=" << (m.info.doubleSided ? 1 : 0) << "\n";
     o << "castsShadows=" << (m.info.castsShadows ? 1 : 0) << "\n";
     o << "receiveContactShadows=" << (m.info.receiveContactShadows ? 1 : 0) << "\n";
+    if (m.info.translucency > 0)
+        o << "translucency=" << m.info.translucency << "\n";
     o << "clothSheen=" << (m.info.clothSheen ? 1 : 0) << "\n";
     o << "skinDualLobe=" << (m.info.skinDualLobe ? 1 : 0) << "\n";
+    o << "vegetation=" << (m.info.vegetation ? 1 : 0) << "\n";
     const char* shading = (m.info.shadingModel == tour::ShadingModel::Unlit)    ? "unlit"
                           : (m.info.shadingModel == tour::ShadingModel::Masked) ? "masked"
                                                                                 : "lit";
@@ -724,10 +728,14 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.castsShadows = std::atoi(val.c_str()) != 0;
         else if (key == "receiveContactShadows")
             out.info.receiveContactShadows = std::atoi(val.c_str()) != 0;
+        else if (key == "translucency")
+            out.info.translucency = std::clamp(float(std::atof(val.c_str())), 0.0f, 1.0f);
         else if (key == "clothSheen")
             out.info.clothSheen = std::atoi(val.c_str()) != 0;
         else if (key == "skinDualLobe")
             out.info.skinDualLobe = std::atoi(val.c_str()) != 0;
+        else if (key == "vegetation")
+            out.info.vegetation = std::atoi(val.c_str()) != 0;
         else if (key == "shading") {
             if (val == "unlit")
                 out.info.shadingModel = tour::ShadingModel::Unlit;
@@ -858,7 +866,28 @@ constexpr uint32_t kMeshVersion = 5;
 
 } // namespace
 
-void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::string& err) {
+// Scene-aware LOD selection runs on every cook. Avoid rewriting identical
+// derived bytes and advancing the source fingerprint on a no-op rebuild.
+static bool SameMeshBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) != bytes.size() || ec)
+        return false;
+    std::ifstream in(path, std::ios::binary);
+    std::array<char, 65536> block;
+    for (size_t offset = 0; offset < bytes.size();) {
+        const auto count = std::min(block.size(), bytes.size() - offset);
+        if (!in.read(block.data(), std::streamsize(count)) ||
+            std::memcmp(block.data(), bytes.data() + offset, count) != 0)
+            return false;
+        offset += count;
+    }
+    return in.peek() == std::char_traits<char>::eof() && !in.bad();
+}
+
+static void WriteMeshAsset(const std::filesystem::path& path,
+                           const MeshAsset& m,
+                           std::string& err,
+                           bool writeBack = false) {
     std::vector<uint8_t> b;
     b.reserve(1 << 16);
     PutU32(b, kMeshMagic);
@@ -1052,6 +1081,8 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
                 PutBytes(b, g.skin.data(), g.skin.size() * sizeof(tour::PackedSkinInfluences));
         }
     }
+    if (writeBack && SameMeshBytes(path, b))
+        return;
     if (!WriteFileBytes(path, b, err))
         return;
 }
@@ -1061,7 +1092,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
 // the per-blob lightmap binding).
 bool SaveMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::string& err) {
     err.clear();
-    WriteMeshAsset(path, m, err);
+    WriteMeshAsset(path, m, err, /*writeBack=*/true);
     return err.empty();
 }
 
@@ -1621,8 +1652,10 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         m.info.doubleSided = mat.doubleSided;
         m.info.castsShadows = mat.castsShadows;
         m.info.receiveContactShadows = mat.receiveContactShadows;
+        m.info.translucency = mat.translucency;
         m.info.clothSheen = mat.clothSheen;
         m.info.skinDualLobe = mat.skinDualLobe;
+        m.info.vegetation = mat.vegetation;
         m.info.normalScale = mat.normalTex ? mat.normalTex->scaleOrStrength : 1.0f;
         m.info.occlusionStrength = mat.occlusionTex ? mat.occlusionTex->scaleOrStrength : 1.0f;
 
@@ -1820,12 +1853,11 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                             const float extent = glm::length(g.aabbMax - g.aabbMin);
                             const float maxJump =
                                 extent > 0.0f ? std::max(extent * 0.02f, 1e-4f) : 1e-3f;
-                            const ::tour::TriangleProxy proxy =
-                                ::tour::BakeImpostorProxy(
-                                    proxyPos,
-                                    g.indices,
-                                    std::min(std::max(config.impostorResolution, 2u), 512u),
-                                    maxJump);
+                            const ::tour::TriangleProxy proxy = ::tour::BakeImpostorProxy(
+                                proxyPos,
+                                g.indices,
+                                std::min(std::max(config.impostorResolution, 2u), 512u),
+                                maxJump);
                             if (!proxy.positions.empty() && !proxy.indices.empty()) {
                                 g.impostorPositions.resize(proxy.positions.size());
                                 for (size_t v = 0; v < proxy.positions.size(); ++v)
@@ -2087,8 +2119,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                     dst.push_back(key);
                 }
             }
-            auto rawTrackAt = [](const std::vector<tour::AnimKey>& ks,
-                                 double t) -> glm::vec4 {
+            auto rawTrackAt = [](const std::vector<tour::AnimKey>& ks, double t) -> glm::vec4 {
                 if (ks.empty())
                     return glm::vec4(0.0f);
                 if (ks.size() == 1u || t <= ks.front().t)
@@ -2292,8 +2323,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                         // World->local translation: subtract the parent chain's
                         // world-translation delta so a rigid child keeps its
                         // constant local offset (see the fix block above).
-                        if (t.channel == tour::Channel::Translate &&
-                            worldSpaceTranslation) {
+                        if (t.channel == tour::Channel::Translate && worldSpaceTranslation) {
                             const int p = parentOf[size_t(target)];
                             // Recover the rigid local offset: the DCC baked
                             // frozen_world = parentWorld(t) * raw_T(t). Undo the
@@ -2756,8 +2786,10 @@ tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& clus
     info.doubleSided = m.info.doubleSided;
     info.castsShadows = m.info.castsShadows;
     info.receiveContactShadows = m.info.receiveContactShadows;
+    info.translucency = m.info.translucency;
     info.clothSheen = m.info.clothSheen;
     info.skinDualLobe = m.info.skinDualLobe;
+    info.vegetation = m.info.vegetation;
     // Texture refs: image files beside the .material (the URI IS the POSIX
     // file path). Failures bind the BUILT-IN pink error texture
     // (editor://error_texture) instead of leaving the slot empty: a

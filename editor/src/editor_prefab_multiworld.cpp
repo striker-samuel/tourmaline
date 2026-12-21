@@ -783,7 +783,7 @@ void EditorApp::RenderPrefabLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) 
 }
 
 void EditorApp::RecordPrefabComposePass(smvk::LogicalImageViewHandle swapView) {
-    if (!m_prefabRenderer || !m_prefabRendererValid ||
+    if (!m_prefabRendererRenderable || !m_prefabRenderer || !m_prefabRendererValid ||
         m_prefabRenderer->InlineTargetView().empty() || !m_prefabRectFresh)
         return;
     const ImVec2 fb = ImGui::GetIO().DisplaySize;

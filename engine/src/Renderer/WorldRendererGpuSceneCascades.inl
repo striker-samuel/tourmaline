@@ -84,11 +84,15 @@ static const bool s_cacheCascadeDepth = [] {
 }();
 static const bool interleaveRequested =
     tour::shadow_work::Enabled(std::getenv("TOURMALINE_SHADOW_INTERLEAVE"));
+// Vertex wind moves casters independently of the transform revision.
 const bool cacheableCascades = s_cacheCascadeDepth && shadowProgramsReady &&
+    !m_gpuSceneSync.HasVegetation() &&
     !fusedActive && !m_hierarchyRenderActive && !placementCount && !fc.skinDeformedValid &&
     !s_shadowHzb && !EvsmActive() && !interleaveRequested && !m_gpuSceneRasterLegacyCount &&
     !m_gpuSceneRasterHeldCount && !m_gpuSceneNativeSuffixPresent &&
-    !(m_gpuPlacementReady && m_gpuPlacementRuntime->castDirectionalShadows) &&
+    std::ranges::none_of(PlacementLayers(), [](const auto& layer) {
+        return layer.ready && layer.runtime->castDirectionalShadows;
+    }) &&
     m_viewportResources.directionalShadows.Valid() &&
     cascadeViewBase + NUM_CASCADES <= m_renderViews.Count();
 constexpr uint32_t allTiles = (1u << NUM_CASCADES) - 1u;
@@ -304,8 +308,9 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                 const uint32_t sourceView = cascadeViewBase + ci;
                 if (sourceView >= m_renderViews.Count())
                     break;
-                const auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
+                auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
                     m_renderViews.Get(sourceView), sourceView, origin);
+                packed.raster.origin.high.w = frameData.time;
                 if (!packed.valid)
                     continue;
                 const auto frustum = tour::gpu_scene::LegacyRelativeFrustum(
@@ -564,8 +569,9 @@ if (fusedActive && shadowProgramsReady) {
             const uint32_t sourceView = cascadeViewBase + ci;
             if (sourceView >= m_renderViews.Count())
                 break;
-            const auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
+            auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
                 m_renderViews.Get(sourceView), sourceView, origin);
+            packed.raster.origin.high.w = frameData.time;
             if (!packed.valid)
                 continue;
             auto& validator = m_gpuSceneCascadeValidators[ci];
@@ -730,8 +736,9 @@ if (m_hierarchyRenderActive && shadowProgramsReady && m_gpuSceneRasterDrawActive
             const uint32_t sourceView = cascadeViewBase + ci;
             if (sourceView >= m_renderViews.Count())
                 break;
-            const auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
+            auto packed = tour::gpu_scene::MakeGpuSceneRenderView(
                 m_renderViews.Get(sourceView), sourceView, origin);
+            packed.raster.origin.high.w = frameData.time;
             if (!packed.valid)
                 continue;
             const tour::gpu_scene::RelativeFrustum cascadeFrustum =

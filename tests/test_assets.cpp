@@ -319,6 +319,22 @@ void TestPakRoundTrip() {
     if (tex) {
         auto payload = r->Payload(*tex);
         Check(payload.size() == 4 && payload[0] == 1, "pak.payload");
+        std::atomic<int> failures{};
+        auto readPage = [&] {
+            for (int i = 0; i < 32; ++i) {
+                auto copy = r->PayloadCopyUncached(*tex);
+                if (copy.size() != 4 || copy[0] != 1)
+                    ++failures;
+                if (!copy.empty())
+                    copy[0] = 0;
+            }
+        };
+        std::thread a(readPage), b(readPage);
+        std::string verifyError;
+        Check(r->VerifyAll(verifyError), "pak.parallel-verify");
+        a.join();
+        b.join();
+        Check(failures == 0 && payload[0] == 1, "pak.uncached-concurrent-private-copies");
     }
     Check(r->Find(tour::PakAssetKind::Mesh, "textures/a.ktx2") == nullptr, "pak.find.kindmiss");
 
@@ -336,6 +352,13 @@ void TestPakRoundTrip() {
         if (rBad) {
             const auto* tex2 = rBad->Find(tour::PakAssetKind::Texture, "textures/a.ktx2");
             if (tex2) {
+                bool badCopy = false;
+                try {
+                    (void)rBad->PayloadCopyUncached(*tex2);
+                } catch (const std::runtime_error&) {
+                    badCopy = true;
+                }
+                Check(badCopy, "pak.corrupt.uncached-page-throws");
                 try {
                     (void)rBad->Payload(*tex2);
                 } catch (const std::runtime_error&) {
@@ -3122,6 +3145,16 @@ void TestClusterSerializeCook() {
     SetLight(cluster->m_hierarchy, ::tour::NodeId(lightNode), lh.index());
     ::tour::setNodeName(cluster->m_hierarchy, lightNode, "LampNode");
 
+    tour::SceneCamera shot;
+    shot.name = "Portrait";
+    shot.lens.enabled = true;
+    shot.lens.focalLengthMm = 85;
+    shot.lens.aperture = 1.4f;
+    shot.lens.focusDistance = 2;
+    const auto camera = cluster->CreateCamera(shot);
+    Check(camera.valid() && cluster->RegisterCameraUri("q#camera", camera), "cook.camera.create");
+    SetCamera(cluster->m_hierarchy, tour::NodeId(root), camera.index());
+
     ::tour::PakWriter writer;
     WorldPageSerializeStats stats;
     std::string err;
@@ -3237,6 +3270,25 @@ void TestClusterSerializeCook() {
             // real-pak stamptest flow — the pak cooker stamps + the ::tour::App
             // honors the marks; the manual light-blob parse above pins
             // the section pattern style.)
+        }
+    }
+
+    {
+        const auto* entry = reader->Find(tour::PakAssetKind::Camera, "q#camera");
+        Check(entry != nullptr, "cook.camera.blob");
+        if (entry) {
+            const auto payload = reader->Payload(*entry);
+            // URI, projection tag, 4 standard floats, name, 7 lens floats.
+            const size_t tag = 4 + std::strlen("q#camera");
+            const size_t start = tag + 4 + 16 + 4 + shot.name.size();
+            float values[7]{};
+            const bool exact = payload.size() == start + sizeof(values);
+            if (exact)
+                std::memcpy(values, payload.data() + start, sizeof(values));
+            Check(exact && payload[tag] == 2 && values[0] == 85 && values[1] == 24 &&
+                      values[2] == 1.4f && values[3] == 2 && values[4] == 60 && values[5] == 100 &&
+                      values[6] == 0,
+                  "cook.camera.physical-fields-and-size");
         }
     }
 

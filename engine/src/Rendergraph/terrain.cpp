@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Profile/profile.h>
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/terrain.h>
@@ -8,7 +9,9 @@
 #include <Engine/Rendergraph/terrain_occlusion.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Rendergraph/terrain_relief.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
+#include <Engine/WorldPartition/EcotopeCollections.h>
 #include <bit>
 #include <condition_variable>
 #include <thread>
@@ -32,6 +35,16 @@ struct Patch {
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
               offsetof(Patch, sphere) == 32);
+// Grounding header followed by SurfaceLookup entries. The addresses
+// refer to the current flight's immutable draw list and its pinned pages.
+struct Grounding {
+    uint64_t patches;
+    uint32_t width, atlas;
+    glm::vec2 origin;
+    float blockSize, invWorldSize;
+    float baseY, range;
+};
+static_assert(sizeof(Grounding) == 40 && offsetof(Grounding, baseY) == 32);
 struct Detail {
     uint32_t block;
     std::vector<Sample> samples;
@@ -44,24 +57,48 @@ struct Slot {
     UploadTicket upload;
     Metrics metrics;
 };
+// Mutable masks never enter the background page decoder. Each fenced
+// flight redirects only edited roots and resident leaves to its own
+// samples. An older asynchronous detail upload can then finish safely.
+struct EditedPage {
+    Holder<BufferHandle> gpu;
+    uint32_t block = UINT32_MAX;
+    uint64_t revision = 0;
+};
+struct EditedFlight {
+    Holder<BufferHandle> roots;
+    std::vector<Patch> patches;
+    std::array<EditedPage, PageCount> pages{};
+    uint64_t revision = 0;
+};
 struct Flight {
-    Holder<BufferHandle> patches, commands;
+    std::unique_ptr<EditedFlight> edits;
+    Holder<BufferHandle> patches, commands, shoreline;
+    LogicalBufferHandle shorelineOutput{};
     LogicalBufferHandle input{}, output{};
-    size_t capacity = 0, riverCapacity = 0;
+    size_t capacity = 0, riverCapacity = 0, lookupBytes = 0;
+    std::weak_ptr<tour::TerrainTracks> trackOwner;
+    std::unique_ptr<tour::TerrainTracks::Cache> trackCache;
 };
 struct Runtime {
     std::array<Holder<TextureHandle>, terrain_relief::Count> reliefMaps{};
+    std::array<Holder<TextureHandle>, terrain_relief::Count> colorMaps{};
+    Holder<TextureHandle> overview;
+    uint32_t overviewSlot = UINT32_MAX;
     std::array<uint32_t, terrain_relief::Count> reliefSlots{};
     bool reliefReady = false;
-    uint32_t warmedGrassPasses = 0;
     uint32_t peakSubcells = 0;
     std::array<Slot, PageCount> slots{};
     Flight flights[smvk::limits::MaxFramesInFlight]{};
     Holder<BufferHandle> roots, samples;
     std::vector<Patch> coarse;
     std::vector<int> lookup;
+    SurfaceLookup surface;
+    uint64_t editSerial = 0;
+    std::vector<uint64_t> versions;
+    std::vector<Sample> paintScratch;
     uint64_t rootAddress = 0;
-    uint32_t waterFirst = 0, waterCells = 0;
+    uint32_t waterFirst = 0, waterCells = 0, shoreFirst = 0;
     uint64_t uploads = 0, replacements = 0;
     // The source is independent of the World and of GPU resource lifetimes.
     // In a mapped session this copies page handles and empty tile headers.
@@ -76,7 +113,10 @@ struct Runtime {
     // Declared last so destruction joins the worker before releasing its data.
     std::jthread worker;
 
-    void Fill(uint32_t block, unsigned cells, Sample* out) const {
+    void Fill(uint32_t block,
+              unsigned cells,
+              Sample* out,
+              const smvk::terrain::MaskSet& masksIn) const {
         const auto& meta = heights.meta;
         const unsigned n = maskSet.tilesPerAxis;
         const float spacing = meta.gBlock / float(cells);
@@ -84,12 +124,87 @@ struct Runtime {
             const float z = meta.originZ + float((block / n) * cells + j) * spacing;
             for (unsigned i = 0; i <= cells; ++i) {
                 const float x = meta.originX + float((block % n) * cells + i) * spacing;
-                const auto c = smvk::terrain::SampleMaskBytes(maskSet, meta, meta.worldSize, x, z);
+                const auto c = smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x, z);
                 *out++ = {smvk::terrain::SampleHeight(heights, x, z),
                           uint32_t(c[0]) | (uint32_t(c[1]) << 8) | (uint32_t(c[2]) << 16) |
                               (uint32_t(c[3]) << 24)};
             }
         }
+    }
+
+    // The table is also consumed by spatial water and planar reflections.
+    // Unedited entries keep pointing at the immutable original buffer.
+    void UpdateRoots(ResourceManager& ctx, Flight& dst, const smvk::terrain::MaskSet& live) {
+        rootAddress = ctx.GetBufferDeviceAddress(roots);
+        const size_t table = coarse.size() * sizeof(Patch);
+        const size_t stride = ((waterCells + 1) * (waterCells + 1) + 1) & ~size_t(1);
+        if (!dst.edits) {
+            auto next = std::make_unique<EditedFlight>();
+            next->roots = ctx.CreateBuffer(table + coarse.size() * stride * sizeof(Sample),
+                                           BufferType_Storage,
+                                           "terrain painted roots");
+            if (next->roots.empty())
+                return;
+            next->patches = coarse;
+            dst.edits = std::move(next);
+        }
+        auto& e = *dst.edits;
+        rootAddress = ctx.GetBufferDeviceAddress(e.roots);
+        if (e.revision == editSerial)
+            return;
+        SMVK_PROFILE_SCOPE("Terrain_UpdateMaskRoots");
+        std::array<Sample, (Quads + 1) * (Quads + 1) + 1> data{};
+        bool tableChanged = !e.revision;
+        for (uint32_t i = 0; i < versions.size(); ++i) {
+            if (versions[i] <= e.revision)
+                continue;
+            const size_t offset = table + i * stride * sizeof(Sample);
+            tableChanged |= e.patches[i].address != rootAddress + offset;
+            e.patches[i].address = rootAddress + offset;
+            Fill(i, waterCells, data.data(), live);
+            ctx.UploadDataToBuffer(e.roots,
+                                   data.data(),
+                                   stride * sizeof(Sample),
+                                   PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                   AccessFlags::ShaderRead,
+                                   0,
+                                   offset);
+        }
+        if (tableChanged)
+            ctx.UploadDataToBuffer(e.roots,
+                                   e.patches.data(),
+                                   table,
+                                   PipelineStageBit_AllGraphics,
+                                   AccessFlags::ShaderRead);
+        e.revision = editSerial;
+    }
+
+    uint64_t PageAddress(ResourceManager& ctx,
+                         Flight& dst,
+                         const Slot& slot,
+                         const smvk::terrain::MaskSet& live) {
+        if (!dst.edits || !versions[slot.block])
+            return ctx.GetBufferDeviceAddress(slot.gpu);
+        auto& page = dst.edits->pages[&slot - slots.data()];
+        if (page.block != slot.block || page.revision != versions[slot.block]) {
+            constexpr size_t bytes = Side * Side * sizeof(Sample);
+            if (page.gpu.empty())
+                page.gpu = ctx.CreateBuffer(bytes, BufferType_Storage, "terrain painted detail");
+            if (page.gpu.empty())
+                return 0;
+            SMVK_PROFILE_SCOPE("Terrain_UpdateMaskPage");
+            // Height metrics and the quadtree remain valid across mask edits.
+            paintScratch.resize(Side * Side);
+            Fill(slot.block, Side - 1, paintScratch.data(), live);
+            ctx.UploadDataToBuffer(page.gpu,
+                                   paintScratch.data(),
+                                   bytes,
+                                   PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                   AccessFlags::ShaderRead);
+            page.block = slot.block;
+            page.revision = versions[slot.block];
+        }
+        return ctx.GetBufferDeviceAddress(page.gpu);
     }
 
     void Work(std::stop_token stop) {
@@ -114,7 +229,7 @@ struct Runtime {
                     Detail d{};
                     d.block = block;
                     d.samples.resize(Side * Side);
-                    Fill(block, Side - 1, d.samples.data());
+                    Fill(block, Side - 1, d.samples.data(), maskSet);
                     d.metrics = Measure(std::span<const Sample, Side * Side>{d.samples});
                     built.push_back(std::move(d));
                 }
@@ -167,11 +282,12 @@ struct Runtime {
                 it->gpu = ctx.CreateBuffer(bytes, BufferType_Storage, "terrain detail");
             if (it->gpu.empty())
                 break;
-            auto req = ctx.RequestBufferUpload(it->gpu,
-                                               page.samples.data(),
-                                               bytes,
-                                               PipelineStageBit_AllGraphics,
-                                               AccessFlags::ShaderRead);
+            auto req =
+                ctx.RequestBufferUpload(it->gpu,
+                                        page.samples.data(),
+                                        bytes,
+                                        PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                        AccessFlags::ShaderRead);
             if (!req.accepted())
                 break;
             ++uploads;
@@ -200,6 +316,39 @@ struct Runtime {
 } // namespace tour::terrain_lod
 
 namespace tour::terrain_lod {
+// terrain_shoreline.cs.hlsl. Each triangle can intersect the waterline
+// in at most one segment. Keep one bounded output per flight.
+constexpr uint32_t ShoreCells = 128;
+constexpr size_t ShoreBytes = 32 + 2 * ShoreCells * ShoreCells * sizeof(glm::vec4);
+static_assert(ShoreCells % 8 == 0 && ShoreBytes <= 4176u * 69u * sizeof(uint32_t));
+struct ShorePush {
+    uint64_t output;
+    uint32_t firstIndex, cells;
+    glm::vec3 eye;
+    float level;
+    glm::vec2 origin;
+    float invWorld, baseY, range;
+    uint32_t atlas;
+};
+static_assert(sizeof(ShorePush) == 56 && offsetof(ShorePush, eye) == 16 &&
+              offsetof(ShorePush, origin) == 32 && offsetof(ShorePush, atlas) == 52);
+struct ShoreFrame {
+    smvk::ShaderProgram* shader;
+    ShorePush push;
+};
+void RecordShoreline(smvk::CommandBuffer& cmd,
+                     const smvk::FrameContext& fc,
+                     const smvk::PassData& pd) {
+    const auto& f = fc.rg->FrameData().Get<ShoreFrame>(pd.frameSlot);
+    cmd.BindComputePipeline(*f.shader);
+    cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::Compute);
+    cmd.Dispatch(1, 1, 1);
+    cmd.EmitComputeMemoryBarrier();
+    cmd.PushConstants(
+        offsetof(ShorePush, cells), sizeof(ShoreCells), &ShoreCells, smvk::ShaderStage::Compute);
+    cmd.Dispatch(ShoreCells / 8, ShoreCells / 8, 1);
+}
+
 struct CullPush {
     glm::mat4 vp;
     glm::vec3 eye;
@@ -305,11 +454,14 @@ bool TerrainField::EnsureShaders(ResourceManager& ctx,
     return ok;
 }
 
+static constexpr const char* kShoreCs = "content/shaders/terrain_shoreline.cs.hlsl.spv";
 static constexpr const char* kWaterVs = "content/shaders/terrain_water.vert.hlsl.spv";
 static constexpr const char* kWaterPs = "content/shaders/terrain_water.frag.hlsl.spv";
 
 bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
     try {
+        if (shorelineModule.empty())
+            shorelineModule = ctx.CreateShaderModule(tour::Read(kShoreCs), "terrainShoreline");
         if (waterVsModule.empty())
             waterVsModule = ctx.CreateShaderModule(tour::Read(kWaterVs), "terrainWaterVert");
         if (waterPsModule.empty())
@@ -317,8 +469,10 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
     } catch (...) {
         return false;
     }
-    if (waterVsModule.empty() || waterPsModule.empty())
+    if (waterVsModule.empty() || waterPsModule.empty() || shorelineModule.empty())
         return false;
+    Shader cs{.module = shorelineModule, .entryPoint = "mainCS", .stage = ShaderStage::Compute};
+    shorelineProgram = {.shaders = {cs}, .shaderCount = 1};
     Shader vs{.module = waterVsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
     Shader ps{.module = waterPsModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
     waterProgram = {.shaders = {vs, ps}, .shaderCount = 2};
@@ -326,12 +480,12 @@ bool TerrainField::EnsureWaterShaders(ResourceManager& ctx) {
 }
 
 void TerrainField::DestroyShaders() {
-    if (detail)
-        detail->warmedGrassPasses = 0;
     grassVs = {};
     cullModule = {};
     cullProgram = ShaderProgram();
     waterProgram = smvk::ShaderProgram();
+    shorelineProgram = smvk::ShaderProgram();
+    shorelineModule = {};
     waterVsModule = {};
     waterPsModule = {};
     program = ShaderProgram();
@@ -360,13 +514,12 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
     if (waterProgram.shaderCount == 2) {
         bool changed = SwapShaderModule(ctx, kWaterVs, "terrainWaterVert", waterVsModule, retired);
         changed |= SwapShaderModule(ctx, kWaterPs, "terrainWaterFrag", waterPsModule, retired);
+        changed |= SwapShaderModule(ctx, kShoreCs, "terrainShoreline", shorelineModule, retired);
         if (changed)
             any |= EnsureWaterShaders(ctx);
     }
     if (!any)
         return false;
-    if (detail)
-        detail->warmedGrassPasses = 0;
     program = ShaderProgram();
     farProgram = ShaderProgram();
     depthProgram = ShaderProgram();
@@ -446,6 +599,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         BuildBlockIndices(cells, reduced);
         indices.insert(indices.end(), reduced.begin(), reduced.begin() + 6 * cells * cells);
     }
+    rt.shoreFirst = uint32_t(indices.size());
+    indices.insert(indices.end(), {0, 1, 2, 2, 1, 3});
     indexBuffer = ctx.CreateBuffer(
         indices.size() * sizeof(uint32_t), BufferType_Index, "terrain patch indices");
     rt.samples = ctx.CreateBuffer(
@@ -468,7 +623,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         auto& info = blocks[i];
         const uint32_t gx = i % blocksPerAxis, gz = i / blocksPerAxis;
         const float x = meta.originX + gx * meta.gBlock, z = meta.originZ + gz * meta.gBlock;
-        rt.Fill(i, cells, samples.data() + size_t(i) * stride);
+        rt.Fill(i, cells, samples.data() + size_t(i) * stride, rt.maskSet);
         // Include the bilinear footprint. No streamed peak can escape the
         // root AABB even while its detail page is absent.
         float lo = 1e30f, hi = -1e30f;
@@ -594,10 +749,12 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                          "[terrain] occlusion max pyramid upload failed;"
                          " falling back to terrain-only shadows\\n");
     }
+    // Root and page samples are also read by the placement cull kernels
+    // through the selected patch addresses, including live paint uploads.
     ctx.UploadDataToBuffer(rt.samples,
                            samples.data(),
                            samples.size() * sizeof(lod::Sample),
-                           PipelineStageBit_AllGraphics,
+                           PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                            AccessFlags::ShaderRead);
     ctx.UploadDataToBuffer(rt.roots,
                            rt.coarse.data(),
@@ -610,7 +767,37 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                            indices.size() * sizeof(uint32_t),
                            PipelineStageBit_AllGraphics,
                            AccessFlags::IndexRead);
-    if (reliefMode) {
+    if (!src.surfaceMaps.empty()) {
+        namespace ts = tour::terrain_surfaces;
+        static_assert(ts::Layers == tour::terrain_relief::Count);
+        if (!ts::Valid(src.surfaceMaps))
+            return false;
+        const auto* cursor = src.surfaceMaps.data() + ts::Magic.size();
+        auto upload = [&](unsigned size, Format fmt, const char* name, auto& texture) {
+            ImageCreateInfo info;
+            info.type = ImageType::Image2D;
+            info.extent = Extent3D{size, size, 1};
+            info.format = fmt;
+            info.mipLevels = std::bit_width(size);
+            info.name = name;
+            texture = ctx.CreateTexture(info, cursor);
+            cursor += ts::ImageBytes(size);
+            return texture.empty() ? UINT32_MAX : ctx.GetTextureBindlessIndex(texture);
+        };
+        rt.overviewSlot = upload(ts::Overview, Format::RGBA8_SRGB, "terrain overview", rt.overview);
+        if (rt.overviewSlot == UINT32_MAX)
+            return false;
+        for (unsigned i = 0; i < ts::Layers; ++i) {
+            auto color = upload(ts::Tile, Format::RGBA8_SRGB, "terrain color", rt.colorMaps[i]);
+            auto detail = upload(ts::Tile, Format::RGBA8_UNorm, "terrain relief", rt.reliefMaps[i]);
+            // One pair of bindless indices per layer fits the existing push block.
+            if (color > UINT16_MAX || detail > UINT16_MAX)
+                return false;
+            rt.reliefSlots[i] = detail | (color << 16);
+        }
+        rt.reliefReady = true;
+        std::fprintf(stderr, "[terrain] authored overview and four material layers loaded\n");
+    } else if (reliefMode) {
         namespace tr = tour::terrain_relief;
         ImageCreateInfo ci;
         ci.type = ImageType::Image2D;
@@ -720,6 +907,22 @@ struct GrassBatch {
 };
 static_assert(sizeof(GrassBatch) == 16);
 constexpr size_t GrassCapacity = 1024;
+constexpr size_t SurfaceBytes =
+    sizeof(tour::SurfaceLayer) *
+        (tour::ProceduralSurfaces::MaxMeshes + tour::ProceduralSurfaces::MaxFoam) +
+    tour::ProceduralSurfaces::MaxMeshes * tour::SurfaceMesh::MaxVertices *
+        sizeof(tour::SurfaceMesh::Vertex);
+
+// Maps without a surface asset retain their original tuft.
+const tour::ProceduralSurfaces& DefaultSurfaces() {
+    static const auto defaults = [] {
+        tour::ProceduralSurfaces result;
+        result.meshes[0].layer.shape = {1, 1, 1, 930};
+        result.meshCount = 1;
+        return result;
+    }();
+    return defaults;
+}
 void AppendGrass(std::vector<GrassBatch>& out,
                  uint32_t patch,
                  const glm::vec3& lo,
@@ -780,11 +983,19 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
     geometry.address = 0;
+    geometry.surfaceLookup = 0;
     geometry.ocean = false;
+    geometry.shorelineOutput = {};
+    geometry.shorelineDraw = {};
+    geometry.shorelineAddress = 0;
+    geometry.windAddress = geometry.trackAddress = 0;
+    geometry.meshCount = geometry.foamCount = 0;
     geometry.mainLoadsTerrainDepth = false;
     geometry.riverAddress = 0;
     geometry.riverCount = 0;
     geometry.grassAddress = 0;
+    geometry.trackAddress = 0;
+    geometry.screenVisibility = UINT32_MAX;
     geometry.grassCount = 0;
     geometry.drawAddress = 0;
     geometry.input = {};
@@ -836,6 +1047,9 @@ void TerrainField::ReleasePatchBindings(RenderGraph& graph) {
             graph.FreeBuffer(f.input);
         if (!f.output.empty())
             graph.FreeBuffer(f.output);
+        if (!f.shorelineOutput.empty())
+            graph.FreeBuffer(f.shorelineOutput);
+        f.shorelineOutput = {};
         f.input = {};
         f.output = {};
     }
@@ -885,7 +1099,18 @@ void TerrainField::CullPatches(ResourceManager& ctx,
     pass.SetRecordFn(&lod::RecordCull);
 }
 
+void TerrainField::MarkMaskTiles(std::span<const uint32_t> tiles) {
+    if (!detail || tiles.empty() || detail->maskSet.pages)
+        return;
+    auto& rt = *detail;
+    rt.versions.resize(rt.coarse.size());
+    const auto revision = ++rt.editSerial;
+    for (auto tile : tiles)
+        tour::terrain_lod::MarkMaskEdit(rt.versions, blocksPerAxis, tile, revision);
+}
+
 void TerrainField::PreparePatches(ResourceManager& ctx,
+                                  const tour::TerrainSource& source,
                                   RenderGraph& graph,
                                   tour::TerrainGeometry& geometry,
                                   const glm::mat4& vp,
@@ -901,6 +1126,43 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     if (!detail || flight >= smvk::limits::MaxFramesInFlight)
         return;
     auto& rt = *detail;
+    const auto& layers = surfaces ? *surfaces : DefaultSurfaces();
+    if (!layers.Valid())
+        throw std::runtime_error("invalid terrain procedural layers");
+    if ((layers.foamCount || waveSpray) && geometry.ocean &&
+        std::abs(eye.y - *waterLevel) < (.5f * lod::ShoreCells - 2.f) * 8.f &&
+        shorelineProgram.shaderCount == 1 && waterProgram.shaderCount == 2) {
+        auto& dst = rt.flights[flight];
+        if (dst.shoreline.empty())
+            dst.shoreline =
+                ctx.CreateBuffer(lod::ShoreBytes, BufferType_Indirect, "shoreline ribbons");
+        if (!dst.shoreline.empty() && dst.shorelineOutput.empty())
+            dst.shorelineOutput = graph.AddExternalBuffer(dst.shoreline, "shoreline ribbons");
+        if (!dst.shorelineOutput.empty()) {
+            geometry.shorelineOutput = dst.shorelineOutput;
+            geometry.shorelineDraw = dst.shoreline;
+            geometry.shorelineAddress = ctx.GetBufferDeviceAddress(dst.shoreline);
+            auto& pass = graph.AddComputePass("TerrainShoreline");
+            BufferSyncRequest write{};
+            write.barrierMasks.stageMask = PipelineStageBit_Compute;
+            write.barrierMasks.accessMask = AccessFlags::ShaderRead | AccessFlags::ShaderWrite;
+            pass.AddBufferHint(dst.shorelineOutput, write);
+            const auto& meta = hfield.meta;
+            auto& frame = graph.PassFrameData<lod::ShoreFrame>(pass);
+            frame = {&shorelineProgram,
+                     {geometry.shorelineAddress,
+                      rt.shoreFirst,
+                      0,
+                      eye,
+                      *waterLevel,
+                      {meta.originX, meta.originZ},
+                      1.f / meta.worldSize,
+                      meta.baseY,
+                      meta.range,
+                      atlasSlot}};
+            pass.SetRecordFn(&lod::RecordShoreline);
+        }
+    }
     using Candidate = std::pair<float, uint32_t>;
     std::vector<Candidate> candidates;
     for (unsigned l = 0; l < 3; ++l) {
@@ -938,6 +1200,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         }
     }
     rt.Update(ctx, flight, wanted);
+    auto& dst = rt.flights[flight];
+    const MaskSet live{&source.masks, blocksPerAxis, kMaskTileRes, {}};
+    if (rt.editSerial)
+        rt.UpdateRoots(ctx, dst, live);
+    const auto& coarse = dst.edits ? dst.edits->patches : rt.coarse;
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
     const float radius = reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f;
@@ -946,6 +1213,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     std::vector<lod::Tree> trees;
     std::vector<lod::Slot*> resident;
     std::vector<lod::Patch> patches;
+    const bool canopy = source.ecotopeCollections && !source.ecotopeCollections->canopy.empty();
+    auto& surface = rt.surface;
+    if (canopy)
+        surface.Reset(blocks.size());
+    const size_t lookupBytes =
+        canopy ? sizeof(lod::Grounding) +
+                     sizeof(uint32_t) * lod::SurfaceLookup::Capacity(blocks.size())
+               : 0;
     std::vector<GrassBatch> grassBatches;
     uint32_t subcells = 0;
     std::fill(rt.lookup.begin(), rt.lookup.end(), radius > 0.f ? lod::Forest::Culled : -1);
@@ -959,7 +1234,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             if (it == rt.slots.end() ||
                 std::find(wanted.begin(), wanted.end(), bi) == wanted.end()) {
                 rt.lookup[bi] = -1;
-                patches.push_back(rt.coarse[bi]);
+                if (canopy)
+                    surface.entries[bi] = uint32_t(patches.size());
+                patches.push_back(coarse[bi]);
                 continue;
             }
             const auto& b = blocks[bi];
@@ -991,7 +1268,13 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     forest.Balance();
     for (auto& t : trees) {
         auto& slot = *resident[rt.lookup[t.block]];
-        auto address = ctx.GetBufferDeviceAddress(slot.gpu);
+        auto address = rt.PageAddress(ctx, dst, slot, live);
+        if (!address) {
+            if (canopy)
+                surface.entries[t.block] = uint32_t(patches.size());
+            patches.push_back(coarse[t.block]);
+            continue;
+        }
         slot.flights |= 1u << flight;
         const auto& b = blocks[t.block];
         t.Leaves([&](unsigned x, unsigned z, unsigned span) {
@@ -1035,6 +1318,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             } else {
                 patches.push_back(leaf);
             }
+            if (canopy && first < patches.size())
+                surface.Set(t.block, x, z, span, first);
             // Grass addresses the original leaf, even when the first visible
             // subcell is not (0,0). Never multiply blade batches by subdivision.
             if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
@@ -1049,21 +1334,22 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     if (patches.empty()) {
         for (auto& group : geometry.lodBlocks)
             group.clear();
-        if (rivers.empty())
+        if (rivers.empty() && !geometry.shorelineAddress && windVolumes.Empty())
             return;
     }
     // Append the ribbon stream to this flight's patch allocation. Main
     // already declares its vertex read, and growing one flight never
     // changes the capacity or addresses still in use by another.
-    auto& dst = rt.flights[flight];
-    if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size()) {
+    if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size() ||
+        dst.lookupBytes != lookupBytes || (tracks && !dst.trackCache)) {
         size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
-        auto next =
-            ctx.CreateBuffer(count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
-                                 riverCapacity * sizeof(tour::RiverSegment),
-                             BufferType_Uniform,
-                             "terrain selected patches");
+        auto next = ctx.CreateBuffer(
+            count * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                riverCapacity * sizeof(tour::RiverSegment) + SurfaceBytes + sizeof(windVolumes) +
+                lookupBytes + (tracks ? tour::TerrainTracks::Bytes : 0),
+            BufferType_Uniform,
+            "terrain selected patches");
         if (next.empty())
             return;
         if (!dst.input.empty())
@@ -1076,6 +1362,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         dst.patches = std::move(next);
         dst.capacity = count;
         dst.riverCapacity = riverCapacity;
+        dst.lookupBytes = lookupBytes;
+        dst.trackCache = tracks ? std::make_unique<tour::TerrainTracks::Cache>() : nullptr;
+        dst.trackOwner = tracks;
     }
     if (!patches.empty())
         ctx.UploadDataToBuffer(dst.patches,
@@ -1086,6 +1375,76 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     geometry.input = dst.input;
     geometry.address = ctx.GetBufferDeviceAddress(dst.patches);
     geometry.count = uint32_t(patches.size());
+    // Each flight owns the descriptor rows and optional inline mesh vertices.
+    size_t cursor = dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                    dst.riverCapacity * sizeof(tour::RiverSegment);
+    auto upload = [&](const void* data, size_t bytes) {
+        const auto address = geometry.address + cursor;
+        ctx.UploadDataToBuffer(dst.patches,
+                               data,
+                               bytes,
+                               PipelineStageBit_Vertex | PipelineStageBit_Compute,
+                               AccessFlags::ShaderRead,
+                               0,
+                               cursor);
+        cursor += bytes;
+        return address;
+    };
+    if (!windVolumes.Empty())
+        geometry.windAddress = upload(&windVolumes, windVolumes.Bytes());
+    if (geometry.shorelineAddress)
+        for (size_t i = 0; i < layers.foamCount; ++i) {
+            const auto& layer = layers.foam[i];
+            if (layer.shape.w > 0 && layer.CandidatesPerBatch())
+                geometry.foamDraws[geometry.foamCount++] = upload(&layer, sizeof(layer));
+        }
+    if (!grassBatches.empty())
+        for (size_t i = 0; i < layers.meshCount; ++i) {
+            const auto& mesh = layers.meshes[i];
+            const auto count = mesh.layer.CandidatesPerBatch();
+            if (!count)
+                continue;
+            const auto address = upload(&mesh.layer, sizeof(mesh.layer));
+            if (mesh.geometry) {
+                const auto& v = mesh.geometry->vertices;
+                upload(v.data(), v.size() * sizeof(tour::SurfaceMesh::Vertex));
+            }
+            geometry.meshDraws[geometry.meshCount++] = {
+                address, mesh.geometry ? uint32_t(mesh.geometry->vertices.size()) : 15u, count};
+        }
+    if (canopy && !patches.empty()) {
+        const auto& meta = hfield.meta;
+        const lod::Grounding header{geometry.address,
+                                    blocksPerAxis,
+                                    atlasSlot,
+                                    {meta.originX, meta.originZ},
+                                    meta.gBlock,
+                                    1.f / meta.worldSize,
+                                    meta.baseY,
+                                    meta.range};
+        geometry.surfaceLookup = upload(&header, sizeof(header));
+        upload(surface.entries.data(), surface.entries.size() * sizeof(uint32_t));
+    }
+    if (tracks) {
+        if (dst.trackOwner.lock() != tracks) {
+            *dst.trackCache = {};
+            dst.trackOwner = tracks;
+        }
+        const size_t base = dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch) +
+                            dst.riverCapacity * sizeof(tour::RiverSegment) + SurfaceBytes +
+                            sizeof(windVolumes) + lookupBytes;
+        tracks->Publish(
+            {eye.x, eye.z}, *dst.trackCache, [&](size_t offset, const void* src, size_t bytes) {
+                ctx.UploadDataToBuffer(dst.patches,
+                                       src,
+                                       bytes,
+                                       PipelineStageBit_AllGraphics,
+                                       AccessFlags::ShaderRead,
+                                       0,
+                                       base + offset);
+            });
+        geometry.trackAddress = geometry.address + base;
+    }
     if (!rivers.empty()) {
         const size_t offset =
             dst.capacity * sizeof(lod::Patch) + GrassCapacity * sizeof(GrassBatch);
@@ -1182,7 +1541,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.range = hfield.meta.range;
     tail.hfShadow = hfShadow;
     tail.hfSteps = hfSteps;
-    tail.ecotopes = ecotopes ? (basalt ? 2u : 1u) : 0u;
+    tail.ecotopes = (ecotopes || detail->overviewSlot != UINT32_MAX) ? (basalt ? 2u : 1u) : 0u;
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
@@ -1191,6 +1550,18 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         tail.waterReflection = waterReflection;
     }
 
+    struct SurfacePush {
+        uint64_t layer, wind;
+        uint32_t candidates;
+        float snow;
+        glm::vec2 flow;
+    };
+    static_assert(sizeof(SurfacePush) == 32 && offsetof(SurfacePush, flow) == 24);
+    const auto pushLayer = [&](uint64_t layer, uint32_t candidates) {
+        SurfacePush params{
+            layer, geometry.windAddress, candidates, tracks ? tracks->snowLine : 0.f, surfaceWind};
+        cmd.PushConstants(32, sizeof(params), &params, ShaderStage::All);
+    };
     uint32_t drawn = 0;
     // The scene pc rides every bind: pushed AFTER each pipeline bind so
     // the draws never depend on a prior push in the pass. The terrain
@@ -1227,6 +1598,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         };
         static_assert(sizeof(WaterHeader) == 32 && offsetof(WaterHeader, rivers) == 24);
         const uint32_t cells = spatialWater ? detail->waterCells : 0u;
+        // Ocean and contour draws do not overlap this push range.
+        cmd.PushConstants(48, sizeof(waves), &waves, ShaderStage::All);
         WaterHeader waterHeader{detail->rootAddress, 0, cells, geometry.ocean ? 1u : 0u, 0};
         cmd.PushConstants(0, sizeof(waterHeader), &waterHeader, ShaderStage::All);
         if (cells)
@@ -1275,21 +1648,28 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         const uint32_t groups = (geometry.count + 63u) / 64u;
         struct Header {
             uint64_t patches, draws;
-            uint32_t firstVisible, grassPass;
+            uint32_t firstVisible, surfaceMode;
             uint64_t batches;
             std::array<uint32_t, 4> reliefSlots{};
             uint32_t reliefMode = 0;
-            uint32_t padding[3]{};
+            uint32_t channelView = 0; // terrain_push.hlsli reliefSettings.y
+            uint32_t overviewSlot = UINT32_MAX;
+            uint32_t screenVisibility = UINT32_MAX;
         };
         static_assert(sizeof(Header) == 64 && offsetof(Header, batches) == 24 &&
-                      offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48);
+                      offsetof(Header, reliefSlots) == 32 && offsetof(Header, reliefMode) == 48 &&
+                      offsetof(Header, channelView) == 52);
         const Header header{address,
                             indirect ? geometry.drawAddress : 0,
                             indirect ? 5u * groups : 0u,
-                            0,
-                            0,
+                            canopyArea,
+                            geometry.trackAddress,
                             detail->reliefSlots,
-                            detail->reliefReady ? reliefMode : 0u};
+                            detail->reliefReady ? reliefMode : 0u,
+                            pass == tour::TerrainPass::Main ? uint32_t(channelView) : 0u,
+                            detail->overviewSlot,
+                            pass == tour::TerrainPass::Main ? geometry.screenVisibility
+                                                            : UINT32_MAX};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect)
@@ -1304,12 +1684,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                     ++drawn;
                 });
         }
-        // Bind once with this pass's real attachment formats before the camera
-        // reaches grass range. First visibility must not create three graphics
-        // pipelines in one frame. A warm bind never reads the batch address.
-        const uint32_t passBit = 1u << static_cast<uint32_t>(pass);
-        const bool warmGrass = grass && ecotopes && !(detail->warmedGrassPasses & passBit);
-        if (!reflection && (geometry.grassCount || warmGrass) && !grassVs.empty()) {
+        if (!reflection && geometry.grassCount && geometry.meshCount && !grassVs.empty()) {
             Shader vs{.module = grassVs, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
             ShaderProgram blades{.shaders = {vs, shader.shaders[1]}, .shaderCount = 2};
             cmd.BindRenderPipeline(blades,
@@ -1319,18 +1694,43 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                    blend,
                                    msaa,
                                    RasterSettings{.cullMode = CullMode::None});
-            detail->warmedGrassPasses |= passBit;
-            if (geometry.grassCount) {
-                pushPcTail();
-                const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
-                cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
-                cmd.Draw(15, geometry.grassCount, 0, 0);
+            pushPcTail();
+            const Header bladeHeader{address, 0, 0, 1, geometry.grassAddress};
+            cmd.PushConstants(0, sizeof(bladeHeader), &bladeHeader, ShaderStage::All);
+            for (uint32_t i = 0; i < geometry.meshCount; ++i) {
+                const auto& mesh = geometry.meshDraws[i];
+                pushLayer(mesh.address, mesh.candidates);
+                cmd.Draw(mesh.vertices, (geometry.grassCount / 64) * mesh.candidates, 0, 0);
                 ++drawn;
             }
         }
     }
     if (water && !waterFirst)
         drawWater();
+    // Local contact ribbons sit on top of opaque ocean. Draw only in
+    // Main after both surfaces and preserve the original ocean depth.
+    if (water && !waterDepth && geometry.foamCount) {
+        auto overlay = depth;
+        overlay.writeEnable = false;
+        cmd.BindRenderPipeline(waterProgram,
+                               ::tour::Empty,
+                               overlay,
+                               stencil,
+                               BlendSettings::AlphaBlend(),
+                               msaa,
+                               RasterSettings{.cullMode = CullMode::None});
+        pushPcTail();
+        const uint32_t swash[] = {tour::terrain_lod::ShoreCells, 3};
+        cmd.PushConstants(8, sizeof(uint64_t), &geometry.shorelineAddress, ShaderStage::All);
+        cmd.PushConstants(16, sizeof(swash), swash, ShaderStage::All);
+        cmd.BindIndexBuffer(indexBuffer, 0);
+        cmd.PushConstants(0, sizeof(uint64_t), &detail->rootAddress, ShaderStage::All);
+        for (uint32_t i = 0; i < geometry.foamCount; ++i) {
+            pushLayer(geometry.foamDraws[i], 0);
+            cmd.DrawIndexedIndirect(geometry.shorelineDraw, 0, 1, 5 * sizeof(uint32_t));
+            ++drawn;
+        }
+    }
     return drawn;
 }
 

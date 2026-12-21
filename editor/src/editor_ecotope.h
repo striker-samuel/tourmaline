@@ -4,8 +4,10 @@
 #pragma once
 
 #include "editor_brush_presets.h"
+#include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_pack.h>
+#include <Engine/WorldPartition/EcotopeTable.h>
 
 #include <deque>
 #include <filesystem>
@@ -14,6 +16,13 @@
 #include <vector>
 
 namespace editor::ecotope {
+using tour::worldchannels::EcotopeMix;
+using tour::worldchannels::EcotopeTable;
+
+// Read the source tiles once into the renderer's packed layout.
+void LoadTerrainSource(const std::filesystem::path& directory,
+                       smvk::terrain::TerrainHField& field,
+                       std::vector<std::vector<uint8_t>>& masks);
 
 enum class Mode { Paint, Smooth, Restore };
 struct Brush {
@@ -42,7 +51,16 @@ class Document {
     }
     float elevation(glm::vec2 p) const;
     Pixel sample(glm::vec2 p) const;
+    EcotopeMix painted(glm::vec2 p) const;
+    EcotopeTable ecotopes;
     void stroke(glm::vec2 p, const Brush& brush);
+    // Keep one undo record when a viewport ray jumps over hidden ground.
+    std::optional<glm::vec2> lastHit() const {
+        return anchor;
+    }
+    void breakSegment() {
+        anchor.reset();
+    }
     void finish();
     void cancel();
     void undo();
@@ -54,11 +72,16 @@ class Document {
         return !future.empty();
     }
     bool drawing() const {
-        return anchor.has_value();
+        return anchor.has_value() || !pending.empty();
     }
     size_t dirtyCount() const;
+    // Publish the latest dabs once per frame, independently of undo boundaries.
+    size_t publish(std::vector<std::vector<uint8_t>>& masks,
+                   const tour::worldchannels::ResolutionProfile& profile,
+                   std::vector<uint64_t>& revisions,
+                   std::vector<uint32_t>& changed) const;
     bool profileChanged() const {
-        return resolution != meta.resolution || palette != meta.palette;
+        return resolution != meta.resolution || palette != meta.palette || ecotopes != savedTable;
     }
     tour::worldchannels::WorldPalette palette;
     tour::worldchannels::ResolutionProfile resolution;
@@ -68,17 +91,25 @@ class Document {
   private:
     struct Tile {
         std::vector<Pixel> pixels;
+        EcotopeTable::Tile paint;
+        uint32_t used = 0;
+        EcotopeMix mix(int i) const {
+            return paint.empty() ? EcotopeMix{} : paint[i];
+        }
+        uint64_t stamp(const EcotopeTable& table) const;
         uint64_t revision = 0;
     };
     struct Source {
         Tile live;
         uint64_t saved = 0;
         uint64_t fingerprint = 0;
-        std::vector<Pixel> original;
+        Tile original;
+        uint64_t savedStamp = 0;
     };
     using Edit = std::map<int, Tile>;
     int blocks = 0, heightWidth = 0;
-    uint64_t serial = 0, metaFingerprint = 0;
+    uint64_t serial = 0, metaFingerprint = 0, ecotopeFingerprint = 0;
+    EcotopeTable savedTable;
     std::vector<uint16_t> heights;
     std::vector<Source> tiles;
     std::deque<Edit> past, future;

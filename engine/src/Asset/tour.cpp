@@ -235,7 +235,8 @@ static void WriteCommandLine(std::ostream& f,
     // from the first bake. Emit all GI-volume float operands with enough
     // digits to round-trip binary32 geometry and double scalar attributes.
     const auto previousPrecision = f.precision();
-    if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr)
+    if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr ||
+        c.verb == Verb::SetCamAttr)
         f << std::setprecision(std::numeric_limits<double>::max_digits10);
     f << indent;
     switch (c.verb) {
@@ -1200,6 +1201,12 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
             f << " -occluder " << Quote(uuid);
         f << ";\n";
     }
+    if (!doc.terrainGuid.empty()) {
+        f << "terrainAsset -guid " << doc.terrainGuid << " -width " << doc.terrainWidth << " ;\n";
+        for (auto [index, height] : doc.terrainHeights)
+            f << "terrainHeight -n " << index << " -v " << height << " ;\n";
+    }
+
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification, doc-level state like the pool imports above. The
     // bake owner upserts these at bake time; the -ref indices are the
@@ -2189,6 +2196,33 @@ bool LoadTourFromString(const std::string& text,
             doc.lightCookieBakes.push_back(std::move(bake));
             continue;
         }
+        if (verb == "terrainAsset" || verb == "terrainHeight") {
+            auto number = [](const std::string& token, uint32_t& result) {
+                const auto end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, result);
+                return parsed.ec == std::errc{} && parsed.ptr == end;
+            };
+            if (!toks.back().empty() && toks.back().back() == ';')
+                toks.back().pop_back();
+            uint32_t index = 0, value = 0;
+            if (verb == "terrainAsset" && doc.terrainGuid.empty() && toks.size() == 5 &&
+                toks[1] == "-guid" && toks[2].size() == 32 &&
+                toks[2].find_first_not_of("0123456789abcdefABCDEF") == std::string::npos &&
+                toks[3] == "-width" && number(toks[4], value) && value && value <= 65535) {
+                doc.terrainGuid = toks[2];
+                doc.terrainWidth = value;
+                continue;
+            }
+            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" &&
+                number(toks[2], index) && index < doc.terrainWidth * doc.terrainWidth &&
+                (doc.terrainHeights.empty() || index > doc.terrainHeights.back().first) &&
+                toks[3] == "-v" && number(toks[4], value) && value <= 65535) {
+                doc.terrainHeights.emplace_back(index, uint16_t(value));
+                continue;
+            }
+            err = "line " + std::to_string(lineNo) + ": invalid or duplicate " + verb;
+            return false;
+        }
         if (verb == "giAsset") {
             // giAsset -kind world|givolume|captures [-ref <k>] -source "<vfs>"
             //   [-guid "<g>"] [-hash "<hex>"];
@@ -3037,9 +3071,17 @@ bool LoadTourFromString(const std::string& text,
                 }
             }
         } else if (effVerb == "setCamAttr" && (fl.hasN || fl.hasRef || fl.hasUuid) && fl.hasAt) {
-            static const char* kAttrs[] = {
-                "projection", "fovY", "orthoHalfH", "near", "far", "name", "position", "rotation"};
-            bool known = false;
+            static const char* kAttrs[] = {"projection",
+                                           "fovY",
+                                           "orthoHalfH",
+                                           "near",
+                                           "far",
+                                           "name",
+                                           "position",
+                                           "rotation",
+                                           "physical"};
+            const auto* lensProp = FindLensProperty(fl.at);
+            bool known = lensProp != nullptr;
             for (const char* a : kAttrs)
                 if (fl.at == a) {
                     known = true;
@@ -3085,6 +3127,12 @@ bool LoadTourFromString(const std::string& text,
                     err = "line " + std::to_string(lineNo) + ": bad value '" + w + "'";
                     return false;
                 }
+            }
+            if ((fl.at == "physical" && c.number != 0 && c.number != 1) ||
+                (lensProp &&
+                 !(float(c.number) >= lensProp->low && float(c.number) <= lensProp->high))) {
+                err = "line " + std::to_string(lineNo) + ": invalid camera " + fl.at;
+                return false;
             }
         } else if (effVerb == "createAudioSource" && (fl.hasP || fl.hasPStr) && fl.hasName &&
                    (fl.t.size() == 0 || fl.t.size() == 3)) {
@@ -3801,7 +3849,7 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.castsShadows = (c.number != 0.0);
     else if (at == "contactShadows" || at == "clothSheen" || at == "skinDualLobe") {
         const uint32_t bit = at == "contactShadows" ? kMaterialFlagReceiveContactShadows
-                           : at == "clothSheen"     ? kMaterialFlagClothSheen
+                             : at == "clothSheen"   ? kMaterialFlagClothSheen
                                                     : kMaterialFlagSkinDualLobe;
         const uint32_t flags = MaterialFlagsFromWord(mat.values.emissiveFactor.w);
         mat.values.emissiveFactor.w =
@@ -4339,6 +4387,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
             if (scene.lightmap.size() != scene.hierarchy.size())
                 scene.lightmap.assign(scene.hierarchy.size(), 0);
             scene.lightmap[target] = c.flag ? 1 : 0;
+            if (c.flag)
+                ClearNoLightmap(scene, int(target));
             break;
         }
         case Verb::SetDitherCloseup: {
@@ -5544,6 +5594,10 @@ bool ApplyTourToCluster(WorldPage& cluster,
                                                     : ::tour::SceneCamera::Projection::Perspective;
             } else if (c.text == "fovY") {
                 def->fovYDeg = std::clamp(float(c.number), 1.0f, 179.0f);
+            } else if (c.text == "physical") {
+                def->lens.enabled = c.number >= .5;
+            } else if (const auto* p = FindLensProperty(c.text)) {
+                def->lens.*p->member = std::clamp(float(c.number), p->low, p->high);
             } else if (c.text == "orthoHalfH") {
                 def->orthoHalfH = std::clamp(float(c.number), 1e-2f, 1e5f);
             } else if (c.text == "near") {

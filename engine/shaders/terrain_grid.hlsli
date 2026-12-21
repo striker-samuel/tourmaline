@@ -7,6 +7,8 @@
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_grain.hlsli"
+#include "terrain_stitch.hlsli"
+#include "terrain_tracks.hlsli"
 
 struct VSOut
 {
@@ -28,12 +30,7 @@ TerrainPoint PatchPoint(TerrainPatch leaf, uint2 grid)
     uint row = leaf.grid & 255u;
     uint step = (leaf.grid >> 8u) & 255u;
     uint edges = leaf.grid >> 16u;
-    // Collapse odd boundary vertices, including their skirts, onto the
-    // shared even sample on a 2:1 interface. Parent morph is interior-only.
-    if ((grid.x == 0 && (edges & 1u)) || (grid.x == 16 && (edges & 2u)))
-        grid.y &= ~1u;
-    if ((grid.y == 0 && (edges & 4u)) || (grid.y == 16 && (edges & 8u)))
-        grid.x &= ~1u;
+    grid = TerrainStitch(grid, edges);
     precise float2 xz = leaf.region.xy + float2(grid) * (leaf.region.z / 16.0f);
     uint2 coord = step ? grid * step : grid * (row - 1u) / 16u;
     uint index = leaf.first + coord.y * row + coord.x;
@@ -145,6 +142,16 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         TerrainHeight01(pcT.atlasSlot, uv + dx.yx) - TerrainHeight01(pcT.atlasSlot, uv - dx.yx))
         * (0.5f * pcT.range * pcT.invWorldSize / pcT.invAtlasRes);
     float3 world = p.world;
+    [branch] if (pcT.tracks != 0)
+    {
+        float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
+        float3 bumps = TerrainBumps(world.xz, amount) *
+                       smoothstep(.15f, 1.3f, world.y - pcT.waterLevel);
+        float3 rut = TerrainTrackSample(pcT.tracks, world.xz);
+        world.y += bumps.x - rut.x;
+        // The fragment stage samples the full-resolution groove slope.
+        extraSlope += bumps.yz;
+    }
     if (skirt)
         world.y -= 3.0f;
     float4x4 viewProj = pcT.frameUniforms.Get().viewProj;

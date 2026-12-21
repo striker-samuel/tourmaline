@@ -6,6 +6,7 @@
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
 #include <Engine/ImGui/atmosphere_controls.h>
+#include <Engine/ImGui/physical_camera_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <Engine/RHI/resource_manager.h>
@@ -600,7 +601,27 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 // blur, DOF, LUT.
                 ImGui::SeparatorText("Post Processing");
                 {
-                    ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
+                    auto& lens = m_physicalCamera;
+                    ImGui::Checkbox("Physical camera", &lens.enabled);
+                    if (lens.enabled) {
+                        for (const auto& control : ui::kLensControls) {
+                            const auto& p = control.property;
+                            ImGui::DragFloat(control.label,
+                                             &(lens.*p.member),
+                                             control.speed,
+                                             p.low,
+                                             p.high,
+                                             control.format,
+                                             ImGuiSliderFlags_AlwaysClamp);
+                            if (ImGui::IsItemHovered())
+                                ImGui::SetTooltip("%s", control.hint);
+                        }
+                        ImGui::TextDisabled("Vertical FOV %.2f deg   Focus %.3f m   EV100 %.2f",
+                                            ActiveFovYDeg(),
+                                            lens.focusMeters(),
+                                            lens.ev100());
+                    } else
+                        ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
                     {
                         static const char* const kTonemapNames[4] = {
                             "Reinhard", "ACES", "Uncharted2", "GT7"};
@@ -613,31 +634,33 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip("GT7: Polyphony Digital SDR (250-nit paper white, "
                                               "ICtCp chroma preserve).");
                     }
-                    ImGui::SliderFloat("Manual exposure",
-                                       &m_manualExposure,
-                                       0.00005f,
-                                       0.02f,
-                                       "%.5f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
-                    ImGui::SliderFloat(
-                        "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
-                    ImGui::SliderFloat(
-                        "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
-                    ImGui::SliderFloat("Min exposure",
-                                       &m_exposureMin,
-                                       0.000001f,
-                                       0.001f,
-                                       "%.6f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    ImGui::SliderFloat("Max exposure",
-                                       &m_exposureMax,
-                                       0.005f,
-                                       0.1f,
-                                       "%.4f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    if (m_exposureMin > m_exposureMax)
-                        std::swap(m_exposureMin, m_exposureMax);
+                    if (!lens.enabled) {
+                        ImGui::SliderFloat("Manual exposure",
+                                           &m_manualExposure,
+                                           0.00005f,
+                                           0.02f,
+                                           "%.5f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
+                        ImGui::SliderFloat(
+                            "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
+                        ImGui::SliderFloat(
+                            "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
+                        ImGui::SliderFloat("Min exposure",
+                                           &m_exposureMin,
+                                           0.000001f,
+                                           0.001f,
+                                           "%.6f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        ImGui::SliderFloat("Max exposure",
+                                           &m_exposureMax,
+                                           0.005f,
+                                           0.1f,
+                                           "%.4f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        if (m_exposureMin > m_exposureMax)
+                            std::swap(m_exposureMin, m_exposureMax);
+                    }
                     ImGui::Checkbox("Bloom (B)", &m_bloomEnabled);
                     if (m_bloomEnabled) {
                         ImGui::SliderFloat(
@@ -657,15 +680,20 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::SliderInt("Blur samples", &m_motionBlurSamples, 1, 32);
                         ImGui::SliderFloat(
                             "Blur max radius (px)", &m_motionBlurMaxRadius, 0.0f, 64.0f);
-                        ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
+                        if (!lens.enabled)
+                            ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
                         ImGui::Checkbox("Tile dilation (16px tiles, 5x5)",
                                         &m_motionBlurTileDilation);
                     }
-                    ImGui::Checkbox("Depth of field", &m_dofEnabled);
-                    if (m_dofEnabled) {
+                    if (!lens.enabled)
+                        ImGui::Checkbox("Depth of field", &m_dofEnabled);
+                    if (DofEnabled()) {
                         ImGui::Checkbox("HQ bokeh (48-tap hex gather)", &m_dofHqBokeh);
-                        ImGui::SliderFloat("Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
-                        ImGui::SliderFloat("Focus range (m)", &m_dofFocusRange, 0.0f, 20.0f);
+                        if (!lens.enabled) {
+                            ImGui::SliderFloat(
+                                "Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
+                            ImGui::SliderFloat("Focus range (m)", &m_dofFocusRange, 0.0f, 20.0f);
+                        }
                         ImGui::SliderFloat("Low max radius (px)", &m_dofMaxRadius, 0.0f, 64.0f);
                         ImGui::SliderFloat(
                             "Bokeh max radius (px)", &m_dofBokehMaxRadius, 0.0f, 64.0f);
@@ -1876,6 +1904,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::TextDisabled("Motion blur target/shaders missing - sharp HDR");
                     if (!m_viewportResources.dof.Valid())
                         ImGui::TextDisabled("DOF targets/shaders missing - sharp HDR");
+                    else if (m_physicalCamera.enabled)
+                        ImGui::TextDisabled("Physical DOF   f/%.2f   focus %.2f m",
+                                            m_physicalCamera.aperture,
+                                            m_physicalCamera.focusMeters());
                     else
                         ImGui::TextDisabled("DOF: %s focus %.1fm range %.1fm (%s)",
                                             m_dofEnabled ? "ON" : "off",
@@ -2441,7 +2473,7 @@ void WorldRenderer::DrawDebugViewHint() {
     ImGui::PopStyleVar();
 }
 
-void WorldRenderer::DrawHudOverlay() {
+void WorldRenderer::DrawHudOverlay(const DebugUiFrame& frame) {
     if (!m_showHud)
         return;
     ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f), ImGuiCond_Always);
@@ -2450,7 +2482,7 @@ void WorldRenderer::DrawHudOverlay() {
                       nullptr,
                       ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                          ImGuiWindowFlags_NoInputs)) {
+                          ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::End();
         return;
     }
@@ -2458,6 +2490,12 @@ void WorldRenderer::DrawHudOverlay() {
     // pick — smvk::ActiveDeviceName(); never hardcoded/guessed), above
     // the perf lines so the hardware context leads the readout.
     ImGui::Text("GPU: %s", smvk::ActiveDeviceName());
+    // The active scaler can override the requested internal size.
+    ImGui::Text("Output %ux%u | Internal %ux%u",
+                frame.swapExtent.width,
+                frame.swapExtent.height,
+                frame.renderExtent.width,
+                frame.renderExtent.height);
     // Frame rate + CPU/GPU times (same sources as the old panel header).
     const float fps = ImGui::GetIO().Framerate;
     if (m_gpuTimingValid)
@@ -2514,7 +2552,7 @@ void WorldRenderer::DrawHudOverlay() {
     // LOD decisions this frame (World-level stats: every leg - filter,
     // prepass, shadow, direct, motion - counts once at its first query;
     // far = far-shading draws counted at the Main direct leg).
-    ImGui::Text("LOD %u draws (%u sw, %llu far)",
+    ImGui::Text("LOD checks %u | switched %u | far %llu",
                 m_world ? m_world->LodStatDraws() : 0u,
                 m_world ? m_world->LodStatSwitched() : 0u,
                 (unsigned long long)m_lodShaderDraws);
@@ -2523,19 +2561,39 @@ void WorldRenderer::DrawHudOverlay() {
         const auto color = m_gpuSceneRasterDrawActive ? ImVec4(0.35f, 1.0f, 0.45f, 1.0f)
                                                       : ImVec4(1.0f, 0.55f, 0.35f, 1.0f);
         ImGui::TextColored(color, "path: %s", m_gpuScenePathLabel.data());
-        if (m_gpuSceneTaskMeshActive)
-            ImGui::Text("meshlets: work %u groups %u",
-                        m_gpuSceneTaskMeshPlan.workCapacity,
-                        m_gpuSceneTaskMeshPlan.taskGroupCapacity);
-        const uint64_t tris = m_swapchain ? m_swapchain->GetPrimitiveCount(0u) : 0u;
-        ImGui::Text("tris %.2fM | static %u | transp %u | legacy %u",
-                    double(tris) / 1.0e6,
+        // Admission includes moving rigid meshes. It says nothing about
+        // mobility or how many instances survived GPU visibility tests.
+        ImGui::Text("GPU Scene entries %u opaque/masked | %u blend",
                     m_gpuSceneRasterCompatibleCount,
-                    m_gpuSceneTransparentCompatibleCount,
-                    m_gpuSceneRasterLegacyCount);
-        ImGui::Text("cmds %u | meshlets %u",
-                    m_gpuSceneRasterDrawCapacity,
-                    m_gpuSceneMeshletCandidateCapacity);
+                    m_gpuSceneTransparentCompatibleCount);
+        if (m_gpuSceneRasterHeldCount || m_gpuSceneRasterLegacyCount)
+            ImGui::Text(
+                "Waiting %u | rejected %u", m_gpuSceneRasterHeldCount, m_gpuSceneRasterLegacyCount);
+        // These are the last retired Main queries. A missing result or
+        // an unsupported query is not evidence that nothing was drawn.
+        const auto triangles = [&](const char* label, uint32_t slot, bool mesh = false) {
+            if (!m_swapchain)
+                return;
+            const bool valid = mesh ? m_swapchain->PrimitiveCountValid(slot)
+                                    : m_swapchain->PrimitiveCountRegularValid(slot);
+            if (!valid) {
+                ImGui::Text("%s triangles  n/a", label);
+                return;
+            }
+            const uint64_t count = mesh ? m_swapchain->GetPrimitiveCount(slot)
+                                        : m_swapchain->GetPrimitiveCountRegular(slot);
+            ImGui::Text("%s triangles  %llu", label, (unsigned long long)count);
+        };
+        if (m_gpuSceneRasterDrawActive) {
+            if (m_gpuSceneTaskMeshActive)
+                triangles("Mesh shader", 0, true);
+            if (!m_gpuSceneTaskMeshActive || m_gpuSceneNativeSuffixPresent)
+                triangles("Indexed", 0);
+        }
+        if (m_passes.terrain && m_terrainEnabled && m_terrain.valid)
+            triangles("Terrain", TerrainQuerySlot);
+        if (!PlacementLayers().empty() || m_bakedPlacementReady)
+            triangles("Placement", PlacementQuerySlot);
     }
     // Exposure (applied + target).
     ImGui::Text("exp %.5f (tgt %.5f)", (double)FrameExposure(), (double)m_exposureTarget);
@@ -2581,8 +2639,9 @@ void WorldRenderer::DrawWorldMapWindow() {
             return {};
         return smvk::terrain::SampleHeight(m_terrain.hfield, p.x, p.y);
     };
-    const auto* rt = m_gpuPlacementRuntime;
-    const auto* paint = hasH && m_terrain.ecotopes && rt ? rt->masks : nullptr;
+    const auto layers = PlacementLayers();
+    const auto* paint =
+        hasH && m_terrain.ecotopes && !layers.empty() ? layers.front().runtime->masks : nullptr;
     tour::WorldMaskGrid worldGrid{};
     const auto* palette = hasH && m_world ? &m_world->terrainSource.hfield.meta.palette : nullptr;
     if (!paint && palette && palette->Active()) {
@@ -2618,7 +2677,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                 ImGui::Checkbox("Ecotopes", &m_map.ecotopes);
                 wm::hint("Heath in ochre, wetland in teal, meadow in green");
             }
-            if (rt)
+            if (!layers.empty())
                 ImGui::Checkbox("Published placement tiles", &m_map.tiles);
             ImGui::SeparatorText("Lighting");
             ImGui::Checkbox("GI volumes", &m_worldMapGiVolumes);
@@ -2696,8 +2755,10 @@ void WorldRenderer::DrawWorldMapWindow() {
     const float cw = canvas.size.x, ch = canvas.size.y, s = m_map.view.scale;
     const auto view = canvas.visible();
     const float vx0 = view.lo.x, vz0 = view.lo.y;
-    uint32_t published = 0;
-    if (rt) {
+    uint32_t published = 0, capacity = 0;
+    for (const auto& layer : layers) {
+        const auto* rt = layer.runtime;
+        capacity += rt->slotBudget;
         for (const auto& tile : rt->active) {
             if (!tile.published)
                 continue;
@@ -3217,9 +3278,9 @@ void WorldRenderer::DrawWorldMapWindow() {
                            nGiVolumes,
                            nLights,
                            nDecals);
-        if (rt)
+        if (!layers.empty())
             ImGui::Text(
-                "Placement %u / %u tiles    %.0f m each", published, rt->slotBudget, rt->tileSize);
+                "Placement %u / %u tiles    %zu layers", published, capacity, layers.size());
         ImGui::TextWrapped("GI lattice %u sites (convex %u + regular %u loaded)  "
                            "XZ cols in view %u  map dots %u  1px = %.1fm  drag / wheel",
                            nProbes,
@@ -3281,7 +3342,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     // Text-only stats HUD (top-left overlay, Ctrl+T): drawn after
     // the panel; the panel is a fixed Right side bar, so the two
     // never overlap.
-    DrawHudOverlay();
+    DrawHudOverlay(frame);
 
     // Debug-view hint (top-center, auto): the active view's name +
     // its color coding while a debug visualization is on.

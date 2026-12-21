@@ -110,7 +110,7 @@ void EditorApp::StartReferenceRender() {
         (fs::path(ResolveVfsRoot()) / "exports" / "reference_scene.png").generic_string();
     m_referenceCancel.store(false, std::memory_order_relaxed);
     m_referenceRows.store(0, std::memory_order_relaxed);
-    m_referenceStatus = "Rendering Embree CPU reference";
+    m_referenceStatus = "Rendering TinyBVH CPU reference";
     m_referenceRunning = true;
     // Keep all editor/World access outside the task. A snapshot captures
     // unsaved edits and can survive a scene reload without stale pointers.
@@ -153,7 +153,7 @@ void EditorApp::DrawReferencePanel() {
             m_referenceStatus = std::string("Reference failed: ") + e.what();
         }
     }
-    ImGui::TextWrapped("CPU scene reference (Embree + GI BSDF). "
+    ImGui::TextWrapped("CPU scene reference (TinyBVH + GI BSDF). "
                        "Uses a snapshot of the current editor world and active viewport camera.");
     if (!m_world) {
         ImGui::TextDisabled("Open a scene to render.");

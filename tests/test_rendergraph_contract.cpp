@@ -356,7 +356,7 @@ int main() {
     Check(tour::kFilteredVsPushOffset + sizeof(tour::FilteredVsPush) <= kScratchEnd,
           "contract.filtered-fits-scratch");
     Check(tour::kPlacementVsPushOffset == kScratchStart, "contract.placement-offset-192");
-    Check(sizeof(tour::PlacementVsPush) == 32, "contract.placement-size-32");
+    Check(sizeof(tour::PlacementVsPush) == 40, "contract.placement-size-40");
     Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch
@@ -586,6 +586,23 @@ int main() {
         after.transforms[0][3] = 10.0f;
         Check(state.Plan(before, after, false, true).reason == Reason::Initial,
               "contract.tlas-initial-build");
+        smvk::TlasMaintenanceState other;
+        Check(other.PlanMotion({}, after.transforms).reason == Reason::Initial,
+              "contract.tlas-first-use-builds-slot");
+        Check(other.PlanMotion(before.transforms, after.transforms).moved == 1 &&
+                  other.PlanMotion(after.transforms, after.transforms).moved == 0,
+              "contract.tlas-retired-slot-catches-final-pose");
+        smvk::RayTracingInstance base{}, moved{};
+        moved.transform[3] = 4;
+        Check(smvk::SameRayTracingSurface(base, moved), "contract.tlas-only-motion");
+        moved.opacityCutoff = .25f;
+        Check(!smvk::SameRayTracingSurface(base, moved), "contract.tlas-omm-changed");
+        moved = base;
+        moved.pbr[2] = 42;
+        Check(!smvk::SameRayTracingSurface(base, moved), "contract.tlas-texture-changed");
+        moved = base;
+        moved.albedoEmissive[3] = 2;
+        Check(!smvk::SameRayTracingSurface(base, moved), "contract.tlas-emission-changed");
         auto plan = state.Plan(before, after, true, true);
         Check(plan.Refit() && plan.moved == 1, "contract.tlas-observed-move");
         Check(state.Plan(before, after, true, false).reason == Reason::Invalidated,

@@ -96,6 +96,8 @@ class Swapchain {
     // Last retired frame's individually timestamped rendergraph passes,
     // in execution/Optick-scope order. Async work may overlap.
     std::vector<GpuPassTiming> GetGpuPassTimings() const;
+    // Set between frames. Extra timestamps can perturb the workload.
+    void SetDetailedGpuPassTiming(bool enabled);
     bool HasGpuTiming() const;
     // GPU stage timings (ms) of the last retired frame — the shadow-path
     // instrumentation for BOTH shadow representations (see GpuStageTimer

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // test_light_cookie: end-to-end fixture light-cookie baking. Proves the
-// recipe -> Embree ray-sampled spot cookie -> .texture asset -> cluster pool
+// recipe -> TinyBVH ray-sampled spot cookie -> .texture asset -> cluster pool
 // -> cookie-uri resolution chain (the renderer's FindTextureByUri(cookieUri)
 // lookup) without the editor UI. No GPU required.
 
@@ -17,8 +17,8 @@
 
 #include <glm/glm.hpp>
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/GI/light_cookie_bake.h>
 #include <Engine/Renderer/mesh.h>
@@ -232,7 +232,8 @@ void TestCookieRejects() {
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-stale-occluder");
+        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err),
+              "cookie.reject-stale-occluder");
         Check(err.find("not found") != std::string::npos, "cookie.reject-stale-occluder-reason");
     }
     // A missing light uuid is rejected.
@@ -245,7 +246,8 @@ void TestCookieRejects() {
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-missing-light");
+        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err),
+              "cookie.reject-missing-light");
         Check(err.find("not found") != std::string::npos, "cookie.reject-missing-light-reason");
     }
 }

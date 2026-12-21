@@ -5,8 +5,12 @@
 // validation + packed Terrain blobs + meta blob with per-tile min/max.
 
 #include "terrain_cook.h"
+#include "ecotope_collections.h"
 #include "terrain_channels.h"
 #include "world_height_bake.h"
+#include <Engine/Graph/world_effects.h>
+#include <Engine/WorldPartition/EcotopeTable.h>
+#include <artifact_cache/assetdb.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -15,9 +19,12 @@
 #include <iostream>
 #include <sstream>
 
+#include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_occlusion.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 
 // The standalone exe owns the stb_image implementation; the PakLib
 // build linked into the editor skips its own copy (editor_branding.cpp
@@ -60,6 +67,27 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     const uint32_t nH = smvk::terrain::TilesPerAxis(meta);
     const uint32_t nS = smvk::terrain::BlocksPerAxis(meta);
+
+    using tour::worldchannels::EcotopeTable;
+    EcotopeTable ecotopes;
+    std::vector<EcotopeTable::Tile> paint(size_t(nS) * nS);
+    try {
+        auto bytes = EcotopeTable::Read(terrainDir);
+        if (!bytes.empty()) {
+            ecotopes = EcotopeTable::Decode(
+                bytes, nS, smvk::terrain::kMaskTileRes, [&](unsigned i, auto tile) {
+                    paint[i] = std::move(tile);
+                });
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, EcotopeTable::Blob, std::move(bytes))) {
+                err = "terrain: cannot store ecotope palette";
+                return false;
+            }
+        }
+    } catch (const std::exception& e) {
+        err = std::string("terrain: ") + e.what();
+        return false;
+    }
 
     std::vector<float> tileMinMax(size_t(nH) * nH * 2);
     uint64_t raisedSamples = 0;
@@ -131,6 +159,49 @@ bool CookTerrainBlobs(const std::string& terrainDir,
         err = "terrain: occlusion maximum-height pyramid AddBlob failed";
         return false;
     }
+    const auto root = std::filesystem::path(terrainDir);
+    const auto definition = root / "world.effects";
+    if (std::filesystem::exists(definition)) {
+        try {
+            std::map<std::string, std::filesystem::path> registry;
+            if (std::filesystem::exists(root / "effects")) {
+                for (const auto& entry :
+                     std::filesystem::recursive_directory_iterator(root / "effects")) {
+                    if (entry.path().extension() != ".procedural" || !entry.is_regular_file())
+                        continue;
+                    std::string id, error;
+                    if (!smvk::cache::ReadAssetMeta(entry.path().generic_string(), id, error) ||
+                        id.empty())
+                        throw std::runtime_error(
+                            "missing asset identity: " + entry.path().string() + " " + error);
+                    if (!registry.emplace(id, entry.path()).second)
+                        throw std::runtime_error("duplicate procedural asset " + id);
+                }
+            }
+            auto data = tour::WorldEffects::Encode(
+                nlohmann::json::parse(std::ifstream(definition)), [&](const std::string& id) {
+                    if (!registry.contains(id))
+                        throw std::runtime_error("unresolved procedural asset " + id);
+                    return tour::ProceduralGraph::Load(registry.at(id));
+                });
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, tour::WorldEffects::Blob, std::move(data)))
+                throw std::runtime_error("cannot add effects blob");
+        } catch (const std::exception& e) {
+            err = std::string("world.effects: ") + e.what();
+            return false;
+        }
+    }
+    EcotopeCollections collections;
+    std::string rules;
+    const auto rulesPath = terrainDir + "/ecotopes.placement";
+    if (std::filesystem::exists(rulesPath)) {
+        if (!ReadFile(rulesPath, rules)) {
+            err = "terrain: cannot read " + rulesPath;
+            return false;
+        }
+        collections.tiles.resize(size_t(nS) * nS);
+    }
     // Full-size source RGBA8 masks, independently filtered at cook time.
     for (uint32_t tz = 0; tz < nS; ++tz) {
         for (uint32_t tx = 0; tx < nS; ++tx) {
@@ -153,6 +224,11 @@ bool CookTerrainBlobs(const std::string& terrainDir,
                 return false;
             }
             const size_t bytes = size_t(w) * size_t(h) * 4;
+            // Resolve the IDs before any filtering. IDs are categorical.
+            const auto tile = tz * nS + tx;
+            if (!collections.tiles.empty())
+                collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile]);
+            ecotopes.Apply({px, bytes}, paint[tile]);
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
                                 smvk::terrain::STileBlobPath(tx, tz),
@@ -162,9 +238,49 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             }
         }
     }
+    if (!collections.tiles.empty()) {
+        try {
+            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes);
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
+                throw std::runtime_error("cannot write collections");
+            std::cout << "Ecotope collections: " << collections.rules.size() << " rules, "
+                      << collections.tiles.size() << " tiles, " << collections.assets.size()
+                      << " shared assets\n";
+        } catch (const std::exception& e) {
+            err = rulesPath + ": " + e.what();
+            return false;
+        }
+    }
     std::cout << "Terrain occlusion: " << raisedSamples
               << " raised texel write(s) from placed static meshes\n";
     std::cout << "Terrain S: " << (nS * nS) << " mask tiles\n";
+    std::vector<uint8_t> surfaces;
+    if (!tour::terrain_surfaces::Read(terrainDir, surfaces) ||
+        (!surfaces.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                              tour::terrain_surfaces::Blob,
+                                              std::move(surfaces)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/surfaces.bin";
+        return false;
+    }
+    tour::WaterSettings water;
+    std::vector<uint8_t> rivers;
+    if (!tour::terrain_rivers::Read(terrainDir, water, rivers) ||
+        (!rivers.empty() && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                            tour::terrain_rivers::Blob,
+                                            std::move(rivers)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/rivers.bin";
+        return false;
+    }
+    std::shared_ptr<const tour::SplinePlacementAsset> spline;
+    std::vector<uint8_t> placement;
+    if (!tour::SplinePlacementAsset::Read(terrainDir, spline, placement) ||
+        (spline && !writer.AddBlob(tour::PakAssetKind::Terrain,
+                                   tour::SplinePlacementAsset::Blob,
+                                   std::move(placement)))) {
+        err = "terrain: failed to load or write " + terrainDir + "/spline.placement";
+        return false;
+    }
     // Meta blob (runtime form).
     {
         std::vector<uint8_t> metaBlob;

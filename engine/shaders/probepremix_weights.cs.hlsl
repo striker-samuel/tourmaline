@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// Probe pre-mix weights pass (pass A; the Remember Me NDF transition-region
-// weights). Reads the RESIDENT
+// Probe pre-mix weights pass. Indoor views use NDF room priority. Outdoor
+// subjects blend overlapping fades continuously. Reads the resident
 // probe tail through the fpLights buffer-address (the same type-2 entries
 // the lit walk reads - the GPU-side selection we already have; NO CPU
 // classification), and writes the selection for the mix pass + the
-// material's dominant-box parallax:
+// material's blended parallax box:
 //
 //   indices[4] = packed day/night pairs (high/low 16 bits).
 //   weights[4] = the normalized blend weights (sum = 1 over the set);
@@ -18,7 +18,7 @@
 //                single-fetch branch keeps the depth-fitted box parallax
 //                WITHOUT popping when the dominant slot swaps.
 //
-// The NDF weighting (Lagarde, GPU Pro 4 - the CPU mirror ComputeNdfWeights
+// The default indoor NDF weighting (Lagarde, GPU Pro 4 - the CPU mirror ComputeNdfWeights
 // in probepremix.h, pinned by test_cubemap.cpp):
 //   d_i = (dist - influence) / fade   clamped [0,1]  (<=0 inner, (0,1)
 //        transition, >=1 out - dropped)
@@ -68,7 +68,7 @@ struct WeightsPush
     float poiZ;                                        // 24
     uint lightCount;                                  // 28
     uint probeCount;                                  // 32
-    uint pad0;                                         // 36
+    uint smoothBlend;                                  // 36
     uint pad1;                                         // 40
 };
 
@@ -186,7 +186,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     int dominant = -1;
     [loop]
     for (uint i = 0; i < n; ++i) {
-        if (tail[i].ndf > 0.0f)
+        if (pc.smoothBlend != 0u || tail[i].ndf > 0.0f)
             continue;
         if (dominant < 0
             || tail[i].influence > tail[dominant].influence
@@ -231,8 +231,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     }
 
     // ---- Transition region: the published a*b weighting ---------------
-    float sumD = 0.0f, sumR = 0.0f;
-    {
+    float sumD = 1.0f, sumR = 1.0f;
+    if (pc.smoothBlend == 0u) {
+        sumD = sumR = 0.0f;
         [loop]
         for (uint i = 0; i < n; ++i) {
             sumD += tail[i].ndf;
@@ -266,7 +267,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
         const float d = tail[i].ndf;
         const float a = (1.0f - d / sumD) / float(n - 1);
         const float b = (1.0f - d) / sumR;
-        const float w = max(a, 0.0f) * max(b, 0.0f);
+        // Outdoor weights depend only on this probe. A new neighbor enters
+        // at zero with zero slope, without changing the existing ratios.
+        const float u = 1.0f - d;
+        const float w = pc.smoothBlend != 0u ? u * u * (3.0f - 2.0f * u) : max(a, 0.0f) * max(b, 0.0f);
         if (w <= 0.0f)
             continue;
         [unroll]

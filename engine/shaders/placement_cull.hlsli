@@ -75,7 +75,7 @@ struct PlacementProtoRow
 };
 struct PlacementProtoTableBuffer { PlacementProtoRow rows[PLACEMENT_MAX_PROTOS]; };
 
-// Must match C++ PlacementCullPush (96 bytes, dx-layout).
+// Must match C++ PlacementCullPush (104 bytes, dx-layout).
 struct PlacementCullPush
 {
     GPU_PTR_READ(PlacementInstanceBuffer) instances; // 0
@@ -92,6 +92,7 @@ struct PlacementCullPush
     GPU_PTR_READ(HzbBuffer) hiz; // 72 current camera, reversed-Z MIN
     float3 camPos;          // 80 species-distance origin (per-view CPU data)
     float maxInstanceScale; // 92 radius scaling bound (config.maxScale)
+    uint64_t ground;        // 96 selected surface, zero keeps the source pose
 };
 
 // ---------------------------------------------------------------------------

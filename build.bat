@@ -23,13 +23,7 @@ rem latest Visual Studio with the C++ workload and its vcvarsall is
 rem called. No usable MSVC = a descriptive error, not a mystery crash.
 rem
 rem CONFIGURE: auto-fills a missing build dir (Ninja, the repo standard -
-rem never the VS generator). Embree takes the PREBUILT route whenever a
-rem package is available: set EMBREE_PREBUILT_DIR=<package root> (same
-rem variable cmake takes), or drop one at C:\embree (the CI convention).
-rem Building Embree from source ICEs MSVC on the AVX curve-intersector
-rem TUs (C1001 + 0xC0000005) - the crash and the hundreds of TUs dodged.
-rem Without a package it falls back to the source route like a bare
-rem configure.
+rem never the VS generator).
 setlocal
 pushd "%~dp0"
 
@@ -81,16 +75,6 @@ if errorlevel 1 (
     exit /b 1
   )
 )
-
-rem The Embree prebuilt preference (computed OUTSIDE the configure block:
-rem plain %VAR% expands at parse time, so anything set inside the same
-rem parenthesized block would read empty here). Stored as the DIR ONLY -
-rem the -D is assembled and quoted at the call site: the old unquoted
-rem %EMBREE_FLAGS% fragment split on spaces (EMBREE_PREBUILT_DIR=C:\Program
-rem Files\Embree became two arguments) and cmake saw a bogus bare one.
-set "EMBREE_DIR="
-if defined EMBREE_PREBUILT_DIR set "EMBREE_DIR=%EMBREE_PREBUILT_DIR%"
-if not defined EMBREE_DIR if exist "C:\embree\lib\cmake" set "EMBREE_DIR=C:/embree"
 
 rem Auto-configure a missing build dir (fresh clone / wiped out/).
 rem CMAKE_BUILD_TYPE derives from the config dir name (x64-Release ->
@@ -166,14 +150,6 @@ exit /b 0
 
 :configure
 echo build.bat: configuring out\build\%CONFIG% (Ninja, %TYPE%^)
-if not defined EMBREE_DIR goto configure_plain
-echo build.bat: Embree prebuilt route %EMBREE_DIR%
-rem The -D rides ONE quoted argument so a path with spaces stays whole;
-rem the goto split (not a parenthesized if/else) keeps a path containing
-rem a ")" from closing the block.
-cmake -B out/build/%CONFIG% -G Ninja -DCMAKE_BUILD_TYPE=%TYPE% "-DEMBREE_PREBUILT_DIR=%EMBREE_DIR%" .
-exit /b %errorlevel%
-:configure_plain
 cmake -B out/build/%CONFIG% -G Ninja -DCMAKE_BUILD_TYPE=%TYPE% .
 exit /b %errorlevel%
 

@@ -35,6 +35,21 @@ file(GLOB_RECURSE ENGINE_SRC CONFIGURE_DEPENDS
 
 add_library(engine STATIC ${ENGINE_SRC})
 
+# CPU BVHs. Isolate the vendored headers and AVX2 instructions from the
+# engine's PCH and select the wide backend only on capable CPUs.
+set_source_files_properties(src/GI/tiny_bvh.cpp src/GI/tiny_bvh_avx2.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+    INCLUDE_DIRECTORIES "${TOURMALINE_SOURCE_DIR}/external/tinybvh")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+    set_source_files_properties(src/GI/triangle_bvh.cpp src/GI/tiny_bvh_avx2.cpp
+        PROPERTIES COMPILE_DEFINITIONS TOUR_BVH_X86)
+    if(MSVC)
+        set_source_files_properties(src/GI/tiny_bvh_avx2.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX2)
+    else()
+        set_source_files_properties(src/GI/tiny_bvh_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    endif()
+endif()
+
 # Engine and RHI consume the same Core/Memory API.
 target_link_libraries(engine PUBLIC tourmaline_core)
 
@@ -301,28 +316,6 @@ add_custom_command(TARGET engine POST_BUILD
         "$<TARGET_FILE:SDL3::SDL3>"
         "${TOURMALINE_RUNTIME_DIR}"
 )
-
-# Prebuilt-Embree route (root CMakeLists find_package): the shared
-# embree4.dll + its bundled TBB runtime must sit next to the exes (build
-# root) or the loader finds neither; the source route is a static lib and
-# stages nothing. embree_DIR points into <pkg>/lib/cmake/embree* - the
-# runtime DLLs sit in <pkg>/bin.
-if(embree_FOUND)
-    set(_EMBREE_BIN_DIR "${embree_DIR}/../../../bin")
-    foreach(_embree_dll IN ITEMS embree4.dll tbb12.dll tbbmalloc.dll)
-        if(EXISTS "${_EMBREE_BIN_DIR}/${_embree_dll}")
-            add_custom_command(TARGET engine POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${_EMBREE_BIN_DIR}/${_embree_dll}"
-                    "${TOURMALINE_RUNTIME_DIR}"
-                COMMENT "Staging the prebuilt Embree runtime ${_embree_dll} at the build root"
-            )
-        else()
-            message(WARNING "prebuilt Embree runtime '${_embree_dll}' not found in "
-                "${_EMBREE_BIN_DIR} - executables may fail to load Embree")
-        endif()
-    endforeach()
-endif()
 
 # ---------------------------------------------------------------------------
 # Scene shaders (engine/shaders -> content/shaders/*.spv): the world

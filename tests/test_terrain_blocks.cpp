@@ -14,6 +14,8 @@
 #include <Engine/Rendergraph/terrain_fog_shadow.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Rendergraph/terrain_relief.h>
+#include <Engine/Rendergraph/terrain_rivers.h>
+#include <Engine/Rendergraph/terrain_surfaces.h>
 #include <Engine/Rendergraph/volumetric.h>
 
 namespace {
@@ -91,6 +93,55 @@ smvk::terrain::MaskSet CheckerMasks() {
 } // namespace
 
 int main() {
+    {
+        using tour::terrain_rivers::Decode;
+        std::vector<uint8_t> data{'T', 'R', 'V', '1'};
+        auto append = [&](const auto& value) {
+            const auto* p = reinterpret_cast<const uint8_t*>(&value);
+            data.insert(data.end(), p, p + sizeof(value));
+        };
+        tour::WaterSettings water;
+        Check(!Decode(data, water), "river.reject-empty");
+        append(uint32_t{3});
+        append(1.5f);
+        append(0.25f);
+        append(tour::RiverPoint{0, 3, 0, 10});
+        append(tour::RiverPoint{4, 2, 0, 12});
+        append(tour::RiverPoint{4, 1, 3, 8});
+        Check(Decode(data, water) && water.Rivers().size() == 2 &&
+                  Near(water.Rivers()[1].end.distance, 7) && Near(water.Rivers()[0].speed, 1.5f) &&
+                  Near(water.Rivers()[1].foam, 0.25f),
+              "river.chain");
+        tour::WaterSettings overrides;
+        overrides.plane = tour::WaterPlane::Lake;
+        overrides.riversEnabled = false;
+        overrides.SetRiversFrom(water);
+        Check(overrides.Rivers().size() == 2 && !overrides.riversEnabled &&
+                  overrides.plane == tour::WaterPlane::Lake,
+              "river.keep-settings");
+        auto one = data;
+        data.insert(data.end(), one.begin() + 4, one.end());
+        Check(Decode(data, water) && water.Rivers().size() == 4 &&
+                  Near(water.Rivers()[2].start.distance, 0),
+              "river.independent-chains");
+        data.pop_back();
+        Check(!Decode(data, water) && water.Rivers().size() == 4, "river.truncated-atomic");
+        one[4] = 0xff;
+        Check(!Decode(one, water), "river.reject-count");
+        one[4] = 3;
+        one[0] = 0;
+        Check(!Decode(one, water), "river.reject-magic");
+    }
+    {
+        using tour::terrain_lod::MarkMaskEdit;
+        std::array<uint64_t, 9> changed{};
+        MarkMaskEdit(changed, 3, 4, 1);
+        Check(changed == std::array<uint64_t, 9>{1, 1, 0, 1, 1, 0, 0, 0, 0}, "paint.shared-edges");
+        MarkMaskEdit(changed, 3, 6, 2);
+        MarkMaskEdit(changed, 3, 0, 3);
+        MarkMaskEdit(changed, 3, 9, 4);
+        Check(changed == std::array<uint64_t, 9>{3, 1, 0, 2, 1, 0, 2, 0, 0}, "paint.no-row-wrap");
+    }
     {
         namespace tr = tour::terrain_relief;
         static_assert(tr::Count == 4 && tr::Size == 512 && tr::Levels == 10);
@@ -177,6 +228,20 @@ int main() {
         forest.Balance();
         Check(tree.sizes[2 * Cells + 4] == 4, "relief.visible-neighbour-waits-for-upload");
         Check(RefinementPixels(width, 2, 0.f, 1.f, 1.f) == 0.f, "relief.disabled");
+    }
+    {
+        using tour::NeedsAtmosphereComposite;
+        tour::CloudLayerParams clouds{};
+        Check(!NeedsAtmosphereComposite(0, 0, clouds), "atmosphere.empty");
+        Check(NeedsAtmosphereComposite(.5f, 0, clouds), "atmosphere.aerial-only");
+        Check(NeedsAtmosphereComposite(0, 1, clouds), "atmosphere.heat-only");
+        clouds.uvScale = 1.f / 40000.f;
+        clouds.coverage = 3;
+        Check(!NeedsAtmosphereComposite(0, 0, clouds), "clouds.missing-volume");
+        clouds.shape = 0;
+        Check(NeedsAtmosphereComposite(0, 0, clouds), "clouds.visible-without-fog");
+        clouds.clampSampler = UINT32_MAX;
+        Check(!clouds.Active(), "clouds.missing-sampler");
     }
     {
         using tour::FogUsesSunAndSkyOnly;
@@ -572,6 +637,17 @@ int main() {
         // First two 16 m steps on the far grid reach the 32 m boundary.
         Check(b.verts[farIndices[2]].color[3] == 0 && b.verts[farIndices[6 + 2]].color[3] == 255,
               "blocks.far-mask-solid");
+    }
+
+    {
+        namespace ts = tour::terrain_surfaces;
+        static_assert(ts::ImageBytes(4) == (16 + 4 + 1) * 4);
+        std::vector<uint8_t> data(ts::Bytes);
+        Check(!ts::Valid(data), "surfaces.reject-unknown-format");
+        std::copy(ts::Magic.begin(), ts::Magic.end(), data.begin());
+        Check(ts::Valid(data), "surfaces.complete-set");
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-missing-mip");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

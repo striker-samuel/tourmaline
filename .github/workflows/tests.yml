@@ -17,7 +17,7 @@
 # finds no device). They run in dev environments (real GPU / WSLg).
 #
 # Caches: the same entries/keys as CI on purpose (ktx-4.4.2-<os>, the
-# Windows Vulkan SDK + Embree installs, deps-downloads-<os>-<scripts-hash>,
+# Windows Vulkan SDK install, deps-downloads-<os>-<scripts-hash>,
 # sccache on Linux). Cross-workflow sharing is safe: the keyed installs
 # are immutable versioned archives (write-once, never overwritten with
 # different content) and sccache's GHA cache is content-addressed. Windows
@@ -130,10 +130,7 @@ jobs:
   windows:
     name: Windows (MSVC x64)
     runs-on: windows-latest
-    # NOTE: no sccache here, deliberately - same measured policy as the CI
-    # windows job (see the note in ci.yml): the MSVC + engine-PCH + Embree
-    # AVX-512 build ran 2.5+ HOURS with the cold compiler cache riding the
-    # build vs ~25 minutes without it.
+    # Windows compiler caching was slower on cold builds. Keep it Linux-only.
     steps:
       - name: Checkout (submodules recursive)
         uses: actions/checkout@v4
@@ -168,25 +165,6 @@ jobs:
           Add-Content $env:GITHUB_ENV 'VULKAN_SDK=C:\VulkanSDK\1.4.357.0'
           Add-Content $env:GITHUB_PATH 'C:\VulkanSDK\1.4.357.0\Bin'
 
-      - name: Cache prebuilt Embree 4.4.1 (x64 windows)
-        id: embree-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\embree
-          key: embree-4.4.1-x64-windows
-
-      - name: Download prebuilt Embree (cache miss)
-        if: steps.embree-cache.outputs.cache-hit != 'true'
-        run: |
-          curl.exe -L -o $env:TEMP\embree.zip `
-            https://github.com/embree/embree/releases/download/v4.4.1/embree-4.4.1.x64.windows.zip
-          $hash = (Get-FileHash $env:TEMP\embree.zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne '5aa1fa3161a720f9c610b06c652b80f421cb2b1fe8221fdf92b74157336fdf8f') {
-            throw "embree zip sha mismatch: $hash"
-          }
-          Expand-Archive $env:TEMP\embree.zip -DestinationPath $env:TEMP\embree-x
-          Move-Item "$env:TEMP\embree-x\embree-4.4.1.x64.windows" C:\embree
-
       - name: Cache KTX-Software install
         id: ktx-cache
         uses: actions/cache@v4
@@ -218,7 +196,6 @@ jobs:
       - name: Configure (tests ON)
         run: >
           cmake -B out/build/tests -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DEMBREE_PREBUILT_DIR=C:/embree
           -DKTX_ROOT=C:/ktx
           -DBUILD_TESTING=ON .
 

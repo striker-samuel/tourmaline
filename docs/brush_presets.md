@@ -8,6 +8,14 @@ When launched from a build directory, the editor searches up for its
 source checkout. Custom presets written there can be checked into version
 control with the rest of the project.
 
+## World channels
+
+The [ecotope table](ecotope_palette.md) gives a terrain stable palette
+indices. A world-channel preset can store the primary and secondary row
+indices and the blend fraction with `ecotopeIndices=3 5 0.25`. Choose
+**Mix foundation rows** to paint the three foundation weights directly.
+Density and coverage have their own targets and strengths.
+
 ## Terrain sculpting
 
 Select a terrain group or tile; in the inspector enable **Paint mode**.
