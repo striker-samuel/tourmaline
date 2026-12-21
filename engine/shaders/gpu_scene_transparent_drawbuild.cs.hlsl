@@ -6,18 +6,18 @@
 // Reorders the resolved work rows into far-to-near order (for the raster VS's
 // firstInstance lookup) and emits one VkDrawIndexedIndirectCommand per valid
 // source in that order.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 
 #define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_GEO 1048576u
 #define GPU_SCENE_INVALID 0xFFFFFFFFu
 
 struct WorkRow { uint4 identity; uint4 detail; };
-struct WorkBuffer { WorkRow rows[GPU_SCENE_MAX_ROW_SLOTS]; };
+typedef gpu::Table<WorkRow, GPU_SCENE_MAX_ROW_SLOTS> WorkBuffer;
 struct Ordered { uint values[GPU_SCENE_MAX_ROW_SLOTS]; };
 struct AliasBuffer { uint slots[GPU_SCENE_MAX_GEO]; };
 struct IndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GeometryBuffer { IndexedGeometry rows[GPU_SCENE_MAX_GEO]; };
+typedef gpu::Table<IndexedGeometry, GPU_SCENE_MAX_GEO> GeometryBuffer;
 struct RasterIndirectCmd {
     uint indexCount;
     uint instanceCount;
@@ -25,7 +25,7 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
-struct CommandBuffer { RasterIndirectCmd rows[GPU_SCENE_MAX_ROW_SLOTS]; };
+typedef gpu::Table<RasterIndirectCmd, GPU_SCENE_MAX_ROW_SLOTS> CommandBuffer;
 struct BucketTotals { uint values[128u]; };
 
 struct Push {

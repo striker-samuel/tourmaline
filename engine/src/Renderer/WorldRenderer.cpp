@@ -87,7 +87,11 @@
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Profile/profile.h>
+#include <Engine/RHI/gpu_data.h>
 #include <Engine/Renderer/WorldRenderer.h>
+#include <Engine/Renderer/algorithm_profile.h>
+#include <Engine/Renderer/decal_gpu_records.h>
+#include <Engine/Renderer/light_gpu_records.h>
 #include <Engine/Rendergraph/placement_pass.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Utils/shader_hot_reload.h> // the frame-tick consume (the hot-reload seam)
@@ -131,6 +135,17 @@ static uint64_t s_benchComputePasses = 0, s_benchComputeSubmits = 0, s_benchAsyn
 // camera on the world bounds unless TOURMALINE_CAM_* pins it for benches.
 // ---------------------------------------------------------------------------
 namespace tour {
+
+namespace {
+// The allocation, writer and BDA reader share the same record type and cap.
+// Probes occupy the tail of the light slice, never a separate address.
+using MaterialSlice = smvk::table::
+    FrameSlice<Materials::Entry, renderer::limits::MaxMaterials, smvk::limits::MaxFramesInFlight>;
+using LightSlice =
+    smvk::table::FrameSlice<Lights::Entry, FP_MAX_LIGHTS, smvk::limits::MaxFramesInFlight>;
+using DecalSlice =
+    smvk::table::FrameSlice<Decals::Entry, FP_MAX_DECALS, smvk::limits::MaxFramesInFlight>;
+} // namespace
 
 struct DdgiBakeFingerprintCache {
     const World* world = nullptr;
@@ -596,6 +611,62 @@ bool WorldRenderer::RefreshTerrainSource() {
     m_context->FlushUploads();
     InvalidateGpuPlacementTerrain();
     return true;
+}
+
+void WorldRenderer::EnsureGpuSceneWorkScanPrograms() {
+    if (m_gpuSceneWorkScanPrograms[0].shaderCount && m_gpuSceneWorkScanPrograms[1].shaderCount &&
+        m_gpuSceneWorkScanPrograms[2].shaderCount)
+        return;
+    const auto& caps = smvk::GetComputeCapabilities();
+    const auto profile = SelectWorkScan(caps);
+    const bool log = !m_workScanProfileLogged;
+    m_workScanProfileLogged = true;
+    if (log)
+        std::fprintf(stderr,
+                     "[GpuSceneWork] scan=%s subgroup=%u range=%u..%u shared=%u (%s)\n",
+                     profile.BlockShader() ? profile.BlockShader() : "unavailable",
+                     caps.subgroupWidth,
+                     caps.minSubgroupWidth,
+                     caps.maxSubgroupWidth,
+                     caps.sharedBytes,
+                     profile.reason);
+    if (profile.path == WorkScanPath::Unavailable)
+        return;
+
+    auto load = [&](uint32_t slot, const char* path) {
+        try {
+            auto bytes = tour::Read(path);
+            auto module = m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
+            if (!module.empty()) {
+                m_gpuSceneWorkScanModules[slot] = std::move(module);
+                smvk::Shader cs{.module = m_gpuSceneWorkScanModules[slot],
+                                .entryPoint = "mainCS",
+                                .stage = smvk::ShaderStage::Compute};
+                m_gpuSceneWorkScanPrograms[slot] = {.shaders = {cs}, .shaderCount = 1};
+                return true;
+            }
+        } catch (const std::exception& e) {
+            if (log)
+                std::fprintf(stderr, "[GpuSceneWork] %s: %s\n", path, e.what());
+        }
+        return false;
+    };
+    const char* paths[] = {profile.BlockShader(),
+                           "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
+                           "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
+    for (uint32_t i = 0; i < 3u; ++i) {
+        if (m_gpuSceneWorkScanPrograms[i].shaderCount || load(i, paths[i]))
+            continue;
+        if (i == 0 && profile.path == WorkScanPath::Wave) {
+            if (log)
+                std::fprintf(stderr, "[GpuSceneWork] trying shared scan after wave load failure\n");
+            if (load(i, WorkScanProfile::SharedBlock))
+                continue;
+        }
+        if (log)
+            std::fprintf(stderr, "[GpuSceneWork] parallel work scan unavailable\n");
+        return;
+    }
 }
 
 void WorldRenderer::Configure(WorldRendererConfig passes) {
@@ -2282,11 +2353,10 @@ bool WorldRenderer::onAttach() {
             m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
         "lights buffer");
-    m_resources.materialsBuffer = m_context->CreateBuffer(sizeof(tour::MaterialValues) *
-                                                              tour::renderer::limits::MaxMaterials *
-                                                              m_swapchain->framesInFlight(),
-                                                          smvk::BufferType_Storage,
-                                                          "materials buffer");
+    m_resources.materialsBuffer =
+        m_context->CreateBuffer(MaterialSlice::BytesPerFlight * m_swapchain->framesInFlight(),
+                                smvk::BufferType_Storage,
+                                "materials buffer");
     // Fresh per-flight material slabs require full initialization before
     // their first read, even if this renderer previously published another
     // world or was detached and attached again.
@@ -2309,7 +2379,7 @@ bool WorldRenderer::onAttach() {
     m_resources.directionalCascadeLogical = m_rendergraph->AddExternalBuffer(
         m_resources.directionalCascadeBuffer, "directional cascade buffer");
     m_resources.fpLightsBuffer = m_context->CreateBuffer(
-        sizeof(smvk::ForwardPlusLight) * FP_MAX_LIGHTS * m_swapchain->framesInFlight() * viewSlabs,
+        LightSlice::BytesPerFlight * m_swapchain->framesInFlight() * viewSlabs,
         smvk::BufferType_Storage,
         "forwardplus lights buffer");
     m_resources.fpLightsLogical =
@@ -2317,10 +2387,10 @@ bool WorldRenderer::onAttach() {
     // Decal ring (one ForwardPlusDecal[FP_MAX_DECALS] slice per flight
     // frame; re-derived from the world's decal entities every frame,
     // see UpdateDecals).
-    m_resources.decalsBuffer = m_context->CreateBuffer(
-        sizeof(smvk::ForwardPlusDecal) * FP_MAX_DECALS * m_swapchain->framesInFlight(),
-        smvk::BufferType_Storage,
-        "forwardplus decals buffer");
+    m_resources.decalsBuffer =
+        m_context->CreateBuffer(DecalSlice::BytesPerFlight * m_swapchain->framesInFlight(),
+                                smvk::BufferType_Storage,
+                                "forwardplus decals buffer");
     m_resources.decalsLogical =
         m_rendergraph->AddExternalBuffer(m_resources.decalsBuffer, "forwardplus decals");
     // ::tour::World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the
@@ -7575,9 +7645,8 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.decalMaxPerTile = m_viewportResources.forwardPlus.desc.maxDecalsPerTile;
     }
     if (DecalsActive() && m_decalFrameCount > 0 && !m_resources.decalsBuffer.empty()) {
-        constexpr size_t DECAL_FRAME_STRIDE = sizeof(smvk::ForwardPlusDecal) * FP_MAX_DECALS;
         data.decals = m_context->GetBufferDeviceAddress(m_resources.decalsBuffer) +
-                      currentFrame * DECAL_FRAME_STRIDE;
+                      DecalSlice::Offset(currentFrame);
         data.decalCount = std::min(m_decalFrameCount, FP_MAX_DECALS);
     } else {
         data.decals = 0;
@@ -8509,9 +8578,6 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
         }
     }
 
-    constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
-    const size_t frameOffset = size_t(currentFrame) * MATERIAL_FRAME_STRIDE;
     if (currentFrame >= smvk::limits::MaxFramesInFlight)
         return;
     // The current flight is acquired/fenced here. Any upload ticket
@@ -8523,24 +8589,25 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
     outstanding = {};
 
     const bool full = m_materialForceFull[currentFrame];
-    const bool ok = m_materialRows.Publish(
-        currentFrame, full, [&](size_t offset, const void* bytes, size_t count) {
-            if (offset > MATERIAL_FRAME_STRIDE || count > MATERIAL_FRAME_STRIDE - offset)
-                return false;
-            const smvk::UploadRequest req = m_context->RequestBufferUpload(
-                m_resources.materialsBuffer,
-                bytes,
-                count,
-                smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment |
-                    smvk::PipelineStageBit_Compute,
-                smvk::AccessFlags::ShaderRead,
-                frameOffset + offset);
-            if (!req.accepted())
-                return false; // preserve the table's dirty journal
-            // The latest timeline point covers all earlier material writes
-            // in this producer's ordered queue, including auto-flushed batches.
-            outstanding = req.ticket;
-            return true;
+    const auto upload = [&](size_t offset, const MaterialValues* rows, size_t bytes) {
+        const smvk::UploadRequest req = m_context->RequestBufferUpload(
+            m_resources.materialsBuffer,
+            rows,
+            bytes,
+            smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment |
+                smvk::PipelineStageBit_Compute,
+            smvk::AccessFlags::ShaderRead,
+            offset);
+        if (!req.accepted())
+            return false; // preserve the table's dirty journal
+        // The latest timeline point covers all earlier material writes
+        // in this producer's ordered queue, including auto-flushed batches.
+        outstanding = req.ticket;
+        return true;
+    };
+    const bool ok = m_materialRows.PublishRows(
+        currentFrame, full, [&](size_t first, const MaterialValues* rows, size_t count) {
+            return MaterialSlice::Write(currentFrame, first, rows, count, upload);
         });
     if (!ok) {
         // Some ranges may have staged successfully before another failed.
@@ -8555,8 +8622,7 @@ void WorldRenderer::UpdateMaterials(uint32_t currentFrame) {
 
     if (std::getenv("TOURMALINE_MAT_READBACK")) {
         constexpr size_t MAT_STRIDE = sizeof(tour::MaterialValues);
-        const size_t frameBytes =
-            size_t(currentFrame) * (MAT_STRIDE * tour::renderer::limits::MaxMaterials);
+        const size_t frameBytes = MaterialSlice::Offset(currentFrame);
         tour::MaterialValues gpu70{}, gpu220{};
         const bool ok70 = m_context->DownloadDataFromBuffer(
             m_resources.materialsBuffer, &gpu70, MAT_STRIDE, frameBytes + 70u * MAT_STRIDE);
@@ -10377,20 +10443,24 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
     }
 #endif
 
-    constexpr size_t FP_FRAME_STRIDE = sizeof(smvk::ForwardPlusLight) * FP_MAX_LIGHTS;
-    const auto fpT1 = fp_clk::now();
-    if (!lights.empty()) {
-        SMVK_PROFILE_RENDER("Lights_Upload");
-        SMVK_PROFILE_TAG("lights", lights.size());
+    const auto uploadLights = [&](size_t offset, const smvk::ForwardPlusLight* rows, size_t bytes) {
         m_context->UploadDataToBuffer(m_resources.fpLightsBuffer,
-                                      lights.data(),
-                                      sizeof(smvk::ForwardPlusLight) * lights.size(),
+                                      rows,
+                                      bytes,
                                       smvk::PipelineStage(smvk::PipelineStageBit_Vertex |
                                                           smvk::PipelineStageBit_Fragment |
                                                           smvk::PipelineStageBit_Compute),
                                       smvk::AccessFlags::ShaderRead,
                                       0,
-                                      currentFrame * FP_FRAME_STRIDE);
+                                      offset);
+        return true;
+    };
+    const auto fpT1 = fp_clk::now();
+    if (!lights.empty()) {
+        SMVK_PROFILE_RENDER("Lights_Upload");
+        SMVK_PROFILE_TAG("lights", lights.size());
+        if (!LightSlice::Write(currentFrame, 0, lights.data(), lights.size(), uploadLights))
+            return 0;
     }
 
     // ---- Reflection probes as FP light entries (type kForwardPlusProbe) ----
@@ -10421,16 +10491,9 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
                     int32_t(pr.fadeCubemap.w),
                     pr.boxMinPad.w));
             }
-            m_context->UploadDataToBuffer(m_resources.fpLightsBuffer,
-                                          gpu.data(),
-                                          sizeof(smvk::ForwardPlusLight) * gpu.size(),
-                                          smvk::PipelineStage(smvk::PipelineStageBit_Vertex |
-                                                              smvk::PipelineStageBit_Fragment |
-                                                              smvk::PipelineStageBit_Compute),
-                                          smvk::AccessFlags::ShaderRead,
-                                          0,
-                                          currentFrame * FP_FRAME_STRIDE +
-                                              lights.size() * sizeof(smvk::ForwardPlusLight));
+            if (!LightSlice::Write(
+                    currentFrame, lights.size(), gpu.data(), gpu.size(), uploadLights))
+                return 0;
         }
     }
 
@@ -10749,17 +10812,20 @@ uint32_t WorldRenderer::UpdateDecals(uint32_t currentFrame) {
     }
 
     if (gpuCount != 0) {
-        constexpr size_t DECAL_FRAME_STRIDE = sizeof(smvk::ForwardPlusDecal) * FP_MAX_DECALS;
-        // Cull reads the decal buffer in compute; Main samples it in
-        // fragment (same upload pattern as the fpLights ring).
-        m_context->UploadDataToBuffer(
-            m_resources.decalsBuffer,
-            gpu,
-            sizeof(smvk::ForwardPlusDecal) * gpuCount,
-            smvk::PipelineStage(smvk::PipelineStageBit_Compute | smvk::PipelineStageBit_Fragment),
-            smvk::AccessFlags::ShaderRead,
-            0,
-            currentFrame * DECAL_FRAME_STRIDE);
+        // Cull reads the decal buffer in compute and Main in fragment.
+        const auto upload = [&](size_t offset, const smvk::ForwardPlusDecal* rows, size_t bytes) {
+            m_context->UploadDataToBuffer(m_resources.decalsBuffer,
+                                          rows,
+                                          bytes,
+                                          smvk::PipelineStage(smvk::PipelineStageBit_Compute |
+                                                              smvk::PipelineStageBit_Fragment),
+                                          smvk::AccessFlags::ShaderRead,
+                                          0,
+                                          offset);
+            return true;
+        };
+        if (!DecalSlice::Write(currentFrame, 0, gpu, gpuCount, upload))
+            return 0;
     }
     m_decalFrameCount = (uint32_t)gpuCount;
     SMVK_PROFILE_TAG("decals", m_decalFrameCount);
@@ -20329,27 +20395,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                             } catch (...) {
                             }
                         }
-                        static constexpr const char* prodScanPaths[3] = {
-                            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-                            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-                            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-                        for (uint32_t i = 0; i < 3u; ++i) {
-                            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                                continue;
-                            try {
-                                auto bytes = tour::Read(prodScanPaths[i]);
-                                m_gpuSceneWorkScanModules[i] = m_context->CreateShaderModule(
-                                    std::move(bytes), "gpuSceneWorkScanCS");
-                                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                                    .entryPoint = "mainCS",
-                                                    .stage = smvk::ShaderStage::Compute};
-                                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs},
-                                                                     .shaderCount = 1};
-                                }
-                            } catch (...) {
-                            }
-                        }
+                        EnsureGpuSceneWorkScanPrograms();
                     }
                     if (tryFused && m_gpuSceneCompactPrograms[0].shaderCount == 1 &&
                         m_gpuSceneCompactPrograms[1].shaderCount == 1 &&
@@ -20588,26 +20634,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             } catch (...) {
             }
         }
-        static constexpr const char* scanPaths[3] = {
-            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-        for (uint32_t i = 0; i < 3u; ++i) {
-            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                continue;
-            try {
-                auto bytes = tour::Read(scanPaths[i]);
-                m_gpuSceneWorkScanModules[i] =
-                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
-                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                    .entryPoint = "mainCS",
-                                    .stage = smvk::ShaderStage::Compute};
-                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
-                }
-            } catch (...) {
-            }
-        }
+        EnsureGpuSceneWorkScanPrograms();
         const bool chainProgramsReady = m_gpuSceneWorkScanPrograms[0].shaderCount == 1 &&
                                         m_gpuSceneWorkScanPrograms[1].shaderCount == 1 &&
                                         m_gpuSceneWorkScanPrograms[2].shaderCount == 1 &&
@@ -20891,32 +20918,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 }
             }
         }
-        static constexpr const char* scanPaths[3] = {
-            "content/shaders/gpu_scene_work_prefix_block.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_groups.cs.hlsl.spv",
-            "content/shaders/gpu_scene_work_prefix_add.cs.hlsl.spv"};
-        for (uint32_t i = 0; i < 3u; ++i) {
-            if (m_gpuSceneWorkScanPrograms[i].shaderCount != 0)
-                continue;
-            try {
-                auto bytes = tour::Read(scanPaths[i]);
-                m_gpuSceneWorkScanModules[i] =
-                    m_context->CreateShaderModule(std::move(bytes), "gpuSceneWorkScanCS");
-                if (!m_gpuSceneWorkScanModules[i].empty()) {
-                    smvk::Shader cs{.module = m_gpuSceneWorkScanModules[i],
-                                    .entryPoint = "mainCS",
-                                    .stage = smvk::ShaderStage::Compute};
-                    m_gpuSceneWorkScanPrograms[i] = {.shaders = {cs}, .shaderCount = 1};
-                }
-            } catch (...) {
-                static bool logged = false;
-                if (!logged) {
-                    std::fprintf(stderr,
-                                 "[GpuSceneRaster] parallel work scan unavailable; fallback\n");
-                    logged = true;
-                }
-            }
-        }
+        EnsureGpuSceneWorkScanPrograms();
         static constexpr const char* indirectPaths[2] = {
             "content/shaders/gpu_scene_indirect_args.cs.hlsl.spv",
             "content/shaders/gpu_scene_indirect_verify.cs.hlsl.spv"};
@@ -21111,6 +21113,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 const bool workProgramsAvailable = m_gpuSceneWorkPrograms[0].shaderCount == 1 &&
                                                    m_gpuSceneWorkPrograms[1].shaderCount == 1 &&
                                                    m_gpuSceneWorkPrograms[2].shaderCount == 1;
+                // Use this frame's inputs for both the work dispatch and
+                // its CPU reference. m_lodFrameInputs is populated later.
+                const tour::gpu_scene::GpuLodView mainLodView{m_cameraPositioner.cameraPosition_,
+                                                              m_lodPixelBudget,
+                                                              float(renderExtent.height),
+                                                              glm::radians(ActiveFovYDeg()),
+                                                              m_lodEnabled,
+                                                              m_headlessPins.gpuSceneMinPixels};
                 const bool workPrepared =
                     compactReady && workProgramsAvailable &&
                     m_gpuSceneValidator.PrepareWorkExpansion(
@@ -21121,22 +21131,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         selected.candidateCount,
                         workSelect,
                         workPrefix,
-                        workScatter);
-                // GPU-scene and ::tour::World LODs consume the same per-frame pixel
-                // budget, projection and camera; only the hysteresis cache
-                // remains CPU-owned until persistent GPU LOD history lands.
-                if (workPrepared) {
-                    // m_lodFrameInputs is initialized later when AppFrameContext
-                    // is assembled. Use this frame's authoritative values
-                    // here rather than last frame's cached view.
-                    workSelect.minDetailPixels = m_headlessPins.gpuSceneMinPixels;
-                    workSelect.lodEyeBudget =
-                        glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
-                    workSelect.lodProjection = glm::vec4(float(renderExtent.height),
-                                                         glm::radians(ActiveFovYDeg()),
-                                                         m_lodEnabled ? 1.0f : 0.0f,
-                                                         0.0f);
-                }
+                        workScatter,
+                        0,
+                        0,
+                        &mainLodView);
                 tour::gpu_scene::ParallelWorkBlockPush workBlock{};
                 tour::gpu_scene::ParallelWorkGroupPush workGroups{};
                 tour::gpu_scene::ParallelWorkAddPush workAdd{};
@@ -22500,20 +22498,16 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     uint64_t lightsBufferAddress = m_context->GetBufferDeviceAddress(m_resources.lightsBuffer) +
                                    fb.frameIndex * LIGHT_FRAME_STRIDE;
 
-    constexpr size_t MATERIAL_FRAME_STRIDE =
-        sizeof(tour::MaterialValues) * tour::renderer::limits::MaxMaterials;
-
     uint64_t materialsAddress = m_context->GetBufferDeviceAddress(m_resources.materialsBuffer) +
-                                fb.frameIndex * MATERIAL_FRAME_STRIDE;
+                                MaterialSlice::Offset(fb.frameIndex);
 
     constexpr size_t DIR_FRAME_STRIDE = sizeof(smvk::GpuDirectionalLightDescription);
     uint64_t cascadeBufferAddress =
         m_context->GetBufferDeviceAddress(m_resources.directionalCascadeBuffer) +
         fb.frameIndex * DIR_FRAME_STRIDE;
 
-    constexpr size_t FP_LIGHT_FRAME_STRIDE = sizeof(smvk::ForwardPlusLight) * FP_MAX_LIGHTS;
     uint64_t fpLightsAddress = m_context->GetBufferDeviceAddress(m_resources.fpLightsBuffer) +
-                               fb.frameIndex * FP_LIGHT_FRAME_STRIDE;
+                               LightSlice::Offset(fb.frameIndex);
     // Per-frame tile-descriptor slice: spot tiles first, point cube
     // faces after (kMaxLocalShadowTiles descriptors per flight frame).
     constexpr size_t SPOT_FRAME_STRIDE =

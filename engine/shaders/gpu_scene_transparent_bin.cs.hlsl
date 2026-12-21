@@ -10,33 +10,16 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_BUCKETS 128u
 #define GPU_SCENE_GROUP 256u
-#define GPU_SCENE_MAX_BLOCKS (GPU_SCENE_MAX_ROW_SLOTS / GPU_SCENE_GROUP)
+#define GPU_SCENE_MAX_BLOCKS (GpuSceneMaxSlots / GPU_SCENE_GROUP)
 #define GPU_SCENE_INVALID 0xFFFFFFFFu
 
-// CPU mirror: WorldRenderer::GpuSceneTransparentSource (resolved instance id).
-struct GpuSceneTransparentSource {
-    uint node;
-    uint meshId;
-    uint materialId;
-    uint instanceSlot;
-    uint instanceGeneration;
-    uint leafSlot; // dense Database.leaves slot (InvalidIndex = fail open)
-};
-
-struct GpuSceneTransparentSources {
-    GpuSceneTransparentSource sources[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneInstances {
-    GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuSceneBuckets {
-    uint buckets[GPU_SCENE_MAX_ROW_SLOTS];
+    uint buckets[GpuSceneMaxSlots];
 };
 struct BlockCounts { uint values[GPU_SCENE_MAX_BLOCKS]; };
-struct LeafMask { uint visible[GPU_SCENE_MAX_ROW_SLOTS]; };
+struct LeafMask { uint visible[GpuSceneMaxSlots]; };
 
 struct GpuSceneTransparentBinPush {
     GPU_PTR_READ(GpuSceneTransparentSources) sources;
@@ -65,15 +48,15 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
 
     const uint i = block * GPU_SCENE_GROUP + lane.x;
     uint b = GPU_SCENE_INVALID;
-    if (i < pc.counts.x && i < GPU_SCENE_MAX_ROW_SLOTS) {
-        const GpuSceneTransparentSource src = pc.sources.Get().sources[i];
+    if (i < pc.counts.x && i < GpuSceneMaxSlots) {
+        const GpuSceneTransparentSource src = pc.sources.Get().rows[i];
         // Broad-phase leaf cull: skip the instance gather entirely for sources
         // whose spatial leaf is invisible this frame.
-        const bool leafVisible = src.leafSlot >= GPU_SCENE_MAX_ROW_SLOTS ||
+        const bool leafVisible = src.leafSlot >= GpuSceneMaxSlots ||
                                  pc.leafMask.Get().visible[src.leafSlot] != 0u;
-        if (leafVisible && src.instanceSlot < GPU_SCENE_MAX_ROW_SLOTS) {
+        if (leafVisible && src.instanceSlot < GpuSceneMaxSlots) {
             const GpuSceneInstanceRow row = pc.instances.Get().rows[src.instanceSlot];
-            if (row.identity.x == src.instanceGeneration && row.identity.y == 1u) {
+            if (gpu::Matches(row, src.instanceGeneration)) {
                 const GpuSceneInstance inst = row.value;
                 const float3 rel = DoubleFloatRelative(inst.worldPosition, pc.origin);
                 // Conservative frustum cull of the world-space sphere; unknown

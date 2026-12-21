@@ -27,8 +27,9 @@ This stack adds a buffer-table publication seam which does not request
 - No Vulkan descriptor set layout, pool, writes, rebinds, or pipeline
   variants are created here. The returned binding is a **descriptor input**,
   not a complete descriptor backend.
-- No change to the existing GPU Scene uploader, materials, light/decal/probe
-  producers, or shaders.
+- The [shared table mirror](gpu_data_tables.md) also backs GPU Scene.
+  The descriptor publisher accepts a third layout parameter, defaulting to
+  `Layout::Packed`. The active renderer continues to consume BDAs.
 - While the publication API does not require BDA, the existing Vulkan RHI
   might still enable the BDA device feature globally. This PR does not
   demonstrate operation on a device without that feature.

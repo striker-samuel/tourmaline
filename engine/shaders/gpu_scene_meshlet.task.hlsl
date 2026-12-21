@@ -6,6 +6,7 @@
 // task shader only performs conservative visibility rejection.
 // No global atomic append, no per-frame dense meshlet candidate stream.
 #define GPU_SCENE_RASTER_HIZCULL_PASS // common.hlsli: declare MaterialsBuffer, skip the scene pc
+#include "gpu_simd.hlsli"
 #include "common.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
 #include "gfxfilter.hlsli" // GfxHzbCtx / ProjectBound / BoundHzbOccluded (meshlet Hi-Z)
@@ -83,7 +84,7 @@ bool MeshletOccluded(float4 bound, GpuSceneInstance inst, GsTaskMeshParams p) {
 }
 
 [shader("amplification")]
-[numthreads(32,1,1)]
+[numthreads(GS_TASK_THREADS,1,1)]
 void mainAS(uint3 groupId : SV_GroupID,
             uint3 threadId : SV_GroupThreadID) {
     const uint lane=threadId.x;
@@ -124,11 +125,11 @@ void mainAS(uint3 groupId : SV_GroupID,
     if (valid && !replay) {
         work=pc.work.Get().rows[group.workSlot];
         valid=work.identity.y!=0u && work.identity.x<p.instanceCount &&
-            work.identity.x<GS_MAX_INSTANCES &&
+            work.identity.x<GpuSceneMaxSlots &&
             work.detail.z==group.rasterClass;
         if (valid) {
             const GpuSceneInstanceRow row=pc.instances.Get().rows[work.identity.x];
-            valid=row.identity.y==1u && row.identity.x==work.identity.y;
+            valid=gpu::Matches(row, work.identity.y);
             if (valid) inst=row.value;
         }
     }
@@ -155,23 +156,18 @@ void mainAS(uint3 groupId : SV_GroupID,
         if (keep && temporal && pc.temporalPhase==2u && p.hizValid!=0u)
             keep=!MeshletOccluded(bound,inst,p);
     }
-    // One writer per group. Only the matching raster class can publish.
-    // Main and motion read this completed mask without repeating the tests.
+    // The temporal ABI stores one bit per logical cluster. Form that
+    // mask before subtracting last frame's seed, even on a split wave.
+    uint survivors = gpu::GroupBallot32<GS_TASK_THREADS>(lane, keep);
     if (temporal && pc.temporalPhase==2u) {
-        const uint survivors=WaveActiveBallot(keep).x;
         if (valid && lane==0u)
             p.historyCurrent.Get().masks[maskIndex]=survivors;
+        survivors &= ~mask;
         keep=keep && !marked;
     }
-
-    // Wave-level exclusive prefix + count: GS_TASK_THREADS is 32, exactly
-    // one NVIDIA warp (and a single wave on RDNA wave32). This replaces the
-    // five-step shared-memory prefix scan (12 workgroup barriers) with
-    // native wave ops, matching the mesh-path compaction in
-    // gfxfilter.mesh.hlsl. The single surviving write uses lane 0, which is
-    // the wave's first lane under that one-wave-per-group contract.
-    const uint rank=WavePrefixCountBits(keep);
-    const uint survivorCount=WaveActiveCountBits(keep);
+    const gpu::SpanSum<uint> selected = gpu::MaskSelect32(survivors, lane);
+    const uint rank = selected.prefix;
+    const uint survivorCount = selected.total;
     if (lane==0u) {
         gsPayload.workSlot=group.workSlot;
         gsPayload.surviving=survivorCount;

@@ -249,21 +249,26 @@ class LeafRegistry {
         // Always allocate NEW member rows before releasing an old range.
         // This preserves the old snapshot if allocation ever fails.
         if (state.memberRows.size() != count) {
-            std::vector<LeafMember> values;
-            values.reserve(count);
-            for (InstanceId id : state.members)
-                values.push_back({glm::uvec4(id.slot, id.generation, 0u, 0u)});
-            // A single row is already contiguous. Avoid scanning and sorting
-            // the entire free list for every relocated one-instance leaf.
-            std::vector<Handle<LeafMember>> fresh;
+            // Only the handles survive publication. Borrow scratch for
+            // the payloads and construct the next persistent range in place.
+            std::vector<Handle<LeafMember>> fresh(count);
             if (count == 1) {
-                if (const auto row = db.leafMembers.Insert(values.front()))
-                    fresh.push_back(row);
+                // A singleton never needs the contiguous free-list search.
+                const InstanceId id = state.members.front();
+                fresh[0] = db.leafMembers.Insert({glm::uvec4(id.slot, id.generation, 0u, 0u)});
+                if (!fresh[0])
+                    return false;
             } else {
-                fresh = db.leafMembers.InsertContiguous(values);
+                auto* values = static_cast<LeafMember*>(
+                    smvk::FrameArena().Allocate(count * sizeof(LeafMember), alignof(LeafMember)));
+                for (size_t i = 0; i < count; ++i) {
+                    const InstanceId id = state.members[i];
+                    std::construct_at(values + i,
+                                      LeafMember{glm::uvec4(id.slot, id.generation, 0u, 0u)});
+                }
+                if (!db.leafMembers.InsertContiguous(values, count, fresh.data()))
+                    return false;
             }
-            if (fresh.size() != count)
-                return false;
             for (auto old : state.memberRows)
                 (void)db.leafMembers.Erase(old);
             state.memberRows = std::move(fresh);

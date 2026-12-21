@@ -14,7 +14,6 @@
 #define GS_MESH_MAX_VERTS 64u
 #define GS_MAX_TASK_GROUPS 16777216u
 #define GS_MAX_WORK 1048576u
-#define GS_MAX_INSTANCES 4194304u
 #define GS_MAX_CLUSTERS 4194304u
 #define GS_MAX_VERTICES 44739242u
 // Shader addressing ceiling. The launch budget can be smaller and
@@ -27,12 +26,11 @@ struct GsTaskGroup {
     uint clusterCount;
     uint rasterClass;
 };
-struct GsTaskGroups { GsTaskGroup rows[GS_MAX_TASK_GROUPS]; };
+typedef gpu::Table<GsTaskGroup, GS_MAX_TASK_GROUPS> GsTaskGroups;
 struct GsWorkRow { uint4 identity; uint4 detail; };
-struct GsWork { GsWorkRow rows[GS_MAX_WORK]; };
+typedef gpu::Table<GsWorkRow, GS_MAX_WORK> GsWork;
 struct GsCluster { uint4 a; float4 b; float4 c; float4 d; uint4 e; };
-struct GsClusters { GsCluster rows[GS_MAX_CLUSTERS]; };
-struct GsInstances { GpuSceneInstanceRow rows[GS_MAX_INSTANCES]; };
+typedef gpu::Table<GsCluster, GS_MAX_CLUSTERS> GsClusters;
 struct GsView {
     DoubleFloat3 origin;
     float4 planes[6];
@@ -42,7 +40,7 @@ struct GsRasterView {
     DoubleFloat3 origin;
 };
 struct GsIndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GsGeometry { GsIndexedGeometry rows[GS_MAX_GEO]; };
+typedef gpu::Table<GsIndexedGeometry, GS_MAX_GEO> GsGeometry;
 struct GsAliases { uint slots[GS_MAX_GEO]; };
 struct GsIndices { uint index[GS_MAX_INDEX_WORDS]; };
 struct GsPositions { uint word[GS_MAX_VERTICES * 3u]; };
@@ -71,17 +69,25 @@ struct GsPrevTransform {
     float4 basisZ;
     uint4 generation; // x = instance generation at snapshot, yzw pad
 };
-struct GsPrevTransforms { GsPrevTransform rows[GS_MAX_INSTANCES]; };
+typedef gpu::Table<GsPrevTransform, GpuSceneMaxSlots> GsPrevTransforms;
+
+struct GsTaskOffsets { uint values[GS_MAX_WORK + 1u]; };
+
+// These three specializations are reachable only through the nested BDA
+// block. Force their definitions here. Lazy instantiation crashes the DXC
+// SPIR-V backend in Vulkan SDK 1.4.357 when lowering the task/mesh push.
+template struct gpu::Table<GsTaskGroup, GS_MAX_TASK_GROUPS>;
+template struct gpu::Table<GsIndexedGeometry, GS_MAX_GEO>;
+template struct gpu::Table<GsPrevTransform, GpuSceneMaxSlots>;
 
 // This struct is a GPU-addressable parameter buffer, NOT push constants.
 // Both shader stages receive a short push containing its BDA, group slice
 // and raster class. Do not change its member order without an ABI check.
-struct GsTaskOffsets { uint values[GS_MAX_WORK + 1u]; };
 struct GsTaskMeshParams {
     GPU_PTR_READ(GsTaskGroups) groups;
     GPU_PTR_READ(GsWork) work;
     GPU_PTR_READ(GsClusters) clusters;
-    GPU_PTR_READ(GsInstances) instances;
+    GPU_PTR_READ(GpuSceneInstances) instances;
     GPU_PTR_READ(GsView) cullView;
     GPU_PTR_READ(GsRasterView) rasterView;
     GPU_PTR_READ(GsGeometry) geometry;
@@ -125,7 +131,7 @@ struct GsTaskMeshPush {
     // Task/mesh has no per-draw model matrix. Bytes 0..64 carry direct
     // geometry addresses; scene fragment fields at 64..192 stay unchanged.
     GPU_PTR_READ(GsWork) work;
-    GPU_PTR_READ(GsInstances) instances;
+    GPU_PTR_READ(GpuSceneInstances) instances;
     GPU_PTR_READ(GsClusters) clusters;
     GPU_PTR_READ(GsPositions) positions;
     GPU_PTR_READ(GsShading) shading;

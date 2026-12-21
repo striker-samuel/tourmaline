@@ -11,12 +11,8 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_VIEWS 32u
 
-struct GpuSceneLeaves {
-    GpuSceneLeafRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuSceneCullView {
     DoubleFloat3 origin;
     float4 inwardPlanes[6];
@@ -25,7 +21,7 @@ struct GpuSceneCullViews {
     GpuSceneCullView views[GPU_SCENE_MAX_VIEWS];
 };
 struct GpuSceneLeafMasks {
-    uint masks[GPU_SCENE_MAX_ROW_SLOTS];
+    uint masks[GpuSceneMaxSlots];
 };
 // Shared with gpu_scene_leaf_compact.cs.hlsl (single device counter).
 struct GpuLeafCounters {
@@ -76,10 +72,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
     }
 
     const uint leafIndex = tid.x;
-    if (leafIndex >= pcS.counts.x || leafIndex >= GPU_SCENE_MAX_ROW_SLOTS)
+    if (leafIndex >= pcS.counts.x || leafIndex >= GpuSceneMaxSlots)
         return;
     const GpuSceneLeafRow row = pcS.leaves.Get().rows[leafIndex];
-    if (row.identity.y != 1u) {
+    if (!gpu::IsLive(row)) {
         pcS.masks.Get().masks[leafIndex] = 0u;
         return;
     }

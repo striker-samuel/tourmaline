@@ -6,7 +6,7 @@
 // yields a zero-instance command, never an out-of-bounds memory fetch.
 // The caller must validate group and geometry buffer capacities before dispatch,
 // and barrier compute storage writes before DrawIndexedIndirect command reads.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 struct RasterIndexedGeometry {
@@ -28,9 +28,9 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
-struct RasterGeometryBuffer { RasterIndexedGeometry items[GS_MAX_GEO]; };
-struct RasterGroupBuffer { RasterDrawGroup items[GS_MAX_GEO]; };
-struct RasterCommandBuffer { RasterIndirectCmd items[GS_MAX_GEO]; };
+typedef gpu::Table<RasterIndexedGeometry, GS_MAX_GEO> RasterGeometryBuffer;
+typedef gpu::Table<RasterDrawGroup, GS_MAX_GEO> RasterGroupBuffer;
+typedef gpu::Table<RasterIndirectCmd, GS_MAX_GEO> RasterCommandBuffer;
 
 struct RasterDrawBuildPush {
     GPU_PTR_READ(RasterGeometryBuffer) indexedGeometry;
@@ -44,22 +44,22 @@ GPU_PUSH(RasterDrawBuildPush, pc);
 [numthreads(64, 1, 1)]
 void mainCS(uint3 threadId : SV_DispatchThreadID) {
     uint i = threadId.x;
-    if (i >= pc.groupCount)
+    RasterDrawGroup group;
+    if (!gpu::TryLoad(pc.groups, pc.groupCount, i, group))
         return;
-    RasterDrawGroup group = pc.groups.Get().items[i];
     RasterIndirectCmd cmd;
     cmd.indexCount = 0;
     cmd.instanceCount = 0;
     cmd.firstIndex = 0;
     cmd.vertexOffset = 0;
     cmd.firstInstance = 0;
-    if (group.geometryIndex < pc.geometryCount) {
-        RasterIndexedGeometry geom = pc.indexedGeometry.Get().items[group.geometryIndex];
+    RasterIndexedGeometry geom;
+    if (gpu::TryLoad(pc.indexedGeometry, pc.geometryCount, group.geometryIndex, geom)) {
         cmd.indexCount = geom.indexCount;
         cmd.instanceCount = group.instanceCount;
         cmd.firstIndex = geom.firstIndex;
         cmd.vertexOffset = geom.vertexOffset;
         cmd.firstInstance = group.firstInstance;
     }
-    pc.indirect.Get().items[i] = cmd;
+    gpu::TryStore(pc.indirect, pc.groupCount, i, cmd);
 }

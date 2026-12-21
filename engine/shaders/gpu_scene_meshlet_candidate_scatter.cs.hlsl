@@ -34,23 +34,22 @@ struct GsTemporalHistory {
 #include "gpu_scene_meshlet_temporal.hlsli"
 
 struct WorkRow { uint4 identity; uint4 detail; };
-struct Work { WorkRow rows[MAX_WORK]; };
+typedef gpu::Table<WorkRow, MAX_WORK> Work;
 struct Offset { uint values[MAX_WORK+1u]; };
 struct SceneOffsets { uint values[MAX_WORK+1u]; };
 struct Mesh { uint first; uint count; };
-struct Meshes { Mesh rows[GS_MAX_GEO]; };
+typedef gpu::Table<Mesh, GS_MAX_GEO> Meshes;
 struct Indexed { uint count; uint first; int vertexOffset; uint flags; };
-struct Geometry { Indexed rows[GS_MAX_GEO]; };
+typedef gpu::Table<Indexed, GS_MAX_GEO> Geometry;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct Cluster { uint4 a; float4 b; float4 c; float4 d; uint4 e; };
-struct Clusters { Cluster rows[MAX_CLUSTERS]; };
-struct Instances { GpuSceneInstanceRow rows[MAX_CLUSTERS]; };
+typedef gpu::Table<Cluster, MAX_CLUSTERS> Clusters;
 struct View { DoubleFloat3 origin; float4 planes[6]; };
 struct RasterView { float4x4 relativeViewProjection; DoubleFloat3 origin; };
 // 32-byte candidate contract: draw = (firstIndex,indexCount,vertexOffsetBits,
 // originalWorkSlot); meta = (PSO class or INVALID,clusterId,flags,reserved).
 struct Candidate { uint4 draw; uint4 meta; };
-struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+typedef gpu::Table<Candidate, MAX_CANDIDATES> Candidates;
 
 // Temporal/HZB parameters, carried in a GPU buffer rather than the (already
 // 128-byte) scatter push. Mirrors the task/mesh GsTaskMeshParams tail.
@@ -79,7 +78,7 @@ struct Push {
     GPU_PTR_READ(Geometry) geometry;
     GPU_PTR_READ(Aliases) aliases;
     GPU_PTR_READ(Clusters) clusters;
-    GPU_PTR_READ(Instances) instances;
+    GPU_PTR_READ(GpuSceneInstances) instances;
     GPU_PTR_READ(View) view;
     GPU_PTR_WRITE(Candidates) candidates;
     uint sceneCandidateCount;
@@ -152,6 +151,10 @@ bool MeshletOccluded(float4 bound, GpuSceneInstance inst) {
     const BoundProjection bp=ProjectBound(bound,model,ctx);
     return bp.testable && bp.onTarget && BoundHzbOccluded(bp,ctx);
 }
+#include "gpu_algorithms.hlsli"
+struct WorkOffsets {
+    uint Load(uint i) { return pc.meshletOffsets.Get().values[i]; }
+};
 [numthreads(128,1,1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint i=tid.x;
@@ -166,17 +169,16 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     pc.candidates.Get().rows[i]=candidate;
     // Monotonic prefix may contain repeated values for zero-count work.
     // upper_bound(offsets,i)-1 obtains the owning original work slot.
-    uint lo=0u,hi=workCount;
-    while (lo<hi) {
-        const uint mid=lo+(hi-lo+1u)/2u;
-        if (pc.meshletOffsets.Get().values[mid]<=i) lo=mid;
-        else hi=mid-1u;
-    }
+    WorkOffsets offsets;
+    gpu::Less<uint> less;
+    const uint end = gpu::UpperBound(offsets, workCount, i, less);
+    if (end == 0u) return;
+    const uint lo = end - 1u;
     if (lo>=workCount) return;
     const uint slot=lo, lane=i-pc.meshletOffsets.Get().values[slot];
     const WorkRow w=pc.work.Get().rows[slot];
     const uint id=w.identity.z;
-    if (w.identity.y==0u || w.identity.x>=min(pc.instanceCount,MAX_CLUSTERS) ||
+    if (w.identity.y==0u || w.identity.x>=min(pc.instanceCount,GpuSceneMaxSlots) ||
         w.detail.z>=4u || id>=min(pc.meshCount,GS_MAX_GEO) ||
         id>=pc.aliasCount) return;
     const uint geo=pc.aliases.Get().slots[id];
@@ -184,7 +186,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const Indexed g=pc.geometry.Get().rows[geo];
     if (g.count==0u) return;
     const GpuSceneInstanceRow row=pc.instances.Get().rows[w.identity.x];
-    if (row.identity.y!=1u || row.identity.x!=w.identity.y) return;
+    if (!gpu::Matches(row, w.identity.y)) return;
     const ScatterParams sp=pc.params.Get();
     const Mesh m=pc.meshes.Get().rows[id];
     const bool hasMeshlets=m.count!=0u&&

@@ -6,6 +6,7 @@
 #include <Engine/Renderer/gfx_dynamic_capacity.h>
 #include <Engine/Renderer/gfx_types.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Renderer/texture_gpu_records.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/debug_log.h>
 
@@ -1202,13 +1203,19 @@ bool UploadTextureMeta(State& s,
     if (s.textureMetaEpoch == epoch && !s.textureMetaBuffer.empty())
         return true; // unchanged (register/unregister only — slots are
     // stable across retargets, so retargets never re-upload)
-    s.textureMetaBuffer = ctx.CreateBuffer(
-        static_cast<uint64_t>(count) * sizeof(TextureMeta), BufferType_Storage, "gfx texture meta");
-    if (s.textureMetaBuffer.empty())
+    // Texture metadata is an epoch snapshot indexed by bindless slot.
+    // It has no slot generations and does not need a per-flight journal.
+    size_t bytes = 0;
+    if (!TextureMetadata::DataLayout::Bytes(count, bytes))
+        return false;
+    s.textureMetaBuffer = ctx.CreateBuffer(bytes, BufferType_Storage, "gfx texture meta");
+    if (s.textureMetaBuffer.empty()) {
+        smvk::OnResourceExhaustion("gfx texture meta");
         return false; // retry next frame (epoch stays stale)
+    }
     ctx.UploadDataToBuffer(s.textureMetaBuffer,
                            meta,
-                           count * sizeof(TextureMeta),
+                           bytes,
                            PipelineStage(PipelineStageBit_Compute),
                            AccessFlags::ShaderRead);
     s.textureMetaEpoch = epoch;

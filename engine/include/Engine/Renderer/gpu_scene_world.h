@@ -231,13 +231,9 @@ class SceneRegistry {
             std::array<Lod, 16> lodValues{};
             std::array<Handle<Submesh>, 16 * kMaxSubmeshesPerLod> subs{};
             std::array<Handle<Lod>, 16> lods{};
-            const auto subsIn = std::span<const Submesh>(subValues.data(), totalSubmeshes);
-            const auto subsOut = std::span<Handle<Submesh>>(subs.data(), totalSubmeshes);
-            if (!db.submeshes.InsertContiguous(subsIn, subsOut))
+            if (!db.submeshes.InsertContiguous(subValues.data(), totalSubmeshes, subs.data()))
                 return false;
-            const auto lodsIn = std::span<const Lod>(lodValues.data(), count);
-            const auto lodsOut = std::span<Handle<Lod>>(lods.data(), count);
-            if (!db.lods.InsertContiguous(lodsIn, lodsOut)) {
+            if (!db.lods.InsertContiguous(lodValues.data(), count, lods.data())) {
                 for (size_t i = 0; i < totalSubmeshes; ++i)
                     (void)db.submeshes.Erase(subs[i]);
                 return false;

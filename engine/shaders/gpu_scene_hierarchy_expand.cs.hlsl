@@ -9,27 +9,16 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
-
-struct GpuSceneHierarchyInstances {
-    GpuSceneHierarchyInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneHierarchyTransforms {
-    GpuSceneHierarchyTransformRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneExpandedInstances {
-    GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuScenePlacementRanges {
-    uint2 values[GPU_SCENE_MAX_ROW_SLOTS]; // placement slot, first synthetic row
+    uint2 values[GpuSceneMaxSlots]; // placement slot, first synthetic row
 };
 
 struct GpuSceneHierarchyExpandPush {
     GPU_PTR_READ(GpuSceneHierarchyInstances) placements;
     GPU_PTR_READ(GpuSceneHierarchyTransforms) nodes;
     GPU_PTR_READ(GpuScenePlacementRanges) ranges;
-    GPU_PTR_READ(GpuSceneExpandedInstances) persistent; // the flat non-cell rows
-    GPU_PTR_WRITE(GpuSceneExpandedInstances) expanded;
+    GPU_PTR_READ(GpuSceneInstances) persistent; // the flat non-cell rows
+    GPU_PTR_WRITE(GpuSceneInstances) expanded;
     uint4 countsInfo; // x range count, y uniform stride or 0, z persistent rows, w total output rows
 };
 GPU_PUSH(GpuSceneHierarchyExpandPush, pcS);
@@ -37,12 +26,10 @@ GPU_PUSH(GpuSceneHierarchyExpandPush, pcS);
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint flat = tid.x;
-    if (flat >= pcS.countsInfo.w)
+    if (flat >= min(pcS.countsInfo.w, GpuSceneMaxSlots))
         return; // padding lanes in the final group have no output row
     const uint nonCell = pcS.countsInfo.z;
-    GpuSceneInstanceRow empty;
-    empty.value = (GpuSceneInstance)0;
-    empty.identity = uint4(0, 0, 0, 0);
+    const GpuSceneInstanceRow empty = (GpuSceneInstanceRow)0;
 
     // Keep persistent slot identities, excluding the prototypes emitted below.
     if (flat < nonCell) {
@@ -53,6 +40,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
 
+    if (pcS.countsInfo.x > GpuSceneMaxSlots) {
+        pcS.expanded.Get().rows[flat] = empty;
+        return;
+    }
     const uint local = flat - nonCell;
     const uint stride = pcS.countsInfo.y;
     uint index = 0u;
@@ -76,18 +67,20 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint2 range = pcS.ranges.Get().values[index];
     const uint placement = range.x;
     const uint nodeIdx = local - range.y;
-    const GpuSceneHierarchyInstanceRow pRow = pcS.placements.Get().rows[placement];
-    if (pRow.identity.y != 1u) {
+    // The host validates the placement and transform allocations. Their
+    // live counts are absent from this push. Guard the shader ceiling here.
+    GpuSceneHierarchyInstance p;
+    if (!gpu::TryLoadLive(pcS.placements, GpuSceneMaxSlots, placement, p)) {
         pcS.expanded.Get().rows[flat] = empty;
         return;
     }
-    const GpuSceneHierarchyInstance p = pRow.value;
-    if (nodeIdx >= p.hierarchyCount) {
+    if (range.y > local || nodeIdx >= p.hierarchyCount ||
+        !gpu::ContainsRange(GpuSceneMaxSlots, p.transformStart, p.hierarchyCount)) {
         pcS.expanded.Get().rows[flat] = empty;
         return;
     }
     const GpuSceneHierarchyTransformRow nRow = pcS.nodes.Get().rows[p.transformStart + nodeIdx];
-    if (nRow.identity.y != 1u) {
+    if (!gpu::IsLive(nRow)) {
         pcS.expanded.Get().rows[flat] = empty;
         return;
     }
@@ -97,11 +90,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         return;
     }
     const GpuSceneInstance synth = GpuSceneComposeHierarchyInstance(p, node);
-    GpuSceneInstanceRow result;
-    result.value = synth;
     // The compact/work stages require a nonzero generation to admit a verdict;
     // synthetic rows use generation 1 (they are rebuilt every frame, so the
     // exact value is irrelevant as long as it matches the cull verdict's y).
-    result.identity = uint4(1u, 1u, 0u, 0u);
-    pcS.expanded.Get().rows[flat] = result;
+    pcS.expanded.Get().rows[flat] = gpu::MakeRow(synth, 1u);
 }

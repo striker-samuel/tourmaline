@@ -12,7 +12,8 @@
 //
 // Indirect firstInstance = work slot. The raster VS must fetch work[i],
 // then validate the persistent Instance row's slot AND generation.
-#include "gpu_platform.hlsli"
+#include "gpu_simd.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 #define GS_RASTER_MAX_WORK     1048576u
@@ -41,10 +42,10 @@ struct GpuSceneShadowStats {
     uint reserved0;
     uint reserved1;
 };
-struct WorkBuffer { SceneSubmeshWork rows[GS_RASTER_MAX_WORK]; };
+typedef gpu::Table<SceneSubmeshWork, GS_RASTER_MAX_WORK> WorkBuffer;
 struct OffsetBuffer { uint values[GS_RASTER_MAX_CANDIDATES + 1u]; };
-struct GeometryBuffer { RasterIndexedGeometry rows[GS_MAX_GEO]; };
-struct IndirectBuffer { RasterIndirectCmd rows[GS_RASTER_MAX_COMMANDS]; };
+typedef gpu::Table<RasterIndexedGeometry, GS_MAX_GEO> GeometryBuffer;
+typedef gpu::Table<RasterIndirectCmd, GS_RASTER_MAX_COMMANDS> IndirectBuffer;
 struct AliasBuffer { uint slots[GS_MAX_GEO]; };
 
 struct RasterWorkDrawBuildPush {
@@ -144,13 +145,12 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // slots per wave, issuing one atomic per nonempty bin in the wave.
     [unroll] for (uint b=0u; b<3u; ++b) {
         const bool emit = command.instanceCount != 0u && target == b;
-        const uint n = WaveActiveCountBits(emit);
-        const uint rank = WavePrefixCountBits(emit);
+        const gpu::SpanSum<uint> wave = gpu::WaveSelect(emit);
         uint base = 0u;
-        if (n != 0u && WaveIsFirstLane())
-            InterlockedAdd(pc.indirect.Get().rows[pc.commandCapacity+b].indexCount, n, base);
+        if (wave.total != 0u && WaveIsFirstLane())
+            InterlockedAdd(pc.indirect.Get().rows[pc.commandCapacity+b].indexCount, wave.total, base);
         base = WaveReadLaneFirst(base);
-        if (emit && base + rank < stride)
-            pc.indirect.Get().rows[b*stride + base + rank] = command;
+        if (emit && base + wave.prefix < stride)
+            pc.indirect.Get().rows[b*stride + base + wave.prefix] = command;
     }
 }

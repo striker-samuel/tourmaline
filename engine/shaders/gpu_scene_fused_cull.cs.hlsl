@@ -21,20 +21,10 @@
 #include "gpu_platform.hlsli"
 #include "gpu_scene.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_VIEWS 32u
 
-struct GpuSceneMembers {
-    GpuSceneLeafMemberRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneInstances {
-    GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneMeshes {
-    GpuSceneMeshRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuSceneOwnerGenerations {
-    uint generations[GPU_SCENE_MAX_ROW_SLOTS];
+    uint generations[GpuSceneMaxSlots];
 };
 // Leaf work entry (mirrors gpu_scene_leaf_compact's GpuLeafWorkEntry; a shared
 // hlsli is the follow-up cleanup).
@@ -42,7 +32,7 @@ struct GpuLeafWorkEntry {
     uint4 value; // x leafIndex, y viewMask, z firstMember, w memberCount
 };
 struct GpuLeafWorkQueue {
-    GpuLeafWorkEntry entries[GPU_SCENE_MAX_ROW_SLOTS];
+    GpuLeafWorkEntry entries[GpuSceneMaxSlots];
 };
 // Per-view frustum planes, origin-relative (mirrors GpuSceneCullView).
 struct GpuSceneFusedView {
@@ -58,7 +48,7 @@ struct GpuFusedVerdict {
     uint4 value;
 };
 struct GpuFusedVerdicts {
-    GpuFusedVerdict values[GPU_SCENE_MAX_ROW_SLOTS];
+    GpuFusedVerdict values[GpuSceneMaxSlots];
 };
 
 struct GpuSceneFusedCullPush {
@@ -101,7 +91,7 @@ bool InstanceInView(GpuSceneInstance inst, GpuSceneFusedView view) {
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
     const uint workIndex = tid.x;
-    if (workIndex >= pcS.counts.x || workIndex >= GPU_SCENE_MAX_ROW_SLOTS)
+    if (workIndex >= pcS.counts.x || workIndex >= GpuSceneMaxSlots)
         return;
     const GpuLeafWorkEntry entry = pcS.queue.Get().entries[workIndex];
     const uint leafViewMask = entry.value.y;
@@ -111,19 +101,19 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
 
     // Walk the leaf's instance range; each instance is read ONCE and its
     // per-view visibility is folded into a single fused verdict.
+    if (!gpu::ContainsRange(GpuSceneMaxSlots, entry.value.z, entry.value.w))
+        return;
     for (uint i = 0u; i < entry.value.w; ++i) {
         const uint memberIndex = entry.value.z + i;
-        if (memberIndex >= GPU_SCENE_MAX_ROW_SLOTS)
-            return;
         const GpuSceneLeafMemberRow member = pcS.members.Get().rows[memberIndex];
-        if (member.identity.y != 1u)
+        if (!gpu::IsLive(member))
             continue;
         const uint instanceId = member.value.ref.x;
         const uint instanceGen = member.value.ref.y;
-        if (instanceId >= GPU_SCENE_MAX_ROW_SLOTS)
+        if (instanceId >= GpuSceneMaxSlots)
             continue;
         const GpuSceneInstanceRow row = pcS.instances.Get().rows[instanceId];
-        if (row.identity.y != 1u || row.identity.x != instanceGen)
+        if (!gpu::Matches(row, instanceGen))
             continue;
         // Ownership: only this flight's exact generation may emit work.
         if (pcS.ownerGenerations.Get().generations[instanceId] != instanceGen)
@@ -137,9 +127,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         // missing LOD bound is never dropped.
         const uint meshCount = pcS.counts.z;
         bool boundsComplete = false;
-        if (inst.refs.x < meshCount) {
+        if (inst.refs.x < min(meshCount, GpuSceneMaxSlots)) {
             const GpuSceneMeshRow mesh = pcS.meshes.Get().rows[inst.refs.x];
-            boundsComplete = mesh.identity.y == 1u && mesh.identity.x == inst.refs.y &&
+            boundsComplete = gpu::Matches(mesh, inst.refs.y) &&
                              (mesh.value.flags & 1u) != 0u; // MeshFlagCompleteBounds
         }
         uint viewMask = 0u;

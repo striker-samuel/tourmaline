@@ -25,10 +25,9 @@
 // change direction per dispatch (see DsPhasePush). A label that lies is
 // worse than no label: keep these truthful.
 //
-// Dereferencing is UNCHANGED and stays that way: pcF.draws.Get().draws[i].
-// The declaration layer and the access layer are separate concerns; a
-// GPU_LOAD/GPU_STORE-style access wrapper can be introduced later,
-// independently, only if a concrete need shows up.
+// Include gpu_table.hlsli for typed table declarations, checked loads and
+// stores, and generation-checked references. Other buffer layouts still
+// use direct access such as pcF.draws.Get().draws[i].
 
 #define GPU_PTR(T) vk::BufferPointer<T>
 

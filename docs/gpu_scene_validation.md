@@ -1,20 +1,30 @@
-# GPU Scene v6 — validation-only GPU instance culling
-
-Stacked on PR #37, which is stacked on PR #34 and PR #31.
+# GPU Scene validation
 
 ## Scope
 
-An **opt-in** GPU instance-culling dispatch, with isolated
-origin-relative views and frame-fenced GPU/CPU verdict comparison.
-Production rendering and its existing float32 absolute-world
-RenderViews, GfxDraw, LODs, seed/remainder, shadows and HZB are
-UNMODIFIED. No GPU verdict controls raster or draw generation.
+This opt-in diagnostic checks the GPU's interpretation of the
+[typed scene tables](gpu_data_tables.md) against CPU calculations.
+It compares culling verdicts, stable compaction, submesh work and
+indirect dispatch consumption after each sampled flight retires.
+The validation results never control production draws.
 
-Set `TOURMALINE_GPU_SCENE_VALIDATE=1` before starting the renderer.
+Set `TOURMALINE_GPU_SCENE_VALIDATE=1` and `TOURMALINE_GPU_SCENE_TASK_MESH=0`
+before starting the renderer. Validation selects its own compute pass.
+The forced task/mesh path requires an eligible raster pass and will abort
+if left enabled during this diagnostic.
 The validation path samples once every 120 frames, caps its per-frame
 candidate set to 32,768, and prints verdict disagreement totals.
-Without that environment variable, no validation shader is loaded,
-candidate buffers allocated, or GPU validation pass scheduled.
+Allow time for the sampled flight to retire. For example, capture 135
+frames and check the log for `GpuSceneValidate`, `GpuSceneCompact`,
+`GpuSceneWork` and `GpuSceneIndirect`. Check each count and require zero
+errors or mismatches at all four stages. A missing stage is inconclusive.
+
+The CPU reference and `GpuScenePlaneReach` use the same per-plane
+support radius `r * length(transpose(B) * n)`. Here `B` contains the
+three basis columns from the instance row and `n` is the plane normal.
+The conservative sphere used for coarse leaf bounds has a different
+purpose. Using that larger radius in the reference incorrectly reports
+valid GPU rejections as missing instances.
 
 ## View contract
 
@@ -55,9 +65,6 @@ uses a blocking debug readback rather than claiming an additional
 concurrent ResourceManager async ticket (the latter is already shared
 by exposure/streaming readbacks). No CPU readback runs in production.
 
-The output is *not compacted*. It is intentionally excluded from
-drawing and LOD decisions.
-
 ## Safety
 
 - Any failed GPU scene upload, leaf snapshot, invalid cull view,
@@ -82,14 +89,6 @@ tombstones.
 The GPU shader is compiled through the normal engine/shaders HLSL
 glob, but runtime GPU parity requires an actual Vulkan renderer.
 CI cannot demonstrate bitwise GPU/CPU agreement on its own.
-
-## Follow-up
-
-Once validation shows correct GPU reference results across moving
-camera, world unload/reload, streamed LODs and shadow views, complete
-the authoritative double-transform and double-camera migration,
-promote this path to multi-view selection, then GPU prefix compaction,
-LOD transitions and submesh draw generation.
 
 ## Stable GPU verdict compaction (follow-up to #37)
 
@@ -119,19 +118,8 @@ retained verdict are compared to the CPU stable-compaction oracle.
 Missing shaders or allocation failure bypass compaction rather than
 affecting production rendering.
 
-The opt-in validator currently caps input to **32,768 candidates**
-(512 workgroups). The group-prefix shader deliberately uses a
-single-invocation scan: this is suitable for parity development at
-that scale, but must be replaced with a hierarchical parallel scan
-before scaling to the 1,048,576 candidate maximum. It would be
-incorrect to call this production-ready GPU-driven rendering or to
-consume its output for draws without authoritative double camera /
-scene transforms, residency/LOD expansion, and performance testing.
-
-Run `GpuSceneValidationTests` for headless reference-order coverage,
-then enable `TOURMALINE_GPU_SCENE_VALIDATE=1` on a Vulkan device to
-verify GPU readback and compiled shader behavior. CI has not been
-verified for this change.
+The validator caps input at 32,768 candidates (512 workgroups). Its
+single-invocation group prefix scan is specific to this bounded workload.
 
 ## GPU Scene v8: resident LOD and submesh work expansion
 
@@ -140,8 +128,9 @@ records with three further compute stages:
 
 - `gpu_scene_work_select.cs.hlsl`: fetch each compacted instance through its
   generation-checked GPU-scene row, validate the referenced shared mesh,
-  then select the **finest fully registered resident LOD** (lowest index).
-  Check both the shared-mesh residency bit and the individual LOD flags.
+  then select the coarsest eligible level within the projected-error budget.
+  Fall back to the finest eligible level when LOD selection is disabled or
+  no coarser level qualifies. Check residency and skip shadow-only levels.
   Validate the LOD's contiguous submesh span and count only live submesh
   rows with a registered geometry ID. The shader writes one choice and one
   uint32 count for **every input candidate**, including zero for invisible
@@ -171,10 +160,12 @@ instances.
 
 - **Still validation-only**: it never issues indirect draws, and does not
   replace GfxDraw, HZB, seed/remainder, main raster, or shadow rendering.
-- The temporary LOD policy deliberately chooses the finest eligible
-  resident LOD. This is a correct residency selector but **not yet
-  screen-space-error LOD**; the production selector must share the
-  renderer's per-view error budget and switch policy.
+- The main-view CPU reference and dispatch take the same `GpuLodView`
+  for the current frame. The perspective distance subtracts the local
+  radius times the longest basis-column length. Both apply the minimum
+  projected diameter and its skinned and instance-override exemptions.
+  The raster class includes the two-sided, masked and ProjectLit flags.
+  Orthographic shadow selection is outside this comparison.
 - The validator remains limited to 32,768 candidates, with at most 16
   submeshes per selected LOD and 524,288 potential work rows. It allocates
   space for this upper bound before any GPU write.

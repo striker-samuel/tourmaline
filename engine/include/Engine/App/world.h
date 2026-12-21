@@ -494,7 +494,7 @@ struct World {
     std::vector<RenderItem> drawItems; // sorted by (psoClass, material); see above
 
     // SoA mirror of drawItems[].flags: a dense flags-only column the
-    // SIMD scan in ItemIndicesFor walks 8 items per iteration.
+    // SIMD scan in ItemIndicesFor walks at the detected CPU width.
     std::vector<IteratorFlags> itemFlags;
 
     // Per-PSO-bin contiguous ranges into drawItems: psoBinOffset_[c] is the
@@ -520,8 +520,7 @@ struct World {
 
     // Lazily cooked index lists into drawItems, keyed by the
     // required-flags combination (call sites use ~3 distinct combos).
-    // Built once per combo on first request — vectorized on AVX2
-    // (AND + CMPEQ + movemask + bit-scan over itemFlags) — and
+    // Built once per combination by simd::SelectIndices and
     // invalidated whenever flags change (ResolveAndFixup rebuild,
     // Cull). Hot passes then iterate a contiguous, prefiltered
     // uint32 index array: no per-item flag test, no branch

@@ -44,6 +44,7 @@ class Uploader {
     // On allocation failure returns false; dirty rows remain retryable.
     [[nodiscard]] bool Publish(smvk::ResourceManager& ctx, RenderDatabase& scene, uint32_t flight);
 
+    // Empty for an invalid, unpublished or failed flight.
     [[nodiscard]] Addresses DeviceAddresses(const smvk::ResourceManager& ctx,
                                             uint32_t flight) const;
 

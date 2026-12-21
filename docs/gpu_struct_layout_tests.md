@@ -19,6 +19,17 @@ the corresponding struct GpuSceneMesh declaration.
 Each shader identifier must occur exactly once in each language.
 Unpaired structs are failures rather than silently skipped.
 
+For a GPU Scene record use `GPU_TABLE_PAYLOAD(GpuSceneMesh)` on
+the C++ payload in place of `GPU_STRUCT_NAME`. Mark the HLSL payload
+with `// GPU_STRUCT_NAME(GpuSceneMesh)` and declare the identity row
+as `typedef gpu::Row<GpuSceneMesh> GpuSceneMeshRow;` in the same file.
+Use the payload name plus `Row` for the alias. Declare one field per line.
+The checker probes each specialization independently and selects the
+structured buffer element from DXC's reflected types. It instantiates
+the owning namespace's `Table<Mesh, 1>::Entry` and probes the `value`
+and `identity` offsets and the complete row stride. The flight count
+does not affect the entry type.
+
 ## Validation
 
 The script compiles a generated C++20 executable to read sizeof and
@@ -37,7 +48,7 @@ Supports simple POD-like structs and one field declaration per line.
 No C++ inheritance, unions, bitfields or multiple fields per declaration.
 The test does not compare scalar signedness, exact field types or matrix
 major order when those changes preserve offsets and stride.
-Template Row<T> instantiations are not yet covered.
+The checker covers the eight GPU Scene table entries and their payloads.
 
 To extend coverage, annotate further pairs and add their header paths
 to the checker defaults (or supply --cpp and --hlsl).
