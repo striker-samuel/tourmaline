@@ -6,6 +6,7 @@
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
 #include <Engine/ImGui/atmosphere_controls.h>
+#include <Engine/ImGui/physical_camera_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <Engine/RHI/resource_manager.h>
@@ -600,7 +601,27 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 // blur, DOF, LUT.
                 ImGui::SeparatorText("Post Processing");
                 {
-                    ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
+                    auto& lens = m_physicalCamera;
+                    ImGui::Checkbox("Physical camera", &lens.enabled);
+                    if (lens.enabled) {
+                        for (const auto& control : ui::kLensControls) {
+                            const auto& p = control.property;
+                            ImGui::DragFloat(control.label,
+                                             &(lens.*p.member),
+                                             control.speed,
+                                             p.low,
+                                             p.high,
+                                             control.format,
+                                             ImGuiSliderFlags_AlwaysClamp);
+                            if (ImGui::IsItemHovered())
+                                ImGui::SetTooltip("%s", control.hint);
+                        }
+                        ImGui::TextDisabled("Vertical FOV %.2f deg   Focus %.3f m   EV100 %.2f",
+                                            ActiveFovYDeg(),
+                                            lens.focusMeters(),
+                                            lens.ev100());
+                    } else
+                        ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
                     {
                         static const char* const kTonemapNames[4] = {
                             "Reinhard", "ACES", "Uncharted2", "GT7"};
@@ -613,31 +634,33 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip("GT7: Polyphony Digital SDR (250-nit paper white, "
                                               "ICtCp chroma preserve).");
                     }
-                    ImGui::SliderFloat("Manual exposure",
-                                       &m_manualExposure,
-                                       0.00005f,
-                                       0.02f,
-                                       "%.5f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
-                    ImGui::SliderFloat(
-                        "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
-                    ImGui::SliderFloat(
-                        "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
-                    ImGui::SliderFloat("Min exposure",
-                                       &m_exposureMin,
-                                       0.000001f,
-                                       0.001f,
-                                       "%.6f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    ImGui::SliderFloat("Max exposure",
-                                       &m_exposureMax,
-                                       0.005f,
-                                       0.1f,
-                                       "%.4f",
-                                       ImGuiSliderFlags_Logarithmic);
-                    if (m_exposureMin > m_exposureMax)
-                        std::swap(m_exposureMin, m_exposureMax);
+                    if (!lens.enabled) {
+                        ImGui::SliderFloat("Manual exposure",
+                                           &m_manualExposure,
+                                           0.00005f,
+                                           0.02f,
+                                           "%.5f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
+                        ImGui::SliderFloat(
+                            "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
+                        ImGui::SliderFloat(
+                            "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
+                        ImGui::SliderFloat("Min exposure",
+                                           &m_exposureMin,
+                                           0.000001f,
+                                           0.001f,
+                                           "%.6f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        ImGui::SliderFloat("Max exposure",
+                                           &m_exposureMax,
+                                           0.005f,
+                                           0.1f,
+                                           "%.4f",
+                                           ImGuiSliderFlags_Logarithmic);
+                        if (m_exposureMin > m_exposureMax)
+                            std::swap(m_exposureMin, m_exposureMax);
+                    }
                     ImGui::Checkbox("Bloom (B)", &m_bloomEnabled);
                     if (m_bloomEnabled) {
                         ImGui::SliderFloat(
@@ -657,15 +680,20 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::SliderInt("Blur samples", &m_motionBlurSamples, 1, 32);
                         ImGui::SliderFloat(
                             "Blur max radius (px)", &m_motionBlurMaxRadius, 0.0f, 64.0f);
-                        ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
+                        if (!lens.enabled)
+                            ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
                         ImGui::Checkbox("Tile dilation (16px tiles, 5x5)",
                                         &m_motionBlurTileDilation);
                     }
-                    ImGui::Checkbox("Depth of field", &m_dofEnabled);
-                    if (m_dofEnabled) {
+                    if (!lens.enabled)
+                        ImGui::Checkbox("Depth of field", &m_dofEnabled);
+                    if (DofEnabled()) {
                         ImGui::Checkbox("HQ bokeh (48-tap hex gather)", &m_dofHqBokeh);
-                        ImGui::SliderFloat("Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
-                        ImGui::SliderFloat("Focus range (m)", &m_dofFocusRange, 0.0f, 20.0f);
+                        if (!lens.enabled) {
+                            ImGui::SliderFloat(
+                                "Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
+                            ImGui::SliderFloat("Focus range (m)", &m_dofFocusRange, 0.0f, 20.0f);
+                        }
                         ImGui::SliderFloat("Low max radius (px)", &m_dofMaxRadius, 0.0f, 64.0f);
                         ImGui::SliderFloat(
                             "Bokeh max radius (px)", &m_dofBokehMaxRadius, 0.0f, 64.0f);
@@ -1876,6 +1904,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::TextDisabled("Motion blur target/shaders missing - sharp HDR");
                     if (!m_viewportResources.dof.Valid())
                         ImGui::TextDisabled("DOF targets/shaders missing - sharp HDR");
+                    else if (m_physicalCamera.enabled)
+                        ImGui::TextDisabled("Physical DOF   f/%.2f   focus %.2f m",
+                                            m_physicalCamera.aperture,
+                                            m_physicalCamera.focusMeters());
                     else
                         ImGui::TextDisabled("DOF: %s focus %.1fm range %.1fm (%s)",
                                             m_dofEnabled ? "ON" : "off",

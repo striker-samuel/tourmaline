@@ -29,7 +29,7 @@ struct DofLowPush
     float focusRange;
     float maxRadiusPx;
     float2 texelSize;
-    uint pad1;
+    float cocRadiusAtInfinity;
     uint pad2;
     uint pad3;
 };
@@ -62,7 +62,7 @@ PSOut mainPS(PSIn IN)
     float2 ndcXY = float2((float(px.x) + 0.5f) * invExtent.x * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * invExtent.y * 2.0f - 1.0f);
     float centerDist = DofViewDist(dCenter, ndcXY, frame.invProj);
-    float coc = DofCoc01(centerDist, dp.focusDistance, dp.focusRange);
+    float coc = DofCoc01(centerDist, dp.focusDistance, dp.focusRange, dp.cocRadiusAtInfinity, dp.maxRadiusPx);
     float radiusPx = coc * max(dp.maxRadiusPx, 0.0f);
 
     // Sharp: keep the center tap (sky in focus included).

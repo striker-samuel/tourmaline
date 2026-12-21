@@ -30,6 +30,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <Engine/Camera/camera.h>
+#include <Engine/Camera/physical_camera.h>
 
 namespace {
 
@@ -272,9 +273,37 @@ void TestCameraCutSemantics() {
           "camera.cut.explicit-request-consumed");
 }
 
+void TestPhysicalCamera() {
+    tour::PhysicalCamera lens;
+    Check(!lens.enabled && lens.valid(), "physical.opt-in");
+    Check(std::abs(lens.verticalFovDeg() - 26.99147f) < .001f, "physical.50mm.vertical-film-fit");
+    const float exposure = lens.exposure();
+    const float radius = lens.cocRadiusAtInfinity(1080);
+    Check(std::abs(exposure - 1.f / 1152) < 1e-8f, "physical.f4-60th-iso100");
+    Check(std::abs(radius - 1.768868f) < .0001f, "physical.thin-lens-mm-to-pixels");
+    lens.aperture = 2;
+    Check(std::abs(lens.exposure() / exposure - 4) < 1e-5f &&
+              lens.cocRadiusAtInfinity(1080) == 2 * radius,
+          "physical.aperture-exposure-and-blur");
+    lens.shutterSpeed = 120;
+    Check(std::abs(lens.exposure() / exposure - 2) < 1e-5f &&
+              std::abs(lens.shutterFraction(1.f / 60) - .5f) < 1e-5f,
+          "physical.shutter");
+    lens.iso = 200;
+    lens.exposureCompensation = -2;
+    Check(std::abs(lens.exposure() - exposure) < 1e-8f, "physical.iso-and-ev");
+    lens.focusDistance = .05f;
+    lens.focalLengthMm = 600;
+    Check(lens.focusMeters() > .6f && std::isfinite(lens.cocRadiusAtInfinity(2160)) &&
+              lens.cocRadiusAtInfinity(2160) > 0,
+          "physical.focus-beyond-focal-length");
+    lens.iso = 0;
+    Check(!lens.valid(), "physical.reject-zero-iso");
+}
 } // namespace
 
 int main() {
+    TestPhysicalCamera();
     TestFiniteMapping();
     TestMatchesInfiniteInRange();
     TestSafeLookAt();

@@ -2907,6 +2907,7 @@ bool WorldRenderer::onAttach() {
                 // (the FPS camera has no ortho path - the pose still
                 // applies).
                 const ::tour::TransformHierarchy* fs = &m_world->m_hierarchy;
+                SetPhysicalCamera({});
                 const ::tour::SceneCamera* defCam = nullptr;
                 if (fs->defaultCameraNode < fs->hierarchy.size()) {
                     // The camera table row on the default-camera
@@ -2928,6 +2929,8 @@ bool WorldRenderer::onAttach() {
                         m_cameraPositioner.lookAt(
                             eye, eye + fwd, tour::ResolveLookAtUp(eye, eye + fwd));
                         m_sceneNearClip = std::max(defCam->nearClip, 1e-4f);
+                        if (defCam->physical())
+                            SetPhysicalCamera(defCam->lens);
                         m_sceneFovYDeg =
                             (defCam->projection == ::tour::SceneCamera::Projection::Perspective)
                                 ? std::clamp(defCam->fovYDeg, 1.0f, 179.0f)
@@ -2942,7 +2945,7 @@ bool WorldRenderer::onAttach() {
                         std::cerr << "[Scene] default camera '"
                                   << (defCam->name.empty() ? "<unnamed>" : defCam->name)
                                   << "': eye=(" << eye.x << "," << eye.y << "," << eye.z
-                                  << ") fovY=" << m_sceneFovYDeg << " near=" << m_sceneNearClip
+                                  << ") fovY=" << ActiveFovYDeg() << " near=" << m_sceneNearClip
                                   << " far=" << m_sceneFarClip << "\n";
                     }
                 }
@@ -8353,7 +8356,7 @@ void WorldRenderer::UpdateTextureStreaming(const FrameUniforms& frameData,
                 minDistMap.emplace(denseToSlot[d], v);
         }
         SMVK_PROFILE_TAG("slots", minDistMap.size());
-        const float fovY = glm::radians(kCameraFovYDegrees);
+        const float fovY = glm::radians(ActiveFovYDeg());
         m_textureStreamer->RequestMipsByDistance(
             minDistMap, static_cast<float>(renderExtent.height), fovY, streamFrame);
     }
@@ -8522,7 +8525,7 @@ static constexpr bool kHistogramReadbackEnabled = true;
 // Metering gates shared by the histogram download and the batched
 // feedback pairing (debug views hold the last scene exposure).
 bool WorldRenderer::ExposureMeteringActive() const {
-    if (!m_autoExposureEnabled || !m_passes.exposure)
+    if (m_physicalCamera.enabled || !m_autoExposureEnabled || !m_passes.exposure)
         return false;
     // Debug views fill HDR with exposure-compensated flat colors (see
     // the dbgGain pre-scale in Main and the /exposure in the unlit +
@@ -17435,7 +17438,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // and explicit NotifyCameraCut() calls share this reset path.
     const tour::CameraFramePose cameraPose{m_cameraPositioner.getPosition(),
                                            m_cameraPositioner.getOrientation(),
-                                           m_sceneFovYDeg,
+                                           ActiveFovYDeg(),
                                            m_sceneNearClip};
     m_cameraCutThisFrame = m_cameraChanges.Observe(cameraPose) == tour::CameraChange::Cut;
     // Shadow-atlas invalidation on ANY visible camera motion (not just the
@@ -19717,11 +19720,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                 workSelect.minDetailPixels = m_headlessPins.gpuSceneMinPixels;
                                 workSelect.lodEyeBudget =
                                     glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
-                                workSelect.lodProjection =
-                                    glm::vec4(float(renderExtent.height),
-                                              glm::radians(kCameraFovYDegrees),
-                                              m_lodEnabled ? 1.0f : 0.0f,
-                                              0.0f);
+                                workSelect.lodProjection = glm::vec4(float(renderExtent.height),
+                                                                     glm::radians(ActiveFovYDeg()),
+                                                                     m_lodEnabled ? 1.0f : 0.0f,
+                                                                     0.0f);
                                 expandPush.fused = fusedBda;
                                 expandPush.verdicts = denseBda;
                                 expandPush.counts =
@@ -19951,7 +19953,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 workSelect.lodEyeBudget =
                     glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
                 workSelect.lodProjection = glm::vec4(float(renderExtent.height),
-                                                     glm::radians(kCameraFovYDegrees),
+                                                     glm::radians(ActiveFovYDeg()),
                                                      m_lodEnabled ? 1.0f : 0.0f,
                                                      0.0f);
                 const uint64_t denseBda =
@@ -20423,7 +20425,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     workSelect.lodEyeBudget =
                         glm::vec4(m_cameraPositioner.cameraPosition_, m_lodPixelBudget);
                     workSelect.lodProjection = glm::vec4(float(renderExtent.height),
-                                                         glm::radians(kCameraFovYDegrees),
+                                                         glm::radians(ActiveFovYDeg()),
                                                          m_lodEnabled ? 1.0f : 0.0f,
                                                          0.0f);
                 }
@@ -21727,7 +21729,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     m_lodFrameInputs.frameId = m_lodFrameId;
     m_lodFrameInputs.eye = m_cameraPositioner.cameraPosition_;
     m_lodFrameInputs.viewportHeight = m_lodViewportHeight;
-    m_lodFrameInputs.fovY = glm::radians(kCameraFovYDegrees);
+    m_lodFrameInputs.fovY = glm::radians(ActiveFovYDeg());
     m_lodFrameInputs.pixelBudget = m_lodPixelBudget;
     m_lodFrameInputs.hysteresis = m_lodHysteresis;
     if (m_world) {
@@ -25850,7 +25852,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::MotionBlurDesc blurDesc = MakeMotionBlurDesc();
         blurDesc.sampleCount = (uint32_t)m_motionBlurSamples;
         blurDesc.maxRadiusPx = m_motionBlurMaxRadius;
-        blurDesc.velocityScale = m_motionBlurStrength;
+        blurDesc.velocityScale =
+            m_physicalCamera.enabled
+                ? m_physicalCamera.shutterFraction(m_renderTiming.presentationDeltaSeconds)
+                : m_motionBlurStrength;
         blurDesc.tileDilation = m_motionBlurTileDilation;
         // Disabled during any debug visualization (DebugVisualizationActive)
         // — the same discipline as SSR/fog/bloom: the velocity gather smears
@@ -25891,6 +25896,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         smvk::DofDesc dofDesc = MakeDofDesc();
         dofDesc.hqBokeh = m_dofHqBokeh;
         dofDesc.focusDistance = m_dofFocusDistance;
+        if (m_physicalCamera.enabled) {
+            dofDesc.focusDistance = m_physicalCamera.focusMeters();
+            dofDesc.cocRadiusAtInfinity =
+                m_physicalCamera.cocRadiusAtInfinity(float(renderExtent.height));
+        }
         dofDesc.focusRange = m_dofFocusRange;
         dofDesc.maxRadiusPx = m_dofMaxRadius;
         dofDesc.bokehMaxRadiusPx = m_dofBokehMaxRadius;
@@ -25899,7 +25909,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // Disabled during any debug visualization (DebugVisualizationActive)
         // — the same readout-contamination discipline as motion blur above:
         // a defocused readout is not a readout.
-        const bool dofOn = m_passes.dof && m_dofEnabled && m_viewportResources.dof.Valid() &&
+        const bool dofOn = m_passes.dof && DofEnabled() && m_viewportResources.dof.Valid() &&
                            !m_viewportResources.renderDepth.logicalView.empty() &&
                            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
                            !DebugVisualizationActive();
@@ -26686,7 +26696,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         dlssIn.cameraFwd[2] = camFwd.z;
         dlssIn.cameraNear = default_near_clip;
         dlssIn.cameraFar = m_sceneFarClip;
-        dlssIn.cameraFOV = glm::radians(kCameraFovYDegrees);
+        dlssIn.cameraFOV = glm::radians(ActiveFovYDeg());
         dlssIn.cameraAspectRatio = float(renderExtent.width) / float(renderExtent.height);
         dlssIn.reset = dlssReset;
 

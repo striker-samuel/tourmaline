@@ -215,31 +215,33 @@ void TestRoundTrip() {
     }
     // The env-block sun round-trips through the editorSet section (the
     // opaque key/value pairs the editor + the cooker's env resolution
-    // parse; the cook block itself no longer carries a sun). NOTE: the
-    // last quoted token of a line keeps the statement ';' glued to it
-    // (the tokenizer strips quotes, not the terminator) — every real
-    // consumer is lenient (stof/istringstream), so trim it here only.
+    // parse; the cook block itself no longer carries a sun).
     bool envSunOk = false;
     {
         std::string az, el, inten, col;
-        auto trimSemi = [](std::string s) {
-            while (!s.empty() && (s.back() == ';'))
-                s.pop_back();
-            return s;
-        };
         for (const auto& [k, v] : back.editorSettings) {
             if (k == "env.default.sunAzimuth")
-                az = trimSemi(v);
+                az = v;
             else if (k == "env.default.sunElevation")
-                el = trimSemi(v);
+                el = v;
             else if (k == "env.default.sunIntensity")
-                inten = trimSemi(v);
+                inten = v;
             else if (k == "env.default.sunColor")
-                col = trimSemi(v);
+                col = v;
         }
         envSunOk = az == "120" && el == "42" && inten == "4242" && col == "1 0.5 0.25";
     }
     Check(envSunOk, "tour env sun block (the sun of record)");
+    tour::Doc settings;
+    Check(tour::LoadTourFromString("editorSet -k \"a\" -v \"ref 0\";\n"
+                                   "editorSet -k \"b\" -v \"a;b;\"; // comment\n"
+                                   "editorSet -k \"c\" -v \";\";\n",
+                                   settings,
+                                   err) &&
+              settings.editorSettings.size() == 3 && settings.editorSettings[0].second == "ref 0" &&
+              settings.editorSettings[1].second == "a;b;" &&
+              settings.editorSettings[2].second == ";",
+          "editorSet keeps only quoted semicolons");
     if (!back.commands.empty()) {
         Check(back.commands[0].verb == tour::Verb::Rename &&
                   back.commands[0].text == "Shop \"Wall\"",
@@ -3060,6 +3062,23 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     c.vec4 = glm::vec4(4.0f, 5.0f, 6.0f, 1.0f);
     doc.commands.push_back(c);
     std::string err;
+    auto setLens = [&](const char* key, double value) {
+        tour::Command cmd{};
+        cmd.verb = tour::Verb::SetCamAttr;
+        cmd.node = tour::kCreateCameraRefBase;
+        cmd.text = key;
+        cmd.number = value;
+        doc.commands.push_back(cmd);
+    };
+    doc.editorSettings.emplace_back("camera.default", "ref 0");
+    setLens("physical", 1);
+    setLens("aperture", 2.8);
+    setLens("focalLengthMm", 85);
+    setLens("sensorHeightMm", 18);
+    setLens("focusDistance", 4);
+    setLens("iso", 400);
+    setLens("shutterSpeed", 250);
+    setLens("exposureCompensation", -1);
     Check(tour::SaveTour(TempTour(), doc, err), "camera save");
     {
         std::ifstream in(TempTour(), std::ios::binary);
@@ -3074,8 +3093,8 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
     tour::Doc back;
     std::vector<std::string> warns;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "camera load");
-    Check(back.commands.size() == 3, "camera command count");
-    if (back.commands.size() == 3) {
+    Check(back.commands.size() == doc.commands.size(), "camera command count");
+    if (back.commands.size() == doc.commands.size()) {
         const auto& cc = back.commands[0];
         Check(cc.verb == tour::Verb::CreateCamera && cc.text == "Shot_1" && cc.vec.x == 1.0f &&
                   cc.svec.y == 20.0f && cc.vec4.y == 35.0f,
@@ -3109,6 +3128,11 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         f2.close();
         tour::Doc b2;
         Check(!tour::LoadTour(TempTour(), b2, err, nullptr), "camera bad attr rejected");
+        for (auto line : {"setCamAttr -n 1 -at aperture -v 0;",
+                          "setCamAttr -n 1 -at physical -v 2;",
+                          "setCamAttr -n 1 -at iso -v nan;",
+                          "setCamAttr -n 1 -at focusDistance -v -1;"})
+            Check(!tour::LoadTourFromString(line, b2, err), "camera rejects invalid lens");
     }
     // Replay: node + pool def + link + -ref attr + position.
     {
@@ -3119,6 +3143,8 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
         std::string rerr;
         Check(tour::ApplyTourToCluster(*cluster, back, &rw, &rerr), "camera replay ok");
         Check(cluster->m_hierarchy.hierarchy.size() == 2, "camera replay node");
+        Check(cluster->m_hierarchy.defaultCameraNode == 1,
+              "saved physical shot is the default camera");
         const ::tour::CameraRow* it = FindCamera(cluster->m_hierarchy, 1);
         Check(it != nullptr, "camera replay link");
         if (it != nullptr) {
@@ -3128,6 +3154,18 @@ void TestCamera() { // Hand-built doc: full-lens create + -ref attrs (fov + posi
                       def->projection == ::tour::SceneCamera::Projection::Perspective &&
                       def->name == "Shot_1",
                   "camera replay lens+name");
+            Check(def && def->physical() && def->lens.aperture == 2.8f &&
+                      def->lens.focalLengthMm == 85 && def->lens.sensorHeightMm == 18 &&
+                      def->lens.focusDistance == 4 && def->lens.iso == 400 &&
+                      def->lens.shutterSpeed == 250 && def->lens.exposureCompensation == -1 &&
+                      def->verticalFovDeg() == def->lens.verticalFovDeg(),
+                  "camera replay physical lens");
+            if (def) {
+                auto copy = *def;
+                copy.projection = tour::SceneCamera::Projection::Orthographic;
+                Check(!copy.physical() && copy.verticalFovDeg() == 40,
+                      "orthographic bypasses lens");
+            }
         }
         // Position channel rebuilt the translate (rotation stayed 10/20/30).
         const glm::vec3 t(cluster->m_hierarchy.localTransform[1][3]);

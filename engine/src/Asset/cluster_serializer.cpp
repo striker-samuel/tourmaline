@@ -1192,12 +1192,18 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
 
             std::vector<uint8_t> blob;
             PutStr(blob, uri);
-            PutU32(blob, static_cast<uint32_t>(c->projection));
+            // Projection tag 2 carries a physical perspective lens.
+            if (c->physical() && !c->lens.valid())
+                return fail("invalid physical lens: " + uri);
+            PutU32(blob, c->physical() ? 2u : static_cast<uint32_t>(c->projection));
             PutF32(blob, c->fovYDeg);
             PutF32(blob, c->orthoHalfH);
             PutF32(blob, c->nearClip);
             PutF32(blob, c->farClip);
             PutStr(blob, c->name);
+            if (c->physical())
+                for (const auto& p : tour::kLensProperties)
+                    PutF32(blob, c->lens.*p.member);
 
             if (!writer.AddBlob(::tour::PakAssetKind::Camera, uri, std::move(blob)))
                 return fail("invalid camera uri: " + uri);
@@ -3879,13 +3885,20 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         const float nearClip = c.f32();
         const float farClip = c.f32();
         const std::string name = c.str();
+        ::tour::SceneCamera cam;
+        if (proj == 2) {
+            cam.lens.enabled = true;
+            for (const auto& p : tour::kLensProperties)
+                cam.lens.*p.member = c.f32();
+            if (!cam.lens.valid())
+                return fail("invalid physical lens in: " + e->path);
+        }
         if (!c.ok)
             return fail("truncated camera blob: " + e->path);
-        if (proj > 1)
+        if (proj > 2)
             return fail("bad camera projection in: " + e->path);
         if (c.off != c.img.size())
             return fail("trailing bytes in camera blob: " + e->path);
-        ::tour::SceneCamera cam;
         cam.projection = (proj == 1) ? ::tour::SceneCamera::Projection::Orthographic
                                      : ::tour::SceneCamera::Projection::Perspective;
         cam.fovYDeg = fovY;

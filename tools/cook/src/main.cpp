@@ -1983,7 +1983,7 @@ void DumpManifestFromPak(const tour::PakReader& reader,
     }
 
     // Cameras (blob: str uri | u32 projection | f32 fovY | f32 orthoHalfH
-    // | f32 near | f32 far | str name).
+    // | f32 near | f32 far | str name | lens properties for projection 2).
     for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Camera)) {
         DumpCursor c{reader.Payload(*e), 0};
         const std::string uri = c.str();
@@ -1991,13 +1991,26 @@ void DumpManifestFromPak(const tour::PakReader& reader,
         const float fovY = c.f32(), halfH = c.f32();
         const float nearClip = c.f32(), farClip = c.f32();
         const std::string name = c.str();
-        if (!c.ok || proj > 1) {
+        tour::PhysicalCamera lens;
+        if (proj == 2) {
+            lens.enabled = true;
+            for (const auto& p : tour::kLensProperties)
+                lens.*p.member = c.f32();
+        }
+        if (!c.ok || proj > 2 || !lens.valid()) {
             tool::out() << "    [truncated camera blob: " << e->path << "]\n";
             continue;
         }
         tool::out() << "    camera " << uri << " '" << name << "' "
-                    << (proj == 1 ? "ortho" : "persp") << " fovY=" << fovY << " halfH=" << halfH
-                    << " near=" << nearClip << " far=" << farClip << "\n";
+                    << (proj == 1      ? "ortho"
+                        : lens.enabled ? "physical"
+                                       : "persp")
+                    << " fovY=" << (lens.enabled ? lens.verticalFovDeg() : fovY)
+                    << " halfH=" << halfH << " near=" << nearClip << " far=" << farClip;
+        if (lens.enabled)
+            for (const auto& p : tour::kLensProperties)
+                tool::out() << " " << p.name << "=" << lens.*p.member;
+        tool::out() << "\n";
     }
 
     // Scene graph (names + parent links + mesh/material/light/camera pak

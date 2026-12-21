@@ -78,6 +78,11 @@ std::vector<std::string> Tokenize(const std::string& line) {
             tokActive = true;
             continue;
         }
+        // editorSet values are opaque, including any semicolons INSIDE
+        // quotes. Keep the statement terminator out of the value. Otherwise
+        // each save appends another byte to references and brush data.
+        if (!inQ && c == ';' && !toks.empty() && toks.front() == "editorSet")
+            break;
         if (!inQ && c == '/' && i + 1 < line.size() && line[i + 1] == '/')
             break;
         if (!inQ && std::isspace((unsigned char)c)) {
@@ -227,7 +232,8 @@ static void WriteCommandLine(std::ostream& f, const Command& c, const char* inde
     // from the first bake. Emit all GI-volume float operands with enough
     // digits to round-trip binary32 geometry and double scalar attributes.
     const auto previousPrecision = f.precision();
-    if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr)
+    if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr ||
+        c.verb == Verb::SetCamAttr)
         f << std::setprecision(std::numeric_limits<double>::max_digits10);
     f << indent;
     switch (c.verb) {
@@ -1726,7 +1732,7 @@ bool LoadTourFromString(const std::string& text,
         if (toks.empty())
             continue;
         // strip trailing ';' token
-        if (!toks.empty() && toks.back() == ";")
+        if (toks.front() != "editorSet" && toks.back() == ";")
             toks.pop_back();
         if (toks.empty())
             continue;
@@ -3021,9 +3027,17 @@ bool LoadTourFromString(const std::string& text,
                 }
             }
         } else if (effVerb == "setCamAttr" && (fl.hasN || fl.hasRef || fl.hasUuid) && fl.hasAt) {
-            static const char* kAttrs[] = {
-                "projection", "fovY", "orthoHalfH", "near", "far", "name", "position", "rotation"};
-            bool known = false;
+            static const char* kAttrs[] = {"projection",
+                                           "fovY",
+                                           "orthoHalfH",
+                                           "near",
+                                           "far",
+                                           "name",
+                                           "position",
+                                           "rotation",
+                                           "physical"};
+            const auto* lensProp = FindLensProperty(fl.at);
+            bool known = lensProp != nullptr;
             for (const char* a : kAttrs)
                 if (fl.at == a) {
                     known = true;
@@ -3069,6 +3083,12 @@ bool LoadTourFromString(const std::string& text,
                     err = "line " + std::to_string(lineNo) + ": bad value '" + w + "'";
                     return false;
                 }
+            }
+            if ((fl.at == "physical" && c.number != 0 && c.number != 1) ||
+                (lensProp &&
+                 !(float(c.number) >= lensProp->low && float(c.number) <= lensProp->high))) {
+                err = "line " + std::to_string(lineNo) + ": invalid camera " + fl.at;
+                return false;
             }
         } else if (effVerb == "createAudioSource" && (fl.hasP || fl.hasPStr) && fl.hasName &&
                    (fl.t.size() == 0 || fl.t.size() == 3)) {
@@ -5542,6 +5562,10 @@ bool ApplyTourToCluster(WorldPage& cluster,
                                                     : ::tour::SceneCamera::Projection::Perspective;
             } else if (c.text == "fovY") {
                 def->fovYDeg = std::clamp(float(c.number), 1.0f, 179.0f);
+            } else if (c.text == "physical") {
+                def->lens.enabled = c.number >= .5;
+            } else if (const auto* p = FindLensProperty(c.text)) {
+                def->lens.*p->member = std::clamp(float(c.number), p->low, p->high);
             } else if (c.text == "orthoHalfH") {
                 def->orthoHalfH = std::clamp(float(c.number), 1e-2f, 1e5f);
             } else if (c.text == "near") {
