@@ -25,6 +25,19 @@ class GpuLayoutTests(unittest.TestCase):
             self.assertEqual(found["ShaderData"][:2],
                              ("foo::bar::CpuData", ["first", "refs"]))
 
+    def test_table_payload_probes_the_published_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.h"
+            path.write_text(
+                "namespace scene {\nGPU_TABLE_PAYLOAD(GpuMesh)\n"
+                "struct alignas(16) Mesh { uint32_t first; };\n}\n", encoding="utf-8")
+            found = layout.declarations(path, True)
+            self.assertEqual(found["GpuMesh"][:2], ("scene::Mesh", ["first"]))
+            self.assertEqual(found["GpuMeshRow"][:2],
+                             ("scene::Table<scene::Mesh, 1>::Entry", ["value", "identity"]))
+            with self.assertRaisesRegex(ValueError, "C\\+\\+ marker"):
+                layout.declarations(path, False)
+
     def test_shader_comment_annotation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample.hlsli"
@@ -34,8 +47,22 @@ class GpuLayoutTests(unittest.TestCase):
             self.assertEqual(layout.declarations(path, False)["ShaderData"][1],
                              ["value"])
 
+    def test_template_row_alias_matches_payload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.hlsli"
+            source = ("// GPU_STRUCT_NAME(Mesh)\nstruct Mesh { uint4 data; };\n"
+                      "typedef gpu::Row<Mesh> MeshRow;\n")
+            path.write_text(source, encoding="utf-8")
+            self.assertEqual(layout.declarations(path, False)["MeshRow"][:2],
+                             ("Row", ["value", "identity"]))
+            path.write_text(source.replace("MeshRow", "LeafRow"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid table row"):
+                layout.declarations(path, False)
+
     def test_reflection_member_offsets_and_stride(self):
         dump = '''
+OpName %11 "ShaderData"
+%11 = OpTypeStruct %v4float %v4float
 OpName %12 "ShaderData"
 OpMemberName %12 0 "a"
 OpMemberName %12 1 "b"

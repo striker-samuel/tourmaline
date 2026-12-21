@@ -7,3 +7,8 @@
 #ifndef GPU_STRUCT_NAME
 #define GPU_STRUCT_NAME(shader_name)
 #endif
+
+// Also check the table's complete Row<T> against ShaderNameRow.
+#ifndef GPU_TABLE_PAYLOAD
+#define GPU_TABLE_PAYLOAD(shader_name) GPU_STRUCT_NAME(shader_name)
+#endif

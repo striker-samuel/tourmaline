@@ -3,12 +3,12 @@
 // GPU Scene dense meshlet stream -> #301 four-PSO prefix count.
 // One 256-thread workgroup per candidate block; no global append atomics.
 // The class scan is the unchanged gpu_scene_pso_prefix_scan.cs.hlsl.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define MAX_CANDIDATES 1048576u
 #define MAX_BLOCKS 4096u
 #define PSO_CLASSES 4u
 struct Candidate { uint4 draw; uint4 meta; };
-struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+typedef gpu::Table<Candidate, MAX_CANDIDATES> Candidates;
 struct CandidateOffsets { uint values[MAX_CANDIDATES+1u]; };
 struct BlockCounts { uint values[MAX_BLOCKS*PSO_CLASSES]; };
 struct Push {
@@ -21,7 +21,9 @@ struct Push {
     uint reserved;
 };
 GPU_PUSH(Push, pc);
-groupshared uint waveCounts[PSO_CLASSES*256u];
+#define GPU_SIMD_GROUP_SIZE 256u
+#define GPU_SIMD_BIN_COUNT PSO_CLASSES
+#include "gpu_simd_bins.hlsli"
 [numthreads(256,1,1)]
 void mainCS(uint3 gid: SV_GroupID, uint3 lane: SV_GroupThreadID) {
     if (gid.x>=pc.blockCount || pc.blockCount>MAX_BLOCKS) return;
@@ -35,18 +37,8 @@ void mainCS(uint3 gid: SV_GroupID, uint3 lane: SV_GroupThreadID) {
     // to the indirect-count buffer (otherwise graphics reads an unwritten slot).
     Candidate candidate=(Candidate)0;
     if(active) candidate=pc.candidates.Get().rows[i];
-    const uint cls=active && candidate.draw.y!=0u
-        ? candidate.meta.x : 0xffffffffu;
-    const uint wave=lane.x/WaveGetLaneCount();
-    [unroll] for(uint c=0u;c<PSO_CLASSES;++c) {
-        uint n=WaveActiveCountBits(cls==c);
-        if(WaveIsFirstLane())waveCounts[c*256u+wave]=n;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(lane.x<PSO_CLASSES) {
-        const uint waves=(256u+WaveGetLaneCount()-1u)/WaveGetLaneCount();
-        uint sum=0u;
-        for(uint w=0u;w<waves;++w)sum+=waveCounts[lane.x*256u+w];
-        pc.blockCounts.Get().values[gid.x*PSO_CLASSES+lane.x]=sum;
-    }
+    const uint cls = gpu::MeshletBin(active, candidate.draw.y, candidate.meta.x, PSO_CLASSES);
+    gpu::BuildBins(lane.x, cls);
+    if (lane.x < PSO_CLASSES)
+        pc.blockCounts.Get().values[gid.x * PSO_CLASSES + lane.x] = gpu::BinCount(lane.x);
 }

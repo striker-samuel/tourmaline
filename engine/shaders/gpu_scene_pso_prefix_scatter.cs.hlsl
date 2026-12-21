@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 //
-// Atomics-free PSO compaction, pass 3/3. Unique destination:
-// binOffset[class] + exclusiveBlockBase + priorWaveCount + waveLocalRank.
+// Stable PSO compaction, pass 3/3. Unique destination:
+// binOffset[class] + exclusiveBlockBase + logical block rank.
 // Work order is stable inside each PSO. No global counter atomics.
 // IMPORTANT: do not enable until host indirect-count, lifetime/barriers,
 // overflow fallback and temporal/Hi-Z consumers are migrated together.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #include "gpu_scene_geometry_limits.hlsli"
 
 #define PSO_MAX_WORK 1048576u
@@ -17,10 +17,10 @@
 #define PSO_INVALID 0xffffffffu
 
 struct Work { uint4 identity; uint4 detail; };
-struct WorkRows { Work rows[PSO_MAX_WORK]; };
+typedef gpu::Table<Work, PSO_MAX_WORK> WorkRows;
 struct WorkOffsets { uint values[PSO_MAX_CANDIDATES + 1u]; };
 struct IndexedGeometry { uint indexCount; uint firstIndex; int vertexOffset; uint flags; };
-struct GeometryRows { IndexedGeometry rows[GS_MAX_GEO]; };
+typedef gpu::Table<IndexedGeometry, GS_MAX_GEO> GeometryRows;
 struct Aliases { uint slots[GS_MAX_GEO]; };
 struct BlockTotals { uint values[PSO_MAX_BLOCKS * PSO_CLASSES]; };
 struct ClassCounts { uint counts[4]; uint overflow[4]; };
@@ -31,7 +31,7 @@ struct RasterIndirectCmd {
     int vertexOffset;
     uint firstInstance;
 };
-struct IndirectRows { RasterIndirectCmd rows[PSO_MAX_WORK]; };
+typedef gpu::Table<RasterIndirectCmd, PSO_MAX_WORK> IndirectRows;
 struct Push {
     GPU_PTR_READ(WorkRows) work;
     GPU_PTR_READ(WorkOffsets) workOffsets;
@@ -55,7 +55,9 @@ struct Push {
 };
 GPU_PUSH(Push, pc);
 
-groupshared uint waveCounts[PSO_CLASSES * PSO_GROUP];
+#define GPU_SIMD_GROUP_SIZE PSO_GROUP
+#define GPU_SIMD_BIN_COUNT PSO_CLASSES
+#include "gpu_simd_bins.hlsli"
 
 [numthreads(256,1,1)]
 void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
@@ -81,42 +83,21 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     IndexedGeometry g = (IndexedGeometry)0;
     if (hasGeometry)
         g = pc.geometry.Get().rows[geometryId];
-    const uint cls = work.detail.z;
-    const bool valid = hasGeometry && g.indexCount != 0u &&
-                       work.identity.x != PSO_INVALID && work.identity.y != 0u &&
-                       cls < PSO_CLASSES;
-
-    const uint waveSize = WaveGetLaneCount();
-    const uint wave = lane.x / waveSize;
-    uint localRank = 0u;
-    [unroll]
-    for (uint c = 0u; c < PSO_CLASSES; ++c) {
-        const bool selected = valid && cls == c;
-        const uint countInWave = WaveActiveCountBits(selected);
-        const uint rankInWave = WavePrefixCountBits(selected);
-        if (WaveIsFirstLane())
-            waveCounts[c * PSO_GROUP + wave] = countInWave;
-        if (selected)
-            localRank = rankInWave;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (!valid)
-        return; // barrier is behind us; no other workgroup barriers follow
-
-    // Earlier-wave totals are shared only inside this workgroup.
-    for (uint w = 0u; w < wave; ++w)
-        localRank += waveCounts[cls * PSO_GROUP + w];
+    const uint cls = gpu::IndexedBin(hasGeometry, g.indexCount, work.identity.x,
+                                     work.identity.y, work.detail.z, PSO_CLASSES);
+    gpu::BuildBins(lane.x, cls);
+    if (cls == PSO_INVALID)
+        return;
+    const uint localRank = gpu::BinRank(lane.x, cls);
     const uint blockBase = pc.blockBases.Get().values[gid.x * PSO_CLASSES + cls];
     const uint offset = pc.binOffsets[cls];
     const uint capacity = pc.binCapacities[cls];
 
     // Guards are diagnostic only. The host MUST handle the overflow flag
     // without dropping any scene draw before enabling this path.
-    const bool validLayout = offset <= pc.commandCapacity &&
-                             capacity <= pc.commandCapacity - offset;
-    if (!validLayout || blockBase >= capacity ||
-        localRank >= capacity - blockBase ||
-        offset + blockBase + localRank >= PSO_MAX_WORK) {
+    const uint destination = gpu::CommandSlot(pc.commandCapacity, PSO_MAX_WORK, offset, capacity,
+                                               blockBase, localRank);
+    if (destination == PSO_INVALID) {
         InterlockedOr(pc.classCounts.Get().overflow[cls], 2u);
         return;
     }
@@ -126,5 +107,5 @@ void mainCS(uint3 gid : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     cmd.firstIndex = g.firstIndex;
     cmd.vertexOffset = g.vertexOffset;
     cmd.firstInstance = i; // preserve original persistent instance validation
-    pc.indirect.Get().rows[offset + blockBase + localRank] = cmd;
+    pc.indirect.Get().rows[destination] = cmd;
 }

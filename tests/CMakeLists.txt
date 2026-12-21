@@ -12,6 +12,13 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 
+# The same tests can also build standalone from tests/simd.
+add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp simd/test_shared_rules.cpp simd/test_algorithms.cpp
+    simd/test_algorithm_profile.cpp)
+target_link_libraries(SimdTests PRIVATE engine)
+target_include_directories(SimdTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/src/Utils/simd")
+add_test(NAME simd_tests COMMAND SimdTests)
+
 # GPU-free count/data enumeration regressions.
 add_executable(VulkanLoaderEnumerationTests test_vulkan_loader_enumeration.cpp)
 target_include_directories(VulkanLoaderEnumerationTests PRIVATE
@@ -298,6 +305,15 @@ set_target_properties(DgTests PROPERTIES
 )
 
 add_test(NAME dg_tests COMMAND DgTests)
+
+add_executable(ShaderBindingTests test_shader_bindings.cpp)
+target_link_libraries(ShaderBindingTests PRIVATE engine)
+add_test(NAME shader_binding_policy COMMAND ShaderBindingTests)
+if(TARGET EngineScene_shaders)
+    add_dependencies(ShaderBindingTests EngineScene_shaders)
+    add_test(NAME engine_shader_bindings COMMAND ShaderBindingTests
+        --list "${CMAKE_BINARY_DIR}/engine-shaders.list")
+endif()
 
 add_executable(SpirvReflectionTests test_spirv_reflection.cpp)
 
@@ -1750,6 +1766,21 @@ else()
     message(WARNING "GPU struct layout tests disabled: Python3, DXC and spirv-dis are required")
 endif()
 
+# Headless HLSL template tests use SPIRV-Tools to fold constant predicates.
+find_program(TOURMALINE_SPIRV_OPT NAMES spirv-opt spirv-opt.exe
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+find_program(TOURMALINE_SPIRV_VAL NAMES spirv-val spirv-val.exe
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+if(Python3_Interpreter_FOUND AND DXC AND TOURMALINE_SPIRV_DIS
+        AND TOURMALINE_SPIRV_OPT AND TOURMALINE_SPIRV_VAL)
+    add_test(NAME hlsl_gpu_table_tests
+        COMMAND "${Python3_EXECUTABLE}" "${TOURMALINE_SOURCE_DIR}/tools/check_hlsl_gpu_tables.py"
+            --dxc "${DXC}"
+            --spirv-dis "${TOURMALINE_SPIRV_DIS}"
+            --spirv-opt "${TOURMALINE_SPIRV_OPT}"
+            --spirv-val "${TOURMALINE_SPIRV_VAL}")
+endif()
+
 # Verify the standard and opt-in debug empty-command ABI in independent builds.
 foreach(_suffix IN ITEMS normal sentinel)
     add_executable(GpuSceneEmptySentinel_${_suffix} test_gpu_scene_empty_sentinel.cpp)
@@ -1809,6 +1840,13 @@ add_executable(SourceSceneTests test_source_scene.cpp)
 target_link_libraries(SourceSceneTests PRIVATE source_import)
 set_target_properties(SourceSceneTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME source_scene_tests COMMAND SourceSceneTests)
+
+# Typed wire records, publication retries and fixed flight slices (CPU-only).
+add_executable(GpuDataTableTests test_gpu_data_table.cpp)
+target_link_libraries(GpuDataTableTests PRIVATE engine)
+set_target_properties(GpuDataTableTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+tourmaline_stage_sdl3(GpuDataTableTests)
+add_test(NAME gpu_data_table_tests COMMAND GpuDataTableTests)
 
 # smvk raw-payload tables: 8-byte and 16-byte ABIs, all-flight publication.
 add_executable(SmvkRawTableTests test_smvk_raw_table.cpp)

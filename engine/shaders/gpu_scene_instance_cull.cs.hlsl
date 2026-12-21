@@ -17,7 +17,6 @@
 
 #define GPU_SCENE_MAX_PASSED_RANGES   65536u
 #define GPU_SCENE_MAX_CANDIDATES      1048576u
-#define GPU_SCENE_MAX_ROW_SLOTS       4194304u
 #define GPU_SCENE_MAX_GROUPS          16384u // ceil(MAX_CANDIDATES / 64)
 
 struct GpuScenePassedRange {
@@ -34,19 +33,7 @@ struct GpuSceneCullVerdicts {
     GpuSceneCullVerdict values[GPU_SCENE_MAX_CANDIDATES];
 };
 struct GpuSceneOwnerGenerations {
-    uint generations[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneLeaves {
-    GpuSceneLeafRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneMembers {
-    GpuSceneLeafMemberRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneInstances {
-    GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
-struct GpuSceneMeshes {
-    GpuSceneMeshRow rows[GPU_SCENE_MAX_ROW_SLOTS];
+    uint generations[GpuSceneMaxSlots];
 };
 // Fused compact-count output: per-64-candidate-group visible counts, written
 // by the cull workgroup so the separate compact-count kernel is unnecessary.
@@ -235,30 +222,29 @@ uint4 GpuSceneComputeVerdict(uint candidate) {
 
     // Validate the entire leaf-to-member relationship against this flight
     // snapshot, including its generation and current contiguous span.
-    if (range.leaf.x >= min(pcS.counts2.x, GPU_SCENE_MAX_ROW_SLOTS))
+    if (range.leaf.x >= min(pcS.counts2.x, GpuSceneMaxSlots))
         return value;
     const GpuSceneLeafRow leaf = pcS.leaves.Get().rows[range.leaf.x];
-    if (leaf.identity.y != 1u || leaf.identity.x != range.leaf.y ||
+    if (!gpu::Matches(leaf, range.leaf.y) ||
         leaf.value.range.x != range.members.x ||
         leaf.value.range.y != range.members.y)
         return value;
-    if (range.members.x >= min(pcS.counts.z, GPU_SCENE_MAX_ROW_SLOTS) ||
-        local >= min(pcS.counts.z, GPU_SCENE_MAX_ROW_SLOTS) - range.members.x)
+    gpu::Slice members;
+    members.first = range.members.x;
+    members.count = range.members.y;
+    uint memberIndex;
+    if (!gpu::TryIndex(min(pcS.counts.z, GpuSceneMaxSlots), members, local, memberIndex))
         return value;
-
-    const uint memberIndex = range.members.x + local;
-    const GpuSceneLeafMemberRow member =
-        pcS.members.Get().rows[memberIndex];
-    if (member.identity.y != 1u)
+    GpuSceneLeafMember member;
+    if (!gpu::TryLoadLive(pcS.members, pcS.counts.z, memberIndex, member))
         return value;
-    const uint instanceId = member.value.ref.x;
-    const uint instanceGen = member.value.ref.y;
-    if (instanceId >= min(pcS.counts.w, GPU_SCENE_MAX_ROW_SLOTS))
+    const uint instanceId = member.ref.x;
+    const uint instanceGen = member.ref.y;
+    if (instanceId >= min(pcS.counts.w, GpuSceneMaxSlots))
         return value;
     const GpuSceneInstanceRow instance =
         pcS.instances.Get().rows[instanceId];
-    if (instance.identity.y != 1u ||
-        instance.identity.x != instanceGen)
+    if (!gpu::Matches(instance, instanceGen))
         return value;
 
     // Production GPU Main only: a slot is admitted if and only if this
@@ -280,11 +266,10 @@ uint4 GpuSceneComputeVerdict(uint candidate) {
 
     // Unknown/incomplete mesh bounds: fail OPEN, not invisible.
     bool bypass = true;
-    if (instance.value.refs.x < min(pcS.counts2.y, GPU_SCENE_MAX_ROW_SLOTS)) {
+    if (instance.value.refs.x < min(pcS.counts2.y, GpuSceneMaxSlots)) {
         const GpuSceneMeshRow mesh =
             pcS.meshes.Get().rows[instance.value.refs.x];
-        bypass = mesh.identity.y != 1u ||
-                 mesh.identity.x != instance.value.refs.y ||
+        bypass = !gpu::Matches(mesh, instance.value.refs.y) ||
                  (mesh.value.flags & 1u) == 0u; // MeshFlagCompleteBounds
     }
     // Shadow-caster early-outs (both fail open — never cull unknown bounds):
@@ -326,7 +311,12 @@ uint4 GpuSceneComputeVerdict(uint candidate) {
     return value;
 }
 
+#include "gpu_algorithms.hlsli"
 groupshared uint gsVotes[64];
+struct VoteScratch {
+    uint Load(uint i) { return gsVotes[i]; }
+    void Store(uint i, uint v) { gsVotes[i] = v; }
+};
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
@@ -345,14 +335,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
     // publish the per-group count so the caller can skip the count kernel.
     // Count exactly what the retired kernel counted, including the y != 0
     // generation gate and the partial final group / zero-candidate cases.
-    gsVotes[gtid.x] =
+    const uint vote =
         (value.x != 0xFFFFFFFFu && value.y != 0u && value.z != 0u) ? 1u : 0u;
-    GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint s = 32u; s > 0u; s >>= 1u) {
-        if (gtid.x < s)
-            gsVotes[gtid.x] += gsVotes[gtid.x + s];
-        GroupMemoryBarrierWithGroupSync();
-    }
+    VoteScratch data;
+    gpu::Plus<uint> add;
+    const uint total = gpu::GroupReduce(gtid.x, 64u, 64u, vote, 0u, data, add);
     if (gtid.x == 0u)
-        pcS.groupCounts.Get().values[gid.x] = gsVotes[0];
+        pcS.groupCounts.Get().values[gid.x] = total;
 }

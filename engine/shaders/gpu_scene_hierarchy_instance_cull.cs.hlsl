@@ -8,12 +8,8 @@
 #include "gpu_scene.hlsli"
 #include "gpu_scene_cull_view.hlsli"
 
-#define GPU_SCENE_MAX_ROW_SLOTS 4194304u
 #define GPU_SCENE_MAX_CANDIDATES 1048576u
 
-struct GpuSceneExpandedInstances {
-    GpuSceneInstanceRow rows[GPU_SCENE_MAX_ROW_SLOTS];
-};
 struct GpuSceneCullVerdict {
     uint4 value; // x slot, y generation, z visible, w bypass
 };
@@ -25,7 +21,7 @@ struct GpuSceneHierarchyViewRanges {
 };
 
 struct GpuSceneHierarchyInstanceCullPush {
-    GPU_PTR_READ(GpuSceneExpandedInstances) instances;
+    GPU_PTR_READ(GpuSceneInstances) instances;
     GPU_PTR_WRITE(GpuSceneCullVerdicts) verdicts;
     GPU_PTR_READ(GpuSceneCullView) view;
     GPU_PTR_READ(GpuSceneHierarchyViewRanges) ranges;
@@ -35,9 +31,13 @@ GPU_PUSH(GpuSceneHierarchyInstanceCullPush, pcS);
 
 [numthreads(64, 1, 1)]
 void mainCS(uint3 tid : SV_DispatchThreadID) {
-    if (tid.x >= pcS.counts.y)
+    if (tid.x >= min(pcS.counts.y, GPU_SCENE_MAX_CANDIDATES))
         return;
     uint slot = tid.x;
+    if (pcS.counts.w > GPU_SCENE_MAX_CANDIDATES) {
+        pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+        return;
+    }
     if (pcS.counts.w != 0u) {
         uint first = 0u, end = pcS.counts.w;
         while (first + 1u < end) {
@@ -48,14 +48,15 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
                 end = mid;
         }
         const uint2 range = pcS.ranges.Get().values[first];
-        slot = range.x + (tid.x - range.y);
+        const uint local = tid.x - range.y;
+        if (range.y > tid.x || !gpu::ContainsRange(GpuSceneMaxSlots, range.x, local)) {
+            pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+            return;
+        }
+        slot = range.x + local;
     }
-    if (slot >= pcS.counts.x) {
-        pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
-        return;
-    }
-    const GpuSceneInstanceRow row = pcS.instances.Get().rows[slot];
-    if (row.identity.y != 1u) {
+    GpuSceneInstanceRow row;
+    if (!gpu::TryLoad(pcS.instances, pcS.counts.x, slot, row) || !gpu::IsLive(row)) {
         pcS.verdicts.Get().values[tid.x].value = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
         return;
     }

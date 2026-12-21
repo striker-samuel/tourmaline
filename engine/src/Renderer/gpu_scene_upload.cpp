@@ -2,28 +2,25 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/RHI/resource_manager.h>
-#include <Engine/Renderer/gpu_scene_pages.h>
+#include <Engine/RHI/table_mirror.h>
 #include <Engine/Renderer/gpu_scene_upload.h>
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace tour::gpu_scene {
 namespace {
 constexpr uint32_t Flights = smvk::limits::MaxFramesInFlight;
 
-template <typename T> struct Mirror {
-    std::array<smvk::Holder<smvk::BufferHandle>, Flights> buffers{};
-    std::array<size_t, Flights> capacityRows{};
-};
+using Owner = smvk::Holder<smvk::BufferHandle>;
+template <typename T> using Mirror = smvk::table::TableMirror<Table<T, Flights>, Owner>;
 
 template <typename Payload>
 bool PublishTable(smvk::ResourceManager& ctx,
@@ -31,50 +28,39 @@ bool PublishTable(smvk::ResourceManager& ctx,
                   Mirror<Payload>& mirror,
                   uint32_t flight,
                   const char* name) {
-    if (table.Size() == 0)
-        return true; // empty table has a null GPU address
-
-    // Grow by complete, row-aligned 64 KiB logical pages. Every table
-    // remains ONE contiguous BDA allocation; the GPU does not need a page
-    // table or an additional pointer chase. VMA manages the physical bins.
-    size_t requiredRows = 0;
-    size_t requiredBytes = 0;
-    using Pages = TablePageLayout<Payload>;
-    if (!Pages::Capacity(table.Size(), requiredRows) || !Pages::Bytes(table.Size(), requiredBytes))
-        return false;
-    bool fullCopy = false;
-    if (mirror.capacityRows[flight] < table.Size() || mirror.buffers[flight].empty()) {
-        auto next = ctx.CreateGpuSceneBuffer(requiredBytes, name);
-        if (next.empty())
-            return false;
-        // Holder replacement is deferred until old GPU flights retire.
-        mirror.buffers[flight] = std::move(next);
-        mirror.capacityRows[flight] = requiredRows;
-        fullCopy = true;
-    }
-    return table.Publish(
-        flight, fullCopy, [&](size_t destination, const void* bytes, size_t count) {
+    return mirror.Publish(
+        table,
+        flight,
+        [&](size_t bytes) -> std::optional<Owner> {
+            auto next = ctx.CreateGpuSceneBuffer(bytes, name);
+            if (next.empty()) {
+                smvk::OnResourceExhaustion(name);
+                return std::nullopt;
+            }
+            return std::optional<Owner>(std::move(next));
+        },
+        [&](const Owner& buffer, size_t offset, const Row<Payload>* data, size_t bytes) {
             ctx.UploadDataToBuffer(
-                mirror.buffers[flight],
+                buffer,
+                data,
                 bytes,
-                count,
                 smvk::PipelineStage(smvk::PipelineStageBit_Compute | smvk::PipelineStageBit_Vertex),
                 smvk::AccessFlags::ShaderRead,
                 0,
-                destination);
-            return true;
+                offset);
+            return true; // owned flight, ordinary staged writes; caller flushes
         });
 }
 
 template <typename Payload>
 uint64_t Address(const smvk::ResourceManager& ctx, const Mirror<Payload>& mirror, uint32_t flight) {
-    if (flight >= Flights || mirror.buffers[flight].empty())
-        return 0;
-    return ctx.GetBufferDeviceAddress(mirror.buffers[flight]);
+    const auto binding = mirror.GetBinding(flight);
+    return binding ? ctx.GetBufferDeviceAddress(*binding.buffer) : 0;
 }
 } // namespace
 
 struct Uploader::Impl {
+    std::array<bool, Flights> ready{};
     Mirror<Mesh> meshes;
     Mirror<Lod> lods;
     Mirror<Submesh> submeshes;
@@ -116,6 +102,7 @@ bool Uploader::Publish(smvk::ResourceManager& ctx, RenderDatabase& scene, uint32
                      "GPU scene hierarchy transforms") &&
         PublishTable(ctx, scene.leaves, impl_->leaves, flight, "GPU scene leaves") &&
         PublishTable(ctx, scene.leafMembers, impl_->leafMembers, flight, "GPU scene leaf members");
+    impl_->ready[flight] = ok;
     if (diag) {
         const double ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
@@ -136,6 +123,10 @@ bool Uploader::Publish(smvk::ResourceManager& ctx, RenderDatabase& scene, uint32
 }
 
 Addresses Uploader::DeviceAddresses(const smvk::ResourceManager& ctx, uint32_t flight) const {
+    // Never combine freshly published addresses with stale tables after
+    // a later allocation failed. Other fenced snapshots remain readable.
+    if (flight >= Flights || !impl_->ready[flight])
+        return {};
     return {Address(ctx, impl_->meshes, flight),
             Address(ctx, impl_->lods, flight),
             Address(ctx, impl_->submeshes, flight),

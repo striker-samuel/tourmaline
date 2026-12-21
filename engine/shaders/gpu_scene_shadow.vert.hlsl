@@ -11,17 +11,15 @@
 #include "vegetation_wind.hlsli"
 
 #define GPU_SCENE_RASTER_MAX_WORK 1048576u
-#define GPU_SCENE_RASTER_MAX_INSTANCES 4194304u
 struct RasterWorkRow { uint4 identity; uint4 detail; };
-struct RasterWorkBuffer { RasterWorkRow rows[GPU_SCENE_RASTER_MAX_WORK]; };
-struct RasterInstanceBuffer { GpuSceneInstanceRow rows[GPU_SCENE_RASTER_MAX_INSTANCES]; };
+typedef gpu::Table<RasterWorkRow, GPU_SCENE_RASTER_MAX_WORK> RasterWorkBuffer;
 struct RasterViewData { float4x4 relativeViewProjection; DoubleFloat3 origin; };
 struct RasterVsPush {
     float4x4 _pad0;
     float4x4 _pad1;
     float4x4 _pad2;
     GPU_PTR_READ(RasterWorkBuffer) work;
-    GPU_PTR_READ(RasterInstanceBuffer) instances;
+    GPU_PTR_READ(GpuSceneInstances) instances;
     GPU_PTR_READ(RasterViewData) view;
     uint instanceSlots;
     uint workSlots;
@@ -55,11 +53,11 @@ VSOut mainVS(VSIn IN) {
     const RasterWorkRow work = pcS.work.Get().rows[workSlot];
     const uint slot = work.identity.x;
     const uint generation = work.identity.y;
-    if (slot >= pcS.instanceSlots || slot >= GPU_SCENE_RASTER_MAX_INSTANCES ||
+    if (slot >= pcS.instanceSlots || slot >= GpuSceneMaxSlots ||
         generation == 0u)
         return OUT;
     const GpuSceneInstanceRow row = pcS.instances.Get().rows[slot];
-    if (row.identity.y != 1u || row.identity.x != generation)
+    if (!gpu::Matches(row, generation))
         return OUT;
     const GpuSceneInstance inst = row.value;
     // GPUScene's cull shader already excludes non-casters. Repeat the check

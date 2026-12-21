@@ -19,7 +19,6 @@
 
 #define GS_RASTER_MAX_WORK 1048576u
 #define GS_RASTER_MAX_COMMANDS (8u * GS_RASTER_MAX_WORK)
-#define GS_RASTER_MAX_INSTANCES 4194304u
 
 struct RasterIndirectCommand {
     uint indexCount;
@@ -28,12 +27,10 @@ struct RasterIndirectCommand {
     int vertexOffset;
     uint firstInstance;
 };
-struct RasterCommands { RasterIndirectCommand rows[GS_RASTER_MAX_COMMANDS]; };
+typedef gpu::Table<RasterIndirectCommand, GS_RASTER_MAX_COMMANDS> RasterCommands;
 struct RasterWorkRow { uint4 identity; uint4 detail; };
-struct RasterWork { RasterWorkRow rows[GS_RASTER_MAX_WORK]; };
-struct RasterInstances { GpuSceneInstanceRow rows[GS_RASTER_MAX_INSTANCES]; };
-struct RasterMeshes { GpuSceneMeshRow rows[GS_RASTER_MAX_INSTANCES]; };
-struct RasterHistory { uint generations[GS_RASTER_MAX_INSTANCES]; };
+typedef gpu::Table<RasterWorkRow, GS_RASTER_MAX_WORK> RasterWork;
+struct RasterHistory { uint generations[GpuSceneMaxSlots]; };
 struct RasterViewData {
     float4x4 relativeViewProjection;
     DoubleFloat3 origin;
@@ -42,8 +39,8 @@ struct RasterHizPush {
     GPU_PTR(RasterCommands) commands;
     GPU_PTR(RasterCommands) remainder;
     GPU_PTR_READ(RasterWork) work;
-    GPU_PTR_READ(RasterInstances) instances;
-    GPU_PTR_READ(RasterMeshes) meshes;
+    GPU_PTR_READ(GpuSceneInstances) instances;
+    GPU_PTR_READ(GpuSceneMeshes) meshes;
     GPU_PTR_READ(RasterViewData) view;
     GPU_PTR_READ(HzbBuffer) hiz;
     GPU_PTR_READ(RasterHistory) previous;
@@ -77,17 +74,17 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // this fails open without changing opaque occlusion behavior.
     if ((work.detail.z & 2u) != 0u)
         return;
-    if (work.identity.x >= min(pcH.instanceSlots, GS_RASTER_MAX_INSTANCES) ||
+    if (work.identity.x >= min(pcH.instanceSlots, GpuSceneMaxSlots) ||
         work.identity.y == 0u)
         return; // VS already guards stale work; never occlusion-kill it here.
     const GpuSceneInstanceRow row = pcH.instances.Get().rows[work.identity.x];
-    if (row.identity.y != 1u || row.identity.x != work.identity.y)
+    if (!gpu::Matches(row, work.identity.y))
         return;
     // A previous-visible seed is drawn INTO this pyramid. Never test
     // such a command against its own depth; only the remainder can be
     // occluded by seed geometry. Invalid history fails open.
     if (pcH.historyValid != 0u &&
-        work.identity.x < min(pcH.historySlots, GS_RASTER_MAX_INSTANCES) &&
+        work.identity.x < min(pcH.historySlots, GpuSceneMaxSlots) &&
         pcH.previous.Get().generations[work.identity.x] == work.identity.y)
         return;
     const GpuSceneInstance inst = row.value;
@@ -95,10 +92,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // (the existing frustum culler fails open). NEVER treat its default
     // localSphere as an occlusion bound. Validate the mesh generation,
     // plus the all-LOD conservative bounds flag before testing.
-    if (inst.refs.x >= min(pcH.meshSlots, GS_RASTER_MAX_INSTANCES))
+    if (inst.refs.x >= min(pcH.meshSlots, GpuSceneMaxSlots))
         return;
     const GpuSceneMeshRow mesh = pcH.meshes.Get().rows[inst.refs.x];
-    if (mesh.identity.y != 1u || mesh.identity.x != inst.refs.y ||
+    if (!gpu::Matches(mesh, inst.refs.y) ||
         (mesh.value.flags & 1u) == 0u)
         return;
 

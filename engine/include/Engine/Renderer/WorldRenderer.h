@@ -2710,6 +2710,8 @@ class WorldRenderer : public IRenderer {
     std::array<smvk::Holder<smvk::ShaderModuleHandle>, 3> m_gpuSceneWorkModules{};
     std::array<smvk::ShaderProgram, 3> m_gpuSceneWorkPrograms{};
     // Hierarchical production work prefix (block counts, block bases, add).
+    void EnsureGpuSceneWorkScanPrograms();
+    bool m_workScanProfileLogged = false;
     std::array<smvk::Holder<smvk::ShaderModuleHandle>, 3> m_gpuSceneWorkScanModules{};
     std::array<smvk::ShaderProgram, 3> m_gpuSceneWorkScanPrograms{};
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneRasterBuildModule{};

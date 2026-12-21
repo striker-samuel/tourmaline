@@ -30,6 +30,8 @@
 #include <ktx.h>
 #include <ktxvulkan.h> // KTX-Software >=4.3 lowercase name (ktxVulkan.h on Windows-only, case-insensitive, FSes)
 #include <source_location>
+#include <stdexcept>
+#include <string>
 // StaticVertexFmtHeap + StaticMeshAllocation live in the shared
 // Engine/Renderer/static_vertex_heap.h (the RHI handles + a CPU arena
 // replacing the VmaVirtualBlocks — the whole load stack now compiles
@@ -222,6 +224,16 @@ struct Texture {
 
 struct ShaderModule {
     VkShaderModule module = VK_NULL_HANDLE;
+    ShaderStage reflectedStage = ShaderStage::None;
+    std::string entryPoint;
+    bool needsRayQueries = false;
+
+    void CheckStage(ShaderStage stage, const char* name, bool rayQueries) const {
+        if (stage != reflectedStage || !name || entryPoint != name)
+            throw std::runtime_error("Shader entry or stage mismatch for " + entryPoint);
+        if (needsRayQueries && !rayQueries)
+            throw std::runtime_error("Ray-query binding unavailable for " + entryPoint);
+    }
     // Retained SPIR-V bytes for reflection readback (push ranges,
     // specialization constants). Populated at CreateShaderModule time.
     std::vector<char> code;

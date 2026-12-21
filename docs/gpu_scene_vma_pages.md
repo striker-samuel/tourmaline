@@ -2,12 +2,12 @@
 
 ## Scope
 
-The persistent GPU-scene database has six row formats. Existing HLSL
+The persistent GPU-scene database has eight row formats. Existing HLSL
 consumers index each buffer directly as `rows[slot]` through one buffer
 device address. **Do not split a table into independently addressed Vulkan
 buffers without first changing every consumer and publication ABI.**
 
-This change uses two layers:
+The [shared table publisher](gpu_data_tables.md) uses two layers.
 
 1. **Logical row pages:** every table grows in complete row quanta filling
    at most 64 KiB. All pages reside *inside one contiguous VkBuffer* per
@@ -26,7 +26,9 @@ This change uses two layers:
 | Mesh | 32 | 2048 | 65,536 |
 | LOD | 32 | 2048 | 65,536 |
 | Submesh | 32 | 2048 | 65,536 |
-| Instance | 128 | 512 | 65,536 |
+| Instance | 144 | 455 | 65,520 |
+| HierarchyInstance | 112 | 585 | 65,520 |
+| HierarchyTransform | 112 | 585 | 65,520 |
 | Leaf | 80 | 819 | 65,520 |
 | LeafMember | 32 | 2048 | 65,536 |
 

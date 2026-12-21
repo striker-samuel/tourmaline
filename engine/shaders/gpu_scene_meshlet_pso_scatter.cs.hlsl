@@ -1,16 +1,16 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-// PSO-compacted meshlet indexed indirect draws: #301 block bases + wave ranks.
+// PSO-compacted meshlet indexed indirect draws: #301 block bases + stable ranks.
 // FirstInstance remains ORIGINAL GPU Scene submesh work slot, never the
 // compacted command ordinal. Host admission proves all four fixed bin
 // capacities before drawing; the indirect-count consumer reads exact counts.
-#include "gpu_platform.hlsli"
+#include "gpu_table.hlsli"
 #define MAX_CANDIDATES 1048576u
 #define MAX_BLOCKS 4096u
 #define CLASSES 4u
 #define MAX_COMMANDS (CLASSES*MAX_CANDIDATES)
 struct Candidate { uint4 draw; uint4 meta; };
-struct Candidates { Candidate rows[MAX_CANDIDATES]; };
+typedef gpu::Table<Candidate, MAX_CANDIDATES> Candidates;
 struct Offsets { uint values[MAX_CANDIDATES+1u]; };
 struct BlockTotals { uint values[MAX_BLOCKS*CLASSES]; };
 struct ClassCounts { uint counts[4]; uint overflow[4]; };
@@ -18,7 +18,7 @@ struct Cmd { uint indexCount; uint instanceCount; uint firstIndex; int vertexOff
 // The command allocation holds FOUR per-class ranges of candidateCapacity.
 // A legal bin-3 destination can therefore be as large as 4M-1, even though
 // the source candidate stream is capped at 1M.
-struct Commands { Cmd rows[MAX_COMMANDS]; };
+typedef gpu::Table<Cmd, MAX_COMMANDS> Commands;
 struct ClusterIds { uint values[MAX_COMMANDS]; };
 struct Push {
     GPU_PTR_READ(Candidates) candidates;
@@ -37,7 +37,9 @@ struct Push {
     GPU_PTR_WRITE(ClusterIds) clusterIds;
 };
 GPU_PUSH(Push, pc);
-groupshared uint waveCounts[CLASSES*256u];
+#define GPU_SIMD_GROUP_SIZE 256u
+#define GPU_SIMD_BIN_COUNT CLASSES
+#include "gpu_simd_bins.hlsli"
 [numthreads(256,1,1)]
 void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     if(gid.x>=pc.blockCount || pc.blockCount>MAX_BLOCKS) return;
@@ -50,25 +52,16 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     // ternaries); declare-then-assign, the #301 scatter kernel's pattern.
     Candidate c=(Candidate)0;
     if(inRange) c=pc.candidates.Get().rows[i];
-    const uint cls=inRange?c.meta.x:0xffffffffu;
-    const bool valid=cls<CLASSES && c.draw.y!=0u;
-    const uint wave=lane.x/WaveGetLaneCount();
-    uint localRank=0u;
-    [unroll] for(uint k=0u;k<CLASSES;++k) {
-        const bool selected=valid && cls==k;
-        const uint n=WaveActiveCountBits(selected);
-        const uint rank=WavePrefixCountBits(selected);
-        if(WaveIsFirstLane())waveCounts[k*256u+wave]=n;
-        if(selected)localRank=rank;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(!valid)return;
-    for(uint w=0u;w<wave;++w)localRank+=waveCounts[cls*256u+w];
+    const uint cls = gpu::MeshletBin(inRange, c.draw.y, c.meta.x, CLASSES);
+    gpu::BuildBins(lane.x, cls);
+    if (cls == 0xffffffffu)
+        return;
+    const uint localRank = gpu::BinRank(lane.x, cls);
     const uint base=pc.blockBases.Get().values[gid.x*CLASSES+cls];
     const uint offset=pc.binOffsets[cls],capacity=pc.binCapacities[cls];
-    if(offset>pc.commandCapacity || capacity>pc.commandCapacity-offset ||
-       base>=capacity || localRank>=capacity-base ||
-       offset+base+localRank>=MAX_COMMANDS) {
+    const uint destination = gpu::CommandSlot(pc.commandCapacity, MAX_COMMANDS, offset, capacity,
+                                               base, localRank);
+    if (destination == 0xffffffffu) {
         InterlockedOr(pc.classCounts.Get().overflow[cls],2u);
         return;
     }
@@ -78,6 +71,6 @@ void mainCS(uint3 gid: SV_GroupID,uint3 lane: SV_GroupThreadID) {
     cmd.firstIndex=c.draw.x;
     cmd.vertexOffset=asint(c.draw.z);
     cmd.firstInstance=c.draw.w;
-    pc.commands.Get().rows[offset+base+localRank]=cmd;
-    pc.clusterIds.Get().values[offset+base+localRank]=c.meta.y;
+    pc.commands.Get().rows[destination]=cmd;
+    pc.clusterIds.Get().values[destination]=c.meta.y;
 }

@@ -86,6 +86,36 @@ void CheckDoubleView() {
     CHECK(!PackInstanceCullView(disabled, packed));
 }
 
+void CheckInstancePlaneReach() {
+    // Right plane x <= 1. A unit sphere at x=2.25 is outside, but the
+    // old Frobenius bound (sqrt(3)) incorrectly kept this candidate.
+    const auto view = DoubleRelativeFrustum(glm::dmat4(1.0), glm::dvec3(0.0));
+    CHECK(view.Valid());
+    RenderDatabase db;
+    const auto mesh = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
+    Instance instance{};
+    instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0u, 0u);
+    instance.localSphere = glm::vec4(0, 0, 0, 1);
+    instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(2.25, 0, 0.5));
+    const auto id = db.instances.Insert(instance);
+    const auto member = db.leafMembers.Insert({glm::uvec4(id.slot, id.generation, 0u, 0u)});
+    CHECK(ReferenceCandidate(db, member.slot, view).value.z == 0);
+
+    // Shear x' = x + y increases x reach to sqrt(2). Reflection and
+    // scaling along y leave only 0.5 of x reach in the last case.
+    instance.basisY.x = 1.0f;
+    CHECK(db.instances.Update(id, instance));
+    CHECK(ReferenceCandidate(db, member.slot, view).value.z == 1);
+    instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(2.5, 0, 0.5));
+    CHECK(db.instances.Update(id, instance));
+    CHECK(ReferenceCandidate(db, member.slot, view).value.z == 0);
+    instance.basisX.x = -0.5f;
+    instance.basisY = glm::vec4(0, 3, 0, 0);
+    instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(1.6, 0, 0.5));
+    CHECK(db.instances.Update(id, instance));
+    CHECK(ReferenceCandidate(db, member.slot, view).value.z == 0);
+}
+
 void CheckMalformedDoubleFrusta() {
     const glm::dvec3 origin(1.0e12, -1.0e12, 0.0);
 
@@ -249,7 +279,11 @@ void CheckSubmeshWorkExpansion() {
     CHECK(db.instances.Update(id, instance));
     work = ReferenceExpandWork(db, visible);
     CHECK(work.size() == 2u && work[0].detail.z == 3u && work[1].detail.z == 3u);
-    instance.refs.w &= ~InstanceFlagDoubleSided;
+    instance.refs.w |= InstanceFlagProjectLit;
+    CHECK(db.instances.Update(id, instance));
+    work = ReferenceExpandWork(db, visible);
+    CHECK(work.size() == 2u && work[0].detail.z == 7u && work[1].detail.z == 7u);
+    instance.refs.w &= ~(InstanceFlagDoubleSided | InstanceFlagProjectLit);
     CHECK(db.instances.Update(id, instance));
     work = ReferenceExpandWork(db, visible);
     CHECK(work.size() == 2u && work[0].detail.z == 2u && work[1].detail.z == 2u);
@@ -360,6 +394,21 @@ void CheckProjectedErrorWorkSelection() {
     view.pixelBudget = 100.0f;
     work = ReferenceExpandWork(db, visible, view);
     CHECK(work.size() == 1 && work[0].detail.x == 2u);
+    CHECK(std::abs(GpuLodPixelScale(instance, view) - 500.0f / 99.0f) < 0.001f);
+    Lod shadow = lods[2];
+    shadow.flags |= LodFlagShadowOnly;
+    CHECK(db.lods.Update(lodIds[2], shadow));
+    work = ReferenceExpandWork(db, visible, view);
+    CHECK(work.size() == 1 && work[0].detail.x == 1u);
+    CHECK(db.lods.Update(lodIds[2], lods[2]));
+    view.minDetailPixels = 11.0f;
+    CHECK(ReferenceExpandWork(db, visible, view).empty());
+    instance.refs.w |= InstanceFlagSkinned;
+    CHECK(db.instances.Update(id, instance));
+    CHECK(ReferenceExpandWork(db, visible, view).size() == 1u);
+    instance.refs.w &= ~InstanceFlagSkinned;
+    CHECK(db.instances.Update(id, instance));
+    view.minDetailPixels = 0.0f;
     // Sparse residency: an absent middle level must not be drawn.
     CHECK(db.meshes.Update(mesh, Mesh{lodIds[0].slot, 3u, 5u, MeshFlagCompleteBounds}));
     view.pixelBudget = 10.0f;
@@ -514,6 +563,7 @@ void CheckGpuVisibilityFrameAbi() {
 
 int main() {
     CheckDoubleView();
+    CheckInstancePlaneReach();
     CheckGpuSceneCloseupDither();
     CheckMalformedDoubleFrusta();
     CheckStableCompaction();

@@ -35,6 +35,9 @@ file(GLOB_RECURSE ENGINE_SRC CONFIGURE_DEPENDS
 
 add_library(engine STATIC ${ENGINE_SRC})
 
+include("${TOURMALINE_SOURCE_DIR}/cmake/SimdKernels.cmake")
+tourmaline_configure_simd("${CMAKE_CURRENT_SOURCE_DIR}/src/Utils/simd")
+
 # CPU BVHs. Isolate the vendored headers and AVX2 instructions from the
 # engine's PCH and select the wide backend only on capable CPUs.
 set_source_files_properties(src/GI/tiny_bvh.cpp src/GI/tiny_bvh_avx2.cpp

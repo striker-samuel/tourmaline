@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Renderer/spirv_reflection.h>
+#include <Engine/Renderer/spirv_validation.h>
 
 #include <algorithm>
 #include <cstring>
@@ -32,6 +33,54 @@ ShaderStage ToRhiStages(uint32_t reflectStages) {
     if (reflectStages & SPV_REFLECT_SHADER_STAGE_MESH_BIT_EXT)
         out |= ShaderStage::Mesh;
     return out;
+}
+
+BindingKind ResourceKind(SpvReflectDescriptorType type) {
+    switch (type) {
+    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE: return BindingKind::Sampled;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER: return BindingKind::Sampler;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER: return BindingKind::StorageBuffer;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE: return BindingKind::StorageImage;
+    case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: return BindingKind::Acceleration;
+    default: return BindingKind::Unknown;
+    }
+}
+
+ImageShape Shape(const SpvReflectImageTraits& image) {
+    if (image.dim == SpvDim2D) {
+        if (image.ms)
+            return image.arrayed ? ImageShape::Unknown : ImageShape::D2MS;
+        return image.arrayed ? ImageShape::D2Array : ImageShape::D2;
+    }
+    if (!image.ms && !image.arrayed) {
+        if (image.dim == SpvDim3D)
+            return ImageShape::D3;
+        if (image.dim == SpvDimCube)
+            return ImageShape::Cube;
+    }
+    return ImageShape::Unknown;
+}
+
+bool ReadOnly(const SpvReflectBlockVariable& block) {
+    if (block.decoration_flags & SPV_REFLECT_DECORATION_NON_WRITABLE)
+        return true;
+    if (!block.member_count)
+        return false;
+    for (uint32_t i = 0; i < block.member_count; ++i)
+        if (!ReadOnly(block.members[i]))
+            return false;
+    return true;
+}
+
+ShaderResource Describe(const SpvReflectDescriptorBinding& b) {
+    ShaderResource r{b.set, b.binding, b.count, ResourceKind(b.descriptor_type)};
+    if (r.kind == BindingKind::Sampled || r.kind == BindingKind::StorageImage)
+        r.shape = Shape(b.image);
+    for (uint32_t i = 0; i < b.array.dims_count; ++i)
+        r.runtimeArray |= b.array.dims[i] == 0;
+    r.writable = (r.kind == BindingKind::StorageBuffer || r.kind == BindingKind::StorageImage) &&
+                 !(b.decoration_flags & SPV_REFLECT_DECORATION_NON_WRITABLE) && !ReadOnly(b.block);
+    return r;
 }
 
 SpirvSpecConstant::Type ClassifySpecType(const SpvReflectTypeDescription* td) {
@@ -133,6 +182,10 @@ SpirvReflection ReflectSpirv(std::span<const uint32_t> words) {
     // Push-constant blocks -> RHI ranges. Stage coverage comes from the
     // module's (first entry point) stage flags.
     const ShaderStage stages = ToRhiStages(module.shader_stage);
+    out.stage = stages;
+    out.resources.reserve(module.descriptor_binding_count);
+    for (uint32_t i = 0; i < module.descriptor_binding_count; ++i)
+        out.resources.push_back(Describe(module.descriptor_bindings[i]));
     uint32_t pcCount = 0;
     if (spvReflectEnumeratePushConstantBlocks(&module, &pcCount, nullptr) ==
         SPV_REFLECT_RESULT_SUCCESS) {
@@ -234,6 +287,90 @@ SpirvReflection ReflectSpirv(std::span<const uint32_t> words) {
     spvReflectDestroyShaderModule(&module);
     out.valid = true;
     return out;
+}
+
+SpirvReflection ReflectShaderInterface(std::span<const char> code) {
+    SpirvReflection invalid;
+    if (!CheckSpirvStructure(code, &invalid.error))
+        return invalid;
+
+    // SPIRV-Reflect's usage walker cannot follow an access chain through
+    // some nested physical pointers. Binding admission needs every global
+    // declaration, including unused aliases, and no function usage data.
+    // Present only declaration metadata and function signatures to Reflect.
+    // This temporary view is never submitted to a driver or used as bytecode.
+    std::vector<uint32_t> words(code.size() / sizeof(uint32_t));
+    std::memcpy(words.data(), code.data(), code.size());
+    size_t dst = 5;
+    bool function = false, body = false;
+    for (size_t i = 5; i < words.size();) {
+        const auto op = static_cast<SpvOp>(words[i] & 0xffffu);
+        const size_t count = words[i] >> 16;
+        if (op == SpvOpFunction) {
+            if (function || count != 5) {
+                invalid.error = "invalid function declaration";
+                return invalid;
+            }
+            function = true;
+        }
+        if (op == SpvOpFunctionEnd) {
+            if (!function || !body || count != 1 || dst >= i) {
+                invalid.error = "incomplete function body";
+                return invalid;
+            }
+            words[dst++] = (1u << 16) | SpvOpUnreachable;
+            function = body = false;
+        }
+        if (!body) {
+            std::memmove(words.data() + dst, words.data() + i, count * sizeof(uint32_t));
+            dst += count;
+            if (function && op == SpvOpLabel)
+                body = true;
+        }
+        i += count;
+    }
+    if (function) {
+        invalid.error = "unterminated function";
+        return invalid;
+    }
+    words.resize(dst);
+    return ReflectSpirv(words);
+}
+
+bool ValidateEngineShader(const SpirvReflection& shader, bool rayQueries, std::string& error) {
+    error.clear();
+    if (!shader.valid || shader.stage == ShaderStage::None || shader.entryPoints.size() != 1) {
+        error = shader.valid ? "expected one supported shader entry point" : shader.error;
+        return false;
+    }
+    if (!ValidatePushConstants(shader.pushConstants, kEnginePushConstantSize, &error))
+        return false;
+    const auto slots = EngineBindingSlots(rayQueries);
+    for (const auto& r : shader.resources) {
+        const auto fail = [&](const char* reason) {
+            error = "set " + std::to_string(r.set) + " binding " + std::to_string(r.binding) +
+                    " in " + shader.entryPoints.front() + ": " + reason;
+            return false;
+        };
+        if (r.set != 0 || r.binding >= slots.size())
+            return fail("outside the engine layout");
+        const auto& slot = slots[r.binding];
+        if ((BindlessStages & shader.stage) != shader.stage)
+            return fail("stage cannot see this binding");
+        if (r.binding == kBinding_RayTracingScene && !rayQueries)
+            return fail("ray queries disabled");
+        if (r.kind != slot.kind)
+            return fail("incompatible resource kind");
+        // Storage images include array views for cubemap filtering.
+        if (r.shape != slot.shape &&
+            !(r.binding == kBinding_StorageImages && r.shape == ImageShape::D2Array))
+            return fail("incompatible image shape");
+        if (r.writable && !slot.writable)
+            return fail("write access to read-only slot");
+        if (r.runtimeArray ? slot.capacity == 1 : (r.count == 0 || r.count > slot.capacity))
+            return fail("descriptor count exceeds capacity or has invalid extent");
+    }
+    return true;
 }
 
 SpirvReflection ReflectSpirvBytes(std::span<const char> bytes) {
