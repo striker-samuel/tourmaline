@@ -31,6 +31,7 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
+#include <Engine/ImGui/physical_camera_controls.h>
 #include <Engine/Profile/profile.h>
 
 #include <Engine/Asset/spriteset.h>
@@ -106,6 +107,44 @@ void EditorApp::DrawCamSection(uint32_t node) {
         Do(c);
     }
     if (proj == 0) {
+        bool enabled = C->lens.enabled;
+        if (attr::Check("Physical camera",
+                        &enabled,
+                        "Use lens framing, aperture blur and manual photographic exposure in the "
+                        "lit view")) {
+            EditCmd c{};
+            c.verb = EditVerb::SetCamAttr;
+            c.node = node;
+            c.camAttr = "physical";
+            c.beforeNum = C->lens.enabled;
+            c.number = enabled;
+            Do(c);
+        }
+    }
+    if (proj == 0 && C->lens.enabled) {
+        const auto& lens = C->lens;
+        for (const auto& control : tour::ui::kLensControls) {
+            const auto& p = control.property;
+            float value = lens.*p.member;
+            if (attr::Float(control.label,
+                            &value,
+                            control.speed,
+                            p.low,
+                            p.high,
+                            control.format,
+                            control.hint)) {
+                beginCamDrag(p.name);
+                value = std::clamp(value, p.low, p.high);
+                WriteNodeCameraAttr(node, p.name, glm::vec4(0), value, {});
+                m_pending.cmd.number = value;
+            }
+            endCamDrag(p.name);
+        }
+        ImGui::TextDisabled("Vertical FOV %.2f deg", C->verticalFovDeg());
+        if (lens.focusMeters() > lens.focusDistance)
+            ImGui::TextDisabled("Focus limited to %.3f m by the lens", lens.focusMeters());
+        ImGui::TextDisabled("Manual exposure   EV100 %.2f", lens.ev100());
+    } else if (proj == 0) {
         float fov = C->fovYDeg;
         if (attr::Float(
                 "FOV", &fov, 1.0f, 1.0f, 179.0f, "%.0f", "The vertical field of view (deg)")) {

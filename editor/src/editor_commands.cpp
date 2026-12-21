@@ -1690,6 +1690,7 @@ void EditorApp::ExecCreateCamera(EditCmd& c) {
     ::tour::SceneCamera def{};
     def.projection = (c.camProjection != 0) ? ::tour::SceneCamera::Projection::Orthographic
                                             : ::tour::SceneCamera::Projection::Perspective;
+    def.lens = c.camLens;
     def.fovYDeg = std::clamp(c.camFovY, 1.0f, 179.0f);
     def.nearClip = std::max(c.camNear, 1e-4f);
     def.farClip = std::max(c.camFar, def.nearClip * 1.1f + 1e-3f);
@@ -2821,6 +2822,7 @@ void EditorApp::DuplicateSelection() {
             c.camRot = rot;
             c.camProjection =
                 (C->projection == ::tour::SceneCamera::Projection::Orthographic) ? 1u : 0u;
+            c.camLens = C->lens;
             c.camFovY = C->fovYDeg;
             c.camNear = C->nearClip;
             c.camFar = C->farClip;
@@ -3454,6 +3456,10 @@ bool EditorApp::ReadNodeCameraAttr(uint32_t node,
         num = (C->projection == ::tour::SceneCamera::Projection::Orthographic) ? 1.0 : 0.0;
     } else if (attr == "fovY") {
         num = double(C->fovYDeg);
+    } else if (attr == "physical") {
+        num = C->lens.enabled;
+    } else if (const auto* p = tour::FindLensProperty(attr)) {
+        num = C->lens.*p->member;
     } else if (attr == "orthoHalfH") {
         num = double(C->orthoHalfH);
     } else if (attr == "near") {
@@ -3496,6 +3502,12 @@ bool EditorApp::WriteNodeCameraAttr(uint32_t node,
                                      : ::tour::SceneCamera::Projection::Perspective;
     } else if (attr == "fovY") {
         C->fovYDeg = std::clamp(float(num), 1.0f, 179.0f);
+    } else if (attr == "physical") {
+        C->lens.enabled = num >= .5;
+    } else if (const auto* p = tour::FindLensProperty(attr)) {
+        if (!std::isfinite(num))
+            return false;
+        C->lens.*p->member = std::clamp(float(num), p->low, p->high);
     } else if (attr == "orthoHalfH") {
         C->orthoHalfH = std::clamp(float(num), 1e-2f, 1e5f);
     } else if (attr == "near") {
@@ -5722,6 +5734,29 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             continue;
         }
         doc.commands.push_back(std::move(tc));
+        // A duplicate starts with a lens before its first property edit.
+        // Emit that seed as ordinary attrs. Subsequent edits and reloaded
+        // attrs already go through the normal SetCamAttr history path.
+        if (m_history[i].verb == EditVerb::CreateCamera) {
+            const auto& seed = m_history[i].camLens;
+            const tour::PhysicalCamera defaults;
+            const int k = CreatedCameraIndex(m_history[i].node);
+            if (k < 0)
+                continue;
+            auto emit = [&](const char* name, float value) {
+                tour::Command attr;
+                attr.verb = tour::Verb::SetCamAttr;
+                attr.node = tour::kCreateCameraRefBase | uint32_t(k);
+                attr.text = name;
+                attr.number = value;
+                doc.commands.push_back(std::move(attr));
+            };
+            if (seed.enabled)
+                emit("physical", 1);
+            for (const auto& p : tour::kLensProperties)
+                if (seed.*p.member != defaults.*p.member)
+                    emit(p.name, seed.*p.member);
+        }
     }
     // Orphans (unresolved at the last replay — e.g. edits on a replaced
     // or failed reference): re-emit VERBATIM so they resolve again when

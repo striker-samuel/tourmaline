@@ -704,7 +704,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             if (C->projection == ::tour::SceneCamera::Projection::Orthographic) {
                 hh = std::max(C->orthoHalfH, 0.01f);
             } else {
-                hh = std::tan(glm::radians(std::clamp(C->fovYDeg, 1.0f, 179.0f)) * 0.5f) * depth;
+                hh = std::tan(glm::radians(C->verticalFovDeg()) * 0.5f) * depth;
             }
             const float hw = hh * aspect;
             const glm::vec3 fc = p + fwd * depth;

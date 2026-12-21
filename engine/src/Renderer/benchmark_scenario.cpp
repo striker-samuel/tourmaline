@@ -389,7 +389,7 @@ void WorldRenderer::ExportBenchmarkScenario() {
     pass("deferred", m_passes.deferredShadows);
     pass("ao", m_passes.ssao);
     pass("smaa", m_passes.smaa);
-    pass("dof", m_passes.dof && m_dofEnabled);
+    pass("dof", m_passes.dof && DofEnabled());
     pass("ssr", m_passes.ssr);
     pass("bloom", m_passes.bloom && m_bloomEnabled);
     // Benchmark always pins auto-exposure off, including the pass graph.

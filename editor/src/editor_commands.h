@@ -21,6 +21,7 @@
 
 // ::tour::SceneAudioSource (the ::tour::AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
+#include <Engine/Camera/physical_camera.h>
 #include <Engine/Scene/scene_payloads.h>
 
 namespace editor {
@@ -273,6 +274,7 @@ struct EditCmd {
     // name in afterText, parent in node2):
     glm::vec3 camRot{0.0f};     // local rotation degrees (editor convention)
     uint32_t camProjection = 0; // 0 = perspective, 1 = orthographic
+    tour::PhysicalCamera camLens;
     float camFovY = 50.0f;      // perspective vertical fov (deg)
     float camNear = 0.1f;
     float camFar = 1000.0f;

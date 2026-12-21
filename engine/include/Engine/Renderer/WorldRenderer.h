@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/Camera/physical_camera.h>
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
 // arrive as a resolved tour::World whose clusters/resources are already
@@ -1915,6 +1916,11 @@ class WorldRenderer : public IRenderer {
         m_planarReflectionCapture = std::move(capture);
     }
 
+    // Snapshot the lens. Editor worlds can be replaced while the renderer
+    // stays attached. Passing an inactive lens resumes the scene's post FX.
+    void SetPhysicalCamera(const PhysicalCamera& lens) {
+        m_physicalCamera = lens.enabled && lens.valid() ? lens : PhysicalCamera{};
+    }
     void SetSceneFovY(float degrees) {
         m_sceneFovYDeg = degrees > 1.0f ? degrees : kCameraFovYDegrees;
     }
@@ -2529,7 +2535,7 @@ class WorldRenderer : public IRenderer {
         m_dofEnabled = v;
     }
     bool DofEnabled() const {
-        return m_dofEnabled;
+        return m_dofEnabled || m_physicalCamera.enabled;
     }
     void SetSsrEnabled(bool v) {
         m_ssrEnabled = v;
@@ -3339,16 +3345,18 @@ class WorldRenderer : public IRenderer {
     // fovY is in radians and whose depth maps [near, far] -> [1, 0]
     // (reversed-Z: near maps to depth 1, far to 0, like the old infinite
     // form, whose limit it recovers as far -> infinity).
+    float ActiveFovYDeg() const {
+        if (m_camFovDegOverride)
+            return std::clamp(*m_camFovDegOverride, 1.f, 179.f);
+        return m_physicalCamera.enabled ? m_physicalCamera.verticalFovDeg() : m_sceneFovYDeg;
+    }
     void UpdateCameraAspect(smvk::Extent2D extent) {
         if (extent.width == 0 || extent.height == 0)
             return;
         // The scene's default-camera lens (m_sceneFovYDeg/
         // m_sceneNearClip/m_sceneFarClip, set by the default-camera
         // framing at load), overridden by the TOURMALINE_FOV pin when set.
-        const float fovYDeg = m_camFovDegOverride.has_value()
-                                  ? std::clamp(*m_camFovDegOverride, 1.0f, 179.0f)
-                                  : m_sceneFovYDeg;
-        m_camera.setPerspective(glm::radians(fovYDeg),
+        m_camera.setPerspective(glm::radians(ActiveFovYDeg()),
                                 float(extent.width) / float(extent.height),
                                 m_sceneNearClip,
                                 kMainViewFarPlane);
@@ -3849,6 +3857,7 @@ class WorldRenderer : public IRenderer {
     // camera.default typed field): when the scene carries an authored
     // DEFAULT CAMERA, its perspective lens replaces the App defaults in
     // UpdateCameraAspect (generic framing leaves these untouched).
+    PhysicalCamera m_physicalCamera;
     float m_sceneFovYDeg = kCameraFovYDegrees;
     float m_sceneNearClip = default_near_clip;
     // TOURMALINE_FOV override (degrees): applied over the authored lens
@@ -6106,6 +6115,8 @@ class WorldRenderer : public IRenderer {
     // Effective tonemap exposure: adapted when auto is on, the pass is in
     // the set and the meter is live; manual otherwise.
     float EffectiveExposure() const {
+        if (m_physicalCamera.enabled)
+            return m_physicalCamera.exposure();
         const bool active =
             m_autoExposureEnabled && m_passes.exposure && m_viewportResources.exposure.Valid();
         return active ? m_exposureAdapted : m_manualExposure;
