@@ -22,10 +22,8 @@
 //      content-addressed name matches its actual bytes; an engine
 //      shader source exists.
 //   4. PROVE THE RUNTIME DEPLOYMENT IS USABLE (the launch contract,
-//      headless): the manifest parses + validates, the deployed
-//      catalog FINGERPRINT equals the runtime fold over the [ids]
-//      rows (what GameProject.exe checks through its generated
-//      project.h at boot), every texture/sound row serves its bytes
+//      headless): the pre-cook project.h identities and owners match
+//      the published #ids rows, every VFS asset serves its bytes
 //      through its pak (the sound byte-compares against the checked-in
 //      source), and the scene row resolves + LOADS through the public
 //      clusterLoader seam (the GPU deserialize stays a dev-side
@@ -57,6 +55,7 @@
 #include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
 #include <Engine/Asset/appmanifest.h>
+#include <project_pipeline/project_catalog.h>
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Scene/scene.h>
@@ -215,6 +214,28 @@ int main(int argc, char** argv) {
     Check(!ec, "e2e.sample-copied");
     const fs::path publish = tmp / "publish";
 
+    // A clean checkout contains raw glTF. Follow the same import and
+    // catalog step as GameProject_paks before resolving the .geometry.
+    {
+        const std::string args = "ids --project \"" + proj.string() + "\" --recipe \"" +
+                                 (proj / "game.tourrecipe").string() + "\"";
+        std::string sysErr;
+        const int rc = RunToolCapture(projectExe, args, tmp / "ids.log", sysErr);
+        Check(rc == 0, "e2e.ids-imports-sample");
+        if (rc) {
+            std::ifstream log(tmp / "ids.log");
+            std::cout << sysErr << "\n" << log.rdbuf();
+            return 1;
+        }
+    }
+
+    smvk::project::HeaderMetadata meta;
+    std::string readErr;
+    Check(smvk::project::ReadProjectHeaderMetadata(
+              (proj / "project.h").generic_string(), meta, readErr) &&
+              meta.present && !meta.assets.empty(),
+          "e2e.pre-cook-catalog-present");
+
     // ---- 2) the CONTRIBUTOR build: Project.exe build -----------------
     // (the real CLI + the same subprocess stage adapter a contributor's
     // machine runs — Cook/GiBaker/Pak spawn from the tool's own dir;
@@ -224,8 +245,8 @@ int main(int argc, char** argv) {
     {
         const std::string args = "build --project \"" + proj.string() + "\" --recipe \"" +
                                  (proj / "game.tourrecipe").string() + "\" --publish \"" +
-                                 publish.string() +
-                                 "\" --manifest-name game"; // the tool appends .tapp
+                                 publish.string() + "\" --manifest-name game --header \"" +
+                                 (proj / "project.h").string() + "\"";
         std::string sysErr;
         const int rc = RunToolCapture(projectExe, args, buildLog, sysErr);
         Check(rc == 0, "e2e.build-exit-clean");
@@ -329,25 +350,15 @@ int main(int argc, char** argv) {
     Check(!rt.Registry().Records().empty() && !rt.Manifest().paks.empty(),
           "e2e.release-pointer-loads-records");
 
-    // The compiled-catalog contract, reconstructed from THE REGISTRY's
-    // records (the deployed authority — the paks' own identity tables,
-    // read through the release pointer's listed paks). The compiled
-    // fingerprint must equal the registry's canonical fold, and the
-    // gate's row-by-row proof must pass (GameProject.exe attaches the
-    // same at boot).
+    // Check the independently generated pre-cook inventory. The separate
+    // catalog fixture compiles the headers and exercises the runtime gates.
     {
-        std::vector<app::ProjectRuntime::CompiledAssetDesc> descs;
-        for (const tour::ContentRecord& rec : rt.Registry().Records())
-            descs.push_back({rec.id, rec.kind, rec.path, rec.sceneName});
-        Check(!descs.empty(), "e2e.catalog-rows-present");
-        const uint64_t fold = rt.Registry().RecordFingerprint();
-        Check(fold != 0, "e2e.catalog-fingerprint-folded");
-        std::string aErr;
-        Check(rt.AttachCompiledCatalog(descs.data(), descs.size(), fold, aErr) && aErr.empty() &&
-                  rt.CompiledCatalogAttached(),
-              "e2e.compiled-catalog-attaches");
-        if (!aErr.empty()) {
-            std::cout << "  attach err: " << aErr << "\n";
+        Check(meta.assets.size() == rt.Registry().RecordCount(), "e2e.pre-cook-catalog-size");
+        for (const auto& [id, asset] : meta.assets) {
+            const auto* row = rt.Asset(id);
+            const auto index = asset.pak == "shared" ? 0u : 1u;
+            Check(row && row->path == asset.path && row->pak == rt.ManifestPakName(index),
+                  "e2e.pre-cook-identity-and-owner");
         }
     }
 
@@ -359,10 +370,9 @@ int main(int argc, char** argv) {
         bool readAll = true, sawSound = false, sawTexture = false;
         bool soundMatches = false;
         for (const tour::ContentRecord& row : rt.Registry().Records()) {
-            if (row.kind != smvk::kCatalogKindTexture && row.kind != smvk::kCatalogKindSound &&
-                row.kind != smvk::kCatalogKindShader && row.kind != smvk::kCatalogKindGi) {
-                continue; // scenes/meshes load by identity, not ReadAsset
-            }
+            tour::PakAssetKind kind;
+            if (!tour::CatalogKindToPakKind(row.kind, kind))
+                continue; // scenes and meshes load by identity
             std::string rErr;
             auto bytes = rt.ReadAsset(row.id, rErr);
             if (!bytes || bytes->empty() || !rErr.empty()) {
@@ -515,6 +525,35 @@ int main(int argc, char** argv) {
         Check(!scenes.IsLoaded(h), "e2e.scene-handle-stale-after-remove");
     }
 
+    rtOpt.reset();
+    // Refreshing ids is a prerequisite of cooking. Adding a package must
+    // invalidate old slots without making the next cook impossible.
+    {
+        std::ofstream(proj / "content/bonus.shape") << "shape 1\nkind box\n";
+        std::ofstream(proj / "game.tourrecipe", std::ios::app)
+            << "\n[pak bonus]\noutput bonus.pak\ninclude content/bonus.shape\n";
+        const std::string args = " --project \"" + proj.string() + "\" --recipe \"" +
+                                 (proj / "game.tourrecipe").string() + "\" --header \"" +
+                                 (proj / "project.h").string() + "\"";
+        const auto planContains = [&](const char* value) {
+            const auto bytes = ReadFileBytes(proj / "project_plans.h");
+            return std::string(bytes.begin(), bytes.end()).find(value) != std::string::npos;
+        };
+        Check(planContains("PlansPakCount = 2u"), "e2e.initial-mounts");
+        std::string sysErr;
+        Check(RunToolCapture(projectExe,
+                             "ids" + args + " --pak-dir \"" + publish.string() + "\"",
+                             tmp / "refresh.log",
+                             sysErr) == 0 &&
+                  planContains("PlansPakCount = 0"),
+              "e2e.refresh-invalidates-old-mounts");
+        Check(RunToolCapture(projectExe,
+                             "build" + args + " --publish \"" + publish.string() + "\"",
+                             tmp / "recook.log",
+                             sysErr) == 0 &&
+                  planContains("PlansPakCount = 3u"),
+              "e2e.recook-updates-mounts");
+    }
     fs::remove_all(tmp, ec);
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures ? 1 : 0;

@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,9 +48,57 @@
 #include <artifact_cache/artifact_cache.h>
 #include <artifact_cache/assetdb.h>
 
+#include <Engine/Asset/appmanifest.h>
+#include <Engine/Asset/content_registry.h>
 #include <Engine/Asset/tour.h>
 
 namespace {
+
+// Keep ids, explain and the compiled plans on the same release even when
+// the publish directory contains older generations or other projects.
+struct SelectedRelease {
+    smvk::AppManifest manifest;
+    tour::ContentRegistry registry;
+
+    bool Load(const std::filesystem::path& dir,
+              const std::string& recipe,
+              const std::string& manifestName,
+              std::string& err) {
+        const auto stem =
+            manifestName.empty() ? std::filesystem::path(recipe).stem().string() : manifestName;
+        const auto pointer = dir / (stem + ".tapp");
+        if (!std::filesystem::exists(pointer))
+            return true;
+        if (!smvk::LoadAppManifest(pointer.generic_string(), manifest, err))
+            return false;
+        for (const auto& file : manifest.paks)
+            if (!registry.DiscoverPak(file, (dir / file).generic_string(), err))
+                return false;
+        return true;
+    }
+
+    const tour::ContentRegistry* Records() const {
+        return manifest.paks.empty() ? nullptr : &registry;
+    }
+
+    bool Matches(const smvk::project::ProjectCatalog& catalog) const {
+        if (manifest.paks.size() != catalog.paks.size() ||
+            registry.RecordFingerprint() != smvk::project::CatalogFingerprintOf(catalog))
+            return false;
+        // The identity fingerprint deliberately omits ownership.
+        std::map<std::string, std::string> owners;
+        for (size_t i = 0; i < catalog.paks.size(); ++i)
+            owners.emplace(catalog.paks[i].first, manifest.paks[i]);
+        for (const auto& bucket : catalog.Buckets())
+            for (const auto& asset : bucket.entries) {
+                const auto* row = registry.Find(asset.id);
+                const auto owner = owners.find(asset.pak);
+                if (!row || owner == owners.end() || row->pak != owner->second)
+                    return false;
+            }
+        return true;
+    }
+};
 
 int Usage(const char* prog) {
     std::cout << "Usage: " << (prog ? prog : "Project.exe") << " <command> [flags]\n"
@@ -67,6 +116,7 @@ int Usage(const char* prog) {
               << "         ownership, mount order) — NO stage runs\n"
               << "  ids    --project <dir> --recipe <file.tourrecipe>\n"
               << "         [--header <out>] [--deps <depfile>] [--pak-dir <dir>]\n"
+              << "         [--manifest-name <name>]\n"
               << "         [--stamp]\n"
               << "         the content-as-code generation: ensure the content\n"
               << "         ids in the ASSET DATABASE (assets.db — the one\n"
@@ -94,7 +144,7 @@ int Usage(const char* prog) {
               << "         report every imported source: current, or why not\n"
               << "  explain --project <dir> --recipe <file.tourrecipe>\n"
               << "          --id <0xhex id | project-relative path>\n"
-              << "         [--pak-dir <dir>] [--header <project.h>]\n"
+              << "         [--pak-dir <dir>] [--header <project.h>] [--manifest-name <name>]\n"
               << "         PROVENANCE + stale causes for one asset: identity\n"
               << "         (id/symbol/kind/guid), ownership (the pak + its\n"
               << "         declared dependencies), deployment (the published\n"
@@ -519,8 +569,10 @@ int main(int argc, const char* argv[]) {
             return 1;
         }
         std::vector<smvk::project::PakFingerprint> pakPrints;
-        if (!smvk::project::DiscoverPakFingerprints(
-                effectivePakDir, catalog, assetPrints, prev, pakPrints, err)) {
+        SelectedRelease release;
+        if (!release.Load(effectivePakDir, recipeFile, manifestName, err) ||
+            !smvk::project::DiscoverPakFingerprints(
+                effectivePakDir, catalog, assetPrints, prev, pakPrints, err, release.Records())) {
             std::cerr << err << "\n";
             return 1;
         }
@@ -557,7 +609,17 @@ int main(int argc, const char* argv[]) {
             const std::filesystem::path plansPath =
                 std::filesystem::path(header).parent_path() / "project_plans.h";
             std::string plansText;
-            if (!smvk::project::EmitPlansHeader(catalog, effectivePakDir, plansText, err)) {
+            // The ids step precedes the cook. After a recipe change the
+            // previous release cannot supply slots for the new catalog.
+            if (release.Records() && !release.Matches(catalog)) {
+                std::printf("[ids] catalog changed, recook to refresh the mesh plans\n");
+                plansText = smvk::project::EmptyPlansHeader();
+            } else if (!smvk::project::EmitPlansHeader(catalog,
+                                                       effectivePakDir,
+                                                       plansText,
+                                                       err,
+                                                       release.Records() ? &release.manifest.paks
+                                                                         : nullptr)) {
                 std::cerr << err << "\n";
                 return 1;
             }
@@ -595,9 +657,11 @@ int main(int argc, const char* argv[]) {
             d << " \\\n  " << esc(p.DerivedDataDir() + "/assets.db");
             d << "\n";
         }
-        std::cout << "Content ids: " << catalog.scenes.size() << " scene(s), "
-                  << catalog.textures.size() << " texture(s), " << catalog.meshes.size()
-                  << " mesh(es), " << catalog.sounds.size() << " sound(s)\n"
+        std::cout << "Content ids:";
+        for (const auto& bucket : catalog.Buckets())
+            if (!bucket.entries.empty())
+                std::cout << " " << bucket.ns << "=" << bucket.entries.size();
+        std::cout << "\n"
                   << "  generation " << stamp.generation
                   << " (content fnv1a64:" << stamp.contentHash << ")"
                   << (stampRefresh ? " [forced]" : "") << "\n";
@@ -761,16 +825,6 @@ int main(int argc, const char* argv[]) {
         // retired table.
         const smvk::project::CatalogEntry* active = nullptr;
         const smvk::project::CatalogEntry* retired = nullptr;
-        const auto bucketOf =
-            [&](const std::string& kind) -> const std::vector<smvk::project::CatalogEntry>& {
-            if (kind == "scene")
-                return catalog.scenes;
-            if (kind == "texture")
-                return catalog.textures;
-            if (kind == "mesh")
-                return catalog.meshes;
-            return catalog.sounds;
-        };
         {
             uint64_t wantId = 0;
             bool byId = false;
@@ -782,8 +836,8 @@ int main(int argc, const char* argv[]) {
                 } catch (...) {
                 }
             }
-            for (const char* kind : {"scene", "texture", "mesh", "sound"}) {
-                for (const auto& e : bucketOf(kind)) {
+            for (const auto& bucket : catalog.Buckets()) {
+                for (const auto& e : bucket.entries) {
                     if ((byId && e.id == wantId) || (!byId && e.path == explainTarget)) {
                         active = &e;
                         break;
@@ -799,6 +853,9 @@ int main(int argc, const char* argv[]) {
                 }
             }
         }
+        // A replacement may reuse a retired path while keeping a new ID.
+        if (active)
+            retired = nullptr;
         if (!active && !retired) {
             std::cerr << "explain: no asset matches '" << explainTarget
                       << "' (active or retired) under the"
@@ -914,8 +971,10 @@ int main(int argc, const char* argv[]) {
         }
         // Deployment: the owning pak's published file + cook state.
         std::vector<smvk::project::PakFingerprint> pakPrints;
-        if (!smvk::project::DiscoverPakFingerprints(
-                effectivePakDir, catalog, prints, prev, pakPrints, err)) {
+        SelectedRelease release;
+        if (!release.Load(effectivePakDir, recipeFile, manifestName, err) ||
+            !smvk::project::DiscoverPakFingerprints(
+                effectivePakDir, catalog, prints, prev, pakPrints, err, release.Records())) {
             std::cerr << "pak discovery: " << err << "\n";
             return 1;
         }

@@ -15,6 +15,7 @@
 
 #include <artifact_cache/artifact_cache.h> // HashBytes (the name digests)
 
+#include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Utils/shader_library.h>
 
@@ -23,24 +24,6 @@ namespace app {
 namespace {
 
 namespace fs = std::filesystem;
-
-// <stem>-<16 lowercase hex>.pak — the content-addressed naming the
-// recipe build's publish pass writes (build_pipeline.cpp). Returns
-// the digest token or "" for a plain (legacy) name.
-std::string DigestInName(const std::string& fileName) {
-    const std::string ext = ".pak";
-    if (fileName.size() <= ext.size() ||
-        fileName.compare(fileName.size() - ext.size(), ext.size(), ext) != 0)
-        return {};
-    const size_t dash = fileName.rfind('-');
-    if (dash == std::string::npos || fileName.size() - dash - 1 - ext.size() != 16)
-        return {};
-    const std::string digest = fileName.substr(dash + 1, fileName.size() - dash - 1 - ext.size());
-    for (char c : digest)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
-            return {}; // not a digest shape (a plain name with dashes)
-    return digest;
-}
 
 std::vector<uint8_t> ReadAllBytes(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
@@ -94,7 +77,7 @@ bool ValidatePakFile(const std::string& pakPath, std::string& err) {
     // parked under the expected name fails even though its own image
     // is internally valid).
     const std::string name = fs::path(pakPath).filename().generic_string();
-    const std::string digest = DigestInName(name);
+    const std::string digest = tour::PakContentDigest(name);
     if (!digest.empty()) {
         const std::string actual = smvk::cache::HashBytes(image.data(), image.size());
         if (actual != digest) {

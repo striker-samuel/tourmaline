@@ -102,14 +102,11 @@ struct PakStageArgs {
     // The artifact-cache store root (see CookStageArgs::registryDir).
     std::string registryDir;
     // The multi-pak ownership surface (the resolved plan's tables):
-    // contentSet = the VFS paths an ASSET-ONLY pak embeds directly as
-    // Texture/Sound blobs (no scene, no clusters — the shared-texture
-    // pak); excludeVfs = VFS texture/sound paths a DEPENDENCY pak owns
-    // (this pak's serializer skips them; the materials keep their refs
-    // and resolve cross-pak through the mounted backends at runtime).
+    // Both scene and asset-only packages embed their own explicit VFS
+    // claims. The serializer skips paths owned by dependencies.
     std::vector<std::string> contentSet;
     std::vector<std::string> excludeVfs;
-    // The SOUND-ID map (the [ids] table slice for the sounds the plan
+    // The SOUND-ID map (the #ids table slice for the sounds the plan
     // owns): authored sound assetPath -> stable 0x4xxx content id. The
     // pak stage stamps the ids into the cooked scene's audio section;
     // an EMPTY map (a plan with no sound assets) is the bare-cook

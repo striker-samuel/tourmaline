@@ -2051,6 +2051,21 @@ std::string PakLayoutFingerprint(const PakReader& reader) {
     return Fnva64Hex(c);
 }
 
+std::string PakContentDigest(const std::string& fileName) {
+    const std::string ext = ".pak";
+    if (fileName.size() <= ext.size() ||
+        fileName.compare(fileName.size() - ext.size(), ext.size(), ext) != 0)
+        return {};
+    const size_t dash = fileName.rfind('-');
+    if (dash == std::string::npos || fileName.size() - dash - 1 - ext.size() != 16)
+        return {};
+    const std::string digest = fileName.substr(dash + 1, fileName.size() - dash - 1 - ext.size());
+    for (char c : digest)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return {}; // not a digest shape (a plain name with dashes)
+    return digest;
+}
+
 std::string FoldPakLayouts(const std::string* pakNames,
                            const std::string* pakFingerprints,
                            size_t pakCount) {
@@ -2059,7 +2074,14 @@ std::string FoldPakLayouts(const std::string* pakNames,
     AppendFpU64(c, uint64_t(pakCount));
     c += "\n";
     for (size_t i = 0; i < pakCount; ++i) {
-        c += pakNames[i];
+        // The publish digest identifies bytes, not a physical layout.
+        // Keep the output name and mount order significant across recooks.
+        const std::string& file = pakNames[i];
+        const std::string digest = PakContentDigest(file);
+        if (digest.empty())
+            c += file;
+        else
+            c.append(file, 0, file.rfind('-')).append(".pak");
         c += " ";
         c += pakFingerprints[i];
         c += "\n";

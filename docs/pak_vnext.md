@@ -85,23 +85,21 @@ until the pager replaces the preload path.
   INDEX + the family's BASE pak SLOT + the .geometry identity. The
   SMPA slots ARE the stable page addresses; the plan never carries a
   TOC position, a runtime path join, or the mesh-plan join itself.
-- **The private `project_plans.h`** (`EmitPlansHeader`, wired into
-  the ids pass + the build re-stamp — the strict mode's
-  cook-precedes-plan-generation order): one `MeshPlanRef` constant
-  per mesh asset + `PlansPakCount` + `PlansLayoutHash`. PRIVATE by
-  design — never the game-facing `project.h`; the game includes it
-  only at plan-driven call sites. Empty form on fresh trees (the
-  gate refuses any deployed pak against `PlansPakCount 0`);
-  inconsistent publishes and unknown families fail the generation
-  loudly.
-- **The layout hash** — ONE shared fold (`PakLayoutFingerprint` +
-  `FoldPakLayouts`, engine-side so the generator and the gate can
-  never drift): the pak list (mount order + names) + each pak's slot
-  table (slot, kind, codec flags, length, path hash — SLOT order) +
-  the cooked mesh-plan join verbatim. **Content bytes are excluded**
-  (the per-page contentCrc owns them): a payload-only redeploy with
-  an unchanged layout needs NO recompile — the acceptance contract.
-  Length/slot/kind/join changes move it — rebuild the game.
+- **The private `project_plans.h`** contains one `MeshPlanRef` per mesh
+  plus `PlansPakCount` and `PlansLayoutHash`. The build checks every
+  published package and its mesh slots before replacing the `.tapp`,
+  including when no header was requested. Both
+  `Project ids` and `Project explain` select the recipe's `.tapp` in `--pak-dir`. Use
+  `--manifest-name` for a custom release name. A fresh project or a
+  change to catalog identities or ownership produces an empty plan
+  until the next cook. A missing listed file fails the refresh.
+- **The layout hash** uses the same `PakLayoutFingerprint` and
+  `FoldPakLayouts` functions in the generator and runtime. It covers
+  mount order, package names, slot tables (slot, kind, codec flags,
+  length and path hash in slot order) and the cooked mesh plan.
+  The fold strips the publication digest from `<stem>-<digest>.pak`
+  so a payload-only update with unchanged layout needs no recompile.
+  The publisher verifies every stored page CRC before committing.
 - **The fail-closed gate** — `ProjectRuntime::AttachCompiledPlans(
   PlansPakCount, PlansLayoutHash)`: opens every manifest pak through
   the light mount, folds, compares. A count or fold mismatch is a

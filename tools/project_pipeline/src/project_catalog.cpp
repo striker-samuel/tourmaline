@@ -28,6 +28,7 @@
 
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/audiograph.h>
+#include <Engine/Asset/content_registry.h>
 #include <Engine/Asset/navmesh.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/pak_pager.h>
@@ -748,36 +749,34 @@ bool GenerateProjectCatalog(const Project& project,
     return true;
 }
 
-// The catalog IDENTITY fingerprint (the shared fold, appmanifest.h's
-// ComputeCatalogFingerprint): over the entries in EMISSION order
-// (bucket order: scenes, textures, meshes, sounds, shaders, gi;
-// id-sorted within - exactly what the header's Assets array and the
-// registry's records both enumerate), folding (id, kind byte, path)
-// — IDENTITY ONLY, no package addressing. The SAME implementation
-// the deployment half uses - one fold, no drift between the
-// compiled and deployed sides.
+std::array<ProjectCatalog::Bucket, 11> ProjectCatalog::Buckets() const {
+    // Match ContentRegistry::RecordFingerprint (ascending kind, then id).
+    return {{
+        {kCatalogKindScene, "Scene", "scenes", "SCENE", scenes},
+        {kCatalogKindMesh, "Mesh", "meshes", "MESH", meshes},
+        {kCatalogKindShape, "Shape", "shapes", "SHAPE", shapes},
+        {kCatalogKindTexture, "Texture", "textures", "TEXTURE", textures},
+        {kCatalogKindShader, "Shader", "shaders", "SHADER", shaders},
+        {kCatalogKindSpriteSet, "SpriteSet", "spritesets", "SPRITESET", spritesets},
+        {kCatalogKindGi, "Gi", "gi", "GI", gi},
+        {kCatalogKindSound, "Sound", "sounds", "SOUND", sounds},
+        {kCatalogKindAudioGraph, "AudioGraph", "audiographs", "AUDIOGRAPH", audiographs},
+        {kCatalogKindStateMachine, "StateMachine", "statemachines", "STATEMACHINE", statemachines},
+        {kCatalogKindNavMesh, "NavMesh", "navmeshes", "NAVMESH", navmeshes},
+    }};
+}
+
+// Identity excludes deployment details such as package filenames and slots.
 uint64_t CatalogFingerprintOf(const ProjectCatalog& c) {
     std::vector<uint64_t> ids;
     std::vector<uint8_t> kinds;
     std::vector<const char*> paths;
-    const auto push = [&](const std::vector<CatalogEntry>& entries, uint8_t kind) {
-        for (const CatalogEntry& e : entries) {
+    for (const auto& bucket : c.Buckets())
+        for (const CatalogEntry& e : bucket.entries) {
             ids.push_back(e.id);
-            kinds.push_back(kind);
+            kinds.push_back(bucket.kind);
             paths.push_back(e.path.c_str());
         }
-    };
-    push(c.scenes, smvk::kCatalogKindScene);
-    push(c.meshes, smvk::kCatalogKindMesh);
-    push(c.shapes, smvk::kCatalogKindShape);
-    push(c.textures, smvk::kCatalogKindTexture);
-    push(c.shaders, smvk::kCatalogKindShader);
-    push(c.spritesets, smvk::kCatalogKindSpriteSet);
-    push(c.gi, smvk::kCatalogKindGi);
-    push(c.sounds, smvk::kCatalogKindSound);
-    push(c.audiographs, smvk::kCatalogKindAudioGraph);
-    push(c.statemachines, smvk::kCatalogKindStateMachine);
-    push(c.navmeshes, smvk::kCatalogKindNavMesh);
     return smvk::ComputeCatalogFingerprint(ids.data(), kinds.data(), paths.data(), ids.size());
 }
 
@@ -1062,23 +1061,14 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
     }
     os << "};\n\n"
        << "// The asset KIND enum - the values are an ABI (the runtime's\n"
-       << "// catalog-fingerprint fold + the .tapp validation agree on\n"
-       << "// these bytes; zero is Nil, gaps are reserved).\n"
+       << "// fingerprint and the pak identity tables use these bytes).\n"
+       << "// Zero is Nil. Gaps are reserved.\n"
        << "enum class AssetKind : std::uint8_t {\n";
     // Enum labels are also a two-column collection: align their '='.
-    EmitAlignedRows(os,
-                    {{"Nil", "= 0,"},
-                     {"Scene", "= 10,"},
-                     {"Mesh", "= 20,"},
-                     {"Shape", "= 21,"},
-                     {"Texture", "= 41,"},
-                     {"Shader", "= 42,"},
-                     {"SpriteSet", "= 43,"},
-                     {"Gi", "= 63,"},
-                     {"Sound", "= 100,"},
-                     {"AudioGraph", "= 101,"},
-                     {"StateMachine", "= 121,"},
-                     {"NavMesh", "= 122,"}});
+    std::vector<std::vector<std::string>> kindRows{{"Nil", "= 0,"}};
+    for (const auto& bucket : c.Buckets())
+        kindRows.push_back({bucket.type, "= " + std::to_string(bucket.kind) + ","});
+    EmitAlignedRows(os, kindRows);
     os << "};\n\n"
        << "// The FLAT TYPED CATALOG: plain compile-time POD records -\n"
        << "// no startup strings, no maps, no runtime discovery table.\n"
@@ -1105,17 +1095,8 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
                                     "\"" + CppStr(e.path) + "\",",
                                     "\"\"},"});
             };
-        addRows(c.scenes, "scenes", "Scene");
-        addRows(c.meshes, "meshes", "Mesh");
-        addRows(c.shapes, "shapes", "Shape");
-        addRows(c.textures, "textures", "Texture");
-        addRows(c.shaders, "shaders", "Shader");
-        addRows(c.spritesets, "spritesets", "SpriteSet");
-        addRows(c.gi, "gi", "Gi");
-        addRows(c.sounds, "sounds", "Sound");
-        addRows(c.audiographs, "audiographs", "AudioGraph");
-        addRows(c.statemachines, "statemachines", "StateMachine");
-        addRows(c.navmeshes, "navmeshes", "NavMesh");
+        for (const auto& bucket : c.Buckets())
+            addRows(bucket.entries, bucket.ns, bucket.type);
         EmitAlignedRows(os, rows);
     }
     os << "};\n\n"
@@ -1128,25 +1109,13 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
         for (const CatalogEntry& e : entries)
             os << "    std::string_view(\"" << CppStr(e.symbol) << "\"),\n";
     };
-    emitSymbols(c.scenes);
-    emitSymbols(c.meshes);
-    emitSymbols(c.shapes);
-    emitSymbols(c.textures);
-    emitSymbols(c.shaders);
-    emitSymbols(c.spritesets);
-    emitSymbols(c.gi);
-    emitSymbols(c.sounds);
-    emitSymbols(c.audiographs);
-    emitSymbols(c.statemachines);
-    emitSymbols(c.navmeshes);
+    for (const auto& bucket : c.Buckets())
+        emitSymbols(bucket.entries);
     os << "};\n\n"
        << "// The catalog identity fingerprint: FNV-1a64 over the rows'\n"
        << "// stable identity in emission order (appmanifest.h's\n"
-       << "// ComputeCatalogFingerprint - the exact fold). The .tapp\n"
-       << "// deployment manifest carries the same fold over its [ids]\n"
-       << "// rows; ProjectRuntime::AttachCompiledCatalog compares them,\n"
-       << "// so a compiled game and its deployed content can never\n"
-       << "// silently disagree.\n"
+       << "// ComputeCatalogFingerprint). ProjectRuntime::AttachCompiledCatalog\n"
+       << "// compares these rows with the selected packages' #ids tables.\n"
        << "inline constexpr std::uint64_t CatalogFingerprint = 0x" << std::hex
        << CatalogFingerprintOf(c) << std::dec << "ULL;\n\n"
        << "// Compile-time lookup over the flat table (a constexpr\n"
@@ -1357,9 +1326,8 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
        << "//\n"
        << "// Machine-readable build metadata - a COMMENT, never coded\n"
        << "// against (the compiler ignores it; the Tourmaline tools\n"
-       << "// read it). The generator's incremental cache: the last\n"
-       << "// generation's fingerprints live here, so a refresh rehashes\n"
-       << "// only what mtime+size say moved. An unknown version reads\n"
+       << "// read it). Every refresh hashes the files. The metadata\n"
+       << "// records the previous results. An unknown version reads\n"
        << "// as absent (a fresh scan, never a stale-cache reuse).\n"
        << "//\n"
        << "// generator generation=" << stamp.generation << " timestamp=" << stamp.timestamp << "\n"
@@ -1513,26 +1481,58 @@ bool CollectNodeSchemas(const std::string& projectRoot,
     return true;
 }
 
+std::string EmptyPlansHeader() {
+    return "// Generated by Tourmaline (Project.exe ids). Do not"
+           " edit.\n"
+           "// THE COMPILED STATIC PLANS - PRIVATE (never the"
+           " game-facing project.h; see Engine/Asset/asset_plan.h).\n"
+           "// No matching cook yet: the empty form. The first"
+           " <Name>_paks build fills it; the runtime gate refuses"
+           " any deployed pak against it until then.\n"
+           "#pragma once\n\n"
+           "#include <Engine/Asset/asset_plan.h>\n\n"
+           "namespace project::plans {\n"
+           "inline constexpr std::uint32_t PlansPakCount = 0;\n"
+           "inline constexpr const char* PlansLayoutHash = \"\";\n"
+           "} // namespace project::plans\n";
+}
+
 bool EmitPlansHeader(const ProjectCatalog& c,
                      const std::string& pakDir,
                      std::string& text,
-                     std::string& err) {
+                     std::string& err,
+                     const std::vector<std::string>* publishedFiles) {
     namespace fs = std::filesystem;
     text.clear();
-    // Open every manifest pak (the light SMP8 mount — no blob bytes;
-    // the TOC + the mesh plan only).
+    if (publishedFiles && publishedFiles->size() != c.paks.size()) {
+        err = "the published pak count differs from the resolved plan";
+        return false;
+    }
+    // Logical IDs select the mesh owner. The runtime checks the layout
+    // against the actual filenames in the release pointer, in mount order.
+    std::vector<std::string> pakNames;
     std::vector<std::string> pakFingerprints;
     std::vector<std::optional<tour::PakReader>> readers;
     size_t present = 0;
-    for (const auto& [pakId, pakFile] : c.paks) {
-        (void)pakId;
-        const fs::path path = fs::path(pakDir) / pakFile;
+    for (size_t i = 0; i < c.paks.size(); ++i) {
+        const auto& file = publishedFiles ? (*publishedFiles)[i] : c.paks[i].second;
+        pakNames.push_back(file);
+        const fs::path path = fs::path(pakDir) / file;
         std::string oerr;
         auto reader = tour::PakReader::OpenFile(path.generic_string(), oerr);
         if (reader) {
             ++present;
-            pakFingerprints.push_back(tour::PakLayoutFingerprint(*reader));
+            try {
+                pakFingerprints.push_back(tour::PakLayoutFingerprint(*reader));
+            } catch (const std::exception& ex) {
+                err = "cannot read the layout of pak '" + file + "': " + ex.what();
+                return false;
+            }
         } else {
+            if (publishedFiles) {
+                err = "cannot open published pak '" + file + "': " + oerr;
+                return false;
+            }
             pakFingerprints.emplace_back();
         }
         readers.push_back(std::move(reader));
@@ -1548,19 +1548,7 @@ bool EmitPlansHeader(const ProjectCatalog& c,
         // A fresh tree before the first build: the EMPTY header. The
         // gate refuses any deployed pak against PlansPakCount 0 —
         // fail-closed by construction.
-        text = "// Generated by Tourmaline (Project.exe ids). Do not"
-               " edit.\n"
-               "// THE COMPILED STATIC PLANS - PRIVATE (never the"
-               " game-facing project.h; see Engine/Asset/asset_plan.h).\n"
-               "// No published paks yet: the empty form. The first"
-               " <Name>_paks build fills it; the runtime gate refuses"
-               " any deployed pak against it until then.\n"
-               "#pragma once\n\n"
-               "#include <Engine/Asset/asset_plan.h>\n\n"
-               "namespace project::plans {\n"
-               "inline constexpr std::uint32_t PlansPakCount = 0;\n"
-               "inline constexpr const char* PlansLayoutHash = \"\";\n"
-               "} // namespace project::plans\n";
+        text = EmptyPlansHeader();
         return true;
     }
     // The per-mesh plan constants: id-sorted (the catalog's
@@ -1579,8 +1567,7 @@ bool EmitPlansHeader(const ProjectCatalog& c,
        << "// + the family's BASE pak slot + the .geometry identity.\n"
        << "// The layout hash folds every assumption the compiled\n"
        << "// reads make (pak list, slot tables, the mesh-plan join)\n"
-       << "// - content bytes are NOT part of it: a payload-only\n"
-       << "// redeploy with an unchanged layout needs NO recompile.\n"
+       << "// excluding the content digests in published filenames.\n"
        << "// The runtime gate (ProjectRuntime::AttachCompiledPlans)\n"
        << "// compares the DEPLOYED paks against it and FAILS CLOSED.\n"
        << "#pragma once\n\n"
@@ -1592,7 +1579,7 @@ bool EmitPlansHeader(const ProjectCatalog& c,
     for (const auto& [pakId, pakFile] : c.paks)
         pakIds.push_back(pakId);
     const std::string layoutHash =
-        tour::FoldPakLayouts(pakIds.data(), pakFingerprints.data(), pakIds.size());
+        tour::FoldPakLayouts(pakNames.data(), pakFingerprints.data(), pakNames.size());
     os << "inline constexpr const char* PlansLayoutHash = \"" << layoutHash << "\";\n\n";
     for (const CatalogEntry& e : meshes) {
         // The mesh's pak (mount index) — the catalog row names the
@@ -1621,10 +1608,14 @@ bool EmitPlansHeader(const ProjectCatalog& c,
         }
         const tour::PakTocEntry* base = nullptr;
         for (const tour::PakMeshPlanMember& m : members) {
-            if (m.lodIndex != 0)
-                continue;
-            base = reader.Find(tour::PakAssetKind::Mesh, m.tocPath);
-            break;
+            const auto* page = reader.Find(tour::PakAssetKind::Mesh, m.tocPath);
+            if (!page || page->size == 0) {
+                err = "the mesh plan for '" + e.path + "' references missing mesh '" + m.tocPath +
+                      "' in pak '" + e.pak + "'";
+                return false;
+            }
+            if (m.lodIndex == 0 && !base)
+                base = page;
         }
         if (!base) {
             err = "the mesh asset '" + e.symbol + "' (" + e.path +
@@ -1729,10 +1720,10 @@ bool CollectAssetFingerprints(const Project& project,
         }
         return true;
     };
-    return add(catalog.scenes) && add(catalog.textures) && add(catalog.meshes) &&
-           add(catalog.sounds) && add(catalog.shaders) && add(catalog.audiographs) &&
-           add(catalog.spritesets) && add(catalog.statemachines) && add(catalog.navmeshes) &&
-           add(catalog.shapes);
+    for (const auto& bucket : catalog.Buckets())
+        if (!add(bucket.entries))
+            return false;
+    return true;
 }
 
 bool DiscoverPakFingerprints(const std::string& pakDir,
@@ -1740,7 +1731,8 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
                              const std::vector<AssetFingerprint>& assets,
                              const HeaderMetadata& prev,
                              std::vector<PakFingerprint>& out,
-                             std::string& err) {
+                             std::string& err,
+                             const tour::ContentRegistry* release) {
     err.clear();
     out.clear();
     // 1) the LIVE pak set: every published pak's OWN "#ids" identity
@@ -1752,7 +1744,10 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
     //    fails its light mount or carries no table names nothing
     //    (not ours / legacy — the fallback paths stay).
     std::map<uint64_t, std::string> pakFileByAssetId;
-    {
+    if (release) {
+        for (const auto& row : release->Records())
+            pakFileByAssetId.emplace(row.id, row.pak);
+    } else {
         std::error_code ec;
         const fs::path dir(pakDir);
         if (fs::exists(dir, ec)) {
@@ -1812,7 +1807,7 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
             }
         }
         // Fallback: a pre-content-addressing plain output name.
-        if (f.file.empty() && !outputFile.empty()) {
+        if (!release && f.file.empty() && !outputFile.empty()) {
             std::error_code ec;
             if (fs::is_regular_file(fs::path(pakDir) / fs::path(outputFile), ec))
                 f.file = outputFile;

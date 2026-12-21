@@ -85,6 +85,7 @@ bool ProcessAlive(unsigned long long pid) {
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/cluster_serializer.h>
+#include <Engine/Asset/content_registry.h>
 #include <Engine/Asset/ktx_decode.h>
 #include <Engine/Asset/mesh_preparation_policy.h>
 #include <Engine/Asset/pak.h>
@@ -653,11 +654,7 @@ bool ExecuteBuildPlan(const Project& project,
     std::map<std::string, std::string> vfsOwner; // path -> pak id
     for (const PlanPak& pak : plan.paks)
         for (const PlanAsset& asset : pak.assets)
-            if (asset.kind == PlanAssetKind::Texture || asset.kind == PlanAssetKind::BakeFile ||
-                asset.kind == PlanAssetKind::Sound || asset.kind == PlanAssetKind::Shader ||
-                asset.kind == PlanAssetKind::AudioGraph || asset.kind == PlanAssetKind::SpriteSet ||
-                asset.kind == PlanAssetKind::StateMachine || asset.kind == PlanAssetKind::NavMesh ||
-                asset.kind == PlanAssetKind::Shape)
+            if (asset.kind != PlanAssetKind::Geometry)
                 vfsOwner[asset.path] = pak.id;
 
     // The staged set: every pak writes under publish/.staging/ with its
@@ -736,16 +733,13 @@ bool ExecuteBuildPlan(const Project& project,
             }
             stage.mapFile = mapPath.generic_string();
         }
-        // Pack the derived companion alongside its owning geometry.
-        // Generated paths never enter authored include ownership/catalogs.
-        if (pak.scene.empty()) {
-            // ASSET-ONLY pak (the recipe spec's shared package): the
-            // owned VFS assets embed directly as Texture blobs — no
-            // scene, no clusters. (The resolver rejects Geometry claims
-            // on scene-less paks: meshes are cluster-internal.)
-            for (const PlanAsset& asset : pak.assets)
+        // Geometry is carried by the scene's mesh plan. All other
+        // explicit claims need bytes, including scene-owned assets that
+        // no draw or emitter happens to reference.
+        for (const PlanAsset& asset : pak.assets)
+            if (asset.kind != PlanAssetKind::Geometry)
                 stage.contentSet.push_back(asset.path);
-        } else {
+        if (!pak.scene.empty()) {
             if (pak.sceneArtifacts.empty()) {
                 err = "[Pak " + pak.id +
                       "] the scene pak has no root"
@@ -767,11 +761,6 @@ bool ExecuteBuildPlan(const Project& project,
                                                         : fs::path(options.sceneSnapshot))
                              .lexically_normal()
                              .generic_string();
-            // Authored shape assets are VFS-addressable and may be
-            // owned by a scene pak (not just asset-only packages).
-            for (const PlanAsset& asset : pak.assets)
-                if (asset.kind == PlanAssetKind::Shape)
-                    stage.contentSet.push_back(asset.path);
             stage.levelName = options.levelName;
             stage.registryDir = options.registryDir;
             // The sound-id table (the pre-stage catalog ensure above):
@@ -790,13 +779,7 @@ bool ExecuteBuildPlan(const Project& project,
                 if (!depIds.count(other.id))
                     continue;
                 for (const PlanAsset& asset : other.assets)
-                    if (asset.kind == PlanAssetKind::Texture ||
-                        asset.kind == PlanAssetKind::BakeFile ||
-                        asset.kind == PlanAssetKind::Sound || asset.kind == PlanAssetKind::Shader ||
-                        asset.kind == PlanAssetKind::AudioGraph ||
-                        asset.kind == PlanAssetKind::SpriteSet ||
-                        asset.kind == PlanAssetKind::StateMachine ||
-                        asset.kind == PlanAssetKind::NavMesh || asset.kind == PlanAssetKind::Shape)
+                    if (asset.kind != PlanAssetKind::Geometry)
                         stage.excludeVfs.push_back(asset.path);
             }
         }
@@ -818,32 +801,20 @@ bool ExecuteBuildPlan(const Project& project,
             return false;
         }
         // ---- OWNERSHIP POLICING (RES-04 at the pack boundary) ----------
-        // Re-open the written pak and verify its VFS-addressable TOC
-        // (Texture + Sound kinds) never carries a path another pak owns
+        // Verify that no VFS-addressable entry carries a path another pak owns
         // — with the excludes above a dependency-owned path cannot
         // embed, so a hit here is an undeclared cross-pak reference (the
         // author referenced shared content without the depends edge) or
         // a packer regression. Either way the build fails BEFORE
         // publication, never ships a duplicate.
         {
-            std::ifstream in(stage.outPak, std::ios::binary);
-            std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)),
-                                       std::istreambuf_iterator<char>());
             std::string perr;
-            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), perr);
+            auto reader = tour::PakReader::OpenFile(stage.outPak, perr);
             if (!reader) {
                 err = "[Pak " + pak.id + "] policing open failed: " + perr;
                 return false;
             }
-            const tour::PakAssetKind policeKinds[8] = {tour::PakAssetKind::Texture,
-                                                       tour::PakAssetKind::Sound,
-                                                       tour::PakAssetKind::Shader,
-                                                       tour::PakAssetKind::AudioGraph,
-                                                       tour::PakAssetKind::SpriteSet,
-                                                       tour::PakAssetKind::StateMachine,
-                                                       tour::PakAssetKind::NavMesh,
-                                                       tour::PakAssetKind::Shape};
-            for (const tour::PakAssetKind kind : policeKinds)
+            for (const tour::PakAssetKind kind : tour::kPakVfsKinds)
                 for (const tour::PakTocEntry* e : reader->BlobsOfKind(kind)) {
                     auto ownerIt = vfsOwner.find(e->path);
                     if (ownerIt != vfsOwner.end() && ownerIt->second != pak.id) {
@@ -856,54 +827,51 @@ bool ExecuteBuildPlan(const Project& project,
                         return false;
                     }
                 }
-            // ---- THE PER-PAK IDENTITY TABLE (the "#ids" registry
-            // blob) — the consolidated content architecture's
-            // discovery lane: the pak carries its OWN identity rows
-            // (the .tapp [ids] successor), appended POST-COOK through
-            // the append-grow lane. The ids/kinds/paths come from the
-            // catalog THIS build generated (one owner per asset — the
-            // same policing above), the scene rows' cooked names from
-            // the just-written pak itself (ListPakScenes — the join
-            // the manifest records; a multi-scene pak leaves the name
-            // empty and rides the single-scene inference). STABLE
-            // SLOTS are preserved across appends (the compiled plans'
-            // addressing keeps working — project_plans.h re-folds from
-            // the FINAL paks below, so the layout contract stays
-            // consistent), and the publish pass hashes the APPENDED
-            // bytes: the content-addressed name covers the identity
-            // table too.
+            // Prove the reverse direction too: every byte-addressable
+            // catalog claim must exist in its owner. Scene and mesh keys
+            // use the cooked scene name and mesh plan, respectively.
             {
-                std::vector<::tour::PakAssetIdRow> rows;
-                const auto addRows = [&](const std::vector<CatalogEntry>& entries) -> bool {
-                    for (const CatalogEntry& e : entries) {
+                std::vector<tour::PakAssetIdRow> rows;
+                for (const auto& bucket : catalog.Buckets()) {
+                    for (const CatalogEntry& e : bucket.entries) {
                         if (e.pak != pak.id)
                             continue;
-                        ::tour::PakAssetIdRow row;
+                        tour::PakAssetIdRow row;
                         row.id = e.id;
+                        row.kind = bucket.kind;
                         row.path = e.path;
-                        if (!smvk::CatalogKindFromString(e.kind, row.kind)) {
-                            err = "[Pak " + pak.id +
-                                  "] the catalog"
-                                  " row carries kind '" +
-                                  e.kind + "' — not a catalog kind";
-                            return false;
-                        }
                         if (row.kind == smvk::kCatalogKindScene) {
-                            std::string slerr;
-                            const std::vector<smvk::PakSceneInfo> scenes =
-                                smvk::ListPakScenes(*reader, &slerr);
-                            row.sceneName = scenes.size() == 1 ? scenes[0].name : std::string{};
+                            std::vector<smvk::PakSceneInfo> scenes;
+                            try {
+                                scenes = smvk::ListPakScenes(*reader, &perr);
+                            } catch (const std::exception& ex) {
+                                err = "[Pak " + pak.id + "] invalid scene " + e.path + ": " +
+                                      ex.what();
+                                return false;
+                            }
+                            if (scenes.size() != 1 || scenes.front().name.empty()) {
+                                err = "[Pak " + pak.id + "] expected one cooked scene for " +
+                                      e.path + ": " + perr;
+                                return false;
+                            }
+                            row.sceneName = scenes.front().name;
+                        } else if (row.kind != smvk::kCatalogKindMesh) {
+                            tour::PakAssetKind kind;
+                            const auto* page =
+                                tour::CatalogKindToPakKind(row.kind, kind)
+                                    ? reader->Find(kind, smvk::vfs::Normalize(e.path))
+                                    : nullptr;
+                            if (!page || page->size == 0) {
+                                err = "[Pak " + pak.id + "] missing " + e.kind + " payload for '" +
+                                      e.path + "'";
+                                return false;
+                            }
                         }
                         rows.push_back(std::move(row));
                     }
-                    return true;
-                };
-                if (!addRows(catalog.scenes) || !addRows(catalog.textures) ||
-                    !addRows(catalog.meshes) || !addRows(catalog.sounds) ||
-                    !addRows(catalog.shaders) || !addRows(catalog.gi) ||
-                    !addRows(catalog.audiographs) || !addRows(catalog.spritesets) ||
-                    !addRows(catalog.statemachines) || !addRows(catalog.navmeshes))
-                    return false;
+                }
+                // Release the positional reader before the append on Windows.
+                reader.reset();
                 const std::vector<uint8_t> blob = ::tour::WriteAssetIdsBlob(rows);
                 std::vector<std::pair<std::string, std::span<const uint8_t>>> append = {
                     {::tour::kPakAssetIdsPath, std::span<const uint8_t>(blob)},
@@ -984,6 +952,14 @@ bool ExecuteBuildPlan(const Project& project,
                 err = "the staged pak vanished before publication: " + stagedPath.generic_string();
                 return false;
             }
+            // Verify every stored page, including the newly appended #ids,
+            // using the same bytes we are about to content-address.
+            std::string verifyErr;
+            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), verifyErr);
+            if (!reader || !reader->VerifyAll(verifyErr)) {
+                err = "[Pak " + plan.paks[i].id + "] verification failed: " + verifyErr;
+                return false;
+            }
             const std::string digest = smvk::cache::HashBytes(image.data(), image.size());
             const std::string finalName =
                 fs::path(plan.paks[i].output).stem().generic_string() + "-" + digest + ".pak";
@@ -1052,50 +1028,34 @@ bool ExecuteBuildPlan(const Project& project,
                 "the entry pak '" + plan.entryPak + "' did not build (cannot publish the manifest)";
             return false;
         }
-        // The cooked entry-scene identity: list the entry pak's scenes
-        // and record the tour scene's NAME (tour-built paks carry one
-        // scene; the runtime resolves by name, never by index).
-        std::string entrySceneName;
-        {
-            std::ifstream in(finalPaths[entryIdx], std::ios::binary);
-            std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)),
-                                       std::istreambuf_iterator<char>());
-            std::string rerr;
-            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), rerr);
-            if (!reader) {
-                err = "the entry pak failed to reopen for the manifest: " + rerr;
-                return false;
-            }
-            std::string lerr;
-            const std::vector<smvk::PakSceneInfo> scenes = smvk::ListPakScenes(*reader, &lerr);
-            if (scenes.empty()) {
-                err = "the entry pak carries no scenes: " + lerr;
-                return false;
-            }
-            entrySceneName = scenes[0].name;
-            if (scenes.size() > 1)
-                std::printf("[build] entry pak carries %zu scenes;"
-                            " recording scene[0] '%s' as the entry\n",
-                            scenes.size(),
-                            entrySceneName.c_str());
-        }
-        if (entrySceneName.empty())
-            entrySceneName = "scene"; // the packer's tour-scene name
         smvk::AppManifest manifest;
         manifest.version = smvk::kAppManifestVersion;
         manifest.entryPak = finalPaths[entryIdx].filename().generic_string();
-        manifest.entryScene = entrySceneName;
         for (const fs::path& p : finalPaths)
             manifest.paks.push_back(p.filename().generic_string());
-        // THE MANIFEST CARRIES NO CATALOG (appmanifest 2): the release
-        // pointer is entry + [paks] ONLY — every listed pak carries
-        // its OWN "#ids" identity table (appended post-cook in the pak
-        // stage above), and the runtime joins them through discovery
-        // (ProjectRuntime::Load — ContentRegistry::DiscoverPak per
-        // listed pak). The generated project.h + the paks' tables are
-        // the whole catalog contract; the manifest never mirrors
-        // identity again (the [ids] duplication the consolidated
-        // audit killed).
+        // Re-open the final, post-append tables exactly as the runtime
+        // will. Neither a missing row nor a bad mesh plan may replace a
+        // previously working release, even on builds without --header.
+        {
+            tour::ContentRegistry registry;
+            for (const auto& file : manifest.paks) {
+                if (!registry.DiscoverPak(file, (publish / file).generic_string(), err))
+                    return false;
+            }
+            const auto* entry = registry.Find(catalog.entryScene);
+            if (!entry || entry->pak != manifest.entryPak || entry->sceneName.empty()) {
+                err = "the entry scene is missing from its published pak";
+                return false;
+            }
+            manifest.entryScene = entry->sceneName;
+            if (registry.RecordFingerprint() != CatalogFingerprintOf(catalog)) {
+                err = "published package identities disagree with the generated catalog";
+                return false;
+            }
+        }
+        std::string plansText;
+        if (!EmitPlansHeader(catalog, publish.generic_string(), plansText, err, &manifest.paks))
+            return false;
         std::string manifestName = options.manifestName;
         if (manifestName.empty()) {
             manifestName = fs::path(entryPak->output).stem().generic_string();
@@ -1350,15 +1310,11 @@ bool ExecuteBuildPlan(const Project& project,
                     if (hErr.empty()) {
                         const fs::path plansPath =
                             fs::path(options.projectHeaderPath).parent_path() / "project_plans.h";
-                        std::string plansText;
-                        if (EmitPlansHeader(catalog, publish.generic_string(), plansText, hErr)) {
-                            bool plansWrote = false;
-                            if (WriteProjectHeaderIfChanged(
-                                    plansPath.generic_string(), plansText, plansWrote, hErr) &&
-                                plansWrote)
-                                std::printf("[build] project_plans.h"
-                                            " regenerated\n");
-                        }
+                        bool plansWrote = false;
+                        if (WriteProjectHeaderIfChanged(
+                                plansPath.generic_string(), plansText, plansWrote, hErr) &&
+                            plansWrote)
+                            std::printf("[build] project_plans.h regenerated\n");
                     }
                 }
             }
