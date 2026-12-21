@@ -15,6 +15,8 @@
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
 #include "modal_bindings.h"
+#include "ui/layout.h"
+#include <cctype>
 
 #include <algorithm>
 #include <cstring>
@@ -55,6 +57,16 @@
 #endif
 
 namespace editor {
+static bool NameMatches(std::string_view value, std::string_view filter) {
+    return filter.empty() || std::search(value.begin(),
+                                         value.end(),
+                                         filter.begin(),
+                                         filter.end(),
+                                         [](unsigned char a, unsigned char b) {
+                                             return std::tolower(a) == std::tolower(b);
+                                         }) != value.end();
+}
+
 void EditorApp::DrawOutliner() {
     // The scene graph. The old cooked-VFS/pak browsing tab is GONE:
     // paks run in the App (the editor is WYSIWYG authoring over source
@@ -129,7 +141,7 @@ void EditorApp::DrawNonDagSection() {
     auto drawEditorCamRow = [&](size_t ci) {
         const EditorCam& ec = m_editorCams[ci];
         const std::string label = "[editor] " + ec.name;
-        if (!filtering || label.find(m_filterBuf) != std::string::npos) {
+        if (!filtering || NameMatches(label, m_filterBuf)) {
             ImGui::PushID(int(2000000 + ci));
             const bool active =
                 m_viewports[m_activeVp].camIdx == int(ci) && m_viewports[m_activeVp].boundNode < 0;
@@ -148,7 +160,7 @@ void EditorApp::DrawNonDagSection() {
     if (filtering) {
         // Flat rows (same child as the node hits).
         for (const NonDagEntry& e : entries) {
-            if (e.label.find(m_filterBuf) == std::string::npos)
+            if (!NameMatches(e.label, m_filterBuf))
                 continue;
             std::string label = e.label;
             if (e.kind == NonDagKind::Image) {
@@ -227,28 +239,49 @@ void EditorApp::DrawSceneOutliner() {
     if (!m_world || m_world->m_hierarchy.hierarchy.empty()) {
         return;
     }
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##filter", "filter nodes...", m_filterBuf, sizeof(m_filterBuf));
+    const auto origin = ImGui::GetCursorScreenPos();
+    const auto space = ImGui::GetContentRegionAvail();
+    ui::Rect treeArea;
+    ui::Render(
+        {origin.x, origin.y, space.x, space.y},
+        ui::Column(
+            {},
+            uint16_t(ImGui::GetStyle().ItemSpacing.y),
+            ui::Widget({ui::Fill, ImGui::GetFrameHeight()},
+                       [this](ui::Rect r) {
+                           ImGui::SetCursorScreenPos({r.x, r.y});
+                           ImGui::SetNextItemWidth(std::max(1.f, r.w - 1));
+                           ImGui::InputTextWithHint(
+                               "##filter", "Search hierarchy...", m_filterBuf, sizeof(m_filterBuf));
+                       }),
+            ui::Widget({ui::Fill, ImGui::GetTextLineHeight()},
+                       [this](ui::Rect r) {
+                           ImGui::SetCursorScreenPos({r.x, r.y});
+                           std::string selName = "-";
+                           if (m_worldSelected)
+                               selName = "World";
+                           else if (m_selected != UINT32_MAX)
+                               selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
+                           const auto& scene = m_world->m_hierarchy;
+                           const auto live = scene.hierarchy.size() - scene.nodeFreeList.size();
+                           ImGui::TextDisabled("%zu nodes   %s",
+                                               live - std::min(live, m_deletedNodes.size()),
+                                               selName.c_str());
+                       }),
+            ui::Widget({ui::Fill, 1},
+                       [](ui::Rect r) {
+                           ImGui::SetCursorScreenPos({r.x, r.y});
+                           ImGui::Separator();
+                       }),
+            ui::Slot({}, treeArea)));
+    ImGui::SetCursorScreenPos({treeArea.x, treeArea.y});
     const bool filtering = m_filterBuf[0] != '\0';
-    std::string selName = "-";
-    if (m_worldSelected)
-        selName = "World";
-    else if (m_selected != UINT32_MAX)
-        selName = ::tour::getNodeName(m_world->m_hierarchy, int(m_selected));
-    ImGui::TextDisabled("nodes: %zu%s  selected: %s",
-                        m_world->m_hierarchy.hierarchy.size(),
-                        m_deletedNodes.empty()
-                            ? ""
-                            : (" (" + std::to_string(m_deletedNodes.size()) + " deleted)").c_str(),
-                        selName.c_str());
-    ImGui::Separator();
-    ImGui::Separator();
     m_outlinerOrder.clear(); // rebuilt below (tree XOR filter rows)
     ImGui::BeginChild("##tree");
     // World pseudo-node: global render settings. Pinned above the tree,
     // never part of it — no children, no drag&drop, no rename/delete.
     // (Filtered out by the node filter like everything else.)
-    if (!filtering || std::string("World").find(m_filterBuf) != std::string::npos) {
+    if (!filtering || NameMatches("World", m_filterBuf)) {
         ImGui::PushID("worldnode");
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.85f, 1.0f, 1.0f));
         if (ImGui::Selectable("World [globals]", m_worldSelected))
@@ -262,12 +295,12 @@ void EditorApp::DrawSceneOutliner() {
         DrawNonDagSection();
     if (filtering) {
         for (uint32_t n = 0; n < uint32_t(m_world->m_hierarchy.hierarchy.size()); ++n) {
-            if (m_deletedNodes.contains(n))
+            if (!tour::IsLiveSlot(m_world->m_hierarchy, n) || m_deletedNodes.contains(n))
                 continue; // deleted (Maya delete): out of the live scene
             if (InDisabledRefSubtree(n))
                 continue; // disabled reference tree: not shown, not read
             const std::string name = ::tour::getNodeName(m_world->m_hierarchy, int(n));
-            if (name.find(m_filterBuf) == std::string::npos)
+            if (!NameMatches(name, m_filterBuf))
                 continue;
             m_outlinerOrder.push_back(n); // visible-row order (shift-range)
             ImGui::PushID(int(n));
@@ -283,8 +316,9 @@ void EditorApp::DrawSceneOutliner() {
                           (FindCamera(m_world->m_hierarchy, n) != nullptr) ? " [camera]" : "",
                           (FindExport(m_world->m_hierarchy, n) != nullptr) ? " [export]" : "",
                           IsEnvNode(n) ? " [env]" : "",
-                          (IsLocatorNode(m_world->m_hierarchy, n) && !IsRefPlaceholder(n)) ? " [locator]"
-                                                                                     : "",
+                          (IsLocatorNode(m_world->m_hierarchy, n) && !IsRefPlaceholder(n))
+                              ? " [locator]"
+                              : "",
                           IsRefPlaceholder(n) ? " [ref]" : "",
                           !::tour::IsVisibleNode(m_world->m_hierarchy, int(n)) ? " [hidden]" : "");
             const bool meshNode = FindMesh(m_world->m_hierarchy, n) != nullptr;
@@ -336,7 +370,7 @@ void EditorApp::DrawSceneOutliner() {
         for (uint32_t n = 0; n < uint32_t(m_world->m_hierarchy.hierarchy.size()); ++n) {
             if (m_world->m_hierarchy.hierarchy[n].parent != -1)
                 continue;
-            if (m_deletedNodes.contains(n))
+            if (!tour::IsLiveSlot(m_world->m_hierarchy, n) || m_deletedNodes.contains(n))
                 continue; // deleted (Maya delete): out of the live scene
             if (InDisabledRefSubtree(n))
                 continue; // disabled reference tree: not shown, not read
@@ -348,7 +382,7 @@ void EditorApp::DrawSceneOutliner() {
 }
 
 void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet) {
-    if (m_deletedNodes.contains(node))
+    if (!tour::IsLiveSlot(m_world->m_hierarchy, node) || m_deletedNodes.contains(node))
         return;                      // deleted (Maya delete): out of the live scene
     m_outlinerOrder.push_back(node); // visible-row order (shift-range)
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
@@ -372,7 +406,7 @@ void EditorApp::DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_
                       " [%s]",
                       nodeLight->type == ::tour::SceneLight::Type::Directional ? "sun"
                       : nodeLight->type == ::tour::SceneLight::Type::Spot      ? "spot"
-                                                                         : "point");
+                                                                               : "point");
     }
     char label[300];
     std::snprintf(label,
@@ -486,7 +520,7 @@ size_t EditorApp::RefSubtreeSizeForOutliner(uint32_t root) const {
     while (!stack.empty()) {
         const uint32_t v = stack.back();
         stack.pop_back();
-        if (!m_deletedNodes.contains(v))
+        if (tour::IsLiveSlot(m_world->m_hierarchy, v) && !m_deletedNodes.contains(v))
             ++n;
         for (int c = m_world->m_hierarchy.hierarchy[v].firstChild; c >= 0;
              c = m_world->m_hierarchy.hierarchy[size_t(c)].nextSibling)

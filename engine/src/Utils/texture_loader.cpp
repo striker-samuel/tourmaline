@@ -6,8 +6,10 @@
 #include <Engine/Utils/texture_loader.h>
 #include <Engine/Utils/thread_pool.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <mutex>
@@ -287,11 +289,41 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
     // Give each incoming texture a share before launching workers. An
     // early large tail must not consume the space for the rest of the
     // batch. Unused shares become available to demand upgrades next frame.
-    uint64_t tailShare = 0;
+    tour::TextureStreamer::InitialCaps caps{};
     if (streamer) {
         const auto limit = streamer->GetConfig().budgetBytes;
         const auto used = streamer->GetStats().residentBytes;
-        tailShare = (limit - std::min(limit, used)) / jobs.size();
+        std::vector<uint64_t> opacitySizes;
+        const bool hasCutouts =
+            std::any_of(jobs.begin(), jobs.end(), [](const auto& job) { return job.opacityInput; });
+        uint64_t tailBytes = 0;
+        for (const auto& job : jobs) {
+            if (!hasCutouts)
+                break;
+            // Inspect the level index only. The workers still do all image
+            // decoding. Compute logical bytes, including Zstd expansion.
+            ktxTexture2* header = nullptr;
+            uint64_t bytes = UINT64_MAX;
+            if (job.data && job.dataSize &&
+                ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(job.data),
+                                             job.dataSize,
+                                             KTX_TEXTURE_CREATE_NO_FLAGS,
+                                             &header) == KTX_SUCCESS &&
+                header) {
+                KtxGuard guard(header);
+                if (header->numLevels && header->numLevels <= 32) {
+                    const auto mip =
+                        job.opacityInput ? 0u : std::min(job.tailFirstMip, header->numLevels - 1);
+                    bytes = tour::TextureStreamer::MipTails::FromKtx(*header).bytes[mip];
+                }
+            }
+            if (job.opacityInput)
+                opacitySizes.push_back(bytes);
+            else
+                tailBytes += std::min(bytes, UINT64_MAX - tailBytes);
+        }
+        caps = tour::TextureStreamer::InitialShares(
+            limit - std::min(limit, used), jobs.size(), std::move(opacitySizes), tailBytes);
     }
 
     // Payload memory must outlive the workers; every path below joins
@@ -328,7 +360,7 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
             // Clamp a stale digest split into range (renders the coarsest
             // mip rather than dropping the texture).
             const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
-            uint32_t firstMip = std::min(job.tailFirstMip, fullMips - 1);
+            uint32_t firstMip = job.opacityInput ? 0u : std::min(job.tailFirstMip, fullMips - 1);
             Holder<TextureHandle> holder;
             const auto floor = streamer ? tour::TextureStreamer::MaxResidentBase(
                                               fullMips, streamer->GetConfig().minResidentMips)
@@ -339,7 +371,9 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
                 std::max(1u, ktxTex->numLayers) * std::max(1u, ktxTex->numFaces);
             const auto tails = tour::TextureStreamer::MipTails::FromKtx(*ktxTex);
             if (streamer && firstMip < floor)
-                firstMip = std::min(tails.Fit(fullMips, firstMip, tailShare), floor);
+                firstMip = std::min(
+                    tails.Fit(fullMips, firstMip, job.opacityInput ? caps.opacity : caps.tail),
+                    floor);
             for (;;) {
                 try {
                     holder = ctx.CreateStreamingTexture(
@@ -353,6 +387,11 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
                 }
             }
             if (holder.valid() && streamer) {
+                if (job.opacityInput && std::getenv("TOURMALINE_TEXSTREAM_TRACE"))
+                    std::fprintf(stderr,
+                                 "[TexStream] opacity '%s' base=%u\n",
+                                 job.debugName.c_str(),
+                                 firstMip);
                 streamer->RegisterExisting(holder,
                                            job.data,
                                            job.dataSize,
@@ -362,7 +401,8 @@ std::unordered_map<int, Holder<TextureHandle>> LoadStreamingTailTexturesParallel
                                            baseH,
                                            layers,
                                            firstMip,
-                                           &tails);
+                                           &tails,
+                                           job.opacityInput);
             }
             return holder;
         } catch (const std::exception& e) {

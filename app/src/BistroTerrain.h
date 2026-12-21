@@ -112,7 +112,8 @@ struct TerrainPlacement {
         seed.indexCount = surface.indexCount;
         seed.firstIndex = surface.firstIndex;
         seed.vertexOffset = surface.baseVertex;
-        renderer.SetGpuPlacementRuntime(&runtime, &seed, 1, 1000.0f, item.material);
+        if (!renderer.AddGpuPlacementRuntime(runtime, {&seed, 1}, 1000.0f, item.material))
+            throw std::runtime_error("cannot register Bistro placement layer");
 
         // Keep the source resident for the indirect draws, with no extra
         // full-size building drawn at the authored origin.

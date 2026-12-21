@@ -576,7 +576,7 @@ set_target_properties(TourTests PROPERTIES
 
 add_test(NAME tour_tests COMMAND TourTests)
 
-# Fixture light-cookie baking (Embree ray-sampled spot cookie -> .texture
+# Fixture light-cookie baking (TinyBVH ray-sampled spot cookie -> .texture
 # asset -> cluster pool -> cookie-uri resolution). Links source_import for the
 # shared smvk::assets texture library the bake writes through.
 project(LightCookieTests)
@@ -1907,3 +1907,10 @@ target_include_directories(GpuSceneLeafBakeTests PRIVATE ${CMAKE_SOURCE_DIR}/eng
 target_compile_features(GpuSceneLeafBakeTests PRIVATE cxx_std_20)
 set_target_properties(GpuSceneLeafBakeTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME gpu_scene_leaf_bake_tests COMMAND GpuSceneLeafBakeTests)
+
+# Declarative editor layout is CPU-only, including nested component tests.
+add_executable(EditorLayoutTests test_editor_layout.cpp
+    ${CMAKE_SOURCE_DIR}/editor/src/ui/layout.cpp)
+target_include_directories(EditorLayoutTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/editor/src ${CMAKE_SOURCE_DIR}/external/clay)
+add_test(NAME editor_layout_tests COMMAND EditorLayoutTests)

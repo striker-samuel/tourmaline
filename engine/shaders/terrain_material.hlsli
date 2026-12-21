@@ -2,14 +2,29 @@
 // SPDX-License-Identifier: MIT
 
 #include "world_palette.hlsli"
+#include "terrain_grain.hlsli"
+#include "terrain_snow.hlsli"
+
+float MeadowGrowth(float2 p)
+{
+    return TerrainGrain(p, 0, 21.f, float2(.8f, .6f)).x
+         + .38f * TerrainGrain(p, 0, 7.f, float2(-.28f, .96f)).x;
+}
+
+// Match MountainDescent::Cover. G remains placement and A remains coverage.
+float2 TerrainRunCover(float3 paint, float height)
+{
+    float2 weights = saturate(float2(1.0f-paint.r-paint.b, paint.r));
+    return weights * (1.0f - smoothstep(680.0f, 930.0f, height));
+}
 
 float TerrainVolcanicRock(float up, float elevation)
 {
     return max(1.0 - smoothstep(0.55, 0.96, up), smoothstep(240.0, 1440.0, elevation));
 }
 
-// Main and mirrored views read the same interpolated mask at every LOD.
-// In the ecotope layout G is reserved for placement and A for coverage.
+static const float3 TerrainPowder = float3(0.76f, 0.83f, 0.94f);
+
 float4 TerrainGroundMaterial(float3 paint, float up, uint ecotopes, float elevation)
 {
     float3 soil;

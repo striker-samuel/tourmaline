@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// GPU emitter pass: one [1,1,1] thread group per emitter (same
+// GPU emitter pass: one [1,1,1] thread group per emitter or contact (same
 // one-thread-per-thing shape as the Forward+ tile cull).
 //
 // Each thread:
@@ -67,21 +67,38 @@ void SampleCone(float3 center, float3 axis, float radius, float spread,
 [numthreads(1, 1, 1)]
 void mainCS(uint3 groupId : SV_GroupID)
 {
+    // Point events share their material's stable row, never its fractional
+    // accumulator. Stochastic rounding preserves sub-particle travel quotas.
     uint e = groupId.x;
+    bool contact = e >= pcEmit.emitterCount;
+    float3 origin = 0, inherited = 0;
+    uint quota = 0;
+    [branch] if (contact)
+    {
+        if (!pcEmit.contacts) return;
+        uint64_t ptr = pcEmit.contacts + (e - pcEmit.emitterCount) * 32u;
+        uint4 source = vk::RawBufferLoad<uint4>(ptr);
+        float4 travel = vk::RawBufferLoad<float4>(ptr + 16u);
+        uint seed = ParticleHash(pcEmit.frameSeed + groupId.x * 31u);
+        quota = uint(travel.w + ParticleRand01(seed));
+        origin = asfloat(source.xyz);
+        inherited = travel.xyz;
+        e = source.w;
+    }
     if (e >= pcEmit.emitterCount || e >= (uint)MAX_PARTICLE_EMITTERS)
         return;
 
     ParticleEmitterGpu em = pcEmit.emitters.Get().emitters[e];
-    float rate = em.life.z;
-    if (rate <= 0.0f)
-        return;
-
-    // ---- Spawn quota: rate * dt + carry (GPU-owned accumulator). ----
-    float acc = pcEmit.emitterState.Get().carry[e] + rate * pcEmit.dt;
-    float quotaF = floor(acc);
-    float carry = acc - quotaF;
-    pcEmit.emitterState.Get().carry[e] = carry;
-    uint quota = quotaF > 0.0f ? (uint)quotaF : 0u;
+    if (contact)
+        em.position.xyz = origin;
+    else
+    {
+        float rate = em.life.z;
+        if (rate <= 0.0f) return;
+        float acc = pcEmit.emitterState.Get().carry[e] + rate * pcEmit.dt;
+        pcEmit.emitterState.Get().carry[e] = frac(acc);
+        quota = uint(floor(acc));
+    }
     if (quota == 0u)
         return;
 
@@ -89,6 +106,14 @@ void mainCS(uint3 groupId : SV_GroupID)
     float axisLen = length(axis);
     axis = axisLen > 1e-5 ? axis / axisLen : float3(0, 1, 0);
 
+    // The same append counter and segments drive ribbons and airborne
+    // droplets. Skip empty coastlines before touching the free list.
+    uint segments = 0;
+    [branch] if (em.life.w == PARTICLE_SHAPE_SHORE) {
+        if (pcEmit.shoreline == 0) return;
+        segments = vk::RawBufferLoad<uint>(pcEmit.shoreline + 4u);
+        if (!segments) return;
+    }
     for (uint k = 0; k < quota; ++k)
     {
         uint slot;
@@ -97,7 +122,7 @@ void mainCS(uint3 groupId : SV_GroupID)
 
         // RNG stream: emitter seed + frame salt + spawn index.
         uint rng = ParticleHash((uint)em.size.w + pcEmit.frameSeed * 7919u
-            + k * 104729u + e * 31u);
+            + k * 104729u + groupId.x * 31u);
 
         float life = lerp(em.life.x, em.life.y, ParticleRand01(rng));
         life = max(life, 1e-3); // a zero life would die (and recycle) on spawn
@@ -110,6 +135,23 @@ void mainCS(uint3 groupId : SV_GroupID)
         {
             pos = em.position.xyz + em.position.w * ParticleRandInBall(rng);
             vel = ParticleRandUnit(rng) * speed;
+        }
+        else if (shape == PARTICLE_SHAPE_SHORE)
+        {
+            uint segment = ParticleHash(rng) % segments;
+            float4 ab = vk::RawBufferLoad<float4>(pcEmit.shoreline + 32u + 16u * segment);
+            float2 crossing = lerp(ab.xy, ab.zw, ParticleRand01(rng));
+            float3 source = float3(crossing.x, em.position.y, crossing.y);
+            SampleCone(source, axis, em.position.w, em.direction.w, speed, rng, pos, vel);
+        }
+        else if (shape == (uint)PARTICLE_SHAPE_BOX)
+        {
+            SampleCone(em.position.xyz, axis, 0.0, em.direction.w, speed, rng, pos, vel);
+            float3 offset;
+            offset.x = ParticleRand01(rng);
+            offset.y = ParticleRand01(rng);
+            offset.z = ParticleRand01(rng);
+            pos += (2.0 * offset - 1.0) * em.position.w;
         }
         else if (shape == (uint)PARTICLE_SHAPE_GROUND)
         {
@@ -151,10 +193,11 @@ void mainCS(uint3 groupId : SV_GroupID)
 
         ParticleGpu p;
         p.posLife = float4(pos, life);
-        p.velSize = float4(vel, 0.0);
+        p.velSize = float4(vel + inherited, em.tail.x); // preview generation, zero for gameplay
         p.colorRot = float4(tint, ParticleRand01(rng) * 6.2831853);
         p.params = float4(1.0 / life, (float)e,
-            em.size.z * (ParticleRand01(rng) < 0.5 ? -1.0 : 1.0),
+            (em.tail.y == PARTICLE_LEAF ? 12.f : em.tail.y == PARTICLE_STRANDS ? 0.f : em.size.z)
+                * (ParticleRand01(rng) < 0.5 ? -1.0 : 1.0),
             float(rng));
         p.previousPosLife = p.posLife;
         p.previousColorRot = p.colorRot;

@@ -16,6 +16,7 @@
 #include "gfxfilter.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_ground.hlsli"
 #include "gpu_platform.hlsli"
 
 GPU_PUSH(PlacementCullPush, pc);
@@ -32,7 +33,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (slot >= liveCount)
         return;
 
-    const PlacementRenderInstance inst = pc.instances.Get().items[slot];
+    PlacementRenderInstance inst = pc.instances.Get().items[slot];
+    inst.position.y = PlacementGroundY(pc.ground, inst.position);
     const uint proto = min(inst.prototypeId, pc.protoCount - 1);
     const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
 

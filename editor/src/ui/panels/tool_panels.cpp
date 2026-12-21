@@ -8,6 +8,7 @@
 // coalesce into one command per gesture via m_pending.
 
 #include "editor_app.h"
+#include "ui/layout.h"
 #include "editor_asset_browser_nav.h" // collection folders belong at root
 #include "editor_asset_creation.h"
 #include "editor_asset_dcc.h"     // DCC source link + export build stage
@@ -192,23 +193,30 @@ void EditorApp::DrawTexturePanel() {
 void EditorApp::DrawConsolePanel() {
     // Selectable log: readonly multiline text (mouse-drag selection +
     // Ctrl+C) with Clear/Copy buttons and stick-to-bottom autoscroll.
-    if (ImGui::SmallButton("Clear"))
-        m_consoleLines.clear();
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Copy all")) {
-        std::string all;
-        size_t total = 0;
-        for (auto& l : m_consoleLines)
-            total += l.size() + 1;
-        all.reserve(total);
-        for (auto& l : m_consoleLines) {
-            all += l;
-            all += '\n';
-        }
-        ImGui::SetClipboardText(all.c_str());
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu lines (drag to select, Ctrl+C to copy)", m_consoleLines.size());
+    const auto pos = ImGui::GetCursorScreenPos();
+    const auto avail = ImGui::GetContentRegionAvail();
+    const auto& style = ImGui::GetStyle();
+    const auto button = [&](const char* title, auto action) {
+        const float width = ImGui::CalcTextSize(title).x + 2 * style.FramePadding.x;
+        return ui::Widget({width, ui::Fill}, [=](ui::Rect r) {
+            ImGui::SetCursorScreenPos({r.x, r.y});
+            if (ImGui::SmallButton(title))
+                action();
+        });
+    };
+    bool copy = false;
+    ui::Rect logArea;
+    ui::Render({pos.x, pos.y, avail.x, avail.y},
+        ui::Column({}, uint16_t(style.ItemSpacing.y),
+            ui::Row({ui::Fill, ImGui::GetTextLineHeight()}, uint16_t(style.ItemSpacing.x),
+                button("Clear", [this] { m_consoleLines.clear(); }),
+                button("Copy all", [&] { copy = true; }),
+                ui::Widget({}, [this](ui::Rect r) {
+                    ImGui::SetCursorScreenPos({r.x, r.y});
+                    ImGui::TextDisabled("%zu lines (drag to select, Ctrl+C to copy)",
+                                        m_consoleLines.size());
+                })),
+            ui::Slot({}, logArea)));
     std::string all;
     {
         size_t total = 0;
@@ -220,6 +228,9 @@ void EditorApp::DrawConsolePanel() {
             all += '\n';
         }
     }
+    if (copy)
+        ImGui::SetClipboardText(all.c_str());
+    ImGui::SetCursorScreenPos({logArea.x, logArea.y});
     // ImGui needs a mutable char buffer for InputTextMultiline; the
     // console caps at 400 lines so rebuilding each frame is cheap.
     static std::vector<char> buf;

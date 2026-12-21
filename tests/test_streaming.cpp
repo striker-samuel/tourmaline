@@ -21,6 +21,7 @@
 #include <iostream>
 #include <ktx.h>
 
+#include "../tools/pak_cooker/ecotope_collections.h"
 #include <Engine/RHI/streaming_copy.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_warmup.h>
@@ -38,6 +39,87 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestEcotopeCollections() {
+    using tour::TextureStreamer;
+    const auto shares = TextureStreamer::InitialShares(1000, 10, {220, 10, 30, 240});
+    Check(shares.opacity >= 240 && shares.tail * 6 + 500 <= 1000,
+          "small masks leave enough space for full canopy alpha");
+    const auto tight = TextureStreamer::InitialShares(1000, 10, {900, 20, 900});
+    Check(tight.opacity == 240 && tight.tail * 7 + 500 <= 1000, "bound large mask admission");
+    Check(TextureStreamer::InitialShares(1000, 10, {}).tail == 100, "ordinary tails unchanged");
+    const auto spare = TextureStreamer::InitialShares(1000, 10, {600, 100}, 200);
+    Check(spare.opacity >= 600 && spare.tail * 8 + 700 <= 1000, "reuse surplus tail budget");
+    using namespace tour::worldchannels;
+    using Kind = EcotopeCollections::Kind;
+    const uint8_t mask[] = {0, 0, 255, 255};
+    EcotopeTable::Tile paint{{{3, 4, 0, 0}, {128, 127, 0, 0}}};
+    Check(terraincook::ContributingRows(mask, paint) == 24, "both painted IDs, no base");
+    --paint[0].weight[0];
+    Check(terraincook::ContributingRows(mask, paint) == 28, "partial paint keeps base ID");
+    Check(terraincook::ContributingRows(mask, {}) == 4, "unpainted wetland");
+
+    EcotopeCollections c;
+    c.tiles.resize(64);
+    c.tiles[0].rows = 24;
+    c.tiles[1].rows = 16;
+    c.tiles[3].rows = 8;
+    c.assets = {{Kind::Mesh, "oak"},
+                {Kind::Texture, "leaves"},
+                {Kind::Lod, "oak/lod1"},
+                {Kind::Mesh, "birch"}};
+    const std::map<std::string, terraincook::EcotopePrototype> prototypes{
+        {"oak", {{0, 1, 2}, {0, 1}}}, {"birch", {{1, 3}, {0, 3}}}};
+    terraincook::ApplyEcotopeRules(
+        c,
+        "ecotopes1\nrule \"Canopy\" 3 4\nplaced \"oak\"\nrule \"Trees\" 3\ncanopy \"birch\"\n",
+        5,
+        prototypes);
+    const auto bytes = c.Encode();
+    auto d = EcotopeCollections::Decode(bytes, 64);
+    Check(d.canopy == std::vector<uint32_t>{3}, "bind the mesh, never its first texture");
+    Check(d.Encode() == bytes && d.tiles[0].assets.size() == 4 && d.tiles[0].rules.size() == 2 &&
+              d.tiles[1].assets.size() == 3 && d.tiles[3].assets.size() == 2,
+          "placed bounds, scatter, shared texture and LOD");
+    auto rejects = [](auto action) {
+        try {
+            action();
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    Check(rejects([&] { EcotopeCollections::Decode(bytes, 9); }) && rejects([&] {
+              EcotopeCollections::Decode(std::span(bytes).first(bytes.size() - 1), 64);
+          }),
+          "reject mismatched or truncated collections");
+    c.canopy.push_back(3);
+    Check(rejects([&] { EcotopeCollections::Decode(c.Encode(), 64); }), "reject duplicate species");
+    c.canopy.back() = 1;
+    Check(rejects([&] { EcotopeCollections::Decode(c.Encode(), 64); }), "reject texture as mesh");
+    c.canopy.pop_back();
+    c.tiles[0].assets.push_back(4);
+    Check(rejects([&] { EcotopeCollections::Decode(c.Encode(), 64); }), "reject invalid asset ID");
+    Check(rejects([&] {
+              terraincook::ApplyEcotopeRules(c, "ecotopes1\nrule x 5\nplaced oak", 5, prototypes);
+          }) &&
+              rejects([&] {
+                  terraincook::ApplyEcotopeRules(
+                      c, "ecotopes1\nrule x 3\nplaced missing", 5, prototypes);
+              }),
+          "reject unknown rows and prototypes");
+
+    EcotopeResidency r;
+    Check(r.Update(d, 8, .5, .5) && r.active.size() == 4 && r.refs[1] == 2,
+          "neighbor collection acquires shared texture once");
+    Check(!r.Update(d, 8, .51, .5), "stationary eye");
+    Check(r.Update(d, 8, 1.25, .5, 1) && r.refs[1] == 3, "velocity lead");
+    Check(!r.Update(d, 8, 1.6, .5) && r.refs[1] == 3, "exit hysteresis");
+    Check(r.Update(d, 8, 3.75, .5) && r.refs[1] == 1 && r.acquired == 4 && r.released == 2,
+          "moving past two tiles keeps shared texture and drops unused assets");
+    Check(r.Update(d, 8, -20, .5) && r.active.empty() && r.acquired == r.released,
+          "outside world drains collection demand");
 }
 
 void TestStreamingCopyBudget() {
@@ -231,6 +313,7 @@ void TestResolveFullMip() {
 } // namespace
 
 int main() {
+    TestEcotopeCollections();
     TestStreamingCopyBudget();
     TestResidentBytes();
     TestNativeMipTails();

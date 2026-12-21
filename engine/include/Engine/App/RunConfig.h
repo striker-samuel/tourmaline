@@ -248,6 +248,9 @@ struct RunConfig {
     bool bistroLiveDetail = false;      // host's opt-in packed Bistro adapter
     bool placementDiag = false;         // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;         // GPU scatter over the 40 km test scene
+    std::string probeSweep;             // offline capture plan for a rendered static world
+    std::string forestDescent;          // path to the rolling course and camera settings
+    float descentStart = 0.f;           // deterministic seek in simulation seconds
     bool bistroTerrainShadows = true;   // directional shadows from placed shells
     std::string bistroTerrainZones;     // optional valley map for the ecotope terrain pak
     bool lodKilled = false;             // LOD=0 pins LOD0
@@ -290,6 +293,7 @@ struct RunConfig {
     uint32_t benchWidth = 0;
     uint32_t benchHeight = 0;
     bool benchHidden = false; // diagnostic --bench runs only, still acquires and presents
+    bool statsHud = false;    // initial Ctrl+T state for interactive runs and recordings
     bool materialCensus = false;
     int ssrStencilView = 0; // 0 = off, 1..3 armed (needs SSR_DUMP)
     int ssrDump = -1;

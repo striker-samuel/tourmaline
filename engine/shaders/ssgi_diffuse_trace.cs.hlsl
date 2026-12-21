@@ -384,7 +384,6 @@ void mainCS(uint3 dtid : SV_DispatchThreadID)
     Texture2D hdrTex = textures[NonUniformResourceIndex(sp.hdrTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(sp.samplerIndex)];
     float3 radiance = hdrTex.SampleLevel(smp, hit.xy, 0.0f).rgb;
-    radiance = clamp(radiance, float3(0.0f, 0.0f, 0.0f),
-        float3(kSsgiMaxRadiance, kSsgiMaxRadiance, kSsgiMaxRadiance));
+    radiance = LimitScreenRadiance(radiance, kSsgiMaxRadiance);
     sp.radiance.Get().v[slot] = float4(radiance, confidence);
 }

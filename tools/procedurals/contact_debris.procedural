@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"SurfaceContact","name":"snow","xy":[0,0],"values":{"minSpeed":1.5,"perMeter":4.3,"burst":12,"minImpact":3,"radius":0.45,"lift":4.2,"spread":1.12,"life":0.38,"lifeRange":0.42,"gravity":0.78,"drag":1.5,"response":0.8,"inherit":0.09}},
+    {"id":2,"type":"GpuLitSprites","xy":[340,0],"values":{"size":0.33,"endRatio":2.5,"intensity":1.25,"red":0.8,"green":0.89,"blue":1}},
+    {"id":3,"type":"SurfaceContact","name":"sand","xy":[0,380],"values":{"minSpeed":2.5,"perMeter":3.4,"burst":9,"minImpact":3,"radius":0.4,"lift":3.8,"spread":1.08,"life":0.36,"lifeRange":0.33,"drag":1.35,"response":0.45,"inherit":0.1}},
+    {"id":4,"type":"GpuLitSprites","xy":[340,380],"values":{"size":0.27,"endRatio":2.3,"intensity":0.86,"red":0.93,"green":0.58,"blue":0.26}},
+    {"id":5,"type":"SurfaceContact","name":"grass","xy":[720,0],"values":{"minSpeed":18,"perMeter":1.15,"burst":13,"minImpact":2.5,"radius":0.55,"lift":6.2,"spread":1.15,"life":0.62,"lifeRange":0.45,"gravity":1.3,"drag":0.9,"response":0.64,"inherit":0.14}},
+    {"id":6,"type":"GpuLeaves","xy":[1060,0],"values":{"size":0.22,"endRatio":0.54,"aspect":3.8,"intensity":1.0,"red":0.35,"green":0.75,"blue":0.065}},
+    {"id":7,"type":"SurfaceContact","name":"water","xy":[720,380],"values":{"perMeter":0,"burst":94,"minImpact":0.5,"radius":0.9,"lift":10,"spread":1.05,"life":0.71,"lifeRange":0.61,"gravity":1.5,"drag":0.7,"response":0.21,"inherit":0.22}},
+    {"id":8,"type":"GpuLitSprites","xy":[1060,380],"values":{"size":0.21,"endRatio":0.44,"intensity":1.4,"red":0.62,"green":0.86,"blue":1}}
+  ],
+  "links": [[1,1,2,"source"],[2,3,4,"source"],[3,5,6,"source"],[4,7,8,"source"]]
+}

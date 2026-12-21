@@ -657,6 +657,11 @@ struct Doc {
     std::vector<TextureAssetCmd> textureAssets;
     // Editor-authored fixture cookie bake recipes (not baked pixel payloads).
     std::vector<LightCookieBake> lightCookieBakes;
+    // Project terrain reference and sparse, scene-local R16 samples in global row-major order.
+    std::string terrainGuid;
+    uint32_t terrainWidth = 0;
+    std::vector<std::pair<uint32_t, uint16_t>> terrainHeights;
+
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
     // identification — the world field + one record per authored convex
     // volume. Resolved onto the replayed scene by ApplyTourToCluster

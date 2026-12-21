@@ -9,7 +9,7 @@
 #   Windows - MSVC x64 + the Vulkan SDK (dxc.exe compiles the shaders)
 #
 # Caches:
-#   - sccache compiler output on LINUX (the big one: Embree's AVX-512 TUs;
+#   - sccache compiler output on LINUX (engine and tool compilation,
 #     first run populates, subsequent runs hit - see the "Compiler cache
 #     stats" step. Windows deliberately runs without it: measured 2.5+h vs
 #     ~25 min cold - see the note on the windows job)
@@ -107,12 +107,7 @@ jobs:
   windows:
     name: Windows (MSVC x64)
     runs-on: windows-latest
-    # NOTE: no sccache here, deliberately. Measured on the runners: with
-    # the compiler cache riding the build (cold), the MSVC + engine-PCH +
-    # Embree AVX-512 build ran 2.5+ HOURS vs ~25 minutes without it (the
-    # Linux job completed in normal time and keeps its sccache). If Windows
-    # compile caching is wanted, diagnose the slowdown first (PCH/obj size
-    # on the 2-core runners is the prime suspect).
+    # Windows compiler caching was slower on cold builds. Keep it Linux-only.
     steps:
       - name: Checkout (submodules recursive)
         uses: actions/checkout@v4
@@ -143,25 +138,6 @@ jobs:
         run: |
           Add-Content $env:GITHUB_ENV 'VULKAN_SDK=C:\VulkanSDK\1.4.357.0'
           Add-Content $env:GITHUB_PATH 'C:\VulkanSDK\1.4.357.0\Bin'
-
-      - name: Cache prebuilt Embree 4.4.1 (x64 windows)
-        id: embree-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\embree
-          key: embree-4.4.1-x64-windows
-
-      - name: Download prebuilt Embree (cache miss)
-        if: steps.embree-cache.outputs.cache-hit != 'true'
-        run: |
-          curl.exe -L -o $env:TEMP\embree.zip `
-            https://github.com/embree/embree/releases/download/v4.4.1/embree-4.4.1.x64.windows.zip
-          $hash = (Get-FileHash $env:TEMP\embree.zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne '5aa1fa3161a720f9c610b06c652b80f421cb2b1fe8221fdf92b74157336fdf8f') {
-            throw "embree zip sha mismatch: $hash"
-          }
-          Expand-Archive $env:TEMP\embree.zip -DestinationPath $env:TEMP\embree-x
-          Move-Item "$env:TEMP\embree-x\embree-4.4.1.x64.windows" C:\embree
 
       - name: Cache KTX-Software install
         id: ktx-cache
@@ -194,7 +170,6 @@ jobs:
       - name: Configure (tests OFF - build verification only)
         run: >
           cmake -B out/build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DEMBREE_PREBUILT_DIR=C:/embree
           -DKTX_ROOT=C:/ktx
           -DBUILD_TESTING=OFF .
 

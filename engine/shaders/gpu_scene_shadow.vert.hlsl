@@ -8,6 +8,7 @@
 #include "common.hlsli"
 #include "gpu_scene.hlsli"
 #include "gpu_platform.hlsli"
+#include "vegetation_wind.hlsli"
 
 #define GPU_SCENE_RASTER_MAX_WORK 1048576u
 #define GPU_SCENE_RASTER_MAX_INSTANCES 4194304u
@@ -65,11 +66,13 @@ VSOut mainVS(VSIn IN) {
     // in the VS to protect against stale or corrupted work rows.
     if ((inst.refs.w & (1u << 5)) == 0u)
         return OUT;
-    const float3 relative =
+    float3 relative =
         DoubleFloatRelative(inst.worldPosition, pcS.view.Get().origin) +
         inst.basisX.xyz * IN.position.x +
         inst.basisY.xyz * IN.position.y +
         inst.basisZ.xyz * IN.position.z;
+    if ((inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u)
+        relative = WindVertex(relative, pcS.view.Get().origin, IN.color.rg, inst.basisY.xyz);
     float4 clip = mul(pcS.view.Get().relativeViewProjection, float4(relative, 1.0f));
     clip.z = max(clip.z, 0.0f); // Same near-plane convention as shadow.vert.
     OUT.pos = clip;

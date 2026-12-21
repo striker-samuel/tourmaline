@@ -40,9 +40,32 @@ endif()
 # Vulkan backend contributes sources/includes; you link volk or Vulkan::Vulkan in your app/engine.
 if(IMGUI_BACKEND_VULKAN)
      add_library(imgui_backend_vulkan INTERFACE)
-     target_sources(imgui_backend_vulkan INTERFACE
-         ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp
-     )
+     # The pinned docking backend submits transitions for every detached
+     # window image before acquisition. Both rendering paths discard/clear
+     # on entry. Start the acquired image in UNDEFINED just like the render
+     # pass path. Keep the fetched source pristine and retire this workaround
+     # when updating ImGui to a version without the eager transition.
+     set(_backend "${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp")
+     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_backend}")
+     file(READ "${_backend}" _src)
+     string(REPLACE "\r\n" "\n" _src "${_src}")
+     string(FIND "${_src}" "// FIXME: to submit the command buffer, we need a queue." _begin)
+     string(FIND "${_src}" "queue = VK_NULL_HANDLE;\n}" _end)
+     if(_begin GREATER -1 AND _end GREATER _begin)
+         string(FIND "${_src}" "barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;" _present)
+         if(_present LESS _end)
+             message(FATAL_ERROR "Review the ImGui swapchain workaround for this backend version")
+         endif()
+         string(SUBSTRING "${_src}" 0 ${_begin} _prefix)
+         string(SUBSTRING "${_src}" ${_end} -1 _tail)
+         string(FIND "${_tail}" "}" _close)
+         string(SUBSTRING "${_tail}" ${_close} -1 _tail)
+         string(REPLACE "barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;"
+                        "barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;" _tail "${_tail}")
+         set(_backend "${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_vulkan.cpp")
+         file(GENERATE OUTPUT "${_backend}" CONTENT "${_prefix}${_tail}")
+     endif()
+     target_sources(imgui_backend_vulkan INTERFACE "${_backend}")
      target_include_directories(imgui_backend_vulkan INTERFACE
          ${IMGUI_DIR} ${IMGUI_DIR}/backends
      )

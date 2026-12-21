@@ -18,6 +18,7 @@
 
 #include <Engine/Renderer/cubemap.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 namespace editor {
 
@@ -504,16 +505,53 @@ void EditorApp::FinishBoxSelect() {
         Log("Box select: " + std::to_string(m_selection.size()) + " node(s) selected.");
 }
 
+void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
+    if (!m_landscape.loaded() || !m_world || ViewportCount() < 2)
+        return;
+    const auto& f = m_world->terrainSource.hfield;
+    for (int i = 0; i < ViewportCount(); ++i) {
+        if (i == LiveViewViewport())
+            continue;
+        const auto& vp = m_viewports[i];
+        const auto& c = m_editorCams[vp.camIdx];
+        const auto r = vp.rect;
+        if (r.w < 2 || r.h < 2)
+            continue;
+        dl->PushClipRect(OverlayScreenPx(r.x, r.y), OverlayScreenPx(r.x + r.w, r.y + r.h), true);
+        constexpr int count = 36;
+        const float span = c.type == EditorCam::Type::Orthographic ? c.orthoHalfH : c.dist;
+        const float step =
+            std::min(f.meta.worldSize, 2.f * span * std::max(1.f, r.w / r.h)) / count;
+        glm::vec3 lastRow[count + 1]{};
+        auto line = [&](glm::vec3 a, glm::vec3 b) {
+            glm::vec4 p, q;
+            if (ClipSegmentToCamera(vp.viewProj, a, b, p, q))
+                dl->AddLine(OverlayPx(p, r), OverlayPx(q, r), IM_COL32(105, 176, 160, 130));
+        };
+        for (int z = 0; z <= count; ++z) {
+            glm::vec3 previous{};
+            for (int x = 0; x <= count; ++x) {
+                auto p = c.target + glm::vec3(x - count / 2, 0, z - count / 2) * step;
+                p.x = std::clamp(p.x, f.meta.originX, f.meta.originX + f.meta.worldSize);
+                p.z = std::clamp(p.z, f.meta.originZ, f.meta.originZ + f.meta.worldSize);
+                p.y = smvk::terrain::SampleHeight(f, p.x, p.z);
+                if (x)
+                    line(previous, p);
+                if (z)
+                    line(lastRow[x], p);
+                lastRow[x] = previous = p;
+            }
+        }
+        dl->PopClipRect();
+    }
+}
+
 void EditorApp::DrawViewportChrome() {
-    // Borders + per-viewport label (camera combo) + the rubber-band box.
-    // BACKGROUND list, not foreground: both composite above the Vulkan 3D
-    // scene, but the foreground list renders above EVERY ImGui window —
-    // the active viewport's (brighter, 2px) selection border painted over
-    // panels, combo dropdowns and tooltips touching the viewport edge.
-    // On the background list the chrome stays under all windows (a 1px
-    // edge spill hides beneath the abutting sibling panel, which is
-    // correct — panels are siblings, never covered by viewport chrome).
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (m_uiMode && !m_dockViewportVisible)
+        return;
+    auto* viewport = m_uiMode ? ImGui::FindWindowByName("Viewport") : nullptr;
+    ImDrawList* dl = viewport ? viewport->DrawList : ImGui::GetBackgroundDrawList();
+    DrawTerrainHelpers(dl);
     // Scene viewport rectangles are primary-window-local; ImGui draw lists
     // and SetNextWindowPos use desktop/global screen coordinates.
     const ImVec2 origin = ImGui::GetMainViewport()->Pos;
@@ -580,7 +618,8 @@ void EditorApp::DrawViewportChrome() {
     }
     // Brush preview: clipped three-dimensional wire box in the viewport,
     // using the same full-frustum clipper as other editor overlays.
-    if (m_volumeBrushArmed && m_world && m_volumeBrushVp >= 0 && m_volumeBrushVp < kMaxViewports) {
+    if (m_tool == Tool::Volume && m_world && m_volumeBrushVp >= 0 &&
+        m_volumeBrushVp < kMaxViewports) {
         const EditorViewport& brushVp = m_viewports[m_volumeBrushVp];
         const ViewportRect& rect = brushVp.rect;
         const glm::vec3 a = m_volumeBrushStart;
@@ -619,50 +658,33 @@ void EditorApp::DrawViewportChrome() {
     }
     // World-space brush footprint for terrain and scatter painting. Use
     // the same scene raycast as stamping, not a fixed pixel-size cursor.
-    if (m_world && (m_paintTerrain || m_paintScatter)) {
+    if (m_world && BrushActive()) {
         const BrushPointerInput pointer = GetBrushPointerInput();
         const int index = pointer.viewport;
         const EditorViewport& brushVp = m_viewports[index];
         const ViewportRect& rect = brushVp.rect;
         if (pointer.inViewport) {
-            const smvk::Extent2D ext{uint32_t(rect.w), uint32_t(rect.h)};
-            glm::vec3 origin;
-            const glm::vec3 dir = MouseRay(pointer.x, pointer.y, ext, brushVp.viewProj, origin);
             glm::vec3 center{};
-            bool found = false;
-            const tour::HeightfieldData* field = nullptr;
+            bool found = BrushHit(index, pointer.x, pointer.y, center);
             const float pressureRadius =
-                pointer.pen && m_penPressureToRadius ? 0.05f + 0.95f * pointer.pressure : 1.0f;
-            float radius = (m_paintTerrain ? m_paintRadius : m_scatterBrushRadius) * pressureRadius;
-            if (m_paintScatter) {
-                if (m_placement.preview.domainKind == tour::DomainKind::Heightfield &&
-                    m_placement.preview.terrainField.width > 1)
-                    field = &m_placement.preview.terrainField;
-            } else {
-                const uint32_t group = TerrainGroupOf(m_selected);
-                const auto it = m_terrainGroups.find(group);
-                if (it != m_terrainGroups.end())
-                    field = &it->second.data.heights;
-            }
-            float t = 0;
-            if (m_paintScatter && m_placement.preview.domainKind == tour::DomainKind::MeshSurface &&
-                m_scatterScreenPointValid && m_scatterScreenPointViewport == index) {
-                center = m_scatterScreenPoint;
-                found = true;
-            } else if (field && tour::TerrainRaycast(*field, origin, dir, 5000.0f, t)) {
-                center = origin + dir * t;
-                found = true;
-            } else if (m_paintScatter && m_placement.preview.domainKind == tour::DomainKind::Grid &&
-                       std::fabs(dir.y) > 1e-5f) {
-                const float h = m_placement.preview.domainKind == tour::DomainKind::Grid
-                                    ? m_placement.preview.grid.origin.y
-                                    : 0.0f;
-                const float planeT = (h - origin.y) / dir.y;
-                if (planeT > 0) {
-                    center = origin + dir * planeT;
-                    found = true;
-                }
-            }
+                pointer.pen && m_penPressureToRadius ? .05f + .95f * pointer.pressure : 1.f;
+            const bool scatter = m_tool == Tool::Scatter;
+            const bool channels = m_tool == Tool::Channels;
+            if (channels && found && (!m_uiMode || m_dockViewportHovered))
+                m_landscape.samplePoint = {center.x, center.z};
+            const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
+            const auto& pv = m_placement.preview;
+            const bool sceneField = m_landscape.loaded() &&
+                                    (scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
+                                             : channels || group == m_terrainGroups.end());
+            const auto* field =
+                scatter
+                    ? (pv.domainKind == tour::DomainKind::Heightfield ? &pv.terrainField : nullptr)
+                    : (group != m_terrainGroups.end() ? &group->second.data.heights : nullptr);
+            float radius = (channels  ? m_ecotopes.radius()
+                            : scatter ? m_scatterBrushRadius
+                                      : m_paintRadius) *
+                           pressureRadius;
             if (found) {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
@@ -673,7 +695,11 @@ void EditorApp::DrawViewportChrome() {
                     const float b = float(k + 1) * (6.283185307f / segments);
                     glm::vec3 p = center + glm::vec3(std::cos(a) * radius, 0, std::sin(a) * radius);
                     glm::vec3 q = center + glm::vec3(std::cos(b) * radius, 0, std::sin(b) * radius);
-                    if (field) {
+                    if (sceneField) {
+                        const auto& f = m_world->terrainSource.hfield;
+                        p.y = smvk::terrain::SampleHeight(f, p.x, p.z);
+                        q.y = smvk::terrain::SampleHeight(f, q.x, q.z);
+                    } else if (field && field->width > 1) {
                         p.y = field->sampleHeight(p.x, p.z);
                         q.y = field->sampleHeight(q.x, q.z);
                     }
@@ -681,8 +707,9 @@ void EditorApp::DrawViewportChrome() {
                     if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ))
                         dl->AddLine(OverlayPx(clipP, rect),
                                     OverlayPx(clipQ, rect),
-                                    m_paintScatter ? IM_COL32(96, 235, 168, 235)
-                                                   : IM_COL32(255, 190, 80, 235),
+                                    channels  ? IM_COL32(48, 202, 247, 255)
+                                    : scatter ? IM_COL32(96, 235, 168, 235)
+                                              : IM_COL32(255, 190, 80, 235),
                                     2.0f);
                 }
                 if (pointer.pen) {

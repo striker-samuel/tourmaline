@@ -15,8 +15,10 @@
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
 #include "modal_bindings.h"
+#include "ui/commands.h"
 #include "ui/dialogs/system_modal.h"
 #include "ui/panel_registry.h"
+#include "ui/workspace.h"
 
 #include <algorithm>
 #include <cctype>
@@ -28,6 +30,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 
 #include <glm/gtc/type_ptr.hpp>
@@ -60,394 +63,7 @@
 #endif
 
 namespace editor {
-namespace {
-
-enum class PaletteAction : int {
-    Save,
-    Undo,
-    Redo,
-    OpenProject,
-    OpenScene,
-    ImportAsset,
-    DeleteSelection,
-    DuplicateSelection,
-    TogglePanels,
-    ResetWorkspace,
-    FrameSelection,
-    FrameAll,
-    SelectMesh,
-    SelectFace,
-    SelectVertex,
-    GizmoMove,
-    GizmoRotate,
-    GizmoScale,
-    ModeLayout,
-    ModeLighting,
-    ModeTest,
-    ViewLit,
-    ViewUnlit,
-    ToggleTerrainBrush,
-    ToggleScatterBrush,
-    ToggleScatterErase,
-    TerrainRaise,
-    TerrainLower,
-    TerrainFlatten,
-    TerrainSmooth,
-    OpenPlacementGraph,
-    OpenParticleSources,
-    EditSelectedPrefab,
-    CreateLocator,
-    CreatePointLight,
-    CreateSpotLight,
-    CreateCamera,
-    CreateTerrain,
-    CreateSpatialVolume,
-    DrawSpatialVolumeBox,
-    ShowInspector,
-    ShowViewport,
-    ShowWorldMap,
-    ShowOutliner,
-    ShowAssets,
-    ShowMaterial,
-    ShowReferences,
-    ShowOverrides,
-    ShowConsole,
-    OpenOptions,
-    BakeGi,
-};
-
-struct PaletteCommand {
-    PaletteAction action;
-    const char* category;
-    const char* name;
-    const char* detail;
-    const char* shortcut;
-    const char* keywords;
-};
-
-constexpr PaletteCommand kPaletteCommands[] = {
-    {PaletteAction::Save,
-     "Scene",
-     "Save scene",
-     "Save the current .tour document",
-     "Ctrl+S",
-     "tour document"},
-    {PaletteAction::Undo, "Scene", "Undo", "Undo the last scene edit", "Ctrl+Z", "history"},
-    {PaletteAction::Redo, "Scene", "Redo", "Redo the last scene edit", "Ctrl+Shift+Z", "history"},
-    {PaletteAction::OpenProject,
-     "Project",
-     "Open project",
-     "Choose a project folder",
-     "",
-     "browse folder"},
-    {PaletteAction::OpenScene,
-     "Content",
-     "Open scene or definition",
-     "Load a .gltf, .glb, or .tour file",
-     "",
-     "file load"},
-    {PaletteAction::ImportAsset,
-     "Content",
-     "Import asset",
-     "Bring source content into the open project",
-     "",
-     "content project"},
-    {PaletteAction::DeleteSelection,
-     "Scene",
-     "Delete selection",
-     "Remove editor-created content or clear a selection",
-     "Del",
-     "remove"},
-    {PaletteAction::DuplicateSelection,
-     "Scene",
-     "Duplicate selection",
-     "Copy eligible selected content",
-     "Ctrl+D",
-     "copy"},
-    {PaletteAction::CreateLocator,
-     "Content",
-     "Create locator",
-     "Add a named scene anchor",
-     "",
-     "marker spawn point"},
-    {PaletteAction::CreatePointLight,
-     "Content",
-     "Create point light",
-     "Add an authored point light",
-     "",
-     "lighting"},
-    {PaletteAction::CreateSpotLight,
-     "Content",
-     "Create spot light",
-     "Add an authored spot light",
-     "",
-     "lighting"},
-    {PaletteAction::CreateCamera,
-     "Content",
-     "Create camera",
-     "Add an authored scene camera",
-     "",
-     "view"},
-    {PaletteAction::CreateTerrain,
-     "Content",
-     "Create terrain",
-     "Create a heightfield for brush editing",
-     "",
-     "heightfield landscape"},
-    {PaletteAction::CreateSpatialVolume,
-     "Content",
-     "Create spatial volume",
-     "Add an authored spatial volume",
-     "",
-     "box"},
-    {PaletteAction::DrawSpatialVolumeBox,
-     "Content",
-     "Draw spatial volume box",
-     "Size a volume directly in the viewport",
-     "",
-     "bounds volume"},
-    {PaletteAction::ToggleTerrainBrush,
-     "Brushes",
-     "Terrain sculpt brush",
-     "Raise, lower, flatten, or smooth selected terrain",
-     "",
-     "sculpt paint heightfield"},
-    {PaletteAction::ToggleScatterBrush,
-     "Brushes",
-     "Point scatter brush",
-     "Paint scatter density using visible screen depth",
-     "",
-     "placement foliage erase depth"},
-    {PaletteAction::ToggleScatterErase,
-     "Brushes",
-     "Toggle scatter eraser",
-     "Switch the scatter brush between add and erase",
-     "",
-     "mask"},
-    {PaletteAction::TerrainRaise,
-     "Brushes",
-     "Terrain operation: raise",
-     "Set the terrain brush to raise",
-     "",
-     "sculpt"},
-    {PaletteAction::TerrainLower,
-     "Brushes",
-     "Terrain operation: lower",
-     "Set the terrain brush to lower",
-     "",
-     "sculpt"},
-    {PaletteAction::TerrainFlatten,
-     "Brushes",
-     "Terrain operation: flatten",
-     "Set the terrain brush to flatten",
-     "",
-     "sculpt"},
-    {PaletteAction::TerrainSmooth,
-     "Brushes",
-     "Terrain operation: smooth",
-     "Set the terrain brush to smooth",
-     "",
-     "sculpt"},
-    {PaletteAction::OpenPlacementGraph,
-     "Content",
-     "Open placement graph",
-     "Inspect and edit procedural scatter content",
-     "",
-     "scatter graph instancer"},
-    {PaletteAction::OpenParticleSources,
-     "Content",
-     "Open particle sources",
-     "Inspect typed particle sources, filters, and emitters",
-     "",
-     "effects graph points emitter particles"},
-    {PaletteAction::EditSelectedPrefab,
-     "Content",
-     "Edit selected prefab",
-     "Open the selected .tour source in the prefab world pane",
-     "",
-     "reference reusable scene"},
-    {PaletteAction::FrameSelection,
-     "Viewport",
-     "Frame selection",
-     "Center the view on selected content",
-     "F",
-     "focus camera"},
-    {PaletteAction::FrameAll,
-     "Viewport",
-     "Frame all",
-     "Center the view on all scene content",
-     "Shift+F",
-     "focus camera"},
-    {PaletteAction::SelectMesh,
-     "Viewport",
-     "Selection mode: mesh",
-     "Select scene objects",
-     "Q, 1",
-     "object"},
-    {PaletteAction::SelectFace,
-     "Viewport",
-     "Selection mode: face",
-     "Highlight faces for inspection",
-     "Q, 2",
-     "subobject"},
-    {PaletteAction::SelectVertex,
-     "Viewport",
-     "Selection mode: vertex",
-     "Highlight vertices for inspection",
-     "Q, 3",
-     "subobject"},
-    {PaletteAction::GizmoMove,
-     "Viewport",
-     "Transform tool: move",
-     "Move selected content",
-     "W",
-     "translate"},
-    {PaletteAction::GizmoRotate,
-     "Viewport",
-     "Transform tool: rotate",
-     "Rotate selected content",
-     "E",
-     ""},
-    {PaletteAction::GizmoScale,
-     "Viewport",
-     "Transform tool: scale",
-     "Scale selected content",
-     "R",
-     ""},
-    {PaletteAction::ModeLayout,
-     "Workspace",
-     "Workspace: layout",
-     "Scene and content authoring",
-     "1",
-     ""},
-    {PaletteAction::ModeLighting,
-     "Workspace",
-     "Workspace: lighting",
-     "Light and GI authoring",
-     "2",
-     ""},
-    {PaletteAction::ModeTest,
-     "Workspace",
-     "Workspace: test",
-     "Cook and inspect runtime views",
-     "3",
-     ""},
-    {PaletteAction::ViewLit,
-     "Viewport",
-     "View: fully lit",
-     "Show the lit scene with baked GI",
-     "F1",
-     "shading render"},
-    {PaletteAction::ViewUnlit,
-     "Viewport",
-     "View: unlit",
-     "Show base color without lighting",
-     "F2",
-     "shading render"},
-    {PaletteAction::ShowInspector,
-     "Panels",
-     "Show inspector",
-     "Open detailed properties for the selection",
-     "",
-     "properties"},
-    {PaletteAction::ShowViewport,
-     "Panels",
-     "Show viewport",
-     "Show the scene and brush stage",
-     "",
-     "stage"},
-    {PaletteAction::ShowWorldMap,
-     "Panels",
-     "Show world map",
-     "Open the top-down terrain and content view",
-     "",
-     "terrain map"},
-    {PaletteAction::ShowOutliner,
-     "Panels",
-     "Show outliner",
-     "Browse scene hierarchy and content nodes",
-     "",
-     "hierarchy"},
-    {PaletteAction::ShowAssets,
-     "Panels",
-     "Show assets",
-     "Browse and inspect project content",
-     "",
-     "browser"},
-    {PaletteAction::ShowMaterial,
-     "Panels",
-     "Show material editor",
-     "Edit material values and texture slots",
-     "",
-     "shader surface"},
-    {PaletteAction::ShowReferences,
-     "Panels",
-     "Show reference editor",
-     "Inspect linked scene references",
-     "",
-     ""},
-    {PaletteAction::ShowOverrides,
-     "Panels",
-     "Show overrides",
-     "Edit pattern-based scene overrides",
-     "",
-     ""},
-    {PaletteAction::ShowConsole, "Panels", "Show console", "Open the editor log", "", "log"},
-    {PaletteAction::TogglePanels,
-     "Workspace",
-     "Toggle workspace panels",
-     "Show or hide the editor chrome",
-     "I",
-     "focus"},
-    {PaletteAction::ResetWorkspace,
-     "Workspace",
-     "Reset workspace layout",
-     "Restore the default dock layout",
-     "",
-     "panels"},
-    {PaletteAction::OpenOptions,
-     "Workspace",
-     "Open editor options",
-     "Adjust rendering and workspace settings",
-     "",
-     "settings"},
-    {PaletteAction::BakeGi,
-     "Build",
-     "Bake global illumination",
-     "Run the current scene bake",
-     "",
-     "cook lighting"},
-};
-
-std::string LowerAscii(std::string_view value) {
-    std::string out(value);
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
-    return out;
-}
-
-bool PaletteMatch(const PaletteCommand& command, const char* filter) {
-    const std::string haystack = LowerAscii(std::string(command.category) + " " + command.name +
-                                            " " + command.detail + " " + command.keywords);
-    const std::string query = LowerAscii(filter ? filter : "");
-    size_t at = 0;
-    while (at < query.size()) {
-        while (at < query.size() && std::isspace(static_cast<unsigned char>(query[at])))
-            ++at;
-        const size_t end = query.find_first_of(" \t\r\n", at);
-        const std::string_view token(query.data() + at,
-                                     (end == std::string::npos ? query.size() : end) - at);
-        if (!token.empty() && haystack.find(token) == std::string::npos)
-            return false;
-        if (end == std::string::npos)
-            break;
-        at = end + 1;
-    }
-    return true;
-}
-
-} // namespace
+using ui::PaletteAction;
 
 // Dock windows own their placement and tabs. RenderFrame consumes the
 // last completed "Viewport" client rectangle for its GPU scene pass.
@@ -497,11 +113,7 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
     }
     ImGui::InputText("Asset name", nameBuf, 64);
     if (scatter)
-        ImGui::TextDisabled("Applies to Density, Transform and Spacing nodes; brush shape controls "
-                            "viewport mask painting.");
-    else
-        ImGui::DragFloat(
-            "Stroke spacing", &m_paintStrokeSpacing, 0.02f, 0.05f, 2.0f, "%.2f radius");
+        ImGui::TextWrapped("Updates density, transform and spacing nodes.");
     if (ImGui::Button("Save brush preset")) {
         Preset p;
         p.name = nameBuf;
@@ -815,7 +427,7 @@ ImTextureID EditorApp::WysiwygStageTexture() {
     if (!m_wysiwyg || !m_wysiwygValid || !m_context || !m_imgui)
         return ImTextureID(0);
     const smvk::ImageViewHandle view = m_wysiwyg->InlineTargetView();
-    if (view.empty())
+    if (view.empty() || view != m_renderedInlineView)
         return ImTextureID(0);
     if (m_wysiwygDetachedTex != 0 && m_wysiwygDetachedPhysical == view)
         return m_wysiwygDetachedTex;
@@ -899,6 +511,33 @@ void EditorApp::DropLegacyStageTexture() {
     m_legacyStagePhysical = {};
 }
 
+static void FitWorkspaceDocks(ImGuiID id, ImVec2 size, ImVec2 previous) {
+    // ImGui gives the central node whatever is left after subtracting
+    // siblings along its path to the root. Only those splits need resizing.
+    auto visitSides = [&](auto visit) {
+        auto* child = ImGui::DockBuilderGetCentralNode(id);
+        while (child && child->ParentNode) {
+            auto* parent = child->ParentNode;
+            auto* sibling = parent->ChildNodes[parent->ChildNodes[0] == child ? 1 : 0];
+            const int axis = parent->SplitAxis;
+            if (sibling && sibling->IsVisible && (axis == ImGuiAxis_X || axis == ImGuiAxis_Y))
+                visit(axis, sibling->SizeRef[axis]);
+            child = parent;
+        }
+    };
+    ImVec2 reserved{}, separators{};
+    visitSides([&](int axis, float span) {
+        reserved[axis] += span;
+        separators[axis] += ImGui::GetStyle().DockingSeparatorSize;
+    });
+    const ImVec2 minimum(240, 160);
+    ImVec2 scale;
+    for (int axis = 0; axis < 2; ++axis)
+        scale[axis] = ui::DockSideScale(
+            size[axis], previous[axis], reserved[axis], separators[axis], minimum[axis]);
+    visitSides([&](int axis, float& span) { span *= scale[axis]; });
+}
+
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
     if (ImGui::BeginMainMenuBar()) {
@@ -945,11 +584,17 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // the rendered viewport rects stay in lockstep. The dockspace
     // occupies the remaining space above the status strip; moving its
     // Viewport window changes the GPU render rectangle on the next frame.
-    const float menuBarH = ImGui::GetFrameHeight();
-    const float toolbarH = m_uiMode ? DrawToolTabs(menuBarH) : 0.0f;
-    m_menuH = menuBarH + toolbarH;
-    const float menuH = m_menuH; // panels/viewport math use the combined offset
-    const float vh = float(ImGui::GetIO().DisplaySize.y);
+    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
+    const auto display = ImGui::GetIO().DisplaySize;
+    const auto workspace = ui::ArrangeWorkspace({mainPos.x, mainPos.y, display.x, display.y},
+                                                ImGui::GetFrameHeight(),
+                                                kEditorStatusH,
+                                                m_uiMode);
+    if (m_uiMode)
+        DrawToolTabs(workspace.toolbar);
+    const auto dock = workspace.dock;
+    m_menuH = dock.y - mainPos.y;
+    const ImVec2 dockSize(dock.w, std::max(1.0f, dock.h));
     // Del-key routing resets here: DrawPlacementGraph re-sets it when its
     // window hierarchy holds the keyboard focus (ModalDelete vs the
     // graph's own node/wire delete).
@@ -964,12 +609,9 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // become real OS windows; the Viewport stage supports that through
     // the offscreen image lane (see the Viewport window below) - the
     // editor's rendergraph still presents only the primary swapchain.
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-    ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + menuH), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(
-        ImVec2(ImGui::GetIO().DisplaySize.x, std::max(1.0f, vh - menuH - kEditorStatusH)),
-        ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(dock.x, dock.y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(dockSize, ImGuiCond_Always);
     const ImGuiWindowFlags hostFlags =
         ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -986,39 +628,44 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             ImGui::DockBuilderRemoveNode(dockId);
             ImGui::DockBuilderAddNode(
                 dockId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_PassthruCentralNode);
-            ImGui::DockBuilderSetNodePos(dockId, ImVec2(mainPos.x, mainPos.y + menuH));
-            ImGui::DockBuilderSetNodeSize(
-                dockId,
-                ImVec2(ImGui::GetIO().DisplaySize.x, std::max(1.0f, vh - menuH - kEditorStatusH)));
+            ImGui::DockBuilderSetNodePos(dockId, ImVec2(dock.x, dock.y));
+            ImGui::DockBuilderSetNodeSize(dockId, dockSize);
             ImGuiID center = dockId;
+            const auto rails = ui::PanelWidths(dockSize.x);
             ImGuiID left =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.24f, nullptr, &center);
+                ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, rails.left, nullptr, &center);
             ImGuiID right =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
-            ImGuiID bottom =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
+                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, rails.right, nullptr, &center);
             ImGuiID leftUpper =
-                ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.54f, nullptr, &left);
-            ImGuiID mapNode =
-                ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.38f, nullptr, &center);
+                ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, .51f, nullptr, &left);
+            ImGuiID tools =
+                ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, .38f, nullptr, &right);
+            // Give the scene the full central stage. The map and console stay a tab away.
             ImGui::DockBuilderDockWindow("Viewport", center);
-            ImGui::DockBuilderDockWindow("World Map", mapNode);
+            ImGui::DockBuilderDockWindow("World Map", center);
             ImGui::DockBuilderDockWindow("Outliner", leftUpper);
             ImGui::DockBuilderDockWindow("Assets", left);
-            ImGui::DockBuilderDockWindow("Console", bottom);
+            ImGui::DockBuilderDockWindow("Console", left);
             ImGui::DockBuilderDockWindow("Overrides", left);
             ImGui::DockBuilderDockWindow("Inspector", right);
+            ImGui::DockBuilderDockWindow("World Channels", right);
             ImGui::DockBuilderDockWindow("Material", right);
-            // The Reference panel gets a dock HOME in the default tree
-            // (the right column, tabbed with Inspector/Material). It
-            // starts hidden now (m_showReferencePanel), but the builder
-            // assignment lands in the window SETTINGS - DockBuilder-
-            // DockWindow docks never-created windows through their
-            // settings - so the first View > Panels open lands DOCKED
-            // instead of a floating window over the viewport stage.
             ImGui::DockBuilderDockWindow("Reference", right);
+            ImGui::DockBuilderDockWindow("Tool Settings", tools);
             ImGui::DockBuilderFinish(dockId);
+            m_requestedPanel = "Viewport";
             m_dockResetRequested = false;
+        }
+        // Saved docks keep absolute pixel sizes. They become visible after
+        // the first DockSpace submission, so also check the resolved layout
+        // while restoring the workspace. Keep every tab and splitter.
+        if (m_uiMode && dockSize.x > 0 && dockSize.y > 0) {
+            const auto* center = ImGui::DockBuilderGetCentralNode(dockId);
+            const bool shrinking = dockSize.x < m_lastDockSize.x || dockSize.y < m_lastDockSize.y;
+            const bool constrained = center && (center->Size.x < 240 || center->Size.y < 160);
+            if (shrinking || (constrained && !ImGui::IsMouseDown(ImGuiMouseButton_Left)))
+                FitWorkspaceDocks(dockId, dockSize, m_lastDockSize);
+            m_lastDockSize = dockSize;
         }
         // Never paint an opaque dockspace background over the swapchain
         // scene. Tool windows keep their normal opaque backgrounds.
@@ -1055,37 +702,6 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             }
         }
         rightDockWasMouseDown = rightDockMouseDown;
-        // THE DEGENERATE-LAYOUT SELF-HEAL (the squeezed-central-node
-        // bug): ImGui persists dock splits as ABSOLUTE pixel SizeRefs.
-        // A layout authored in a large window (maximized on a big
-        // monitor) loads in a smaller one with every side panel keeping
-        // its absolute width - ImGui's sizing policy gives non-central
-        // children their explicit size and hands the central node the
-        // REMAINDER (imgui.cpp DockNodeTreeUpdatePosSize rule 3), so the
-        // central node (the Viewport's home) absorbs the whole deficit
-        // and collapses to a ~24-64 px sliver. The live view then floors
-        // at its 64 px minimum target and composites into a sliver rect:
-        // "the docked viewport doesn't render". Heal ONCE, early in the
-        // session and never mid-drag: rebuild the compiled default
-        // layout (the proven View > Reset workspace path), loudly. The
-        // saved panel arrangement is deliberately NOT preserved - a
-        // layout that starves the viewport below usability is broken
-        // state, not a preference.
-        if (m_uiMode && !m_dockResetRequested && !m_dockLayoutHealed && m_frameCounter < 600 &&
-            !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockId);
-                central && central->Size.x >= 1.0f &&
-                (central->Size.x < 240.0f || central->Size.y < 160.0f)) {
-                m_dockLayoutHealed = true;
-                m_dockResetRequested = true;
-                Log("Workspace: the saved dock layout squeezes the "
-                    "viewport stage below usable size (central node " +
-                    std::to_string(int(central->Size.x)) + "x" +
-                    std::to_string(int(central->Size.y)) +
-                    " px) - rebuilding the default layout (View > "
-                    "Reset workspace to customize)");
-            }
-        }
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1110,6 +726,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         m_dockViewportVisible = false;
         m_dockStageDetached = false;
         if (m_showViewportPanel) {
+            if (m_requestedPanel == "Viewport")
+                ImGui::SetNextWindowFocus();
             ImGui::SetNextWindowBgAlpha(0.0f);
             ImGui::SetNextWindowSize(ImVec2(880, 620), ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Viewport",
@@ -1227,12 +845,12 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
 
         // Previously nested tabs are now first-class dock windows:
         // users can move EACH panel to a side, float it, or tab it
-        // with the viewport / another tool. The Embree reference
+        // with the viewport / another tool. The TinyBVH reference
         // render rides the same pattern (dock it beside
         // Render/Material or tab it with them).
         m_worldMapVisible = false;
         if (m_showWorldMapPanel) {
-            if (m_focusWorldMap)
+            if (m_focusWorldMap || m_requestedPanel == "World Map")
                 ImGui::SetNextWindowFocus();
             m_focusWorldMap = false;
             m_worldMapVisible =
@@ -1257,30 +875,66 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             },
             [this]() { FinishDrag(); }};
         EditorContext uiContext{m_selected, uiActions};
-        PanelRegistry panels;
-        panels.Register(
-            "Outliner",
-            m_showOutlinerPanel,
-            [this](EditorContext&) { DrawOutliner(); },
-            [this]() {
-                ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
-                ImGui::SetItemTooltip("Show image, material and editor camera rows.");
-            });
-        panels.Register(
-            "Reference", m_showReferencePanel, [this](EditorContext&) { DrawReferencePanel(); });
-        panels.Register("Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); });
-        panels.Register(
-            "Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); });
-        panels.Register(
-            "Overrides", m_showOverridesPanel, [this](EditorContext&) { DrawOverridesPanel(); });
-        panels.Register(
-            "Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); });
-        panels.Register(
-            "Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); });
-        panels.DrawAll(uiContext);
+        // A saved layout from before Tool Settings has no dock ID for it.
+        // Add one tab to the inspector without resetting any existing panels.
+        if (m_showToolSettingsPanel && !ImGui::FindWindowByName("Tool Settings") &&
+            !ImGui::FindWindowSettingsByID(ImHashStr("Tool Settings"))) {
+            if (auto* inspector = ImGui::FindWindowSettingsByID(ImHashStr("Inspector"));
+                inspector && inspector->DockId)
+                ImGui::DockBuilderDockWindow("Tool Settings", inspector->DockId);
+        }
+        if (m_showWorldChannels && !ImGui::FindWindowByName("World Channels") &&
+            !ImGui::FindWindowSettingsByID(ImHashStr("World Channels"))) {
+            if (auto* inspector = ImGui::FindWindowByName("Inspector");
+                inspector && inspector->DockId)
+                ImGui::DockBuilderDockWindow("World Channels", inspector->DockId);
+        }
+        PanelRegistry::DrawAll(
+            uiContext,
+            {
+                {"Outliner",
+                 m_showOutlinerPanel,
+                 [this](EditorContext&) { DrawOutliner(); },
+                 [this] {
+                     ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
+                     ImGui::SetItemTooltip("Show image, material and editor camera rows.");
+                 }},
+                {"Reference",
+                 m_showReferencePanel,
+                 [this](EditorContext&) { DrawReferencePanel(); }},
+                {"Assets", m_showAssetsPanel, [this](EditorContext&) { DrawAssetsPanel(); }},
+                {"Console", m_showConsolePanel, [this](EditorContext&) { DrawConsolePanel(); }},
+                {"Overrides",
+                 m_showOverridesPanel,
+                 [this](EditorContext&) { DrawOverridesPanel(); }},
+                {"World Channels",
+                 m_showWorldChannels,
+                 [this](EditorContext&) { DrawWorldChannels(); }},
+                {"Inspector", m_showInspectorPanel, [this](EditorContext&) { DrawInspector(); }},
+                {"Material", m_showMaterialPanel, [this](EditorContext&) { DrawMaterialEditor(); }},
+                {"Tool Settings",
+                 m_showToolSettingsPanel,
+                 [this](EditorContext&) { DrawToolSettings(); }},
+            },
+            m_requestedPanel);
+        if (m_tool == Tool::Channels && !m_showWorldChannels)
+            ActivateTool(Tool::Select);
+        m_requestedPanel = {};
 
-        DrawStatusBar(); // pinned editor chrome, never docked
-    } // m_uiMode
+        DrawStatusBar(workspace.status); // pinned editor chrome, never docked
+    } else {
+        // With the workspace hidden no Viewport window submits the inline image.
+        // Legacy helper views are already in the swapchain in this mode.
+        const int live = LiveViewViewport();
+        if (live >= 0) {
+            if (const auto tex = WysiwygStageTexture()) {
+                const auto& r = m_viewports[live].rect;
+                const auto o = ImGui::GetMainViewport()->Pos;
+                ImGui::GetBackgroundDrawList()->AddImage(
+                    tex, {o.x + r.x, o.y + r.y}, {o.x + r.x + r.w, o.y + r.y + r.h});
+            }
+        }
+    }
 
     if (m_showComponentTable)
         DrawComponentTable();
@@ -1314,167 +968,233 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     DrawCommandPalette();
 }
 
-void EditorApp::DrawCommandPalette() {
-    if (!TaskWindowBlocking() && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
-        ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_K, false) && !m_commandPaletteOpen)
-        m_commandPaletteRequest = true;
+const char* EditorApp::CommandUnavailable(PaletteAction action) {
+    const bool busy = m_cookRunning || m_bakeRunning;
+    auto scene = [&]() -> const char* {
+        if (busy)
+            return "Wait for the current build to finish";
+        return m_world ? nullptr : "Open a scene first";
+    };
+    switch (action) {
+    case PaletteAction::Undo:
+        if (m_tool == Tool::Channels) {
+            const auto* d = m_ecotopes.bound(m_landscape.directory);
+            return d && d->canUndo() ? nullptr : "No channel stroke to undo";
+        }
+        if (m_tool == Tool::Scatter)
+            return nullptr;
+        return UndoLabel().empty() ? "No scene edits to undo" : nullptr;
+    case PaletteAction::Redo:
+        if (m_tool == Tool::Channels) {
+            const auto* d = m_ecotopes.bound(m_landscape.directory);
+            return d && d->canRedo() ? nullptr : "No channel stroke to redo";
+        }
+        if (m_tool == Tool::Scatter)
+            return nullptr;
+        return RedoLabel().empty() ? "No scene edits to redo" : nullptr;
+    case PaletteAction::OpenProject:
+    case PaletteAction::OpenScene:
+        return busy ? "Wait for the current build to finish" : nullptr;
+    case PaletteAction::ImportAsset:
+    case PaletteAction::ExportProject:
+        if (busy)
+            return "Wait for the current build to finish";
+        return m_projectRoot.empty() ? "Open a project first" : nullptr;
+    case PaletteAction::Save:
+    case PaletteAction::NewVolume:
+    case PaletteAction::NewProbe:
+    case PaletteAction::CreateLocator:
+    case PaletteAction::CreatePointLight:
+    case PaletteAction::CreateSpotLight:
+    case PaletteAction::CreateCamera:
+    case PaletteAction::CreateTerrain:
+    case PaletteAction::CreateSpatialVolume:
+    case PaletteAction::DrawSpatialVolumeBox:
+    case PaletteAction::ToggleScatterBrush:
+    case PaletteAction::ToggleScatterErase:
+    case PaletteAction::OpenPlacementGraph:
+    case PaletteAction::OpenParticleSources:
+        return scene();
+    case PaletteAction::Brush:
+    case PaletteAction::ToggleTerrainBrush:
+    case PaletteAction::TerrainRaise:
+    case PaletteAction::TerrainLower:
+    case PaletteAction::TerrainFlatten:
+    case PaletteAction::TerrainSmooth:
+        if (auto* why = scene())
+            return why;
+        if (action == PaletteAction::Brush || m_landscape.loaded() || m_tool == Tool::Sculpt)
+            return nullptr;
+        return TerrainGroupOf(m_selected) == UINT32_MAX ? "Select terrain in the outliner"
+                                                        : nullptr;
+    case PaletteAction::EditSelectedPrefab:
+        if (auto* why = scene())
+            return why;
+        if (m_prefab.dirty)
+            return "Save or revert prefab edits first";
+        return ui::LowerAscii(std::filesystem::path(m_assetsSel).extension().string()) == ".tour"
+                   ? nullptr
+                   : "Select a .tour file in Assets";
+    case PaletteAction::FrameSelection:
+        return m_world && (m_selected != UINT32_MAX || m_worldSelected) ? nullptr
+                                                                        : "Select a scene object";
+    case PaletteAction::DeleteSelection:
+    case PaletteAction::DuplicateSelection:
+        if (auto* why = scene())
+            return why;
+        return m_selected != UINT32_MAX || !m_selection.empty() ? nullptr : "Select a scene object";
+    case PaletteAction::BakeGi:
+        if (auto* why = scene())
+            return why;
+        return SceneEmpty() ? "Add scene content before baking" : nullptr;
+    case PaletteAction::Transpose:
+        return m_transposeDrag ? "Finish the drag first" : nullptr;
+    default:
+        return nullptr;
+    }
+}
 
-    if (m_commandPaletteRequest) {
-        m_commandPaletteRequest = false;
+void EditorApp::DrawCommandPalette() {
+    const bool blocked = TaskWindowBlocking() || m_selRadialOpen ||
+                         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    if (!m_commandPaletteOpen && !blocked && m_commandPaletteRequest) {
         m_commandPaletteOpen = true;
         m_commandPaletteFilter[0] = '\0';
         m_commandPaletteLastFilter.clear();
-        m_commandPaletteSelected = 0;
+        m_commandPaletteSelected = -1;
         ImGui::OpenPopup("Command Palette");
     }
+    // A menu may close after submitting its selection. Block background requests
+    // while a modal owns focus, including progress and save confirmations.
+    m_commandPaletteRequest = false;
     if (!m_commandPaletteOpen)
         return;
 
-    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(650.0f, 470.0f), ImGuiCond_Appearing);
+    const auto* host = ImGui::GetMainViewport();
+    ImGui::SetNextWindowViewport(host->ID);
+    ImGui::SetNextWindowPos(host->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::clamp(host->Size.x - 32.f, 180.f, 680.f),
+                              std::clamp(host->Size.y - 48.f, 180.f, 516.f)});
     if (!ImGui::BeginPopupModal("Command Palette",
                                 &m_commandPaletteOpen,
-                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize))
-        return;
-
-    ImGui::TextDisabled("SCENE  /  CONTENT  /  BRUSHES  /  WORKSPACE");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputTextWithHint("##command_palette_filter",
-                                 "Search actions, brushes, and panels...",
-                                 m_commandPaletteFilter,
-                                 sizeof(m_commandPaletteFilter))) {
-        if (m_commandPaletteLastFilter != m_commandPaletteFilter)
-            m_commandPaletteSelected = 0;
-    }
-    if (ImGui::IsWindowAppearing())
-        ImGui::SetKeyboardFocusHere(-1);
-
-    const std::string filter = m_commandPaletteFilter;
-    if (m_commandPaletteLastFilter != filter) {
-        m_commandPaletteSelected = 0;
-        m_commandPaletteLastFilter = filter;
-    }
-    std::vector<const PaletteCommand*> matches;
-    matches.reserve(std::size(kPaletteCommands));
-    for (const PaletteCommand& command : kPaletteCommands)
-        if (PaletteMatch(command, m_commandPaletteFilter))
-            matches.push_back(&command);
-    const auto commandEnabled = [this](PaletteAction action) {
-        switch (action) {
-        case PaletteAction::ImportAsset:
-            return !m_projectRoot.empty() && !m_cookRunning && !m_bakeRunning;
-        case PaletteAction::CreateLocator:
-        case PaletteAction::CreatePointLight:
-        case PaletteAction::CreateSpotLight:
-        case PaletteAction::CreateCamera:
-        case PaletteAction::CreateTerrain:
-        case PaletteAction::CreateSpatialVolume:
-        case PaletteAction::DrawSpatialVolumeBox:
-            return m_world != nullptr && !m_cookRunning && !m_bakeRunning;
-        case PaletteAction::ToggleTerrainBrush:
-        case PaletteAction::TerrainRaise:
-        case PaletteAction::TerrainLower:
-        case PaletteAction::TerrainFlatten:
-        case PaletteAction::TerrainSmooth:
-            return m_world && TerrainGroupOf(m_selected) != UINT32_MAX && !m_cookRunning &&
-                   !m_bakeRunning;
-        case PaletteAction::ToggleScatterBrush:
-        case PaletteAction::ToggleScatterErase:
-        case PaletteAction::OpenPlacementGraph:
-        case PaletteAction::OpenParticleSources:
-            return m_world != nullptr && !m_cookRunning && !m_bakeRunning;
-        case PaletteAction::EditSelectedPrefab: {
-            std::string extension = std::filesystem::path(m_assetsSel).extension().string();
-            std::transform(extension.begin(),
-                           extension.end(),
-                           extension.begin(),
-                           [](unsigned char c) { return char(std::tolower(c)); });
-            return extension == ".tour" && !m_cookRunning && !m_bakeRunning && !m_prefab.dirty;
-        }
-        case PaletteAction::FrameSelection:
-            return m_world && (m_selected != UINT32_MAX || m_worldSelected);
-        case PaletteAction::DeleteSelection:
-        case PaletteAction::DuplicateSelection:
-            return m_world && (m_selected != UINT32_MAX || !m_selection.empty()) &&
-                   !m_cookRunning && !m_bakeRunning;
-        case PaletteAction::BakeGi:
-            return m_world && !SceneEmpty() && !m_cookRunning && !m_bakeRunning;
-        default:
-            return true;
-        }
-    };
-    if (!matches.empty()) {
-        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
-            m_commandPaletteSelected = (m_commandPaletteSelected + 1) % int(matches.size());
-        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
-            m_commandPaletteSelected =
-                (m_commandPaletteSelected + int(matches.size()) - 1) % int(matches.size());
-    } else
-        m_commandPaletteSelected = 0;
-
-    ImGui::BeginChild("##command_palette_results", ImVec2(0.0f, 350.0f), true);
-    int runAction = -1;
-    for (size_t i = 0; i < matches.size(); ++i) {
-        const PaletteCommand& command = *matches[i];
-        const PaletteAction action = command.action;
-        const bool enabled = commandEnabled(action);
-
-        ImGui::BeginDisabled(!enabled);
-        ImGui::PushID(int(action));
-        const bool selected = int(i) == m_commandPaletteSelected;
-        const bool clicked = ImGui::Selectable("##command", selected, 0, ImVec2(0.0f, 46.0f));
-        const ImVec2 p = ImGui::GetItemRectMin();
-        const ImVec2 size = ImGui::GetItemRectSize();
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        draw->AddText(
-            ImVec2(p.x + 12.0f, p.y + 5.0f), ImGui::GetColorU32(ImGuiCol_Text), command.name);
-        draw->AddText(ImVec2(p.x + 12.0f, p.y + 25.0f),
-                      ImGui::GetColorU32(ImGuiCol_TextDisabled),
-                      command.detail);
-        const char* badge = command.shortcut[0] ? command.shortcut : command.category;
-        const ImVec2 badgeSize = ImGui::CalcTextSize(badge);
-        draw->AddText(ImVec2(p.x + size.x - badgeSize.x - 12.0f, p.y + 14.0f),
-                      ImGui::GetColorU32(ImGuiCol_TextDisabled),
-                      badge);
-        if (clicked)
-            runAction = int(action);
-        ImGui::PopID();
-        ImGui::EndDisabled();
-    }
-    if (matches.empty())
-        ImGui::TextDisabled("No matching actions");
-    ImGui::EndChild();
-    ImGui::TextDisabled("Enter runs   Up/Down selects   Esc closes");
-
-    if (runAction < 0 && !matches.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
-        const PaletteCommand& selected = *matches[size_t(m_commandPaletteSelected)];
-        if (commandEnabled(selected.action))
-            runAction = int(selected.action);
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize |
+                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+                                    ImGuiWindowFlags_NoScrollbar)) {
         m_commandPaletteOpen = false;
-        ImGui::CloseCurrentPopup();
+        return;
     }
-    if (runAction >= 0) {
-        RunCommandPaletteAction(runAction);
+    const bool first = ImGui::IsWindowAppearing();
+    if (first || (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0)))
+        ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##command_palette_filter",
+                             "Find a command by name, tool, or shortcut...",
+                             m_commandPaletteFilter,
+                             sizeof(m_commandPaletteFilter));
+    const bool changed = first || m_commandPaletteLastFilter != m_commandPaletteFilter;
+    if (changed)
+        m_commandPaletteLastFilter = m_commandPaletteFilter;
+    auto matches = ui::SearchCommands(m_commandPaletteFilter, m_recentCommands);
+    for (auto& match : matches)
+        match.unavailable = CommandUnavailable(match.command->action);
+    int& selected = m_commandPaletteSelected;
+    bool reveal = changed;
+    if (changed || selected < 0 || selected >= int(matches.size()) || matches[selected].unavailable)
+        selected = ui::StepCommand(matches, -1, 1);
+    const int direction =
+        int(ImGui::IsKeyPressed(ImGuiKey_DownArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+    if (direction && selected >= 0) {
+        selected = ui::StepCommand(matches, selected, direction);
+        reveal = true;
+    }
+
+    const float line = ImGui::GetTextLineHeight();
+    const float row = line * 2 + 11.f;
+    const float listHeight =
+        std::max(1.f, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() - 3);
+    int run = -1;
+    ImGui::BeginChild("##command_palette_results", {0, listHeight}, ImGuiChildFlags_Borders);
+    if (matches.empty())
+        ImGui::TextDisabled("No matches. Try a panel name or a shortcut.");
+    if (changed)
+        ImGui::SetScrollY(0);
+    for (int i = 0; i < int(matches.size()); ++i) {
+        auto& item = matches[i];
+        const auto& cmd = *item.command;
+        ImGui::PushID(int(cmd.action));
+        ImGui::BeginDisabled(item.unavailable != nullptr);
+        if (ImGui::Selectable(
+                "##command", i == selected, ImGuiSelectableFlags_NoAutoClosePopups, {0, row}))
+            run = i;
+        if (i == selected && reveal && !ImGui::IsItemVisible())
+            ImGui::SetScrollHereY(.5f);
+        const auto lo = ImGui::GetItemRectMin();
+        const auto hi = ImGui::GetItemRectMax();
+        auto* dl = ImGui::GetWindowDrawList();
+        if (i == selected)
+            dl->AddRectFilled(lo, {lo.x + 3, hi.y}, ImGui::GetColorU32(ImGuiCol_CheckMark));
+        const bool recent =
+            m_commandPaletteLastFilter.empty() &&
+            std::find(m_recentCommands.begin(), m_recentCommands.end(), cmd.action) !=
+                m_recentCommands.end();
+        const char* badge = recent ? "Recent" : cmd.shortcut[0] ? cmd.shortcut : cmd.category;
+        const float badgeX = hi.x - ImGui::CalcTextSize(badge).x - 10;
+        const bool wide = hi.x - lo.x >= 335;
+        if (wide)
+            dl->AddText({badgeX, lo.y + 6}, ImGui::GetColorU32(ImGuiCol_TextDisabled), badge);
+        dl->PushClipRect(lo, {wide ? badgeX - 6 : hi.x, hi.y}, true);
+        dl->AddText({lo.x + 10, lo.y + 5}, ImGui::GetColorU32(ImGuiCol_Text), cmd.name);
+        dl->PopClipRect();
+        dl->AddText({lo.x + 10, lo.y + 6 + line},
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                    item.unavailable ? item.unavailable : cmd.detail);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (ImGui::GetContentRegionAvail().x > 390)
+        ImGui::TextDisabled("%d %s     Up / Down    Select      Enter    Run      Esc    Close",
+                            int(matches.size()),
+                            matches.size() == 1 ? "match" : "matches");
+    else
+        ImGui::TextDisabled("Enter runs    Esc closes");
+    const bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || TaskWindowBlocking();
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        run = selected;
+    if (cancel || run >= 0) {
         m_commandPaletteOpen = false;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
+    if (!cancel && run >= 0 && !matches[run].unavailable) {
+        const auto action = matches[run].command->action;
+        std::erase(m_recentCommands, action);
+        m_recentCommands.insert(m_recentCommands.begin(), action);
+        if (m_recentCommands.size() > 6)
+            m_recentCommands.pop_back();
+        RunCommandPaletteAction(action);
+    }
 }
 
-void EditorApp::RunCommandPaletteAction(int actionValue) {
-    const PaletteAction action = static_cast<PaletteAction>(actionValue);
+void EditorApp::RunCommandPaletteAction(PaletteAction action) {
+    if (CommandUnavailable(action))
+        return;
+    auto show = [&](const char* title, bool& visible) {
+        if (!m_uiMode)
+            ModalUiToggle();
+        visible = true;
+        m_requestedPanel = title;
+    };
     switch (action) {
     case PaletteAction::Save:
         ModalSave();
         break;
     case PaletteAction::Undo:
-        Undo();
+        ModalUndo();
         break;
     case PaletteAction::Redo:
-        Redo();
+        ModalRedo();
         break;
     case PaletteAction::OpenScene: {
         std::string path;
@@ -1501,11 +1221,7 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         ModalUiToggle();
         break;
     case PaletteAction::ResetWorkspace:
-        m_dockResetRequested = true;
-        m_showViewportPanel = m_showWorldMapPanel = m_showOutlinerPanel = true;
-        m_showAssetsPanel = m_showConsolePanel = m_showOverridesPanel = true;
-        m_showInspectorPanel = m_showMaterialPanel = true;
-        m_showReferencePanel = true;
+        ResetWorkspace();
         break;
     case PaletteAction::FrameSelection:
         FrameSelection();
@@ -1514,25 +1230,28 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         FrameAll();
         break;
     case PaletteAction::SelectMesh:
+        ActivateTool(Tool::Select);
         m_selMode = SelMode::Mesh;
         ClearSubSelection();
         break;
     case PaletteAction::SelectFace:
+        ActivateTool(Tool::Select);
         m_selMode = SelMode::Face;
         ClearSubSelection();
         break;
     case PaletteAction::SelectVertex:
+        ActivateTool(Tool::Select);
         m_selMode = SelMode::Vertex;
         ClearSubSelection();
         break;
     case PaletteAction::GizmoMove:
-        m_gizmoMode = GizmoMode::Translate;
+        ChooseTransform(GizmoMode::Translate);
         break;
     case PaletteAction::GizmoRotate:
-        m_gizmoMode = GizmoMode::Rotate;
+        ChooseTransform(GizmoMode::Rotate);
         break;
     case PaletteAction::GizmoScale:
-        m_gizmoMode = GizmoMode::Scale;
+        ChooseTransform(GizmoMode::Scale);
         break;
     case PaletteAction::ModeLayout:
         SetMode(EditorMode::Layout);
@@ -1540,66 +1259,31 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
     case PaletteAction::ModeLighting:
         SetMode(EditorMode::Lighting);
         break;
-    case PaletteAction::ModeTest:
-        SetMode(EditorMode::Test);
-        break;
     case PaletteAction::ViewLit:
         ModalViewLit();
         break;
     case PaletteAction::ViewUnlit:
         ModalViewUnlit();
         break;
+    case PaletteAction::Brush:
+        ActivateTool(BrushActive() ? Tool::Select : m_lastBrush);
+        break;
     case PaletteAction::ToggleTerrainBrush:
-        if (!m_paintTerrain) {
-            m_paintScatter = false;
-            m_volumeBrushArmed = false;
-            m_paintTerrain = true;
-        } else
-            m_paintTerrain = false;
+        ActivateTool(m_tool == Tool::Sculpt ? Tool::Select : Tool::Sculpt);
         break;
     case PaletteAction::ToggleScatterBrush:
-        if (!m_paintScatter) {
-            m_paintTerrain = false;
-            m_volumeBrushArmed = false;
-            if (!m_placement.current()) {
-                m_placement.pushUndo();
-                m_placement.addGraph("");
-                MarkPlacementDirty();
-            }
-            EnsureScatterMaskGraph();
-            m_paintScatter = true;
-            m_placement.showGraph = true;
-        } else {
-            m_paintScatter = false;
-            m_scatterPaintLast = glm::vec2(-1e9f);
-        }
+        ActivateTool(m_tool == Tool::Scatter ? Tool::Select : Tool::Scatter);
         break;
     case PaletteAction::ToggleScatterErase:
         m_eraseScatter = !m_eraseScatter;
+        ActivateTool(Tool::Scatter);
         break;
     case PaletteAction::TerrainRaise:
-        m_paintOp = 0;
-        m_paintTerrain = true;
-        m_paintScatter = false;
-        m_volumeBrushArmed = false;
-        break;
     case PaletteAction::TerrainLower:
-        m_paintOp = 1;
-        m_paintTerrain = true;
-        m_paintScatter = false;
-        m_volumeBrushArmed = false;
-        break;
     case PaletteAction::TerrainFlatten:
-        m_paintOp = 2;
-        m_paintTerrain = true;
-        m_paintScatter = false;
-        m_volumeBrushArmed = false;
-        break;
     case PaletteAction::TerrainSmooth:
-        m_paintOp = 3;
-        m_paintTerrain = true;
-        m_paintScatter = false;
-        m_volumeBrushArmed = false;
+        m_paintOp = int(action) - int(PaletteAction::TerrainRaise);
+        ActivateTool(Tool::Sculpt);
         break;
     case PaletteAction::OpenPlacementGraph:
         if (!m_placement.current()) {
@@ -1637,36 +1321,93 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         DraftCreateSpatialVolume();
         break;
     case PaletteAction::DrawSpatialVolumeBox:
-        m_volumeBrushArmed = !m_volumeBrushArmed;
-        m_volumeBrushDragging = false;
-        m_volumeBrushStage = 0;
+        ActivateTool(m_tool == Tool::Volume ? Tool::Select : Tool::Volume);
         break;
     case PaletteAction::ShowInspector:
-        m_showInspectorPanel = true;
+        show("Inspector", m_showInspectorPanel);
         break;
     case PaletteAction::ShowViewport:
-        m_showViewportPanel = true;
+        show("Viewport", m_showViewportPanel);
+        break;
+    case PaletteAction::PaintWorldChannels:
+        show("World Channels", m_showWorldChannels);
+        if (m_landscape.loaded())
+            ActivateTool(Tool::Channels);
         break;
     case PaletteAction::ShowWorldMap:
-        m_focusWorldMap = m_showWorldMapPanel = true;
+        show("World Map", m_showWorldMapPanel);
         break;
     case PaletteAction::ShowOutliner:
-        m_showOutlinerPanel = true;
+        show("Outliner", m_showOutlinerPanel);
         break;
     case PaletteAction::ShowAssets:
-        m_showAssetsPanel = true;
+        show("Assets", m_showAssetsPanel);
         break;
     case PaletteAction::ShowMaterial:
-        m_showMaterialPanel = true;
+        show("Material", m_showMaterialPanel);
         break;
     case PaletteAction::ShowReferences:
-        m_showReferencePanel = true;
+        show("Reference", m_showReferencePanel);
         break;
     case PaletteAction::ShowOverrides:
-        m_showOverridesPanel = true;
+        show("Overrides", m_showOverridesPanel);
         break;
     case PaletteAction::ShowConsole:
-        m_showConsolePanel = true;
+        show("Console", m_showConsolePanel);
+        break;
+    case PaletteAction::ShowTools:
+        show("Tool Settings", m_showToolSettingsPanel);
+        break;
+    case PaletteAction::ExportProject:
+        ModalExportProject();
+        break;
+    case PaletteAction::OpenCook:
+        m_showCookWindow = true;
+        break;
+    case PaletteAction::OpenState:
+        m_stateGraph.show = true;
+        break;
+    case PaletteAction::OpenPaths:
+        m_showPathsPanel = true;
+        break;
+    case PaletteAction::OpenPrefab:
+        m_showPrefabWindow = true;
+        break;
+    case PaletteAction::OpenReferenceEditor:
+        m_showReferencesPanel = true;
+        break;
+    case PaletteAction::Spreadsheet:
+        m_showComponentTable = true;
+        break;
+    case PaletteAction::PreviewMaterial:
+        m_showMaterialPreview = true;
+        break;
+    case PaletteAction::ShowGi:
+        m_showGiVizWindow = true;
+        break;
+    case PaletteAction::ViewportLayout:
+        show("Viewport", m_showViewportPanel);
+        ModalVpLayoutToggle();
+        break;
+    case PaletteAction::ToggleGrid:
+        m_showGrid = !m_showGrid;
+        break;
+    case PaletteAction::ToggleWire:
+        m_wireOverlay = !m_wireOverlay;
+        break;
+    case PaletteAction::ClearSelection:
+        ClearSelection();
+        break;
+    case PaletteAction::Transpose:
+        ActivateTool(m_tool == Tool::Transpose ? Tool::Select : Tool::Transpose);
+        break;
+    case PaletteAction::NewVolume:
+        DraftCreateGiVolume();
+        break;
+    case PaletteAction::NewProbe:
+        DraftCreateCubemap();
+        break;
+    case PaletteAction::Count:
         break;
     case PaletteAction::OpenOptions:
         m_showRenderSettingsPanel = true;
@@ -1684,52 +1425,6 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
 // tasks. Derived per frame from live state — no stored message.
 // ---- THE VERB TOAST (the command feedback over the view panels' rect)
 // The verb's friendly name — minimal (the action's word, not a dialog).
-void EditorApp::ShowVerbToast(const EditCmd& c) {
-    const char* v = "?";
-    switch (c.verb) {
-    case EditVerb::Translate:
-        v = "move";
-        break;
-    case EditVerb::Rotate:
-        v = "rotate";
-        break;
-    case EditVerb::Scale:
-        v = "scale";
-        break;
-    case EditVerb::Rename:
-        v = "rename";
-        break;
-    case EditVerb::Parent:
-        v = "reparent";
-        break;
-    case EditVerb::CreateLight:
-        v = "create light";
-        break;
-    case EditVerb::CreateTerrain:
-        v = "create terrain";
-        break;
-    case EditVerb::Delete:
-        v = "delete";
-        break;
-    case EditVerb::AssignMaterial:
-        v = "assign material";
-        break;
-    case EditVerb::SetMatAttr:
-        v = c.attr.empty() ? "material" : c.attr.c_str();
-        break;
-    case EditVerb::SetVisibility:
-        v = "visibility";
-        break;
-    case EditVerb::SetLightAttr:
-        v = c.lightAttr.empty() ? "light attr" : c.lightAttr.c_str();
-        break;
-    default:
-        break;
-    }
-    m_verbToast = v;
-    m_verbToastAge = 0.0f;
-}
-
 void EditorApp::DrawVerbToast() {
     if (m_verbToastAge < 0.0f)
         return;
@@ -1759,19 +1454,16 @@ void EditorApp::DrawVerbToast() {
                 m_verbToast.c_str());
 }
 
-void EditorApp::DrawStatusBar() {
-    const float vw = float(ImGui::GetIO().DisplaySize.x);
-    const float vh = float(ImGui::GetIO().DisplaySize.y);
+void EditorApp::DrawStatusBar(ui::Rect bar) {
     // The bar's own padding: the theme's 10px WindowPadding plus a
     // 24px strip clipped the text into the window's bottom edge (the
     // "collides with the bottom" report) — a tight (6,3) padding and
     // one line of breathing room (kEditorStatusH 28) keeps the text
     // off the edges.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 3.0f));
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-    ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + vh - kEditorStatusH), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(vw, kEditorStatusH), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(bar.x, bar.y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(bar.w, bar.h), ImGuiCond_Always);
     if (!ImGui::Begin("##statusbar",
                       nullptr,
                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -1787,23 +1479,17 @@ void EditorApp::DrawStatusBar() {
     // persistent orientation row (the toolbar's number chips show
     // it too; this is the at-a-glance color code).
     {
-        static const char* kModeNames[4] = {"1 LAYOUT", "2 LIGHTING", "3 TEST", "4 PROFILE"};
-        // The mode color code: layout blue, lighting amber, test
-        // green, profile violet (the chips + the legend agree).
-        static const ImVec4 kModeColors[4] = {ImVec4(0.45f, 0.65f, 1.00f, 1.0f),
-                                              ImVec4(1.00f, 0.75f, 0.30f, 1.0f),
-                                              ImVec4(0.45f, 0.95f, 0.55f, 1.0f),
-                                              ImVec4(0.80f, 0.60f, 1.00f, 1.0f)};
-        const int mode = std::clamp(int(m_mode), 0, 3);
-        ImGui::TextColored(kModeColors[mode], "%s", kModeNames[mode]);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Editor mode (keys 1-4 anywhere).\n"
-                              "Layout: build. Lighting: the look + GI authoring.\n"
-                              "Test: the run preview. Profile: capture + stats.");
+        ImGui::TextColored(m_mode == EditorMode::Lighting ? ImVec4(1, .75f, .30f, 1)
+                                                          : ImVec4(.45f, .65f, 1, 1),
+                           "%d %s",
+                           int(m_mode) + 1,
+                           EditorModeName(m_mode));
+        ImGui::SetItemTooltip("1 Layout / 2 Lighting");
         ImGui::SameLine(0.0f, 12.0f);
     }
-    ImGui::TextDisabled("Ctrl+K Commands");
-    if (m_input.pen().inProximity && (m_paintTerrain || m_paintScatter)) {
+    if (ImGui::SmallButton("Commands  Ctrl+K"))
+        m_commandPaletteRequest = true;
+    if (m_input.pen().inProximity && BrushActive()) {
         ImGui::SameLine(0.0f, 10.0f);
         ImGui::TextDisabled("Pen %.0f%%", 100.0f * m_input.pen().pressure());
     }
@@ -1824,7 +1510,14 @@ void EditorApp::DrawStatusBar() {
     if (!m_consoleLines.empty())
         status += "  |  Console: " + m_consoleLines.back();
     const std::string fullStatus = status;
-    const float textW = std::max(0.0f, available - laneW - 8.0f);
+    const auto start = ImGui::GetCursorScreenPos();
+    ui::Rect message, task;
+    ui::Render({start.x, start.y, available, ImGui::GetFrameHeight()},
+               ui::Row({},
+                       (activeTask || hasTask) ? 8 : 0,
+                       ui::Slot({}, message),
+                       ui::Slot({laneW, ui::Fill}, task)));
+    const float textW = std::max(1.0f, message.w);
     if (ImGui::CalcTextSize(status.c_str()).x > textW) {
         const std::string ellipsis = "...";
         size_t lo = 0, hi = status.size();
@@ -1853,9 +1546,9 @@ void EditorApp::DrawStatusBar() {
         ImGui::SetTooltip("%s", fullStatus.c_str());
     ImGui::EndChild();
     if (activeTask || hasTask) {
-        ImGui::SameLine();
+        ImGui::SetCursorScreenPos({task.x, task.y});
         if (activeTask) {
-            const float progressW = std::max(34.0f, laneW - (hasTask ? 52.0f : 0.0f));
+            const float progressW = std::max(34.0f, task.w - (hasTask ? 52.0f : 0.0f));
             if (running && m_taskWindow.progress >= 0.0f)
                 ImGui::ProgressBar(m_taskWindow.progress, ImVec2(progressW, 0), "");
             else
@@ -1921,6 +1614,78 @@ void EditorApp::DrawImportWindow() {
             ImGui::TextDisabled("Open a project before importing.");
     }
     ImGui::End();
+}
+
+void EditorApp::ResetWorkspace() {
+    if (!m_uiMode)
+        ModalUiToggle();
+    m_dockResetRequested = true;
+    m_showViewportPanel = m_showWorldMapPanel = m_showOutlinerPanel = true;
+    m_showAssetsPanel = m_showConsolePanel = m_showOverridesPanel = true;
+    m_showInspectorPanel = m_showMaterialPanel = m_showToolSettingsPanel = true;
+    m_showReferencePanel = false;
+    m_requestedPanel = "Viewport";
+}
+
+void EditorApp::DrawPanelMenu() {
+    auto entry = [&](const char* title, bool& visible, const char* shortcut = nullptr) {
+        if (ImGui::MenuItem(title, shortcut, &visible) && visible) {
+            if (!m_uiMode)
+                ModalUiToggle();
+            m_requestedPanel = title;
+        }
+    };
+    entry("Viewport", m_showViewportPanel);
+    entry("World Map", m_showWorldMapPanel, "C");
+    entry("World Channels", m_showWorldChannels);
+    entry("Outliner", m_showOutlinerPanel);
+    entry("Assets", m_showAssetsPanel);
+    entry("Inspector", m_showInspectorPanel);
+    entry("Tool Settings", m_showToolSettingsPanel);
+    entry("Material", m_showMaterialPanel);
+    entry("Reference", m_showReferencePanel);
+    entry("Overrides", m_showOverridesPanel);
+    entry("Console", m_showConsolePanel);
+}
+
+void EditorApp::DrawToolSettings() {
+    if (BrushActive()) {
+        DrawBrushSettings();
+        return;
+    }
+    if (m_tool == Tool::Transpose) {
+        ImGui::TextWrapped("Drag to draw. Move the base to reposition. Ctrl-drag the tip to "
+                           "resize. Drag the middle to transform.");
+        if (ImGui::Button("Reset line"))
+            m_transposeOwner = UINT32_MAX;
+        ImGui::SameLine();
+        if (ImGui::Button("Done"))
+            ActivateTool(Tool::Select);
+    }
+    const bool locked = m_gizmoDragging || m_transposeDrag;
+    ImGui::BeginDisabled(locked);
+    auto choice = [](const char* label, auto& value, const char* choices) {
+        attr::LabelCell(label, nullptr);
+        ImGui::SetNextItemWidth(-1);
+        int index = int(value);
+        if (ImGui::Combo(attr::Id(label).c_str(), &index, choices))
+            value = static_cast<std::remove_reference_t<decltype(value)>>(index);
+    };
+    choice("Transform", m_gizmoMode, "Move\0Rotate\0Scale\0");
+    choice("Space", m_gizmoSpace, "World\0Local\0");
+    choice("Pivot", m_gizmoPivot, "Node\0Bounds center\0");
+    attr::Float(
+        "Gizmo size", &m_gizmoScale, .001f, .02f, .3f, "%.3f", "Relative to the camera distance.");
+    ImGui::SeparatorText("Snap with Shift");
+    attr::Float("Move", &m_gridSize, .05f, .05f, 50.f, "%.2f m", "Also sets grid spacing.");
+    attr::Float("Rotate", &m_snapRotateDeg, 1.f, 1.f, 90.f, "%.1f deg", "Rotation increment.");
+    attr::Float("Scale", &m_snapScaleStep, .01f, .01f, 1.f, "%.2f", "Scale increment.");
+    ImGui::EndDisabled();
+    ImGui::SeparatorText("Guides");
+    attr::Check("Ground grid", &m_showGrid, "Show the ground plane grid.");
+    attr::Check("Selection wire", &m_wireOverlay, "Outline the selected mesh.");
+    attr::Check("Lights", &m_showLightGizmos, "Show light icons.");
+    attr::Check("Cameras", &m_showCameraGizmos, "Show camera frustums.");
 }
 
 void EditorApp::DrawMenuBar() {
@@ -2040,11 +1805,8 @@ void EditorApp::DrawMenuBar() {
             DraftCreateLight(true);
         if (ImGui::MenuItem("Spatial Volume", nullptr, false, canCreate))
             DraftCreateSpatialVolume();
-        if (ImGui::MenuItem("Draw Spatial Volume Box", nullptr, m_volumeBrushArmed, canCreate)) {
-            m_volumeBrushArmed = !m_volumeBrushArmed;
-            m_volumeBrushDragging = false;
-            m_volumeBrushStage = 0;
-        }
+        if (ImGui::MenuItem("Draw Spatial Volume Box", nullptr, m_tool == Tool::Volume, canCreate))
+            RunCommandPaletteAction(PaletteAction::DrawSpatialVolumeBox);
         if (ImGui::MenuItem("Convex volume (GI)", nullptr, false, canCreate))
             DraftCreateGiVolume();
         if (ImGui::MenuItem("Cubemap capture (pinned)", nullptr, false, canCreate))
@@ -2111,12 +1873,18 @@ void EditorApp::DrawMenuBar() {
         if (ImGui::MenuItem("Command Palette...", "Ctrl+K"))
             m_commandPaletteRequest = true;
         ImGui::Separator();
-        const std::string ul = UndoLabel();
-        const std::string rl = RedoLabel();
-        if (ImGui::MenuItem(("Undo " + ul).c_str(), "Ctrl+Z", false, !ul.empty()))
-            Undo();
-        if (ImGui::MenuItem(("Redo " + rl).c_str(), "Ctrl+Shift+Z", false, !rl.empty()))
-            Redo();
+        const bool painting = m_tool == Tool::Channels || m_tool == Tool::Scatter;
+        const auto label = m_tool == Tool::Channels ? "channel stroke" : "placement edit";
+        const std::string ul = painting ? label : UndoLabel();
+        const std::string rl = painting ? label : RedoLabel();
+        if (ImGui::MenuItem(
+                ("Undo " + ul).c_str(), "Ctrl+Z", false, !CommandUnavailable(PaletteAction::Undo)))
+            ModalUndo();
+        if (ImGui::MenuItem(("Redo " + rl).c_str(),
+                            "Ctrl+Shift+Z",
+                            false,
+                            !CommandUnavailable(PaletteAction::Redo)))
+            ModalRedo();
         ImGui::Separator();
         // Del-key twin (modal registry 'Del'): deletes the editor-created
         // content in the selection (created lights, terrain groups);
@@ -2161,16 +1929,16 @@ void EditorApp::DrawMenuBar() {
             ImGui::SetTooltip("Keeps only the last edit per node/attr "
                               "channel — the surviving state — so the tour replays "
                               "identically from fewer commands.");
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Geometry")) {
-        if (ImGui::MenuItem("Intersection curves / seam bake..."))
-            m_showIntersectionToolsPanel = true;
+        if (ImGui::BeginMenu("Geometry")) {
+            if (ImGui::MenuItem("Intersection curves / seam bake..."))
+                m_showIntersectionToolsPanel = true;
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Mode")) {
         // vi-style modal operation: the ACTIVE mode's keymap interprets
-        // keys (editor_modal.cpp); 1-4 switch modes from any mode.
+        // keys (editor_modal.cpp); 1-2 switch modes from any mode.
         const struct {
             EditorMode m;
             const char* key;
@@ -2178,15 +1946,10 @@ void EditorApp::DrawMenuBar() {
         } modes[] = {
             {EditorMode::Layout, "1", "object editing: gizmos, selection"},
             {EditorMode::Lighting, "2", "sun/env + lightmap views"},
-            {EditorMode::Test, "3", "cook, run in App, debug views"},
-            {EditorMode::Profile, "4", "perf (stub)"},
         };
         for (const auto& e : modes)
             if (ImGui::MenuItem(EditorModeName(e.m), e.key, m_mode == e.m))
                 SetMode(e.m);
-        ImGui::Separator();
-        ImGui::TextDisabled("Modal (vi-style): the active mode interprets");
-        ImGui::TextDisabled("keys; the viewport legend shows the mode line.");
         ImGui::Separator();
 #if defined(TOURMALINE_EDITOR_GAME_LINKED)
         if (ImGui::MenuItem(
@@ -2199,6 +1962,7 @@ void EditorApp::DrawMenuBar() {
 #endif
         ImGui::EndMenu();
     }
+#if 0 // DCC menu parked while the authoring workflow is revised.
     // DCC actions belong in the application menu, not the Assets grid.
     // A multi-selection must never silently operate on just its last item.
     if (ImGui::BeginMenu("DCC")) {
@@ -2221,31 +1985,13 @@ void EditorApp::DrawMenuBar() {
             UnlinkAssetFromDcc(m_assetsSel);
         ImGui::EndMenu();
     }
+#endif
     if (ImGui::BeginMenu("Window")) {
         ImGui::MenuItem("Import Asset", nullptr, &m_showImportWindow);
-        ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-        ImGui::MenuItem(
-            "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
-        ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
-        ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
-        ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);
-        ImGui::MenuItem("Console", nullptr, &m_showConsolePanel);
-        ImGui::MenuItem("Overrides", nullptr, &m_showOverridesPanel);
-        ImGui::MenuItem("Inspector", nullptr, &m_showInspectorPanel);
-        ImGui::MenuItem("Material", nullptr, &m_showMaterialPanel);
+        DrawPanelMenu();
         ImGui::Separator();
-        if (ImGui::MenuItem("Reset dock layout")) {
-            m_dockResetRequested = true;
-            m_showViewportPanel = true;
-            m_showWorldMapPanel = true;
-            m_showOutlinerPanel = true;
-            m_showReferencePanel = true;
-            m_showAssetsPanel = true;
-            m_showConsolePanel = true;
-            m_showOverridesPanel = true;
-            m_showInspectorPanel = true;
-            m_showMaterialPanel = true;
-        }
+        if (ImGui::MenuItem("Reset dock layout"))
+            ResetWorkspace();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -2365,32 +2111,11 @@ void EditorApp::DrawMenuBar() {
         if (ImGui::MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) && m_vpLayout != 1)
             ModalVpLayoutToggle();
         if (ImGui::BeginMenu("Panels")) {
-            ImGui::MenuItem("Viewport", nullptr, &m_showViewportPanel);
-            ImGui::MenuItem(
-                "World Map", m_mode == EditorMode::Test ? nullptr : "C", &m_showWorldMapPanel);
-            ImGui::MenuItem("Outliner", nullptr, &m_showOutlinerPanel);
-            ImGui::MenuItem("Reference", nullptr, &m_showReferencePanel);
-            ImGui::MenuItem("Assets", nullptr, &m_showAssetsPanel);
-            ImGui::MenuItem("Console", nullptr, &m_showConsolePanel);
-            ImGui::MenuItem("Overrides", nullptr, &m_showOverridesPanel);
-            ImGui::MenuItem("Inspector", nullptr, &m_showInspectorPanel);
-            ImGui::MenuItem("Material", nullptr, &m_showMaterialPanel);
+            DrawPanelMenu();
             ImGui::EndMenu();
         }
-        if (ImGui::MenuItem("Reset dock layout")) {
-            m_dockResetRequested = true;
-            // A reset restores the default workspace, including closed tools.
-            m_showViewportPanel = true;
-            m_showWorldMapPanel = true;
-            m_showOutlinerPanel = true;
-            m_showAssetsPanel = true;
-            m_showConsolePanel = true;
-            m_showOverridesPanel = true;
-            m_showInspectorPanel = true;
-            m_showMaterialPanel = true;
-        }
-        ImGui::SetItemTooltip("Restore the default Viewport, Outliner, "
-                              "Assets, Console, Overrides, Inspector and Material positions.");
+        if (ImGui::MenuItem("Reset dock layout"))
+            ResetWorkspace();
         ImGui::Separator();
         ImGui::MenuItem("Ground grid", nullptr, &m_showGrid);
         {
@@ -2426,32 +2151,33 @@ void EditorApp::DrawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem(
                 "Translate gizmo", "W (Layout/Lighting)", m_gizmoMode == GizmoMode::Translate))
-            m_gizmoMode = GizmoMode::Translate;
+            ChooseTransform(GizmoMode::Translate);
         if (ImGui::MenuItem(
                 "Rotate gizmo", "E (Layout/Lighting)", m_gizmoMode == GizmoMode::Rotate))
-            m_gizmoMode = GizmoMode::Rotate;
+            ChooseTransform(GizmoMode::Rotate);
         if (ImGui::MenuItem("Scale gizmo", "R (Layout/Lighting)", m_gizmoMode == GizmoMode::Scale))
-            m_gizmoMode = GizmoMode::Scale;
+            ChooseTransform(GizmoMode::Scale);
         ImGui::Separator();
-        if (ImGui::MenuItem("Classic Transpose line (object only)", nullptr, m_transposeEnabled) &&
-            !m_transposeDrag) {
-            m_transposeEnabled = !m_transposeEnabled;
-            m_transposeOwner = UINT32_MAX;
-        }
-        if (m_transposeEnabled && ImGui::MenuItem("Reset Transpose line") && !m_transposeDrag)
+        if (ImGui::MenuItem("Transpose action line", nullptr, m_tool == Tool::Transpose))
+            RunCommandPaletteAction(PaletteAction::Transpose);
+        if ((m_tool == Tool::Transpose) && ImGui::MenuItem("Reset Transpose line") &&
+            !m_transposeDrag)
             m_transposeOwner = UINT32_MAX;
         ImGui::Separator();
         if (ImGui::MenuItem("Selection radial...", "Q"))
             m_showSelRadial = true;
         if (ImGui::MenuItem("Select: Mesh", "Q > 1", m_selMode == SelMode::Mesh)) {
+            ActivateTool(Tool::Select);
             m_selMode = SelMode::Mesh;
             ClearSubSelection();
         }
         if (ImGui::MenuItem("Select: Face", "Q > 2", m_selMode == SelMode::Face)) {
+            ActivateTool(Tool::Select);
             m_selMode = SelMode::Face;
             ClearSubSelection();
         }
         if (ImGui::MenuItem("Select: Vertex", "Q > 3", m_selMode == SelMode::Vertex)) {
+            ActivateTool(Tool::Select);
             m_selMode = SelMode::Vertex;
             ClearSubSelection();
         }
@@ -2602,12 +2328,10 @@ void EditorApp::DrawMenuBar() {
 
 // Compact, icon-led authoring toolbar. Tool actions reuse the editor's
 // existing selection/gizmo/mode commands, preserving keyboard shortcuts.
-float EditorApp::DrawToolTabs(float top) {
-    constexpr float h = 58.0f;
-    const ImVec2 mainPos = ImGui::GetMainViewport()->Pos;
+void EditorApp::DrawToolTabs(ui::Rect bar) {
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-    ImGui::SetNextWindowPos(ImVec2(mainPos.x, mainPos.y + top), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(float(ImGui::GetIO().DisplaySize.x), h), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(bar.x, bar.y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(bar.w, bar.h), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(9.0f, 4.0f));
     if (!ImGui::Begin("##toptoolbar",
                       nullptr,
@@ -2617,143 +2341,186 @@ float EditorApp::DrawToolTabs(float top) {
                           ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav)) {
         ImGui::End();
         ImGui::PopStyleVar();
-        return 0.0f;
+        return;
     }
     // Each caption belongs to its own button hitbox, not a detached
     // keyboard-legend row. This also keeps tooltips on the whole tool.
-    const auto tool =
-        [&](const char* id, IconType icon, bool active, const char* caption, const char* tooltip) {
-            ImGui::PushID(id);
-            const ImVec2 size(49.0f, 46.0f);
-            const bool pressed = ImGui::InvisibleButton("##tool", size);
-            const bool hover = ImGui::IsItemHovered();
-            const ImVec2 p = ImGui::GetItemRectMin();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            if (active || hover) {
-                dl->AddRectFilled(p,
-                                  ImVec2(p.x + size.x, p.y + size.y),
-                                  active ? IM_COL32(111, 71, 33, 255) : IM_COL32(67, 70, 72, 255),
-                                  3.0f);
-                dl->AddRect(p,
-                            ImVec2(p.x + size.x, p.y + size.y),
-                            active ? IM_COL32(237, 157, 73, 255) : IM_COL32(100, 104, 106, 255),
-                            3.0f);
-            }
-            const ImVec2 a(p.x + 12.0f, p.y + 2.0f);
-            const ImVec2 b(a.x + 25.0f, a.y + 25.0f);
-            const IconTex& image = m_icons[size_t(icon)];
-            if (image.imgui != 0)
-                dl->AddImage(image.imgui,
-                             a,
-                             b,
-                             ImVec2(0, 0),
-                             ImVec2(1, 1),
-                             active ? IM_COL32(255, 220, 171, 255) : IM_COL32(214, 218, 219, 255));
-            else
-                DrawAssetIconFallback(dl, a, 25.0f, icon);
-            const ImVec2 labelSize = ImGui::CalcTextSize(caption);
-            dl->AddText(ImVec2(p.x + (size.x - labelSize.x) * 0.5f, p.y + 30.0f),
-                        IM_COL32(210, 213, 217, 255),
-                        caption);
-            if (hover)
-                ImGui::SetTooltip("%s", tooltip);
-            ImGui::PopID();
-            return pressed;
-        };
-    const auto next = []() { ImGui::SameLine(0.0f, 3.0f); };
-    const auto split = []() {
-        ImGui::SameLine(0.0f, 8.0f);
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x + 2.0f, pos.y + 2.0f),
-                                            ImVec2(pos.x + 2.0f, pos.y + 44.0f),
-                                            ImGui::GetColorU32(ImGuiCol_Separator));
-        ImGui::Dummy(ImVec2(5.0f, 46.0f));
-        ImGui::SameLine(0.0f, 8.0f);
+    using A = PaletteAction;
+    using I = IconType;
+    const bool task = m_cookRunning || m_bakeRunning;
+    struct ToolbarItem {
+        A action;
+        I icon;
+        const char* text;
+        bool active = false;
+        bool group = false;
     };
-    ImGui::PushID("select");
-    const IconType selectionIcons[3] = {
-        IconType::ToolObject, IconType::ToolFace, IconType::ToolVertex};
-    const char* selectionLabels[3] = {"Mesh", "Face", "Vertex"};
-    for (int i = 0; i < 3; ++i) {
-        if (i)
-            next();
-        if (tool(selectionLabels[i],
-                 selectionIcons[i],
-                 int(m_selMode) == i,
-                 selectionLabels[i],
-                 selectionLabels[i]) &&
-            int(m_selMode) != i) {
-            m_selMode = SelMode(i);
-            ClearSubSelection();
+    const ToolbarItem tools[] = {
+        {A::Save, I::Count, "Save"},
+        {A::Undo, I::Count, "Undo"},
+        {A::Redo, I::Count, "Redo"},
+        {A::ShowAssets, I::Folder, "Assets", false, true},
+        {A::SelectMesh,
+         I::ToolObject,
+         "Mesh",
+         m_tool == Tool::Select && m_selMode == SelMode::Mesh,
+         true},
+        {A::SelectFace, I::ToolFace, "Face", m_selMode == SelMode::Face},
+        {A::SelectVertex, I::ToolVertex, "Vertex", m_selMode == SelMode::Vertex},
+        {A::FrameSelection, I::ToolFrame, "Frame"},
+        {A::GizmoMove,
+         I::ToolMove,
+         "Move",
+         m_tool == Tool::Select && m_gizmoMode == GizmoMode::Translate,
+         true},
+        {A::GizmoRotate,
+         I::ToolRotate,
+         "Rotate",
+         m_tool == Tool::Select && m_gizmoMode == GizmoMode::Rotate},
+        {A::GizmoScale,
+         I::ToolScale,
+         "Scale",
+         m_tool == Tool::Select && m_gizmoMode == GizmoMode::Scale},
+        {A::Transpose, I::ToolTranspose, "Trans", (m_tool == Tool::Transpose)},
+        {A::Brush, I::Brush, "Brush", BrushActive(), true},
+        {A::ModeLayout, I::ToolLayout, "Layout", m_mode == EditorMode::Layout, true},
+        {A::ModeLighting, I::ToolLighting, "Light", m_mode == EditorMode::Lighting},
+        {A::BakeGi, I::GI, task ? "Tasks" : "GI", task, true},
+        {A::ExportProject, I::Pak, "Build"},
+        {A::ClearSelection, I::ToolClear, "Clear"}};
+
+    const auto origin = ImGui::GetCursorScreenPos();
+    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+    const float button = std::max(53.f, ImGui::CalcTextSize("Layout").x + 8);
+    const float height = bar.h - 10;
+    const auto slots = ui::ToolbarSlots({origin.x, origin.y, width, height});
+    auto* dl = ImGui::GetWindowDrawList();
+    const auto tip = [](A action) -> const ui::PaletteCommand& {
+        for (const auto& c : ui::kPaletteCommands)
+            if (action == c.action)
+                return c;
+        IM_ASSERT(false);
+        return ui::kPaletteCommands[0];
+    };
+    auto dispatch = [&](const ToolbarItem& t, bool menu) {
+        const auto& c = tip(t.action);
+        const bool progress = t.action == A::BakeGi && task;
+        const char* why = progress ? nullptr : CommandUnavailable(t.action);
+        bool clicked = false;
+        ImGui::PushID(int(t.action));
+        if (menu)
+            clicked = ImGui::MenuItem(
+                progress ? "Show task progress" : c.name, c.shortcut, t.active, !why);
+        else {
+            ImGui::BeginDisabled(why != nullptr);
+            clicked = ImGui::InvisibleButton("##tool", {button, height});
+            const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            const auto fg = ImGui::GetColorU32(t.active ? ImVec4(1, .90f, .74f, 1)
+                                                        : ImVec4(.85f, .88f, .91f, 1));
+            if (t.active || ImGui::IsItemHovered()) {
+                dl->AddRectFilled(
+                    lo,
+                    hi,
+                    ImGui::GetColorU32(t.active ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered),
+                    3);
+                if (t.active)
+                    dl->AddLine({lo.x, hi.y - 1},
+                                {hi.x, hi.y - 1},
+                                ImGui::GetColorU32(ImGuiCol_CheckMark),
+                                2);
+            }
+            const float cx = (lo.x + hi.x) * .5f, cy = lo.y + 14;
+            if (t.icon != I::Count) {
+                const auto tex = m_icons[size_t(t.icon)].imgui;
+                if (tex)
+                    dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
+                else
+                    DrawAssetIconFallback(dl, {cx - 11, cy - 11}, 22, t.icon);
+            } else if (t.action == A::Save) {
+                dl->AddRect({cx - 9, cy - 9}, {cx + 9, cy + 9}, fg, 2, 0, 1.8f);
+                dl->AddRectFilled({cx - 5, cy - 9}, {cx + 5, cy - 3}, fg);
+                dl->AddRect({cx - 5, cy + 1}, {cx + 5, cy + 9}, fg);
+            } else {
+                const float d = t.action == A::Undo ? 1.f : -1.f;
+                dl->PathLineTo({cx - 6 * d, cy - 4});
+                dl->PathBezierCubicCurveTo(
+                    {cx + 9 * d, cy - 6}, {cx + 10 * d, cy + 2}, {cx + 6 * d, cy + 8});
+                dl->PathStroke(fg, 0, 2);
+                dl->AddTriangleFilled(
+                    {cx - 10 * d, cy - 4}, {cx - 3 * d, cy - 10}, {cx - 3 * d, cy + 2}, fg);
+            }
+            const auto size = ImGui::CalcTextSize(t.text);
+            dl->AddText({cx - size.x * .5f, hi.y - size.y - 2}, fg, t.text);
+            ImGui::EndDisabled();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(progress ? "Show task progress" : c.name);
+            if (*c.shortcut) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", c.shortcut);
+            }
+            ImGui::TextDisabled("%s", why ? why : c.detail);
+            ImGui::EndTooltip();
+        }
+        ImGui::PopID();
+        if (clicked) {
+            if (progress)
+                ReopenTaskWindow();
+            else
+                RunCommandPaletteAction(t.action);
+        }
+    };
+    float x = slots.tools.x;
+    size_t i = 0;
+    for (; i < std::size(tools); ++i) {
+        const auto& t = tools[i];
+        const float gap = t.group ? 11 : i ? 2 : 0;
+        if (x + gap + button > slots.tools.x + slots.tools.w)
+            break;
+        if (t.group)
+            dl->AddLine({x + 5, origin.y + 6},
+                        {x + 5, origin.y + height - 6},
+                        ImGui::GetColorU32(ImGuiCol_Separator));
+        ImGui::SetCursorScreenPos({x + gap, origin.y});
+        dispatch(t, false);
+        x += gap + button;
+    }
+    const float y = origin.y + (height - 31) * .5f;
+    if (i < std::size(tools)) {
+        ImGui::SetCursorScreenPos({slots.more.x, y});
+        if (ImGui::Button("...", {slots.more.w, 31}))
+            ImGui::OpenPopup("##more_tools");
+        ImGui::SetItemTooltip("More tools");
+        if (ImGui::BeginPopup("##more_tools")) {
+            for (size_t j = i; j < std::size(tools); ++j) {
+                if (j > i && tools[j].group)
+                    ImGui::Separator();
+                dispatch(tools[j], true);
+            }
+            ImGui::EndPopup();
         }
     }
-    next();
-    if (tool("frame", IconType::ToolFrame, false, "Frame", "Frame selection (F)"))
-        FrameSelection();
-    next();
-    if (tool("clear", IconType::ToolClear, false, "Clear", "Clear selection"))
-        ClearSelection();
-    ImGui::PopID();
-    split();
-    ImGui::PushID("transform");
-    const IconType transformIcons[3] = {
-        IconType::ToolMove, IconType::ToolRotate, IconType::ToolScale};
-    const char* transformNames[3] = {"Move (W)", "Rotate (E)", "Scale (R)"};
-    const char* transformCaptions[3] = {"Move", "Rotate", "Scale"};
-    for (int i = 0; i < 3; ++i) {
-        if (i)
-            next();
-        if (tool(transformNames[i],
-                 transformIcons[i],
-                 int(m_gizmoMode) == i,
-                 transformCaptions[i],
-                 transformNames[i]))
-            m_gizmoMode = GizmoMode(i);
-    }
-    next();
-    if (tool("transpose",
-             IconType::ToolTranspose,
-             m_transposeEnabled,
-             "Trans",
-             "Toggle the classic object Transpose line")) {
-        if (!m_transposeDrag) {
-            m_transposeEnabled = !m_transposeEnabled;
-            m_transposeOwner = UINT32_MAX;
-        }
-    }
-    ImGui::PopID();
-    split();
-    ImGui::PushID("workspace");
-    const IconType modeIcons[4] = {
-        IconType::ToolLayout, IconType::ToolLighting, IconType::ToolTest, IconType::ToolProfile};
-    const char* modeNames[4] = {"Layout (1)", "Lighting (2)", "Test (3)", "Profile (4)"};
-    const char* modeCaptions[4] = {"Layout", "Light", "Test", "Profile"};
-    for (int i = 0; i < 4; ++i) {
-        if (i)
-            next();
-        if (tool(modeNames[i], modeIcons[i], int(m_mode) == i, modeCaptions[i], modeNames[i]) &&
-            int(m_mode) != i)
-            SetMode(EditorMode(i));
-    }
-    ImGui::PopID();
-    split();
-    const bool taskLive = m_bakeRunning || m_cookRunning;
-    ImGui::BeginDisabled(!taskLive && SceneEmpty());
-    if (tool("update_gi",
-             IconType::GI,
-             taskLive,
-             "GI",
-             taskLive ? "Reopen cook / GI bake progress"
-                      : "Update GI — rebake the current world and convex GI volumes")) {
-        if (taskLive)
-            ReopenTaskWindow();
-        else
-            BakeGI();
-    }
-    ImGui::EndDisabled();
+    const auto search = slots.search;
+    ImGui::SetCursorScreenPos({search.x, y});
+    if (ImGui::InvisibleButton("##find_command", {search.w, 31}))
+        m_commandPaletteRequest = true;
+    dl->AddRectFilled(
+        {search.x, y},
+        {search.x + search.w, y + 31},
+        ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg),
+        4);
+    const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
+    dl->AddCircle({search.x + 14, y + 13}, 5, ink, 16, 1.5f);
+    dl->AddLine({search.x + 18, y + 17}, {search.x + 23, y + 22}, ink, 1.5f);
+    if (search.w >= 110)
+        dl->AddText({search.x + 31, y + 7}, ink, search.w > 200 ? "Find command" : "Commands");
+    if (search.w > 200)
+        dl->AddText(
+            {search.x + search.w - 64, y + 7}, ImGui::GetColorU32(ImGuiCol_CheckMark), "Ctrl+K");
+    ImGui::SetItemTooltip("Command palette  (Ctrl+K or Ctrl+Shift+P)");
     ImGui::End();
     ImGui::PopStyleVar();
-    return h;
 }
 
 void EditorApp::DrawSaveDialog() {

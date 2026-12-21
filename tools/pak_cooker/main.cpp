@@ -2689,9 +2689,14 @@ int Run(const PakArgs& c) {
                             };
                             tour::CubemapBakeConfigHashInputs cfgHash =
                                 tour::CanonicalCubemapCfgHash(esNode);
+                            const auto faces =
+                                ReadLooseBakeFile(args.contentDir, manifestVfs + ".radiance");
+                            if (!faces.empty())
+                                cfgHash.radianceHash =
+                                    tour::BakeInputHash(faces.data(), faces.size());
                             // The set-level fast path: the recorded fold
                             // matches → every row is fresh.
-                            std::string folded;
+                            std::string folded = cfgHash.radianceHash;
                             for (const auto& row : rows)
                                 row.AppendToBakeFold(folded);
                             const bool setFresh = !sn.giCapturesHash.empty() &&

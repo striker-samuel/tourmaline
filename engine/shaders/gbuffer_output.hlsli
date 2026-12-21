@@ -3,6 +3,7 @@
 
 #pragma once
 #include "vertex_pack.hlsli"
+#include "gbuffer_material.hlsli"
 
 // Shared RGBA8 receiver data for SSR, AO and diffuse SSGI.
 struct GbufferOutput
@@ -23,11 +24,10 @@ float2 OctEncodeNormal(float3 n)
 }
 
 GbufferOutput EncodeGbuffer(float3 n, float roughness, float metallic,
-                            float3 albedo, uint materialId)
+                            float3 albedo, uint materialId, bool crown = false)
 {
     GbufferOutput result;
     result.gbuffer = float4(OctEncodeNormal(n), clamp(roughness, 0.04f, 1.0f), saturate(metallic));
-    // 255 is the existing unindexed/overflow value, including procedural surfaces.
-    result.gbuffer2 = float4(saturate(albedo), float(min(materialId, 255u)) / 255.0f);
+    result.gbuffer2 = float4(saturate(albedo), GbufferMaterialKey(materialId, crown));
     return result;
 }

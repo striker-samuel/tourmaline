@@ -753,14 +753,9 @@ struct RenderPass final {
     // Queue placement for compute passes (EVSM prefiltering).
     // Graphics (default): recorded into the main graphics command
     //   buffer, in-order with the rest of the graph.
-    // AsyncCompute: hint that this pass prefers the dedicated
-    //   compute queue. The current Execute() still records it on
-    //   graphics (emulated async) — EvsmAsyncPrefilter consumes
-    //   this hint to route the blur outside the graph onto the
-    //   real compute queue with cross-queue ownership transfers.
-    //   Keeping the hint on the pass (rather than only in EVSM
-    //   code) makes the future cutover — true async inside
-    //   Execute() — a local change to the executor.
+    // AsyncCompute requests dedicated compute. The executor selects the
+    // safe queue for this frame. Compatible passes share a submission and
+    // retain their sorted order, resource hints and individual timestamps.
     enum class QueueHint : uint8_t { Graphics = 0, AsyncCompute = 1 };
     RenderPass& SetQueueHint(QueueHint q) {
         queueHint_ = q;
@@ -1118,6 +1113,16 @@ struct RenderGraph final {
     // Per-Execute CPU phase timings (milliseconds), refreshed on every Execute
     // and read by the renderer's benchmark instrumentation to attribute the
     // graph-recording cost. Bench-only convenience; not part of the record path.
+    struct QueueStats {
+        uint32_t computePasses = 0;  // all queues
+        uint32_t requestedAsync = 0; // includes requests executed inline
+        uint32_t computeSubmits = 0; // dedicated compute queue only
+        double computeSubmitMs = 0;  // CPU queue lock and driver call
+    };
+    [[nodiscard]] const QueueStats& LastQueueStats() const {
+        return lastQueueStats_;
+    }
+
     struct ExecPhaseMs {
         double resolveImages = 0.0;
         double resolveBuffers = 0.0;
@@ -1193,6 +1198,7 @@ struct RenderGraph final {
 
     // Refreshed each Execute (see LastExecPhaseMs()).
     ExecPhaseMs lastExecPhaseMs_;
+    QueueStats lastQueueStats_{};
     // Accumulated per-pass RecordFn time (see ExecRecordFnByName()).
     std::unordered_map<std::string, double> execRecordFnByName_;
 
@@ -1324,6 +1330,7 @@ struct RenderGraph final {
     // warm-up signal — a hitch frame that also mints a batch of
     // pipelines is shader compilation, not traversal cost).
     [[nodiscard]] size_t PipelineCacheCount() const;
+
     // HOT-RELOAD RETIREMENT (the consumer leg, Utils/shader_hot_reload.h):
     // evicts every cached pipeline built from `module` and retires the
     // VkPipelines behind the in-flight frames (the deferred-destroy

@@ -344,6 +344,11 @@ PSOut mainPS(PSIn IN)
         // blocks); same discipline as bloom_down's tap clamp.
         hdr = SanitizeHdr(textures[NonUniformResourceIndex(hdrIdx)].Sample(samplers[NonUniformResourceIndex(smpIdx)], uv).rgb);
 
+    if (tp.debugView == 5u)
+    {
+        OUT.outColor = float4(hdr, 1.f);
+        return OUT;
+    }
     // SSAO composite (half-res AO, bilinearly upscaled by the sampler).
     // Pre-bloom, pre-tonemap; disabled when index is 0xffffffff.
     // NOTE: this app consumes SSAO in the opaque lighting pass instead

@@ -17,7 +17,53 @@ namespace tour::terrain_lod {
 inline constexpr unsigned Quads = 16, Depth = 3, Cells = 1u << Depth;
 inline constexpr unsigned Side = Quads * Cells + 1;
 inline constexpr unsigned PageCount = 64;
+
+// Address the same leaf the terrain draws at an instance pivot. Coarse
+// roots need one word. Only resident pages need an 8x8 second level.
+struct SurfaceLookup {
+    static constexpr uint32_t Missing = UINT32_MAX;
+    static constexpr uint32_t Branch = 1u << 31;
+    static constexpr size_t Capacity(size_t roots) {
+        return roots + PageCount * Cells * Cells;
+    }
+    std::vector<uint32_t> entries;
+
+    void Reset(size_t roots) {
+        entries.assign(roots, Missing);
+    }
+    void Set(unsigned block, unsigned x, unsigned z, unsigned span, uint32_t patch) {
+        if (span == Cells) {
+            entries[block] = patch;
+            return;
+        }
+        if (entries[block] == Missing) {
+            entries[block] = Branch | uint32_t(entries.size());
+            entries.resize(entries.size() + Cells * Cells, Missing);
+        }
+        const unsigned base = entries[block] & ~Branch;
+        for (unsigned j = z; j < z + span; ++j)
+            std::fill_n(entries.begin() + base + j * Cells + x, span, patch);
+    }
+};
 inline constexpr unsigned PatchIndices = 6 * Quads * (Quads + 4);
+// A patch includes its east and south endpoints, sampled from the next
+// mask tile. Republish those shared edges, including the diagonal corner.
+inline void MarkMaskEdit(std::span<uint64_t> revisions,
+                         uint32_t width,
+                         uint32_t tile,
+                         uint64_t serial) {
+    if (!width || tile >= revisions.size())
+        return;
+    revisions[tile] = serial;
+    if (tile % width)
+        revisions[tile - 1] = serial;
+    if (tile >= width) {
+        revisions[tile - width] = serial;
+        if (tile % width)
+            revisions[tile - width - 1] = serial;
+    }
+}
+
 // One extra 16x16 grid per cell, only within a fraction of a leaf width.
 // Diameter < one leaf bounds the extra draws to four leaves per camera.
 // Keep the bit packing in sync with terrain_grid.hlsli.

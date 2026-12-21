@@ -233,6 +233,7 @@ int main() {
                               "TOURMALINE_LEAN",
                               "TOURMALINE_BENCH_OUTPUT",
                               "TOURMALINE_BENCH_HIDDEN",
+                              "TOURMALINE_STATS_HUD",
                               "TOURMALINE_MESH",
                               "TOURMALINE_CAPTURE",
                               "TOURMALINE_CAM_YAW",
@@ -277,6 +278,12 @@ int main() {
     SetVar("TOURMALINE_BENCH_HIDDEN", "0");
     Check(!tour::RunConfig::Parse().benchHidden, "bench.visible-zero");
     UnsetVar("TOURMALINE_BENCH_HIDDEN");
+    Check(!tour::RunConfig::Parse().statsHud, "hud.default-off");
+    SetVar("TOURMALINE_STATS_HUD", "1");
+    Check(tour::RunConfig::Parse().statsHud, "hud.start-visible");
+    SetVar("TOURMALINE_STATS_HUD", "0");
+    Check(!tour::RunConfig::Parse().statsHud, "hud.start-hidden");
+    UnsetVar("TOURMALINE_STATS_HUD");
     Check(tour::RunConfig::Parse().terrainRelief == 3, "terrain.relief-default");
     SetVar("TOURMALINE_TERRAIN_RELIEF", "-1");
     Check(tour::RunConfig::Parse().terrainRelief == 0, "terrain.relief-off");

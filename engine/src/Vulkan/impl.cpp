@@ -4451,29 +4451,31 @@ bool smvk::UploadStreamer::uploadBuffer(BufferHandle dst,
                                         TimelinePoint* immediatePoint) {
     if (!data || size == 0 || dst.empty())
         return false;
-    // fast path for host-visible buffers: direct write + barrier on graphics queue
+    // VMA flushes non-coherent ranges. Submission of the consuming work
+    // makes prior host writes visible (Vulkan: synchronization-submission-host-writes).
+    // The caller must own the range until then, e.g. a retired flight slot.
+    // Submitting a barrier per write exhausts the graphics submitter pool
+    // when several terrain pages change on one frame.
     {
         Buffer* b = m_rm->buffers_.get(dst);
         if (b && b->isMappable()) {
             VK_CHECK(
                 vmaCopyMemoryToAllocation(m_rm->m_allocator, data, b->vma_alloc, dstOffset, size));
-            // barrier on graphics submitter (or transfer if shared, but graphics is fine)
-            auto han = m_graphics->acquire();
-            auto cmd = m_graphics->GetCommandBuffer(han);
-            // BufferBarrier forward
-            BufferBarrier(cmd,
-                          b->vkBuffer,
-                          dstOffset,
-                          size,
-                          VK_PIPELINE_STAGE_2_HOST_BIT,
-                          VK_ACCESS_2_HOST_WRITE_BIT,
-                          dstStages,
-                          dstAccess);
-            const TimelinePoint tp = m_graphics->submit(han);
-            if (!tp.valid())
-                return false;
-            if (immediatePoint)
-                *immediatePoint = tp;
+            if (immediatePoint) {
+                // RequestBufferUpload explicitly promises a pollable timeline point.
+                auto han = m_graphics->acquire();
+                BufferBarrier(m_graphics->GetCommandBuffer(han),
+                              b->vkBuffer,
+                              dstOffset,
+                              size,
+                              VK_PIPELINE_STAGE_2_HOST_BIT,
+                              VK_ACCESS_2_HOST_WRITE_BIT,
+                              dstStages,
+                              dstAccess);
+                *immediatePoint = m_graphics->submit(han);
+                if (!immediatePoint->valid())
+                    return false;
+            }
             VulkanResourceManager::BufferGlobalSyncState st{};
             st.masks.stageMask = FromVkPipelineStage(dstStages);
             if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
@@ -5786,31 +5788,20 @@ void smvk::VulkanResourceManager::UploadDataToBuffer(BufferHandle buffer,
     assert(buffer.valid());
     assert(buf->vkBuffer != VK_NULL_HANDLE);
 
-    auto han = m_submitter->acquire();
-    auto cmd = m_submitter->GetCommandBuffer(han);
     if (buf->isMappable()) {
         VK_CHECK(
             vmaCopyMemoryToAllocation(m_allocator, data, buf->vma_alloc, dest_offset, dataSize));
-        BufferBarrier(cmd,
-                      buf->vkBuffer,
-                      dest_offset,
-                      dataSize,
-                      VK_PIPELINE_STAGE_2_HOST_BIT,
-                      VK_ACCESS_2_HOST_WRITE_BIT,
-                      dstStages,
-                      dstAccess);
-        m_submitter->submit(han);
-        {
-            VulkanResourceManager::BufferGlobalSyncState st{};
-            st.masks.stageMask = FromVkPipelineStage(dstStages);
-            if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
-                st.masks.stageMask = DerivePipelineStage(FromVkAccess(dstAccess));
-            st.masks.accessMask = FromVkAccess(dstAccess);
-            SetBufferSyncState(buffer, st);
-        }
+        VulkanResourceManager::BufferGlobalSyncState st{};
+        st.masks.stageMask = FromVkPipelineStage(dstStages);
+        if (st.masks.stageMask == PipelineStageBit_None && dstAccess != VK_ACCESS_2_NONE)
+            st.masks.stageMask = DerivePipelineStage(FromVkAccess(dstAccess));
+        st.masks.accessMask = FromVkAccess(dstAccess);
+        SetBufferSyncState(buffer, st);
         return;
     }
 
+    auto han = m_submitter->acquire();
+    auto cmd = m_submitter->GetCommandBuffer(han);
     auto stageHan = CreateBuffer(dataSize, smvk::BufferType_Staging, "staging buffer").release();
     buf = buffers_.get(buffer);
     auto stagingBuf = buffers_.get(stageHan);
@@ -6211,8 +6202,13 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      VK_QUEUE_FAMILY_IGNORED,
                      VK_QUEUE_FAMILY_IGNORED);
     }
+    // Transition both aspects together above, but a buffer copy can
+    // select only one. Combined depth/stencil targets export depth.
     VkBufferImageCopy region{};
-    region.imageSubresource = {aspect, 0, 0, 1};
+    const VkImageAspectFlags copyAspect = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+                                              ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
+                                              : aspect;
+    region.imageSubresource = {copyAspect, 0, 0, 1};
     region.imageExtent = {srcImg->extent.width, srcImg->extent.height, srcImg->extent.depth};
     vkCmdCopyImageToBuffer(cmd,
                            srcImg->vkImage,
@@ -6227,7 +6223,7 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      tracked,
                      range,
                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                     VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     VK_ACCESS_2_TRANSFER_READ_BIT,
                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                      VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
                      VK_QUEUE_FAMILY_IGNORED,
@@ -10165,29 +10161,32 @@ bool smvk::detail::vulkan::VulkanSwapchain::EnsureAsyncSplit(uint32_t flight) {
     }
     return true;
 }
-// Grows the per-flight async-pass CB pool to at least `count` (one CB per
-// async pass per frame — timeline-chained per-pass submits in Execute).
-// Handles persist across frames; the per-flight pool reset in Acquire
-// returns them to recordable state alongside the split CBs.
-bool smvk::detail::vulkan::VulkanSwapchain::EnsureAsyncPassBuffers(uint32_t flight,
-                                                                   uint32_t count) {
-    if (flight >= smvk::limits::MaxFramesInFlight || !asyncSplitReady_[flight])
-        return false;
-    if (asyncPassBuffers[flight].size() >= count)
-        return true;
-    const size_t oldSize = asyncPassBuffers[flight].size();
-    asyncPassBuffers[flight].resize(count, VK_NULL_HANDLE);
-    VkCommandBufferAllocateInfo allocCI{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    allocCI.commandPool = asyncComputePools[flight];
-    allocCI.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocCI.commandBufferCount = count - static_cast<uint32_t>(oldSize);
-    if (vkAllocateCommandBuffers(device_, &allocCI, asyncPassBuffers[flight].data() + oldSize) !=
-        VK_SUCCESS) {
-        asyncPassBuffers[flight].resize(oldSize);
-        return false;
-    }
-    return true;
+// The only queue handoffs are at the two ends of the compute stream.
+// The graphics tail waits on signalValue before retiring this flight.
+void smvk::detail::vulkan::VulkanSwapchain::SubmitComputeBatch(uint32_t flight,
+                                                               uint64_t waitValue,
+                                                               uint64_t signalValue) {
+    VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait.semaphore = asyncG2C_[flight];
+    wait.value = waitValue;
+    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = asyncC2G_[flight];
+    signal.value = signalValue;
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    command.commandBuffer = asyncComputeBuffers[flight];
+    VkSubmitInfo2 batch{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    batch.waitSemaphoreInfoCount = 1;
+    batch.pWaitSemaphoreInfos = &wait;
+    batch.commandBufferInfoCount = 1;
+    batch.pCommandBufferInfos = &command;
+    batch.signalSemaphoreInfoCount = 1;
+    batch.pSignalSemaphoreInfos = &signal;
+    std::lock_guard lock(GetQueueMutex(computeQueue_));
+    VK_CHECK(vkQueueSubmit2(computeQueue_, 1, &batch, VK_NULL_HANDLE));
 }
+
 void smvk::VulkanResourceManager::CommitBufferSyncStates(
     const std::unordered_map<uint64_t, BufferGlobalSyncState>& states) {
     for (auto& kv : states) {
@@ -11130,7 +11129,6 @@ smvk::detail::vulkan::VulkanSwapchain::~VulkanSwapchain() {
         }
         splitBuffers[i] = VK_NULL_HANDLE;
         asyncComputeBuffers[i] = VK_NULL_HANDLE;
-        asyncPassBuffers[i].clear(); // handles freed with the pool above
         asyncSplitReady_[i] = false;
     };
 
@@ -12073,13 +12071,17 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
                             0,
                             kPrimitiveCountSlots);
 
+    // All graphs recorded into this flight share one timestamp pool.
+    // Rewind the pass cursor once with the queries, never between the
+    // editor's scene, inline world and UI recording rounds.
+    BeginGpuPassCapture(currentFrame_);
+    stageClaimed_[currentFrame_] = 0;
     // GPU frame timer: whole command buffer (all rendergraph passes).
     if (timestampPools_[currentFrame_] != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(commandBuffers[currentFrame_],
                             timestampPools_[currentFrame_],
                             0,
-                            VulkanSwapchain::kPassTimerBase +
-                                2 * VulkanSwapchain::kMaxGpuPassTimers);
+                            VulkanSwapchain::kPassTimerBase + 2 * passTimerLimit_);
         vkCmdWriteTimestamp(commandBuffers[currentFrame_],
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                             timestampPools_[currentFrame_],
@@ -14870,9 +14872,53 @@ void smvk::RenderGraph::EmitBarriers(void* cmdOpaque,
 // (raster stages write through CommandBuffer::WriteStageTimestamp) and
 // used natively for the async-stream stage around the C chain. Null =
 // timestamps unsupported (the stage timers stay inert all frame).
+// The swapchain resets fixed query pairs once per acquired image. Several
+// graphs can then record against the same flight. Give each stage to its
+// first writer and accept its end only in the graph that started it.
+// Per-pass timestamps have their own append-only allocation.
+struct FixedStageQueries {
+    uint32_t* claimed = nullptr;
+    uint32_t active = 0;
+    constexpr bool Take(uint32_t stage, bool begin) {
+        static_assert(smvk::kGpuStageCount <= 32);
+        if (!claimed || stage >= smvk::kGpuStageCount)
+            return false;
+        const uint32_t bit = 1u << stage;
+        if (begin) {
+            if (*claimed & bit)
+                return false;
+            *claimed |= bit;
+            active |= bit;
+        } else {
+            if (!(active & bit))
+                return false;
+            active &= ~bit;
+        }
+        return true;
+    }
+};
+static_assert([] {
+    uint32_t claimed = 0;
+    FixedStageQueries scene{&claimed}, isolated{&claimed};
+    if (!scene.Take(0, true) || isolated.Take(0, false) || !scene.Take(0, false))
+        return false;
+    if (scene.Take(0, false) || isolated.Take(0, true) || isolated.Take(0, false))
+        return false;
+    if (!isolated.Take(1, true) || !isolated.Take(1, false))
+        return false;
+    claimed = 0;
+    return isolated.Take(0, true) && isolated.Take(0, false);
+}());
 struct StageTimerCtx {
     VkQueryPool pool = VK_NULL_HANDLE;
     bool supported = false;
+    FixedStageQueries slots;
+    void Write(VkCommandBuffer cmd, uint32_t stage, bool begin) {
+        if (!slots.Take(stage, begin))
+            return;
+        vkCmdWriteTimestamp(
+            cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 2 + 2 * stage + (begin ? 0 : 1));
+    }
 };
 struct PrimitiveCountCtx {
     uint32_t* meshWritten = nullptr;
@@ -14905,8 +14951,6 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     EndFrameDeclaration();
     auto* passTimingSwap =
         fb.swapchain ? static_cast<VulkanSwapchain*>(fb.swapchain->GetVulkanOpaque()) : nullptr;
-    if (passTimingSwap)
-        passTimingSwap->BeginGpuPassCapture(flight);
 
     // Optick: the graph's PREPARATION phases get their own scopes — the
     // per-pass scopes below cover recording, so without these a
@@ -15001,6 +15045,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         auto* stSwap = static_cast<VulkanSwapchain*>(fb.swapchain->GetVulkanOpaque());
         if (stSwap && stSwap->StageTimersSupported()) {
             stageTimerCtx.pool = stSwap->TimestampPool(fb.frameIndex);
+            stageTimerCtx.slots.claimed = &stSwap->stageClaimed_[fb.frameIndex];
             stageTimerCtx.supported = stageTimerCtx.pool != VK_NULL_HANDLE;
         }
     }
@@ -15027,6 +15072,10 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     // GPU event emitted inside a recording lambda) writes its timestamp
     // pairs into this context.
     SMVK_PROFILE_GPU_CONTEXT(cmd);
+    // The acquired flight is retired. Publish its ray scene in the graphics
+    // prefix before any consumer or graphics-to-compute signal.
+    if (fb.swapchain)
+        vctx.RecordRayTracingMotion(cmd, flight);
 
     // ---- True-async-compute split (EVSM prefilter, SameFrame) ----
     // AsyncCompute-marked passes run on the dedicated compute queue while
@@ -15045,7 +15094,9 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     size_t firstAsyncPos = SIZE_MAX, lastAsyncPos = 0;
     bool anyAsync = false;
     uint32_t asyncPassCount = 0;
+    lastQueueStats_ = {};
     for (size_t pos = 0; pos < sorted.size(); ++pos) {
+        lastQueueStats_.computePasses += passes_[sorted[pos]].IsCompute();
         if (passes_[sorted[pos]].IsAsyncCompute()) {
             anyAsync = true;
             ++asyncPassCount;
@@ -15128,14 +15179,7 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
         if (!useAsyncCompute)
             vkSwap = nullptr;
     }
-    // Per-pass C command buffers (timeline-chained submits — see the
-    // compute-pass arm below): grow the per-flight pool to this frame's
-    // async pass count. Growth failure degrades this frame to the emulated
-    // single-queue path (correct, just not overlapped).
-    if (useAsyncCompute && !vkSwap->EnsureAsyncPassBuffers(flight, asyncPassCount)) {
-        vkSwap = nullptr;
-        useAsyncCompute = false;
-    }
+    lastQueueStats_.requestedAsync = asyncPassCount;
 
     // ---- Compiled plan + per-flight resource bindings (checkpoint B/E) ----
     // Prepared AFTER the async-split decision so the plan's queue sections
@@ -15209,19 +15253,17 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
     }
     VkCommandBuffer splitCB = VK_NULL_HANDLE; // G2
     uint64_t g2cVal = 0, c2gVal = 0;
-    uint32_t asyncChainIdx = 0; // async pass index -> per-pass CB + timeline link
+    uint32_t asyncChainIdx = 0; // sorted index within this compute batch
     if (useAsyncCompute) {
         assert(vkSwap);
         splitCB = vkSwap->splitBuffers[flight];
         assert(splitCB != VK_NULL_HANDLE);
-        // The C stream is one CB + submit PER ASYNC PASS, begun in the walk
-        // below and timeline-chained (see the compute-pass arm) — no single
-        // whole-C CB anymore. The LAST async pass carries the C2G handoff,
-        // so hoist its value here.
+        // Reuse the compute command buffer owned by this retired flight.
         c2gVal = ++vkSwap->asyncC2GValue_[flight];
         VkCommandBufferBeginInfo beginCI{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         beginCI.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(splitCB, &beginCI));
+        VK_CHECK(vkBeginCommandBuffer(vkSwap->asyncComputeBuffers[flight], &beginCI));
         // NOTE: the Optick GPU context is rebound per pass inside the walk
         // (SMVK_PROFILE_GPU_CONTEXT(dstCmd)) so pass scopes timestamp the
         // CB they record into — without it, C/G2 scopes would WriteTimestamp
@@ -15242,37 +15284,27 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
             if (pos < firstAsyncPos)
                 dstCmd = cmd;
             else if (passIsAsync) {
-                // This pass's own C-stream CB (begun here, ended + submitted
-                // timeline-chained in the compute-pass arm below).
-                assert(vkSwap && asyncChainIdx < vkSwap->asyncPassBuffers[flight].size());
-                dstCmd = vkSwap->asyncPassBuffers[flight][asyncChainIdx];
-                assert(dstCmd != VK_NULL_HANDLE);
-                VkCommandBufferBeginInfo beginCI{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-                beginCI.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-                VK_CHECK(vkBeginCommandBuffer(dstCmd, &beginCI));
-                // GPU stage timers, async stream (GpuStageTimer): the
-                // AGGREGATE blur stage begins at the FIRST C-stream CB's
-                // start — the whole chained stream is one stage (the
-                // timeline chain serializes the passes, so first-CB-start..
-                // last-CB-end IS its GPU cost) — and every pass gets its
-                // OWN pair (kGpuStageAsyncPassBase + i, capped at
-                // kGpuAsyncPassMaxTimers) so the H/V blur legs measure
-                // individually: leg cost = the pass's own pair, queue
-                // handoff + semaphore sync = the gap between leg k's end
-                // and leg k+1's begin. BOTTOM_OF_PIPE is compute-queue-
-                // legal (the Optick ALL_GRAPHICS restriction applies to
-                // Optick GPU events, not to these queries).
+                dstCmd = vkSwap->asyncComputeBuffers[flight];
+                if (asyncChainIdx) {
+                    // Preserve the former timeline chain's memory dependency,
+                    // including indirect reads and BDA accesses. Layout and
+                    // ownership transitions remain in the compiled hints.
+                    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                    memory.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    memory.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                    memory.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                    memory.dstAccessMask =
+                        VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                    VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                    dependency.memoryBarrierCount = 1;
+                    dependency.pMemoryBarriers = &memory;
+                    vkCmdPipelineBarrier2(dstCmd, &dependency);
+                }
                 if (stageTimerCtxPtr != nullptr) {
                     if (asyncChainIdx == 0)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            2 + 2 * kGpuStageEvsmBlur);
+                        stageTimerCtx.Write(dstCmd, kGpuStageEvsmBlur, true);
                     if (asyncChainIdx < kGpuAsyncPassMaxTimers)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            2 + 2 * (kGpuStageAsyncPassBase + asyncChainIdx));
+                        stageTimerCtx.Write(dstCmd, kGpuStageAsyncPassBase + asyncChainIdx, true);
                 }
             } else
                 dstCmd = splitCB;
@@ -15692,85 +15724,22 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
                                     VulkanSwapchain::kPassTimerBase +
                                         2 * static_cast<uint32_t>(passTimingIndex) + 1);
             if (passIsAsync) {
-                // ---- Per-pass timeline-chained C submit ----
-                // Simple hard dependency for chained compute tasks (the
-                // EVSM blur's H -> temp -> V chain): EVERY async pass
-                // ends + submits its own CB, linked on the asyncG2C_
-                // timeline — pass k waits g2cVal+k (G1's signal for k=0,
-                // pass k-1's chain value after) and signals g2cVal+k+1
-                // for pass k+1. The sync2 chain (signal ALL_COMMANDS ->
-                // wait COMPUTE_SHADER) is a full execution+availability+
-                // visibility dependency, so pass k's storage writes are
-                // complete and visible before pass k+1's fetches — the
-                // dispatch-adjacent RAW hazard the intra-CB hint
-                // barriers could leave uncovered (a V leg racing its H
-                // leg's temp stores read stale moments). NOT a
-                // rendergraph-wide dependency solve: the per-pass hints
-                // keep carrying the layout transitions inside each CB;
-                // this chain just makes adjacent async passes strictly
-                // sequential, which is all these task chains need. The
-                // LAST pass signals the C2G handoff instead of a chain
-                // value — identical C2G semantics to the old
-                // single-whole-C-C submit, so G2/retirement ordering is
-                // unchanged. Submission order (G1, then each C pass in
-                // sorted order, same thread) keeps every wait
-                // signal-before-wait legal.
-                const bool lastAsync = (asyncChainIdx + 1 == asyncPassCount);
-                // GPU stage timers, async stream: the AGGREGATE stage ends
-                // at the LAST C-stream CB's end (see the begin at the first
-                // CB above); this pass's OWN pair ends here (cap-guarded).
+                const bool lastAsync = asyncChainIdx + 1 == asyncPassCount;
                 if (stageTimerCtxPtr != nullptr) {
-                    if (lastAsync)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            3 + 2 * kGpuStageEvsmBlur);
                     if (asyncChainIdx < kGpuAsyncPassMaxTimers)
-                        vkCmdWriteTimestamp(dstCmd,
-                                            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                            stageTimerCtx.pool,
-                                            3 + 2 * (kGpuStageAsyncPassBase + asyncChainIdx));
+                        stageTimerCtx.Write(dstCmd, kGpuStageAsyncPassBase + asyncChainIdx, false);
+                    if (lastAsync)
+                        stageTimerCtx.Write(dstCmd, kGpuStageEvsmBlur, false);
                 }
-                VK_CHECK(vkEndCommandBuffer(dstCmd));
-                VkSemaphoreSubmitInfo pWait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-                pWait.semaphore = vkSwap->asyncG2C_[flight];
-                pWait.value = g2cVal + asyncChainIdx;
-                pWait.stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-                VkSemaphoreSubmitInfo pSig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
                 if (lastAsync) {
-                    pSig.semaphore = vkSwap->asyncC2G_[flight];
-                    pSig.value = c2gVal;
-                } else {
-                    pSig.semaphore = vkSwap->asyncG2C_[flight];
-                    pSig.value = g2cVal + asyncChainIdx + 1;
+                    VK_CHECK(vkEndCommandBuffer(dstCmd));
+                    const auto begin = BenchClock::now();
+                    vkSwap->SubmitComputeBatch(flight, g2cVal, c2gVal);
+                    lastQueueStats_.computeSubmitMs = BenchMs(BenchClock::now() - begin).count();
+                    lastQueueStats_.computeSubmits = 1;
+                    RgSerializeGate(
+                        RgSerializeMode().split, computeQueue_, GetQueueMutex(computeQueue_));
                 }
-                pSig.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                VkCommandBufferSubmitInfo pcb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-                pcb.commandBuffer = dstCmd;
-                VkSubmitInfo2 psi{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-                psi.waitSemaphoreInfoCount = 1;
-                psi.pWaitSemaphoreInfos = &pWait;
-                psi.commandBufferInfoCount = 1;
-                psi.pCommandBufferInfos = &pcb;
-                psi.signalSemaphoreInfoCount = 1;
-                psi.pSignalSemaphoreInfos = &pSig;
-                {
-                    std::mutex& mc = GetQueueMutex(computeQueue_);
-                    std::unique_lock<std::mutex> lockC(mc);
-                    VK_CHECK(vkQueueSubmit2(computeQueue_, 1, &psi, VK_NULL_HANDLE));
-                }
-                if (traceRg)
-                    std::fprintf(
-                        stderr,
-                        "[RG] C pass %u/%u '%s' submitted (waits G2C=%llu, signals %s=%llu)\n",
-                        asyncChainIdx + 1,
-                        asyncPassCount,
-                        RgTracePassName(passes_[sIdx].name_),
-                        (unsigned long long)pWait.value,
-                        lastAsync ? "C2G" : "G2C",
-                        (unsigned long long)pSig.value);
-                RgSerializeGate(
-                    RgSerializeMode().split, computeQueue_, GetQueueMutex(computeQueue_));
                 ++asyncChainIdx;
             }
             continue;
@@ -15824,26 +15793,15 @@ void smvk::RenderGraph::Execute(Framebuffer& fb, const FrameContext* fc) {
 #endif
     }
 
-    // C-stream bookkeeping: the per-pass submits already happened in the
-    // walk above (each async pass's CB ends + submits timeline-chained
-    // there; the LAST pass carries the C2G signal G2 waits — identical
-    // C2G semantics to the old single whole-C submit). Roll the G2C value
-    // counter forward to the highest chain value this frame so next
-    // frame's G1 signal stays strictly monotonic, then hand G2 its split
-    // CB + wait values. G2 (splitCB) stays open — EndAndPresent ends +
-    // submits it (waiting both C2G and G1's G2C). Retirement is
-    // structural: G2's submit signals the slot's frame-retirement timeline
-    // only after C (waited — transitively the whole chain) and G1
-    // (waited) complete, so the Acquire-side timeline wait retires G1, C
-    // and G2 together and no host waits are needed here.
+    // EndAndPresent submits the open G2 buffer, waiting for both G1 and C.
+    // The slot timeline retires all three buffers together without a host wait.
     if (useAsyncCompute) {
-        assert(vkSwap && splitCB != VK_NULL_HANDLE);
-        if (asyncPassCount > 1)
-            vkSwap->asyncG2CValue_[flight] = g2cVal + asyncPassCount - 1;
+        assert(vkSwap && splitCB != VK_NULL_HANDLE && asyncChainIdx == asyncPassCount);
         if (traceRg)
             std::fprintf(stderr,
-                         "[RG] C stream done: %u chained pass submits (C2G=%llu)\n",
+                         "[RG] C batch: %u passes, 1 submit (G2C=%llu C2G=%llu)\n",
                          asyncPassCount,
+                         (unsigned long long)g2cVal,
                          (unsigned long long)c2gVal);
         fb.splitCommandBufferOpaque = reinterpret_cast<void*>(splitCB);
         fb.splitWaitSemaphoreOpaque = reinterpret_cast<void*>(vkSwap->asyncC2G_[flight]);
@@ -15907,10 +15865,7 @@ void smvk::CommandBuffer::WriteStageTimestamp(uint32_t stageTimer, bool begin) {
     // BOTTOM for both: begin fires after prior commands (the stage's
     // start), end after the stage's work — the delta is the stage's GPU
     // cost on a serialized frame.
-    vkCmdWriteTimestamp(reinterpret_cast<VkCommandBuffer>(cmdOpaque_),
-                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                        ctx->pool,
-                        2 + 2 * stageTimer + (begin ? 0 : 1));
+    ctx->Write(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), stageTimer, begin);
 }
 void smvk::CommandBuffer::BeginPrimitiveCount(uint32_t slot) {
     if (primitiveCountOpaque_ == nullptr)

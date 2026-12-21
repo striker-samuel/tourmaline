@@ -23,12 +23,15 @@
 // roots once for depth and shading. Reflection uses a separate root list.
 
 #include <Engine/App/world.h>
+#include <Engine/Graph/procedural_surface.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
+#include <Engine/WorldPartition/WindVolumes.h>
 #include <Engine/platform.h>
 
 #include <glm/glm.hpp>
@@ -52,10 +55,24 @@ struct TerrainGeometry {
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
     bool ocean = false;
+    smvk::LogicalBufferHandle shorelineOutput{};
+    smvk::BufferHandle shorelineDraw{};
+    uint64_t shorelineAddress = 0;
+    struct MeshDraw {
+        uint64_t address;
+        uint32_t vertices, candidates;
+    };
+    std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
+    std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
+    uint32_t meshCount = 0, foamCount = 0;
+    uint64_t windAddress = 0;
+    uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
     uint32_t riverCount = 0;
     uint64_t grassAddress = 0;
+    uint64_t trackAddress = 0;
+    uint32_t screenVisibility = UINT32_MAX;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
     uint64_t address = 0;
@@ -67,6 +84,7 @@ struct TerrainGeometry {
 };
 
 enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
+enum class TerrainChannelView : uint32_t { Material, Ecotope, Density, Coverage };
 
 } // namespace tour
 
@@ -137,6 +155,12 @@ struct TerrainField {
     // Baked state (valid == built from a ::tour::TerrainSource).
     TerrainHField hfield{}; // kept for queries (collision/T3 CPU)
     std::shared_ptr<tour::terrain_lod::Runtime> detail;
+    std::shared_ptr<tour::TerrainTracks> tracks;
+    std::optional<tour::ProceduralSurfaces> surfaces;
+    tour::WindLayers windVolumes;
+    glm::vec2 surfaceWind{};
+    bool waveSpray = false;
+    glm::vec4 waves{1.f}; // speed, swell, chop, whitecaps
     Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
@@ -167,12 +191,18 @@ struct TerrainField {
     float perimeterHigh = 0;
     bool basalt = false;
     uint32_t reliefMode = 3; // RunConfig::terrainRelief, selected before BuildFromSource
+    // Packed Q8 projected areas per square metre at full planting
+    // density, for the terrain lighting proxy beyond the shadow cascades.
+    uint32_t canopyArea = 0;
     bool grass = true;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water
-    bool ecotopes = false;     // R = heath, B = wetland, remainder = meadow
+    tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
+    bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
+    Holder<ShaderModuleHandle> shorelineModule;
+    ShaderProgram shorelineProgram{};
     bool EnsureWaterShaders(ResourceManager& ctx);
     [[nodiscard]] bool GbufferReady() const {
         return DepthReady() && gbufferProgram.shaderCount == 2 &&
@@ -228,7 +258,10 @@ struct TerrainField {
                      uint32_t info,
                      const glm::mat4& vp,
                      const glm::vec3& eye);
+    // Notify on the render thread after editing resident mask tiles.
+    void MarkMaskTiles(std::span<const uint32_t> tiles);
     void PreparePatches(ResourceManager& ctx,
+                        const tour::TerrainSource& source,
                         RenderGraph& graph,
                         tour::TerrainGeometry& geometry,
                         const glm::mat4& vp,

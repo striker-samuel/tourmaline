@@ -513,11 +513,11 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         }
         {
             const bool skin = (tour::MaterialFlagsFromWord(m->values.emissiveFactor.w) &
-                                tour::kMaterialFlagSkinDualLobe) != 0;
-            if (attr::Bool(
-                    "Skin dual-lobe GGX",
-                    skin,
-                    "Roughness controls both direct highlights. Disable Cloth sheen to use skin.")) {
+                               tour::kMaterialFlagSkinDualLobe) != 0;
+            if (attr::Bool("Skin dual-lobe GGX",
+                           skin,
+                           "Roughness controls both direct highlights. Disable Cloth sheen to use "
+                           "skin.")) {
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
                 c.matWorld = mat;
@@ -833,7 +833,11 @@ void EditorApp::DrawMaterialEditor() {
             if (!uri.empty())
                 preview += " " + uri;
         }
-        if (ImGui::BeginCombo("Material", preview.c_str())) {
+        const float focusWidth =
+            ImGui::CalcTextSize("Focus >>").x + 2 * ImGui::GetStyle().FramePadding.x;
+        const bool inlineFocus = ImGui::GetContentRegionAvail().x > focusWidth + 120;
+        ImGui::SetNextItemWidth(inlineFocus ? -focusWidth - ImGui::GetStyle().ItemSpacing.x : -1.f);
+        if (ImGui::BeginCombo("##Material", preview.c_str())) {
             for (uint32_t i = 0; i < m_world->materialLocations.size(); ++i) {
                 const auto& l2 = m_world->materialLocations[i];
                 std::string uri =
@@ -846,8 +850,11 @@ void EditorApp::DrawMaterialEditor() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        if (inlineFocus)
+            ImGui::SameLine();
         if (ImGui::SmallButton("Focus >>")) {
+            m_showInspectorPanel = true;
+            m_requestedPanel = "Inspector";
             m_materialTrail.push_back(m_materialFocus);
             m_materialFocus = m_matEditorSel;
         }

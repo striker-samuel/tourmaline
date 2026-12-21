@@ -11,8 +11,8 @@
 //
 //   [A] weights (1 group): reads the probe tail through the fpLights
 //       buffer-address (the same entries the lit walk reads), evaluates
-//       the CURRENT validated weighting - fadeWeight^3 * influence^2 at
-//       the point of interest (the camera position) - selects the top-K
+//       indoor NDF or smooth outdoor weights at the camera or subject,
+//       selects the top-K
 //       (K = 4) by weight (deterministic tie-break: weight, then
 //       influence, then index), normalizes, and writes
 //       {count, indices[K], weights[K]} to the selection buffer.
@@ -183,17 +183,18 @@ inline void ComputeNdfWeights(const NdfCandidate* candidates,
 
 // Weights-pass push (must mirror probepremix_weights.cs.hlsl).
 struct alignas(16) WeightsPush {
-    uint64_t lights = 0;     // 0  fpLights buffer device address
-    uint64_t selection = 0;  // 8  BlendSelectionGpu output BDA
-    float poiX = 0.0f;       // 16 point of interest (camera position)
-    float poiY = 0.0f;       // 20
-    float poiZ = 0.0f;       // 24
-    uint32_t lightCount = 0; // 28 lights [0, lightCount) in the buffer
-    uint32_t probeCount = 0; // 32 probes [lightCount, +probeCount)
-    uint32_t pad0 = 0;       // 36 (16-align tail)
-    uint32_t pad1 = 0;       // 40
+    uint64_t lights = 0;      // 0  fpLights buffer device address
+    uint64_t selection = 0;   // 8  BlendSelectionGpu output BDA
+    float poiX = 0.0f;        // 16 point of interest
+    float poiY = 0.0f;        // 20
+    float poiZ = 0.0f;        // 24
+    uint32_t lightCount = 0;  // 28 lights [0, lightCount) in the buffer
+    uint32_t probeCount = 0;  // 32 probes [lightCount, +probeCount)
+    uint32_t smoothBlend = 0; // 36 continuous outdoor weights, no inner winner
+    uint32_t pad1 = 0;        // 40
 };
 static_assert(sizeof(WeightsPush) == 48);
+static_assert(offsetof(WeightsPush, smoothBlend) == 36);
 
 // Mix-pass push (must mirror probepremix_mix.cs.hlsl).
 struct alignas(16) MixPush {
@@ -269,7 +270,7 @@ struct ProbePremix {
 
     // Appends the two compute passes (weights then mix). lightsBda =
     // the fpLights buffer address (the same buffer the lit walk reads);
-    // lightCount/probeCount = the tail window; poi = the camera position;
+    // lightCount/probeCount = the tail window; poi = the camera or a reflective subject;
     // samplerIndex = the bindless cubemap sampler (clamp, linear mips -
     // the same one the lit walk uses).
     bool AppendPasses(RenderGraph& rg,
@@ -277,7 +278,8 @@ struct ProbePremix {
                       uint32_t lightCount,
                       uint32_t probeCount,
                       const glm::vec3& poi,
-                      uint32_t samplerIndex);
+                      uint32_t samplerIndex,
+                      bool smoothBlend = false);
 };
 
 } // namespace smvk::probepremix

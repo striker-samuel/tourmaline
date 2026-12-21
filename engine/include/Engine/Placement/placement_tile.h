@@ -23,6 +23,7 @@
 #include <Engine/Placement/placement_ids.h>
 #include <Engine/Placement/placement_point.h>
 #include <Engine/Placement/placement_prototype.h>
+#include <Engine/Placement/placement_spline.h>
 
 namespace tour {
 
@@ -117,6 +118,9 @@ class PlacementSystem {
                                                              // EcotopeMask op reads)
         PrototypeTable prototypes;
         TileGenConfig config;
+        // Optional heightfield position producer. Candidate count covers
+        // the complete path, regardless of the number of resident tiles.
+        const PlacementSpline* spline = nullptr;
     };
     void registerLayer(LayerBinding layer);
     bool hasLayer(uint64_t programId) const;

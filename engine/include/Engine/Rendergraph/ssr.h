@@ -550,8 +550,8 @@ struct ScreenSpaceReflections {
     // The F0-CHROMA layer 2 (gbuffer.frag.hlsl's SV_Target1): full-res
     // RGBA8 (RGB = the metal F0 tint — baseColorFactor x the baseColor
     // texel, so the gold brocade's reflections come out GOLD, not the
-    // white-mirror flat F0=1; A = materialId/255, the palette door for
-    // future per-material LUT lookups). Rides the SAME prepass leg
+    // white-mirror flat F0=1; A = material key, 0..253 indexed, 254
+    // crown, 255 unindexed). Rides the SAME prepass leg
     // (always 1x, even under MSAA — no MSAA twin). OPTIONAL (not in
     // TargetsValid): the trace falls back to the flat F0=1 (today's
     // behavior) when unbound. Clear (1,1,1,0) = white chroma +
@@ -1528,7 +1528,7 @@ struct ScreenSpaceReflections {
                       LogicalImageViewHandle gbufferView = LogicalImageViewHandle{},
                       uint32_t gbufferBindlessIndex = UINT32_MAX,
                       // The F0-chroma layer 2 (gbuffer2 — gbuffer.frag.hlsl's
-                      // SV_Target1: RGB = the metal F0 tint, A = materialId/255): the
+                      // SV_Target1: RGB = the metal F0 tint, A = material key): the
                       // trace's tinted-Fresnel source (the gold brocade's reflections
                       // come out gold). Rides the SAME prepass leg as the gbuffer pair
                       // above. Empty/MAX = the flat-F0 fallback (today's behavior).

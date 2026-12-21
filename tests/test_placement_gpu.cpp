@@ -51,6 +51,7 @@
 
 #include <Engine/App/world_page.h>
 #include <Engine/Placement/baked_placement_runtime.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
@@ -754,6 +755,53 @@ int main() {
         Check(n == oracle.size(), "gpu.hf-count-parity");
         Check(overflow == 0, "gpu.hf-no-overflow");
         Check(SortedEqual(gpu, oracle), "gpu.hf-multiset-parity");
+        // Same production compute pipeline, now fed by a curved path with
+        // varying lateral offsets. Its outer spans cross the tile boundary.
+        tour::PlacementSpline spline;
+        tour::SplineAsset curve{{{98, 0, 204}, {104, 0, 205}, {109, 0, 212}, {118, 0, 207}}};
+        const std::array<float, 4> offsets{0, 1, 2, 1};
+        Check(
+            spline.Build(
+                curve,
+                offsets,
+                {.spread = 0.6f, .lift = -0.25f, .band = 0.55f, .bothSides = true, .align = true}),
+            "gpu.spline-build");
+        lb.spline = &spline;
+        lb.program.instrs = {tour::OpConst(1.f)};
+        lb.program.acceptIndex = 0;
+        lb.config.densityScale = 1.f;
+        oracle = tour::EvaluateTile(lb, tile);
+        Check(!oracle.empty() && oracle.size() < 900, "gpu.spline-tile-clip");
+        Check(prog.Upload(rm, rg, lb, 1) &&
+                  FillScatterParams(lb, prog.View(rm), ecoView, bdas, prm) &&
+                  paramsGpu.Upload(rm, rg, prm, lb.spline),
+              "gpu.spline-upload");
+        pass.ClearTile(rm, 2);
+        BuildScatterPush(lb,
+                         tile,
+                         pass.TileInstancesAddress(rm, 2),
+                         pass.TileCountAddress(rm, 2),
+                         paramsGpu.Address(rm),
+                         push);
+        tour::PlacementWorldRuntime::SplineField field;
+        Check(field.Create(rm, rg), "gpu.spline-field");
+        host.RunFrame([&](smvk::RenderGraph& g) {
+            field.Rasterize(g, scatter.hfProgram, paramsGpu.logical, push);
+            smvk::RenderPass& eval = tour::PlacementScatterPrograms::AddScatterPass(
+                g, pass, 2, {hfGpu.heightsL}, paramsGpu.logical, "PlacementScatterSpline");
+            field.Hint(eval, false);
+            ScatterEvalFrame& frame = g.PassFrameData<ScatterEvalFrame>(eval);
+            frame.program = &scatter.hfProgram;
+            frame.push = push;
+            eval.SetRecordFn(&RecordScatterEval);
+        });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        gpu.clear();
+        const auto splineCount = pass.DownloadTile(rm, 2, gpu, 4096, &overflow);
+        Check(splineCount == oracle.size() && overflow == 0, "gpu.spline-count-parity");
+        Check(SortedEqual(gpu, oracle), "gpu.spline-multiset-parity");
+        field.Destroy(rg);
     }
 
     // =====================================================================
@@ -1442,6 +1490,79 @@ int main() {
         // walks them via SV_InstanceID).
         Check(binsOut.offsets[1] > 0 || binsOut.offsets[2] > 0, "gpu.vis-nonzero-first-instance");
 
+        // A 64 m root split along (0,1)-(1,0) represents this crease exactly.
+        // The odd west-edge vertices collapse onto their even neighbours.
+        // Poison their heights so a lookup that ignores the stitch fails.
+        {
+            struct Surface {
+                uint64_t patches;
+                uint32_t width = 1, atlas = 0;
+                glm::vec2 origin{};
+                float blockSize = 64, invSize = 1.f / 64, base = 0, range = 1;
+                uint32_t root = 0x80000001u;
+                uint32_t cells[64]{};
+                uint32_t pad = 0;
+                glm::vec4 region{0, 0, 64, 0};
+                uint64_t samples;
+                uint32_t first = 0, grid = 17 | (1 << 8) | (1 << 16);
+                glm::vec4 sphere{};
+                glm::vec2 data[17 * 17]{};
+            } surface{};
+            static_assert(offsetof(Surface, root) == 40 && offsetof(Surface, region) == 304 &&
+                          offsetof(Surface, data) == 352);
+            auto height = [](float x, float z) { return 8.f * std::abs(x + z - 32); };
+            for (int z = 0; z <= 16; ++z)
+                for (int x = 0; x <= 16; ++x)
+                    surface.data[z * 17 + x].x = !x && (z & 1) ? 1000.f : height(4.f * x, 4.f * z);
+            auto buf =
+                rm.CreateBuffer(sizeof(surface), smvk::BufferType_Storage, "placement ground");
+            const auto logical = rg.AddExternalBuffer(buf, "placement ground");
+            const auto address = rm.GetBufferDeviceAddress(buf);
+            surface.patches = address + offsetof(Surface, region);
+            surface.samples = address + offsetof(Surface, data);
+            rm.UploadDataToBuffer(buf,
+                                  &surface,
+                                  sizeof(surface),
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+            vis.ClearFrame(rm);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                auto& pass =
+                    ::tour::PlacementCullPrograms::AddCullPass(g, pass2, 0, vis, {}, viewSlabL);
+                smvk::BufferSyncRequest read{};
+                read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+                read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+                pass.AddBufferHint(logical, read);
+                auto& frame = g.PassFrameData<CullFrame>(pass);
+                frame.program = &cullProgs.cullProgram;
+                frame.push = cullPush;
+                frame.push.ground = address;
+                frame.push.cullFlags = ::tour::kPlacementCullFrustum;
+                frame.groups = 4096;
+                pass.SetRecordFn(&RecordCull);
+            });
+            std::vector<uint32_t> mask((n + 31) / 32);
+            Check(rm.DownloadDataFromBuffer(vis.mask, mask.data(), mask.size() * sizeof(uint32_t)),
+                  "gpu.ground-readback");
+            uint32_t hits = 0, edgeHits = 0, wrong = 0;
+            for (uint32_t i = 0; i < n; ++i) {
+                const auto& inst = gpu[i];
+                auto pos = inst.position;
+                pos.y = height(pos.x, pos.z);
+                const auto& sphere = spheres[inst.prototypeId];
+                const glm::vec3 center = pos + glm::vec3(sphere) * inst.scale.x;
+                bool keep = true;
+                for (const auto& plane : mirrorPlanes)
+                    if (glm::dot(glm::vec3(plane), center) + plane.w < -sphere.w * inst.scale.x)
+                        keep = false;
+                hits += keep;
+                edgeHits += keep && pos.x < 4;
+                wrong += keep != bool(mask[i / 32] & (1u << (i % 32)));
+            }
+            Check(!wrong && hits && hits < n && edgeHits, "gpu.ground-stitched-triangle-parity");
+            rg.FreeBuffer(logical);
+        }
+
         // Test the production placement shader against a one-texel pyramid.
         // Project the whole tile strictly inside the view and away from the
         // near plane. Sky keeps every source, a nearer ridge rejects all.
@@ -1836,6 +1957,67 @@ int main() {
                 rt->pass.DownloadTile(rm, uint32_t(foundSlot), gpu3, 4096, &overflow3);
             Check(n3 == oracle.size() && overflow3 == 0, "gpu.rt-edit-regenerates-parity");
         }
+        // The gameplay query regenerates only the nearby cells. Compare
+        // its centers and radii against a real GPU scatter after a repaint.
+        using Forest = tour::CanopyConfig;
+        for (auto& pixels : sTiles)
+            for (size_t i = 1; i < pixels.size(); i += 4)
+                pixels[i] = uint8_t((i * 13 + 19) % 256);
+        lb.program.graphSeed = Forest::Seed;
+        lb.program.nodeId = Forest::Node;
+        rt->maskChannel = 1;
+        lb.program.instrs = {{.op = tour::FieldOp::EcotopeMask, .params = {0.f}}};
+        lb.program.acceptIndex = 0;
+        lb.config.candidatesPerTile = Forest::Side * Forest::Side;
+        lb.config.minScale = Forest::MinScale;
+        lb.config.maxScale = Forest::MaxScale;
+        rt->canopy = true;
+        ++deps2.terrain;
+        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        bool compared = false;
+        for (auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            std::vector<tour::TreeCylinder> trees;
+            const tour::TrunkShape shapes[] = {{.3f, 10.f}, {.15f, 5.f}};
+            // Compare the GPU's single uploaded plane to the original
+            // four-channel CPU world, independent of the remap.
+            tour::WorldTileData source;
+            Check(tile.data.eco.channels == 1 && tour::BuildWorldTileDomain(field,
+                                                                            maskGrid,
+                                                                            rt->tileSize,
+                                                                            tile.key.tile.x,
+                                                                            tile.key.tile.z,
+                                                                            rt->haloMeters,
+                                                                            source),
+                  "gpu.canopy-density-plane");
+            tour::QueryCanopy(source, tile.key.tile, shapes, {0, 0}, {4, 8}, trees);
+            tour::QueryCanopy(source, tile.key.tile, shapes, {4, 0}, {8, 8}, trees);
+            std::vector<tour::RenderInstance> gpu;
+            uint32_t overflow = 1;
+            rt->pass.DownloadTile(rm, tile.slot, gpu, lb.config.candidatesPerTile, &overflow);
+            std::sort(gpu.begin(), gpu.end(), [](const auto& a, const auto& b) {
+                return a.stableLow < b.stableLow;
+            });
+            std::sort(trees.begin(), trees.end(), [](const auto& a, const auto& b) {
+                return a.id.w[0] < b.id.w[0];
+            });
+            compared = !overflow && gpu.size() == trees.size() && trees.size() > 100;
+            for (size_t i = 0; compared && i < trees.size(); ++i) {
+                const auto& tree = trees[i];
+                const auto root = gpu[i].position - glm::vec3(0, .45f * gpu[i].scale.x, 0);
+                compared =
+                    tree.id.w[0] == gpu[i].stableLow && tree.species == gpu[i].prototypeId &&
+                    glm::length(tree.root - root) < 1.e-4f &&
+                    std::abs(tree.scale - gpu[i].scale.x) < 1.e-5f &&
+                    std::abs(tree.radius - shapes[tree.species].radius * gpu[i].scale.x) < 1.e-5f;
+            }
+            std::printf("Canopy parity GPU %zu CPU %zu\n", gpu.size(), trees.size());
+            break;
+        }
+        Check(compared, "gpu.canopy-cpu-trunk-parity");
         rt->Destroy(rg);
     }
 
@@ -2644,7 +2826,7 @@ int main() {
         rt->masks = &maskGrid;
         rt->tileSize = 8.0f;
         rt->haloMeters = 2.0f;
-        rt->slotBudget = 1;
+        rt->slotBudget = 3; // Two adjacent tiles and an unused slot in the batch test.
         rt->viewBudget = 2;
         rt->castDirectionalShadows = true;
         rt->reflectWater = true;
@@ -3084,6 +3266,39 @@ int main() {
             rm.FlushUploads();
             rm.WaitForUploads();
             Check(emptyView(shadow.indirect, 0), "gpu.placement-mirror-clears-stale-slice");
+
+            // Compare both rows against the independent camera path. The
+            // previously empty mirror slice must be rewritten on this flight.
+            const glm::vec4 pair(-8.f, 0.f, 8.f, 8.f);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->BeginFrame(rm, g, &pair, 1, deps);
+                const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                rt->RecordCullChain(
+                    rm, g, 0, drawSlabL, views, 0, eye, tour::kPlacementCullFrustum);
+                Check(rt->RecordAuxiliaryCulls(rm, g, 1, drawSlabL, views, 2, 4, eye, 0),
+                      "gpu.placement-batched-shadow-culls");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            uint32_t populated = 0;
+            for (size_t s = 0; s < rt->active.size(); ++s) {
+                if (!rt->active[s].published)
+                    continue;
+                const auto& aux = rt->shadowSets[s * rt->viewBudget + 1];
+                tour::PlacementIndirectCmd camera[3]{}, mirror[3]{};
+                Check(rm.DownloadDataFromBuffer(
+                          rt->VisSet(int32_t(s))->indirect, camera, sizeof(camera)) &&
+                          rm.DownloadDataFromBuffer(
+                              aux.indirect, mirror, sizeof(mirror), aux.CommandOffset(4)) &&
+                          std::memcmp(camera, mirror, sizeof(camera)) == 0,
+                      "gpu.placement-batched-mirror-matches-camera");
+                Check(emptyView(aux.indirect, aux.CommandOffset(1)),
+                      "gpu.placement-batched-empty-cascade");
+                if (camera[0].instanceCount || camera[1].instanceCount || camera[2].instanceCount)
+                    ++populated;
+            }
+            Check(populated == 2 && rt->shadowBatches[1].tiles.size() == 2,
+                  "gpu.placement-batch-only-published-tiles");
         }
         rt->Destroy(rg);
     }

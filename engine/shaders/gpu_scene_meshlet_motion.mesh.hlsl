@@ -10,6 +10,7 @@
 #define GFXMESH_PASS
 #include "common.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
+#include "vegetation_wind.hlsli"
 
 GPU_PUSH(GsTaskMeshPush, pc);
 
@@ -133,14 +134,22 @@ void mainMS(uint3 gid : SV_GroupID,
         const uint uvword = pc.shading.Get().word[sb + 1u];
         const float2 uv = float2(f16tof32(uvword & 65535u), f16tof32(uvword >> 16u));
 
-        const float3 relative =
+        float3 relative =
             f.originRelative + f.a * local.x + f.b * local.y + f.c * local.z;
+        const bool vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
+        float2 weights = 0.0f;
+        if (vegetation) {
+            weights = WindWeights(pc.shading.Get().word[sb]);
+            relative = WindVertex(relative, view.origin, weights, f.b);
+        }
         verts[v].pos = mul(f.viewProj, float4(relative, 1.0f));
         verts[v].uv = uv;
         verts[v].materialId = materialId;
         if (f.hasPrev) {
-            const float3 prevRelative = f.prevOriginRelative +
+            float3 prevRelative = f.prevOriginRelative +
                 f.pa * local.x + f.pb * local.y + f.pc * local.z;
+            if (vegetation)
+                prevRelative = WindVertex(prevRelative, p.prevView.Get().origin, weights, f.pb);
             verts[v].prevClip = mul(f.prevViewProj, float4(prevRelative, 1.0f));
         } else {
             // First frame / camera cut: zero motion.

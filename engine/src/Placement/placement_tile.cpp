@@ -396,6 +396,7 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
     for (uint32_t i = 0; i < n; ++i) {
         StableID id = MakeStableID(layer.program.graphSeed, layer.program.nodeId, tile, 0, i);
         DomainSample s;
+        float yaw = YawFromId(id);
         switch (layer.domainKind) {
         case DomainKind::Grid:
             if (!layer.grid)
@@ -410,7 +411,16 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
         case DomainKind::Heightfield:
             if (!layer.heightfield)
                 continue;
-            s = layer.heightfield->sample(id);
+            if (layer.spline && layer.spline->settings().area) {
+                s = layer.heightfield->sample(id);
+                s.p.y += layer.spline->settings().lift;
+            } else if (layer.spline) {
+                auto key = MakeStableID(layer.program.graphSeed, layer.program.nodeId, {}, 0, i);
+                if (!layer.spline->sample(
+                        *layer.heightfield, Random02Of(key, RandomChannel::Position), i, n, s, yaw))
+                    continue;
+            } else
+                s = layer.heightfield->sample(id);
             break;
         case DomainKind::PointCloud:
             if (!layer.pointCloud || !(layer.pointCloud->tile == tile) ||
@@ -423,6 +433,8 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
             continue;
         auto values = EvaluateProgram(layer.program, s, layer.ecotope);
         float density = values[layer.program.acceptIndex];
+        if (layer.spline && layer.domainKind == DomainKind::Heightfield)
+            density *= layer.spline->coverage(*layer.heightfield, {s.p.x, s.p.z});
         if (!AcceptCandidate(density, id, layer.config.densityScale))
             continue;
 
@@ -440,7 +452,7 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
         }
         RenderInstance in;
         in.position = s.p;
-        in.rotation = QuatFromYaw(YawFromId(id));
+        in.rotation = QuatFromYaw(yaw);
         float sc = UniformScaleFromId(id, layer.config.minScale, layer.config.maxScale);
         in.scale = glm::vec3(sc);
         in.prototypeId = proto;
@@ -488,7 +500,8 @@ ConstraintVolume ConstraintVolumeForLayer(const PlacementSystem::LayerBinding& l
         }
         const glm::vec2 emin = layer.heightfield->extentMin;
         const glm::vec2 emax = layer.heightfield->extentMax;
-        vol.origin = glm::vec3(emin.x, lo - vol.spacing, emin.y);
+        const float lift = layer.spline ? layer.spline->settings().lift : 0;
+        vol.origin = glm::vec3(emin.x, lo + lift - vol.spacing, emin.y);
         vol.dimX = (uint32_t)((emax.x - emin.x) / vol.spacing) + 2;
         vol.dimY = (uint32_t)((hi - lo) / vol.spacing) + 3;
         vol.dimZ = (uint32_t)((emax.y - emin.y) / vol.spacing) + 2;

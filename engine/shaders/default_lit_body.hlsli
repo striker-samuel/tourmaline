@@ -704,7 +704,10 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     }
     // glTF: baseColor = baseColorFactor * vertexColor * texture
     // (layered: vertex color already consumed as weights, tint stays white).
-    float3 vcolTint = layered ? float3(1.0f, 1.0f, 1.0f) : IN.color.rgb;
+    const uint surfaceFlags = asuint(mat.emissiveFactor.w);
+    const bool vegetation = !layered && (surfaceFlags & MATERIAL_VEGETATION) != 0u;
+    float4 leafSurface = float4(1, 1, 0, 0);
+    float3 vcolTint = (layered || vegetation) ? float3(1.0f, 1.0f, 1.0f) : IN.color.rgb;
     float3 baseColor = baseColorFactor * vcolTint * baseSample.rgb;
     // glTF COLOR_0 alpha is part of vertex coverage (seam ribbons use it).
     float baseAlpha = TM_CoverageAlpha(baseAlphaFactor, baseSample.a, layered ? 1.0f : IN.color.a);
@@ -750,6 +753,15 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
             uint slot = (uint) mrIdx;
             Texture2D mrTex = textures[NonUniformResourceIndex(slot)];
             float4 mrSample = mrTex.Sample(samplers[0], IN.uv);
+            if (vegetation) {
+                // Thin leaves reuse the MR fetch. Blue replaces metallic and
+                // alpha protects bark and stems from ecotope pigmentation.
+                leafSurface = mrSample;
+                float habitat = saturate(IN.color.b) * 2.0f - 1.0f;
+                float3 tint = habitat < 0.0f ? float3(1.42f, 1.02f, 0.54f)
+                                              : float3(0.65f, 1.13f, 1.20f);
+                baseColor *= lerp(1.0f.xxx, tint, abs(habitat) * leafSurface.a);
+            }
             // Legacy glTF uses G=roughness, B=metallic.
             roughness *= MaterialChannelSample(mrSample, MaterialChannelIndex(mat.tex2.w, 4u, 1));
             metallic *= MaterialChannelSample(mrSample, MaterialChannelIndex(mat.tex2.w, 6u, 2));
@@ -920,7 +932,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // ---------------------------------------------------------------
     // Occlusion (layered: per-layer R samples blend by weight)
     // ---------------------------------------------------------------
-    float occlusion = 1.0f;
+    float occlusion = leafSurface.r;
     if (!layered && occIdx >= 0)
     {
         float occSample = canonicalScalar ? canonicalScalarSample.r : 1.0f;
@@ -1266,7 +1278,6 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 
     // Opt-in microfiber cloth BRDF (Neubelt & Pettineo, The Order: 1886).
     // Reuses the existing roughness control, normal map and specular AA.
-    const uint surfaceFlags = asuint(mat.emissiveFactor.w);
     const bool clothSheen = (surfaceFlags & MATERIAL_CLOTH_SHEEN) != 0u;
     float skinWide = 0.0f;
     if (litSpecular != 0u && !clothSheen && (surfaceFlags & MATERIAL_SKIN_DUAL_LOBE) != 0u)
@@ -1316,7 +1327,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // so backlit/shaded leaves stay readable instead of pitch black.
     // Front-lit (NdotL=1) is unchanged; specular keeps the true NdotL.
     // Opaque PBR materials are untouched.
-    const float translucency = saturate(mat.ambient.w);
+    const float translucency = saturate(mat.ambient.w) * (vegetation ? leafSurface.b : 1.0f);
     float3 NdotLWrap = NdotL.xxx;
     if (shadingModelF == 2.0f)
     {
@@ -1332,13 +1343,21 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // Thin-surface backlighting for fully opaque materials. The existing
     // material-buffer ambient.w lane defaults to 0, so legacy materials
     // keep their rendering and the existing opaque GPU-driven PSO/batches.
-    // Unshadowed approximation: front-face shadow maps self-occlude rear
-    // illumination; rear-side blocker shadows require a separate solution.
+    // Vegetation keeps a diffuse transmission floor to avoid treating
+    // self-shadow on the front of a leaf as complete rear occlusion.
     if (translucency > 0.0f)
     {
         float back = saturate(-dot(N, L));
-        direct += (baseColor * (1.0f - metallic) / PI) * lightColor
-            * (translucency * back);
+        float3 transmitted = baseColor * (1.0f - metallic);
+        if (vegetation) {
+            // Transmitted sunlight warms when looking through the leaf.
+            // Retain a small diffuse term under self-shadow, attenuate by AO.
+            float through = saturate(dot(-V, L));
+            through *= through;
+            transmitted *= float3(1.24f, 1.12f, 0.75f) * (1.1f + 1.4f * through * through)
+                         * (0.48f + 0.52f * shadow) * leafSurface.r;
+        }
+        direct += (transmitted / PI) * lightColor * (translucency * back);
     }
 
     // ---------------------------------------------------------------
@@ -1408,6 +1427,12 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // a covered pixel (that was the historical ~30x sky double-count:
     // sky baked into the source AND added again here).
     float3 irradiance = EvaluateIrradiance(N, frame.env);
+    if (vegetation && translucency > 0.0f) {
+        // Thin leaves see both hemispheres. Redistribute the sky response
+        // before the ordinary GI fallback so covered pixels retain their GI.
+        float3 reverseSky = EvaluateIrradiance(-N, frame.env);
+        irradiance = lerp(irradiance, reverseSky, 0.45f * translucency);
+    }
     float iblOn = saturate(frame.env.fogEndAndFlags.w);
     // Linear-HDR diffuse-irradiance capture (SPEC_GI_EXPORT_IRRADIANCE):
     // the combined GI-volume + sky-fallback diffuse E, exported BEFORE

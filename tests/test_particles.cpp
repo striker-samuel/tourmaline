@@ -57,10 +57,21 @@ void TestStructAbi() {
     Check(def.tail.x == 0.0f, "pt.abi.emitter-default-carry-zero");
 
     // Push layouts (must match particles_emit/sim/draw.hlsl mirrors).
-    Check(sizeof(smvk::ParticlesEmitPush) == 48, "pt.abi.emit-push-size");
+    Check(offsetof(smvk::ParticlesEmitPush, contacts) == 56, "pt.abi.emit-contacts");
+    Check(smvk::ParticleEmitterStride(16) == 16 * 128 + 128 * 32, "pt.abi.flight-contacts");
+    Check(sizeof(smvk::ParticlesEmitPush) == 64, "pt.abi.emit-push-size");
+    Check(offsetof(smvk::ParticlesEmitPush, shoreline) == 48, "pt.abi.emit-push-contour");
+    Check(offsetof(smvk::ParticlesSimPush, windLo) == 44 &&
+              offsetof(smvk::ParticlesSimPush, windHi) == 60,
+          "pt.abi.sim-wind");
     Check(sizeof(smvk::ParticlesSimPush) == 64, "pt.abi.sim-push-size");
     Check(offsetof(smvk::ParticlesSimPush, cameraX) == 48, "pt.abi.sim-push-camera");
-    Check(sizeof(smvk::ParticlesDrawPush) == 80, "pt.abi.draw-push-size");
+    Check(sizeof(smvk::ParticlesDrawPush) == 128, "pt.abi.draw-push-size");
+    const smvk::ParticlesDrawPush unshadowed{};
+    Check(unshadowed.numCascades == 0 && unshadowed.cascadeBuffer == 0 &&
+              unshadowed.shadowMapIndex == UINT32_MAX && unshadowed.hfSteps == 0 &&
+              unshadowed.shadowHeightSlot == UINT32_MAX,
+          "pt.draw.unbound-shadow-inputs");
     Check(offsetof(smvk::ParticlesDrawPush, fpTileCountX) == 48, "pt.abi.draw-push-tilecountx");
     Check(offsetof(smvk::ParticlesDrawPush, maxParticles) == 64, "pt.abi.draw-push-maxparticles");
     Check(offsetof(smvk::ParticlesEmitPush, frameSeed) == 44, "pt.abi.emit-push-frameseed");

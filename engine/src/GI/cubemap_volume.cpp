@@ -1506,7 +1506,7 @@ bool BakeGiVolume(const GiTraceScene& scene,
     // valid capture (solid interiors, clearance skips) baked zero, the
     // parallax/depth gates rejected texels near walls, and coverage
     // read as holes (the sponza bake: 48k of 526k probes invalid). The
-    // Embree backend traces the whole dense grid directly now: every
+    // TinyBVH backend traces the whole dense grid directly now: every
     // probe runs its own equal-solid-angle set through TraceIncoming
     // (sun, sky and material-colored bounces) and feeds the SG fit with
     // exact texel solid angles. captureDirs keeps its meaning, now as

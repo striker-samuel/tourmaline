@@ -63,16 +63,12 @@ exports/
 !/external/SQLiteCpp/src/
 !/external/SQLiteCpp/src/Column.cpp
 !/external/SQLiteCpp/src/Savepoint.cpp
-# embree: fetched; overlays = the trimmed root CMakeLists + the 3 generated
-# config/hash headers (checked-in build products the trim relied on)
+# Retired dependency caches may remain in existing working trees.
 /external/embree/**
-!/external/embree/CMakeLists.txt
-!/external/embree/include/
-!/external/embree/include/embree4/
-!/external/embree/include/embree4/rtcore_config.h
-!/external/embree/kernels/
-!/external/embree/kernels/config.h
-!/external/embree/kernels/hash.h
+/external/embree-prebuilt/**
+/tools/deps/embree.exclude
+/tools/deps/embree-prebuilt.exclude
+/tools/deps/embree.overlay
 # optick: fetched; overlays = the vendored-patched root CMakeLists +
 # OptickConfig.cmake.in + the 9 patched/added sources
 /external/optick/**
@@ -184,6 +180,8 @@ StyleCopReport.xml
 *_h.h
 *.ilk
 *.meta
+# Source identities for the reusable procedural graph assets.
+!/tools/procedurals/*.procedural.meta
 *.obj
 *.iobj
 *.pch
@@ -572,6 +570,3 @@ project_plans.h
 
 # Editor bake/cook live log files in project roots.
 .tourmaline/logs/
-# embree prebuilt binary package (install_dependencies.ps1; the root
-# CMakeLists auto-prefers it over the vendored source build)
-/external/embree-prebuilt/**

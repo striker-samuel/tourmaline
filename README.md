@@ -137,7 +137,7 @@ The fastest way to see Tourmaline render a scene is to **build the `App` viewer 
 | Verified toolchain | Visual Studio 2022 MSVC x64 build tools | Ubuntu 24.04, GCC/G++ 14 |
 | Build tools | CMake, Ninja, Git; **x64 Developer PowerShell for Visual Studio** | CMake, Ninja, Git, curl and system development packages (below) |
 | Vulkan | [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home) **1.4.357.0**, including DXC | Vulkan loader/dev packages and a working driver; pinned Vulkan headers and DXC are fetched by the dependency script |
-| Additional required dependency | KTX-Software **4.4.2** and prebuilt Embree **4.4.1** (recommended) | KTX-Software **4.4.2**; Embree is built from the fetched source |
+| Additional required dependency | KTX-Software **4.4.2** | KTX-Software **4.4.2** |
 | Runtime | Vulkan 1.3-capable GPU and updated driver | Vulkan 1.3-capable GPU, driver and graphical desktop/session |
 
 The runtime target is **Vulkan 1.3 shaders, 8 GiB of VRAM and 8 GiB of system RAM**.
@@ -146,7 +146,7 @@ reserve 1,536 MiB for static geometry and 1,024 MiB for streamed textures.
 Larger scenes can raise both at launch with `--geometry-budget-mb 3072 --texture-budget-mb 2048`.
 Content creation, offline baking and stress scenes can need more memory.
 
-The repository's `install_dependencies.ps1` and `install_dependencies.sh` fetch the pinned dependencies into `external/`, but **do not install KTX-Software or the Windows Vulkan SDK**. On Windows, prefer prebuilt Embree: the vendored source has triggered MSVC internal compiler errors. Full platform details are also documented in [CI](.github/workflows/ci.yml) and [AGENTS.md](AGENTS.md).
+The repository's `install_dependencies.ps1` and `install_dependencies.sh` fetch the pinned dependencies into `external/`, but **do not install KTX-Software or the Windows Vulkan SDK**. TinyBVH is included in the repository. Full platform details are also documented in [CI](.github/workflows/ci.yml) and [AGENTS.md](AGENTS.md).
 
 **Optional — OpenUSD source import.** Importing `.usd` / `.usda` / `.usdc` /
 `.usdz` sources through `Import.exe` (or `Project.exe`'s import stage)
@@ -184,20 +184,8 @@ cmake -S "$env:USERPROFILE\ktx-src" -B "$env:USERPROFILE\ktx-build" -G Ninja -DC
 cmake --build "$env:USERPROFILE\ktx-build"
 cmake --install "$env:USERPROFILE\ktx-build"
 
-# Official prebuilt Embree 4.4.1, SHA-256 pin from the Windows CI job.
-$embreeZip = Join-Path $env:TEMP 'embree-4.4.1.x64.windows.zip'
-curl.exe -fL -o $embreeZip https://github.com/embree/embree/releases/download/v4.4.1/embree-4.4.1.x64.windows.zip
-$hash = (Get-FileHash $embreeZip -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($hash -ne '5aa1fa3161a720f9c610b06c652b80f421cb2b1fe8221fdf92b74157336fdf8f') { throw "Embree checksum mismatch: $hash" }
-$embreeStage = Join-Path $env:TEMP 'tourmaline-embree-unpack'
-Expand-Archive $embreeZip -DestinationPath $embreeStage -Force
-$embreeRoot = Join-Path $env:USERPROFILE 'embree-4.4.1'
-if (-not (Test-Path "$embreeRoot\lib\cmake")) {
-    Move-Item (Join-Path $embreeStage 'embree-4.4.1.x64.windows') $embreeRoot
-}
-
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install_dependencies.ps1
-cmake -S . -B out/build/x64-Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "-DKTX_ROOT=$env:USERPROFILE\ktx" "-DEMBREE_PREBUILT_DIR=$embreeRoot"
+cmake -S . -B out/build/x64-Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "-DKTX_ROOT=$env:USERPROFILE\ktx"
 cmake --build out/build/x64-Release --target App
 cmake --build out/build/x64-Release --target demo_content
 
@@ -209,7 +197,7 @@ Push-Location .\out\build\x64-Release
 try { .\App.exe --project content\paks\sponza_10.tapp } finally { Pop-Location }
 ```
 
-If you already cloned the repository or installed KTX/Embree, skip those acquisition steps and supply your existing paths to `-DKTX_ROOT` and `-DEMBREE_PREBUILT_DIR`. The standard Visual Studio **CMake generator is not supported** here; use `-G Ninja` inside the MSVC developer environment.
+If you already cloned the repository or installed KTX, skip those acquisition steps and supply your existing paths to `-DKTX_ROOT`. The standard Visual Studio **CMake generator is not supported** here; use `-G Ninja` inside the MSVC developer environment.
 
 ### Shared content and portable builds
 
@@ -351,7 +339,6 @@ Some tests need a Vulkan device and window. Hosted CI skips GPU-window tests; th
 - **Build fails after a `git pull` with undeclared identifiers in engine code** (e.g. `'ImGuiConfigFlags_ViewportsEnable': undeclared identifier` in `imgui_overlay.cpp`): an `external/` dependency tree is older than the pin. Re-run `install_dependencies.ps1` / `install_dependencies.sh` and reconfigure; a stale tree is refused at configure time with the command included. If the link step then reports unresolved symbols from the refreshed tree, delete the build directory's copy of it (e.g. `out/build/<config>/external/imgui`) and build again.
 - **CMake cannot find `KtxConfig.cmake`:** KTX is not installed or `-DKTX_ROOT` points to the wrong prefix. The dependency-fetch scripts do not install it.
 - **Windows: Vulkan/DXC missing or `cl.exe` not found:** install the Vulkan SDK and use **x64 Developer PowerShell** with `VULKAN_SDK`/`PATH` set; do not switch to the Visual Studio generator.
-- **Windows: Embree source compiler crashes:** use the official 4.4.1 prebuilt directory via `-DEMBREE_PREBUILT_DIR`, as above.
 - **Linux: missing Vulkan headers/SDL/DXC:** run `./install_dependencies.sh` and install the listed system libraries before reconfiguring. The fetched headers supplement the distro Vulkan loader.
 - **Missing `sponza_10.tapp` or a pak checksum failure:** rerun `cmake --build <build-dir> --target demo_content` while online, or download the matching release assets manually. Do not rename content-addressed paks.
 - **`App` cannot find shaders or content:** launch **from the build directory**, after `App` and `demo_content` both completed. The build stages `engine-shaders.pak` and supporting runtime files next to the executable.

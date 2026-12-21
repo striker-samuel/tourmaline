@@ -53,6 +53,8 @@ struct Material {
     bool receiveContactShadows = true;
     bool clothSheen = false;
     bool skinDualLobe = false;
+    bool vegetation = false;
+    float translucency = 0.0f;
 };
 
 struct Vertex {

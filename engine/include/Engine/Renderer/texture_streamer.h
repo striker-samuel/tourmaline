@@ -43,6 +43,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,6 +90,7 @@ struct TextureStreamerConfig {
     // Shared between upgrades, evictions and camera warmup. Zero pauses
     // retarget copies. Initial creation is part of the load, outside Update.
     uint64_t stagingBytesPerFrame = 12ull * 1024 * 1024;
+    bool preferFullCutouts = false; // Bake RT opacity from sharp alpha at initial load.
 };
 
 struct TextureStreamingStats {
@@ -133,6 +135,15 @@ class TextureStreamer {
                                         uint32_t minResidentMips,
                                         uint32_t dimCap);
     static uint32_t MaxResidentBase(uint32_t fullMips, uint32_t minResidentMips);
+    // Per-texture byte caps for ordinary tails and opacity inputs. Small
+    // cutouts return unused space to the remaining masks before admission.
+    struct InitialCaps {
+        uint64_t tail, opacity;
+    };
+    static InitialCaps InitialShares(uint64_t freeBytes,
+                                     size_t count,
+                                     std::vector<uint64_t> opacitySizes,
+                                     uint64_t tailBytes = UINT64_MAX);
     // The existing tail stays resident. Charge only the missing levels.
     static uint32_t AffordableBase(uint32_t width,
                                    uint32_t height,
@@ -177,7 +188,8 @@ class TextureStreamer {
                           uint32_t baseHeight,
                           uint32_t arrayLayers,
                           uint32_t residentBase,
-                          const MipTails* tails = nullptr);
+                          const MipTails* tails = nullptr,
+                          bool opacityInput = false);
 
     // Drop a texture from the budget (call before destroying its holder).
     void Unregister(smvk::TextureHandle handle);
@@ -274,7 +286,9 @@ class TextureStreamer {
     // Enforce the budget: upgrades toward demand, downgrades on pressure /
     // idle decay. Retarget failures are logged and skipped (never fatal).
     // Caller must FlushUploads() afterwards.
-    void Update(uint32_t frameIndex);
+    // Returns the number of spare-budget prefetches published. Dropping
+    // a handle from this frame's set immediately withdraws that hint.
+    uint32_t Update(uint32_t frameIndex, std::span<const smvk::TextureHandle> prefetch = {});
 
     // Opportunistic work after Update. Never publishes an unfulfilled request
     // into normal demand, so a cut or cancellation cannot leak unbudgeted work.
@@ -317,6 +331,7 @@ class TextureStreamer {
         uint32_t lastRequestFrame = 0;
         uint32_t lastChangeFrame = 0;
         bool everRequested = false;
+        bool opacityInput = false;
         uint32_t allocationFailureFrame = 0;
         bool allocationBlocked = false;
         // Sticky error flag: this entry's payload was refused at a

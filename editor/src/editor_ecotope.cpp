@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_ecotope.h"
+#include "../../tools/pak_cooker/terrain_channels.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -62,6 +64,44 @@ glm::vec4 weights(Pixel p) {
 }
 } // namespace
 
+void LoadTerrainSource(const fs::path& directory,
+                       smvk::terrain::TerrainHField& field,
+                       std::vector<std::vector<uint8_t>>& masks) {
+    namespace t = smvk::terrain;
+    const auto text = readFile(directory / "terrain.meta");
+    std::string err;
+    auto& m = field.meta;
+    if (!t::ParseTerrainMetaText({reinterpret_cast<const char*>(text.data()), text.size()}, m, err))
+        throw std::runtime_error(err);
+    const auto n = t::TilesPerAxis(m), blocks = t::BlocksPerAxis(m);
+    if (blocks > 48 || n > 8 || !std::isfinite(m.baseY + m.range))
+        throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
+    std::vector<EcotopeTable::Tile> paint(blocks * blocks);
+    EcotopeTable table;
+    if (const auto data = EcotopeTable::Read(directory); !data.empty())
+        table = EcotopeTable::Decode(
+            data, blocks, side, [&](unsigned i, auto t) { paint[i] = std::move(t); });
+    const auto read = [&](std::string name, int size, bool height, unsigned tileId = 0) {
+        auto pixels = decode(directory / (name + ".png"), size);
+        if (!height)
+            table.Apply({reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(Pixel)},
+                        paint[tileId]);
+        const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(pixels.data()),
+                                             pixels.size() * sizeof(Pixel));
+        if (!height)
+            return terraincook::CookMasks(bytes, size, m.resolution);
+        auto data = terraincook::CookHeights(bytes, size, m.resolution);
+        terraincook::PackHeightTexture(data);
+        return data;
+    };
+    field.tiles.resize(n * n);
+    for (unsigned i = 0; i < n * n; ++i)
+        field.tiles[i] = read(t::HTileName(i % n, i / n), hSide, true);
+    masks.resize(blocks * blocks);
+    for (unsigned i = 0; i < blocks * blocks; ++i)
+        masks[i] = read(t::STileName(i % blocks, i / blocks), side, false, i);
+}
+
 fs::path Document::mask(int id) const {
     return root / (smvk::terrain::STileName(id % blocks, id / blocks) + ".png");
 }
@@ -99,8 +139,22 @@ void Document::load(const fs::path& directory) {
                 }
         }
     tiles.resize(blocks * blocks);
-    for (int i = 0; i < blocks * blocks; ++i)
+    const auto data = EcotopeTable::Read(root);
+    ecotopeFingerprint = fingerprint(data);
+    if (!data.empty())
+        ecotopes = EcotopeTable::Decode(data, blocks, side, [&](unsigned i, auto t) {
+            auto& live = tiles[i].live;
+            for (const auto& m : t)
+                for (unsigned j = 0; j < 4; ++j)
+                    if (m.weight[j])
+                        live.used |= 1u << m.index[j];
+            live.paint = std::move(t);
+        });
+    savedTable = ecotopes;
+    for (int i = 0; i < blocks * blocks; ++i) {
         tiles[i].live.pixels = decode(mask(i), side, &tiles[i].fingerprint);
+        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes);
+    }
 }
 
 void Document::save() {
@@ -121,7 +175,11 @@ void Document::save() {
             dirty.push_back(i);
         }
     }
-    if (profileChanged()) {
+    if (!ecotopes.Valid())
+        throw std::runtime_error("Invalid ecotope palette");
+    if (fingerprint(EcotopeTable::Read(root)) != ecotopeFingerprint)
+        throw std::runtime_error("Modified outside the editor: ecotopes.bin");
+    if (resolution != meta.resolution || palette != meta.palette) {
         // Retain comments, source dimensions, spacing and line endings.
         // Rewrite only settings that actually changed.
         std::string input(text.begin(), text.end()), updated;
@@ -181,9 +239,51 @@ void Document::save() {
             throw;
         }
     }
+    if (ecotopes != savedTable ||
+        (!dirty.empty() && (fs::exists(root / EcotopeTable::File) ||
+                            std::any_of(tiles.begin(), tiles.end(), [](auto& t) {
+                                return !t.live.paint.empty();
+                            })))) {
+        const auto data = ecotopes.Encode(
+            blocks, side, [&](unsigned i) -> const auto& { return tiles[i].live.paint; });
+        const auto path = root / EcotopeTable::File;
+        auto tmp = path;
+        tmp += ".painting";
+        if (fs::exists(tmp))
+            throw std::runtime_error("Check unfinished ecotopes.bin.painting");
+        try {
+            std::ofstream out(tmp, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+            out.close();
+            std::ifstream verify(tmp, std::ios::binary | std::ios::ate);
+            if (!out || verify.tellg() != std::streamoff(data.size()))
+                throw std::runtime_error("Cannot write ecotopes.bin");
+            std::array<uint8_t, 65536> chunk;
+            verify.seekg(0);
+            for (size_t offset = 0; offset < data.size(); offset += chunk.size()) {
+                const auto n = std::min(data.size() - offset, chunk.size());
+                if (!verify.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(n)) ||
+                    !std::equal(chunk.begin(), chunk.begin() + n, data.begin() + offset))
+                    throw std::runtime_error("Cannot verify ecotopes.bin");
+            }
+            verify.close();
+            fs::rename(tmp, path);
+            ecotopeFingerprint = fingerprint(data);
+            savedTable = ecotopes;
+        } catch (...) {
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            throw;
+        }
+    }
     for (int i : dirty) {
         auto& t = tiles[i];
+        // Palette-only strokes leave the independent density/coverage PNG intact.
         const auto path = mask(i);
+        if (decode(path, side) == t.live.pixels) {
+            t.saved = t.live.revision;
+            continue;
+        }
         auto tmp = path;
         tmp += ".painting";
         if (fs::exists(tmp))
@@ -212,6 +312,8 @@ void Document::save() {
             throw;
         }
     }
+    for (auto& t : tiles)
+        t.savedStamp = t.live.stamp(ecotopes);
 }
 
 float Document::elevation(glm::vec2 p) const {
@@ -229,12 +331,63 @@ float Document::elevation(glm::vec2 p) const {
 Pixel Document::texel(int x, int z) const {
     x = std::clamp(x, 0, blocks * side - 1);
     z = std::clamp(z, 0, blocks * side - 1);
-    return tiles[tile(x, z)].live.pixels[index(x, z)];
+    const auto& t = tiles[tile(x, z)].live;
+    return ecotopes.Resolve(t.pixels[index(x, z)], t.mix(index(x, z)));
+}
+
+// A row edit invalidates only tiles referencing its ID. Undo/redo keeps
+// the raw indices, so a restored tile resolves against the current table.
+uint64_t Document::Tile::stamp(const EcotopeTable& table) const {
+    uint64_t result = revision;
+    for (uint32_t bits = used; bits; bits &= bits - 1) {
+        const auto& r = table.rows[std::countr_zero(bits)];
+        result = (result ^ uint64_t(1u + unsigned(r.heath) + 256u * r.wetland)) * 1099511628211ull;
+    }
+    return result;
+}
+
+EcotopeMix Document::painted(glm::vec2 p) const {
+    const auto q = glm::ivec2(glm::clamp((p - origin()) / pitch(), 0.f, float(blocks * side - 1)));
+    return tiles[tile(q.x, q.y)].live.mix(index(q.x, q.y));
 }
 
 Pixel Document::sample(glm::vec2 p) const {
     const auto q = (p - origin()) / pitch();
     return texel(int(q.x), int(q.y));
+}
+
+size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
+                         const tour::worldchannels::ResolutionProfile& profile,
+                         std::vector<uint64_t>& revisions,
+                         std::vector<uint32_t>& changed) const {
+    changed.clear();
+    if (tiles.size() != masks.size() || !profile.Valid())
+        return 0;
+    // A freshly opened scene already contains the last saved masks. A
+    // shared document can have older edits undone since the last save.
+    if (revisions.size() != tiles.size()) {
+        revisions.resize(tiles.size());
+        for (size_t i = 0; i < tiles.size(); ++i)
+            revisions[i] = tiles[i].savedStamp;
+    }
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        const auto& tile = tiles[i].live;
+        const auto stamp = tile.stamp(ecotopes);
+        if (revisions[i] == stamp && !masks[i].empty())
+            continue;
+        const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
+        std::span<const uint8_t> pixels(rgba, tile.pixels.size() * sizeof(Pixel));
+        std::vector<uint8_t> resolved;
+        if (!tile.paint.empty()) {
+            resolved.assign(pixels.begin(), pixels.end());
+            ecotopes.Apply(resolved, tile.paint);
+            pixels = resolved;
+        }
+        masks[i] = terraincook::CookMasks(pixels, side, profile);
+        revisions[i] = stamp;
+        changed.push_back(uint32_t(i));
+    }
+    return changed.size();
 }
 
 size_t Document::dirtyCount() const {
@@ -258,9 +411,11 @@ void Document::finish() {
     // discard part of a stroke, even if it alone exceeds the budget.
     size_t count = 0;
     for (const auto& edit : past)
-        count += edit.size();
+        for (const auto& [id, t] : edit)
+            count += t.paint.empty() ? 1 : 3;
     while (past.size() > 1 && (past.size() > 128 || count > 512)) {
-        count -= past.front().size();
+        for (const auto& [id, t] : past.front())
+            count -= t.paint.empty() ? 1 : 3;
         past.pop_front();
     }
 }
@@ -311,7 +466,9 @@ void Document::stroke(glm::vec2 p, const Brush& b) {
 
 void Document::dab(glm::vec2 center, const Brush& b) {
     const auto& c = b.channels;
-    if (!c.valid())
+    if (!c.valid() ||
+        (b.mode == Mode::Paint && c.ecotope > 0 &&
+         (c.first >= int(ecotopes.rows.size()) || c.second >= int(ecotopes.rows.size()))))
         return;
     const float radius = std::max(pitch(), b.radius);
     const int last = blocks * side - 1;
@@ -324,22 +481,39 @@ void Document::dab(glm::vec2 center, const Brush& b) {
     struct Change {
         int x, z;
         Pixel value;
+        EcotopeMix paint;
     };
     std::vector<Change> smooth;
-    auto put = [&](int x, int z, Pixel value) {
+    // One snapshot per gesture, but a fresh version for every dab. A fast
+    // drag may touch the same tile in many successive rendered frames.
+    const uint64_t revision = ++serial;
+    auto put = [&](int x, int z, Pixel value, EcotopeMix paint) {
         const int id = tile(x, z);
         auto& t = tiles[id];
-        if (!pending.contains(id)) {
-            pending.emplace(id, t.live);
-            if (t.original.empty())
-                t.original = t.live.pixels;
-            t.live.revision = ++serial;
+        if (t.live.revision != revision) {
+            if (!pending.contains(id)) {
+                pending.emplace(id, t.live);
+                if (t.original.pixels.empty())
+                    t.original = t.live;
+            }
+            t.live.revision = revision;
         }
         t.live.pixels[index(x, z)] = value;
+        if (!t.live.paint.empty() || paint.Total()) {
+            if (t.live.paint.empty())
+                t.live.paint.resize(side * side);
+            t.live.paint[index(x, z)] = paint;
+            for (unsigned k = 0; k < 4; ++k)
+                if (paint.weight[k])
+                    t.live.used |= 1u << paint.index[k];
+        }
     };
     for (int z = lo.y; z <= hi.y; ++z)
         for (int x = lo.x; x <= hi.x; ++x) {
-            auto pixel = texel(x, z);
+            const auto& live = tiles[tile(x, z)].live;
+            const auto pixel = live.pixels[index(x, z)];
+            const auto paint = live.mix(index(x, z));
+            auto result = paint;
             if (pixel.a < 128 && c.coverage == 0)
                 continue;
             const auto p = origin() + (glm::vec2(x, z) + 0.5f) * pitch();
@@ -357,27 +531,48 @@ void Document::dab(glm::vec2 center, const Brush& b) {
                 if (dx * dx + dz * dz > rise * rise)
                     continue;
             }
-            glm::vec4 target(c.heath, c.densityTarget, c.wetland, c.coverageTarget);
+            glm::vec4 target = weights(pixel);
+            target.g = c.densityTarget;
+            target.a = c.coverageTarget;
+            EcotopeTable::Weights goal;
             if (b.mode == Mode::Restore) {
                 const auto& original = tiles[tile(x, z)].original;
-                if (original.empty())
+                if (original.pixels.empty())
                     continue;
-                target = weights(original[index(x, z)]);
+                target = weights(original.pixels[index(x, z)]);
+                goal.Add(original.mix(index(x, z)), 1.f);
             } else if (b.mode == Mode::Smooth) {
                 target = {};
                 int n = 0;
                 float coverage = 0;
                 for (int j = -1; j <= 1; ++j)
                     for (int i = -1; i <= 1; ++i) {
-                        auto t = texel(x + i, z + j);
+                        const int u = std::clamp(x + i, 0, last), v = std::clamp(z + j, 0, last);
+                        const auto& neighbor = tiles[tile(u, v)].live;
+                        const auto t = neighbor.pixels[index(u, v)];
                         coverage += t.a / 255.f;
                         if (t.a >= 128) {
+                            goal.Add(neighbor.mix(index(u, v)), 1.f);
                             target += weights(t);
                             ++n;
                         }
                     }
                 target = n ? target / float(n) : weights(pixel);
                 target.a = coverage / 9.f;
+                if (n)
+                    for (auto& weight : goal.w)
+                        weight /= n;
+            } else if (c.ecotope > 0) {
+                if (c.first >= 0) {
+                    const float second = c.second >= 0 ? c.blend : 0.f;
+                    goal.w[c.first] = 255.f * (1 - second);
+                    if (c.second >= 0)
+                        goal.w[c.second] += 255.f * second;
+                } else {
+                    goal.w[0] = 255.f * c.meadow;
+                    goal.w[1] = 255.f * c.heath;
+                    goal.w[2] = 255.f * c.wetland;
+                }
             }
             const float falloff =
                 b.hardness >= 1 ? 1.f : 1.f - glm::smoothstep(b.hardness, 1.f, distance);
@@ -388,6 +583,10 @@ void Document::dab(glm::vec2 center, const Brush& b) {
             auto byte = [](float v) { return uint8_t(std::lround(255 * glm::clamp(v, 0.f, 1.f))); };
             if (pixel.a >= 128) {
                 if (strength.r > 0) {
+                    for (auto& weight : goal.w)
+                        weight *= strength.r;
+                    goal.Add(paint, 1 - strength.r);
+                    result = goal.Pack();
                     const float sum = std::max(1.f, mix.r + mix.b);
                     out.r = byte(mix.r / sum);
                     out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
@@ -397,15 +596,15 @@ void Document::dab(glm::vec2 center, const Brush& b) {
             }
             if (strength.a > 0)
                 out.a = byte(mix.a);
-            if (out != pixel) {
+            if (out != pixel || paint != result) {
                 if (b.mode == Mode::Smooth)
-                    smooth.push_back({x, z, out});
+                    smooth.push_back({x, z, out, result});
                 else
-                    put(x, z, out);
+                    put(x, z, out, result);
             }
         }
     // Read every neighbourhood before writing, including adjacent tiles.
     for (const auto& c : smooth)
-        put(c.x, c.z, c.value);
+        put(c.x, c.z, c.value, c.paint);
 }
 } // namespace editor::ecotope

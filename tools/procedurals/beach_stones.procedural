@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Parameter","xy":[0,0],"name":"stoneCover","values":{"value":0.012}},
+    {"id":2,"type":"TerrainScatter","xy":[240,0],"values":{"meadow":0,"heath":1,"wetland":0.45,"alpine":0,"suitability":-0.8}},
+    {"id":3,"type":"GpuMeshInstances","xy":[500,0],
+     "values":{"scale":1.1,"width":1.4,"ceiling":95,"red":0.27,"green":0.2,"blue":0.16},
+     "mesh":{
+       "positions":[[-0.31,-0.05,-0.24],[0.32,-0.06,-0.18],[0.22,-0.03,0.2],[-0.23,-0.08,0.25],[-0.1,0.14,-0.06],[0.15,0.08,0.08]],
+       "indices":[0,4,1,1,4,5,1,5,2,2,5,3,3,5,4,3,4,0,0,1,2,0,2,3]
+     }}
+  ],
+  "links": [[1,1,2,"density"],[2,2,3,"source"]]
+}

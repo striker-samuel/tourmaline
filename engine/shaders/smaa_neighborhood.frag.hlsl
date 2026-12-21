@@ -26,8 +26,8 @@ struct PSIn
 // Blends the pixel with its chosen neighbor (exploits bilinear filtering)
 // and packs the antialiased velocity magnitude into the alpha channel
 // (sqrt(5*|v|)) for the temporal resolve. The target is history[parity] in
-// T2x mode (RGBA, alpha preserved) or the swapchain in SMAA 1x mode
-// (alpha ignored there). The chain works in gamma space; when the target is
+// T2x mode (RGBA, alpha preserved) or the display target in SMAA 1x mode
+// (opaque for the editor compositor). The chain works in gamma space; when the target is
 // the sRGB swapchain (outputLinear) the result is decoded to linear first
 // so the hardware store encode restores the same bytes.
 float4 mainPS(PSIn IN) : SV_Target0
@@ -39,5 +39,7 @@ float4 mainPS(PSIn IN) : SV_Target0
         colorTex, blendTex, velocityTex);
     if (sp.outputLinear)
         result.rgb = SrgbDecode(result.rgb);
+    if (sp.subsampleIdxX == 0.f)
+        result.a = 1.f;
     return result;
 }

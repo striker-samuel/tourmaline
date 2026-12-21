@@ -40,7 +40,7 @@
 // coverage: probes whose enclosing capture cell had no valid capture
 // (solid interiors, clearance skips) baked zero, and the parallax/
 // depth gates rejected texels near walls (the sponza bake: 48k of 526k
-// probes invalid, reading as holes in every probe preview). The Embree
+// probes invalid, reading as holes in every probe preview). The TinyBVH
 // backend traces the dense grid directly now: every probe runs its own
 // equal-solid-angle direction set through TraceIncoming (the same
 // transport as every other baked source) and feeds the diagonal SG

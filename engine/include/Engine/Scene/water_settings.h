@@ -45,6 +45,9 @@ class WaterSettings {
     void ClearRivers() {
         segments_.clear();
     }
+    void SetRiversFrom(const WaterSettings& source) {
+        segments_ = source.segments_;
+    }
 
     // Points run downstream. A shared miter keeps bends watertight.
     // Reject invalid chains before publishing any portion of the river.
@@ -94,7 +97,6 @@ class WaterSettings {
             if (!std::isfinite(sections[i].grade))
                 return false;
         }
-        segments_.reserve(segments_.size() + sections.size() - 1);
         for (size_t i = 1; i < sections.size(); ++i)
             segments_.push_back({sections[i - 1], speed, sections[i], foam});
         return true;

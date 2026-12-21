@@ -1236,6 +1236,39 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
         VmaAllocation allocation = VK_NULL_HANDLE;
     };
     std::vector<RtOpacityMicromap> rtOpacityMicromaps_;
+    // A static world has one shared TLAS. Keep it alive for older flights
+    // during the transition to moving instances. BLAS and hit materials
+    // stay immutable until a synchronous scene change.
+    struct RtBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VkDeviceAddress address = 0;
+        void* mapped = nullptr;
+    };
+    void DropRtBuffer(RtBuffer& buffer);
+    bool AllocRtBuffer(VkDeviceSize bytes,
+                       VkBufferUsageFlags usage,
+                       bool hostVisible,
+                       RtBuffer& out);
+    bool CreateRtAcceleration(VkDeviceSize bytes,
+                              VkAccelerationStructureTypeKHR type,
+                              RtAcceleration& out);
+    struct RtFlight {
+        RtAcceleration tlas{};
+        RtBuffer instances{}, scratch{};
+        TlasMaintenanceState maintenance{};
+        std::vector<TlasTransform> transforms;
+        uint64_t revision = 0;
+    };
+    std::array<RtFlight, smvk::limits::MaxFramesInFlight> rtFlights_{};
+    uint64_t rtMotionRevision_ = 0;
+    VkDeviceSize rtTlasSize_ = 0, rtScratchSize_ = 0, rtScratchAlignment_ = 0;
+    std::vector<RayTracingInstance> rtBaseInstances_;
+    std::vector<TlasTransform> rtMotionTransforms_;
+    void ClearRtMotion();
+    bool StageRayTracingTransforms(std::span<const RayTracingInstance> instances,
+                                   uint64_t textureRevision);
+    void RecordRayTracingMotion(VkCommandBuffer cmd, uint32_t flight);
     RtAcceleration rtTlas_{};
     TlasLayout rtTlasLayout_;
     TlasMaintenanceState rtTlasMaintenance_;
@@ -1272,10 +1305,10 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     StringViewT CopyResourceName(const char* name);
     ShardedPool<ImageTag, Image> images_;
     ShardedPool<TextureTag, Texture> textures_;
-    // Buffer indices are CPU handles. Shaders use device addresses. A moving
-    // terrain view can exceed 512 simultaneous buffers when scene scratch
-    // grows while old placement tiles still await retirement.
-    ShardedPool<BufferTag, Buffer, 1024> buffers_;
+    // CPU handles only, independent of bindless descriptor capacity. Budget
+    // for 128 placement tiles (source, harvest, per-flight visible lists)
+    // plus scene scratch and buffers waiting for frame retirement.
+    ShardedPool<BufferTag, Buffer, 4096> buffers_;
     ShardedPool<ImageViewTag, ImageView> imageViews_;
 
     ShardedPool<SamplerTag, VkSampler> samplers_;
@@ -1555,7 +1588,14 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     bool StageTimersSupported() const {
         return stageTimersSupported_;
     }
-    static constexpr uint32_t kMaxGpuPassTimers = 192;
+    // A forest can spend hundreds of slots on tile culling before Main.
+    // Reserve room in the pool, but only reset and stamp the extended range
+    // when a profiling client explicitly asks for it before frame acquisition.
+    static constexpr uint32_t kDefaultGpuPassTimers = 192;
+    static constexpr uint32_t kMaxGpuPassTimers = 1024;
+    void SetDetailedGpuPassTiming(bool enabled) {
+        passTimerLimit_ = enabled ? kMaxGpuPassTimers : kDefaultGpuPassTimers;
+    }
     static constexpr uint32_t kPassTimerBase = 2 + 2 * kGpuStageCount;
     void BeginGpuPassCapture(uint32_t flight) {
         if (flight < smvk::limits::MaxFramesInFlight)
@@ -1564,7 +1604,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     int RecordGpuPass(uint32_t flight, const char* name) {
         if (!stageTimersSupported_ || flight >= smvk::limits::MaxFramesInFlight ||
             timestampPools_[flight] == VK_NULL_HANDLE ||
-            recordedGpuPasses_[flight].size() >= kMaxGpuPassTimers)
+            recordedGpuPasses_[flight].size() >= passTimerLimit_)
             return -1;
         auto& entries = recordedGpuPasses_[flight];
         entries.push_back({name ? name : "UnnamedRenderPass", 0.0, false});
@@ -1648,9 +1688,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // True-async-compute split (EVSM SameFrame): G1 (graphics, through
     // the moment passes) -> C (compute-queue blur) -> G2 (graphics,
     // lighting onward). Chained with per-flight timeline semaphores
-    // (g2c, c2g); the C stream itself is ONE SUBMIT PER ASYNC PASS on
-    // the same g2c timeline (each pass waits the prior pass's chain
-    // value — see asyncPassBuffers below). Submission order
+    // (g2c, c2g). The ordered compute commands share one batch.
     // G1->C->G2 makes every wait signal-before-wait legal. Created
     // lazily on first split use (needs the compute family), reset in
     // Acquire (slot retired), destroyed in dtor. Monotonic values per
@@ -1659,24 +1697,13 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     VkCommandBuffer splitBuffers[smvk::limits::MaxFramesInFlight]{};    // G2
     VkCommandPool asyncComputePools[smvk::limits::MaxFramesInFlight]{}; // compute family (C)
     VkCommandBuffer asyncComputeBuffers[smvk::limits::MaxFramesInFlight]{};
-    // Per-pass C command buffers: the async passes chain as one
-    // CB + submit EACH, linked on the asyncG2C_ timeline (G1 signals
-    // g2cVal, pass k waits g2cVal+k / signals g2cVal+k+1, the last pass
-    // carries the C2G signal). The sync2 chain (signal ALL_COMMANDS ->
-    // wait COMPUTE_SHADER) is the hard execution+availability+
-    // visibility dependency chained compute passes need (H's temp
-    // stores complete before V's fetches) without a rendergraph-wide
-    // dependency solve; the intra-C hint barriers keep carrying only
-    // the layout transitions. Grown on demand from the async compute
-    // pool; handles survive the per-flight pool resets in Acquire.
-    std::vector<VkCommandBuffer> asyncPassBuffers[smvk::limits::MaxFramesInFlight]{};
-    VkSemaphore asyncG2C_[smvk::limits::MaxFramesInFlight]{}; // G1 -> C (+ intra-C chain values)
+    VkSemaphore asyncG2C_[smvk::limits::MaxFramesInFlight]{}; // G1 -> C
     VkSemaphore asyncC2G_[smvk::limits::MaxFramesInFlight]{}; // C -> G2
     uint64_t asyncG2CValue_[smvk::limits::MaxFramesInFlight] = {};
     uint64_t asyncC2GValue_[smvk::limits::MaxFramesInFlight] = {};
     bool asyncSplitReady_[smvk::limits::MaxFramesInFlight] = {};
-    bool EnsureAsyncSplit(uint32_t flight);                       // false = no dedicated compute
-    bool EnsureAsyncPassBuffers(uint32_t flight, uint32_t count); // grow per-pass C CBs
+    bool EnsureAsyncSplit(uint32_t flight); // false = no dedicated compute
+    void SubmitComputeBatch(uint32_t flight, uint64_t waitValue, uint64_t signalValue);
     // Shared frame-command setup (the ctor): pool per flight
     // on the given graphics family.
     void InitFrameCommands(uint32_t graphicsFamily);
@@ -1733,10 +1760,12 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // stage-timer write (the raster stages too: one device without
     // cross-queue timestamps would still poison the pool pulls).
     bool stageTimersSupported_ = false;
+    uint32_t passTimerLimit_ = kDefaultGpuPassTimers;
     std::vector<smvk::GpuPassTiming> recordedGpuPasses_[smvk::limits::MaxFramesInFlight];
     std::vector<smvk::GpuPassTiming> lastGpuPasses_;
 
     double lastPresentWaitMs_ = 0.0;
+    uint32_t stageClaimed_[smvk::limits::MaxFramesInFlight]{};
     void CreateTimestampPools();
     void DestroyTimestampPools();
 

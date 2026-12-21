@@ -10,6 +10,7 @@
 #include "common.hlsli"
 #include "vertex_pack.hlsli"
 #include "gpu_scene_task_mesh.hlsli"
+#include "vegetation_wind.hlsli"
 
 GPU_PUSH(GsTaskMeshPush, pc);
 
@@ -51,6 +52,8 @@ struct GsInstanceFrame {
     float3 originLow;           // view.origin.low.xyz
     uint meshMaterial;          // inst.refs.z
     uint ditherCloseup;         // inst.refs.w, subtree-inherited fade
+    bool vegetation;
+    float windTime;
     uint skinned;               // inst.refs.w GPU_SCENE_INSTANCE_SKINNED
 };
 
@@ -68,6 +71,8 @@ GsInstanceFrame MakeInstanceFrame(GpuSceneInstance inst, GsRasterView view) {
     f.originHigh = view.origin.high.xyz;
     f.originLow = view.origin.low.xyz;
     f.meshMaterial = inst.refs.z;
+    f.vegetation = (inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u;
+    f.windTime = view.origin.high.w;
     f.ditherCloseup = (inst.refs.w & GPU_SCENE_INSTANCE_DITHER_CLOSEUP) != 0u ? 1u : 0u;
     f.skinned = (inst.refs.w & GPU_SCENE_INSTANCE_SKINNED) != 0u ? 1u : 0u;
     return f;
@@ -103,8 +108,11 @@ GsMeshVertex FetchVertex(uint vertexId,
     const uint color=pc.shading.Get().word[sb];
     const uint uv=pc.shading.Get().word[sb+1u];
 
-    const float3 relative=f.originRelative
+    float3 relative=f.originRelative
         +f.a*local.x+f.b*local.y+f.c*local.z;
+    if (f.vegetation)
+        relative = VegetationWind(relative, f.originHigh + f.originLow, f.windTime,
+                                  WindWeights(color), length(f.b));
     v.pos=mul(f.viewProj,float4(relative,1.0f));
     v.worldPos=relative+f.originHigh+f.originLow;
     v.cameraRelativePos = relative;

@@ -256,9 +256,7 @@ int main(int argc, const char* argv[]) {
                            " stage flags the build orchestrator reads;\n"
                            "# edit here, never in a batch script)\n"
                            "cubemap=on\n"
-                           "lightmap=off\n"
-                           "giBackend=embree\n"
-                           "giMaxProbes=131072\n";
+                           "lightmap=off\n";
             }
         }
         if (!fromGltf && fromScene.empty())

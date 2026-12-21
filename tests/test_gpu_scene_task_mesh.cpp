@@ -50,6 +50,25 @@ int main() {
     TestVisibilityOnlyFlights();
     using namespace tour::gpu_scene;
     {
+        const TaskDepthCoverage complete{true, true, true};
+        CHECK(complete.CoversAllGpuGeometry());
+        CHECK(complete.CanMatchMaskedDepth(true, false, true));
+        CHECK(!complete.CanMatchMaskedDepth(false, false, true)); // depth-only
+        CHECK(!complete.CanMatchMaskedDepth(true, true, true));   // MSAA
+        CHECK(!complete.CanMatchMaskedDepth(true, false, false)); // debug
+        for (auto incomplete : {TaskDepthCoverage{},
+                                TaskDepthCoverage{false, true, true},
+                                TaskDepthCoverage{true, false, true}}) {
+            CHECK(!incomplete.CoversAllGpuGeometry());
+            CHECK(!incomplete.CanMatchMaskedDepth(true, false, true));
+        }
+        // A missing indexed suffix prevents skipping whole-scene motion
+        // replay, even when the meshlet cutouts alone can match depth.
+        const TaskDepthCoverage meshletsOnly{true, true, false};
+        CHECK(!meshletsOnly.CoversAllGpuGeometry());
+        CHECK(meshletsOnly.CanMatchMaskedDepth(true, false, true));
+    }
+    {
         TaskMeshInputs inputs{};
         inputs.workCapacity = 699839;
         inputs.worstMeshlets = 1024;

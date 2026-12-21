@@ -846,6 +846,11 @@ int main() {
         const int authored = addNode(owned->m_hierarchy, -1, 0);
         const auto mesh = owned->staticMeshes.create(tour::StaticMesh{});
         CHECK(SetMesh(owned->m_hierarchy, uint32_t(authored), mesh.index()));
+        tour::Material tree{};
+        tree.values.emissiveFactor.w = tour::MaterialFlagsToWord(tour::kMaterialFlagVegetation);
+        tree.rebuildPipeline();
+        const auto leaves = owned->materials.create(std::move(tree));
+        CHECK(SetMaterial(owned->m_hierarchy, uint32_t(authored), leaves.index()));
         world.RegisterPage(std::move(owned));
         world.ResolveAndFixup_pages();
         CHECK(!world.meshLocations.empty());
@@ -860,6 +865,7 @@ int main() {
         WorldSynchronizer sync{};
         const auto spawned = sync.Synchronize(world, snapshot);
         CHECK(spawned.created == 3 && spawned.meshesCreated == 1);
+        CHECK(sync.HasVegetation());
         const SourceKey key1 = sync.SourceForNode(::tour::NodeHandleSlot(first));
         const SourceKey key2 = sync.SourceForNode(::tour::NodeHandleSlot(second));
         const SourceKey authoredKey = sync.SourceForNode(uint32_t(authored));

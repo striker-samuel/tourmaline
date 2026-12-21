@@ -7,7 +7,7 @@ baseline comparisons, plus the existing `TOURMALINE_DEBUGVIEW` PBR diagnostics.
 It does not substitute the editor's approximate matball shader for real shading.
 
 The Vulkan capture harness remains a headless regression tool. A separate
-engine-level Embree CPU reference renderer now also serves the editor's
+engine-level TinyBVH CPU reference renderer now also serves the editor's
 **Reference** inspector tab and reproducible headless captures. See
 [CPU reference scene renderer](../docs/reference_scene_renderer.md).
 

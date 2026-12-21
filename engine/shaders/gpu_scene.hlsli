@@ -42,6 +42,7 @@ struct GpuSceneSubmesh {
 #define GPU_SCENE_INSTANCE_DITHER_CLOSEUP (1u << 13)
 #define GPU_SCENE_INSTANCE_PROJECT_LIT (1u << 14)
 #define GPU_SCENE_INSTANCE_SKINNED (1u << 15)
+#define GPU_SCENE_INSTANCE_VEGETATION (1u << 20)
 // Per-instance render overrides (mirror InstanceFlag* in gpu_scene.h).
 #define GPU_SCENE_INSTANCE_FORCED_DIRECT (1u << 16)
 #define GPU_SCENE_INSTANCE_FORCE_LOD0 (1u << 17)

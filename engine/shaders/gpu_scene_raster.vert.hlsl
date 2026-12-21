@@ -12,6 +12,7 @@
 #include "vertex_pack.hlsli"
 #include "gpu_scene.hlsli"
 #include "gpu_platform.hlsli"
+#include "vegetation_wind.hlsli"
 
 #define GPU_SCENE_RASTER_MAX_WORK 1048576u
 #define GPU_SCENE_RASTER_MAX_INSTANCES 4194304u
@@ -111,10 +112,12 @@ VSOut mainVS(VSIn IN) {
         normalPacked = pcRV.skinDeformed.Get().word[d + 3u];
         tangentPacked = pcRV.skinDeformed.Get().word[d + 4u];
     }
-    const float3 relative = DoubleFloatRelative(
+    float3 relative = DoubleFloatRelative(
         inst.worldPosition, pcRV.view.Get().origin) +
         a * position.x + b * position.y + c * position.z;
 
+    if ((inst.refs.w & GPU_SCENE_INSTANCE_VEGETATION) != 0u)
+        relative = WindVertex(relative, pcRV.view.Get().origin, IN.color.rg, b);
     OUT.pos = mul(pcRV.view.Get().relativeViewProjection, float4(relative, 1.0f));
     const DoubleFloat3 origin = pcRV.view.Get().origin;
     OUT.worldPos = relative + origin.high.xyz + origin.low.xyz;

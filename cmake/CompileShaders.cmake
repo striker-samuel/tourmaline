@@ -244,6 +244,18 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
 
     foreach(SHADER ${SHADERS})
         get_filename_component(FILE_NAME "${SHADER}" NAME)
+        # Some wrappers include another entry point directly. Track those
+        # files as well as .hlsli headers so masked depth stays in sync.
+        set(_ENTRY_INCLUDES)
+        if(FILE_NAME MATCHES "\\.hlsl$")
+            file(STRINGS "${SHADER}" _INCLUDE_LINES REGEX "^[ \t]*#[ \t]*include[ \t]+\"[^\"]+\\.hlsl\"")
+            foreach(_LINE IN LISTS _INCLUDE_LINES)
+                string(REGEX REPLACE "^[^\"]*\"([^\"]+)\".*" "\\1" _NAME "${_LINE}")
+                if(EXISTS "${NORM_SOURCE_DIR}/${_NAME}")
+                    list(APPEND _ENTRY_INCLUDES "${NORM_SOURCE_DIR}/${_NAME}")
+                endif()
+            endforeach()
+        endif()
         set(OUTPUT_FILE "${BINARY_DIR}/${FILE_NAME}.spv")
         set(_SPIRV_VALIDATE_OUTPUT_COMMAND)
         if(TOURMALINE_VALIDATE_SPIRV)
@@ -339,7 +351,7 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                 COMMAND "${DXC}" -T "${_PROFILE}" ${_ENTRY_FLAGS} ${_COMMON} -Fo "${OUTPUT_FILE}" "${SHADER}"
                 ${_SPIRV_VALIDATE_OUTPUT_COMMAND}
                 COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --green "? DXC OK: ${FILE_NAME}"
-                DEPENDS "${SHADER}" ${SHADER_HEADERS}
+                DEPENDS "${SHADER}" ${SHADER_HEADERS} ${_ENTRY_INCLUDES}
                 COMMENT "Compiling HLSL ${FILE_NAME}  SPIR-V (Vulkan 1.3)"
                 VERBATIM
             )
@@ -355,7 +367,7 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                     COMMAND "${DXC}" -T "${_PROFILE}" ${_ENTRY_FLAGS} ${_COMMON}
                             -DDS_DEBUG_VIZ=1 -Fo "${_DS_VIZ_FILE}" "${SHADER}"
                     ${_SPIRV_VALIDATE_VIZ_COMMAND}
-                    DEPENDS "${SHADER}" ${SHADER_HEADERS}
+                    DEPENDS "${SHADER}" ${SHADER_HEADERS} ${_ENTRY_INCLUDES}
                     COMMENT "Compiling deferred-shadow diagnostic variant ${FILE_NAME}"
                     VERBATIM
                 )
@@ -397,7 +409,7 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                     COMMAND "${DXC}" -T "${_DXIL_PROFILE}" ${_ENTRY_FLAGS} ${_DXIL_INC}
                             -DTOURMALINE_DXIL=1 -Fo "${_DXIL_FILE}" "${SHADER}"
                     COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --green "? DXC-DXIL OK: ${FILE_NAME}"
-                    DEPENDS "${SHADER}" ${SHADER_HEADERS}
+                    DEPENDS "${SHADER}" ${SHADER_HEADERS} ${_ENTRY_INCLUDES}
                     COMMENT "Compiling HLSL ${FILE_NAME}  DXIL (SM 6.5)"
                     VERBATIM
                 )
@@ -442,7 +454,7 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                     COMMAND "${DXC}" -T "${_PROFILE}" ${_ENTRY_FLAGS} ${_COMMON} ${_VARIANT_FLAGS} -Fo "${_VARIANT_OUTPUT}" "${SHADER}"
                 ${_SPIRV_VALIDATE_VARIANT_COMMAND}
                     COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --green "✅ DXC OK: ${FILE_NAME}${_VSUFFIX}"
-                    DEPENDS "${SHADER}" ${SHADER_HEADERS}
+                    DEPENDS "${SHADER}" ${SHADER_HEADERS} ${_ENTRY_INCLUDES}
                     COMMENT "Compiling HLSL ${FILE_NAME}${_VSUFFIX} → SPIR-V (Vulkan 1.3)"
                     VERBATIM
                 )
@@ -463,7 +475,7 @@ function(compile_shaders SOURCE_DIR BINARY_DIR TARGET_NAME)
                 COMMAND "${GLSLC}" ${_GLSLC_FLAGS} -o "${OUTPUT_FILE}" "${SHADER}"
                 ${_SPIRV_VALIDATE_OUTPUT_COMMAND}
                 COMMAND ${CMAKE_COMMAND} -E cmake_echo_color --green "✅ glslc OK: ${FILE_NAME}"
-                DEPENDS "${SHADER}" ${SHADER_HEADERS}
+                DEPENDS "${SHADER}" ${SHADER_HEADERS} ${_ENTRY_INCLUDES}
                 COMMENT "Compiling GLSL ${FILE_NAME} → SPIR-V (Vulkan 1.3)"
                 VERBATIM
             )

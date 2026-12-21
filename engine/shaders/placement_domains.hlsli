@@ -24,7 +24,7 @@ struct PlacementProbBuffer { float p[PLACEMENT_MAX_TRIS]; };
 struct PlacementAliasBuffer { uint a[PLACEMENT_MAX_TRIS]; };
 struct PlacementHeightBuffer { float h[PLACEMENT_MAX_HF]; };
 
-// Must match C++ PlacementDomainParams (192 bytes, dx-layout).
+// Must match C++ PlacementDomainParams (232 bytes, dx-layout).
 //
 // PR02: the DENSITY itself moved into the uploaded program (the
 // instrBDA tail) — the old density/noiseAmp/noiseFreq slots are retired
@@ -50,7 +50,7 @@ struct PlacementDomainParams
     uint domainKind;  // 64
     uint triCount;    // 68
     uint vertCount;   // 72
-    uint flags;       // 76 bit0 normals, bit1 uvs
+    uint flags;       // 76 bit0 normals, bit1 uvs, bits 2/3/4 spline, mirror offset, align
     GPU_PTR_READ(PlacementPosBuffer) pos;     // 80
     GPU_PTR_READ(PlacementNrmBuffer) nrm;     // 88
     GPU_PTR_READ(PlacementUVBuffer) uv;       // 96

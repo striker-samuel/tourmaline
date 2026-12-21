@@ -75,27 +75,6 @@ jobs:
           Add-Content $env:GITHUB_ENV 'VULKAN_SDK=C:\VulkanSDK\1.4.357.0'
           Add-Content $env:GITHUB_PATH 'C:\VulkanSDK\1.4.357.0\Bin'
 
-      - name: Cache prebuilt Embree
-        id: embree-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\embree
-          key: embree-4.4.1-x64-windows
-
-      - name: Download pinned Embree
-        if: steps.embree-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          curl.exe -fL -o $env:RUNNER_TEMP\embree.zip https://github.com/embree/embree/releases/download/v4.4.1/embree-4.4.1.x64.windows.zip
-          if ($LASTEXITCODE -ne 0) { throw 'Embree download failed' }
-          $hash = (Get-FileHash $env:RUNNER_TEMP\embree.zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne '5aa1fa3161a7209fe5cebff80306d0e892c49aa74171db8a7eeffa86f6ef0be78f') {
-            # The verified dependency SHA must match install_dependencies.ps1.
-            throw "Embree SHA256 mismatch: $hash"
-          }
-          Expand-Archive $env:RUNNER_TEMP\embree.zip -DestinationPath $env:RUNNER_TEMP\embree-unpack
-          Move-Item "$env:RUNNER_TEMP\embree-unpack\embree-4.4.1.x64.windows" C:\embree
-
       - name: Cache KTX Software
         id: ktx-cache
         uses: actions/cache@v4
@@ -130,7 +109,7 @@ jobs:
       - name: Build native Tourmaline Project executable
         shell: pwsh
         run: |
-          cmake -S . -B out/build/release-setup -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBREE_PREBUILT_DIR=C:/embree -DKTX_ROOT=C:/ktx -DBUILD_TESTING=OFF
+          cmake -S . -B out/build/release-setup -G Ninja -DCMAKE_BUILD_TYPE=Release -DKTX_ROOT=C:/ktx -DBUILD_TESTING=OFF
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
           cmake --build out/build/release-setup --target Project
           if ($LASTEXITCODE -ne 0) { throw 'Project build failed' }

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Parameter","xy":[0,0],"name":"wakeSeconds","values":{"value":0.34}},
+    {"id":2,"type":"BodyMotion","xy":[235,0],"values":{"radiusScale":1.7,"padding":1.55}},
+    {"id":3,"type":"LocalWind","xy":[470,0],"values":{"strength":0.48,"lift":0.39,"grassBend":0.14}}
+  ],
+  "links": [
+    [1,1,2,"trailSeconds"],
+    [2,2,3,"source"]
+  ]
+}

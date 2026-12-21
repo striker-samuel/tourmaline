@@ -1215,6 +1215,13 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
 
     // Tourmaline cloth extension: opt in to The Order: 1886 velvet BRDF.
     // Standard glTF surfaces remain unchanged unless explicitly tagged.
+    // Thin-surface wrap and backlighting on opaque or alpha-tested foliage.
+    if (auto it = m.extensions.find("SMVK_materials_translucency");
+        it != m.extensions.end() && it->second.IsObject()) {
+        const auto& obj = it->second.Get<tinygltf::Value::Object>();
+        if (auto f = obj.find("factor"); f != obj.end() && f->second.IsNumber())
+            mat.translucency = std::clamp(float(f->second.GetNumberAsDouble()), 0.0f, 1.0f);
+    }
     if (auto it = m.extensions.find("SMVK_materials_clothSheen");
         it != m.extensions.end() && it->second.IsObject()) {
         const auto& obj = it->second.Get<tinygltf::Value::Object>();
@@ -1226,6 +1233,12 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
         const auto& obj = it->second.Get<tinygltf::Value::Object>();
         if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
             mat.skinDualLobe = f->second.Get<bool>();
+    }
+    if (auto it = m.extensions.find("SMVK_materials_vegetation");
+        it != m.extensions.end() && it->second.IsObject()) {
+        const auto& obj = it->second.Get<tinygltf::Value::Object>();
+        if (auto f = obj.find("enabled"); f != obj.end() && f->second.IsBool())
+            mat.vegetation = f->second.Get<bool>();
     }
 
     // KHR_materials_pbrSpecularGlossiness fallback (FBX2glTF assets such as
@@ -1781,8 +1794,10 @@ tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.doubleSided = mat.doubleSided;
     ci.castsShadows = mat.castsShadows;
     ci.receiveContactShadows = mat.receiveContactShadows;
+    ci.translucency = mat.translucency;
     ci.clothSheen = mat.clothSheen;
     ci.skinDualLobe = mat.skinDualLobe;
+    ci.vegetation = mat.vegetation;
     // Far-LOD shading program (see ShaderLodPolicy): DEFAULT OFF — the
     // derivation only runs when the derive config opts in
     // (DeriveConfig::shaderLods / setDeriveShaderLods). The cheap
@@ -3373,8 +3388,10 @@ size_t BuildFromMeshAsset(
         info.doubleSided = m.info.doubleSided;
         info.castsShadows = m.info.castsShadows;
         info.receiveContactShadows = m.info.receiveContactShadows;
+        info.translucency = m.info.translucency;
         info.clothSheen = m.info.clothSheen;
         info.skinDualLobe = m.info.skinDualLobe;
+        info.vegetation = m.info.vegetation;
         auto loadTex = [&](const smvk::assets::MaterialAsset::TexRef& t,
                            smvk::TextureHandle& slot) {
             if (t.path.empty())
@@ -4297,18 +4314,19 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             std::make_shared<HostTextureSource>(std::filesystem::path(baseDir));
                 }
                 const auto& texSrc = cachedMesh->textureSource;
-                // MESH BASE URI: the tour's RECORDED source when it is
-                // relative (the reference identity — matches the
-                // positional artifact path's URIs exactly), else the
-                // resolved host path. The absolute resolved path as base
-                // kills the URI machinery (NormalizeAssetUri rejects
-                // drive-letter absolutes — gltf.h's own warning: mesh URIs,
-                // and with them the LOD chains + meshlet registrations the
-                // pak serializer reads, silently drop) — the pool objects
-                // kept their sets but the serializer found nothing and
-                // shipped meshleted=0.
-                const std::string meshBaseUri =
-                    std::filesystem::path(modelSource).is_relative() ? modelSource : resolved;
+                // GUID lookup can replace the recorded URI with an absolute
+                // filename. Recover the logical project URI after a move so
+                // registry consumers (including spline layers) see the same
+                // mesh identity in the live editor and the cooked scene.
+                std::string meshBaseUri = modelSource;
+                if (std::filesystem::path(modelSource).is_absolute() && !contentRoot.empty()) {
+                    auto rel = std::filesystem::path(modelSource)
+                                   .lexically_normal()
+                                   .lexically_relative(
+                                       std::filesystem::path(contentRoot).lexically_normal());
+                    if (!rel.empty() && *rel.begin() != "..")
+                        meshBaseUri = rel.generic_string();
+                }
                 // SPILL BUDGET: by default a NON-ROOT unsplit reference becomes its
                 // OWN bounded cluster (a separate streaming page) instead of
                 // merging into the main cluster. The island's districts and

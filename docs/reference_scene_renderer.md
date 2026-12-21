@@ -1,10 +1,10 @@
-# CPU reference scene renderer (Embree)
+# CPU reference scene renderer (TinyBVH)
 
 The engine exposes `tour::ReferenceSceneRenderer` in
 `<Engine/Renderer/ReferenceSceneRenderer.h>`. This is a reusable
 GPU-independent camera renderer, **not an editor-only implementation**.
 It traces against a finalized `GiTraceScene` (the same CPU scene
-representation used by GI baking). The BVH is built using Embree, and
+representation used by GI baking). The BVH is built using TinyBVH, and
 camera rendering uses the GI tracer's metallic-roughness BSDF / direct-light
 evaluation with opt-in camera emission and smooth vertex normals.
 

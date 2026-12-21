@@ -4411,8 +4411,9 @@ void TestMaterialContactFlag() {
     skin.skinDualLobe = true;
     const auto skinHandle = cluster->CreateMaterial(skin);
     const tour::Material* skinMat = cluster->materials.get(skinHandle);
-    Check(skinMat && tour::MaterialFlagsFromWord(skinMat->values.emissiveFactor.w) ==
-                         (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+    Check(skinMat &&
+              tour::MaterialFlagsFromWord(skinMat->values.emissiveFactor.w) ==
+                  (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
           "skin import preserves contact shadows");
     // Tour attr: setMatAttr contactShadows 0 opts out; the emissive
     // write in the SAME tour must not resurrect or clear anything.
@@ -4450,9 +4451,11 @@ void TestMaterialContactFlag() {
         Check(tour::LoadTour(TempTour(), doc, err, &warns), "skin tour parse");
         Check(tour::ApplyTourToCluster(*cluster, doc, &warns, &err), "skin tour replay");
         const auto* enabled = cluster->materials.get(cluster->materials.getHandle(mOff.index()));
-        const auto* disabled = cluster->materials.get(cluster->materials.getHandle(skinHandle.index()));
-        Check(enabled && tour::MaterialFlagsFromWord(enabled->values.emissiveFactor.w) ==
-                             (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
+        const auto* disabled =
+            cluster->materials.get(cluster->materials.getHandle(skinHandle.index()));
+        Check(enabled &&
+                  tour::MaterialFlagsFromWord(enabled->values.emissiveFactor.w) ==
+                      (tour::kMaterialFlagSkinDualLobe | tour::kMaterialFlagReceiveContactShadows),
               "contact edit preserves skin");
         Check(disabled && tour::MaterialFlagsFromWord(disabled->values.emissiveFactor.w) ==
                               tour::kMaterialFlagReceiveContactShadows,
@@ -4797,6 +4800,35 @@ void TestMayaNodeNamePropagation() {
           "paths never target stale leaf");
 }
 
+void TestTerrainAsset() {
+    using namespace tour;
+    const std::string source = "terrainAsset -guid 0123456789abcdef0123456789abcdef -width 4096;\n";
+    Doc doc;
+    std::string err;
+    Check(LoadTourFromString(
+              source + "terrainHeight -n 0 -v 0;\nterrainHeight -n 16777215 -v 65535;\n", doc, err),
+          "terrain project reference and sparse edits parse");
+    const auto path = TempTour();
+    Doc restored;
+    Check(SaveTour(path, doc, err) && LoadTour(path, restored, err) &&
+              restored.terrainGuid == "0123456789abcdef0123456789abcdef" &&
+              restored.terrainWidth == 4096 && restored.terrainHeights == doc.terrainHeights &&
+              restored.terrainHeights.size() == 2,
+          "terrain asset round trip with R16 extremes");
+    std::remove(path.c_str());
+    for (const char* bad : {"terrainAsset -guid ../escape -width 1;",
+                            "terrainHeight -n 16777216 -v 1;",
+                            "terrainHeight -n 0 -v 65536;",
+                            "terrainHeight -n 4294967296 -v 1;",
+                            "terrainHeight -n 0 -v 1;\nterrainHeight -n 0 -v 2;"})
+        Check(!LoadTourFromString(source + bad, restored, err),
+              "malformed terrain record rejected");
+    Check(!LoadTourFromString("terrainHeight -n 0 -v 0;", restored, err),
+          "terrain edits need a binding");
+    Check(!LoadTourFromString(source + source, restored, err),
+          "duplicate terrain binding rejected");
+}
+
 void TestShapePlacements() {
     using namespace tour;
     std::string err;
@@ -4992,6 +5024,7 @@ int main() {
     TestAuthoredHlodRecipe();
     TestLightCookieBakeRecords();
     TestShapePlacements();
+    TestTerrainAsset();
     TestPhysicsAuthoring();
     TestRequiredNodeNames();
     TestMayaNodeNamePropagation();

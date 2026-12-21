@@ -26,10 +26,26 @@ for name, owners in definitions.items():
     assert len(owners) == 1, f"Duplicate {name}: {owners}"
 
 main = (src / "editor_ui.cpp").read_text(encoding="utf-8")
-assert "panels.DrawAll(uiContext)" in main
-registered = re.findall(r'panels\.Register\(\s*"([^"]+)"', main)
+panel_call = re.search(r'PanelRegistry::DrawAll\(\s*uiContext,\s*\{', main)
+assert panel_call, "Missing workspace panel registry"
+registry = main[panel_call.end():].split("DrawStatusBar(workspace.status)", 1)[0]
+registered = re.findall(r'\{"([^"]+)",\s*m_show\w+Panel,', registry)
+assert "ui::ArrangeWorkspace(" in main
+toolbar = main.split("void EditorApp::DrawToolTabs(", 1)[1].split("void EditorApp::DrawSaveDialog(", 1)[0]
+assert "ui::ToolbarSlots(" in toolbar and "RunCommandPaletteAction(" in toolbar
+workspace = (src / "ui" / "workspace.h").read_text(encoding="utf-8")
+assert "Render(" in workspace.split("inline Toolbar ToolbarSlots(", 1)[1].split("return t;", 1)[0]
+commands = (src / "ui" / "commands.h").read_text(encoding="utf-8")
+catalog = re.findall(r'\{PaletteAction::(\w+),', commands)
+dispatch = main.split("void EditorApp::RunCommandPaletteAction(", 1)[1].split("void EditorApp::DrawVerbToast(", 1)[0]
+actions = re.findall(r'case PaletteAction::(\w+):', dispatch)
+assert sorted(catalog + ["Count"]) == sorted(actions), "Palette must dispatch every command exactly once"
+modal = (src / "editor_modal.cpp").read_text(encoding="utf-8")
+assert "m_commandPaletteOpen" in modal
+assert modal.count("&EditorApp::ModalCommandPalette,") == 2
+assert "m_input.isKeyPressed(ModalChord(b))" in modal
 for panel in ("Outliner", "Reference", "Assets", "Console",
-              "Overrides", "Inspector", "Material"):
+              "Overrides", "Inspector", "Material", "Tool Settings"):
     assert registered.count(panel) == 1, panel
 assert "Render Settings" not in registered
 options = main.split('ImGui::Begin("Options"', 1)[1].split('ImGui::EndTabBar()', 1)[0]
