@@ -51,16 +51,18 @@ float DofViewDist(float ndcDepth, float2 ndcXY, float4x4 invProj)
 
 // 0..1 blur amount: 0 inside [focus-range, focus+range], ramping to 1 at
 // ~1.5x focus distance away on either side (artist-friendly thin-lens fit).
-float DofCoc01(float dist, float focusDist, float focusRange)
+float DofCoc01(float dist, float focusDist, float focusRange, float radiusAtInfinity, float maxRadius)
 {
+    if (radiusAtInfinity > 0)
+        return saturate(radiusAtInfinity * abs(1 - focusDist / max(dist, 1e-3f)) / max(maxRadius, 1e-3f));
     float denom = max(focusDist * 0.5f + focusRange, 1e-3f);
     return saturate((abs(dist - focusDist) - focusRange) / denom);
 }
 
 // Packed signed CoC: 0.5 in focus, 0 near-blur max, 1 far-blur/sky max.
-float DofPackCoc(float dist, float focusDist, float focusRange)
+float DofPackCoc(float dist, float focusDist, float focusRange, float radiusAtInfinity, float maxRadius)
 {
-    float c = DofCoc01(dist, focusDist, focusRange);
+    float c = DofCoc01(dist, focusDist, focusRange, radiusAtInfinity, maxRadius);
     float s = (dist < focusDist) ? -1.0f : 1.0f;
     return saturate(0.5f + 0.5f * s * c);
 }

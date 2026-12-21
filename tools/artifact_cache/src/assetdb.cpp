@@ -384,6 +384,7 @@ bool WriteAssetPlugs(const std::string& assetPath,
 // ---------------------------------------------------------------------------
 
 struct AssetDatabase::Impl {
+    bool readOnly = false;
     std::unique_ptr<SQLite::Database> db;
 };
 
@@ -443,7 +444,8 @@ AssetDatabase::~AssetDatabase() {
 
 bool AssetDatabase::Open(const std::string& registryRoot,
                          const std::string& projectRoot,
-                         std::string& err) {
+                         std::string& err,
+                         Access access) {
     Close();
     if (registryRoot.empty() || projectRoot.empty()) {
         err = "asset db needs a registry root and a project root";
@@ -451,12 +453,15 @@ bool AssetDatabase::Open(const std::string& registryRoot,
     }
     const std::string dbPath = (fs::path(registryRoot) / "assets.db").generic_string();
     std::error_code ec;
-    fs::create_directories(fs::path(dbPath).parent_path(), ec);
+    if (access == Access::ReadWrite)
+        fs::create_directories(fs::path(dbPath).parent_path(), ec);
     try {
         m_impl = new Impl();
-        m_impl->db = std::make_unique<SQLite::Database>(
-            dbPath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE, 3000);
-        if (!InitAssetSchema(*m_impl->db, err)) {
+        m_impl->readOnly = access == Access::ReadOnly;
+        const int flags =
+            m_impl->readOnly ? SQLite::OPEN_READONLY : SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE;
+        m_impl->db = std::make_unique<SQLite::Database>(dbPath, flags, 3000);
+        if (!m_impl->readOnly && !InitAssetSchema(*m_impl->db, err)) {
             Close();
             return false;
         }
@@ -468,6 +473,10 @@ bool AssetDatabase::Open(const std::string& registryRoot,
         Close();
         return false;
     }
+}
+
+bool AssetDatabase::IsReadOnly() const {
+    return m_impl && m_impl->readOnly;
 }
 
 void AssetDatabase::Close() {

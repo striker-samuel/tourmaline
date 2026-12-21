@@ -209,6 +209,7 @@ bool WriteFileBytes(const std::filesystem::path& path,
         return false;
     }
     out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    out.close();
     if (!out.good()) {
         err = "write failed '" + path.generic_string() + "'";
         return false;
@@ -865,7 +866,28 @@ constexpr uint32_t kMeshVersion = 5;
 
 } // namespace
 
-void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::string& err) {
+// Scene-aware LOD selection runs on every cook. Avoid rewriting identical
+// derived bytes and advancing the source fingerprint on a no-op rebuild.
+static bool SameMeshBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) != bytes.size() || ec)
+        return false;
+    std::ifstream in(path, std::ios::binary);
+    std::array<char, 65536> block;
+    for (size_t offset = 0; offset < bytes.size();) {
+        const auto count = std::min(block.size(), bytes.size() - offset);
+        if (!in.read(block.data(), std::streamsize(count)) ||
+            std::memcmp(block.data(), bytes.data() + offset, count) != 0)
+            return false;
+        offset += count;
+    }
+    return in.peek() == std::char_traits<char>::eof() && !in.bad();
+}
+
+static void WriteMeshAsset(const std::filesystem::path& path,
+                           const MeshAsset& m,
+                           std::string& err,
+                           bool writeBack = false) {
     std::vector<uint8_t> b;
     b.reserve(1 << 16);
     PutU32(b, kMeshMagic);
@@ -1059,6 +1081,8 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
                 PutBytes(b, g.skin.data(), g.skin.size() * sizeof(tour::PackedSkinInfluences));
         }
     }
+    if (writeBack && SameMeshBytes(path, b))
+        return;
     if (!WriteFileBytes(path, b, err))
         return;
 }
@@ -1068,7 +1092,7 @@ void WriteMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::
 // the per-blob lightmap binding).
 bool SaveMeshAsset(const std::filesystem::path& path, const MeshAsset& m, std::string& err) {
     err.clear();
-    WriteMeshAsset(path, m, err);
+    WriteMeshAsset(path, m, err, /*writeBack=*/true);
     return err.empty();
 }
 

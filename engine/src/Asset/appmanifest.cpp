@@ -437,16 +437,28 @@ bool SaveAppManifest(const std::string& path, const AppManifest& m, std::string&
     std::ostringstream os;
     os << "# Tourmaline Runtime Project\n";
     os << "appmanifest " << kAppManifestVersion << "\n";
-    os << "entry " << m.entryPak << " " << m.entryScene << "\n";
+    // Keep ordinary names byte-stable. Whitespace, comments and section
+    // starts must survive the exact same grammar used by LoadAppManifest.
+    const auto token = [](const std::string& value) {
+        return value.find_first_of(" \t#[") == std::string::npos ? value : "\"" + value + "\"";
+    };
+    os << "entry " << token(m.entryPak) << " " << token(m.entryScene) << "\n";
     os << "\n[paks]\n";
     for (const std::string& pak : m.paks)
-        os << pak << "\n";
+        os << token(pak) << "\n";
+    AppManifest check;
+    if (!LoadAppManifestText(os.str(), check, err) || check.entryPak != m.entryPak ||
+        check.entryScene != m.entryScene || check.paks != m.paks) {
+        err = "manifest names cannot be represented in appmanifest 2: " + err;
+        return false;
+    }
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) {
         err = "cannot write the appmanifest: " + path;
         return false;
     }
     f << os.str();
+    f.close();
     if (!f.good()) {
         err = "failed writing the appmanifest: " + path;
         return false;

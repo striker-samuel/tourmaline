@@ -24,6 +24,7 @@
 // project's persisted build settings (.tourmaline/build-settings.txt) —
 // the batch script never duplicates them.
 
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -102,14 +103,11 @@ struct PakStageArgs {
     // The artifact-cache store root (see CookStageArgs::registryDir).
     std::string registryDir;
     // The multi-pak ownership surface (the resolved plan's tables):
-    // contentSet = the VFS paths an ASSET-ONLY pak embeds directly as
-    // Texture/Sound blobs (no scene, no clusters — the shared-texture
-    // pak); excludeVfs = VFS texture/sound paths a DEPENDENCY pak owns
-    // (this pak's serializer skips them; the materials keep their refs
-    // and resolve cross-pak through the mounted backends at runtime).
+    // Both scene and asset-only packages embed their own explicit VFS
+    // claims. The serializer skips paths owned by dependencies.
     std::vector<std::string> contentSet;
     std::vector<std::string> excludeVfs;
-    // The SOUND-ID map (the [ids] table slice for the sounds the plan
+    // The SOUND-ID map (the #ids table slice for the sounds the plan
     // owns): authored sound assetPath -> stable 0x4xxx content id. The
     // pak stage stamps the ids into the cooked scene's audio section;
     // an EMPTY map (a plan with no sound assets) is the bare-cook
@@ -144,7 +142,7 @@ struct BuildPlanOptions {
     // default is empty). EDT-01 equivalence holds when both
     // environments pass the same options.
     std::string levelName;
-    // The generated project.h to RE-STAMP after the publish (the
+    // The generated project.h to publish before the release pointer (the
     // <Name>_paks CMake target passes it; empty = no rewrite). This is
     // the one place a pak's content is actually known — every pak just
     // passed verify + police — so the EOF metadata's pak records go
@@ -160,6 +158,8 @@ struct BuildPlanOptions {
     // but every STAGE runs against this snapshot tour instead — the
     // authored document is never touched. Empty = run the authored doc.
     std::string sceneSnapshot;
+    // Optional source of the resolved plan, checked for edits during cooking.
+    std::string recipePath;
 };
 
 struct BuildPlanReport {
@@ -174,6 +174,27 @@ struct BuildPlanReport {
     // Written LAST: every pak verified + policed first, so a failed
     // build leaves the previous manifest + its paks intact.
     std::string manifest;
+};
+
+// One writer covers import preparation through catalog or release publication.
+// The CLI acquires this before deriving missing scene references. Native hosts
+// with an already resolved plan can keep using ExecuteBuildPlan.
+class ProjectBuildSession {
+  public:
+    ProjectBuildSession() = default;
+    ProjectBuildSession(const ProjectBuildSession&) = delete;
+    ProjectBuildSession& operator=(const ProjectBuildSession&) = delete;
+    ~ProjectBuildSession();
+    bool Acquire(const Project& project, std::string& err);
+    bool Execute(const BuildPlan& plan,
+                 StageAdapter& adapter,
+                 const BuildPlanOptions& options,
+                 BuildPlanReport& out,
+                 std::string& err) const;
+
+  private:
+    Project project_;
+    std::filesystem::path lock_;
 };
 
 // Execute a resolved plan end to end:

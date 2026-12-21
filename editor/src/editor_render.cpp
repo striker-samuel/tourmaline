@@ -696,7 +696,7 @@ bool EditorApp::BoundCameraPoseFor(int vp, BoundCameraPose& out) const {
     if (C) {
         out.nearClip = std::max(C->nearClip, 1e-4f);
         out.farClip = std::max(C->farClip, out.nearClip * 1.1f + 1e-3f);
-        out.fovYDeg = std::clamp(C->fovYDeg, 1.0f, 179.0f);
+        out.fovYDeg = C->verticalFovDeg();
         out.orthoHalfH = (C->projection == ::tour::SceneCamera::Projection::Orthographic)
                              ? std::max(C->orthoHalfH, 0.01f)
                              : 0.0f;
@@ -973,10 +973,8 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
                 p = glm::orthoRH_ZO(
                     -h * aspect, h * aspect, -h, h, frame.farPlane, frame.nearPlane);
             } else {
-                p = tour::MakeReversedZProjRH(glm::radians(std::clamp(C->fovYDeg, 1.0f, 179.0f)),
-                                              aspect,
-                                              frame.nearPlane,
-                                              frame.farPlane);
+                p = tour::MakeReversedZProjRH(
+                    glm::radians(C->verticalFovDeg()), aspect, frame.nearPlane, frame.farPlane);
             }
             p[1][1] *= -1.0f;
             proj = p;
@@ -2836,7 +2834,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     glm::mat4 view, proj;
     glm::vec3 eye;
     float nearClip, farClip;
-    if (!BoundCameraView(liveVp, view, proj, eye, nearClip, farClip)) {
+    const bool bound = BoundCameraView(liveVp, view, proj, eye, nearClip, farClip);
+    if (!bound) {
         const EditorCam& cam = m_editorCams[m_viewports[liveVp].camIdx];
         view = EditorCamView(cam);
         proj = EditorCamProj(cam, 1.0f);
@@ -2851,7 +2850,10 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // The lens: the fov extracted from the SAME projection (exact
     // for both bound look-through and orbit cameras — proj[1][1] is
     // cot(fovY/2); no parallel fov bookkeeping to drift).
-    m_wysiwyg->SetSceneFovY(glm::degrees(2.0f * glm::atan(1.0f / proj[1][1])));
+    // The editor projection already includes Vulkan's Y flip.
+    m_wysiwyg->SetSceneFovY(glm::degrees(2.0f * glm::atan(1.0f / std::abs(proj[1][1]))));
+    const auto* shot = bound ? FindNodeCamera(uint32_t(m_viewports[liveVp].boundNode)) : nullptr;
+    m_wysiwyg->SetPhysicalCamera(shot && shot->physical() ? shot->lens : tour::PhysicalCamera{});
     // F8 must use the engine's actual baked SG-GI sources (regular
     // grids / convex volumes / cooked lightmaps), not the retired
     // editor-only lightmap shader, which now unconditionally outputs

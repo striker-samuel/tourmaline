@@ -1369,9 +1369,8 @@ add_dependencies(ProjectPipelineTests Cook GiBaker Pak)
 # contributor's machine) cooks + publishes the content-addressed paks
 # + the game.tapp manifest; then the deployment halves run headless
 # IN-PROCESS: DeployCheck (pak VerifyAll + content-addressed digest)
-# over every published pak, the deployed catalog fingerprint vs the
-# runtime fold (the compiled-catalog contract GameProject.exe checks at
-# boot), every VFS-servable [ids] row reading its bytes, and a scene
+# over every published pak, pre-cook identities checked against the
+# runtime registry, every VFS-servable row reading its bytes, and a scene
 # load through the public clusterLoader seam. The GameProject EXE
 # itself compiles in every top-level configure (CI build verification
 # covers that leg); its GPU launch stays dev-side (golden_capture).
@@ -1392,6 +1391,7 @@ target_include_directories(ProjectE2eTests
 
 target_link_libraries(ProjectE2eTests
 	PRIVATE
+		project_pipeline
 		engine
 		artifact_cache
 )
@@ -1404,7 +1404,10 @@ add_test(NAME project_e2e_tests COMMAND ProjectE2eTests)
 
 # Project.exe (the CLI under test) + the stage tools it spawns are
 # build prerequisites, not runtime finds.
-add_dependencies(ProjectE2eTests Project Cook GiBaker Pak)
+add_dependencies(ProjectE2eTests Project Cook GiBaker Pak EngineScene_shaderpak)
+
+# Build a second, independent consumer against actual generated headers.
+include(project_catalog_fixture.cmake)
 
 # SDL3 is linked PUBLIC via engine: stage the DLL next to each test exe.
 tourmaline_stage_sdl3(AssetTests)

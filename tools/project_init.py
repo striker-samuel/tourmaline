@@ -224,15 +224,17 @@ def main(argv=None):
         # Native init owns marker/dirs/build settings; only seed files
         # after it has completed successfully. Never replace authored files.
         if info["recipe"]:
-            Path(info["recipe"]).open("x", encoding="utf-8").write(
-                _scaffold(Path(info["recipe"]), name, entry, info["pak_id"],
-                          info["bake_gi"], info["bake_cubemaps"]))
+            recipe = Path(info["recipe"])
+            with recipe.open("x", encoding="utf-8") as file:
+                file.write(_scaffold(recipe, name, entry, info["pak_id"],
+                                     info["bake_gi"], info["bake_cubemaps"]))
         if args.readme:
-            (root / "README.md").open("x", encoding="utf-8").write(_readme(info))
+            with (root / "README.md").open("x", encoding="utf-8") as file:
+                file.write(_readme(info))
         if args.gitignore:
-            (root / ".gitignore").open("x", encoding="utf-8").write(
-                "# Tourmaline-generated and local build data\n"
-                ".tourmaline/\npaks/\nbuild/\n*.tmp\n")
+            with (root / ".gitignore").open("x", encoding="utf-8") as file:
+                file.write("# Tourmaline-generated and local build data\n"
+                           ".tourmaline/\npaks/\nbuild/\n*.tmp\n")
         info["scene_ready"] = (root / entry).is_file()
         info["status"] = "adopted" if info["existing_guid"] else "created"
         info["native_stdout"] = proc.stdout.strip()
