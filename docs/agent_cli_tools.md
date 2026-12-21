@@ -21,9 +21,9 @@ Commands are run from the **repository root**. Paths below are examples.
   a single TOC page.
 - Listing metadata is cheap relative to decoding payloads; `validate
   --deep` explicitly walks every stored page CRC.
-- Tools do not modify source assets or cooked packages. The project
-  pipeline's `Project ids` and `Project explain` may reconcile asset
-  registry state: they are **not** equivalent to these read-only queries.
+- `Project explain` opens an existing identity registry read-only.
+  `Project ids` and recipe builds can import sources, create sidecars
+  and reconcile active and retired identities.
 
 ## Geometry visual search and image fabbing (Pillow, offline-first)
 
@@ -114,12 +114,14 @@ Project status --project ./mygame
 Project explain --project ./mygame --recipe game.tourrecipe --id 0x1234
 ```
 
-These commands are part of the C++ project pipeline (see
-`tools/project/main.cpp`, `docs/content_as_code.md`).
-`Project validate` resolves ownership and mount order without cooking;
-`Project status` reports imported-source freshness. `explain` resolves
-the asset's origin and stale causes but **may reconcile/tombstone registry
-entries**, so do not run it as a supposedly pure read-only operation.
+`Project validate` resolves ownership and mount order without cooking.
+`Project status` reports imported-source freshness. `Project explain`
+reads the existing catalog and checks the requested asset's ownership and
+source hash. Pass `--header` to compare against the generated catalog and
+`--pak-dir` to inspect a release outside the default project build directory.
+If a new or moved asset lacks a matching registry entry, run `Project ids`
+to reconcile the project. A clean `Project build` can import missing
+scene geometry directly. See [publication and recovery](publish_recovery.md).
 
 ## Pixel inspection / screenshot comparisons
 

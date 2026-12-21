@@ -47,28 +47,6 @@ std::string CString(const std::string& input) {
     return out.str();
 }
 
-struct KindRows {
-    const char* name;
-    const char* enumName;
-    const std::vector<CatalogEntry>* entries;
-};
-
-std::array<KindRows, 11> Kinds(const ProjectCatalog& c) {
-    return {{
-        {"SCENE", "TOUR_C_KIND_SCENE", &c.scenes},
-        {"MESH", "TOUR_C_KIND_MESH", &c.meshes},
-        {"SHAPE", "TOUR_C_KIND_SHAPE", &c.shapes},
-        {"TEXTURE", "TOUR_C_KIND_TEXTURE", &c.textures},
-        {"SHADER", "TOUR_C_KIND_SHADER", &c.shaders},
-        {"SPRITESET", "TOUR_C_KIND_SPRITESET", &c.spritesets},
-        {"GI", "TOUR_C_KIND_GI", &c.gi},
-        {"SOUND", "TOUR_C_KIND_SOUND", &c.sounds},
-        {"AUDIOGRAPH", "TOUR_C_KIND_AUDIOGRAPH", &c.audiographs},
-        {"STATEMACHINE", "TOUR_C_KIND_STATEMACHINE", &c.statemachines},
-        {"NAVMESH", "TOUR_C_KIND_NAVMESH", &c.navmeshes},
-    }};
-}
-
 } // namespace
 
 std::string EmitProjectCHeader(const ProjectCatalog& c, const GenerationStamp& stamp) {
@@ -86,11 +64,11 @@ std::string EmitProjectCHeader(const ProjectCatalog& c, const GenerationStamp& s
        << ")\n"
        << "static const char tour_project_name[] = \"" << CString(c.projectName) << "\";\n\n";
 
-    const auto kinds = Kinds(c);
+    const auto kinds = c.Buckets();
     size_t assetCount = 0;
-    for (const KindRows& kind : kinds) {
-        for (const CatalogEntry& asset : *kind.entries) {
-            os << "#define TOUR_PROJECT_" << kind.name << '_' << asset.symbol << " UINT64_C(0x"
+    for (const auto& kind : kinds) {
+        for (const CatalogEntry& asset : kind.entries) {
+            os << "#define TOUR_PROJECT_" << kind.cName << '_' << asset.symbol << " UINT64_C(0x"
                << std::hex << asset.id << std::dec << ")\n";
             ++assetCount;
         }
@@ -130,10 +108,11 @@ std::string EmitProjectCHeader(const ProjectCatalog& c, const GenerationStamp& s
     if (!assetCount)
         os << "    {UINT64_C(0), TOUR_C_KIND_NIL, 0, 0}, // empty sentinel\n";
     else
-        for (const KindRows& kind : kinds)
-            for (const CatalogEntry& asset : *kind.entries)
+        for (const auto& kind : kinds)
+            for (const CatalogEntry& asset : kind.entries)
                 os << "    {UINT64_C(0x" << std::hex << asset.id << std::dec << "), "
-                   << kind.enumName << ", \"" << CString(asset.path) << "\", \"\"},\n";
+                   << "TOUR_C_KIND_" << kind.cName << ", \"" << CString(asset.path)
+                   << "\", \"\"},\n";
     os << "};\n\n"
        << "static const tour_c_catalog tour_project_catalog = {\n"
        << "    TOUR_C_CATALOG_ABI_VERSION,\n"

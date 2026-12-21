@@ -78,6 +78,19 @@ void TestRegistryRootAndRegistry() {
         Check(h1 == h2 && h1.size() == 16, "hash deterministic + hex16");
         Check(h1 != h3, "hash differs on content");
         Check(h1 != h4, "hash differs on length");
+        const auto path = TempDir() + "/hash.bin";
+        for (size_t size : {0u, 1u, 65535u, 65536u, 65537u, 131073u}) {
+            std::vector<uint8_t> bytes(size);
+            for (size_t i = 0; i < size; ++i)
+                bytes[i] = uint8_t(i * 31);
+            std::ofstream file(path, std::ios::binary);
+            if (size)
+                file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(size));
+            file.close();
+            Check(HashFileBytes(path, size) == HashBytes(bytes.data(), size),
+                  "hash.stream-matches-buffer");
+            Check(HashFileBytes(path, size + 1).empty(), "hash.rejects-short-file");
+        }
     }
 
     // ---- registry ---------------------------------------------------------
