@@ -28,6 +28,7 @@ enum class Mode { Paint, Smooth, Restore };
 struct Brush {
     Mode mode = Mode::Paint;
     editor::brush::WorldPaint channels;
+    tour::brush::Tip tip;
     float radius = 45, hardness = 0.55f, flow = 0.35f, spacing = 0.22f;
     float low = -10000, high = 10000, slope = 90;
     bool filterHeight = false, filterSlope = false;

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 #include "editor_brush_presets.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -49,6 +52,19 @@ int main() {
     Preset terrainRead;
     assert(Read(terrainText, terrainRead));
     assert(terrainRead.operation == 3);
+    terrain.operation = 4;
+    terrain.tip.alpha = std::make_shared<tour::brush::Alpha>();
+    terrain.tip.teeth = 11;
+    terrain.tip.follow = false;
+    std::stringstream rake;
+    Write(rake, terrain);
+    assert(Read(rake, terrainRead) && terrainRead.operation == 4 && terrainRead.tip.alpha &&
+           terrainRead.tip.teeth == 11 && !terrainRead.tip.follow);
+    for (const char* bad : {"0 0 .5 0 1 -", "0 5 0 0 1 -", "0 5 .5 0 1 =", "0 5 .5 0 1 aabb"}) {
+        std::stringstream invalid;
+        invalid << "version=1\nkind=terrain\ntip=" << bad << "\n";
+        assert(!Read(invalid, terrainRead) && terrainRead.tip.teeth == 11);
+    }
     Preset eco;
     eco.kind = Kind::WorldChannels;
     eco.name = "Mixed grass";

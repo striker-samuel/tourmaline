@@ -7,6 +7,7 @@
 // editor_placement_ui.cpp. This TU is engine-only (unit-testable).
 
 #include "editor_placement.h"
+#include <Engine/Placement/brush_tip_io.h>
 
 #include "editor_dg.h"
 #include <Engine/Graph/graph.h>
@@ -870,11 +871,13 @@ std::string SerializeSnapshot(const EditorDoc& doc) {
         snap += SerializeGraph(graph);
     }
     snap += "A " + std::to_string(doc.active) + "\n";
+    tour::brush::TipStream tips;
     for (const auto& [gid, stamps] : doc.paintStamps)
         for (const PaintStamp& stamp : stamps)
             snap += "T " + std::to_string(gid) + " " + SnapshotFloat(stamp.x) + " " +
                     SnapshotFloat(stamp.z) + " " + SnapshotFloat(stamp.radius) + " " +
-                    SnapshotFloat(stamp.opacity) + " " + (stamp.erase ? "1\n" : "0\n");
+                    SnapshotFloat(stamp.opacity) + " " + (stamp.erase ? "1" : "0") +
+                    (stamp.tip.alpha ? " " + tips.encode(stamp.tip) : "") + "\n";
     return snap;
 }
 
@@ -890,6 +893,7 @@ bool RestoreSnapshot(const std::string& snap,
     std::map<uint64_t, std::vector<PaintStamp>> stamps;
     uint64_t act = 0;
     bool hasActive = false;
+    tour::brush::TipStream tips;
     std::istringstream in(snap);
     std::string line, block;
     uint64_t gid = 0;
@@ -936,6 +940,9 @@ bool RestoreSnapshot(const std::string& snap,
             int erase = 0;
             if (!(row >> gid >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
                 (erase != 0 && erase != 1))
+                return false;
+            std::string pattern;
+            if (std::getline(row >> std::ws, pattern) && !tips.decode(pattern, stamp.tip))
                 return false;
             stamp.erase = erase != 0;
             stamps[gid].push_back(stamp);

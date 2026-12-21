@@ -124,18 +124,19 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
 }
 
 void EditorApp::DrawBrushSettings() {
-    int op = m_tool == Tool::Channels  ? 6
-             : m_tool == Tool::Scatter ? (m_eraseScatter ? 5 : 4)
+    int op = m_tool == Tool::Channels  ? 7
+             : m_tool == Tool::Scatter ? (m_eraseScatter ? 6 : 5)
                                        : m_paintOp;
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##operation",
-                     &op,
-                     "Raise\0Lower\0Flatten\0Smooth\0Scatter\0Erase scatter\0World channels\0")) {
-        if (op < 4)
+    if (ImGui::Combo(
+            "##operation",
+            &op,
+            "Raise\0Lower\0Flatten\0Smooth\0Rake\0Scatter\0Erase scatter\0World channels\0")) {
+        if (op < 5)
             m_paintOp = op;
-        else if (op < 6)
-            m_eraseScatter = op == 5;
-        ActivateTool(op == 6 ? Tool::Channels : op < 4 ? Tool::Sculpt : Tool::Scatter);
+        else if (op < 7)
+            m_eraseScatter = op == 6;
+        ActivateTool(op == 7 ? Tool::Channels : op < 5 ? Tool::Sculpt : Tool::Scatter);
     }
     if (m_tool == Tool::Channels) {
         ImGui::TextWrapped("Drag on the landscape. Shift smooths, Ctrl restores. Esc cancels the "
@@ -178,7 +179,7 @@ void EditorApp::DrawBrushSettings() {
             .05f,
             2.f,
             "%.2f radius");
-    if (ImGui::CollapsingHeader("Presets and pen pressure")) {
+    if (ImGui::CollapsingHeader("Brush tip, presets and pen pressure")) {
         ImGui::Checkbox("Pressure affects strength", &m_penPressureToStrength);
         ImGui::Checkbox("Pressure affects radius", &m_penPressureToRadius);
         DrawBrushPresetControls(scatter);

@@ -2275,25 +2275,17 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 StampScatterHit(hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
             } else {
                 const glm::vec2 xz(hit.x, hit.z);
-                const float spacing =
-                    std::max(.1f, m_paintRadius * brushRadiusScale * m_paintStrokeSpacing);
-                if (glm::distance(xz, m_paintLast) >= spacing) {
-                    if (m_landscape.loaded() && TerrainGroupOf(m_selected) == UINT32_MAX)
-                        SculptTerrain(
-                            hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
-                    else {
-                        glm::vec3 origin;
-                        auto ray = MouseRay(brushPointer.x,
-                                            brushPointer.y,
-                                            {uint32_t(brushVp.rect.w), uint32_t(brushVp.rect.h)},
-                                            brushVp.viewProj,
-                                            origin);
-                        PaintTerrainAt(
-                            origin, ray, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
-                    }
-                    m_paintLast = xz;
-                }
+                StampTerrainHit(TerrainGroupOf(m_selected),
+                                xz,
+                                m_paintLast,
+                                brushStrengthScale,
+                                brushRadiusScale,
+                                brushPointer.eraser,
+                                hit.y);
             }
+        } else if (m_brushPressed && m_tool == Tool::Sculpt) {
+            // Resume with a fresh dab instead of carving across a missed ray.
+            m_paintLast = glm::vec2(-1e9f);
         }
         if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
             if (m_tool == Tool::Channels)

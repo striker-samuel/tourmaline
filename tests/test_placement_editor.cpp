@@ -12,6 +12,7 @@
 #include <iostream>
 #include <string>
 
+#include "editor_commands.h"
 #include "editor_placement.h"
 #include "editor_surface_brush.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -334,6 +335,10 @@ void TestTerrain() {
 void TestUndo() {
     EditorDoc ed;
     const uint64_t gid = ed.addGraph("Undo");
+    PaintStamp stamp;
+    stamp.tip.alpha = std::make_shared<tour::brush::Alpha>();
+    stamp.tip.angle = -20;
+    ed.paintStamps[gid] = {stamp, stamp};
     ed.pushUndo(); // baseline
     GraphDoc* g = ed.current();
     Check(g && g->nodes.size() == 7, "pe.undo.baseline");
@@ -342,6 +347,10 @@ void TestUndo() {
     Check(ed.current()->nodes.size() == 8, "pe.undo.added");
     Check(ed.undo(), "pe.undo.steps-back");
     Check(ed.current()->nodes.size() == 7, "pe.undo.restored");
+    Check(ed.paintStamps[gid].size() == 2 && ed.paintStamps[gid][1].tip.angle == -20 &&
+              ed.paintStamps[gid][0].tip.alpha &&
+              ed.paintStamps[gid][1].tip.alpha == ed.paintStamps[gid][0].tip.alpha,
+          "pe.undo.alpha");
     Check(ed.current()->find(extra) == nullptr, "pe.undo.node-gone");
     Check(ed.redo(), "pe.undo.steps-forward");
     Check(ed.current()->nodes.size() == 8, "pe.undo.redone");
@@ -436,7 +445,27 @@ void TestSurfaceBrush() {
     Check(!AppendWorldHit(capped, glm::vec3(1), parent), "pe.surface.capacity-limit");
 }
 
+void TestLongTerrainStroke() {
+    using namespace editor;
+    std::vector<EditCmd> log(1);
+    log[0].verb = EditVerb::CreateTerrain;
+    for (size_t i = 0; i < kUndoLimit + 2; ++i) {
+        auto& cmd = log.emplace_back();
+        cmd.verb = EditVerb::TerrainPaint;
+        cmd.terrainOp = "rake";
+        cmd.terrainBefore = {1};
+        ExpireUndo(log.data(), log.size());
+    }
+    Check(log.front().verb == EditVerb::CreateTerrain && log[1].terrainOp == "rake" &&
+              log[1].terrainBefore.empty() && !log.back().terrainBefore.empty(),
+          "long stroke keeps create and stamps, releases expired patches");
+    Check(UndoableCount(log.data(), log.size()) == kUndoLimit &&
+              UndoableCount(log.data(), log.size() - kUndoLimit) == 0,
+          "long stroke undo boundary");
+}
+
 int main() {
+    TestLongTerrainStroke();
     TestTypedGrid();
     TestPaintedCloudGraphDomain();
     TestSurfaceBrush();

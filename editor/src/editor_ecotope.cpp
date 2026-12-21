@@ -456,8 +456,10 @@ void Document::stroke(glm::vec2 p, const Brush& b) {
         const float distance = glm::length(d);
         toNext = std::min(toNext, step);
         if (distance > 0) {
+            Brush oriented = b;
+            oriented.tip = b.tip.oriented(d.x, d.y);
             for (; toNext <= distance; toNext += step)
-                dab(*anchor + (toNext / distance) * d, b);
+                dab(*anchor + (toNext / distance) * d, oriented);
             toNext -= distance;
         }
     }
@@ -465,6 +467,7 @@ void Document::stroke(glm::vec2 p, const Brush& b) {
 }
 
 void Document::dab(glm::vec2 center, const Brush& b) {
+    const tour::brush::TipSampler sampler(b.tip);
     const auto& c = b.channels;
     if (!c.valid() ||
         (b.mode == Mode::Paint && c.ecotope > 0 &&
@@ -576,7 +579,9 @@ void Document::dab(glm::vec2 center, const Brush& b) {
             }
             const float falloff =
                 b.hardness >= 1 ? 1.f : 1.f - glm::smoothstep(b.hardness, 1.f, distance);
-            const float amount = glm::clamp(b.flow * falloff, 0.f, 1.f);
+            const auto local = (p - center) / radius;
+            const float amount =
+                glm::clamp(b.flow * falloff * sampler.weight(local.x, local.y), 0.f, 1.f);
             const auto strength = glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;
             auto mix = glm::mix(weights(pixel), target, strength);
             Pixel out = pixel;

@@ -3,6 +3,7 @@
 
 #pragma once
 #include "scene_terrain.h"
+#include <Engine/Placement/brush_tip.h>
 // Editor CRUD command stack (Maya-style): every scene edit is a command
 // with an exact inverse, giving unlimited undo/redo. The stack IS the
 // document: saving writes commands[0..cursor] to the .tour ASCII file
@@ -58,7 +59,7 @@ enum class EditVerb : uint8_t {
                               // it via tour kCreateTerrainRefBase (CreatedTerrainIndex).
     TerrainPaint,             // one height brush stamp on a created terrain group.
                               // c.node = group world id; terrainOp = "raise"|"lower"|
-                              // "flatten"|"smooth"; vec4 = (worldX, worldZ, radius,
+                              // "flatten"|"smooth"|"rake"; vec4 = (worldX, worldZ, radius,
                               // flattenTarget); number = strength. Exact undo rides
                               // the captured before-patch (terrainBefore + box).
     SetLightAttr,             // light property edit; c.node = light node (world),
@@ -275,7 +276,7 @@ struct EditCmd {
     glm::vec3 camRot{0.0f};     // local rotation degrees (editor convention)
     uint32_t camProjection = 0; // 0 = perspective, 1 = orthographic
     tour::PhysicalCamera camLens;
-    float camFovY = 50.0f;      // perspective vertical fov (deg)
+    float camFovY = 50.0f; // perspective vertical fov (deg)
     float camNear = 0.1f;
     float camFar = 1000.0f;
     float camOrthoHalfH = 10.0f; // ortho half-height (m)
@@ -355,7 +356,9 @@ struct EditCmd {
     // global-grid sample indices.
     std::vector<TerrainChange> landscapePatch;
     std::string terrainOp;
+    tour::brush::Tip terrainTip;
     std::vector<float> terrainBefore;
+    bool undoExpired = false;
     uint32_t terrainBoxX0 = 0, terrainBoxZ0 = 0;
     uint32_t terrainBoxW = 0, terrainBoxH = 0;
     // Delete payload: per-node scene-map links captured at first forward
@@ -376,6 +379,24 @@ struct EditCmd {
     // forward execution, reused by redos, restored exactly by undo.
     std::vector<uint32_t> delDrawItems;
 };
+
+// This log also defines the next .tour save. Evicting its first entry
+// after 300 dabs could delete the very createTerrain they all reference.
+// Keep forward commands and release old height patches as they age out.
+inline constexpr size_t kUndoLimit = 300;
+inline void ExpireUndo(EditCmd* history, size_t count) {
+    if (count > kUndoLimit) {
+        auto& old = history[count - kUndoLimit - 1];
+        old.undoExpired = true;
+        std::vector<float>().swap(old.terrainBefore);
+    }
+}
+inline size_t UndoableCount(const EditCmd* history, size_t cursor) {
+    size_t n = 0;
+    while (n < cursor && !history[cursor - 1 - n].undoExpired)
+        ++n;
+    return n;
+}
 
 class EditorApp; // command execution lives on the app (world access).
 

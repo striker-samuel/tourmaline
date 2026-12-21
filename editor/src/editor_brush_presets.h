@@ -4,6 +4,7 @@
 
 // Small, readable brush-preset assets shared by terrain sculpting and
 // PlacementGraph scatter authoring. No editor state or ImGui dependency.
+#include <Engine/Placement/brush_tip_io.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,6 +56,7 @@ inline constexpr PaintProperty paintProperties[] = {
 struct Preset {
     Kind kind = Kind::Terrain;
     WorldPaint channels;
+    tour::brush::Tip tip;
     float hardness = 0.5f;
     float low = -10000, high = 10000, slope = 90;
     bool filterHeight = false, filterSlope = false;
@@ -62,7 +64,7 @@ struct Preset {
     float radius = 8.0f;   // world-space metres
     float strength = 0.5f; // per-stamp sculpt delta / mask opacity
     float spacing = 0.5f;  // stroke spacing as fraction of radius
-    int operation = 0;     // terrain: raise/lower/flatten/smooth
+    int operation = 0;     // terrain: raise/lower/flatten/smooth/rake
     float density = 0.5f;  // scatter graph Density.value
     float minScale = 0.8f;
     float maxScale = 1.2f;
@@ -70,7 +72,7 @@ struct Preset {
 };
 
 inline bool Valid(const Preset& p) {
-    if (p.name.find_first_of("\r\n") != std::string::npos)
+    if (!p.tip.valid() || p.name.find_first_of("\r\n") != std::string::npos)
         return false;
     if (p.kind == Kind::WorldChannels)
         return !p.name.empty() && p.name.size() < 128 && p.radius > 0 && p.radius <= 40000 &&
@@ -81,7 +83,8 @@ inline bool Valid(const Preset& p) {
     return !p.name.empty() && p.name.size() < 128 && std::isfinite(p.radius) && p.radius >= 0.5f &&
            p.radius <= 256.0f && std::isfinite(p.strength) && p.strength >= 0.0f &&
            p.strength <= 64.0f && std::isfinite(p.spacing) && p.spacing >= 0.05f &&
-           p.spacing <= 2.0f && p.operation >= 0 && p.operation <= 3 && std::isfinite(p.density) &&
+           p.spacing <= 2.0f && p.operation >= 0 &&
+           p.operation <= (p.kind == Kind::Terrain ? 4 : 3) && std::isfinite(p.density) &&
            p.density >= 0.0f && p.density <= 1.0f && std::isfinite(p.minScale) &&
            p.minScale > 0.0f && p.minScale <= 32.0f && std::isfinite(p.maxScale) &&
            p.maxScale >= p.minScale && p.maxScale <= 32.0f && std::isfinite(p.minDistance) &&
@@ -126,7 +129,10 @@ inline bool Read(std::istream& in, Preset& out) {
                 p.strength = std::stof(val);
             else if (key == "spacing")
                 p.spacing = std::stof(val);
-            else if (key == "operation")
+            else if (key == "tip") {
+                if (!tour::brush::TipStream().decode(val, p.tip))
+                    return false;
+            } else if (key == "operation")
                 p.operation = std::stoi(val);
             else if (key == "ecotopeIndices") {
                 if (indices)
@@ -183,6 +189,8 @@ inline bool Read(std::istream& in, Preset& out) {
 }
 
 inline void Write(std::ostream& out, const Preset& p) {
+    if (p.tip.alpha || (p.kind == Kind::Terrain && p.operation == 4))
+        out << "tip=" << tour::brush::TipStream().encode(p.tip) << '\n';
     if (p.kind == Kind::WorldChannels) {
         const auto precision = out.precision();
         out << std::setprecision(9) << "version=1\nkind=world_channels\nname=" << p.name

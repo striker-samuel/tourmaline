@@ -163,7 +163,11 @@ bool EditorApp::FocusTerrain(int vp, float x, float y, float nearest) {
     return true;
 }
 
-void EditorApp::SculptTerrain(glm::vec3 hit, float strengthScale, float radiusScale, bool eraser) {
+void EditorApp::SculptTerrain(glm::vec3 hit,
+                              float strengthScale,
+                              float radiusScale,
+                              bool eraser,
+                              const tour::brush::Tip& tip) {
     auto& field = m_world->terrainSource.hfield;
     const auto& m = field.meta;
     const float pitch = m.hTileSize / m.hRes;
@@ -173,21 +177,27 @@ void EditorApp::SculptTerrain(glm::vec3 hit, float strengthScale, float radiusSc
     const int w = int(m_landscape.width);
     const glm::vec2 c = (glm::vec2(hit.x, hit.z) - glm::vec2(m.originX, m.originZ)) / pitch - .5f;
     const float r = radius / pitch;
-    if (m_paintLast.x < -1e8f)
+    const bool first = m_paintLast.x < -1e8f;
+    if (first)
         m_landscape.flatten = hit.y;
+    const tour::brush::TipSampler sampler(tip);
     std::vector<std::pair<uint32_t, uint16_t>> stamp;
     auto height = [&](int x, int z) {
         return m.baseY + m.range * smvk::terrain::GlobalH01At(field, x, z);
     };
     for (int z = std::max(0, int(c.y - r)); z <= std::min(w - 1, int(c.y + r)); ++z)
         for (int x = std::max(0, int(c.x - r)); x <= std::min(w - 1, int(c.x + r)); ++x) {
-            const float distance = glm::length(glm::vec2(x, z) - c) / r;
+            const glm::vec2 offset = (glm::vec2(x, z) - c) / r;
+            const float distance = glm::length(offset);
             if (distance >= 1)
                 continue;
-            const float weight = 1.f - glm::smoothstep(0.f, 1.f, distance);
+            const float weight = (1.f - glm::smoothstep(0.f, 1.f, distance)) *
+                                 sampler.weight(offset.x, offset.y, op == 4);
+            if (weight == 0)
+                continue;
             float h = height(x, z);
-            if (op < 2)
-                h += (op == 0 ? 1.f : -1.f) * weight * strength;
+            if (op < 2 || op == 4)
+                h += (op == 0 || (op == 4 && eraser) ? 1.f : -1.f) * weight * strength;
             else {
                 const float target = op == 2 ? m_landscape.flatten
                                              : (height(x + 1, z) + height(x - 1, z) +

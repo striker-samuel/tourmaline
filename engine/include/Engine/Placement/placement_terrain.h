@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/Placement/brush_tip.h>
 #include <Engine/WorldPartition/ChannelResolution.h>
 // Procedural terrain: analytic heightfield shared by the placement Terrain
 // domain, the editor Create > Terrain flow, and the cooker (all three
@@ -104,6 +105,7 @@ enum class TerrainBrushOp : uint8_t {
     Lower = 1,
     Flatten = 2, // pull towards `target` height
     Smooth = 3,  // 3x3 box blur
+    Rake = 4,    // parallel grooves along the stroke
 };
 
 // Applies one brush stamp at WORLD XZ to the global grid. Falloff is a
@@ -115,7 +117,8 @@ void TerrainBrushStamp(TerrainGroupData& g,
                        float wz,
                        float radius,
                        float strength,
-                       float target);
+                       float target,
+                       const brush::Tip& tip = {});
 
 // Inclusive sample-box of a stamp (for before-patch capture): clamped to
 // the grid, rounded outward so undo restores every touched sample.

@@ -5,6 +5,7 @@
 // See Engine/Asset/tour.h for the format contract.
 
 #include <Engine/Asset/tour.h>
+#include <Engine/Placement/brush_tip_io.h>
 #include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 
 #include <algorithm>
@@ -20,7 +21,6 @@
 #include <limits>
 #include <random>
 #include <regex>
-#include <set>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -225,7 +225,10 @@ static bool IsLogicalNodeVerb(Verb v) {
     return IsGenericNodeVerb(v) || IsAttrNodeVerb(v);
 }
 
-static void WriteCommandLine(std::ostream& f, const Command& c, const char* indent) {
+static void WriteCommandLine(std::ostream& f,
+                             const Command& c,
+                             const char* indent,
+                             brush::TipStream& tips) {
     // The GI bake unit hash folds the authored OBB's full float matrix
     // bitwise. Default stream precision (6 significant digits) loses
     // float bits at SaveTour, so the pak's replayed-volume hash differed
@@ -659,6 +662,8 @@ static void WriteCommandLine(std::ostream& f, const Command& c, const char* inde
         f << "terrainPaint -ref " << (c.node & ~kCreateTerrainRefBase) << " -at " << c.text
           << " -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z << " " << c.vec4.w << " -v "
           << c.number;
+        if (c.terrainTip.alpha || c.text == "rake")
+            f << " -pattern " << Quote(tips.encode(c.terrainTip));
         break;
     }
     case Verb::SetLightAttr: {
@@ -1273,12 +1278,13 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
         }
         return -1;
     };
+    brush::TipStream tips;
     std::vector<char> cmdConsumed(doc.commands.size(), 0);
     for (size_t i = 0; i < doc.commands.size(); ++i) {
         if (cmdConsumed[i])
             continue;
         const Command& c = doc.commands[i];
-        WriteCommandLine(f, c, "");
+        WriteCommandLine(f, c, "", tips);
         const int family = createFamily(c);
         if (family < 0)
             continue;
@@ -1320,7 +1326,7 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
                  (d.node & kCreateAudioRoomRefBase) != 0 &&
                  (d.node & ~kCreateAudioRoomRefBase) == k && d.text != "givolume");
             if (child) {
-                WriteCommandLine(f, d, "\t");
+                WriteCommandLine(f, d, "\t", tips);
                 cmdConsumed[j] = 1;
             }
         }
@@ -1727,6 +1733,7 @@ bool LoadTourFromString(const std::string& text,
         if (warnings)
             warnings->push_back(w);
     };
+    brush::TipStream tips;
     std::istringstream f(text);
     int lineNo = 0;
     std::string line;
@@ -2855,7 +2862,7 @@ bool LoadTourFromString(const std::string& text,
         } else if (effVerb == "terrainPaint" && fl.hasRef && fl.hasAt && fl.t.size() >= 4 &&
                    fl.hasV) {
             // -t packs: worldX worldZ radius flattenTarget; -v = strength.
-            static const char* kOps[] = {"raise", "lower", "flatten", "smooth"};
+            static const char* kOps[] = {"raise", "lower", "flatten", "smooth", "rake"};
             bool known = false;
             for (const char* a : kOps)
                 if (fl.at == a) {
@@ -2864,7 +2871,7 @@ bool LoadTourFromString(const std::string& text,
                 }
             if (!known) {
                 err = "line " + std::to_string(lineNo) +
-                      ": terrainPaint wants -at raise|lower|flatten|smooth";
+                      ": terrainPaint wants -at raise|lower|flatten|smooth|rake";
                 return false;
             }
             double v[4] = {};
@@ -2876,6 +2883,10 @@ bool LoadTourFromString(const std::string& text,
             double strength = 0.0;
             if (!ParseDouble(fl.v, strength)) {
                 err = "line " + std::to_string(lineNo) + ": bad terrainPaint strength";
+                return false;
+            }
+            if (fl.hasPattern && !tips.decode(fl.pattern, c.terrainTip)) {
+                err = "line " + std::to_string(lineNo) + ": invalid terrain brush pattern";
                 return false;
             }
             c.verb = Verb::TerrainPaint;
@@ -4229,14 +4240,12 @@ bool ApplyTourToCluster(WorldPage& cluster,
     std::vector<uint32_t> createdTerrains;
     // Live terrain group state during replay: heights bake through every
     // terrainPaint stamp; tile meshes upload from the FINAL grid in the
-    // post-loop pass below (dirty = tiles touched by stamps; a group with
-    // no stamps uploads every tile once).
+    // post-loop pass below.
     struct TourTerrainGroup {
         tour::TerrainGroupData data;
         uint32_t groupNode = 0;
         uint32_t material = 0;
         std::vector<uint32_t> tileNodes; // [tz * tilesX + tx]
-        std::set<uint32_t> dirty;        // packed tx | (tz << 16)
     };
     std::vector<TourTerrainGroup> terrainGroups;
     auto resolveNode = [&](uint32_t n, const Command& c, uint32_t& out) {
@@ -5251,7 +5260,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         case Verb::TerrainPaint: {
             // One brush stamp onto a created terrain group's global grid.
-            // Meshes upload in the post-loop pass (tiles marked dirty).
+            // Meshes upload once in the post-loop pass.
             const uint32_t k = c.node & ~kCreateTerrainRefBase;
             if ((c.node & kCreateTerrainRefBase) == 0 || k >= terrainGroups.size()) {
                 if (err)
@@ -5270,9 +5279,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 op = tour::TerrainBrushOp::Flatten;
             else if (c.text == "smooth")
                 op = tour::TerrainBrushOp::Smooth;
+            else if (c.text == "rake")
+                op = tour::TerrainBrushOp::Rake;
             else {
                 if (err)
-                    *err = "tour: terrainPaint wants -at raise|lower|flatten|smooth";
+                    *err = "tour: terrainPaint wants -at raise|lower|flatten|smooth|rake";
                 return false;
             }
             // -t packs: worldX worldZ radius strength target.
@@ -5282,22 +5293,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                                     float(c.vec4.y),
                                     float(c.vec4.z),
                                     float(c.number),
-                                    float(c.vec4.w));
-            // Mark the touched tiles dirty.
-            uint32_t x0, x1, z0, z1;
-            tour::TerrainBrushBox(
-                state.data, float(c.vec4.x), float(c.vec4.y), float(c.vec4.z), x0, x1, z0, z1);
-            std::vector<uint32_t> touched;
-            tour::TerrainBrushTouchedTiles(x0,
-                                           x1,
-                                           z0,
-                                           z1,
-                                           state.data.heights.width,
-                                           state.data.tilesX,
-                                           state.data.tilesZ,
-                                           touched);
-            for (uint32_t t : touched)
-                state.dirty.insert(t);
+                                    float(c.vec4.w),
+                                    c.terrainTip);
             break;
         }
         case Verb::SetLightAttr: {
@@ -5697,16 +5694,13 @@ bool ApplyTourToCluster(WorldPage& cluster,
     }
     // Terrain tile upload pass: every group's heights are final now (all
     // terrainPaint stamps applied); meshes must come from the baked grid.
-    // Groups with no stamps upload every tile; painted groups upload the
-    // dirty set only (identical result — unpainted tiles already match).
+    // Replay created only the tile nodes. A localized stroke must also
+    // leave the untouched tiles visible, so upload every tile once.
     for (TourTerrainGroup& state : terrainGroups) {
         const uint32_t tX = state.data.tilesX;
         const uint32_t tZ = state.data.tilesZ;
         for (uint32_t tz = 0; tz < tZ; ++tz)
             for (uint32_t tx = 0; tx < tX; ++tx) {
-                const uint32_t packed = tx | (tz << 16);
-                if (!state.dirty.empty() && !state.dirty.contains(packed))
-                    continue;
                 tour::MeshData upload;
                 if (!tour::BuildTerrainTileUpload(state.data, tx, tz, upload)) {
                     if (strict) {

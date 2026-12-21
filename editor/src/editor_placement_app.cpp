@@ -6,6 +6,7 @@
 
 #include "editor_app.h"
 #include "editor_placement.h"
+#include <Engine/Placement/brush_tip_io.h>
 
 #include <algorithm>
 #include <chrono>
@@ -249,11 +250,15 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
     }
     if (m_scatterPaintLast.x < -1e8f)
         m_placement.pushUndo(); // one history item per continuous brush stroke
-    strokes.push_back(PaintStamp{hit.x,
-                                 hit.z,
-                                 std::clamp(m_scatterBrushRadius * radiusScale, 0.5f, 256.0f),
-                                 std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
-                                 m_eraseScatter || penEraser});
+    strokes.push_back(PaintStamp{
+        hit.x,
+        hit.z,
+        std::clamp(m_scatterBrushRadius * radiusScale, 0.5f, 256.0f),
+        std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
+        m_eraseScatter || penEraser,
+        m_scatterPaintLast.x < -1e8f
+            ? m_scatterTip
+            : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x, hit.z - m_scatterPaintLast.y)});
     m_scatterStrokeDirty = true;
     MarkPlacementDirty();
     return true;
@@ -294,6 +299,7 @@ static void BuildScatterPaintMask(tour::EcotopeMaskData& mask,
     mask.spacing = glm::max(extent, glm::vec2(1.0f)) / 255.0f;
     mask.weights.assign(size_t(mask.width) * mask.height, 0.0f);
     for (const auto& stamp : stamps) {
+        const tour::brush::TipSampler sampler(stamp.tip);
         const float cx = (stamp.x - origin.x) / mask.spacing.x;
         const float cz = (stamp.z - origin.y) / mask.spacing.y;
         const float rx = stamp.radius / mask.spacing.x;
@@ -310,7 +316,8 @@ static void BuildScatterPaintMask(tour::EcotopeMaskData& mask,
                     std::clamp(1.0f - std::sqrt(dx * dx + dz * dz) / std::max(stamp.radius, 0.001f),
                                0.0f,
                                1.0f);
-                const float w = stamp.opacity * t * t * (3.0f - 2.0f * t);
+                const float w = stamp.opacity * t * t * (3.0f - 2.0f * t) *
+                                sampler.weight(dx / stamp.radius, dz / stamp.radius);
                 float& value = mask.weights[size_t(z) * mask.width + size_t(x)];
                 value = std::clamp(value + (stamp.erase ? -w : w), 0.0f, 1.0f);
             }
@@ -547,6 +554,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
         for (const auto& [lid, l] : g.links)
             put(base + ".link." + std::to_string(lid), SerializeLink(l));
     }
+    tour::brush::TipStream tips;
     for (const auto& [gid, stamps] : m_placement.paintStamps) {
         const std::string base = "place.paint." + std::to_string(gid) + ".";
         for (size_t i = 0; i < stamps.size(); ++i) {
@@ -560,7 +568,8 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
                           (double)stamp.radius,
                           (double)stamp.opacity,
                           stamp.erase ? 1 : 0);
-            put(base + std::to_string(i), value);
+            put(base + std::to_string(i),
+                stamp.tip.alpha ? value + (" " + tips.encode(stamp.tip)) : std::string(value));
         }
     }
     SaveSurfaceBrushToDoc(doc);
@@ -577,6 +586,7 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
         GraphDoc g;
         std::unordered_map<uint32_t, std::pair<float, float>> pos;
     };
+    tour::brush::TipStream tips;
     std::map<uint64_t, Acc> acc;
     auto gidOf = [](const std::string& key, size_t prefix, uint64_t& gid, std::string& rest) {
         const size_t dot = key.find('.', prefix);
@@ -638,6 +648,11 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
                 stamp.radius >= 0.5f && stamp.radius <= 256.0f && std::isfinite(stamp.opacity) &&
                 stamp.opacity >= 0.0f && stamp.opacity <= 1.0f &&
                 m_placement.paintStamps[gid].size() < 8192) {
+                std::string pattern;
+                if (std::getline(in >> std::ws, pattern) && !tips.decode(pattern, stamp.tip)) {
+                    Log("Invalid scatter brush alpha in " + key);
+                    continue;
+                }
                 stamp.erase = erase != 0;
                 m_placement.paintStamps[gid].push_back(stamp);
             }

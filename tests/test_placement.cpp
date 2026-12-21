@@ -2533,6 +2533,29 @@ void TestTerrainBrush() {
     g.heights.origin = glm::vec3(0, 0, 0);
     g.heights.spacing = glm::vec2(1.0f, 1.0f);
     g.heights.heights.assign(65 * 65, 0.0f);
+    {
+        auto field = g;
+        tour::brush::Tip tip;
+        auto alpha = std::make_shared<tour::brush::Alpha>();
+        tip.alpha = alpha;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        Check(field.heights.heights == g.heights.heights, "black alpha protects all heights");
+        tip.invert = true;
+        TerrainBrushStamp(field, TerrainBrushOp::Rake, 32, 32, 10, 1, 0, tip);
+        auto at = [&](int x, int z) { return field.heights.heights[(32 + z) * 65 + 32 + x]; };
+        Check(at(0, 0) == -1 && at(2, 0) < 0 && at(0, 2) == 0 && at(0, 4) < 0,
+              "rake cuts parallel tracks with untouched gaps");
+        field = g;
+        TerrainBrushStamp(field, TerrainBrushOp::Rake, 32, 32, 10, 1, 0, tip.oriented(0, 1));
+        Check(at(2, 0) == 0 && at(0, 2) < 0, "rake rotates with stroke");
+        tip.follow = false;
+        Check(tip.oriented(0, 1).angle == 0, "fixed rotation ignores direction");
+        for (int i = 0; i < alpha->side * alpha->side; ++i)
+            alpha->pixels[i] = i % alpha->side < alpha->side / 2 ? 0 : 255;
+        Check(alpha->sample(-.5f, 0) == 0 && alpha->sample(.5f, 0) == 1 &&
+                  alpha->sample(0, 0) == .5f,
+              "bilinear mask sampling");
+    }
     // Raise at center: center rises by strength, far samples untouched.
     ::tour::TerrainBrushStamp(g, ::tour::TerrainBrushOp::Raise, 32.0f, 32.0f, 4.0f, 1.0f, 0.0f);
     Check(g.heights.heights[32 * 65 + 32] == 1.0f, "place.brush.raise-center");

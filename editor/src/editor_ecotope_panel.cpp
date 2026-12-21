@@ -3,6 +3,7 @@
 
 #include "editor_ecotope_panel.h"
 #include "editor_brush_presets.h"
+#include "editor_brush_tip_ui.h"
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
@@ -439,6 +440,7 @@ void Panel::presets() {
                 std::snprintf(presetName, sizeof(presetName), "%s", name.c_str());
                 brush.mode = Mode(p.operation);
                 brush.channels = p.channels;
+                brush.tip = p.tip;
                 sampleOnClick = false;
                 brush.radius = std::max(doc->pitch(), p.radius);
                 brush.flow = p.strength;
@@ -502,6 +504,7 @@ void Panel::presets() {
             p.name = presetName;
             p.operation = int(brush.mode);
             p.channels = brush.channels;
+            p.tip = brush.tip;
             p.hardness = brush.hardness;
             p.radius = brush.radius;
             p.strength = brush.flow;
@@ -657,6 +660,7 @@ void Panel::controls() {
                        "%.2f",
                        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Flow", &brush.flow, 0.01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    editor::brush::DrawTipControls(brush.tip, false);
     ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::TreeNode("Spacing, terrain filters and overlay")) {
         ImGui::SliderFloat(

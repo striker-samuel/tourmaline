@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/Placement/brush_tip.h>
 // PlacementGraph editor: Clarisse-style graph authoring for the engine's
 // procedural placement system (CPU oracle + GPU runtime).
 //
@@ -264,6 +265,7 @@ struct PaintStamp {
     float x = 0.0f, z = 0.0f;
     float radius = 8.0f, opacity = 0.5f;
     bool erase = false;
+    tour::brush::Tip tip;
 };
 struct PreviewCache {
     bool dirty = true;

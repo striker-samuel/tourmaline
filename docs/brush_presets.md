@@ -19,13 +19,42 @@ Density and coverage have their own targets and strengths.
 ## Terrain sculpting
 
 Select a terrain group or tile; in the inspector enable **Paint mode**.
-Pick a terrain preset, or adjust **Brush** (Raise/Lower/Flatten/Smooth),
+Pick a terrain preset, or adjust **Brush** (Raise/Lower/Flatten/Smooth/Rake),
 **Radius**, **Strength**, and **Stroke spacing**. Hold the mouse or pen
 in a 3D viewport to stamp along the terrain. Pen pressure can scale brush
 strength and radius independently. Spacing is a *fraction of the radius* (0.2
 gives closer stamps than 0.5). The world-space outline indicates the
 brush footprint. Each stamp uses the existing undoable `terrainPaint`
 command and the existing deterministic terrain replay.
+
+## Rake and alpha masks
+
+Pick **Rake** in the terrain inspector or world map, or load the Rake
+preset. Drag to carve parallel grooves. **Teeth** sets the number of tracks
+across the brush and **Tooth width** sets the fraction of each track that
+cuts the surface. The pen eraser raises ridges. Use a larger radius or a
+denser terrain grid if the grooves are finer than the terrain samples.
+
+Choose **Import alpha** on a terrain, point-scatter or world-channel brush.
+A square grayscale PNG works well. The editor multiplies luminance by image
+opacity and resamples it to a 64 by 64 mask. White applies the full brush,
+gray attenuates it, and black protects the surface. The mask multiplies the
+existing radial falloff and pen pressure. The preview shows the tip before
+that falloff. Use **Invert alpha** to swap light and dark or **Clear alpha**
+to return to the unmasked brush.
+
+**Rotation** is measured from world +X towards +Z. With **Follow stroke**
+on, the rotation is relative to the drag direction after the initial dab.
+Turn it off for a fixed stamp. Each terrain dab keeps its own direction
+and can be undone separately. The latest 300 commands are undoable.
+Older dabs still contribute to the saved terrain.
+
+Presets embed the mask. The optional `tip` field stores rotation, tooth
+count, width, invert, follow and the mask bytes in hexadecimal. A dash
+means no image. The terrain `-pattern` argument and scatter stamp records
+use the same format, with `=` reusing the last image in that sequence.
+Opening a scene or replaying a terrain cook needs no source image.
+World-channel painting writes the resulting pixels into the terrain masks.
 
 ## Point-scatter density painting
 
@@ -79,7 +108,7 @@ minDistance=0
 
 `kind` is `terrain` or `scatter`. Fields are validated before a
 preset applies. For terrain `operation` is 0 Raise, 1 Lower, 2 Flatten,
-3 Smooth. For scatter, `density` controls the graph Density node,
+3 Smooth and 4 Rake. For scatter, `density` controls the graph Density node,
 `minScale/maxScale` control the Transform node and `minDistance`
 controls the Spacing node. Other fields describe the brush shape.
 There is one editable file per named preset.

@@ -1729,6 +1729,7 @@ add_test(NAME shape_scene_tests COMMAND ShapeSceneTests)
 # Reusable terrain / scatter brush asset serialization, no GPU dependency.
 add_executable(BrushPresetTests test_brush_presets.cpp)
 target_include_directories(BrushPresetTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/engine/include
     ${CMAKE_SOURCE_DIR}/editor/src
 )
 set_target_properties(BrushPresetTests PROPERTIES
