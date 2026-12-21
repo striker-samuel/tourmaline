@@ -8,12 +8,6 @@ Keep the engine's HLSL 2021 toolchain, Vulkan binding numbers, draw IDs,
 record formats and render-graph ownership. The library must work with existing
 passes. Adding a helper must never add a device requirement to an unrelated pass.
 
-[DevSH's overview of Nabla](https://www.devsh.eu/nabla) and its
-[public project description](https://github.com/Devsh-Graphics-Programming/Nabla)
-identify useful goals for shared host/device tests, reflection and generic
-algorithms. This is an independent Tourmaline design. It uses no Nabla
-source, dependency or compatibility layer.
-
 ## 1. Share scalar decisions across host and device
 
 Count and scatter must accept exactly the same draws. Drift produces
