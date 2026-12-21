@@ -965,7 +965,7 @@ class EditorApp : public tour::App {
     // Undo stack (the document; saved to .tour).
     std::vector<EditCmd> m_history;
     size_t m_historyCursor = 0; // next redo index (commands[cursor..] = redo)
-    static constexpr size_t kHistoryCap = 300;
+    void AppendHistory(EditCmd&& c);
     // True while a tour doc is being replayed (LoadTour/OpenTourFile):
     // ExecCreateLight records live ids into m_tourCreatedNodes then.
     bool m_replayingTour = false;
@@ -1059,7 +1059,7 @@ class EditorApp : public tour::App {
                              uint32_t z1);
     // TerrainPaint execution (ExecCmd cases): stamp + tile rebuild.
     // Forward captures the before-patch on first execution (redos reuse).
-    void ExecTerrainPaint(EditCmd& c);
+    void ExecTerrainPaint(EditCmd& c, bool rebuild = true);
     void ExecUnterrainPaint(EditCmd& c);
     // Creation-order index of a live created light (-1 when the node is
     // not a history create): the -ref value CmdToTour emits.
@@ -1357,7 +1357,7 @@ class EditorApp : public tour::App {
     // (group or any tile selects it) instead of picking. One stamp per
     // click; drag stamps at radius-spaced intervals.
     bool m_paintTerrain = false;
-    int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth
+    int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
@@ -1399,11 +1399,13 @@ class EditorApp : public tour::App {
     // Shared .brushpreset asset picker for sculpting and PlacementGraph.
     void DrawBrushPresetControls(bool scatter);
     glm::vec2 m_paintLast{-1e9f, -1e9f}; // world XZ of last drag stamp
-    bool PaintTerrainAt(const glm::vec3& origin,
-                        const glm::vec3& dir,
-                        float strengthScale = 1.0f,
-                        float radiusScale = 1.0f,
-                        bool penEraser = false);
+    tour::brush::Tip m_terrainTip, m_scatterTip;
+    void StampTerrainHit(uint32_t group,
+                         glm::vec2 hit,
+                         glm::vec2& last,
+                         float strengthScale,
+                         float radiusScale,
+                         bool penEraser);
     // ---- material editor (right-dock tab) ----
     // Lists materials + their textures; textures can be added as file
     // path refs (KTX2 loaded into the cluster texture pool, path kept

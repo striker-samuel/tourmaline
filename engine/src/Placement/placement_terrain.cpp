@@ -191,7 +191,9 @@ void TerrainBrushStamp(TerrainGroupData& g,
                        float wz,
                        float radius,
                        float strength,
-                       float target) {
+                       float target,
+                       const brush::Tip& tip) {
+    const brush::TipSampler sampler(tip);
     HeightfieldData& hf = g.heights;
     const uint32_t res = hf.width;
     const float sp = hf.spacing.x;
@@ -215,12 +217,16 @@ void TerrainBrushStamp(TerrainGroupData& g,
                 continue;
             // Smoothstep falloff 1 -> 0 across the brush.
             const float t = 1.0f - dist / r;
-            const float f = t * t * (3.0f - 2.0f * t);
+            const float f = t * t * (3.0f - 2.0f * t) *
+                            sampler.weight(dx / r, dz / r, op == TerrainBrushOp::Rake);
+            if (f == 0)
+                continue;
             float& h = hf.heights[(size_t)z * res + x];
             switch (op) {
             case TerrainBrushOp::Raise:
                 h += amount * f;
                 break;
+            case TerrainBrushOp::Rake:
             case TerrainBrushOp::Lower:
                 h -= amount * f;
                 break;

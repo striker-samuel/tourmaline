@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
 #include <Engine/ImGui/world_map_canvas.h>
 #include <chrono>
@@ -13,6 +14,9 @@
 #include <stb_image_write.h>
 
 namespace editor {
+bool NativeOpenFile(std::string&, bool, bool) {
+    return false;
+}
 bool NativePickFolder(std::string&) {
     return false;
 }
@@ -40,6 +44,17 @@ void fixture(const fs::path& dir) {
     for (int i = 0; i < 1024 * 1024; ++i)
         height[i] = {uint8_t(i % 1024 / 256), uint8_t(i % 256), 0, 255};
     write("h_00_00", 1024, height);
+    write("alpha",
+          2,
+          {Pixel(255, 255, 255, 0),
+           Pixel(255, 255, 255, 255),
+           Pixel(0, 0, 0, 255),
+           Pixel(255, 255, 255, 128)});
+    tour::brush::Tip tip;
+    check(editor::brush::ImportAlpha((dir / "alpha.png").string(), tip) &&
+              tip.alpha->sample(-1, -1) == 0 && tip.alpha->sample(1, -1) == 1 &&
+              tip.alpha->sample(-1, 1) == 0 && tip.alpha->sample(1, 1) == 128.f / 255.f,
+          "import PNG luminance and transparency");
     std::vector<Pixel> m(256 * 256, Pixel(0, 77, 0, 255));
     m[0].a = 0;
     for (int i = 0; i < 4; ++i)

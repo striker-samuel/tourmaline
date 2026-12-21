@@ -76,6 +76,7 @@
 #include <glm/glm.hpp>
 
 #include <Engine/Asset/meshlet.h> // kMeshletMaxVertices/Triangles (the engine meshlet canon)
+#include <Engine/Placement/brush_tip.h>
 #include <Engine/Scene/node_plugs.h>
 #include <Engine/Scene/scene.h> // ::tour::SceneExportSettings (the export-settings node payload)
 
@@ -213,9 +214,9 @@ enum class Verb : uint8_t {
                          // number = noise seed; material = cluster material pool
                          // index; node2 = tilesX | (tilesZ << 16) (tile split)
     TerrainPaint,        // node = kCreateTerrainRefBase | k (k-th createTerrain);
-                         // text = op ("raise","lower","flatten","smooth"); vec4 =
+                         // text = raise/lower/flatten/smooth/rake; vec4 =
                          // (worldX, worldZ, radius, flattenTarget); number =
-                         // strength (m for raise/lower, 0..1 blend otherwise)
+                         // strength (m for raise/lower/rake, 0..1 blend otherwise)
     Delete,              // Maya delete: file-stable node identity —
                          // uuid PRIMARY (see SetUuid), name secondary,
                          // numeric id as legacy fallback/disambiguator:
@@ -530,6 +531,7 @@ struct Command {
                                       // "givolume", "cubemap", "camera",
                                       // "exportSettings", "material", "file",
                                       // "image")
+    brush::Tip terrainTip;
 };
 
 // SetLightAttr addressing for lights created by an earlier CreateLight

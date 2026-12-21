@@ -797,7 +797,7 @@ void EditorApp::DrawInspector() {
             }
             attr::Enum("Brush",
                        &m_paintOp,
-                       "Raise\0Lower\0Flatten\0Smooth\0",
+                       "Raise\0Lower\0Flatten\0Smooth\0Rake\0",
                        "The height paint operation");
             attr::Float(
                 "Radius", &m_paintRadius, 0.25f, 0.5f, 256.0f, "%.1f", "The brush radius (m)");

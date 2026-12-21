@@ -3764,28 +3764,14 @@ void EditorApp::Do(EditCmd c) {
     // feedback the gesture-driven UI owes; the status bar is a look-
     // away surface, the stage is where the eyes are).
     ShowVerbToast(c);
-    if (c.verb == EditVerb::SetVisibility)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Visibility);
-    else if (c.verb == EditVerb::AssignMaterial)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Material);
-    else if (c.verb == EditVerb::SetNoLightmap)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::NoLightmap);
-    else if (c.verb == EditVerb::SetLightmap)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::Lightmap);
-    else if (c.verb == EditVerb::SetDitherCloseup)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::DitherCloseup);
-    else if (c.verb == EditVerb::SetIgnoreSdfBake)
-        NoteLocalOverrideWritten(c.node, tour::OverrideAttr::IgnoreSdfBake);
+    PushDone(std::move(c));
+}
+
+void EditorApp::AppendHistory(EditCmd&& c) {
     m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
-    m_history.push_back(c);
+    m_history.push_back(std::move(c));
     m_historyCursor = m_history.size();
-    while (m_history.size() > kHistoryCap) {
-        m_history.erase(m_history.begin());
-        --m_historyCursor;
-    }
-    InvalidateBakeForEdit(c);
-    RecordSceneChange(c);
-    AutosaveTour();
+    ExpireUndo(m_history.data(), m_historyCursor);
 }
 
 void EditorApp::PushDone(EditCmd c) {
@@ -3802,20 +3788,14 @@ void EditorApp::PushDone(EditCmd c) {
         NoteLocalOverrideWritten(c.node, tour::OverrideAttr::DitherCloseup);
     else if (c.verb == EditVerb::SetIgnoreSdfBake)
         NoteLocalOverrideWritten(c.node, tour::OverrideAttr::IgnoreSdfBake);
-    m_history.erase(m_history.begin() + m_historyCursor, m_history.end());
-    m_history.push_back(c);
-    m_historyCursor = m_history.size();
-    while (m_history.size() > kHistoryCap) {
-        m_history.erase(m_history.begin());
-        --m_historyCursor;
-    }
-    InvalidateBakeForEdit(c);
-    RecordSceneChange(c);
+    AppendHistory(std::move(c));
+    InvalidateBakeForEdit(m_history.back());
+    RecordSceneChange(m_history.back());
     AutosaveTour();
 }
 
 bool EditorApp::Undo() {
-    if (m_historyCursor == 0)
+    if (UndoDepth() == 0)
         return false;
     --m_historyCursor;
     ExecCmd(m_history[m_historyCursor], false);
@@ -4077,7 +4057,7 @@ size_t EditorApp::CoalesceHistory() {
 }
 
 size_t EditorApp::UndoDepth() const {
-    return m_historyCursor;
+    return UndoableCount(m_history.data(), m_historyCursor);
 }
 
 size_t EditorApp::RedoDepth() const {
@@ -4163,7 +4143,7 @@ static std::string VerbName(editor::EditVerb v) {
 }
 
 std::string EditorApp::UndoLabel() const {
-    if (m_historyCursor == 0)
+    if (UndoDepth() == 0)
         return "";
     const EditCmd& c = m_history[m_historyCursor - 1];
     char buf[128];
@@ -4604,6 +4584,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         out.verb = tour::Verb::TerrainPaint;
         out.node = tour::kCreateTerrainRefBase | uint32_t(k);
         out.text = c.terrainOp;
+        out.terrainTip = c.terrainTip;
         out.vec4 = c.vec4;     // (worldX, worldZ, radius, target)
         out.number = c.number; // strength
         return true;
@@ -6297,6 +6278,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.verb = EditVerb::TerrainPaint;
         out.node = app.m_tourCreatedTerrainNodes[k]; // group world id
         out.terrainOp = tc.text;
+        out.terrainTip = tc.terrainTip;
         out.vec4 = tc.vec4;     // (worldX, worldZ, radius, target)
         out.number = tc.number; // strength
         return true;
@@ -6882,7 +6864,7 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
             continue;
         }
         ExecCmd(c, true);
-        m_history.push_back(c);
+        AppendHistory(std::move(c));
         ++applied;
     }
     // Reuse the same binding resolver for tour replay and successful GI bakes.
@@ -7350,7 +7332,7 @@ void EditorApp::ExecUncreateTerrain(EditCmd& c) {
         "): hidden, ids kept stable (pool entries retained).");
 }
 
-void EditorApp::ExecTerrainPaint(EditCmd& c) {
+void EditorApp::ExecTerrainPaint(EditCmd& c, bool rebuild) {
     auto it = m_terrainGroups.find(c.node);
     if (it == m_terrainGroups.end() || it->second.deleted)
         return; // deleted group: its tiles don't draw — stamps are moot
@@ -7364,6 +7346,8 @@ void EditorApp::ExecTerrainPaint(EditCmd& c) {
         op = tour::TerrainBrushOp::Flatten;
     else if (c.terrainOp == "smooth")
         op = tour::TerrainBrushOp::Smooth;
+    else if (c.terrainOp == "rake")
+        op = tour::TerrainBrushOp::Rake;
     else
         return;
     // Capture the before-patch once (first forward exec); redos reuse it.
@@ -7374,7 +7358,10 @@ void EditorApp::ExecTerrainPaint(EditCmd& c) {
         c.terrainBoxX0 = x0;
         c.terrainBoxZ0 = z0;
     }
-    tour::TerrainBrushStamp(g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w);
+    tour::TerrainBrushStamp(
+        g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w, c.terrainTip);
+    if (!rebuild)
+        return;
     RebuildTerrainTiles(c.node,
                         c.terrainBoxX0,
                         c.terrainBoxX0 + c.terrainBoxW - 1,
@@ -7677,39 +7664,62 @@ uint32_t EditorApp::EnsureDefaultMaterial() {
     return worldIdx;
 }
 
-bool EditorApp::PaintTerrainAt(const glm::vec3& origin,
-                               const glm::vec3& dir,
-                               float strengthScale,
-                               float radiusScale,
-                               bool penEraser) {
-    const uint32_t group = TerrainGroupOf(m_selected);
-    if (group == UINT32_MAX)
-        return false;
+// Both map and viewport supply an already resolved world XZ hit. Keep the
+// last emitted position so frame rate does not set the tooth spacing.
+void EditorApp::StampTerrainHit(uint32_t group,
+                                glm::vec2 hit,
+                                glm::vec2& last,
+                                float strengthScale,
+                                float radiusScale,
+                                bool penEraser) {
     auto it = m_terrainGroups.find(group);
     if (it == m_terrainGroups.end())
-        return false;
-    // Ray against the group's global grid (world space).
-    float t = 0.0f;
-    if (!tour::TerrainRaycast(it->second.data.heights, origin, dir, 5000.0f, t))
-        return false;
-    const glm::vec3 hit = origin + dir * t;
-    int op = std::clamp(m_paintOp, 0, 3);
-    if (penEraser && op == 0)
-        op = 1;
-    else if (penEraser && op == 1)
-        op = 0;
-    static const char* kOps[] = {"raise", "lower", "flatten", "smooth"};
-    EditCmd c{};
-    c.verb = EditVerb::TerrainPaint;
-    c.node = group;
-    c.terrainOp = kOps[op];
-    c.vec4 = glm::vec4(hit.x, hit.z, m_paintRadius * std::clamp(radiusScale, 0.05f, 4.0f), 0.0f);
-    // Flatten pulls toward the height under the cursor (intuitive default).
-    if (op == 2)
-        c.vec4.w = it->second.data.heights.sampleHeight(hit.x, hit.z);
-    c.number = double(m_paintStrength * std::clamp(strengthScale, 0.0f, 4.0f));
-    Do(c);
-    return true;
+        return;
+    if (it->second.deleted)
+        return;
+    const bool first = last.x < -1e8f;
+    const glm::vec2 from = first ? hit : last;
+    const glm::vec2 delta = hit - from;
+    const float radius = m_paintRadius * radiusScale;
+    const float spacing = std::max(radius * m_paintStrokeSpacing, .1f);
+    const float distance = glm::length(delta);
+    if (!first && distance < spacing)
+        return;
+
+    int op = std::clamp(m_paintOp, 0, 4);
+    if (penEraser && op <= 1)
+        op = 1 - op;
+    static const char* ops[] = {"raise", "lower", "flatten", "smooth", "rake"};
+    const auto tip = m_terrainTip.oriented(delta.x, delta.y);
+    // Bound the per-frame tile rebuild work on large pointer jumps.
+    const int count = first ? 1 : int(std::min(64.f, distance / spacing));
+    uint32_t x0 = UINT32_MAX, x1 = 0, z0 = UINT32_MAX, z1 = 0;
+    for (int i = 1; i <= count; ++i) {
+        const auto p = first ? hit : from + delta * (i * spacing / distance);
+        EditCmd c{};
+        c.verb = EditVerb::TerrainPaint;
+        c.node = group;
+        c.terrainOp = ops[op];
+        c.terrainTip = tip;
+        c.vec4 = glm::vec4(
+            p.x, p.y, radius, op == 2 ? it->second.data.heights.sampleHeight(p.x, p.y) : 0.f);
+        c.number = double(m_paintStrength * strengthScale) * (penEraser && op == 4 ? -1 : 1);
+        // Preserve the undo patch per stamp, but rebuild the touched
+        // area and autosave just once per input sample.
+        ExecTerrainPaint(c, false);
+        x0 = std::min(x0, c.terrainBoxX0);
+        z0 = std::min(z0, c.terrainBoxZ0);
+        x1 = std::max(x1, c.terrainBoxX0 + c.terrainBoxW - 1);
+        z1 = std::max(z1, c.terrainBoxZ0 + c.terrainBoxH - 1);
+        AppendHistory(std::move(c));
+        last = p;
+    }
+    RebuildTerrainTiles(group, x0, x1, z0, z1);
+    MarkPlacementDirty();
+    ShowVerbToast(m_history.back());
+    InvalidateBakeForEdit(m_history.back());
+    RecordSceneChange(m_history.back());
+    AutosaveTour();
 }
 
 } // namespace editor

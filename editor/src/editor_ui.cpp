@@ -14,6 +14,7 @@
 #include "editor_asset_inspect.h" // generic file/directory inspector
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
+#include "editor_brush_tip_ui.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
 #include "ui/panel_registry.h"
@@ -93,6 +94,7 @@ enum class PaletteAction : int {
     TerrainLower,
     TerrainFlatten,
     TerrainSmooth,
+    TerrainRake,
     OpenPlacementGraph,
     OpenParticleSources,
     EditSelectedPrefab,
@@ -240,6 +242,12 @@ constexpr PaletteCommand kPaletteCommands[] = {
      "Brushes",
      "Terrain operation: flatten",
      "Set the terrain brush to flatten",
+     "",
+     "sculpt"},
+    {PaletteAction::TerrainRake,
+     "Brushes",
+     "Terrain operation: rake",
+     "Carve parallel grooves along the stroke",
      "",
      "sculpt"},
     {PaletteAction::TerrainSmooth,
@@ -456,6 +464,8 @@ bool PaletteMatch(const PaletteCommand& command, const char* filter) {
 void EditorApp::DrawBrushPresetControls(bool scatter) {
     using namespace brush;
     ImGui::PushID(scatter ? "scatter_preset" : "terrain_preset");
+    auto& tip = scatter ? m_scatterTip : m_terrainTip;
+    brush::DrawTipControls(tip, !scatter && m_paintOp == 4);
     char* nameBuf = scatter ? m_scatterPresetName : m_terrainPresetName;
     ImGui::SeparatorText(scatter ? "Scatter brush presets" : "Terrain brush presets");
     if (ImGui::BeginCombo("Brush preset", nameBuf)) {
@@ -464,6 +474,7 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
             if (!Load(path, p) || p.kind != (scatter ? Kind::Scatter : Kind::Terrain))
                 continue;
             if (ImGui::Selectable(p.name.c_str())) {
+                tip = p.tip;
                 std::snprintf(nameBuf, 64, "%s", p.name.c_str());
                 if (scatter) {
                     m_scatterBrushRadius = p.radius;
@@ -509,7 +520,8 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         p.radius = scatter ? m_scatterBrushRadius : m_paintRadius;
         p.strength = scatter ? m_scatterBrushStrength : m_paintStrength;
         p.spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
-        p.operation = m_paintOp;
+        p.operation = scatter ? 0 : m_paintOp;
+        p.tip = tip;
         if (scatter) {
             if (const auto* graph = m_placement.current()) {
                 for (const auto& [id, node] : graph->nodes) {
@@ -678,8 +690,9 @@ void EditorApp::DrawWorldMapPanel() {
         });
     const bool sculpt = data && m_map.tool == wm::Tool::Sculpt;
     if (sculpt) {
-        const char* names[] = {"Raise", "Lower", "Flatten", "Smooth"};
-        ImGui::Combo("Brush", &m_paintOp, names, 4);
+        const char* names[] = {"Raise", "Lower", "Flatten", "Smooth", "Rake"};
+        ImGui::Combo("Brush", &m_paintOp, names, 5);
+        brush::DrawTipControls(m_terrainTip, m_paintOp == 4);
         ImGui::DragFloat("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
         ImGui::DragFloat("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
     }
@@ -784,24 +797,11 @@ void EditorApp::DrawWorldMapPanel() {
     else if (interval > 0)
         std::snprintf(info, sizeof(info), "Contours %g m", interval);
     canvas.finish(eye, height, info);
-    if (!canvas.painting)
+    if (data && ground && canvas.painting)
+        StampTerrainHit(
+            group, cursor, m_worldMapLastStamp, mapStrengthScale, mapRadiusScale, false);
+    else
         m_worldMapLastStamp = glm::vec2(-1e9f);
-    if (data && ground && canvas.painting &&
-        glm::distance(cursor, m_worldMapLastStamp) >=
-            std::max(0.1f, m_paintRadius * m_paintStrokeSpacing * mapRadiusScale)) {
-        static const char* ops[] = {"raise", "lower", "flatten", "smooth"};
-        EditCmd cmd{};
-        cmd.verb = EditVerb::TerrainPaint;
-        cmd.node = group;
-        cmd.terrainOp = ops[std::clamp(m_paintOp, 0, 3)];
-        cmd.vec4 = glm::vec4(cursor.x,
-                             cursor.y,
-                             m_paintRadius * mapRadiusScale,
-                             m_paintOp == 2 ? data->heights.sampleHeight(cursor.x, cursor.y) : 0.f);
-        cmd.number = double(m_paintStrength * mapStrengthScale);
-        Do(cmd);
-        m_worldMapLastStamp = cursor;
-    }
 }
 
 // ---- the live-view image lane (the offscreen scene RT) ----------
@@ -1376,6 +1376,7 @@ void EditorApp::DrawCommandPalette() {
         case PaletteAction::TerrainRaise:
         case PaletteAction::TerrainLower:
         case PaletteAction::TerrainFlatten:
+        case PaletteAction::TerrainRake:
         case PaletteAction::TerrainSmooth:
             return m_world && TerrainGroupOf(m_selected) != UINT32_MAX && !m_cookRunning &&
                    !m_bakeRunning;
@@ -1595,8 +1596,9 @@ void EditorApp::RunCommandPaletteAction(int actionValue) {
         m_paintScatter = false;
         m_volumeBrushArmed = false;
         break;
+    case PaletteAction::TerrainRake:
     case PaletteAction::TerrainSmooth:
-        m_paintOp = 3;
+        m_paintOp = action == PaletteAction::TerrainRake ? 4 : 3;
         m_paintTerrain = true;
         m_paintScatter = false;
         m_volumeBrushArmed = false;

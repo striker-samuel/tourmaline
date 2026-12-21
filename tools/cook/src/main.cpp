@@ -3977,6 +3977,15 @@ static std::string CookFlagsFingerprint(const Args& args) {
     return f.str();
 }
 
+// Generated tile URIs have no source .geometry file. Pak materializes
+// them by replaying the heightfield commands and checks their cook marker.
+static bool IsGeneratedTerrainTile(smvk::StringViewT uri) {
+    const auto base = smvk::BaseMeshUriForLod(uri);
+    const std::string_view key(base.data(), base.size());
+    return key.starts_with("terrain/") &&
+           key.find_first_not_of("0123456789_", 8) == std::string_view::npos;
+}
+
 bool WriteCookedArtifactsBack(const Args& args,
                               const std::vector<std::unique_ptr<tour::WorldPage>>& scenePages,
                               WriteBackStats& st,
@@ -4013,7 +4022,7 @@ bool WriteCookedArtifactsBack(const Args& args,
             byFile[smvk::AssetFilePart(uri)].push_back(r);
         }
         for (const auto& [uriV, lod] : c.ListMeshLods()) {
-            if (lod.lodIndex < 1)
+            if (lod.lodIndex < 1 || IsGeneratedTerrainTile(uriV))
                 continue;
             auto h = c.FindMeshByUri(uriV);
             if (!h.has_value() || !h->valid() || !c.staticMeshes.get(*h))
@@ -4069,6 +4078,11 @@ bool WriteCookedArtifactsBack(const Args& args,
     // instances / lights / materials), overwrite the cooked blobs,
     // save + stamp the manifest.
     for (auto& [file, refs] : byFile) {
+        if (IsGeneratedTerrainTile(smvk::StringViewT(file))) {
+            if (!writeMarker(file))
+                return false;
+            continue;
+        }
         const std::filesystem::path hostPath = std::filesystem::path(args.contentDir) / file;
         smvk::assets::MeshAsset asset;
         std::string aerr;
@@ -5158,6 +5172,8 @@ int Run(const CookArgs& c) {
             size_t chainable = 0, siblings = 0;
             size_t meshBlobs = 0, meshletSets = 0;
             for (const auto& [uri, lod] : c.ListMeshLods()) {
+                if (IsGeneratedTerrainTile(uri))
+                    continue;
                 if (lod.lodIndex == 0) {
                     if (lod.triCount > 100) {
                         const auto base = c.FindMeshByUri(uri);

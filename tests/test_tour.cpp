@@ -215,31 +215,33 @@ void TestRoundTrip() {
     }
     // The env-block sun round-trips through the editorSet section (the
     // opaque key/value pairs the editor + the cooker's env resolution
-    // parse; the cook block itself no longer carries a sun). NOTE: the
-    // last quoted token of a line keeps the statement ';' glued to it
-    // (the tokenizer strips quotes, not the terminator) — every real
-    // consumer is lenient (stof/istringstream), so trim it here only.
+    // parse; the cook block itself no longer carries a sun).
     bool envSunOk = false;
     {
         std::string az, el, inten, col;
-        auto trimSemi = [](std::string s) {
-            while (!s.empty() && (s.back() == ';'))
-                s.pop_back();
-            return s;
-        };
         for (const auto& [k, v] : back.editorSettings) {
             if (k == "env.default.sunAzimuth")
-                az = trimSemi(v);
+                az = v;
             else if (k == "env.default.sunElevation")
-                el = trimSemi(v);
+                el = v;
             else if (k == "env.default.sunIntensity")
-                inten = trimSemi(v);
+                inten = v;
             else if (k == "env.default.sunColor")
-                col = trimSemi(v);
+                col = v;
         }
         envSunOk = az == "120" && el == "42" && inten == "4242" && col == "1 0.5 0.25";
     }
     Check(envSunOk, "tour env sun block (the sun of record)");
+    tour::Doc settings;
+    Check(tour::LoadTourFromString("editorSet -k \"a\" -v \"ref 0\";\n"
+                                   "editorSet -k \"b\" -v \"a;b;\"; // comment\n"
+                                   "editorSet -k \"c\" -v \";\";\n",
+                                   settings,
+                                   err) &&
+              settings.editorSettings.size() == 3 && settings.editorSettings[0].second == "ref 0" &&
+              settings.editorSettings[1].second == "a;b;" &&
+              settings.editorSettings[2].second == ";",
+          "editorSet keeps only quoted semicolons");
     if (!back.commands.empty()) {
         Check(back.commands[0].verb == tour::Verb::Rename &&
                   back.commands[0].text == "Shop \"Wall\"",
@@ -2046,23 +2048,41 @@ void TestTerrainVerbs() {
     c.verb = tour::Verb::TerrainPaint;
     c.node = tour::kCreateTerrainRefBase | 0u;
     c.text = "raise";
-    c.vec4 = glm::vec4(26.0f, 36.0f, 4.0f, 0.0f); // worldX, worldZ, radius, target
+    // Paint only the first tile. Replay must build the untouched ones too.
+    c.vec4 = glm::vec4(18.0f, 28.0f, 4.0f, 0.0f);
     c.number = 2.0;                               // strength
     doc.commands.push_back(c);
     c = tour::Command{};
     c.verb = tour::Verb::TerrainPaint;
     c.node = tour::kCreateTerrainRefBase | 0u;
     c.text = "smooth";
-    c.vec4 = glm::vec4(26.0f, 36.0f, 6.0f, 0.0f);
+    c.vec4 = glm::vec4(18.0f, 28.0f, 6.0f, 0.0f);
     c.number = 1.0;
     doc.commands.push_back(c);
 
     std::string err;
     std::vector<std::string> warns;
+    c.text = "rake";
+    c.terrainTip.teeth = 7;
+    auto image = std::make_shared<tour::brush::Alpha>();
+    image->pixels.fill(211);
+    c.terrainTip.alpha = image;
+    doc.commands.push_back(c);
+    c.terrainTip.angle = 45;
+    doc.commands.push_back(c);
+    const std::string scatterStamp = "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f');
+    doc.editorSettings.emplace_back("place.paint.1.0", scatterStamp);
     Check(tour::SaveTour(TempTour(), doc, err), "terrain tour save");
     tour::Doc back;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "terrain tour load");
-    Check(back.commands.size() == 3, "terrain tour command count");
+    Check(back.editorSettings == doc.editorSettings, "scatter brush mask bytes survive .tour");
+    Check(back.commands.size() == 5, "terrain tour command count");
+    if (back.commands.size() != 5)
+        return;
+    const auto& tip = back.commands[4].terrainTip;
+    Check(back.commands[3].text == "rake" && tip.teeth == 7 && tip.angle == 45 && tip.alpha &&
+              tip.alpha == back.commands[3].terrainTip.alpha && tip.alpha->pixels == image->pixels,
+          "terrain tour shared alpha and rake rotation");
     const tour::Command& rc = back.commands[0];
     Check(rc.verb == tour::Verb::CreateTerrain && rc.node == 0 && rc.text == "Terrain_1" &&
               rc.vec4.x == 32.0f && rc.vec4.y == 17.0f && rc.number == 7.0 &&
@@ -2105,7 +2125,7 @@ void TestTerrainVerbs() {
             matOk = false;
     }
     Check(matOk, "terrain replay default material minted");
-    // Post-loop mesh upload happened (heights baked through 2 stamps).
+    // Post-loop mesh upload happened (heights baked through 4 stamps).
     const uint32_t nodes = uint32_t(cluster->m_hierarchy.hierarchy.size());
     uint32_t withMesh = 0;
     for (uint32_t n = 0; n < nodes; ++n)

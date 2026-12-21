@@ -2312,16 +2312,14 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 tour::TerrainRaycast(it->second.data.heights, rayOrigin, rayDir, 5000.0f, tHit)) {
                 const glm::vec3 hit = rayOrigin + rayDir * tHit;
                 const glm::vec2 hitXZ(hit.x, hit.z);
-                const float spacing =
-                    std::max(m_paintRadius * brushRadiusScale * m_paintStrokeSpacing, 0.1f);
-                if (m_paintLast.x < -1e8f || glm::length(hitXZ - m_paintLast) >= spacing) {
-                    PaintTerrainAt(rayOrigin,
-                                   rayDir,
-                                   brushStrengthScale,
-                                   brushRadiusScale,
-                                   brushPointer.eraser);
-                    m_paintLast = hitXZ;
-                }
+                StampTerrainHit(group,
+                                hitXZ,
+                                m_paintLast,
+                                brushStrengthScale,
+                                brushRadiusScale,
+                                brushPointer.eraser);
+            } else {
+                m_paintLast = glm::vec2(-1e9f);
             }
         } else {
             m_paintLast = glm::vec2(-1e9f, -1e9f);
