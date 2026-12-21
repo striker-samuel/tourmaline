@@ -69,11 +69,15 @@ jobs:
       - name: Fetch third-party deps (install_dependencies.sh)
         run: ./install_dependencies.sh
 
+      - name: Build mesh shader validator
+        run: bash .github/build-spirv-val.sh
+
       - name: Configure (tests ON)
         run: >
           cmake -B out/build/clang-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DTOURMALINE_SPIRV_VAL="$SPIRV_VALIDATOR"
           -DKTX_ROOT=$HOME/ktx
           -DBUILD_TESTING=ON .
 
