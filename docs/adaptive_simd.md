@@ -132,19 +132,13 @@ The Python test uses DXC and SPIRV-Tools. Neither executes a GPU workload.
 Hardware tests still need to verify synchronization, temporal replay,
 transparent ordering and frame costs on the target GPUs.
 
-## Design references and follow-ups
+## Design reference and follow-ups
 
 [StreamHPC's SIMD article](https://streamhpc.com/blog/2026-10-28/making-simd-code-scale-to-any-vector-width/)
 motivated the use of one object per lane, separate component columns and
 block output. Keep the existing double-precision conservative frustum
 checks until an alternative passes boundary, invalid-input and
 large-coordinate tests. Measure data conversion alongside any culling work.
-
-[DevSH's Nabla overview](https://www.devsh.eu/nabla) and
-[project guide](https://github.com/Devsh-Graphics-Programming/Nabla)
-describe shared C++ and HLSL logic, reusable generic algorithms, and
-SPIR-V introspection. These are design references. This implementation
-is independent and introduces no Nabla dependency.
 
 Suggested follow-ups in priority order
 
