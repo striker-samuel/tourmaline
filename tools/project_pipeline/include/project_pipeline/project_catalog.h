@@ -233,13 +233,9 @@ struct HeaderMetadata {
     std::map<std::string, PakFingerprint> paks;  // keyed by file name
 };
 
-// Builds the catalog from the resolved plan against the registry:
-// ensures content ids for every scene + every owned mesh/texture asset
-// (BakeFiles are bake plumbing, not game-loadable content — no ids in
-// v1), tombstones registry rows whose assets vanished from the plan,
-// records the pak table. `contentDeps` collects every content file the
-// generation touched (the CMake DEPFILE feed — rebuild the header when
-// the content set changes).
+// Reconcile the resolved assets with the registry. A read-only database
+// selects inspection mode, which requires existing identities and never
+// mints sidecars, allocates IDs or changes active flags.
 bool GenerateProjectCatalog(const Project& project,
                             const BuildPlan& plan,
                             smvk::cache::AssetDatabase& db,
@@ -250,12 +246,8 @@ bool GenerateProjectCatalog(const Project& project,
 // The catalog semantics fingerprint (see GenerationStamp::contentHash).
 [[nodiscard]] std::string ComputeCatalogContentHash(const ProjectCatalog& c);
 
-// The catalog IDENTITY fingerprint (the shared fold, appmanifest.h's
-// ComputeCatalogFingerprint): over the entries in emission order,
-// folding (id, kind byte, pakIndex, path) — the SAME value the
-// generated header emits as project::CatalogFingerprint and the
-// published .tapp carries on its `catalog` line. One fold, no drift
-// between the compiled and deployed halves.
+// The generated identity fingerprint folds (id, kind, path) in ABI order.
+// Runtime discovery computes the same value from each package's #ids rows.
 [[nodiscard]] uint64_t CatalogFingerprintOf(const ProjectCatalog& c);
 
 // The header text (pure — the caller decides where it lands): the C++
@@ -329,6 +321,17 @@ void ComposeProjectHeader(const ProjectCatalog& c,
                           std::string& text,
                           GenerationStamp& stamp,
                           bool& changed);
+
+struct ProjectOutput {
+    std::string path;
+    std::string text;
+};
+
+// Prepare and close all changed outputs first, then replace each file by
+// same-filesystem rename in order. The release pointer, if present, goes
+// last. On failure roll back earlier replacements. No cross-file atomicity
+// is promised for process termination or power loss.
+bool PublishProjectFiles(const std::vector<ProjectOutput>& outputs, std::string& err);
 
 // Write-only-on-change: reads the existing file and writes only when
 // the text differs (an unchanged catalog never touches the mtime, so

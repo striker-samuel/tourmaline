@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <random>
 #include <set>
@@ -65,15 +66,19 @@ bool ProcessAlive(unsigned long long pid) {
     if (pid == 0)
         return false;
 #if defined(_WIN32)
+    if (pid > std::numeric_limits<DWORD>::max())
+        return true;
     const HANDLE process =
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
     if (!process)
-        return false; // no such process (or access denied - treat dead)
+        return GetLastError() != ERROR_INVALID_PARAMETER; // access denied is inconclusive
     DWORD exitCode = 0;
-    const bool exited = !GetExitCodeProcess(process, &exitCode) || exitCode != STILL_ACTIVE;
+    const bool exited = GetExitCodeProcess(process, &exitCode) && exitCode != STILL_ACTIVE;
     CloseHandle(process);
     return !exited;
 #else
+    if (pid > static_cast<unsigned long long>(std::numeric_limits<pid_t>::max()))
+        return true;
     return kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
 #endif
 }
@@ -101,9 +106,6 @@ bool ProcessAlive(unsigned long long pid) {
 #include <project_pipeline/import_pipeline.h>
 #include <project_pipeline/project.h>
 #include <project_pipeline/project_catalog.h>
-
-#include <project_pipeline/import_pipeline.h>
-#include <project_pipeline/project.h>
 
 namespace smvk::project {
 
@@ -433,7 +435,9 @@ bool RefreshPlanImports(const Project& project,
         for (const fs::path& srcAbs : candidates) {
             if (!fs::is_regular_file(srcAbs, ec))
                 continue;
-            if (smvk::assets::MeshArtifactStale(srcAbs, importSettings) ||
+            if ((!fs::is_regular_file(artifactAbs, ec) &&
+                 smvk::assets::PartitionedPartFiles(artifactAbs).empty()) ||
+                smvk::assets::MeshArtifactStale(srcAbs, importSettings) ||
                 !RecipePackingMatches(srcAbs, plan.materialPacking)) {
                 ImportRequest req;
                 req.project = project;
@@ -462,6 +466,77 @@ bool RefreshPlanImports(const Project& project,
     return true;
 }
 
+ProjectBuildSession::~ProjectBuildSession() {
+    if (lock_.empty())
+        return;
+    std::error_code ec;
+    fs::remove(lock_ / "owner.pid", ec);
+    fs::remove(lock_, ec);
+}
+
+bool ProjectBuildSession::Acquire(const Project& project, std::string& err) {
+    err.clear();
+    if (!project.Valid() || !lock_.empty()) {
+        err = "invalid project or build session already in use";
+        return false;
+    }
+    const fs::path derived(project.DerivedDataDir());
+    std::error_code ec;
+    fs::create_directories(derived, ec);
+    if (ec) {
+        err = "cannot initialize derived directory: " + ec.message();
+        return false;
+    }
+    const auto dir = derived / ".build.lock";
+    const auto owner = dir / "owner.pid";
+    const auto claim = dir / "recovering";
+    if (!fs::create_directory(dir, ec)) {
+        // A missing, malformed, inaccessible or live owner is never evidence
+        // of a dead writer. Serialize recovery and recheck under the claim.
+        const auto abandoned = [&]() {
+            std::error_code statusErr;
+            if (!fs::is_regular_file(fs::symlink_status(owner, statusErr)))
+                return false;
+            std::ifstream input(owner);
+            std::string value;
+            if (!std::getline(input, value) || input.peek() != std::char_traits<char>::eof())
+                return false;
+            unsigned long long pid = 0;
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, pid);
+            return parsed.ec == std::errc{} && parsed.ptr == end && pid && !ProcessAlive(pid);
+        };
+        if (ec || !fs::is_directory(fs::symlink_status(dir, ec)) || !abandoned() ||
+            !fs::create_directory(claim, ec)) {
+            err = "project build already active or stale .build.lock; verify the owner: " +
+                  dir.generic_string();
+            return false;
+        }
+        if (!abandoned()) {
+            fs::remove(claim, ec);
+            err = "project build lock owner changed during recovery";
+            return false;
+        }
+        fs::remove(owner, ec);
+        if (ec) {
+            err = "cannot recover project build lock: " + ec.message();
+            fs::remove(claim, ec);
+            return false;
+        }
+        fs::remove(claim, ec);
+    }
+    lock_ = dir;
+    std::ofstream output(owner, std::ios::trunc);
+    output << CurrentPid() << "\n";
+    output.close();
+    if (!output) {
+        err = "cannot record project build owner: " + owner.generic_string();
+        return false;
+    }
+    project_ = project;
+    return true;
+}
+
 bool ExecuteBuildPlan(const Project& project,
                       const BuildPlan& plan,
                       StageAdapter& adapter,
@@ -470,6 +545,18 @@ bool ExecuteBuildPlan(const Project& project,
                       std::string& err) {
     err.clear();
     out = BuildPlanReport{};
+    ProjectBuildSession session;
+    return session.Acquire(project, err) && session.Execute(plan, adapter, options, out, err);
+}
+
+bool ProjectBuildSession::Execute(const BuildPlan& plan,
+                                  StageAdapter& adapter,
+                                  const BuildPlanOptions& options,
+                                  BuildPlanReport& out,
+                                  std::string& err) const {
+    err.clear();
+    out = BuildPlanReport{};
+    const auto& project = project_;
     if (!project.Valid()) {
         err = "invalid project (open/init first)";
         return false;
@@ -480,6 +567,20 @@ bool ExecuteBuildPlan(const Project& project,
     }
     std::error_code ec;
     const fs::path projectRoot(project.root);
+
+    const auto& name = options.manifestName;
+    if (name == "." || name == ".." || name.find_first_of("/\\:\r\n") != std::string::npos) {
+        err = "manifest name must be a filename stem: " + name;
+        return false;
+    }
+    for (const auto& pak : plan.paks) {
+        const auto path = fs::path(pak.output);
+        if (path.has_root_path() || path.filename().empty() || path.filename() == "." ||
+            std::find(path.begin(), path.end(), "..") != path.end()) {
+            err = "invalid package output path: " + pak.output;
+            return false;
+        }
+    }
 
     // ---- 0) the publish directory --------------------------------------
     fs::path publish =
@@ -492,82 +593,123 @@ bool ExecuteBuildPlan(const Project& project,
         return false;
     }
 
-    // In-process import, derived-data writes and cooking all share the
-    // project registry. Serialize a project build from the FIRST write,
-    // not merely the final manifest rename, to prevent mixed generations.
-    // The lock intentionally fails closed after a hard crash: recovery is
-    // an explicit operator action after verifying no other builder runs.
-    // The ONE self-healing case (issue #291): the lock carries its
-    // builder's PID in owner.pid, and a PROVABLY DEAD owner (the killed
-    // build - no such process) is auto-recovered; a live PID, or a
-    // missing/corrupt PID row (the hard-crash case), keeps the original
-    // fail-closed behavior.
-    struct ProjectBuildLock {
-        fs::path directory;
-        ~ProjectBuildLock() {
-            if (directory.empty())
-                return;
-            std::error_code ignored;
-            fs::remove_all(directory, ignored);
-        }
-    } buildLock;
-    {
-        const fs::path derived(project.DerivedDataDir());
-        std::error_code lockEc;
-        fs::create_directories(derived, lockEc);
-        if (lockEc) {
-            err = "cannot initialize derived directory: " + lockEc.message();
-            return false;
-        }
-        const fs::path lockDir = derived / ".build.lock";
-        if (!fs::create_directory(lockDir, lockEc)) {
-            // Stale-lock triage: a dead-PID owner is provably not running
-            // (this IS the "verify no builder is running" the message
-            // demands); anything ambiguous keeps failing closed.
-            const fs::path pidPath = lockDir / "owner.pid";
-            std::error_code readEc;
-            std::string pidText;
-            if (fs::exists(pidPath, readEc) && fs::is_regular_file(pidPath, readEc)) {
-                std::ifstream pidIn(pidPath);
-                std::getline(pidIn, pidText);
-            }
-            unsigned long long ownerPid = 0;
-            const bool havePid =
-                !pidText.empty() &&
-                (std::from_chars(pidText.data(), pidText.data() + pidText.size(), ownerPid).ec ==
-                 std::errc{});
-            bool recovered = false;
-            if (havePid && ownerPid != 0 && !ProcessAlive(ownerPid)) {
-                std::error_code rmEc;
-                fs::remove_all(lockDir, rmEc);
-                if (!rmEc && fs::create_directory(lockDir, lockEc)) {
-                    recovered = true;
-                    std::fprintf(stderr,
-                                 "[build] recovered stale .build.lock (owner PID %llu is not "
-                                 "running)\n",
-                                 ownerPid);
-                }
-            }
-            if (!recovered) {
-                err = "project build already active or stale .build.lock; "
-                      "verify no builder is running before manual recovery: " +
-                      lockDir.generic_string();
-                return false;
-            }
-        }
-        {
-            // Record THIS builder so the next triage can prove us dead.
-            const fs::path pidPath = lockDir / "owner.pid";
-            std::ofstream pidOut(pidPath, std::ios::trunc);
-            pidOut << CurrentPid() << "\n";
-        }
-        buildLock.directory = lockDir;
-    }
-
     // ---- 1) import freshness (in-process, every family the plan packs) -
     std::set<std::string> reimportedFamilies;
     if (!RefreshPlanImports(project, plan, &reimportedFamilies, err))
         return false;
+
+    // The staged set: every pak writes under publish/.staging/ with its
+    // AUTHORED name (BakeStems keys bake discovery on the out-pak stem —
+    // the staging name must stay clean); the destructor removes every
+    // un-committed staging file, so ANY early return below leaves the
+    // previous generation intact.
+    // Each build receives an isolated staging directory. Two builders for
+    // distinct manifests must never write the same temporary pak name.
+    struct StagedSet {
+        std::vector<fs::path> files;
+        fs::path directory;
+        ~StagedSet() {
+            std::error_code cleanupEc;
+            if (!directory.empty())
+                fs::remove_all(directory, cleanupEc);
+        }
+    } staged;
+    const fs::path stagingRoot = publish / ".staging";
+    fs::create_directories(stagingRoot, ec);
+    if (ec) {
+        err = "cannot create staging root: " + ec.message();
+        return false;
+    }
+    fs::path stagingDir;
+    std::random_device random;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const uint64_t nonce = (uint64_t(random()) << 32) | uint64_t(random());
+        stagingDir = stagingRoot / ("build-" + std::to_string(nonce));
+        ec.clear();
+        if (fs::create_directory(stagingDir, ec))
+            break;
+        if (ec && ec != std::errc::file_exists) {
+            err = "cannot allocate staging directory: " + ec.message();
+            return false;
+        }
+        stagingDir.clear();
+    }
+    if (stagingDir.empty()) {
+        err = "cannot allocate unique staging directory";
+        return false;
+    }
+    staged.directory = stagingDir;
+
+    // The recipe, authored scenes and explicit inputs must still describe
+    // the bytes we cooked. Capture before the first consumer, then rehash
+    // just before publication. Bake products are inputs only after baking.
+    std::map<fs::path, std::string> inputHashes;
+    auto remember = [&](const fs::path& input) {
+        const auto path = input.lexically_normal();
+        if (inputHashes.contains(path))
+            return true;
+        int64_t mtime;
+        uint64_t size;
+        std::string hash;
+        if (!FingerprintFile(path.generic_string(), mtime, size, hash, err) || hash.empty()) {
+            err = "cannot fingerprint build input '" + path.generic_string() + "': " + err;
+            return false;
+        }
+        inputHashes.emplace(path, std::move(hash));
+        return true;
+    };
+    if (!options.recipePath.empty() && !remember(options.recipePath))
+        return false;
+    if (!remember(projectRoot / kProjectMarker))
+        return false;
+    std::map<std::string, fs::path> stageTours;
+    for (const auto& pak : plan.paks) {
+        if (!pak.map.empty() && !remember(projectRoot / pak.map))
+            return false;
+        for (const auto& asset : pak.assets) {
+            // Scene-aware LOD preparation writes derived geometry. Check
+            // the source now and the resulting geometry before packing.
+            if (asset.kind == PlanAssetKind::Geometry) {
+                auto source = projectRoot / asset.path;
+                if (!smvk::assets::IsMeshSourceFile(source)) {
+                    for (const auto* ext : {".gltf", ".glb", ".obj"}) {
+                        source.replace_extension(ext);
+                        if (fs::is_regular_file(source, ec))
+                            break;
+                    }
+                }
+                if (fs::is_regular_file(source, ec) && !remember(source))
+                    return false;
+            } else if (asset.kind != PlanAssetKind::BakeFile && asset.kind != PlanAssetKind::Gi &&
+                       !remember(projectRoot / asset.path)) {
+                return false;
+            }
+        }
+        if (pak.scene.empty())
+            continue;
+        if (!options.sceneSnapshot.empty()) {
+            // The editor owns and reads back its explicit writable snapshot.
+            stageTours[pak.id] = options.sceneSnapshot;
+            continue;
+        }
+        const auto source = projectRoot / pak.scene;
+        if (!remember(source))
+            return false;
+        // Cook and GiBaker stamp GI bindings into the supplied tour. Give
+        // all three stages the same private copy, retaining its bake stem.
+        const auto dir = stagingDir / "scenes" / std::to_string(stageTours.size());
+        const auto copy = dir / source.filename();
+        fs::create_directories(dir, ec);
+        if (!ec)
+            fs::copy_file(source, copy, ec);
+        if (!ec)
+            fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add, ec);
+        if (ec) {
+            err = "cannot stage scene '" + pak.scene + "': " + ec.message();
+            return false;
+        }
+        stageTours[pak.id] = copy;
+    }
 
     // ---- 2) per scene pak: Cook + GiBaker (plan order) ------------------
     // The bake flags come from the RECIPE (the plan), never
@@ -580,12 +722,7 @@ bool ExecuteBuildPlan(const Project& project,
     for (const PlanPak& pak : plan.paks) {
         if (pak.scene.empty())
             continue; // asset-only pak: no scene bakes
-        // The tour the stages run: the authored doc, or the editor's
-        // UNSAVED-SCENE SNAPSHOT (the plan resolved against the authored
-        // file; the snapshot substitutes for every stage — the authored
-        // document is never touched by a cook).
-        fs::path tourAbs = options.sceneSnapshot.empty() ? projectRoot / fs::path(pak.scene)
-                                                         : fs::path(options.sceneSnapshot);
+        const auto& tourAbs = stageTours.at(pak.id);
         if (!fs::is_regular_file(tourAbs, ec)) {
             err =
                 "[Cook] the scene tour is missing: " + tourAbs.lexically_normal().generic_string();
@@ -624,7 +761,7 @@ bool ExecuteBuildPlan(const Project& project,
     // consumes). A plan with no sound assets yields an empty table =
     // the bare-cook semantic (referenced sounds serialize 0).
     // The catalog stays in scope below: the per-pak IDENTITY-TABLE
-    // append (the "#ids" registry blob) + the post-publish project.h
+    // append (the "#ids" registry blob) and the project.h
     // re-stamp read the same rows, and the project's node schemas ride
     // it (the generated project::types + the content-hash fold — the
     // same collection the ids pass runs).
@@ -640,6 +777,9 @@ bool ExecuteBuildPlan(const Project& project,
                 err = "the pre-stage catalog failed: " + err;
                 return false;
             }
+            for (const auto& dep : deps)
+                if (!remember(dep))
+                    return false;
             for (const CatalogEntry& e : catalog.sounds)
                 soundIds.emplace_back(e.path, e.id);
         } else {
@@ -654,54 +794,11 @@ bool ExecuteBuildPlan(const Project& project,
     std::map<std::string, std::string> vfsOwner; // path -> pak id
     for (const PlanPak& pak : plan.paks)
         for (const PlanAsset& asset : pak.assets)
-            if (asset.kind != PlanAssetKind::Geometry)
+            if (asset.kind != PlanAssetKind::Geometry) {
+                if (!remember(projectRoot / asset.path))
+                    return false;
                 vfsOwner[asset.path] = pak.id;
-
-    // The staged set: every pak writes under publish/.staging/ with its
-    // AUTHORED name (BakeStems keys bake discovery on the out-pak stem —
-    // the staging name must stay clean); the destructor removes every
-    // un-committed staging file, so ANY early return below leaves the
-    // previous generation intact.
-    // Each build receives an isolated staging directory. Two builders for
-    // distinct manifests must never write the same temporary pak name.
-    struct StagedSet {
-        std::vector<fs::path> files;
-        fs::path directory;
-        bool committed = false;
-        ~StagedSet() {
-            std::error_code cleanupEc;
-            if (!committed)
-                for (const fs::path& p : files)
-                    fs::remove(p, cleanupEc);
-            if (!directory.empty())
-                fs::remove_all(directory, cleanupEc);
-        }
-    } staged;
-    const fs::path stagingRoot = publish / ".staging";
-    fs::create_directories(stagingRoot, ec);
-    if (ec) {
-        err = "cannot create staging root: " + ec.message();
-        return false;
-    }
-    fs::path stagingDir;
-    std::random_device random;
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        const uint64_t nonce = (uint64_t(random()) << 32) | uint64_t(random());
-        stagingDir = stagingRoot / ("build-" + std::to_string(nonce));
-        ec.clear();
-        if (fs::create_directory(stagingDir, ec))
-            break;
-        if (ec && ec != std::errc::file_exists) {
-            err = "cannot allocate staging directory: " + ec.message();
-            return false;
-        }
-        stagingDir.clear();
-    }
-    if (stagingDir.empty()) {
-        err = "cannot allocate unique staging directory";
-        return false;
-    }
-    staged.directory = stagingDir;
+            }
 
     // The per-pak reports land in a LOCAL first: they describe PUBLISHED
     // outputs, and a mid-set failure rolls the whole set back — the
@@ -757,10 +854,7 @@ bool ExecuteBuildPlan(const Project& project,
             // reference walk) — positionals are identity only, so the
             // root artifact is the whole story (legacy parity: BakeStems
             // keys bake discovery on these stems).
-            stage.tour = (options.sceneSnapshot.empty() ? (projectRoot / fs::path(pak.scene))
-                                                        : fs::path(options.sceneSnapshot))
-                             .lexically_normal()
-                             .generic_string();
+            stage.tour = stageTours.at(pak.id).lexically_normal().generic_string();
             stage.levelName = options.levelName;
             stage.registryDir = options.registryDir;
             // The sound-id table (the pre-stage catalog ensure above):
@@ -934,28 +1028,23 @@ bool ExecuteBuildPlan(const Project& project,
     // exists, the staged copy is dropped, the published mtime never
     // moves.
     std::vector<fs::path> finalPaths; // plan order
-    // The content-address digests (plan order — the post-publish
+    // The content-address digests (plan order — the generated
     // project.h re-stamp reuses them as the pak fingerprints' hashes:
     // the bytes were read exactly once, for the addressing).
     std::vector<std::string> finalDigests;
     {
-        std::error_code readEc;
         for (size_t i = 0; i < plan.paks.size(); ++i) {
             const fs::path& stagedPath = staged.files[i];
-            std::vector<uint8_t> image;
-            {
-                std::ifstream in(stagedPath, std::ios::binary);
-                image.assign((std::istreambuf_iterator<char>(in)),
-                             std::istreambuf_iterator<char>());
-            }
-            if (image.empty() && !fs::is_regular_file(stagedPath, readEc)) {
-                err = "the staged pak vanished before publication: " + stagedPath.generic_string();
+            // CRC verification, addressing and collision checks share one
+            // read-only mapping, even for packages larger than free RAM.
+            std::string verifyErr;
+            auto mapped = tour::PakImage::MapFile(stagedPath.generic_string(), verifyErr);
+            if (!mapped) {
+                err = "[Pak " + plan.paks[i].id + "] mapping failed: " + verifyErr;
                 return false;
             }
-            // Verify every stored page, including the newly appended #ids,
-            // using the same bytes we are about to content-address.
-            std::string verifyErr;
-            auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), verifyErr);
+            const std::span<const uint8_t> image(mapped->data(), mapped->size());
+            auto reader = tour::PakReader::Open(image, verifyErr);
             if (!reader || !reader->VerifyAll(verifyErr)) {
                 err = "[Pak " + plan.paks[i].id + "] verification failed: " + verifyErr;
                 return false;
@@ -965,7 +1054,12 @@ bool ExecuteBuildPlan(const Project& project,
                 fs::path(plan.paks[i].output).stem().generic_string() + "-" + digest + ".pak";
             const fs::path finalPath = (publish / finalName).lexically_normal();
             std::error_code renEc;
-            if (fs::exists(finalPath, renEc)) {
+            const bool reuse = fs::exists(finalPath, renEc);
+            if (renEc) {
+                err = "cannot inspect published pak: " + finalPath.generic_string();
+                return false;
+            }
+            if (reuse) {
                 // A pre-existing content-addressed name is NOT evidence that
                 // its bytes are intact: verify before trusting or deduping it.
                 std::ifstream prior(finalPath, std::ios::binary);
@@ -981,13 +1075,18 @@ bool ExecuteBuildPlan(const Project& project,
                     offset += length;
                 }
                 // Also reject a same-prefix file with trailing injected bytes.
-                if (identical && prior.peek() != std::char_traits<char>::eof())
+                if (identical && (prior.peek() != std::char_traits<char>::eof() || prior.bad()))
                     identical = false;
                 if (!identical) {
                     err = "published pak filename collision or corrupted bytes: " +
                           finalPath.generic_string();
                     return false;
                 }
+            }
+            // Windows requires releasing mapped views before renaming.
+            reader.reset();
+            mapped.reset();
+            if (reuse) {
                 fs::remove(stagedPath, renEc);
             } else {
                 fs::rename(stagedPath, finalPath, renEc);
@@ -1002,12 +1101,6 @@ bool ExecuteBuildPlan(const Project& project,
             reps[i].output = finalPath.generic_string();
         }
     }
-    // The set is live (immutable adds only): the reports describe
-    // genuinely published paks from here on. The manifest write below
-    // is the COMMIT; until it lands, the previous manifest + its paks
-    // stand untouched.
-    out.paks = std::move(reps);
-
     // ---- 4) publish the appmanifest (the single-file COMMIT) ----------
     // The manifest names the entry pak + the entry scene's cooked
     // identity + the ordered pak list (mount order = plan order, the
@@ -1062,7 +1155,6 @@ bool ExecuteBuildPlan(const Project& project,
         }
         const fs::path manifestPath = (publish / (manifestName + ".tapp")).lexically_normal();
         const fs::path stagedManifest = (stagingDir / (manifestName + ".tapp")).lexically_normal();
-        staged.files.push_back(stagedManifest); // rolled back on failure
         std::string mErr;
         if (!smvk::SaveAppManifest(stagedManifest.generic_string(), manifest, mErr)) {
             err = "the appmanifest publish failed: " + mErr;
@@ -1073,16 +1165,20 @@ bool ExecuteBuildPlan(const Project& project,
         // release pointer; this receipt is a verifiable audit sidecar.
         // Land it BEFORE the manifest commit so a committed release never
         // refers to a generation with an absent receipt after a crash.
+        std::string manifestBytes;
         {
             std::ifstream input(stagedManifest, std::ios::binary);
             if (!input) {
                 err = "cannot read staged appmanifest for receipt";
                 return false;
             }
-            const std::string manifestBytes((std::istreambuf_iterator<char>(input)),
-                                            std::istreambuf_iterator<char>());
-            if (!input.eof() && input.fail()) {
-                err = "failed to read staged appmanifest for receipt";
+            manifestBytes.assign(std::istreambuf_iterator<char>(input),
+                                 std::istreambuf_iterator<char>());
+            smvk::AppManifest parsed;
+            if (input.bad() || !smvk::LoadAppManifestText(manifestBytes, parsed, err) ||
+                parsed.entryPak != manifest.entryPak || parsed.entryScene != manifest.entryScene ||
+                parsed.paks != manifest.paks) {
+                err = "invalid staged appmanifest: " + err;
                 return false;
             }
             const std::string manifestDigest =
@@ -1109,7 +1205,6 @@ bool ExecuteBuildPlan(const Project& project,
             }
             const std::string payload = receipt.str();
             const fs::path stagedReceipt = stagingDir / (manifestName + ".receipt");
-            staged.files.push_back(stagedReceipt);
             {
                 std::ofstream output(stagedReceipt, std::ios::binary | std::ios::trunc);
                 output.write(payload.data(), std::streamsize(payload.size()));
@@ -1140,18 +1235,68 @@ bool ExecuteBuildPlan(const Project& project,
                 }
             }
         }
-        // THE COMMIT: rename-over-existing is atomic on both supported
-        // platforms (MSVC MoveFileEx REPLACE_EXISTING; POSIX rename).
-        {
-            std::error_code renEc;
-            fs::rename(stagedManifest, manifestPath, renEc);
-            if (renEc) {
-                err = "the appmanifest commit rename failed: " + stagedManifest.generic_string() +
-                      " -> " + manifestPath.generic_string() + " (" + renEc.message() + ")";
+        // A requested catalog is part of a successful build. Validate and
+        // stage every output before changing any generated file. The .tapp
+        // remains the last and only release pointer.
+        std::vector<AssetFingerprint> assetPrints;
+        if (!CollectAssetFingerprints(project, catalog, assetPrints, err))
+            return false;
+        for (const auto& asset : assetPrints) {
+            const auto key = (projectRoot / asset.path).lexically_normal();
+            auto found = inputHashes.find(key);
+            if (found == inputHashes.end() || found->second != asset.hash) {
+                err = "build input changed during cook: " + asset.path;
+                return false;
+            }
+            inputHashes.erase(found);
+        }
+        // Remaining dependencies include sidecars, maps and non-catalog
+        // bake pages. Recheck them even on builds without a C++ consumer.
+        for (const auto& [path, before] : inputHashes) {
+            int64_t mtime;
+            uint64_t size;
+            std::string hash;
+            if (!FingerprintFile(path.generic_string(), mtime, size, hash, err) || hash != before) {
+                err = "build input changed during cook: " + path.generic_string();
                 return false;
             }
         }
-        staged.committed = true;
+        std::vector<ProjectOutput> outputs;
+        if (!options.projectHeaderPath.empty()) {
+            std::vector<PakFingerprint> pakPrints;
+            for (size_t i = 0; i < finalPaths.size(); ++i) {
+                PakFingerprint f;
+                f.file = manifest.paks[i];
+                f.hash = "fnv1a64:" + finalDigests[i];
+                if (!StatFile(finalPaths[i].generic_string(), f.mtime, f.size, err) ||
+                    f.mtime < 0) {
+                    err = "cannot stat published package: " + f.file + " " + err;
+                    return false;
+                }
+                f.state = "verified";
+                pakPrints.push_back(std::move(f));
+            }
+            std::string text;
+            GenerationStamp stamp;
+            bool changed = false;
+            ComposeProjectHeader(catalog,
+                                 assetPrints,
+                                 pakPrints,
+                                 options.projectHeaderPath,
+                                 false,
+                                 text,
+                                 stamp,
+                                 changed);
+            const auto dir = fs::path(options.projectHeaderPath).parent_path();
+            outputs.push_back({options.projectHeaderPath, std::move(text)});
+            outputs.push_back(
+                {(dir / "project_c.h").generic_string(), EmitProjectCHeader(catalog, stamp)});
+            outputs.push_back({(dir / "project_plans.h").generic_string(), std::move(plansText)});
+        }
+        outputs.push_back({manifestPath.generic_string(), std::move(manifestBytes)});
+        if (!PublishProjectFiles(outputs, err))
+            return false;
+        out.paks = std::move(reps);
         out.manifest = manifestPath.generic_string();
         // ---- the stale-generation sweep (only AFTER the commit) ------
         // Remove unreferenced <stem>.pak / <stem>-<digest>.pak files for
@@ -1240,90 +1385,6 @@ bool ExecuteBuildPlan(const Project& project,
                     manifest.entryPak.c_str(),
                     manifest.entryScene.c_str(),
                     manifest.paks.size());
-        // ---- 5) re-stamp the generated project.h -------------------
-        // The recipe build is the ONE writer that knows the paks'
-        // content (verify + police just passed), so the EOF metadata's
-        // pak records go state=verified HERE — a catalog-only refresh
-        // can never upgrade a state, only preserve or demote it. The
-        // stamp follows the SAME policy the ids command runs
-        // (ComposeProjectHeader): a fully unchanged build (dedup'd
-        // paks, untouched sources) re-emits byte-identical text and
-        // never touches the file. Best-effort BY DESIGN: the paks +
-        // the manifest are already committed — a header failure warns
-        // instead of failing a build whose content stands.
-        if (!options.projectHeaderPath.empty()) {
-            HeaderMetadata prev;
-            std::string hErr;
-            std::vector<AssetFingerprint> assetPrints;
-            std::vector<PakFingerprint> pakPrints;
-            if (ReadProjectHeaderMetadata(options.projectHeaderPath, prev, hErr) &&
-                CollectAssetFingerprints(project, catalog, assetPrints, hErr)) {
-                for (size_t i = 0; i < plan.paks.size() && i < finalPaths.size(); ++i) {
-                    PakFingerprint f;
-                    f.file = finalPaths[i].filename().generic_string();
-                    // The publish pass content-addressed on this
-                    // digest — reuse it as the hash (the pak bytes
-                    // are never read a second time).
-                    if (i < finalDigests.size())
-                        f.hash = "fnv1a64:" + finalDigests[i];
-                    std::string sErr;
-                    if (!StatFile(finalPaths[i].generic_string(), f.mtime, f.size, sErr)) {
-                        hErr = sErr;
-                        break;
-                    }
-                    f.state = f.mtime >= 0 ? "verified" : "missing";
-                    pakPrints.push_back(std::move(f));
-                }
-                if (hErr.empty()) {
-                    std::string text;
-                    GenerationStamp stamp;
-                    bool changed = false;
-                    ComposeProjectHeader(catalog,
-                                         assetPrints,
-                                         pakPrints,
-                                         options.projectHeaderPath,
-                                         false,
-                                         text,
-                                         stamp,
-                                         changed);
-                    bool wrote = false;
-                    if (WriteProjectHeaderIfChanged(options.projectHeaderPath, text, wrote, hErr))
-                        std::printf("[build] project.h generation"
-                                    " %llu (%s)\n",
-                                    static_cast<unsigned long long>(stamp.generation),
-                                    wrote ? "re-stamped" : "unchanged");
-                    // C companion: exactly the same catalog and generation.
-                    if (hErr.empty()) {
-                        const fs::path cHeaderPath =
-                            fs::path(options.projectHeaderPath).parent_path() / "project_c.h";
-                        bool cWrote = false;
-                        if (WriteProjectHeaderIfChanged(cHeaderPath.generic_string(),
-                                                        EmitProjectCHeader(catalog, stamp),
-                                                        cWrote,
-                                                        hErr) &&
-                            cWrote)
-                            std::printf("[build] project_c.h regenerated\n");
-                    }
-                    // THE COMPILED STATIC PLANS: the private header
-                    // re-emits from the JUST-BUILT paks (the strict
-                    // mode's cook-precedes-plan-generation order).
-                    if (hErr.empty()) {
-                        const fs::path plansPath =
-                            fs::path(options.projectHeaderPath).parent_path() / "project_plans.h";
-                        bool plansWrote = false;
-                        if (WriteProjectHeaderIfChanged(
-                                plansPath.generic_string(), plansText, plansWrote, hErr) &&
-                            plansWrote)
-                            std::printf("[build] project_plans.h regenerated\n");
-                    }
-                }
-            }
-            if (!hErr.empty())
-                std::printf("[build] WARNING: the project header"
-                            " re-stamp failed (%s) — the paks + the manifest"
-                            " stand; the next ids refresh re-stamps\n",
-                            hErr.c_str());
-        }
     }
     return true;
 }

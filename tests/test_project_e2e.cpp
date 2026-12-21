@@ -209,6 +209,98 @@ int main(int argc, char** argv) {
     std::error_code ec;
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp, ec);
+    // Exercise the standalone build in a project with no local imports,
+    // database, generated headers or prior ids pass. Include spaces in paths.
+    {
+        const auto clean = tmp / "clean checkout";
+        for (const auto* rel : {"project.tourproj",
+                                "game.tourrecipe",
+                                "content/scenes/game.tour",
+                                "content/models/game/game.gltf",
+                                "content/models/game/game.bin",
+                                "content/models/game/shared/stone.png",
+                                "content/audio/bells.wav",
+                                "content/audio/forest.audiograph"}) {
+            fs::create_directories((clean / rel).parent_path());
+            fs::copy_file(sample / rel, clean / rel);
+        }
+        const auto scene = clean / "content/scenes/game.tour";
+        const auto before = ReadFileBytes(scene);
+        const auto header = clean / "project.h";
+        const auto release = clean / "build/game.tapp";
+        const auto args = " --project \"" + clean.string() +
+                          "\" --recipe game.tourrecipe --header \"" + header.string() + "\"";
+        const auto logPath = tmp / "clean.log";
+        const auto run = [&](const std::string& command) {
+            std::string why;
+            return RunToolCapture(projectExe, command, logPath, why);
+        };
+        Check(run("build" + args) == 0 && fs::is_regular_file(release) &&
+                  fs::is_regular_file(clean / "content/models/game/game.geometry"),
+              "e2e.raw-build-without-ids");
+        Check(!before.empty() && ReadFileBytes(scene) == before,
+              "e2e.cook-preserves-authored-scene");
+        const auto prior = ReadFileBytes(header);
+        const auto cPrior = ReadFileBytes(clean / "project_c.h");
+        const auto planPrior = ReadFileBytes(clean / "project_plans.h");
+        const auto unchanged = [&] {
+            return !prior.empty() && !cPrior.empty() && !planPrior.empty() &&
+                   ReadFileBytes(header) == prior &&
+                   ReadFileBytes(clean / "project_c.h") == cPrior &&
+                   ReadFileBytes(clean / "project_plans.h") == planPrior;
+        };
+        const auto geometry = clean / "content/models/game/game.geometry";
+        if (fs::exists(geometry)) {
+            const auto time = fs::last_write_time(geometry);
+            Check(run("build" + args) == 0 && fs::last_write_time(geometry) == time &&
+                      run("ids" + args) == 0 && unchanged(),
+                  "e2e.identical-recook-keeps-geometry-and-headers");
+        }
+        const auto lock = clean / ".tourmaline/.build.lock";
+        fs::create_directory(lock);
+        Check(run("ids" + args + " --stamp") == 1 && unchanged() && fs::exists(lock),
+              "e2e.ids-honors-build-lock");
+        fs::remove(lock);
+        const auto deps = clean / "missing/subdir/game.d";
+        Check(run("ids" + args + " --stamp --deps \"" + deps.string() + "\"") == 1 && unchanged(),
+              "e2e.bad-depfile-preserves-catalog");
+        const auto db = clean / ".tourmaline/assets.db";
+        const auto dbBefore = ReadFileBytes(db);
+        Check(run("explain" + args + " --id content/audio/bells.wav") == 0,
+              "e2e.explain-project-relative-recipe");
+        const auto extra = clean / "content/new.shape";
+        std::ofstream(extra) << "shape 1\nkind box\n";
+        std::ofstream(clean / "game.tourrecipe", std::ios::app) << "\ninclude content/new.shape\n";
+        Check(run("explain" + args + " --id content/new.shape") == 1 &&
+                  !fs::exists(clean / "content/new.shape.meta") && !dbBefore.empty() &&
+                  ReadFileBytes(db) == dbBefore && unchanged(),
+              "e2e.explain-never-mints-or-reconciles");
+#ifdef _WIN32
+        // Block only the final rename. Preparation can read the prior
+        // manifest, so all three headers have been installed at failure.
+        const auto published = ReadFileBytes(release);
+        HANDLE hold = CreateFileW(release.c_str(),
+                                  GENERIC_READ,
+                                  FILE_SHARE_READ,
+                                  nullptr,
+                                  OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL,
+                                  nullptr);
+        Check(hold != INVALID_HANDLE_VALUE, "e2e.hold-release-open");
+        if (hold != INVALID_HANDLE_VALUE) {
+            const int rc = run("build" + args);
+            CloseHandle(hold);
+            const auto log = ReadFileBytes(logPath);
+            const std::string diagnostic(log.begin(), log.end());
+            Check(rc == 1 && diagnostic.find("cannot commit project output") != std::string::npos &&
+                      diagnostic.find("game.tapp") != std::string::npos &&
+                      ReadFileBytes(release) == published && unchanged(),
+                  "e2e.final-rename-restores-all-headers");
+            Check(run("build" + args) == 0 && ReadFileBytes(release) != published && !unchanged(),
+                  "e2e.retry-after-locked-release");
+        }
+#endif
+    }
     const fs::path proj = tmp / "project";
     fs::copy(sample, proj, fs::copy_options::recursive, ec);
     Check(!ec, "e2e.sample-copied");

@@ -9,6 +9,7 @@
 #include <artifact_cache/artifact_kind.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -65,21 +66,48 @@ std::string EnsureRegistryRoot(const std::string& root) {
 // Hash
 // ---------------------------------------------------------------------------
 
-std::string HashBytes(const void* data, size_t size) {
-    // FNV-1a 64 with a length finish. Deterministic across runs and
-    // platforms; local-cache grade by design (see header).
+namespace {
+constexpr uint64_t kHashSeed = 1469598103934665603ull;
+
+uint64_t HashBlock(uint64_t h, const void* data, size_t size) {
     const auto* bytes = static_cast<const uint8_t*>(data);
-    uint64_t h = 1469598103934665603ull;
     for (size_t i = 0; i < size; ++i) {
         h ^= bytes[i];
         h *= 1099511628211ull;
     }
+    return h;
+}
+
+std::string FinishHash(uint64_t h, uint64_t size) {
     h ^= uint64_t(size) * 0x9E3779B97F4A7C15ull;
     h *= 0xFF51AFD7ED558CCDull;
     h ^= h >> 32;
     char hex[32];
     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(h));
     return hex;
+}
+} // namespace
+
+std::string HashBytes(const void* data, size_t size) {
+    return FinishHash(HashBlock(kHashSeed, data, size), size);
+}
+
+std::string HashFileBytes(const std::string& path, uint64_t expectedSize) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        return {};
+    std::array<char, 65536> block;
+    uint64_t hash = kHashSeed;
+    uint64_t size = 0;
+    while (input) {
+        input.read(block.data(), std::streamsize(block.size()));
+        const auto count = static_cast<size_t>(input.gcount());
+        hash = HashBlock(hash, block.data(), count);
+        size += count;
+    }
+    if (input.bad() || !input.eof() || size != expectedSize)
+        return {};
+    return FinishHash(hash, size);
 }
 
 // ---------------------------------------------------------------------------

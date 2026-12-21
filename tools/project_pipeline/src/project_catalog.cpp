@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -135,7 +136,9 @@ bool ReadTextFile(const std::string& path, bool& exists, std::string& out) {
     exists = false;
     std::error_code ec;
     if (!fs::exists(fs::path(path), ec))
-        return true;
+        return !ec;
+    if (!fs::is_regular_file(path, ec))
+        return false;
     exists = true;
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -424,6 +427,16 @@ bool GenerateProjectCatalog(const Project& project,
 
     // Every ensured (guid -> where it landed) for the tombstone sweep.
     std::set<std::string> liveGuids;
+    // Inspect a single registry snapshot without adopting sidecars, reserving
+    // IDs, reactivating rows or retiring assets from another recipe.
+    std::vector<smvk::cache::ContentIdRecord> rows;
+    std::map<std::string, const smvk::cache::ContentIdRecord*> existing;
+    if (db.IsReadOnly()) {
+        if (!db.ListContentIds(rows, err))
+            return false;
+        for (const auto& row : rows)
+            existing.emplace(row.guid, &row);
+    }
     size_t mintedIds = 0;
     const auto ensureAsset = [&](const std::string& projectRel,
                                  const std::string& kind,
@@ -432,6 +445,23 @@ bool GenerateProjectCatalog(const Project& project,
                                  std::vector<CatalogEntry>& bucket) -> bool {
         const fs::path abs = fs::path(project.root) / fs::path(projectRel);
         std::string guid;
+        if (db.IsReadOnly()) {
+            guid = guidOverride;
+            if (guid.empty() && !smvk::cache::ReadAssetMeta(abs.generic_string(), guid, err)) {
+                err = "cannot inspect '" + projectRel + "': " + err + " (run Project ids)";
+                return false;
+            }
+            const auto it = existing.find(guid);
+            if (it == existing.end() || it->second->kind != kind || !it->second->active ||
+                it->second->path != projectRel) {
+                err = "registry does not match '" + projectRel + "' (run Project ids)";
+                return false;
+            }
+            const auto& row = *it->second;
+            liveGuids.insert(guid);
+            bucket.push_back({row.id, row.symbol, projectRel, pakId, kind});
+            return true;
+        }
         if (!guidOverride.empty()) {
             // The identity was resolved elsewhere (the mesh's DERIVED
             // manifest GUID): ADOPT it into the asset directory so both
@@ -686,9 +716,8 @@ bool GenerateProjectCatalog(const Project& project,
     // The tombstone sweep: active registry rows whose guid the plan no
     // longer carries drop to active=0 (id+symbol reserved forever).
     {
-        std::vector<smvk::cache::ContentIdRecord> rows;
         std::string lErr;
-        if (!db.ListContentIds(rows, lErr)) {
+        if (!db.IsReadOnly() && !db.ListContentIds(rows, lErr)) {
             err = "registry list failed: " + lErr;
             return false;
         }
@@ -713,7 +742,7 @@ bool GenerateProjectCatalog(const Project& project,
                 retireRow(row); // a tombstone from an earlier run
         }
         for (const auto& row : rows) {
-            if (!row.active || liveGuids.count(row.guid))
+            if (db.IsReadOnly() || !row.active || liveGuids.count(row.guid))
                 continue;
             std::string sErr;
             if (!db.SetContentIdActive(row.guid, false, sErr)) {
@@ -1684,17 +1713,12 @@ bool FingerprintFile(const std::string& absPath,
     // same-size edits are exactly the lie this refuses). The mtime/
     // size ride the EOF records as diagnostics + the demotion-only
     // cook-state hints — not as freshness.
-    std::ifstream in(absPath, std::ios::binary);
-    if (!in) {
-        err = "cannot open for hashing: " + absPath;
-        return false;
-    }
-    std::string fileBytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
+    const std::string digest = smvk::cache::HashFileBytes(absPath, size);
+    if (digest.empty()) {
         err = "failed reading for hashing: " + absPath;
         return false;
     }
-    hash = "fnv1a64:" + smvk::cache::HashBytes(fileBytes.data(), fileBytes.size());
+    hash = "fnv1a64:" + digest;
     return true;
 }
 
@@ -1841,9 +1865,14 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
         for (const AssetFingerprint* a : byPak[pakId]) {
             const auto published = pakFileByAssetId.find(a->id);
             const auto pa = prev.assets.find(a->id);
+            // Deduplicated packages keep their original mtime. A newer
+            // source can already have been verified by the last cook.
+            const bool newer =
+                a->mtime > f.mtime && (pa == prev.assets.end() || pa->second.mtime != a->mtime ||
+                                       uint64_t(a->mtime) > prev.timestamp);
             if (published == pakFileByAssetId.end() || published->second != f.file ||
                 pa == prev.assets.end() || pa->second.pak != pakId || pa->second.path != a->path ||
-                a->hash.empty() || pa->second.hash != a->hash || a->mtime > f.mtime) {
+                a->hash.empty() || pa->second.hash != a->hash || newer) {
                 stale = true;
                 break;
             }
@@ -1895,32 +1924,102 @@ void ComposeProjectHeader(const ProjectCatalog& c,
     changed = text != existing;
 }
 
+namespace {
+
+// Each destination can live on a different volume. Keep its temporary
+// file and rollback copy beside it, never in the system temp directory.
+struct PendingOutput {
+    fs::path path;
+    fs::path scratch;
+    bool existed = false;
+    bool installed = false;
+};
+
+bool PublishOutputs(const std::vector<ProjectOutput>& outputs, bool& wrote, std::string& err) {
+    err.clear();
+    wrote = false;
+    std::vector<PendingOutput> pending;
+    std::set<fs::path> targets;
+    std::error_code ec;
+    for (const auto& output : outputs) {
+        const auto path = fs::absolute(output.path, ec).lexically_normal();
+        if (ec || path.filename().empty() || !targets.insert(path).second ||
+            fs::is_symlink(fs::symlink_status(path, ec))) {
+            err = "invalid or duplicate output: " + output.path;
+            break;
+        }
+        bool existed = false;
+        std::string prior;
+        if (!ReadTextFile(output.path, existed, prior)) {
+            err = "cannot read existing project output: " + output.path;
+            break;
+        }
+        if (existed && prior == output.text)
+            continue;
+        const auto scratch =
+            path.parent_path() / (".tour-output-" + std::to_string(std::random_device{}()));
+        if (!fs::create_directory(scratch, ec)) {
+            err = "cannot stage project output: " + output.path + " (" + ec.message() + ")";
+            break;
+        }
+        pending.push_back({path, scratch, existed});
+        if (existed && !fs::copy_file(path, scratch / "old", ec)) {
+            err = "cannot back up project output: " + output.path + " (" + ec.message() + ")";
+            break;
+        }
+        std::ofstream file(scratch / "new", std::ios::binary | std::ios::trunc);
+        file.write(output.text.data(), std::streamsize(output.text.size()));
+        file.close();
+        if (!file) {
+            err = "failed writing staged project output: " + output.path;
+            break;
+        }
+    }
+    if (err.empty()) {
+        for (auto& item : pending) {
+            fs::rename(item.scratch / "new", item.path, ec);
+            if (ec) {
+                err = "cannot commit project output " + item.path.generic_string() + " (" +
+                      ec.message() + ")";
+                break;
+            }
+            item.installed = true;
+        }
+    }
+    const bool success = err.empty();
+    for (auto it = pending.rbegin(); it != pending.rend(); ++it) {
+        const auto backup = it->scratch / "old";
+        if (!success && it->installed) {
+            if (it->existed)
+                fs::rename(backup, it->path, ec);
+            else
+                fs::remove(it->path, ec);
+            if (ec) {
+                err += "\nrollback failed for " + it->path.generic_string() + ", retained " +
+                       it->scratch.generic_string();
+                continue;
+            }
+        }
+        fs::remove(it->scratch / "new", ec);
+        fs::remove(backup, ec);
+        fs::remove(it->scratch, ec);
+    }
+    wrote = success && !pending.empty();
+    return success;
+}
+
+} // namespace
+
+bool PublishProjectFiles(const std::vector<ProjectOutput>& outputs, std::string& err) {
+    bool wrote = false;
+    return PublishOutputs(outputs, wrote, err);
+}
+
 bool WriteProjectHeaderIfChanged(const std::string& path,
                                  const std::string& text,
                                  bool& wrote,
                                  std::string& err) {
-    wrote = false;
-    {
-        std::ifstream in(path, std::ios::binary);
-        if (in) {
-            std::string existing((std::istreambuf_iterator<char>(in)),
-                                 std::istreambuf_iterator<char>());
-            if (existing == text)
-                return true; // unchanged — the mtime never moves
-        }
-    }
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        err = "cannot write the project header: " + path;
-        return false;
-    }
-    f << text;
-    if (!f.good()) {
-        err = "failed writing the project header: " + path;
-        return false;
-    }
-    wrote = true;
-    return true;
+    return PublishOutputs({{path, text}}, wrote, err);
 }
 
 } // namespace smvk::project

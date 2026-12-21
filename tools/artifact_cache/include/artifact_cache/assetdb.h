@@ -127,7 +127,12 @@ class AssetDatabase {
 
     // Opens (creating when missing) <registryRoot>/assets.db for the
     // project at <projectRoot>. False + err on failure.
-    bool Open(const std::string& registryRoot, const std::string& projectRoot, std::string& err);
+    enum class Access { ReadWrite, ReadOnly };
+    bool Open(const std::string& registryRoot,
+              const std::string& projectRoot,
+              std::string& err,
+              Access access = Access::ReadWrite);
+    [[nodiscard]] bool IsReadOnly() const;
     void Close();
     bool IsOpen() const {
         return m_impl != nullptr;

@@ -1717,6 +1717,19 @@ void TestAppManifest() {
                       text.find("[paks]") != std::string::npos,
                   "tapp.format-markers");
         }
+        m.entryPak = "my level.pak";
+        m.entryScene = "start #1";
+        m.paks = {"[common].pak", m.entryPak};
+        Check(smvk::SaveAppManifest(file.generic_string(), m, err) &&
+                  smvk::LoadAppManifest(file.generic_string(), back, err) &&
+                  back.entryPak == m.entryPak && back.entryScene == m.entryScene &&
+                  back.paks == m.paks,
+              "tapp.quoted-names-round-trip");
+        m.entryScene = "broken\nentry";
+        Check(!smvk::SaveAppManifest(file.generic_string(), m, err) &&
+                  smvk::LoadAppManifest(file.generic_string(), back, err) &&
+                  back.entryScene == "start #1",
+              "tapp.invalid-name-preserves-file");
     }
     // Validation rejections (both directions share ValidateAppManifest).
     {
@@ -1913,6 +1926,7 @@ class RecordingAdapter final : public smvk::project::StageAdapter {
     bool omitContent = false;
     bool omitMeshPlan = false;
     bool damagePage = false;
+    fs::path editDuringPack;
     int failPakCall = -1; // 0-based Pak-call index to fail (-1 never)
     int pakCallCount = 0;
     // Payload variant for the fake paks (the content-addressed
@@ -1944,6 +1958,15 @@ class RecordingAdapter final : public smvk::project::StageAdapter {
         // (0-based; -1 = never) so a mid-set failure can be exercised.
         if (failPakCall == int(pakCallCount++))
             return 1;
+        if (!editDuringPack.empty() && pakCallCount == 1) {
+            const auto time = fs::last_write_time(editDuringPack);
+            std::fstream f(editDuringPack, std::ios::in | std::ios::out | std::ios::binary);
+            const auto first = f.get();
+            f.seekp(0);
+            f.put(char(first ^ 1));
+            f.close();
+            fs::last_write_time(editDuringPack, time);
+        }
         if (pakRc == 0) {
             // Model the physical pages promised by the recording fixture.
             // Separate omission switches exercise publication failure paths.
@@ -2509,8 +2532,10 @@ void TestBuildPlanExecutor() {
             const std::string stagedName =
                 sep == std::string::npos ? stagedPak : stagedPak.substr(sep + 1);
             Check(rec.calls[2].args[1] == "content/models/grid/grid.geometry" &&
-                      rec.calls[2].args[2] ==
-                          (scenes / "grid.tour").lexically_normal().generic_string() &&
+                      rec.calls[2].args[2] == rec.calls[0].args[1] &&
+                      rec.calls[2].args[2] == rec.calls[1].args[1] &&
+                      rec.calls[2].args[2].starts_with(stagingRoot + "/") &&
+                      fs::path(rec.calls[2].args[2]).filename() == "grid.tour" &&
                       stagedPak.size() > stagingRoot.size() &&
                       stagedPak.compare(0, stagingRoot.size(), stagingRoot) == 0 &&
                       stagedPak[stagingRoot.size()] == '/' && stagedName == "grid.pak" &&
@@ -2623,6 +2648,7 @@ void TestBuildPlanExecutor() {
                 std::string why;
                 Check(!smvk::project::ExecuteBuildPlan(project, p2, broken, opts, failed, why) &&
                           why.find(reason) != std::string::npos && !prior.empty() &&
+                          failed.manifest.empty() && failed.paks.empty() &&
                           ReadAllBytes(rep.manifest) == prior,
                       test);
             };
@@ -2633,6 +2659,33 @@ void TestBuildPlanExecutor() {
             reject(missing, "missing texture payload", "executor.rejects-missing-page");
             reject(noPlan, "mesh plan", "executor.rejects-missing-plan");
             reject(damaged, "CRC mismatch", "executor.rejects-damaged-page");
+            RecordingAdapter drift;
+            drift.editDuringPack = fs::path(project.root) / p2.paks[0].assets[0].path;
+            const auto original = ReadAllBytes(drift.editDuringPack);
+            const auto time = fs::last_write_time(drift.editDuringPack);
+            reject(drift, "input changed", "executor.rejects-same-size-same-time-edit");
+            std::ofstream(drift.editDuringPack, std::ios::binary)
+                .write(original.data(), std::streamsize(original.size()));
+            fs::last_write_time(drift.editDuringPack, time);
+
+            // A bad companion destination must not leave new C++ text,
+            // a new .tapp, or a report claiming the failed generation.
+            const auto headers = tmp / "blocked-headers";
+            fs::create_directories(headers / "project_plans.h");
+            opts.projectHeaderPath = (headers / "project.h").generic_string();
+            std::ofstream(headers / "project.h") << "prior header\n";
+            const auto savedHeader = ReadAllBytes(headers / "project.h");
+            RecordingAdapter blocked;
+            reject(blocked, "project_plans.h", "executor.rejects-unwritable-companion");
+            Check(ReadAllBytes(headers / "project.h") == savedHeader &&
+                      !fs::exists(headers / "project_c.h"),
+                  "executor.preserves-headers-on-failure");
+            opts.projectHeaderPath.clear();
+            opts.manifestName = "../outside";
+            RecordingAdapter escape;
+            reject(escape, "manifest name", "executor.rejects-escaping-manifest");
+            Check(escape.calls.empty(), "executor.rejects-before-cook");
+            opts.manifestName.clear();
             Check(rec.calls.size() == 4 && std::string(rec.calls[2].stage) == "Pak" &&
                       std::string(rec.calls[3].stage) == "Pak",
                   "executor.two-pak-call-order");
@@ -2681,6 +2734,14 @@ void TestBuildPlanExecutor() {
                           reason.find("project build already active") != std::string::npos,
                       "executor.project-build-lock-rejected");
             }
+            std::ofstream(buildLockDir / "owner.pid") << "99999999junk\n";
+            {
+                smvk::project::ProjectBuildSession malformed;
+                std::string error;
+                Check(!malformed.Acquire(project, error) && fs::exists(buildLockDir / "owner.pid"),
+                      "executor.malformed-pid-never-reclaimed");
+            }
+            fs::remove(buildLockDir / "owner.pid", ec);
             fs::remove(buildLockDir, ec); // operator-verified recovery
             Check(smvk::project::ExecuteBuildPlan(project, p2, rec1, opts, ok1, e1) &&
                       ok1.paks.size() == 2,
@@ -4359,6 +4420,13 @@ void TestProjectHeaderStamp() {
                       dir.generic_string(), pc, ts, prev, out, dErr) &&
                       out[0].state == "stale",
                   "stamp.pak-source-newer-stale");
+            // A successful recook can deduplicate to an older immutable
+            // package. The verified source record then covers this mtime.
+            prev.timestamp = uint64_t(touched.mtime);
+            Check(smvk::project::DiscoverPakFingerprints(
+                      dir.generic_string(), pc, ts, prev, out, dErr) &&
+                      out[0].state == "verified",
+                  "stamp.deduplicated-cook-remains-verified");
         }
         // An UNPUBLISHED asset (no manifest row): stale — the pak
         // cannot contain it.

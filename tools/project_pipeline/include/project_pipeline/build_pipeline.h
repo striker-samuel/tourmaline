@@ -24,6 +24,7 @@
 // project's persisted build settings (.tourmaline/build-settings.txt) —
 // the batch script never duplicates them.
 
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -141,7 +142,7 @@ struct BuildPlanOptions {
     // default is empty). EDT-01 equivalence holds when both
     // environments pass the same options.
     std::string levelName;
-    // The generated project.h to RE-STAMP after the publish (the
+    // The generated project.h to publish before the release pointer (the
     // <Name>_paks CMake target passes it; empty = no rewrite). This is
     // the one place a pak's content is actually known — every pak just
     // passed verify + police — so the EOF metadata's pak records go
@@ -157,6 +158,8 @@ struct BuildPlanOptions {
     // but every STAGE runs against this snapshot tour instead — the
     // authored document is never touched. Empty = run the authored doc.
     std::string sceneSnapshot;
+    // Optional source of the resolved plan, checked for edits during cooking.
+    std::string recipePath;
 };
 
 struct BuildPlanReport {
@@ -171,6 +174,27 @@ struct BuildPlanReport {
     // Written LAST: every pak verified + policed first, so a failed
     // build leaves the previous manifest + its paks intact.
     std::string manifest;
+};
+
+// One writer covers import preparation through catalog or release publication.
+// The CLI acquires this before deriving missing scene references. Native hosts
+// with an already resolved plan can keep using ExecuteBuildPlan.
+class ProjectBuildSession {
+  public:
+    ProjectBuildSession() = default;
+    ProjectBuildSession(const ProjectBuildSession&) = delete;
+    ProjectBuildSession& operator=(const ProjectBuildSession&) = delete;
+    ~ProjectBuildSession();
+    bool Acquire(const Project& project, std::string& err);
+    bool Execute(const BuildPlan& plan,
+                 StageAdapter& adapter,
+                 const BuildPlanOptions& options,
+                 BuildPlanReport& out,
+                 std::string& err) const;
+
+  private:
+    Project project_;
+    std::filesystem::path lock_;
 };
 
 // Execute a resolved plan end to end:

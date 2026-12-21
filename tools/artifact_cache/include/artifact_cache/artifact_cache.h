@@ -44,6 +44,10 @@ std::string ExistingRegistryRootFor(const std::string& contentDir);
 // miss is a reprocess, never a wrong result (paks re-validate).
 std::string HashBytes(const void* data, size_t size);
 
+// Same digest as HashBytes, with bounded memory. Empty on read failure
+// or a length change between stat and the end of the read.
+std::string HashFileBytes(const std::string& path, uint64_t expectedSize);
+
 // One registry entry: where a processed artifact lives in the registry.
 struct ArtifactRecord {
     std::string hash;    // content hash of the SOURCE input (HashBytes)

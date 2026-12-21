@@ -34,6 +34,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,10 @@ struct SelectedRelease {
               std::string& err) {
         const auto stem =
             manifestName.empty() ? std::filesystem::path(recipe).stem().string() : manifestName;
+        if (stem == "." || stem == ".." || stem.find_first_of("/\\:\r\n") != std::string::npos) {
+            err = "manifest name must be a filename stem: " + stem;
+            return false;
+        }
         const auto pointer = dir / (stem + ".tapp");
         if (!std::filesystem::exists(pointer))
             return true;
@@ -152,9 +157,8 @@ int Usage(const char* prog) {
               << "         (the verified source hash vs the last generation's\n"
               << "         EOF record). Recipe cycles/missing dependencies\n"
               << "         fail loud here (the resolver's own diagnostics).\n"
-              << "         NOTE: like the ids pass, explain reconciles the\n"
-              << "         registry to the recipe (dropped assets tombstone;\n"
-              << "         the next generation re-activates them).\n";
+              << "         Opens the identity registry read-only. Run ids first\n"
+              << "         for new or moved assets.\n";
     return 2;
 }
 
@@ -322,6 +326,11 @@ int main(int argc, const char* argv[]) {
             std::cerr << err << "\n";
             return 1;
         }
+        smvk::project::ProjectBuildSession session;
+        if (!session.Acquire(p, err)) {
+            std::cerr << err << "\n";
+            return 1;
+        }
         // The import half (--from-gltf or a bare 'import').
         if (!source.empty() || fromGltf) {
             if (source.empty()) {
@@ -465,52 +474,10 @@ int main(int argc, const char* argv[]) {
             std::cerr << "recipe rejected: " << err << "\n";
             return 1;
         }
-        // The RAW-SOURCE pre-pass: a project of authored sources (no
-        // import yet) must resolve + catalog on the FIRST run — import
-        // every scene pak's ROOT family before the plan needs the
-        // artifacts (stale families re-derive; unchanged = no-op).
-        for (const smvk::project::RecipePak& pak : recipe.paks) {
-            if (pak.scene.empty())
-                continue;
-            tour::Doc doc;
-            std::string tErr;
-            if (!tour::LoadTour(
-                    (std::filesystem::path(p.root) / pak.scene).generic_string(), doc, tErr))
-                continue; // the resolve below reports it properly
-            if (doc.references.empty())
-                continue;
-            std::string srcRel = doc.references[0].source;
-            std::string ext = std::filesystem::path(srcRel).extension().generic_string();
-            if (ext == ".geometry") {
-                // The canonical form: the imported family beside the
-                // artifact (SeedProjectScene's re-pointed reference).
-                std::filesystem::path sibling = std::filesystem::path(srcRel);
-                for (const char* e : {".gltf", ".glb"}) {
-                    sibling.replace_extension(e);
-                    if (std::filesystem::is_regular_file(std::filesystem::path(p.root) / sibling))
-                        break;
-                    sibling = std::filesystem::path(srcRel);
-                }
-                if (sibling.extension().generic_string() == ".geometry")
-                    continue; // no source family found — resolve reports
-                srcRel = sibling.generic_string();
-                ext = std::filesystem::path(srcRel).extension().generic_string();
-            }
-            if (ext != ".gltf" && ext != ".glb")
-                continue;
-            smvk::project::ImportRequest req;
-            req.project = p;
-            req.source = std::filesystem::path(p.root) / srcRel;
-            smvk::project::ImportResult res;
-            std::string iErr;
-            if (!smvk::project::ImportProjectAsset(req, res, iErr)) {
-                std::cerr << "pre-pass import failed: " << iErr << "\n";
-                return 1;
-            }
-        }
+        smvk::project::ProjectBuildSession session;
         smvk::project::BuildPlan plan;
-        if (!smvk::project::ResolveRecipe(p, recipe, plan, err)) {
-            std::cerr << "resolve failed: " << err << "\n";
+        if (!session.Acquire(p, err) || !smvk::project::PrepareRecipePlan(p, recipe, plan, err)) {
+            std::cerr << "prepare failed: " << err << "\n";
             return 1;
         }
         // The plan's own freshness (nested references + owned geometry
@@ -581,33 +548,13 @@ int main(int argc, const char* argv[]) {
         bool changed = false;
         smvk::project::ComposeProjectHeader(
             catalog, assetPrints, pakPrints, header, stampRefresh, text, stamp, changed);
-        bool wrote = false;
-        if (!smvk::project::WriteProjectHeaderIfChanged(header, text, wrote, err)) {
-            std::cerr << err << "\n";
-            return 1;
-        }
-        // C11 companion for native gameplay languages. Both headers use
-        // the SAME canonical catalog + generation stamp.
+        const auto dir = std::filesystem::path(header).parent_path();
+        std::vector<smvk::project::ProjectOutput> outputs = {
+            {header, std::move(text)},
+            {(dir / "project_c.h").generic_string(),
+             smvk::project::EmitProjectCHeader(catalog, stamp)},
+        };
         {
-            const std::filesystem::path cHeader =
-                std::filesystem::path(header).parent_path() / "project_c.h";
-            const std::string cText = smvk::project::EmitProjectCHeader(catalog, stamp);
-            bool cWrote = false;
-            if (!smvk::project::WriteProjectHeaderIfChanged(
-                    cHeader.generic_string(), cText, cWrote, err)) {
-                std::cerr << err << "\n";
-                return 1;
-            }
-            if (cWrote)
-                std::printf("[ids] project_c.h regenerated\n");
-        }
-        // THE COMPILED STATIC PLANS (the private header beside
-        // project.h): the slot-keyed mesh constants + the layout hash
-        // the runtime gate fails closed against. Same
-        // write-only-on-change discipline.
-        {
-            const std::filesystem::path plansPath =
-                std::filesystem::path(header).parent_path() / "project_plans.h";
             std::string plansText;
             // The ids step precedes the cook. After a recipe change the
             // previous release cannot supply slots for the new catalog.
@@ -623,21 +570,14 @@ int main(int argc, const char* argv[]) {
                 std::cerr << err << "\n";
                 return 1;
             }
-            bool plansWrote = false;
-            if (!smvk::project::WriteProjectHeaderIfChanged(
-                    plansPath.generic_string(), plansText, plansWrote, err)) {
-                std::cerr << err << "\n";
-                return 1;
-            }
-            if (plansWrote)
-                std::printf("[ids] project_plans.h regenerated\n");
+            outputs.push_back({(dir / "project_plans.h").generic_string(), std::move(plansText)});
         }
         // The depfile (the CMake/Ninja rebuild trigger): the header
         // depends on the recipe, every content file the resolution
         // touched, and the registry itself (an id allocation anywhere
         // regenerates).
         if (!depsOut.empty()) {
-            std::ofstream d(depsOut, std::ios::binary | std::ios::trunc);
+            std::ostringstream d;
             // Ninja depfile escapes: spaces only. Drive-letter colons
             // stay bare — ninja's separator is ": " (colon + space) and
             // a "$:" escape MANGLES the drive letter (FindFirstFileExA
@@ -656,6 +596,11 @@ int main(int argc, const char* argv[]) {
                 d << " \\\n  " << esc(dep);
             d << " \\\n  " << esc(p.DerivedDataDir() + "/assets.db");
             d << "\n";
+            outputs.push_back({depsOut, d.str()});
+        }
+        if (!smvk::project::PublishProjectFiles(outputs, err)) {
+            std::cerr << err << "\n";
+            return 1;
         }
         std::cout << "Content ids:";
         for (const auto& bucket : catalog.Buckets())
@@ -668,7 +613,7 @@ int main(int argc, const char* argv[]) {
         for (const smvk::project::PakFingerprint& pak : pakPrints)
             std::cout << "  pak " << (pak.file.empty() ? "?" : pak.file) << ": " << pak.state
                       << "\n";
-        std::cout << "  project.h: " << header << (wrote ? " (written)" : " (unchanged)") << "\n";
+        std::cout << "  project.h: " << header << (changed ? " (written)" : " (unchanged)") << "\n";
         return 0;
     }
 
@@ -689,8 +634,10 @@ int main(int argc, const char* argv[]) {
                 std::cerr << "recipe rejected: " << err << "\n";
                 return 1;
             }
+            smvk::project::ProjectBuildSession session;
             smvk::project::BuildPlan plan;
-            if (!smvk::project::ResolveRecipe(p, recipe, plan, err)) {
+            if (!session.Acquire(p, err) ||
+                !smvk::project::PrepareRecipePlan(p, recipe, plan, err)) {
                 std::cerr << "resolve failed: " << err << "\n";
                 return 1;
             }
@@ -704,13 +651,14 @@ int main(int argc, const char* argv[]) {
             smvk::project::BuildPlanOptions opts;
             opts.publishDir = publishDir;
             opts.manifestName = manifestName;
+            opts.recipePath = path;
             // The generated project.h to re-stamp after the publish
             // (the <Name>_paks CMake target passes it; empty = the
             // editor's own flow / plain builds skip the rewrite).
             opts.projectHeaderPath = headerOut;
             auto adapter = smvk::project::MakeSubprocessStageAdapter();
             smvk::project::BuildPlanReport report;
-            if (!smvk::project::ExecuteBuildPlan(p, plan, *adapter, opts, report, err)) {
+            if (!session.Execute(plan, *adapter, opts, report, err)) {
                 std::cerr << "build failed: " << err << "\n";
                 return 1;
             }
@@ -794,25 +742,21 @@ int main(int argc, const char* argv[]) {
         }
         // The plan (the resolver rejects cycles + missing deps).
         smvk::project::ProjectRecipe recipe;
-        smvk::project::RecipeDiagnostic diag;
         smvk::project::BuildPlan plan;
-        if (!smvk::project::ParseProjectRecipe(recipeFile, recipe, diag)) {
-            std::cerr << "recipe parse failed: " << diag.Format(recipeFile) << "\n";
+        if (resolveRecipe(p, recipe, err).empty()) {
+            std::cerr << "recipe parse failed: " << err << "\n";
             return 1;
         }
         if (!smvk::project::ResolveRecipe(p, recipe, plan, err)) {
             std::cerr << "recipe resolve failed: " << err << "\n";
             return 1;
         }
-        // The catalog (same reconciliation the ids pass runs; the
-        // registry is the one identity store).
+        // A diagnostic must never allocate or retire IDs.
         smvk::cache::AssetDatabase db;
-        {
-            const std::string root = smvk::cache::EnsureRegistryRoot(p.DerivedDataDir());
-            if (root.empty() || !db.Open(root, p.root, err)) {
-                std::cerr << "asset database: " << err << "\n";
-                return 1;
-            }
+        if (!db.Open(
+                p.DerivedDataDir(), p.root, err, smvk::cache::AssetDatabase::Access::ReadOnly)) {
+            std::cerr << "cannot inspect the asset database: " << err << " (run Project ids)\n";
+            return 1;
         }
         smvk::project::ProjectCatalog catalog;
         std::vector<std::string> contentDeps;
