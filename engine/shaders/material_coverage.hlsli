@@ -87,16 +87,20 @@ float TM_LayeredCoverageAlpha(uint materialId, float4 color, float2 uv) {
     return TM_CoverageAlpha(factorAlpha, texelAlpha, layered ? 1.0f : color.a);
 }
 
-// MASK cutout (shadingModel == 2) + dithered-BLEND screen-door (alphaMode ==
-// 2). Returns false when the fragment must be discarded; the caller emits
-// `discard`. clipPos is SV_Position.xy (the dither's screen coordinate).
+// Match Material::isCutout(). KHR_materials_unlit can use alphaMode MASK
+// while retaining its unlit shading model.
+bool TM_IsCutout(float shadingModel, float alphaMode) {
+    return alphaMode == 1.0f || shadingModel == 2.0f;
+}
+
+// Return false for discarded cutouts and screen-door BLEND samples.
 bool TM_CoverageKeep(float coverageAlpha,
                      float alphaCutoff,
                      float shadingModel,
                      float alphaMode,
                      bool dithered,
                      float2 clipPos) {
-    if (shadingModel == 2.0f && coverageAlpha < alphaCutoff)
+    if (TM_IsCutout(shadingModel, alphaMode) && coverageAlpha < alphaCutoff)
         return false;
     if (alphaMode == 2.0f && dithered && !DitherKeep(coverageAlpha, clipPos))
         return false;

@@ -13,8 +13,8 @@
 //      (-0.25, -0.25) px y-down, matching subsampleIndices (1,1,1,0) /
 //      (2,2,2,0) per the official @SUBSAMPLE_INDICES table (bottom-to-top
 //      y; y-down shares one sign, see smaa.h).
-//   3. Reprojection: motion = prevUV - currUV lands the resolve's
-//      texcoord + velocity fetch exactly on the same surface point.
+//   3. Raw motion lands on the previous projection. Removing the phase
+//      delta keeps point-sampled history stable after RG16F quantization.
 //
 // The jitter formula below replicates UpdateFrameUniforms line for line
 // (jx = s*2/W over the proj columns); any change there must update this
@@ -31,6 +31,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/packing.hpp>
 
 #include <Engine/Camera/camera.h>
 #include <Engine/Rendergraph/smaa.h>
@@ -118,14 +119,30 @@ void CheckT2xJitterCase(float renderW, float renderH, float swapW, float swapH, 
     SMAA_CHECK(dA.x > 0.0f && dA.y > 0.0f, "phase-a-corner-plus-plus");
     SMAA_CHECK(dB.x < 0.0f && dB.y < 0.0f, "phase-b-corner-minus-minus");
 
-    // 3. Reprojection: prevUV - currUV, sampled at texcoord + velocity,
+    // 3. Raw reprojection: prevUV - currUV, sampled at texcoord + velocity,
     // lands back on the previous frame's UV of the same surface point.
     const glm::vec2 uvA = glm::vec2((pxA.x / swapW), (pxA.y / swapH));
     const glm::vec2 uvB = glm::vec2((pxB.x / swapW), (pxB.y / swapH));
     const glm::vec2 v = uvB - uvA;         // motion buffer content (prev - curr)
-    const glm::vec2 reprojected = uvA + v; // resolve fetch (double negation)
+    const glm::vec2 reprojected = uvA + v; // previous jittered projection
     const float errPx = glm::length((reprojected - uvB) * glm::vec2(swapW, swapH));
     SMAA_CHECK(errPx < 1e-3f, "reprojection-exact");
+
+    // The point sampler uses texel centres. A half-pixel translation is
+    // exactly on the texel boundary before conversion to RG16F.
+    const glm::vec2 dims(swapW, swapH);
+    auto historyPixel = [&](glm::vec2 motion, glm::vec2 phaseDelta) {
+        const auto raw = glm::unpackHalf2x16(glm::packHalf2x16(motion));
+        const auto offset = raw == glm::vec2(0.f) ? raw : raw - phaseDelta;
+        return glm::floor(glm::vec2(.5f) + offset * dims);
+    };
+    for (float sign : {-1.f, 1.f}) {
+        const auto delta = glm::vec2(-.5f * sign) / dims;
+        const glm::vec2 travel(2.f, -3.f);
+        SMAA_CHECK(historyPixel(sign * v, delta) == glm::vec2(0.f), "stationary-history");
+        SMAA_CHECK(historyPixel(glm::vec2(0.f), delta) == glm::vec2(0.f), "sky-history");
+        SMAA_CHECK(historyPixel(sign * v + travel / dims, delta) == travel, "moving-history");
+    }
 
     // 4. Depth untouched by jitter (infinite reversed-Z w-row intact).
     const glm::vec4 clipA = vpA * P;

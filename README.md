@@ -291,6 +291,24 @@ App --project content/paks/sponza_10.tapp
 
 The `demo_content` target invokes `tools/fetch_demo_content.ps1` (Windows) or `tools/fetch_demo_content.sh` (Linux), which downloads the release files, checks their SHA-256 hashes, and removes stale **demo** paks without removing project paks. `DeployCheck` also validates the content-addressed pak when the viewer starts. You can download the three assets manually into `<build-dir>/content/paks/` if the target cannot access GitHub.
 
+#### Runtime GPU trace
+
+Press **8** to show or hide the compact GPU trace. **9** freezes the displayed
+history while the scene keeps running. Press **9** again to return to live
+timings. **Ctrl+T** still toggles the independent text HUD.
+
+The trace keeps 180 completed GPU frames. The dashed line marks 16.67 ms
+(60 FPS). Green is below 90% of that budget, yellow is 90–100%, and red
+is over budget. Press **I** for the cursor, then drag across the graphs or
+choose **Peak** to inspect the slowest frame. **>** marks the largest shown
+pass group. A dash means timing data was unavailable.
+
+The lower rows share a scale fitted to the visible history. Each row sums
+valid rendergraph timestamps for one pass family. Those passes can overlap
+and other passes also run, so the top row uses the GPU's independent frame
+timestamps. The trace enables extra timestamps while visible. Hide it when
+taking performance baselines.
+
 ### Other entry points (after the platform setup above)
 
 **Cook and run the checked-in game sample.** `samples/04_project_game` is a small C++ game with its own source assets and recipe; it does not require the Sponza release. From the **repository root**, with the matching build directory configured, run:

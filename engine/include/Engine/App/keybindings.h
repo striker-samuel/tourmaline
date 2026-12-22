@@ -108,6 +108,8 @@ constexpr int DEBUG_VIEW_CUBEMAP = ::tour::TOUR_KEY_F10; // reused from the ligh
 constexpr int DEBUG_VIEW_POM = ::tour::TOUR_KEY_F11;
 
 // ---- Diagnostics ----
+constexpr int GPU_TRACE_TOGGLE = ::tour::TOUR_KEY_8;
+constexpr int GPU_TRACE_FREEZE = ::tour::TOUR_KEY_9;
 // (F12 is intentionally UNBOUND - a debugger breakpoint hotkey; the frame-time
 // histogram toggle moved to the editor's View menu only, no App shortcut.)
 constexpr int DS_VIZ_CYCLE =

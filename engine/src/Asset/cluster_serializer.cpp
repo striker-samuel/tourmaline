@@ -22,6 +22,7 @@
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/texture_streamer.h>
@@ -1480,7 +1481,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // Per-node dither-on-closeup section (v6; v5 blobs end after the
             // name). All-zero when unused; missing == off on read.
             {
-                putFlagBytes(scene.ditherCloseup);
+                putFlagBytes(exportView.ditherCloseup);
             }
             // Per-node visibility section (v7; v6 blobs end after dither).
             // hidden flags (1 = hidden subtree root); all-zero == visible.
@@ -3440,6 +3441,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         // indices. Empty = no proxy (the common case).
         std::vector<glm::vec3> impostorPositions;
         std::vector<uint32_t> impostorIndices;
+        std::span<const uint8_t> canopyPayload;
     };
     std::vector<StaticGeometrySource> directs;
     std::vector<MeshMeta> meshMetas;
@@ -3550,8 +3552,11 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             lmOff != 0 ? static_cast<size_t>(vertexCount) * sizeof(::tour::PackedVertexLightmap)
                        : 0;
         const size_t idxBytes = static_cast<size_t>(indexCount) * sizeof(uint32_t);
-        if (posOff + posBytes > e->size || shadeOff + shadeBytes > e->size ||
-            lmOff + lmBytes > e->size || idxOff + idxBytes > e->size)
+        const auto fits = [&](uint64_t offset, size_t bytes) {
+            return offset <= c.img.size() && bytes <= c.img.size() - offset;
+        };
+        if (!fits(posOff, posBytes) || !fits(shadeOff, shadeBytes) || !fits(lmOff, lmBytes) ||
+            !fits(idxOff, idxBytes))
             return fail("mesh stream ranges overrun blob: " + e->path);
         // The meshlet trailer follows the index stream.
         c.off = static_cast<size_t>(idxOff) + idxBytes;
@@ -3660,6 +3665,12 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         }
         if (c.off != c.img.size())
             return fail("mesh trailer does not end the blob: " + e->path);
+        // The payload is borrowed only until the batch upload. Deferred
+        // siblings inspect their eventual upload source at promotion.
+        std::span<const uint8_t> canopyPayload;
+        if (skin.empty() && !lod.shadowOnly &&
+            ::tour::canopy::SingleSurface(upload.surfaces, indexCount))
+            canopyPayload = c.img;
         meshMetas.push_back(MeshMeta{std::move(uri),
                                      e->offset,
                                      sphere,
@@ -3669,7 +3680,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                                      std::move(cooked),
                                      std::move(skin),
                                      std::move(impostorPositions),
-                                     std::move(impostorIndices)});
+                                     std::move(impostorIndices),
+                                     canopyPayload});
     }
     {
         // ---- ::tour::Geometry LOD streaming split (Renderer/geometry_streamer.h).
@@ -3754,6 +3766,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
                 d.lmChunk = 0xFFFFFFFFu; // lightmaps retired: loading is a no-op
                 // d.lmXforms deliberately dropped — the runtime never reads it
                 d.lod = meta.lod;
+                d.checkCanopy = !meta.canopyPayload.empty();
                 d.meshlets = std::move(meta.meshlets);
                 deferredByPakId.push_back(d.uri);
                 deferredBytes += cluster->DeferMeshLod(std::move(d));
@@ -3767,6 +3780,8 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             }
             deferredByPakId.emplace_back();
             const ::tour::WorldPageStaticMeshHandle h = handles[up++];
+            if (!meta.canopyPayload.empty())
+                cluster->RegisterCanopyRanges(h, directs[i], meta.canopyPayload, meta.entryOffset);
             // UploadMeshes fills AABB only; restore the cooked sphere
             // and the lightmap chunk (rides the draw ring to the lit
             // fragment).

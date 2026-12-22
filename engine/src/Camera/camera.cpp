@@ -74,14 +74,10 @@ void Camera::setOrtho3D(float halfH, float aspect, float zNear, float zFar) {
     // setPerspective: the frame-uniform layer applies the Vulkan Y-flip.
     proj_ = glm::orthoRH_ZO(-halfH * aspect, halfH * aspect, -halfH, halfH, zFar, zNear);
 }
-CameraPositioner_FirstPerson::CameraPositioner_FirstPerson(const glm::vec3& pos,
-                                                           const glm::vec3& target,
-                                                           const glm::vec3& up)
-    : cameraPosition_(pos), cameraOrientation_(glm::lookAt(pos, target, up)), up_(up) {
-    // store starting values for reset()
-    starting_pos = cameraPosition_;
-    starting_cameraOrientation = cameraOrientation_;
-    starting_up = up_;
+CameraPositioner_FirstPerson::CameraPositioner_FirstPerson(const glm::dvec3& pos,
+                                                           const glm::dvec3& target,
+                                                           const glm::vec3& up) {
+    lookAt(pos, target, up);
 }
 
 void tour::CameraPositioner_FirstPerson::update(double deltaSeconds,
@@ -158,20 +154,20 @@ void tour::CameraPositioner_FirstPerson::update(double deltaSeconds,
             moveSpeed_ = glm::normalize(moveSpeed_) * maxSpeed;
     }
 
-    cameraPosition_ += moveSpeed_ * static_cast<float>(deltaSeconds);
+    cameraPosition_ += glm::dvec3(moveSpeed_) * deltaSeconds;
 }
 
 glm::mat4 tour::CameraPositioner_FirstPerson::getViewMatrix() const {
-    const glm::mat4 t = glm::translate(glm::mat4(1.0f), -cameraPosition_);
+    const glm::mat4 t = glm::translate(glm::mat4(1.0f), -getPosition());
     const glm::mat4 r = glm::mat4_cast(cameraOrientation_);
     return r * t;
 }
 
 glm::vec3 tour::CameraPositioner_FirstPerson::getPosition() const {
-    return cameraPosition_;
+    return glm::vec3(cameraPosition_);
 }
 
-void tour::CameraPositioner_FirstPerson::setPosition(const glm::vec3& pos) {
+void tour::CameraPositioner_FirstPerson::setPosition(const glm::dvec3& pos) {
     cameraPosition_ = pos;
 }
 void tour::CameraPositioner_FirstPerson::setSpeed(const glm::vec3& speed) {
@@ -181,16 +177,19 @@ void tour::CameraPositioner_FirstPerson::resetMousePosition(const glm::vec2& p) 
     mousePos_ = p;
 }
 void tour::CameraPositioner_FirstPerson::setUpVector(const glm::vec3& up) {
-    const glm::mat4 view = getViewMatrix();
-    const glm::vec3 dir = -glm::vec3(view[0][2], view[1][2], view[2][2]);
-    cameraOrientation_ = glm::lookAt(cameraPosition_, cameraPosition_ + dir, up);
+    const glm::vec3 dir = getForward();
+    cameraOrientation_ = glm::lookAt(glm::vec3(0), dir, ResolveLookAtUp({}, dir, up));
 }
-void tour::CameraPositioner_FirstPerson::lookAt(const glm::vec3& pos,
-                                                const glm::vec3& target,
+void tour::CameraPositioner_FirstPerson::lookAt(const glm::dvec3& pos,
+                                                const glm::dvec3& target,
                                                 const glm::vec3& up) {
     cameraPosition_ = pos;
-    cameraOrientation_ = glm::lookAt(pos, target, up);
-    up_ = up;
+    // Subtract before rounding. At a large float eye even a unit offset
+    // can collapse onto the eye and produce a singular view.
+    const glm::vec3 delta(target - pos);
+    const auto dir = glm::dot(delta, delta) > 0.f ? delta : getForward();
+    up_ = ResolveLookAtUp({}, dir, up);
+    cameraOrientation_ = glm::lookAt(glm::vec3(0), dir, up_);
     // Every explicit framing is a SPAWN (Configure defaults + env pins,
     // authored scene cameras, the generic fit) — re-anchor the reset()
     // snapshot to the LAST pose set this way so the camera reset returns

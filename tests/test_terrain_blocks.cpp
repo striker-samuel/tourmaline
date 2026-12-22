@@ -4,8 +4,12 @@
 // TerrainBlocksTests: G-block bake (counts, winding, skirts, AABB, color).
 // CPU block baking and per-view render selection.
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <vector>
 
@@ -112,6 +116,112 @@ int main() {
                   Near(water.Rivers()[1].end.distance, 7) && Near(water.Rivers()[0].speed, 1.5f) &&
                   Near(water.Rivers()[1].foam, 0.25f),
               "river.chain");
+        {
+            using namespace tour::terrain_rivers;
+            using tour::terrain_lod::ShoreSpray;
+            Check(sizeof(ShoreSpray) == 80 && offsetof(ShoreSpray, contours) == 0 &&
+                      offsetof(ShoreSpray, roots) == 8 && offsetof(ShoreSpray, layers) == 16 &&
+                      offsetof(ShoreSpray, blocks) == 36 && offsetof(ShoreSpray, atlas) == 40 &&
+                      offsetof(ShoreSpray, invWorld) == 56 && offsetof(ShoreSpray, snowLine) == 68,
+                  "shore.spray-flight-layout");
+            const ShoreSpray spray{};
+            Check(spray.contours == 0 && spray.layers == 0 && spray.layerCount == 0 &&
+                      spray.riverAtlas == UINT32_MAX && sizeof(tour::SurfaceLayer) == 64,
+                  "shore.spray-unbound-and-layer-stride");
+            std::vector<uint32_t> indices{7};
+            AppendShoreIndices(indices);
+            Check(indices.size() == ShoreIndexCount + 1 && indices.front() == 7,
+                  "shore.grid-append");
+            // Consecutive rows must span the same two endpoint columns
+            // without skipping any edge. Check both triangles per cell.
+            constexpr uint32_t stride = ShoreAlong + 1;
+            bool valid = indices.size() == ShoreIndexCount + 1;
+            for (size_t i = 1; valid && i + 5 < indices.size(); i += 6) {
+                const auto cell = static_cast<uint32_t>((i - 1) / 6);
+                const auto a = cell + cell / ShoreAlong;
+                const uint32_t b = a + stride;
+                valid = indices[i] == a && indices[i + 1] == a + 1 && indices[i + 2] == b &&
+                        indices[i + 3] == b && indices[i + 4] == a + 1 && indices[i + 5] == b + 1;
+            }
+            Check(valid && indices.back() == stride * (ShoreAcross + 1) - 1, "shore.grid-coverage");
+        }
+        {
+            using namespace tour::terrain_rivers;
+            std::vector<uint32_t> indices{7};
+            AppendRapidIndices(indices);
+            Check(indices.size() == RapidIndexCount + 1 && indices.front() == 7,
+                  "river.grid-append");
+            // Integer coordinates test both the winding and the shared
+            // line exactly. Every unit edge on the two ends is present.
+            constexpr int stride = RapidAcross + 1;
+            bool valid = true;
+            std::vector<int> ends(2 * RapidAcross);
+            std::vector<int> visits(stride * (RapidAlong + 1));
+            for (size_t i = 1; i + 2 < indices.size(); i += 3) {
+                int x[3], y[3], lo = 1, hi = -1;
+                for (int k = 0; k < 3; ++k) {
+                    const auto id = indices[i + k];
+                    if (id < visits.size())
+                        ++visits[id];
+                    else
+                        valid = false;
+                    x[k] = int(id % stride);
+                    y[k] = int(id / stride);
+                    const int side =
+                        x[k] * int(RapidAlong) + (y[k] - int(RapidAlong)) * int(RapidAcross);
+                    lo = std::min(side, lo);
+                    hi = std::max(side, hi);
+                }
+                valid &= lo >= 0 || hi <= 0;
+                valid &= (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]) == -1;
+                for (int k = 0; k < 3; ++k) {
+                    const int next = (k + 1) % 3;
+                    if (y[k] == y[next] && (y[k] == 0 || y[k] == int(RapidAlong))) {
+                        valid &= std::abs(x[k] - x[next]) == 1;
+                        if (x[k] != x[next])
+                            ++ends[(y[k] ? RapidAcross : 0) + std::min(x[k], x[next])];
+                    }
+                }
+            }
+            Check(valid && *std::min_element(visits.begin(), visits.end()) > 0,
+                  "river.grid-diagonal-and-winding");
+            Check(std::all_of(ends.begin(), ends.end(), [](int n) { return n == 1; }),
+                  "river.grid-seams");
+        }
+        auto wide = water.Rivers().front();
+        wide.end.acrossZ = 305.f;
+        using tour::terrain_rivers::NearRapid;
+        Check(NearRapid(wide, 4.f, 3.f, 300.f) && !NearRapid(wide, 4.f, 500.f, 300.f) &&
+                  !NearRapid(wide, -700.f, 1.f, 0.f),
+              "river.rapid-miter-and-distance");
+        wide.start.grade = wide.end.grade = 0.f;
+        Check(!NearRapid(wide, 0.f, 3.f, 0.f), "river.no-flat-subdivision");
+        wide.end.grade = .17f;
+        Check(NearRapid(wide, 0.f, 3.f, 0.f), "river.shared-falling-edge");
+        {
+            tour::terrain_rivers::LakeReceiver mirror;
+            const auto visible = [](float, float, float, float) { return true; };
+            const auto hidden = [](float, float, float, float) { return false; };
+            mirror.Consider(wide, 4.f, 4.f, 0.f, visible);
+            Check(!mirror.weight, "river.no-sloping-mirror");
+            wide.end.grade = 0.f;
+            wide.end.y = wide.start.y;
+            mirror.Consider(wide, 4.f, 4.f, 300.f, hidden);
+            mirror.Consider(wide, 4.f, 1.f, 300.f, visible);
+            mirror.Consider(wide, 4.f, 4.f, 950.f, visible);
+            Check(!mirror.weight, "river.no-hidden-underwater-or-remote-mirror");
+            mirror.Consider(wide, 4.f, 250.f, 300.f, visible);
+            Check(mirror.weight > 0.f && mirror.weight < 1.f, "river.mirror-range-fade");
+            mirror.Consider(wide, 4.f, 4.f, 300.f, visible);
+            Check(mirror.weight == 1.f && mirror.level == 3.f, "river.mirror-miter");
+            wide.start.y = wide.end.y = 2.f;
+            mirror.Consider(wide, 4.f, 300.f, 300.f, visible);
+            Check(mirror.level == 3.f, "river.keep-nearest-mirror");
+            wide.end.acrossZ = 20.f;
+            mirror = {};
+            mirror.Consider(wide, 4.f, 4.f, 0.f, visible);
+            Check(!mirror.weight, "river.no-narrow-mirror");
+        }
         tour::WaterSettings overrides;
         overrides.plane = tour::WaterPlane::Lake;
         overrides.riversEnabled = false;
@@ -125,12 +235,66 @@ int main() {
                   Near(water.Rivers()[2].start.distance, 0),
               "river.independent-chains");
         data.pop_back();
-        Check(!Decode(data, water) && water.Rivers().size() == 4, "river.truncated-atomic");
+        Check(!Decode(data, water) && water.Rivers().size() == 4 &&
+                  water.RiverUploads().size() == 4,
+              "river.truncated-atomic");
         one[4] = 0xff;
         Check(!Decode(one, water), "river.reject-count");
         one[4] = 3;
         one[0] = 0;
         Check(!Decode(one, water), "river.reject-magic");
+    }
+    {
+        // A rapid widens as it reaches a level pool. Decode the transfer
+        // word like terrain_river.hlsli at both sides of each section.
+        std::array<tour::RiverPoint, 7> points{{{0, 42, 0, 320},
+                                                {20, 37, 0, 324},
+                                                {40, 32, 0, 332},
+                                                {60, 29, 0, 346},
+                                                {80, 28, 0, 362},
+                                                {100, 28, 0, 380},
+                                                {120, 28, 0, 400}}};
+        const auto weights = [](uint32_t word) { return (word >> 31) ? word & 4095u : 0u; };
+        constexpr float speed = 3.4f, foam = .57f;
+        tour::WaterSettings inlet;
+        const bool ok = inlet.AddRiver(points, speed, foam);
+        const auto rows = inlet.RiverUploads();
+        Check(ok && rows.size() == 6, "river.inlet-upload-count");
+        if (ok && rows.size() == 6) {
+            bool seams = true, controls = true;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto word = rows[i].foamAndInlet;
+                const float f = std::bit_cast<float>((word >> 31) ? word & 0x7ffff000u : word);
+                controls &= rows[i].speed == speed && Near(f, foam, .0003f) &&
+                            inlet.Rivers()[i].foam == foam && (weights(word) || f == foam);
+                if (i)
+                    seams &= (weights(rows[i - 1].foamAndInlet) >> 6) == (weights(word) & 63u);
+            }
+            Check(controls && seams, "river.inlet-shared-weights-and-controls");
+            Check((weights(rows[3].foamAndInlet) >> 6) == 63u && !weights(rows[0].foamAndInlet) &&
+                      !weights(rows.back().foamAndInlet),
+                  "river.inlet-active-only-at-runout");
+            tour::WaterSettings copy;
+            copy.SetRiversFrom(inlet);
+            Check(copy.RiverUploads().size() == rows.size() &&
+                      copy.RiverUploads()[3].foamAndInlet == rows[3].foamAndInlet,
+                  "river.inlet-copy");
+            copy.ClearRivers();
+            Check(copy.RiverUploads().empty() && copy.Rivers().empty(), "river.inlet-clear");
+        }
+        tour::WaterSettings quiet;
+        bool accepted = quiet.AddRiver(points, 0, foam) && quiet.AddRiver(points, speed, 0);
+        for (auto& point : points)
+            point.width = 360;
+        accepted &= quiet.AddRiver(points, speed, foam);
+        for (auto& point : points)
+            point.y = 28;
+        accepted &= quiet.AddRiver(points, speed, foam);
+        Check(accepted && quiet.RiverUploads().size() == 24 &&
+                  std::none_of(quiet.RiverUploads().begin(),
+                               quiet.RiverUploads().end(),
+                               [&](const auto& row) { return weights(row.foamAndInlet) != 0; }),
+              "river.inlet-no-still-flat-unfoamed-or-constant-width");
     }
     {
         using tour::terrain_lod::MarkMaskEdit;
@@ -204,6 +368,10 @@ int main() {
                          ((grid >> 20) & 15u) == i && ((grid >> 24) & 15u) == j;
             }
         Check(valid, "relief.parent-grid-and-stitches");
+        constexpr unsigned resident = 17u | (1u << 8u) | (1u << 16u);
+        Check((RefinedGrid(resident, 15, 15) & RootPaint) == 0 &&
+                  (RefinedGrid(resident | RootPaint, 15, 15) & RootPaint) != 0,
+              "relief.root-paint-independent-of-row-and-step");
 
         // A camera at a quadrant edge with a culled neighbour. The coarse
         // heightfield alone has zero projected error. Balance must preserve
@@ -227,6 +395,38 @@ int main() {
         lookup[5] = -1;
         forest.Balance();
         Check(tree.sizes[2 * Cells + 4] == 4, "relief.visible-neighbour-waits-for-upload");
+        // A camera cut near the middle of a kilometre root. The first
+        // four 129-wide pages are still pending. Missing neighbours must
+        // not collapse the camera triangle to a 31.25 m grid.
+        const auto cutSpan = [&](float reach) {
+            Tree roots[9]{};
+            unsigned n = 0;
+            for (int i = 0; i < 9; ++i) {
+                const float x = 436.58f - (i % 3 - 1) * 1000.f;
+                const float z = 427.89f - (i / 3 - 1) * 1000.f;
+                auto dist = [&](float u, float v, float w) {
+                    const float dx = std::clamp(x, u, u + w) - x;
+                    const float dz = std::clamp(z, v, v + w) - z;
+                    return std::sqrt(dx * dx + dz * dz);
+                };
+                if (dist(0.f, 0.f, 1000.f) >= reach) {
+                    lookup[i] = -1;
+                    continue;
+                }
+                lookup[i] = int(n);
+                auto& root = roots[n++];
+                root.block = unsigned(i);
+                root.Select([&](unsigned u, unsigned v, unsigned span) {
+                    return AtlasPatchPixels(width, span, dist(u * width, v * width, span * width));
+                });
+            }
+            Forest cold{3, std::span<Tree>(roots, n), lookup};
+            cold.Balance();
+            return roots[lookup[4]].sizes[3 * Cells + 3];
+        };
+        Check(cutSpan(3.f * width + 42.f) == 4 &&
+                  cutSpan(AtlasPatchReach(width, RefinementRadius(width))) == 1,
+              "relief.streamed-cut-retains-camera-triangle");
         Check(RefinementPixels(width, 2, 0.f, 1.f, 1.f) == 0.f, "relief.disabled");
     }
     {
@@ -290,6 +490,17 @@ int main() {
             return tour::MakeTerrainFogPush(
                 5, 2, steps, -20000, -20000, 40000, 800, 4096, eye, 0, 2050, x, y, z);
         };
+        auto crowns = tour::MakeTerrainFogPush(
+            5, 2, 32, -20000, -20000, 40000, 5120, 4096, -0.5f, -1000, 1450, 3, 5, 4, 1000);
+        Check(crowns.firstX == -5 && crowns.firstZ == -5 && crowns.cellSize < crowns.pitch &&
+                  crowns.cellSize * 254.f >= 1450,
+              "fog.canopy-negative-tile-and-coverage");
+        Check(crowns.SetTile(-5, -5, 0) && crowns.SetTile(-2, -5, 63) && crowns.SetTile(2, 2, 62) &&
+                  crowns.slots[0] == 0x40000001u && crowns.slots[15] == 0x3f000000u,
+              "fog.canopy-packed-window");
+        Check(!crowns.SetTile(3, 2, 0) && !crowns.SetTile(-6, 1, 0) && !crowns.SetTile(1, 1, 255) &&
+                  crowns.SetTile(-5, -5, 2) && crowns.slots[0] == 0x40000003u,
+              "fog.canopy-replacement-and-bounds");
         const auto p = make(3, 5, 4, 0);
         Check(p.heightSlot == 5 && p.steps == 32 && Near(p.reach, 800.0f) && Near(p.dirX, 0.6f) &&
                   Near(p.dirZ, 0.8f) && Near(p.risePerMetre * 800, 1),
@@ -384,6 +595,45 @@ int main() {
         Check(trees[0].sizes[0] == 4 && Near(trees[0].morph[1], 0.5f), "lod.morph");
     }
 
+    // A terrain ridge can hide the water mirror without removing water
+    // geometry from the main or depth pass.
+    {
+        TerrainField terrain;
+        terrain.waterLevel = 0.f;
+        terrain.blocksPerAxis = 11;
+        for (int j = -5; j <= 5; ++j)
+            for (int i = -5; i <= 5; ++i) {
+                const float y = j == -2 ? 110.f : j <= -4 ? -8.f : 2.f;
+                terrain.blocks.push_back({{100 * i - 50.f, y, 100 * j - 50.f},
+                                          {100 * i + 50.f, y + 7.f, 100 * j + 50.f}});
+            }
+        const glm::vec3 eye(0.f, 20.f, 0.f);
+        const auto vp = glm::perspective(glm::radians(50.f), 1.2f, .1f, 2000.f) *
+                        glm::lookAt(eye, eye + glm::vec3(0, 0, -1), glm::vec3(0, 1, 0));
+        tour::TerrainGeometry view;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(view.waterBehindRidge && !view.wetBlocks.empty(), "mirror.dry-ridge");
+        terrain.SelectBlocks(view, vp, eye, true, -1, 1500.f);
+        Check(!view.waterBehindRidge, "mirror.limited-draws");
+        auto& root = terrain.blocks[60];
+        root.min.y = -4.f;
+        root.waterMin.fill(1.f);
+        root.waterPad = 8.f;
+        root.waterMin[14] = -4.f;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(view.waterBehindRidge, "mirror.wet-corner-behind-eye");
+        root.waterMin[2] = -4.f;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.wet-corner-in-view");
+        root.min.y = 2.f;
+        terrain.blocks[38].min.y = 3.f;
+        terrain.SelectBlocks(view, vp, eye, true);
+        Check(!view.waterBehindRidge, "mirror.valley-gap");
+        terrain.blocks[38].min.y = 110.f;
+        terrain.SelectBlocks(view, vp, eye, false);
+        Check(!view.waterBehindRidge, "mirror.reset");
+    }
+
     // A single main view drives Main, depth and Hi-Z. A submerged block
     // outside the frustum can still contribute its independently tested water.
     {
@@ -408,9 +658,10 @@ int main() {
         mainView.ocean = true;
         mainView.riverCount = 1;
         mainView.riverAddress = 1234;
+        mainView.rapidSegments.push_back(0);
         field.SelectBlocks(mainView, vp, glm::vec3(100.0f), true);
         Check(!mainView.mainLoadsTerrainDepth && !mainView.ocean && !mainView.riverCount &&
-                  !mainView.riverAddress,
+                  !mainView.riverAddress && mainView.rapidSegments.empty(),
               "blocks.no-stale-water-or-depth-load");
         Check(!mainView.HasGround() && mainView.wetBlocks.empty(), "blocks.no-stale-geometry");
     }
@@ -642,12 +893,127 @@ int main() {
     {
         namespace ts = tour::terrain_surfaces;
         static_assert(ts::ImageBytes(4) == (16 + 4 + 1) * 4);
+        std::vector<uint8_t> chain(ts::ImageBytes(4), 255);
+        for (size_t i = 0; i < chain.size() / 4; ++i)
+            chain[i * 4 + 3] = uint8_t(i);
+        Check(ts::PlantAlpha(chain, 4, 2) == std::vector<uint8_t>({16, 17, 18, 19, 20}),
+              "surfaces.r8-preserve-cooked-mip-tail");
+        Check(ts::PlantAlpha(chain, 4, 0).empty() && ts::PlantAlpha(chain, 4, 8).empty() &&
+                  ts::PlantAlpha(chain, 4, 3).empty(),
+              "surfaces.r8-invalid-size");
+        chain.pop_back();
+        Check(ts::PlantAlpha(chain, 4, 2).empty(), "surfaces.r8-truncated");
         std::vector<uint8_t> data(ts::Bytes);
         Check(!ts::Valid(data), "surfaces.reject-unknown-format");
         std::copy(ts::Magic.begin(), ts::Magic.end(), data.begin());
         Check(ts::Valid(data), "surfaces.complete-set");
         data.pop_back();
         Check(!ts::Valid(data), "surfaces.reject-missing-mip");
+        data.resize(ts::AlpineBytes);
+        Check(!ts::Valid(data), "surfaces.reject-wrong-layer-count");
+        std::copy(ts::AlpineMagic.begin(), ts::AlpineMagic.end(), data.begin());
+        Check(ts::Valid(data), "surfaces.alpine");
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-missing-snow-mip");
+        data.resize(ts::WoodlandBytes);
+        Check(!ts::Valid(data), "surfaces.reject-wrong-plant-grid");
+        std::copy(ts::WoodlandMagic.begin(), ts::WoodlandMagic.end(), data.begin());
+        Check(ts::Valid(data), "surfaces.woodland");
+        std::vector<uint8_t> atlas(ts::WoodlandAtlas * ts::WoodlandAtlas * 4);
+        const auto mark = [&](unsigned x, unsigned y, uint8_t alpha) {
+            atlas[(size_t(y) * ts::WoodlandAtlas + x) * 4 + 3] = alpha;
+        };
+        // Cell 6 has disjoint tips. Keep the low-alpha tip, ignore a
+        // transparent border and avoid picking up the adjacent stalk.
+        mark(1024 + 86, 512 + 66, 32);
+        mark(1024 + 385, 512 + 495, 255);
+        mark(1024, 512, 0);
+        mark(1023, 512, 255);
+        const auto fit = ts::FitPlantCards(atlas, 4);
+        Check(fit[6] == (40u | (60u << 8) | (30u << 16)), "grass.opacity-margins");
+        Check(fit[5] == 96u && fit[7] == 0, "grass.minimum-width-and-empty-cell");
+        for (uint32_t cell = 0; cell < 256; ++cell) {
+            const auto code = [&](unsigned i, float n) {
+                return ts::ScatterCell(cell % 16, cell / 16, i, n);
+            };
+            Check((code(26, 26.5f) & 255) == cell && (code(26, 26.5f) >> 8) == 32768 &&
+                      (code(26, 26.f) >> 8) == 0 && (code(25, 26.f) >> 8) == 65535 &&
+                      (code(0, .1f) >> 8) == 65535,
+                  "scatter.fractional-last-batch-and-stable-grid");
+        }
+        Check(ts::FitPlantCards({}, 2) == ts::PlantMargins{} &&
+                  ts::FitPlantCards(atlas, 3) == ts::PlantMargins{},
+              "grass.missing-or-invalid-grid");
+        std::vector<uint8_t> alpine(ts::Tile * ts::Tile * 4);
+        alpine[((512 + 32) * ts::Tile + 512 + 212) * 4 + 3] = 255;
+        const auto two = ts::FitPlantCards(alpine, 2);
+        Check(two[3] && !two[0] && !two[1] && !two[2], "grass.alpine-grid");
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-missing-plant-mip");
+        data.resize(ts::RiparianBytes);
+        Check(!ts::Valid(data), "surfaces.reject-unmarked-river-height");
+        std::copy(ts::RiparianMagic.begin(), ts::RiparianMagic.end(), data.begin());
+        Check(ts::Valid(data), "surfaces.riparian");
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-truncated-river-height");
+        data.resize(ts::RoadOffset + (ts::RoadTableRows + 1u) * ts::RoadRowBytes);
+        Check(!ts::Valid(data), "surfaces.reject-unmarked-road");
+        std::copy(ts::RoadMagic.begin(), ts::RoadMagic.end(), data.begin());
+        data[ts::RoadOffset] = ts::RoadTableRows * ts::RoadColumns;
+        Check(ts::RoadHeight(data.size()) == 256 && ts::Valid(data), "surfaces.road");
+        data[ts::RoadOffset] = 1;
+        Check(!ts::Valid(data), "surfaces.reject-road-page-in-table");
+        data[ts::RoadOffset] = 0;
+        data[ts::RoadOffset + 1] = 1;
+        Check(!ts::Valid(data), "surfaces.reject-road-page-past-end");
+        data[ts::RoadOffset + 1] = 0;
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-truncated-road-row");
+        Check(!ts::RoadHeight(ts::RoadOffset + (ts::RoadMaxRows + 1) * ts::RoadRowBytes),
+              "surfaces.reject-road-oversize");
+
+        // A 2K snow pair adds two top mips and four header bytes.
+        const size_t extra = 4 + 2 * 2048 * 2048 * 4;
+        data.resize(ts::RoadOffset + extra + 4 * ts::RoadRowBytes);
+        std::copy(ts::DetailMagic.begin(), ts::DetailMagic.end(), data.begin());
+        std::fill_n(data.begin() + 4, 4, uint8_t(0));
+        data[5] = 1;
+        ts::SurfaceLayout layout;
+        Check(ts::Valid(data, layout) && layout.Edge(4) == 2048 && layout.Edge(3) == 1024 &&
+                  layout.header == 8 && layout.roadOffset == ts::RoadOffset + extra &&
+                  layout.roadHeight == 256,
+              "surfaces.variable-snow-resolution");
+        data[layout.roadOffset] = 1;
+        Check(!ts::Valid(data), "surfaces.detailed-road-page-in-table");
+        data[layout.roadOffset] = 0;
+        data[5] = 3;
+        Check(!ts::Valid(data), "surfaces.reject-unsupported-detail");
+        data[5] = 1;
+        data[6] = 1;
+        Check(!ts::Valid(data), "surfaces.reject-detail-reserved");
+        data[6] = 0;
+        data.pop_back();
+        Check(!ts::Valid(data), "surfaces.reject-detail-truncation");
+        const std::array<uint8_t, 8> cliff4k{'T', 'S', 'F', '6', 128, 0, 0, 0};
+        const size_t bytes = ts::RoadOffset + 4 +
+                             2 * (ts::ImageBytes(4096) - ts::ImageBytes(1024)) +
+                             4 * ts::RoadRowBytes;
+        Check(ts::Describe(cliff4k, bytes, layout) && layout.Edge(3) == 4096 &&
+                  layout.Edge(4) == 1024 && layout.roadHeight == 256,
+              "surfaces.variable-cliff-resolution");
+        Check(!ts::Describe(cliff4k, bytes - 1, layout), "surfaces.reject-detail-length");
+        auto folded = cliff4k;
+        std::copy(ts::GroundCardMagic.begin(), ts::GroundCardMagic.end(), folded.begin());
+        const auto cards = ts::ImageBytes(ts::GroundCardEdge);
+        Check(ts::Describe(folded, bytes + cards, layout) && layout.groundCards &&
+                  layout.Edge(3) == 4096 && layout.roadHeight == 256 &&
+                  layout.roadOffset == bytes + cards - 4 * ts::RoadRowBytes,
+              "surfaces.folded-cards-before-road-table");
+        Check(!ts::Describe(folded, bytes, layout) &&
+                  !ts::Describe(folded, bytes + cards - 4, layout),
+              "surfaces.reject-missing-cutout-mip");
+        Check(ts::Describe(cliff4k, bytes, layout) && !layout.groundCards,
+              "surfaces.no-folded-atlas-without-sheet");
     }
 
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

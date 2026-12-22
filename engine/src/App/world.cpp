@@ -1311,7 +1311,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
                     f |= static_cast<IteratorFlags>(IteratorFlagBit_Opaque);
                     if (!mat || mat->castsShadows)
                         f |= static_cast<IteratorFlags>(IteratorFlagBit_CastShadow);
-                    if (mat && mat->shadingModel == ShadingModel::Masked)
+                    if (mat && mat->isCutout())
                         f |= static_cast<IteratorFlags>(IteratorFlagBit_Masked);
                 }
             } else {
@@ -2478,7 +2478,7 @@ void World::RefreshRuntimeSceneCaches() {
                             // Transparent (BLEND) does not cast: full-quad depth would
                             // darken behind glass/foliage. Shadow passes additionally
                             // filter Opaque so this flag is defense-in-depth.
-                            if (mat->shadingModel == ShadingModel::Masked)
+                            if (mat->isCutout())
                                 f |= static_cast<IteratorFlags>(IteratorFlagBit_Masked);
                         }
                     } else {
@@ -3091,6 +3091,22 @@ StaticMesh* World::GetLodMesh(uint32_t meshIndex, uint32_t lodIndex) {
         return GetMesh(meshIndex); // missing sibling: fall back to LOD0
     if (StaticMesh* m = hit->cluster->staticMeshes.get(hit->handle))
         return m;
+    return GetMesh(meshIndex);
+}
+
+const StaticMesh* World::CoarsestRenderableMesh(uint32_t meshIndex) const {
+    EnsureLodChainsCached(*this);
+    if (meshIndex < lodChains.size()) {
+        const auto& levels = lodChains[meshIndex].levels;
+        for (size_t end = levels.size(); end > 1; --end) {
+            const auto& level = levels[end - 1];
+            const auto& loc = level.mesh;
+            if (level.resident && !level.shadowOnly && loc.cluster && loc.handle.valid()) {
+                if (const auto* mesh = loc.cluster->staticMeshes.get(loc.handle))
+                    return mesh;
+            }
+        }
+    }
     return GetMesh(meshIndex);
 }
 

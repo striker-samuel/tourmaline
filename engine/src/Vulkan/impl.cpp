@@ -11361,6 +11361,7 @@ void smvk::detail::vulkan::VulkanSwapchain::CreateTimestampPools() {
         timestampWritten_[i] = false;
     }
     gpuTimingValid_ = false;
+    freshGpuTiming_ = false;
     lastGpuMs_ = 0.0;
     previousRetiredEnd_ = 0;
     lastGpuPasses_.clear();
@@ -11858,6 +11859,9 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     // overlay's last successful result into a different flight's hitch log.
     const uint64_t previousEnd = previousRetiredEnd_;
     previousRetiredEnd_ = 0;
+    // The smoothed HUD keeps its last successful reading. A history needs
+    // a gap instead of attributing that old number to this flight.
+    freshGpuTiming_ = false;
     if (timings) {
         timings->retiredGpuMs = -1.0;
         timings->retiredGapMs = -1.0;
@@ -11878,6 +11882,7 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         if (qr == VK_SUCCESS && timestampPeriod_ > 0.0f && ticks[1] > ticks[0]) {
             lastGpuMs_ = double(ticks[1] - ticks[0]) * double(timestampPeriod_) / 1e6;
             gpuTimingValid_ = true;
+            freshGpuTiming_ = true;
             if (timings) {
                 timings->retiredGpuMs = lastGpuMs_;
                 // Compare ticks before converting. An overlap, wrap or

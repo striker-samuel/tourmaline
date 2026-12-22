@@ -6,35 +6,14 @@
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "terrain_push.hlsli"
-#include "world_palette.hlsli"
+#include "terrain_water_palette.hlsli"
 
-#include "terrain_grain.hlsli"
+#include "terrain_swash.hlsli"
 #include "procedural_surface.hlsli"
-
-// Sample the same resident paint grid as the water material. Adjacent
-// segments evaluate identical weights at a shared crossing.
-float4 ShorePaint(float2 uv)
-{
-    uint n = pcT.blocksPerAxis;
-    float2 grid = saturate(uv) * n;
-    uint2 cell = min(uint2(grid),n-1u);
-    TerrainPatch patch = pcT.patches.Get().items[cell.y*n+cell.x];
-    uint row = patch.grid & 255u;
-    float2 coord = (grid-cell)*(row-1u);
-    uint2 ij = min(uint2(coord),row-2u);
-    uint i = ij.y*row+ij.x;
-    float2 t = coord-ij;
-    uint4 shift = uint4(0,8,16,24);
-    float4 a = (patch.samples.Get().data[i].y >> shift) & 255u;
-    float4 b = (patch.samples.Get().data[i+1u].y >> shift) & 255u;
-    float4 c = (patch.samples.Get().data[i+row].y >> shift) & 255u;
-    float4 d = (patch.samples.Get().data[i+row+1u].y >> shift) & 255u;
-    return lerp(lerp(a,b,t.x),lerp(c,d,t.x),t.y)/255.f;
-}
 
 struct WaterOut {
     float4 pos : SV_Position;
-    [[vk::location(0)]] float3 worldPos : TEXCOORD0;
+    [[vk::location(0)]] float4 worldInlet : TEXCOORD0; // world position, incoming aeration
     [[vk::location(1)]] nointerpolation float3 skyScale : TEXCOORD1;
     [[vk::location(2)]] float4 deep : TEXCOORD2;
     [[vk::location(3)]] float4 shallows : TEXCOORD3;
@@ -51,71 +30,73 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     o.river = 0;
     o.flow = 0;
     const uint n = pcT.blocksPerAxis;
-    const uint cells = pcT.waterCells;
+    const uint cells = pcT.waterCells & 65535u;
     const uint side = max(1u, cells);
     const float2 origin = float2(pcT.originX, pcT.originZ);
     const float pitch = pcT.blockSize / float(side);
     float y = pcT.waterLevel;
+    float inlet = 0.f;
     float2 xz;
     uint2 sampleCoord;
-    // TerrainShoreline emits only sea-level crossings. Four indexed
-    // corners reuse the same pair of endpoints without a CPU contour walk.
+    // The entire swash grid reuses one pair of GPU contour endpoints.
     [branch] if (pcT.waterModel == WATER_SWASH)
     {
         float3 camera = pcT.frameUniforms.Get().cameraPos.xyz;
-        float2 eye = camera.xz;
-        const uint span = side;
-        const float spacing = 8.f;
-        uint2 corner = uint2(vertex & 1u, vertex >> 1u);
-        uint i = 8u + 4u * block + 2u * corner.x;
-        float2 crossing = asfloat(uint2(pcT.draws.Get().words[i], pcT.draws.Get().words[i + 1u]));
-        // Shared gradient at the contour keeps the seaward edge connected.
+        uint along = (pcT.waterCells >> 16u) & 255u;
+        uint across = pcT.waterCells >> 24u;
+        uint2 corner = uint2(vertex % (along + 1u), vertex / (along + 1u));
+        float band = float(corner.y) / float(across);
+        uint i = 8u + 4u * block;
+        float2 a = asfloat(uint2(pcT.draws.Get().words[i], pcT.draws.Get().words[i + 1u]));
+        float2 b = asfloat(uint2(pcT.draws.Get().words[i+2u], pcT.draws.Get().words[i+3u]));
+        float2 crossing = corner.x == along ? b : lerp(a,b,float(corner.x) / float(along));
         float2 uv = (crossing - origin) * pcT.invWorldSize;
-        // Smooth over the width of a breaker to limit ribbon folds in coves.
-        float2 dp = float2(2.f * spacing * pcT.invWorldSize, 0);
-        float2 slope = float2(
-            TerrainHeight01(pcT.atlasSlot, saturate(uv+dp)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp)),
-            TerrainHeight01(pcT.atlasSlot, saturate(uv+dp.yx)) - TerrainHeight01(pcT.atlasSlot, saturate(uv-dp.yx)));
-        float2 outward = -slope * rsqrt(max(dot(slope,slope),1e-14f));
-        // Shared crossings have identical width and direction. Keep the
-        // waterline at 1/9 of each strip even as its width changes.
         SurfaceLayer layer = vk::RawBufferLoad<SurfaceLayer>(pcT.surfaceAddress);
-        float4 shape = layer.shape;
         float weight = SurfaceWeight(layer,ShorePaint(uv),float3(crossing.x,y,crossing.y));
-        float reach = 1.f + shape.y * TerrainGrain(crossing, 0, 38.f, float2(.8f,.6f)).x;
-        xz = crossing + outward * (reach * shape.x * (float(corner.y) - 1.f/9.f));
-        float distance = length(float3(crossing - eye, y - camera.y));
-        float radius = (.5f * span - 2.f) * spacing;
-        o.river = float4(crossing, corner.y, 1.f - smoothstep(.72f * radius, radius, distance));
-        o.river.w *= weight * shape.w;
-        o.flow = float4(layer.tint.rgb,shape.z);
-        o.worldPos = float3(xz.x, y + .025f, xz.y);
-        o.deep = o.shallows = 0;
+        SwashProfile profile = SwashAt(crossing, uv, camera, y, pcT.invWorldSize,
+            pcT.baseY, pcT.range, pcT.atlasSlot, layer.shape.xyz, pcT.frameUniforms.Get().time);
+        SwashPoint wavePoint = SwashSample(profile, y, band);
+        float radius = (.5f * side - 2.f) * SwashSpacing;
+        float opacity = (1.f-smoothstep(.72f*radius, radius, profile.eyeDistance)) * weight * layer.shape.w;
+        o.river = float4(profile.outward, band, opacity);
+        o.flow = float4(layer.tint.rgb,layer.shape.z);
+        o.worldInlet = float4(wavePoint.position, 0.f);
+        o.deep = float4(wavePoint.crest,profile.breakage,profile.strength,profile.runup);
+        o.shallows = float4(wavePoint.wave,wavePoint.rise,wavePoint.phaseCos,profile.width);
         o.skyScale = 0;
-        float4x4 vp = pcT.frameUniforms.Get().viewProj;
-        if (pcT.mainRenderView < MAX_RENDER_VIEWS)
-            vp = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
-        o.pos = mul(vp, float4(o.worldPos,1));
+        o.pos = TerrainClipPosition(o.worldInlet.xyz, 0);
         return o;
     }
     [branch]
     if (pcT.waterModel == WATER_RIVER)
     {
         RiverSegment segment = pcT.rivers.Get().items[block];
-        uint2 corner = corners[vertex];
-        RiverSection section = segment.a;
-        if (corner.y != 0u)
-            section = segment.b;
-        float2 across = section.acrossGradeParam.xy;
-        float bank = float(corner.x) * 2.0f - 1.0f;
-        xz = section.centerDistance.xz + bank * across;
-        y = section.centerDistance.y;
-        sampleCoord = uint2(round(clamp((xz - origin) / pitch, 0.0f, float(n * side))));
-        // The UV distance is continuous around bends. Authoring order
-        // defines the downstream direction even on level stretches.
-        o.river = float4(bank * length(across), section.centerDistance.w,
-                         segment.a.acrossGradeParam.w, segment.b.acrossGradeParam.w);
-        o.flow = float4(normalize(float2(across.y, -across.x)), section.acrossGradeParam.z, bank);
+        bool fine = vertex >= 6u;
+        uint across = (pcT.waterCells >> 16) & 255u;
+        uint along = pcT.waterCells >> 24;
+        float2 st;
+        if (fine)
+        {
+            uint index = vertex - 6u;
+            st = float2(index % (across+1u), index / (across+1u)) / float2(across,along);
+        }
+        else
+            st = float2(corners[vertex]);
+        float3 water = RiverSurface(segment, st, o.flow, o.river);
+        inlet = RiverInletWeight(segment, st.y);
+        xz = water.xz;
+        y = water.y;
+        sampleCoord = 0;
+        if (fine)
+        {
+            FrameUniforms frame = pcT.frameUniforms.Get();
+            float d = distance(frame.cameraPos, float3(xz.x,y,xz.y));
+            float strength = RiverStrength(o.flow.z, d);
+            // Long, broken transverse ridges, with identical positions
+            // and time in depth and colour. At the ends of the run the
+            // shared cross section has zero displacement on both sides.
+            y += strength * RiverBore(o.river.xy,0.f,frame.time*o.river.z).x;
+        }
     }
     else if (block < n * n)
     {
@@ -152,7 +133,7 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
     }
     float3 weights = float3(1,0,0);
     [branch]
-    if (cells != 0u)
+    if (cells != 0u && pcT.waterModel != WATER_RIVER)
     {
         uint2 root = min(sampleCoord / side, n - 1u);
         uint2 ij = sampleCoord - root * side;
@@ -160,14 +141,10 @@ WaterOut mainVS(uint vertex : SV_VertexID, uint block : SV_InstanceID)
         uint mask = pcT.patches.Get().items[root.y * n + root.x].samples.Get().data[index].y;
         weights = PaletteWeights(float2(mask & 255u, (mask >> 16u) & 255u) / 255.0f);
     }
-    o.deep = WorldPaletteSample(pcT.frameUniforms, PALETTE_WATER, weights, float4(0.013,0.093,0.115,1));
-    o.shallows = WorldPaletteSample(pcT.frameUniforms, PALETTE_SHALLOWS, weights, float4(0.23,0.22,0.14,1));
+    WaterPalette(weights, y, o.deep, o.shallows);
     float3 unusedFog;
     o.skyScale = EnvCameraSky(pcT.frameUniforms.Get(), unusedFog);
-    o.worldPos = float3(xz.x, y, xz.y);
-    float4x4 vp = pcT.frameUniforms.Get().viewProj;
-    if (pcT.mainRenderView < MAX_RENDER_VIEWS)
-        vp = pcT.renderViews.Get().views[pcT.mainRenderView].m_viewProjectionMatrix;
-    o.pos = mul(vp, float4(o.worldPos, 1));
+    o.worldInlet = float4(xz.x, y, xz.y, inlet);
+    o.pos = TerrainClipPosition(o.worldInlet.xyz, 0);
     return o;
 }

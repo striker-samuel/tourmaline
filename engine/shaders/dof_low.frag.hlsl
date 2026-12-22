@@ -61,7 +61,7 @@ PSOut mainPS(PSIn IN)
     float2 invExtent = dp.texelSize;
     float2 ndcXY = float2((float(px.x) + 0.5f) * invExtent.x * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * invExtent.y * 2.0f - 1.0f);
-    float centerDist = DofViewDist(dCenter, ndcXY, frame.invProj);
+    float centerDist = DofLensDistance(dCenter, ndcXY, frame.invProj);
     float coc = DofCoc01(centerDist, dp.focusDistance, dp.focusRange);
     float radiusPx = coc * max(dp.maxRadiusPx, 0.0f);
 
@@ -77,7 +77,8 @@ PSOut mainPS(PSIn IN)
     float wSum = 1.0f;
     for (uint i = 0; i < 12; ++i)
     {
-        float2 tapUv = IN.uv + kPoisson12[i] * radiusPx * dp.texelSize;
+        float2 tapUv = clamp(IN.uv + kPoisson12[i] * radiusPx * dp.texelSize,
+                             0.5f * dp.texelSize, 1.0f - 0.5f * dp.texelSize);
         float3 tap = SanitizeHdr(hdrTex.Sample(smp, tapUv).rgb);
         // Silhouette guard (the documented low-quality tradeoff, damped):
         // sky centers reject sharp-foreground taps and foreground centers

@@ -11,7 +11,9 @@
 #include "placement_domains.hlsli"
 #include "gpu_platform.hlsli"
 
-// Must match C++ PlacementScatterPush (64 bytes).
+// One writer per candidate, independent of the order of successful appends.
+struct CrownHeights { float heights[192 * 192]; };
+// Must match C++ PlacementScatterPush (104 bytes).
 struct PlacementScatterPush
 {
     GPU_PTR_WRITE(PlacementInstanceBuffer) outInstances; // 0
@@ -25,6 +27,8 @@ struct PlacementScatterPush
     uint candidateCount; // 44
     int3 tile;        // 48
     uint flags;       // 60
+    GPU_PTR_WRITE(CrownHeights) crowns; // 64
+    float crownTops[8];                // 72
 };
 
 GPU_PUSH(PlacementScatterPush, pc);
@@ -151,8 +155,12 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     bool keep = (q >= 1.0f) || (PlacementRandom01(id, PLACEMENT_CH_DENSITY) < q);
     if (canopy)
         keep = CanopyAccept(id, d);
-    if (!keep)
+    // Every rejected cell also overwrites its previous tenant on slot reuse.
+    if (!keep) {
+        if ((pc.flags & 8u) != 0u)
+            pc.crowns.Get().heights[i] = -1e20f;
         return;
+    }
 
     // ---- Prototype + transform (own channels). ----
     float rv = PlacementRandom01(id, PLACEMENT_CH_VARIANT);
@@ -164,22 +172,41 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         + PlacementRandom01(id, PLACEMENT_CH_SCALE)
         * (pc.prm.Get().maxScale - pc.prm.Get().minScale);
 
+    uint stand = 0u;
     if (canopy) {
-        proto = CanopySpecies(id, pc.prm.Get().protoCount);
+        // For heightfield canopies the index stream holds the local
+        // stand mix, packed alongside the tile's density upload.
+        if ((pc.flags & 16u) != 0u)
+            stand = pc.prm.Get().idx.Get().i[CanopyStandIndex(i)];
+        proto = CanopySpecies(id, pc.prm.Get().protoCount, stand);
         sc = CanopyScale(id, pc.prm.Get().minScale, pc.prm.Get().maxScale);
+        if ((pc.flags & 8u) != 0u)
+            pc.crowns.Get().heights[i] = y + sc * (pc.crownTops[proto] - 0.45f);
     }
     PlacementRenderInstance inst;
     inst.position = p;
+    inst.rootGrade = 0u;
     inst.rotation = PlacementQuatFromYaw((flags & 16u) != 0u ? tangentYaw : yaw);
     inst.scale = float3(sc, sc, sc);
     inst.prototypeId = proto;
     inst.stableLow = id.x;
     inst.customB = i;
     if (canopy) {
-        float wet = PlacementSampleEcoMask(eco, 2u, x, z);
-        float heath = PlacementSampleEcoMask(eco, 0u, x, z);
-        inst.customB = uint(255.0f * saturate(0.5f + 0.5f * (wet - heath)
-                              + 0.085f * sin(yaw * 3.0f)) + 0.5f);
+        // The generation halo gives a stable slope through terrain LOD
+        // changes. Reuse its normal and the word before the quaternion.
+        float2 grade = clamp(-nrm.xz / max(nrm.y, .01f), -1.5f, 1.5f);
+        inst.rootGrade = f32tof16(grade.x) | (f32tof16(grade.y) << 16);
+        // Plane zero in a single-channel harvest is tree density, not heath.
+        float tint = .5f;
+        if (stand != 0u)
+            tint = float(stand >> 24u) * (1.0f / 255.0f);
+        else if (eco.channels >= 3u)
+            tint += .5f * (PlacementSampleEcoMask(eco, 2u, x, z) - PlacementSampleEcoMask(eco, 0u, x, z));
+        inst.customB = uint(255.0f * saturate(tint + .085f * sin(yaw * 3.0f)) + .5f);
+        // Keep the unjittered stand for seasonal palettes. The high bit
+        // distinguishes a valid zero stand colour from an unpainted cell.
+        if (stand != 0u)
+            inst.customB |= ((stand >> 24u) << 8u) | (1u << 16u);
     }
 
     // ---- Bounded append (the capacity guard; see placement_common). ----

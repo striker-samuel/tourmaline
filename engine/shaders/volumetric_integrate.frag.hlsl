@@ -420,9 +420,11 @@ uint FogRayCandidates(FrameUniforms frame, float3 origin, float3 delta)
     return packed;
 }
 
-EnvZoneLook FogRayLook(FrameUniforms frame, uint packed, float3 p, EnvZoneLook base, out float weight)
+EnvZoneLook FogRayLook(FrameUniforms frame, uint packed, float3 p, out float weight)
 {
-    weight = 1.0;
+    // Match EnvZoneSegment(localOnly). With no local volume the pass
+    // already has the weather-adjusted base extinction and scattering.
+    weight = 0.0;
     [loop]
     while (packed != 0u)
     {
@@ -449,7 +451,7 @@ EnvZoneLook FogRayLook(FrameUniforms frame, uint packed, float3 p, EnvZoneLook b
             return look;
         }
     }
-    return base;
+    return (EnvZoneLook)0;
 }
 
 // One unblended set with at most two six-plane hulls. Keep only the
@@ -658,21 +660,17 @@ PSOut mainPS(PSIn IN)
         volMask = SgGiVolumeTileMask(vp.frameUniforms, fullPxU);
 
     // ---- Analytic env zones. Cull complete lists per ray, otherwise use the tile cache.
-    const bool zonesLive = frame.envZoneCount > 0u
+    const bool zonesLive = frame.envZoneCount > 1u
         && (frame.envZoneFlags & 1u) != 0u;
     EnvZoneMarchCache zoneCache = (EnvZoneMarchCache)0;
 
     const bool completeList = zonesLive && (compact ||
         ((frame.envZoneFlags & 4u) != 0u && frame.envZoneCount <= 9u));
     uint rayCandidates = 0u;
-    EnvZoneLook baseZone = (EnvZoneLook)0;
     const float3 fogColor = frame.env.fogColor.rgb;
     const float3 invFogColor = rcp(max(fogColor, 0.001));
     if (completeList)
-    {
         rayCandidates = FogRayCandidates(frame, camPos, rayDir * rayLen);
-        EnvTileUnpack(GPU_PTR(EnvTileRecord)(frame.envZones).Get(), baseZone);
-    }
 
     // GI refresh cadence: CONFIGURABLE (the push's giRefreshDist - was
     // the hardcoded 0.75; the baked world-field/sky GI base is
@@ -799,9 +797,9 @@ PSOut mainPS(PSIn IN)
             float zoneW;
             EnvZoneLook look;
             if (completeList)
-                look = FogRayLook(frame, rayCandidates, segMid, baseZone, zoneW);
+                look = FogRayLook(frame, rayCandidates, segMid, zoneW);
             else
-                EnvZoneSegment(segMid, frame, zoneCache, zoneW, look);
+                EnvZoneSegment(segMid, frame, true, zoneCache, zoneW, look);
 
             fogRatio = lerp(1.0, max(look.volumetrics, 0.0), zoneW);
             segIntensity *= fogRatio;

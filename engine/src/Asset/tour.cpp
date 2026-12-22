@@ -3851,9 +3851,10 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.alphaMode = (c.number < 0.5)   ? AlphaMode::Opaque
                         : (c.number < 1.5) ? AlphaMode::Mask
                                            : AlphaMode::Blend;
-        mat.shadingModel =
-            (mat.alphaMode == AlphaMode::Mask) ? ShadingModel::Masked : ShadingModel::DefaultLit;
-        mat.values.params.w = (mat.alphaMode == AlphaMode::Mask) ? 2.0f : 0.0f;
+        if (mat.shadingModel != ShadingModel::Unlit)
+            mat.shadingModel =
+                mat.alphaMode == AlphaMode::Mask ? ShadingModel::Masked : ShadingModel::DefaultLit;
+        mat.values.params.w = static_cast<float>(mat.shadingModel);
         mat.values.params2.w = float(int(mat.alphaMode));
     }
     mat.rebuildPipeline();

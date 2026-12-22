@@ -1593,8 +1593,10 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     // when a profiling client explicitly asks for it before frame acquisition.
     static constexpr uint32_t kDefaultGpuPassTimers = 192;
     static constexpr uint32_t kMaxGpuPassTimers = 1024;
-    void SetDetailedGpuPassTiming(bool enabled) {
+    bool SetDetailedGpuPassTiming(bool enabled) {
+        const bool previous = passTimerLimit_ == kMaxGpuPassTimers;
         passTimerLimit_ = enabled ? kMaxGpuPassTimers : kDefaultGpuPassTimers;
+        return previous;
     }
     static constexpr uint32_t kPassTimerBase = 2 + 2 * kGpuStageCount;
     void BeginGpuPassCapture(uint32_t flight) {
@@ -1612,6 +1614,11 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     }
     const std::vector<smvk::GpuPassTiming>& GetLastGpuPasses() const {
         return lastGpuPasses_;
+    }
+    smvk::RetiredGpuTimings GetRetiredGpuTimings() const {
+        if (!freshGpuTiming_)
+            return {};
+        return {lastGpuMs_, lastGpuPasses_};
     }
 
     // Stage-timer query pool of a flight (the frame-timer pool: stage
@@ -1750,6 +1757,7 @@ class VulkanSwapchain final /*: public ISwapchain*/ {
     float timestampPeriod_ = 0.0f;    // ns per timestamp tick
     double lastGpuMs_ = 0.0;
     bool gpuTimingValid_ = false;
+    bool freshGpuTiming_ = false;
     // Stage-timer extensions of the frame-timer pools (GpuStageTimer):
     // pairs at queries 2+2s / 3+2s per flight; per-stage validity (a
     // stage that never ran leaves its pair unwritten = NOT_READY).

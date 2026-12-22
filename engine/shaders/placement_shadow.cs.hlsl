@@ -7,31 +7,32 @@
 #define PLACEMENT_INSTANCED_PASS
 #include "common.hlsli"
 #include "placement_cull.hlsli"
-#include "placement_ground.hlsli"
 
 #define PLACEMENT_AUX_VIEWS 5
 #define SHADOW_THREADS 128
-struct ShadowIndices { uint v[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_TILE_INSTANCES]; };
+struct ShadowIndices { uint v[2 * PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_TILE_INSTANCES]; };
 struct ShadowCommands { PlacementIndirectCmd c[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_PROTOS]; };
 
 // Mirrors PlacementWorldRuntime::ShadowTile and ShadowPush.
 struct ShadowTile {
-    uint64_t instances, count, visible, indirect, alive, pad;
+    uint64_t instances, count, visible, indirect, alive, roots;
     float4 canopyBounds;
 };
 struct ShadowPush {
     uint64_t tiles;
     GPU_PTR_READ(RenderViewBuffer) renderViews;
     GPU_PTR_READ(PlacementProtoTableBuffer) protoTable;
-    uint64_t ground;
     float3 camPos;
     uint protoCount;
     uint viewBase, cascadeCount, mirrorView, flags;
+    float snowLine, contactReach;
+    float2 contactEye;
 };
 GPU_PUSH(ShadowPush, pc);
 
 groupshared uint mask[PLACEMENT_MAX_TILE_INSTANCES / PLACEMENT_MASK_BITS];
 groupshared uint bins[PLACEMENT_MAX_PROTOS];
+groupshared uint crownTier[PLACEMENT_CROWN_BINS];
 
 // Intersect the expanded tile column with this view's half-spaces.
 // Trees can move vertically when the terrain LOD changes. Leave Y unbounded
@@ -68,6 +69,8 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         live = 0;
     for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
         mask[word] = 0;
+    if (lane < PLACEMENT_CROWN_BINS)
+        crownTier[lane] = 0;
     for (uint p = lane; p < pc.protoCount; p += SHADOW_THREADS)
         bins[p] = 0;
     GroupMemoryBarrierWithGroupSync();
@@ -78,13 +81,20 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 continue;
         }
         PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot];
-        inst.position.y = PlacementGroundY(pc.ground, inst.position);
-        const uint proto = min(inst.prototypeId, pc.protoCount - 1);
-        const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
+        const uint3 draws = PlacementDrawBins(inst, pc.protoCount, pc.flags, pc.camPos);
+        inst.position.y = PlacementRootY(tile.roots, slot, inst.position.y);
+        const PlacementProtoRow row = pc.protoTable.Get().rows[draws.x];
         if (PlacementInstanceVisible(pc.renderViews, view, pc.flags,
                                      row, pc.camPos, inst)) {
             InterlockedOr(mask[slot / 32], 1u << (slot % 32));
-            InterlockedAdd(bins[proto], 1u);
+            if (draws.x < PLACEMENT_CROWN_BINS && (row.seasonal.x || draws.z)) {
+                uint tier = PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye);
+                InterlockedMax(crownTier[draws.x], tier);
+                if (draws.z && draws.y < PLACEMENT_CROWN_BINS)
+                    InterlockedMax(crownTier[draws.y], tier);
+            }
+            InterlockedAdd(bins[draws.x], 1u);
+            if (draws.z) InterlockedAdd(bins[draws.y], 1u);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -97,6 +107,8 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
             PlacementIndirectCmd cmd;
             cmd.indexCount = row.indexCount;
+            if (proto < PLACEMENT_CROWN_BINS && row.seasonal.x)
+                cmd.indexCount = row.seasonal[crownTier[proto]];
             cmd.firstIndex = row.firstIndex;
             cmd.vertexOffset = row.vertexOffset;
             cmd.firstInstance = offset;
@@ -111,9 +123,17 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
         if ((mask[slot / 32] & (1u << (slot % 32))) == 0)
             continue;
-        const uint proto = min(GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot].prototypeId, pc.protoCount - 1);
-        uint index;
-        InterlockedAdd(bins[proto], 1u, index);
-        GPU_PTR_WRITE(ShadowIndices)(tile.visible).Get().v[slice * capacity + index] = slot;
+        const uint3 draws = PlacementDrawBins(
+            GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot],
+            pc.protoCount, pc.flags, pc.camPos);
+        uint stride = capacity * ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) != 0u ? 2u : 1u);
+        [unroll] for (uint j = 0; j < 2; ++j) {
+            if (j == 0 || draws.z) {
+                uint index;
+                InterlockedAdd(bins[draws[j]], 1u, index);
+                GPU_PTR_WRITE(ShadowIndices)(tile.visible).Get().v[slice * stride + index]
+                    = PlacementVisibleSlot(slot, draws.z, j);
+            }
+        }
     }
 }

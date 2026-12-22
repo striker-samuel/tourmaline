@@ -71,7 +71,7 @@ glm::mat4 MakeReversedZProjRH(float fovY_radians, float aspectWbyH, float zNear,
 enum class CameraChange { Initial, Continuous, Cut };
 
 struct CameraFramePose {
-    glm::vec3 position{0.0f};
+    glm::dvec3 position{0.0f};
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
     float fovYDegrees = 45.0f;
     float nearClip = 0.01f;
@@ -143,21 +143,21 @@ class Camera final {
 class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
   public:
     CameraPositioner_FirstPerson() = default;
-    CameraPositioner_FirstPerson(const glm::vec3& pos,
-                                 const glm::vec3& target,
+    CameraPositioner_FirstPerson(const glm::dvec3& pos,
+                                 const glm::dvec3& target,
                                  const glm::vec3& up);
     void update(double deltaSeconds, const glm::vec2& mousePos, bool mousePressed);
 
     virtual glm::mat4 getViewMatrix() const override;
     virtual glm::vec3 getPosition() const override;
-    void setPosition(const glm::vec3& pos);
+    void setPosition(const glm::dvec3& pos);
     void setSpeed(const glm::vec3& speed);
     void resetMousePosition(const glm::vec2& p);
     void setUpVector(const glm::vec3& up);
     // Explicit framing (pos/target/up). Also the reset() ANCHOR: every
     // lookAt re-snapshots the starting pose (the spawn IS the last
     // explicit framing — see the .cpp) and adopts the passed up.
-    void lookAt(const glm::vec3& pos, const glm::vec3& target, const glm::vec3& up);
+    void lookAt(const glm::dvec3& pos, const glm::dvec3& target, const glm::vec3& up);
     glm::vec3 getForward() const;
     glm::quat getOrientation() const;
     // x = pitch, y = yaw, z = roll, in degrees (glm eulerAngles convention).
@@ -200,13 +200,14 @@ class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
     float maxSpeed_ = 2.0f; // m/s
     float fastCoef_ = 4.0f; // raw multiplier
 
-    glm::vec3 cameraPosition_;
+    // Authoritative high/low origin. getPosition() serves float-only callers.
+    glm::dvec3 cameraPosition_{0.0};
     glm::vec3 moveSpeed_ = glm::vec3(0.0f);
     glm::vec2 mousePos_ = glm::vec2(0);
     glm::quat cameraOrientation_ = glm::quat(glm::vec3(0));
     glm::vec3 up_ = glm::vec3(0.0f, 1.0f, 0.0f);
 
-    glm::vec3 starting_pos;
+    glm::dvec3 starting_pos{0.0};
     glm::quat starting_cameraOrientation;
     glm::vec3 starting_up;
 };

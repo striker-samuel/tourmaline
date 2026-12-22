@@ -47,6 +47,27 @@ namespace tour::gpu_scene {
     return out;
 }
 
+// Extract the main planes from the same translation-free matrix used for
+// raster. Do not recover the plane distances from an absolute float VP.
+[[nodiscard]] inline RelativeFrustum CameraRelativeFrustum(const glm::mat4& relativeVP,
+                                                           glm::dvec3 eye,
+                                                           glm::vec2 size,
+                                                           float guardPixels) {
+    glm::vec4 planes[6];
+    smvk::ExtractViewPlanes(relativeVP,
+                            planes,
+                            size.x > 0 ? 2.f * guardPixels / size.x : 0.f,
+                            size.y > 0 ? 2.f * guardPixels / size.y : 0.f);
+    RelativeFrustum result{};
+    result.originWorld = eye;
+    for (size_t i = 0; i < 6; ++i) {
+        const glm::vec3 normal(planes[i]);
+        result.planes[i] =
+            glm::dot(normal, normal) < 1e-20f ? glm::dvec4(0, 0, 0, 1e30) : glm::dvec4(planes[i]);
+    }
+    return result;
+}
+
 // Genuine double VP variant: caller must construct worldToClip in double
 // using authoritative double CPU transforms for true large-world culling.
 // Extracted half-spaces use Vulkan [0,1] depth, reversed-Z safe.
@@ -189,11 +210,12 @@ struct WorkSelectPush {
     uint64_t compact = 0, compactOffsets = 0;
     uint64_t instances = 0, meshes = 0, lods = 0, submeshes = 0;
     uint64_t choices = 0, counts = 0;
-    uint64_t demand = 0; // streaming-demand readback (mesh | drawn/desired LOD)
+    uint64_t demand = 0;     // streaming-demand readback (mesh | drawn/desired LOD)
+    glm::vec2 lodEyeLowXY{}; // use alignment space so the dispatch remains 160 bytes
     alignas(16) glm::uvec4 limits{0u};
     glm::uvec2 limits2{0u};
     float minDetailPixels = 0.0f; // Main view diameter, zero disables
-    uint32_t reserved = 0;
+    float lodEyeLowZ = 0.f;
     glm::vec4 lodEyeBudget{0.0f};
     glm::vec4 lodProjection{0.0f}; // w = orthographic texels/world, 0 = perspective
     // Optional per-dispatch statistics sink (benchmark): the work-select
@@ -201,6 +223,12 @@ struct WorkSelectPush {
     uint64_t stats = 0;
     uint32_t statsEnabled = 0;
     float minCasterRadius = 0.0f; // world units, directional shadows only
+
+    void SetLodEye(const DoubleFloat3& eye, float budget) {
+        lodEyeBudget = glm::vec4(glm::vec3(eye.high), budget);
+        lodEyeLowXY = glm::vec2(eye.low);
+        lodEyeLowZ = eye.low.z;
+    }
 };
 struct WorkPrefixPush {
     uint64_t counts = 0, offsets = 0;
@@ -213,6 +241,8 @@ struct WorkScatterPush {
 };
 static_assert(sizeof(WorkSelectPush) == 160);
 static_assert(offsetof(WorkSelectPush, demand) == 64);
+static_assert(offsetof(WorkSelectPush, lodEyeLowXY) == 72);
+static_assert(offsetof(WorkSelectPush, lodEyeLowZ) == 108);
 static_assert(offsetof(WorkSelectPush, limits) == 80);
 static_assert(offsetof(WorkSelectPush, minDetailPixels) == 104);
 static_assert(offsetof(WorkSelectPush, lodEyeBudget) == 112);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "common.hlsli"
+#include "material_coverage.hlsli"
 
 // GPU-scene batched motion-vector FS: per-pixel UV delta (prevUV - currUV)
 // into an RG16F target. The per-instance material id arrives as a flat
@@ -28,7 +29,7 @@ PSOut mainPS(PSIn IN) {
     PSOut OUT;
 
     MaterialValues mat = pc.bMats.Get().mats[IN.materialId];
-    if (mat.params.w == 2.0f) // ShadingModel::Masked
+    if (TM_IsCutout(mat.params.w, mat.params2.w))
     {
         float alphaCutoff = mat.params.x;
         float baseAlpha = mat.diffuse.a;

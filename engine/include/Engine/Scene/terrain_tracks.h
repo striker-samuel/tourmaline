@@ -176,6 +176,8 @@ class TerrainTracks {
             return;
         const glm::ivec2 lo(glm::floor((glm::min(a, b) - reach) * float(Rate)));
         const glm::ivec2 hi(glm::floor((glm::max(a, b) + reach) * float(Rate)));
+        // 127 cm cap: keep in sync with TerrainTrackBumpPad's track pad in
+        // engine/src/Rendergraph/terrain.cpp (the CPU cull must contain this).
         const float cm = std::min(std::abs(depth) * 100.f, 127.f);
         for (int pz = Cell(lo.y); pz <= Cell(hi.y); ++pz) {
             for (int px = Cell(lo.x); px <= Cell(hi.x); ++px) {

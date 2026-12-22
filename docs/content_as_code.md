@@ -1,18 +1,13 @@
 # Content-as-Code: The Query, Loading, and GI-Blend API
 
-**Status:** v1 implemented (the query API + the GI catalog lane + the
-AssetManager facade + caller-controlled GI blending). The SHARED-ASSET
-OWNERSHIP layer (`app::AssetStore` — the found-or-loaded carrier
-acquire, the park-on-scene-removal bridge, the cluster-source seam),
-the shared GPU geometry upload service
-(`Engine/Renderer/geometry_upload.h`), and the TYPED-KEY SPAWN LANE
-(`AssetManager::LoadMesh(project::meshes::X)` →
-`AssetManager::SpawnMesh(handle)` → the engine's row-driven
-`World::SpawnMesh(worldMeshIndex)`) are LANDED. The pak-vNext page
-pager is ALSO landed as the selective `ProjectRuntime::ReadAsset`
-serve lane (`engine/Asset/pak_pager.h`); the remaining documented
-follow-ups are the subset/pak-grouped mesh fast path and the
-permanent shared mesh store.
+Game code selects assets with compile-time queries over the generated
+catalog. At runtime, `app::AssetManager` loads assets by ID and uses
+`app::AssetStore` to share their backing pages. Loading a mesh and spawning
+an instance are separate operations. The game also controls GI blending.
+
+`ProjectRuntime::ReadAsset` uses the [pak pager](../engine/include/Engine/Asset/pak_pager.h)
+for selective reads when no whole-image backend is available. See the
+[SMPA guide](pak_vnext.md) for the remaining mesh-loading work.
 
 **Surface:**
 - `engine/include/Engine/Asset/asset_query.h` — the compile-time
@@ -47,24 +42,23 @@ catalog emits — the default) or the content **paths**
 
 ```cpp
 // Every mesh whose symbol starts with world_
-inline constexpr auto WorldMeshes =
+constexpr auto WorldMeshes =
     project::MatchAssets<project::MeshKey, "^world_.*$">();
 
 // Trees or rocks (alternation + groups)
-inline constexpr auto WorldProps =
+constexpr auto WorldProps =
     project::MatchAssets<project::MeshKey, "^world_(tree|rock).*$">();
 
 // UI textures by path
-inline constexpr auto UITextures =
+constexpr auto UITextures =
     project::MatchAssets<project::TextureKey,
         "^content/ui/.*$", ::project_pipeline::query::MatchField::Path>();
 ```
 
-The result is a **precisely sized** `std::array<Key, N>` in catalog
-order (deterministic — bucket order, id-sorted within). Zero matches
-yield an empty array (`.data()`/`.size()` feed the batch loader
-directly). **New assets matching a pattern join the result
-automatically** at the next `project.h` regeneration + rebuild.
+The result is a `std::array<Key, N>` in catalog order, sorted by ID
+within each kind. Zero matches produce an empty array. Regenerating
+`project.h` and rebuilding includes new matches automatically. The batch
+loader takes numeric IDs, so extract each key's `.id` first.
 
 ### The grammar
 
@@ -108,21 +102,29 @@ skew over it.
 
 ## 3. The AssetManager facade
 
+The examples use a live runtime, world and renderer. `resources` is a
+`smvk::ResourceManager*`. Substitute keys from your project's catalog
+for the illustrative mesh and GI names below.
+
 ```cpp
-app::AssetManager assets(runtime, world, ctx, &renderer);
+app::AssetManager assets(runtime, world, resources, &renderer);
+std::string err;
+constexpr auto meshes = project::MatchAssets<project::MeshKey, "^world_.*$">();
+std::array<std::uint64_t, meshes.size()> ids{};
+for (std::size_t i = 0; i < meshes.size(); ++i)
+    ids[i] = meshes[i].id;
 
-inline constexpr auto WorldMeshes =
-    project::MatchAssets<project::MeshKey, "^world_.*$">();
-
-auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
+auto batch = assets.LoadMeshes(ids.data(), ids.size(), err);
+for (std::size_t i = 0; i < batch.count; ++i) {
+    if (!batch[i]) continue; // Failed to load ids[i]. Check err for the last failure.
+    // Use batch[i] or copy the handle before the next batch load.
+}
 ```
 
-- `LoadMesh(key, options)` / `LoadMeshes(const Key*, count, options)`
-  — raw pointer + count (the borrowed-input convention: `nullptr` is
-  valid only when count == 0; the manager never retains the input
-  past the call). Repeated keys deduplicate; the per-pak grouping
-  acquires each owning carrier once (never a re-carve). `MeshBatch`
-  carries one handle per input key, in input order.
+- `LoadMesh(key, err, options)` and `LoadMeshes(ids, count, err, options)`
+  accept optional load settings. The batch borrows the input only during
+  the call. A null pointer is valid for a zero count. Duplicate keys share
+  a handle. The manager reuses the result storage on the next batch load.
 - **Resource handles stay separate from world entity handles**
   (loading never spawns entities). `MeshWorldIndex(handle)` resolves
   the handle's CURRENT world mesh row FRESH against the live
@@ -133,8 +135,10 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
 - **The typed-key spawn lane** (the gameplay surface, pinned by
   `meshent.rowspawn-*` + `am.mesh-spawn-*`):
   ```cpp
-  auto tree = assets.LoadMesh(project::meshes::Tree);
+  auto tree = assets.LoadMesh(project::meshes::Tree, err);
+  if (!tree) return;
   auto entity = assets.SpawnMesh(tree, spawnFrame, UINT32_MAX);
+  if (!entity) return;
   // ... world.DestroyMesh(entity) when it dies.
   ```
   The manager resolves the handle's CURRENT row and calls the
@@ -155,24 +159,15 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
   TOC; a missing plan/family is a version skew (loud failure,
   recook). A multi-scene pak whose scenes split one family refuses
   loudly (the documented v1 boundary).
-- **The shared-asset retention contract** (the park bridge, pinned
-  by the `am.mesh-*` + `wretain.*` checks in test_pak_host.cpp): the
-  store holds asset-side references (`Cluster::assetRefs` +
-  `World::RetainCluster`), so a `RemoveScene` whose carrier still has
-  live handles PARKS it (`World::UnloadCluster` detaches it from the
-  merged fold — the scene's nodes stop rendering, removal never
-  resurrects scene content — while the mesh rows stay resident). The
-  handle stays valid across the removal; a re-load shares the parked
-  carrier (no re-carve of GPU ranges); the LAST reference releases
-  it for destruction. `keepResident` (default) holds a sticky
-  SESSION ref until `UnloadAllMeshes`/teardown, and residency
-  upgrades propagate to the store (`MakeResident`) — the slot flag
-  and the store's ledger stay in lockstep.
-- The store's `clusterSource` seam (mirroring
-  `ProjectScenes::ClusterLoader`) replaces the pak-to-cluster step
-  for the GPU-less tests (hand-built mesh-carrying clusters stand in
-  for the real deserialize); the default source is the engine's real
-  deserialize, which refuses a null GPU context loudly.
+- **Shared asset lifetime**. The store holds references through
+  `WorldPage::assetRefs` and `World::RetainPage`. When a scene leaves,
+  `World::UnloadCluster` detaches its nodes from the merged hierarchy.
+  A page with outstanding asset references stays parked until its last
+  reference is released. The default `keepResident` option retains a
+  session reference until `UnloadAllMeshes` or teardown.
+- Tests can supply a page through `AssetStore::clusterSource` (type
+  `AssetStore::PageSource`) or `ProjectScenes::clusterLoader` (type
+  `ProjectScenes::PageLoader`). The default loaders require a GPU context.
 - **Project-defined node schemas** (the custom-node-schema lane,
   `Engine/Scene/node_schema.h`): the EDITOR defines DATA — typed
   attribute sets (f32/i32/u32/bool/vec2/vec3/vec4/str/ref + fixed
@@ -185,21 +180,16 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
   written when the cooker's `--schema` files are passed), and the
   GENERATED `project::types::*` PODs own the type-safe decode (the
   generator guarantees the C++ layout equals the cooked layout).
-  The world fold carries each cluster's rows into the merged table
-  (nodes remapped, bytes verbatim); game code iterates
-  `world.scene.tables.schemaAssocs` + reads each row's node transform
-  from the merged scene. Pinned by `schema.*` (test_assets.cpp) +
-  `schemafold.*` (test_world_entities.cpp). The generated-types
-  emission + the editor authoring/gizmo lane are the documented
-  follow-ups.
+  The world merges each page's rows into
+  `world.m_hierarchy.tables.schemaAssocs`, remapping node IDs and
+  preserving the cooked bytes. See the `schema.*`, `schemafold.*` and
+  `schemagen.*` tests for storage, merging and generated types.
 - The carve + bulk-copy core behind the cluster's upload entry lives
   in the SHARED GEOMETRY UPLOAD SERVICE
   (`Engine/Renderer/geometry_upload.h`) — caller-owned arena tokens,
   pool-independent mesh values; the cluster's
   `UploadStaticMeshesDirect` is its cluster-bookkeeping side.
-  STATUS UPDATE: the paged SMPA container + the async pager
-  (`engine/Asset/pak_pager.h`) have since LANDED — the pager serves
-  the selective `ProjectRuntime::ReadAsset` lane (docs/pak_vnext.md).
+  See [SMPA paging](pak_vnext.md) for selective asset reads.
   The permanent model (page-resident mesh rows owned by the store,
   never by scene clusters) and the subset/pak-grouped fast path remain
   the documented follow-ups. **Format policy stands: when container
@@ -214,14 +204,17 @@ auto batch = assets.LoadMeshes(WorldMeshes.data(), WorldMeshes.size());
 `.givolumemanifest` (a baked lighting set naming its `.givolume`
 payload rows). The resolver classifies `.givolumemanifest` as the GI
 asset kind; the payloads + `.cubemanifest` stay bake plumbing. The
-manifest bytes serve through the pak's VFS surface (the gi/ payload
-channel), so `LoadGI` reads + parses them without a GPU.
+runtime reads the manifest through `ProjectRuntime::ReadAsset`.
+`LoadGI` parses the paths on the CPU. Publishing a set or blend requires
+a renderer. This example continues with `assets` and `err` from §3.
 
 ```cpp
-auto day = assets.LoadGI(project::gi::Day);
-auto night = assets.LoadGI(project::gi::Night);
-assets.SetGI(day);            // publish as the active set
-assets.SetGIBlend(day, night, game.GetDayNightBlend());
+auto day = assets.LoadGI(project::gi::Day, err);
+if (!day) return;
+auto night = assets.LoadGI(project::gi::Night, err);
+if (!night) return;
+if (!assets.SetGI(day)) return;
+if (!assets.SetGIBlend(day, night, game.GetDayNightBlend())) return;
 ```
 
 Multiple sets stay resident simultaneously; `LoadGI` of the same key

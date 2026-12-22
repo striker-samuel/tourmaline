@@ -1,3 +1,5 @@
+# Recording and verifying snapshot sequences
+
 ## Scoped GPU capture (default)
 
 Snapshot recording defaults to **scoped** capture: a reusable device-local
@@ -9,14 +11,11 @@ transition and GPU dependency; no CPU wait, allocation or image readback
 occurs in the per-frame capture path. The matching scene state, RNG and
 inputs are retained on the CPU at the original simulation tick.
 
-After 15 frames, or on a shorter final batch, the host waits for the
-capture submissions, downloads the used region of the GPU buffer in **one staging transfer at
-resolutions that fit the readback staging cap**, or several contiguous
-transfers for larger batches (notably 4K with the default 256 MiB cap),
-and then writes
-the original per-frame PNGs with `tsNp` metadata, state deltas and hashes.
-The GPU batch buffer is reused for the next 15 frames. Export/PNG encoding
-still runs synchronously at the batch boundary.
+After 15 frames or a shorter final batch, the host waits for submissions
+and downloads the used buffer range. It uses one staging transfer when
+the batch fits the default 256 MiB cap and multiple transfers for larger
+batches such as 4K. The host writes PNGs or RGBA8/JSON pairs synchronously
+at the batch boundary, then reuses the buffer.
 
 Use `--snapshot-capture=legacy` in App or `--capture-mode legacy`
 in `tools/toursnapshot.py record` for the original synchronous per-frame
@@ -31,15 +30,10 @@ PNG's `tsNp` chunk. `toursnapshot.py verify|inspect|extract|compare`
 recognizes either a homogeneous PNG sequence or a homogeneous raw sequence;
 raw verification checks exact byte length and pixel hash without Pillow.
 Raw capture avoids PNG compression entirely, but increases disk use.
-PNG remains the default, and its encoding happens only during each
-completed scoped batch's export, never during the individual 15 renders.
 
-Capture memory is roughly `15 * width * height * 4` bytes of device-local
-buffer storage, plus the host-visible staging allocation used during a
-batch drain. The default readback staging cap is 256 MiB; larger batches
-are transferred in chunks after the 15-frame capture, not read during capture. A capture resolution change during a sequence fails instead
-of producing mixed-size files. The PNG wire format and verification
-contract are unchanged.
+Scoped capture uses about `15 * width * height * 4` bytes of device-local
+storage plus a host-visible staging allocation. A change in capture
+resolution during a sequence fails the recording.
 
 For direct extraction of the original per-PNG `tsNp` JSON record (including
 keyframes or delta patches), see [PNG metadata extraction](png_metadata_cli.md).
@@ -48,7 +42,7 @@ keyframes or delta patches), see [PNG metadata extraction](png_metadata_cli.md).
 
 | Command | Purpose | Needs GPU? |
 | --- | --- | --- |
-| `record` | Launch a cooked `App` and write `Frame_0001.png` … `Frame_NNNN.png` | Yes |
+| `record` | Launch App and write numbered PNGs or RGBA8/JSON pairs | Yes, except for `--dry-run` |
 | `inspect` | Summarize sequence, keyframes, RNG seed, provenance and state scope | No |
 | `verify` | Validate frame/tick continuity, CRC, state and chain checksums; optionally decoded pixels | No |
 | `extract` | Reconstruct an exact engine-observable world-state JSON at a numbered frame | No |
@@ -105,31 +99,37 @@ consumers should use the named fields rather than string matching.
 
 ## Agent A: capture a reference run
 
-Run from the repo root. Supply an already-built **App** binary and one
-cooked source (a `.tapp` project or one/more `.pak` files). For a custom
-BYOC game host, point `--app` at *that host*, provided it implements
-Tourmaline's App snapshot flags. **Do not** point at the dedicated
-`Benchmark` binary: its game hooks are deliberately disabled.
+Run from the repository root. The shell examples use the Windows
+Release build and the Sponza demo. On Linux, substitute
+`out/build/linux-Release/App` and the matching build directory for the
+manifest. Set `--app` to an existing executable, including the `.exe`
+extension on Windows. A custom game host must implement the snapshot
+flags. The dedicated Benchmark host disables game hooks.
 
 ```sh
 python tools/toursnapshot.py record \
-  --app out/build/x64-Release/App \
-  --project out/build/x64-Release/content/game.tapp \
+  --app out/build/x64-Release/App.exe \
+  --project out/build/x64-Release/content/paks/sponza_10.tapp \
   --output out/agent-a/frames \
   --frames 123 --keyframe-interval 60 \
   --seed 42 --code-id game-commit-abc123 \
   --json
 ```
 
-For a pak, replace `--project PATH` with `--pak PATH` (repeatable).
-For a particular cooked scene, use `--scene NAME` or
-`--scene-index N` with `--pak`.
+Choose one content source per recording.
 
-For an existing source-controlled scenario:
+- `--project PATH` uses the manifest's entry scene.
+- One `--pak PATH` selects index 0 by default. Choose another scene with
+  `--scene-index N` or select a cooked name with `--scene NAME`.
+- With repeated `--pak PATH`, use `--scene NAME` to select by name.
+  Without a name, App uses the first scene in the first scene-bearing
+  pak. Numeric index selection applies only to a single pak.
+- `--scenario ID` uses the catalog's source and settings. For example,
+  the following command records the Sponza atrium view.
 
 ```sh
 python tools/toursnapshot.py record \
-  --app out/build/x64-Release/App \
+  --app out/build/x64-Release/App.exe \
   --scenario sponza-atrium \
   --catalog benchmarks/scenarios.json \
   --output out/agent-a/frames \
@@ -146,10 +146,11 @@ then passes absolute paths to App.
 
 All inherited `TOURMALINE_*` environment variables are cleared before
 recording. The CLI applies scenario pins, then explicit `--env` values.
-`--seed` overrides the scenario's RNG pin; otherwise it uses the
-scenario's `TOURMALINE_RNG_SEED` or a default of **0**. For a true replay,
-use the seed reported by `inspect`. Both frame input and RNG stream state
-are stored **inside the PNGs**, not in a required sidecar.
+The RNG seed comes from `--seed`, then an explicit
+`--env TOURMALINE_RNG_SEED=...`, then the scenario pin, defaulting to
+**0**. For replay, use the seed reported by `inspect`. Each frame stores
+input and RNG state in the PNG's `tsNp` chunk or the raw frame's JSON
+sidecar.
 
 Use `--app-arg=--minimal`, `--app-arg=--no-vfs`, etc. for other ordinary
 App switches. Flags that would override snapshot paths, source selection,
@@ -160,24 +161,24 @@ Before a GPU run, verify the command without creating any files:
 
 ```sh
 python tools/toursnapshot.py record \
-  --app out/build/x64-Release/App \
+  --app out/build/x64-Release/App.exe \
   --scenario sponza-atrium \
   --output out/agent-a/frames --frames 123 --dry-run --json
 ```
 
-The planned JSON includes `argv`, `cwd`, explicit environment pins,
-output location and log path. Actual runs refuse to overwrite any existing
-`Frame_*.png` sequence or App log. Use a fresh directory for each run.
-App output goes to `OUTPUT/app.log`; `record` then **reconstructs all
-frames** and checks the expected count and keyframe schedule before
-reporting success. Set `--timeout N` for longer runs, and use `--pixels`
-to verify decoded image pixels as well (requires Pillow).
+The plan includes `argv`, `cwd`, explicit environment pins, output
+location and log path. A dry run skips the executable and content file
+checks. Recording refuses an existing App log or numbered `Frame_*`
+files with `.png`, `.rgba` or `.json` extensions. Use a fresh directory.
+
+App output goes to `OUTPUT/app.log`. Before reporting success, `record`
+reconstructs all frames and checks the frame count and keyframe schedule.
+Use `--timeout N` for longer runs and `--pixels` for decoded PNG checks.
 
 ## Agent B: inspect, reconstruct, compare
 
-First verify the received sequence. A standard PNG viewer sees only the
-lossless image; the private ancillary `tsNp` chunk contains the state
-record.
+Verify the complete sequence first. Keep each raw frame together with
+its matching JSON sidecar. A PNG contains its own state record.
 
 ```sh
 python tools/toursnapshot.py verify out/agent-a/frames --json
@@ -185,11 +186,11 @@ python tools/toursnapshot.py verify out/agent-a/frames --pixels --json
 python tools/toursnapshot.py inspect out/agent-a/frames --json
 ```
 
-`--pixels` decodes every PNG to RGBA8 using Pillow and compares
-an FNV-1a 64-bit checksum. Without it, `verify` validates PNG chunk CRC,
-per-frame state checksum, tick/chain continuity and delta application, but
-**does not decode image pixels**. These checksums detect routine corruption;
-they are *not cryptographic signatures* and cannot prove authorship.
+For PNGs, `verify` checks chunk CRCs, state checksums, tick and chain
+continuity, and delta application. Add `--pixels` to decode each PNG
+to RGBA8 with Pillow and check its FNV-1a 64-bit checksum. Raw frames
+always undergo byte-length and pixel checksum checks without Pillow.
+These checksums detect routine corruption but cannot prove authorship.
 
 Reconstruct a single frame as canonical UTF-8 JSON:
 
@@ -214,7 +215,7 @@ For example, `/nodes/31:0/global_f32/12` means the fourth column's
 first matrix component in node slot 31, generation 0. Node identities
 are `slot:generation`; node deletion/reuse is observable.
 
-If Agent B also produces PNG snapshots, compare complete sequences:
+If Agent B also records snapshots, compare the complete sequences.
 
 ```sh
 python tools/toursnapshot.py compare-sequence out/agent-a/frames \
@@ -241,8 +242,8 @@ Replay through the normal host while recording the new results:
 
 ```sh
 python tools/toursnapshot.py record \
-  --app out/build/x64-Release/App \
-  --project out/build/x64-Release/content/game.tapp \
+  --app out/build/x64-Release/App.exe \
+  --project out/build/x64-Release/content/paks/sponza_10.tapp \
   --input-replay out/agent-b/replay.tinp \
   --seed 42 --frames 123 \
   --output out/agent-b/frames --json
@@ -250,14 +251,15 @@ python tools/toursnapshot.py record \
 
 A `.tinp` reproduces normalized engine input, not user game logic. The
 second App must provide compatible gameplay rules or its own independently
-implemented behavior. `record` does not load or execute BYOC source from
-the PNGs. Input replay still requires the same tick count, compatible
-scene/assets and deterministic application behavior to match.
+implemented behavior. Snapshots contain no executable game source.
+Matching a replay requires the same tick count, compatible scene and
+assets, and deterministic application behavior.
 
 ## Snapshot file contract and provenance
 
-- **File names:** `Frame_0001.png`, `Frame_0002.png`, …, consecutive
-  and starting at one. Simulation ticks begin at zero.
+- **File names** start at frame 1 and run consecutively. Use either
+  `Frame_0001.png` or the pair `Frame_0001.rgba` and `Frame_0001.json`
+  throughout a sequence. Simulation ticks begin at zero.
 - **Keyframes:** frame 1 and then frames `1 + k * interval`. They store
   the whole **engine-observable** state and a provenance block.
 - **Deltas:** RFC 6902 `add`/`replace`/`remove` patches, applied to
@@ -292,9 +294,9 @@ engine/game/allocator state under `state.extensions`. Never embed
 pointer-bearing raw allocator memory or arbitrary source code; logical
 states must use stable addresses/IDs or relocation-safe representations.
 
-Reconstructing the state for verification needs **only the PNG files**;
-rendering a reconstructed scene still needs the relevant engine, shader
-and asset resources, and executing gameplay still needs compatible rules.
+State reconstruction requires the complete PNG sequence or all raw
+frame and sidecar pairs. Rendering the scene still requires the relevant
+engine, shaders and assets. Gameplay replay also requires compatible rules.
 Pixel-exact replay across different GPUs/drivers is not promised.
 Do not compare raster outputs blindly without checking resolution,
 AA/postprocess settings, camera and content identity.
@@ -315,7 +317,7 @@ When `compare` or `compare-sequence` exits **2**, use
 `first_difference` to isolate the earliest state mismatch, compare
 `rng.streams` and input events at the preceding tick, then check the
 render environment and asset identities if only `pixels` differs.
-Avoid treating a comparison mismatch as a broken PNG.
+A comparison mismatch can occur between two valid sequences.
 
 For CPU-only agent CLI regression testing:
 

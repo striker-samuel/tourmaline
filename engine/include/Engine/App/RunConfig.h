@@ -4,6 +4,7 @@
 #pragma once
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/water_settings.h>
+#include <Engine/WorldPartition/WeatherState.h>
 // Central run configuration: ALL TOURMALINE_* env vars, parsed once.
 //
 // Layering (environments are authored content):
@@ -109,6 +110,8 @@ struct RunConfig {
     // Applied AFTER the host m_autoExposurePin, so an explicit env pin is
     // the more deliberate override and wins.
     std::optional<bool> autoExposure;
+    std::optional<bool> dof;
+    std::optional<float> dofFocus, dofRange, dofRadius, lensFlare;
     // cubemap: false = kill (analytic-sky fallback); true = keep (same as
     // unset — the kill is the only pin). Unset = authored cubemapEnabled wins.
     std::optional<bool> cubemap;
@@ -241,6 +244,7 @@ struct RunConfig {
     float gpuSceneMinPixels = 0.0f;
     bool hizKilled = false;
     AtmosphereOverrides atmosphere;
+    std::optional<worldchannels::WeatherState> weatherProfile;
     std::optional<float> timeOfDay; // fixed local hour unless daySeconds is set
     std::optional<float> daySeconds;
     std::string dayProbes, nightProbes; // optional cooked GI volume paths
@@ -340,10 +344,12 @@ struct RunConfig {
     // hfshadow: -1 unset | 0|off | 1|near (shadowmap receive only) |
     //           2|full (receive + raymarched distant self-shadow)
     int terrainHfShadow = -1;
+    bool canopyFog = true;
     // hfshadowSteps: 4..64 heightfield raymarch steps (unset = default 32)
     std::optional<int> terrainHfShadowSteps;
-    int terrainRelief = 3;    // 0 off, 1 normals, 2 parallax, 3 local displacement
-    bool terrainGrass = true; // ecotope-painted terrain only
+    int terrainRelief = 3;              // 0 off, 1 normals, 2 parallax, 3 local displacement
+    bool terrainGrass = true;           // ecotope-painted terrain only
+    uint32_t terrainGrassAlphaSize = 0; // 0 uses RGBA, otherwise square R8 atlas side
     WaterSettings water{};
     std::optional<float> terrainWaterLevel; // horizontal water plane, world Y in metres
 

@@ -23,7 +23,7 @@ namespace project {
 using Id = std::uint64_t;
 
 // TYPED KEYS (which ASSET - stable catalog identities; the
-// RUNTIME INSTANCE handles World::SpawnMesh & co. return
+// RUNTIME INSTANCE handles ::tour::World::SpawnMesh & co. return
 // are a different thing entirely - Engine/Scene/entity_handle.h).
 // Implicit Id() conversion keeps the raw-id call sites
 // working; the types make cross-kind misuse a compile error.
@@ -74,8 +74,8 @@ inline constexpr std::string_view Name = "GameProject";
 // paks, entry scene) - a texture repixel keeps it; the EOF
 // metadata at the bottom of this file carries the new file
 // hash instead.
-inline constexpr std::uint64_t Generation = 12ULL;
-inline constexpr std::uint64_t GeneratedAt = 1797371710ULL;
+inline constexpr std::uint64_t Generation = 13ULL;
+inline constexpr std::uint64_t GeneratedAt = 1797976812ULL;
 inline constexpr std::string_view ContentHash = "e4ee9e9257273c78";
 
 namespace scenes {
@@ -128,7 +128,7 @@ namespace audiocues {
     inline constexpr AudioCueKey forest_storm{0x7000ULL, 1u};
 } // namespace audiocues
 
-// Runtime packages (plan/mount order).
+// ::tour::config::Runtime packages (plan/mount order).
 struct Pak {
     std::string_view name;
     std::string_view file;
@@ -334,7 +334,7 @@ struct project_pipeline::query::AssetTraits<project::ShapeKey> {
 // only what mtime+size say moved. An unknown version reads
 // as absent (a fresh scan, never a stale-cache reuse).
 //
-// generator generation=12 timestamp=1797371710
+// generator generation=13 timestamp=1797976812
 // catalog hash=e4ee9e9257273c78
 //
 // [assets]
@@ -343,7 +343,7 @@ struct project_pipeline::query::AssetTraits<project::ShapeKey> {
 // asset 0x2000 path="content/models/game/shared/stone.png" pak="shared"
 //   mtime_s=1794424151 size=73 hash=fnv1a64:c602ab332a5e2cb5
 // asset 0x3001 path="content/models/game/game.geometry" pak="world"
-//   mtime_s=1797355367 size=7346 hash=fnv1a64:489685170f0dee2a
+//   mtime_s=1797976812 size=7346 hash=fnv1a64:489685170f0dee2a
 // asset 0x4000 path="content/audio/bells.wav" pak="shared"
 //   mtime_s=1794424151 size=384044 hash=fnv1a64:d88bc55f9707fc73
 // asset 0x7000 path="content/audio/forest.audiograph" pak="shared"

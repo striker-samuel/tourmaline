@@ -14,6 +14,15 @@ The initial version is a **hierarchical data inspector**, not a 3D wireframe bou
 
 ## Performance and accuracy
 
+Live DDGI and ray-traced shadows share a scene cache. On a static frame,
+the renderer reuses the published instance list and TLAS before visiting
+any casters. Changes to transforms, geometry, material values, texture
+bindings or the shared acceleration structure trigger a fresh check.
+In-place alpha texture updates invalidate cached opacity micromaps.
+Camera-dependent impostor selection always gathers the instances again.
+The periodic `[RayScene]` log reports reuse and the cached instance count.
+The initial build and changes to a large scene can still be expensive.
+
 The engine computes the CPU inspection snapshot only when the renderer's ray-tracing caster list changes. The collapsed panel performs no traversal of candidates. Expanding it only presents cached metadata: **no GPU readback, no additional ray tracing, no Vulkan synchronization, and no extra render passes**.
 
 BLAS grouping uses the same mesh offsets, vertex count and opacity-material key as the Vulkan builder. Counts represent *input candidates*, not verified resident GPU allocations; the builder additionally rejects invalid buffer ranges. The readiness indicator is authoritative for GPU TLAS availability. BLAS memory usage, internal BVH node counts, compaction, update/refit times and per-ray costs are **not** exposed or estimated.
@@ -22,7 +31,13 @@ The ray-query path maintains the TLAS synchronously. Compatible transform change
 
 ## Validation
 
-The `SdfTests` target now also tests RT debug candidate rejection, BLAS sharing across transforms, opacity-material splits, source indices, and unique/instanced triangle totals. This is a CPU-only contract test; it does not validate a Vulkan BLAS/TLAS build.
+The CPU-only [rendergraph contract tests](../tests/test_rendergraph_contract.cpp)
+cover TLAS maintenance decisions, including transform refits, changes to
+instance references and masked textures, and periodic rebuilds. Run
+`ctest --test-dir <build-dir> -R '^rendergraph_contract_tests$' --output-on-failure`
+after building `RendergraphContractTests`. The former `SdfTests` target
+was removed. Verify the inspector's candidate counts, BLAS sharing and
+actual acceleration structure builds on hardware.
 
 After building on a ray-query-capable GPU:
 1. Enable hardware sun shadows; expand the inspector and confirm the GPU TLAS reports **ready**.

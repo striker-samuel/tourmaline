@@ -215,7 +215,7 @@ constructing a huge absolute-world view-projection matrix, which would
 otherwise risk cancellation. The origin and relative planes are in exactly
 the coordinate frame consumed by `gpu_scene_instance_cull`.
 
-**Integration limit:** World::scene still calculates float32 global
+**Integration limit:** `World::m_hierarchy` still calculates float32 global
 transforms, and CameraPositioner_FirstPerson still owns float32 position.
 The new dmat4 path is an authoritative *input contract*, not a claim that
 these producers have already migrated. The current GPU parity pass retains

@@ -1,0 +1,34 @@
+{
+    "rdocCaptureSettings": 1,
+    "settings": {
+        "autoStart": false,
+        "commandLine": "--pak content/paks/bistro.pak --disable_control --present immediate --no-dlss",
+        "environment": [
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_GPU_SCENE_TASK_MESH", "value": "0" },
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_CAM_POS", "value": "12.9,8.22,-15.94" },
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_CAM_FWD", "value": "-0.410,-0.340,-0.846" },
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_DEBUGVIEW", "value": "unlit" },
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_AA", "value": "off" },
+            { "type": "Set", "separator": "Platform style", "variable": "TOURMALINE_AUTO_EXPOSURE", "value": "0" }
+        ],
+        "executable": "F:/REPOS/tourmaline/out/build/x64-Release/App.exe",
+        "inject": false,
+        "numQueuedFrames": 0,
+        "options": {
+            "allowFullscreen": true,
+            "allowVSync": true,
+            "apiValidation": false,
+            "captureAllCmdLists": false,
+            "captureCallstacks": false,
+            "captureCallstacksOnlyDraws": false,
+            "debugOutputMute": true,
+            "delayForDebugger": 0,
+            "hookIntoChildren": false,
+            "refAllResources": false,
+            "softMemoryLimit": 0,
+            "verifyBufferAccess": false
+        },
+        "queuedFrameCap": 0,
+        "workingDir": "F:/REPOS/tourmaline/out/build/x64-Release"
+    }
+}

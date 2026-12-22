@@ -240,7 +240,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     if (!collections.tiles.empty()) {
         try {
-            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes);
+            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes, paint);
             if (!writer.AddBlob(
                     tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
                 throw std::runtime_error("cannot write collections");

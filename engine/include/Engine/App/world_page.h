@@ -18,6 +18,7 @@
 #include <Engine/Memory/pool.h>
 #include <Engine/Memory/string_view.h>
 #include <Engine/Memory/uri_map.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
@@ -544,6 +545,24 @@ struct WorldPage {
     void RegisterImpostorProxy(WorldPageStaticMeshHandle base, WorldPageStaticMeshHandle proxy);
     const tour::ImpostorProxy* GetImpostorProxy(WorldPageStaticMeshHandle base) const;
 
+    // A mesh slot can be reused after streaming eviction. Cache only
+    // verified canopy prefixes and require the complete handle on lookup.
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                              const smvk::StaticGeometrySource& src,
+                              std::span<const uint8_t> payload,
+                              uint64_t payloadOffset = 0);
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh, const MeshData& upload);
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                              std::span<const PackedVertexShading> shading,
+                              std::span<const uint32_t> indices);
+    [[nodiscard]] CanopyIndexRanges CanopyRanges(WorldPageStaticMeshHandle mesh) const {
+        const auto it = canopyRanges_.find(mesh.index());
+        if (it == canopyRanges_.end() || it->second.first != mesh.gen() ||
+            staticMeshes.getHandle(mesh.index()) != mesh)
+            return {};
+        return it->second.second;
+    }
+
     // Enumerates registered texture URIs for serialization
     // ({uri, RHI handle} pairs, sorted by uri for deterministic paks).
     std::vector<std::pair<smvk::StringViewT, smvk::TextureHandle>> ListTextureUris() const;
@@ -605,6 +624,8 @@ struct WorldPage {
         // handle EvictMeshLod destroys. The record's payload fields are
         // MOVED OUT on promote and MOVED BACK on evict.
         WorldPageStaticMeshHandle promotedHandle{};
+        // Inspect the actual bytes at promotion, including pager replacements.
+        bool checkCanopy = false;
     };
     // Park a sibling as deferred (the deserializer's streaming path).
     // Returns the accounted payload bytes (the load census).
@@ -706,6 +727,8 @@ struct WorldPage {
     // Per-cluster static mesh allocations keyed by the local staticMeshes
     // pool index (pool indices are only unique within one WorldPage).
     std::unordered_map<uint32_t, smvk::StaticMeshAllocation*> meshAllocations_;
+    std::unordered_map<uint32_t, std::pair<uint32_t, CanopyIndexRanges>> canopyRanges_;
+    void StoreCanopyRanges(WorldPageStaticMeshHandle mesh, CanopyIndexRanges ranges);
     // Geometry-LOD streaming: deferred siblings by uri (see the
     // public block). Linear scan - the promote path touches one per
     // demand miss, the census counts them once.

@@ -72,9 +72,28 @@ void CheckDoubleView() {
     const auto id = db.instances.Insert(near);
     CHECK(id);
     CHECK(ReferenceInstanceVisible(db, id, frustum));
+    // Exercise the runtime path. Changing a rounded absolute translation
+    // must not move clip space, lose the projection jitter or change culling.
+    glm::mat4 view(1), proj(1);
+    view[3] = glm::vec4(-eye, 1);
+    proj[2][0] = 0.001f;
+    const auto relative = tour::CameraRelativeViewProjection(proj, view);
+    CHECK(relative == proj);
+    const auto live = CameraRelativeFrustum(relative, eye, {2880, 1620}, 1.f);
+    CHECK(live.Valid() && PackInstanceCullView(live, packed));
+    CHECK(ReferenceInstanceVisible(db, id, live));
+    packed.origin.high.w = 781.f; // raster wind clock must never enter position math
+    WorkSelectPush lod{};
+    lod.SetLodEye(packed.origin, 2.5f);
+    CHECK(lod.lodEyeBudget == glm::vec4(eye, 2.5f));
+    CHECK(glm::vec3(lod.lodEyeLowXY, lod.lodEyeLowZ) == glm::vec3(packed.origin.low));
+    const auto local = tour::DoubleFloatRelative(near.worldPosition, packed.origin);
+    CHECK(glm::length(local - glm::vec3(.25f, 0, .5f)) < .001f);
+    CHECK(std::abs((relative * glm::vec4(local, 1)).x - .2505f) < .0001f);
     near.worldPosition = tour::SplitDoubleFloat(eye + glm::dvec3(10.0, 0.0, 0.5));
     CHECK(db.instances.Update(id, near));
     CHECK(!ReferenceInstanceVisible(db, id, frustum));
+    CHECK(!ReferenceInstanceVisible(db, id, live));
 
     // The disabled (infinite-far) plane is intentionally valid and can
     // never reject an instance. A zero normal/zero offset is malformed.

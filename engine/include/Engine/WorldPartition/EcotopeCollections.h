@@ -26,9 +26,15 @@ struct EcotopeCollections {
         std::string name;
         uint32_t rows;
     };
+    // A block has 32 x 32 stand samples. Eight 3-bit relative weights
+    // and a crown tint byte fit in one word. An empty grid or a zero
+    // sample keeps the layer's default distribution.
+    static constexpr uint32_t StandSide = 32;
+    static constexpr uint32_t StandCount = StandSide * StandSide;
     struct Tile {
         uint32_t rows = 0;
         std::vector<uint32_t> rules, assets;
+        std::vector<uint32_t> stands;
     };
     std::vector<Rule> rules;
     std::vector<Asset> assets;
@@ -36,6 +42,14 @@ struct EcotopeCollections {
     // Ordered mesh palette for the masked heightfield scatter layer.
     static constexpr uint32_t MaxCanopy = 8;
     std::vector<uint32_t> canopy;
+    // Optional draw-only tiers. Never extend the placement/physics palette.
+    std::vector<uint32_t> canopyReduced, canopyOctahedral;
+
+    bool ValidStand(uint32_t word) const {
+        const auto weights = word & 0x00ffffffu;
+        return !word ||
+               (weights && canopy.size() <= MaxCanopy && !(weights >> (3 * canopy.size())));
+    }
 
     std::vector<uint8_t> Encode() const {
         std::vector<uint8_t> data;
@@ -68,6 +82,38 @@ struct EcotopeCollections {
                 put(uint32_t(list->size()));
                 for (auto id : *list)
                     put(id);
+            }
+        }
+        if (!canopyReduced.empty() || !canopyOctahedral.empty()) {
+            if (canopy.empty() || canopy.size() != canopyReduced.size() ||
+                canopy.size() != canopyOctahedral.size())
+                throw std::runtime_error("Incomplete canopy LOD palette");
+            put(0x31444c43); // CLD1, same species order as the base palette
+            for (auto list : {&canopyReduced, &canopyOctahedral})
+                for (auto id : *list)
+                    put(id);
+        }
+        // Store only painted blocks. A separate section lets any world
+        // author a stand mix, including a canopy without LOD tiers.
+        const auto painted = std::count_if(
+            tiles.begin(), tiles.end(), [](const Tile& t) { return !t.stands.empty(); });
+        if (painted) {
+            if (canopy.empty())
+                throw std::runtime_error("Canopy mix needs a mesh palette");
+            put(0x31584d43); // CMX1
+            put(uint32_t(painted));
+            for (size_t i = 0; i < tiles.size(); ++i) {
+                const auto& grid = tiles[i].stands;
+                if (grid.empty())
+                    continue;
+                if (grid.size() != StandCount)
+                    throw std::runtime_error("Invalid canopy mix dimensions");
+                put(uint32_t(i));
+                for (auto word : grid) {
+                    if (!ValidStand(word))
+                        throw std::runtime_error("Canopy mix refers to an absent prototype");
+                    put(word);
+                }
             }
         }
         return data;
@@ -129,6 +175,35 @@ struct EcotopeCollections {
             for (auto r : t.rules)
                 check((t.rows & c.rules[r].rows) != 0);
             check(t.rules.empty() == t.assets.empty());
+        }
+        if (data.empty())
+            return c;
+        uint32_t section = get();
+        if (section == 0x31444c43) {
+            check(count != 0);
+            for (auto list : {&c.canopyReduced, &c.canopyOctahedral}) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    const auto id = get();
+                    check(id < c.assets.size() && c.assets[id].kind == Kind::Mesh);
+                    list->push_back(id);
+                }
+            }
+            if (data.empty())
+                return c;
+            section = get();
+        }
+        check(count && section == 0x31584d43);
+        const auto num = get();
+        check(num && num <= c.tiles.size() && data.size() == size_t(num) * (StandCount + 1) * 4);
+        for (uint32_t j = 0; j < num; ++j) {
+            const auto i = get();
+            check(i < c.tiles.size() && c.tiles[i].stands.empty());
+            auto& grid = c.tiles[i].stands;
+            grid.resize(StandCount);
+            for (auto& word : grid) {
+                word = get();
+                check(c.ValidStand(word));
+            }
         }
         check(data.empty());
         return c;

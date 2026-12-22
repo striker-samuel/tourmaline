@@ -10,6 +10,7 @@
 #define SMAA_VULKAN_BINDLESS
 #define SMAA_REPROJECTION 1
 #define SMAA_INCLUDE_VS 0
+#define SMAA_VELOCITY_JITTER_DELTA float2(sp.jitterDeltaX, sp.jitterDeltaY)
 #include "smaa.hlsli"
 
 struct PSIn
@@ -19,7 +20,7 @@ struct PSIn
 
 // T2x temporal resolve (shares the fullscreen vertex shader with the
 // tonemapper). Combines this frame's neighborhood-blended subsample with
-// the previous frame's, reprojected along the (negated) velocity buffer and
+// the previous frame's, reprojected by scene motion without jitter and
 // attenuated by the velocity mismatch packed in the two outputs' alpha
 // (SMAAResolvePS + CryEngine-style velocity weighting). The first T2x
 // frame (historyValid == 0) passes the current subsample through - the

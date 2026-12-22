@@ -5,6 +5,7 @@
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Rendergraph/terrain_meta.h>
+#include <Engine/Rendergraph/terrain_pack.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
 #include <iomanip>
@@ -39,10 +40,86 @@ struct EcotopePrototype {
     std::vector<uint32_t> assets, tiles;
 };
 
+// Resolve the categorical paint before the runtime drops the editor's
+// index table. Average the distributions rather than the numeric row IDs.
+struct CanopyMixtures {
+    struct Recipe {
+        std::array<uint32_t, EcotopeCollections::MaxCanopy> tickets{};
+        uint32_t tint = 0;
+    };
+    std::array<Recipe, EcotopeTable::Capacity> rows{};
+    uint32_t active = 0;
+
+    void Parse(std::istringstream& in, size_t rowCount, std::span<const uint32_t> allowed) {
+        uint32_t row, tint;
+        if (!(in >> row >> tint) || row >= rowCount || row >= rows.size() || tint > 255 ||
+            (active & (1u << row)) || allowed.empty())
+            throw std::runtime_error("Invalid or duplicate canopyMix row or tint");
+        auto& dst = rows[row];
+        dst.tint = tint;
+        uint32_t total = 0;
+        for (size_t i = 0; i < allowed.size(); ++i) {
+            auto& w = dst.tickets[i];
+            if (!(in >> w) || w > 7 || (w && !(allowed[i] & (1u << row))))
+                throw std::runtime_error("Invalid canopyMix weight or species outside rule");
+            total += w;
+        }
+        std::string extra;
+        if (!total || (in >> extra))
+            throw std::runtime_error("Expected one canopyMix weight per mesh and a nonzero sum");
+        active |= 1u << row;
+        // Give painted rows the same influence regardless of how many
+        // species each contains. Quantise only after spatial blending.
+        for (auto& w : dst.tickets)
+            w = (w * 65535u + total / 2) / total;
+    }
+
+    void Bake(EcotopeCollections::Tile& tile, const EcotopeTable::Tile& paint) const {
+        using C = EcotopeCollections;
+        if (!(tile.rows & active) || paint.empty())
+            return;
+        constexpr uint32_t side = smvk::terrain::kMaskTileRes;
+        static_assert(side == 8 * C::StandSide);
+        if (paint.size() != side * side)
+            throw std::runtime_error("Canopy paint dimensions do not match the terrain");
+        tile.stands.resize(C::StandCount);
+        for (unsigned j = 0; j < C::StandSide; ++j)
+            for (unsigned i = 0; i < C::StandSide; ++i) {
+                std::array<uint32_t, C::MaxCanopy> weights{};
+                uint32_t total = 0, tint = 0;
+                for (unsigned z = j * 8; z < (j + 1) * 8; ++z)
+                    for (unsigned x = i * 8; x < (i + 1) * 8; ++x) {
+                        const auto& m = paint[z * side + x];
+                        for (unsigned k = 0; k < m.weight.size(); ++k) {
+                            const unsigned id = m.index[k], w = m.weight[k];
+                            if (!w || id >= rows.size() || !(active & (1u << id)))
+                                continue;
+                            total += w;
+                            tint += w * rows[id].tint;
+                            for (size_t p = 0; p < weights.size(); ++p)
+                                weights[p] += w * rows[id].tickets[p];
+                        }
+                    }
+                if (!total)
+                    continue;
+                const auto largest = *std::max_element(weights.begin(), weights.end());
+                uint32_t word = ((tint + total / 2) / total) << 24u;
+                for (unsigned k = 0; k < weights.size(); ++k) {
+                    const auto w = (uint64_t(weights[k]) * 7u + largest / 2) / largest;
+                    word |= uint32_t(w) << (3 * k);
+                }
+                tile.stands[j * C::StandSide + i] = word;
+            }
+    }
+};
+
 inline void ApplyEcotopeRules(EcotopeCollections& c,
                               const std::string& source,
                               size_t rowCount,
-                              const std::map<std::string, EcotopePrototype>& prototypes) {
+                              const std::map<std::string, EcotopePrototype>& prototypes,
+                              std::span<const EcotopeTable::Tile> paint = {}) {
+    CanopyMixtures mixes;
+    std::vector<uint32_t> allowed;
     std::istringstream input(source);
     std::string line;
     if (!(input >> line) || line != "ecotopes1")
@@ -53,6 +130,10 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
         std::string op, key;
         if (!(in >> op) || op[0] == '#')
             continue;
+        if (op == "canopyMix") {
+            mixes.Parse(in, rowCount, allowed);
+            continue;
+        }
         if (!(in >> std::quoted(key)) || key.empty())
             throw std::runtime_error("missing name or URI in " + line);
         if (op == "rule") {
@@ -71,7 +152,12 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
             hasMember = false;
             continue;
         }
-        std::string trailing;
+        std::string trailing, reduced, octahedral;
+        if (op == "canopy" && (in >> std::ws) && !in.eof()) {
+            if (!(in >> std::quoted(reduced) >> std::quoted(octahedral)) || reduced.empty() ||
+                octahedral.empty())
+                throw std::runtime_error("expected reduced and octahedral URIs in " + line);
+        }
         if (c.rules.empty() || (op != "placed" && op != "scatter" && op != "canopy") ||
             (in >> trailing))
             throw std::runtime_error("invalid placement member " + line);
@@ -87,6 +173,9 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
             if (id == p.assets.end() || c.canopy.size() == EcotopeCollections::MaxCanopy ||
                 std::find(c.canopy.begin(), c.canopy.end(), *id) != c.canopy.end())
                 throw std::runtime_error("invalid, duplicate or excess canopy mesh " + key);
+            if (mixes.active)
+                throw std::runtime_error("Declare all canopy meshes before canopyMix");
+            allowed.push_back(c.rules.back().rows);
             c.canopy.push_back(*id);
         }
         auto include = [&](uint32_t tile) {
@@ -103,6 +192,34 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
             for (uint32_t i = 0; i < c.tiles.size(); ++i)
                 include(i);
         }
+        if (!octahedral.empty()) {
+            auto addTier = [&](const std::string& uri, auto& palette) {
+                const auto tier = prototypes.find(uri);
+                if (tier == prototypes.end())
+                    throw std::runtime_error("unknown canopy LOD " + uri);
+                const auto& ids = tier->second.assets;
+                const auto id = std::find_if(ids.begin(), ids.end(), [&](uint32_t i) {
+                    return c.assets[i].kind == EcotopeCollections::Kind::Mesh &&
+                           c.assets[i].uri == uri;
+                });
+                if (id == ids.end())
+                    throw std::runtime_error("invalid canopy LOD " + uri);
+                palette.push_back(*id);
+                for (auto& tile : c.tiles)
+                    if (tile.rows & c.rules.back().rows)
+                        tile.assets.insert(tile.assets.end(), ids.begin(), ids.end());
+            };
+            addTier(reduced, c.canopyReduced);
+            addTier(octahedral, c.canopyOctahedral);
+        }
+    }
+    if (!c.canopyReduced.empty() && c.canopyReduced.size() != c.canopy.size())
+        throw std::runtime_error("provide both LODs for every canopy species");
+    if (mixes.active) {
+        if (paint.size() != c.tiles.size())
+            throw std::runtime_error("Missing ecotope paint for canopyMix");
+        for (size_t i = 0; i < paint.size(); ++i)
+            mixes.Bake(c.tiles[i], paint[i]);
     }
     if (!hasMember || c.rules.empty())
         throw std::runtime_error("missing rule or prototype");
@@ -113,11 +230,36 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
         }
 }
 
+inline void CompactEcotopeAssets(EcotopeCollections& c) {
+    // Drop unrelated scene assets. Remap in ascending order to retain sorted tile IDs.
+    std::vector<uint32_t> remap(c.assets.size(), UINT32_MAX);
+    for (const auto& t : c.tiles)
+        for (auto id : t.assets)
+            remap[id] = 0;
+    std::vector<EcotopeCollections::Asset> used;
+    for (size_t i = 0; i < c.assets.size(); ++i)
+        if (!remap[i]) {
+            remap[i] = uint32_t(used.size());
+            used.push_back(std::move(c.assets[i]));
+        }
+    c.assets.swap(used);
+    for (auto* tier : {&c.canopy, &c.canopyReduced, &c.canopyOctahedral})
+        for (auto& id : *tier) {
+            if (remap[id] == UINT32_MAX)
+                throw std::runtime_error("canopy has no matching ecotope tile");
+            id = remap[id];
+        }
+    for (auto& t : c.tiles)
+        for (auto& id : t.assets)
+            id = remap[id];
+}
+
 inline void BuildEcotopeCollections(EcotopeCollections& c,
                                     const std::string& source,
                                     const smvk::terrain::TerrainMeta& meta,
                                     size_t rowCount,
-                                    const std::vector<const tour::WorldPage*>& pages) {
+                                    const std::vector<const tour::WorldPage*>& pages,
+                                    std::span<const EcotopeTable::Tile> paint = {}) {
     using Kind = EcotopeCollections::Kind;
     std::map<std::pair<Kind, std::string>, uint32_t> ids;
     std::map<std::string, EcotopePrototype> prototypes;
@@ -203,26 +345,7 @@ inline void BuildEcotopeCollections(EcotopeCollections& c,
             std::sort(list->begin(), list->end());
             list->erase(std::unique(list->begin(), list->end()), list->end());
         }
-    ApplyEcotopeRules(c, source, rowCount, prototypes);
-    // Drop unrelated scene assets. Remap in ascending order to retain sorted tile IDs.
-    std::vector<uint32_t> remap(c.assets.size(), UINT32_MAX);
-    for (const auto& t : c.tiles)
-        for (auto id : t.assets)
-            remap[id] = 0;
-    std::vector<EcotopeCollections::Asset> used;
-    for (size_t i = 0; i < c.assets.size(); ++i)
-        if (!remap[i]) {
-            remap[i] = uint32_t(used.size());
-            used.push_back(std::move(c.assets[i]));
-        }
-    c.assets.swap(used);
-    for (auto& id : c.canopy) {
-        if (remap[id] == UINT32_MAX)
-            throw std::runtime_error("canopy has no matching ecotope tile");
-        id = remap[id];
-    }
-    for (auto& t : c.tiles)
-        for (auto& id : t.assets)
-            id = remap[id];
+    ApplyEcotopeRules(c, source, rowCount, prototypes, paint);
+    CompactEcotopeAssets(c);
 }
 } // namespace terraincook

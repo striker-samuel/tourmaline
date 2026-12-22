@@ -34,6 +34,8 @@ struct MapEcotopes {
     std::array<Habitat, Count> habitats{};
     std::map<std::string, Slot> names;
     float snowLine = 0;
+    // Height-derived overlay, separate from the three painted lowland rows.
+    std::optional<uint32_t> alpineWater, alpineShallows;
     Palette materials{};
     uint32_t overrides = 0;
 
@@ -109,6 +111,19 @@ struct MapEcotopes {
             for (const auto& [field, value] : palettes[assets].items()) {
                 if (field == "snowLine" && slot == Alpine) {
                     result.snowLine = number(value, 1.f, 1e5f);
+                } else if (field == "materials" && slot == Alpine && value.is_object()) {
+                    using namespace tour::worldchannels;
+                    for (const auto& [bank, row] : value.items()) {
+                        const bool deep = bank == "water";
+                        const auto b = deep ? PaletteBank::Water : PaletteBank::Shallows;
+                        glm::vec4 v;
+                        uint32_t packed;
+                        if ((!deep && bank != "shallows") || !row.is_string() ||
+                            !ParsePaletteValue(b, row.get<std::string>(), v) ||
+                            !Palette::Pack(b, v, packed))
+                            throw std::runtime_error("invalid alpine water material " + bank);
+                        (deep ? result.alpineWater : result.alpineShallows) = packed;
+                    }
                 } else if (field == "materials" && slot != Alpine && value.is_object()) {
                     for (const auto& [bank, row] : value.items())
                         if (!row.is_string() ||
@@ -119,6 +134,9 @@ struct MapEcotopes {
                             throw std::runtime_error("invalid ecotope material " + bank);
                 } else if (field == "procedurals") {
                     load(value, slot);
+                } else if (field == "effectPalette" && value.is_string() && value != "") {
+                    // The world resolves shared and tile-local effect palettes together.
+                    continue;
                 } else
                     throw std::runtime_error("invalid asset palette entry " + field);
             }

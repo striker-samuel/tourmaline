@@ -1,19 +1,20 @@
 # GPU Scene v2 — World synchronization
 
-Implements the first real integration of the GPUIR-style persistent database
-(PR #18) with Tourmaline's World and Scene, without changing draws.
+This document records the first integration of the persistent database
+with the world hierarchy (PR #18). For current draw submission and LOD
+selection, see [GPU-scene geometry paths](gpu_scene_geometry_paths.md).
 
 ## Stable source identity
 
-- World::RegisterCluster assigns a monotonically increasing registration
-  ID. Unload/unregister removes the ID; even if an allocator reuses a
-  Cluster pointer, a new registration gets a distinct identity.
+- `World::RegisterPage` assigns a monotonically increasing registration
+  ID. Unregistering the page retires the ID. A new page gets a distinct
+  ID even when its address is reused.
 - GPU instance key = (cluster registration, cluster-local NodeId,
   cluster-local node generation). It is independent of the merged Scene's
   NodeId and the material-sorted World::drawItems order.
 - GPU mesh key = (owning cluster registration, mesh pool handle index,
   mesh pool handle generation). Multiple instances share one mesh row.
-- World::clusterMergedNodes is reversed only when a world resolve changes
+- `World::pageMergedNodes` is reversed only when a world resolve changes
   topology. The renderer's WorldSynchronizer retains this node-to-key map
   across ordinary frames.
 
@@ -25,7 +26,7 @@ Implements the first real integration of the GPUIR-style persistent database
    refreshes changed bindings and writes tombstones for missing sources.
 2. recalculateGlobalTransforms / recalculateGlobalTransformsDynamic append
    each successfully computed global-transform node to
-   Scene::gpuSceneGlobalChanges, **before** clearing the original hierarchy
+   `TransformHierarchy::gpuSceneGlobalChanges`, **before** clearing the original hierarchy
    dirty queues.
 3. On ordinary frames, WorldSynchronizer sorts/dedupes this journal and
    updates only its affected persistent instance records. Identical data
@@ -37,7 +38,7 @@ Implements the first real integration of the GPUIR-style persistent database
 5. A new World pointer clears old bindings by publishing tombstones
    before reconciling the new source (source IDs are World-local).
 
-## Important limits, not yet ready for GPU culling
+## Historical limits at the first integration
 
 - Scene authoritative transforms are currently float32. The bridge
   serializes them into DoubleFloat but **cannot restore lost precision**;

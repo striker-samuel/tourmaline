@@ -237,6 +237,31 @@ void CheckCoarse() {
         "cand.reincarnated-verifies");
     Check(!db.instances.Contains(far), "cand.old-handle-dead");
 }
+void CheckEmptyShadowView() {
+    RenderDatabase db{};
+    LeafRegistry leaves{};
+    const auto complete = db.meshes.Insert(Mesh{0, 1, 1, MeshFlagCompleteBounds});
+    (void)Add(db, leaves, complete, glm::dvec3(2400, 0, 0));
+    Check(leaves.Flush(db), "cand.empty-shadow-flush");
+    const auto tickets = leaves.TicketsFrame(db);
+    const auto eyeBox = Cube(glm::dvec3(0), 1200.);
+    const auto selected = SelectPassedInstanceRangesFrame(db, tickets, eyeBox);
+    Check(selected.Valid() && selected.candidateCount == 0 && selected.rejectedLeaves == 1,
+          "cand.empty-shadow-eye-box");
+    std::vector<FrameCandidateSelection> batches;
+    const auto light = Cube(glm::dvec3(2400, 0, 0));
+    auto status = SelectShadowBatchesFrame(db, tickets, light, batches);
+    Check(status == CandidateStatus::Ok && batches.size() == 1 && batches[0].candidateCount == 1,
+          "cand.empty-eye-box-offscreen-light-caster");
+    status = SelectShadowBatchesFrame(db, tickets, eyeBox, batches);
+    Check(status == CandidateStatus::Ok && batches.empty(), "cand.valid-empty-cascade");
+    auto invalid = eyeBox;
+    invalid.planes[0] = glm::dvec4(0);
+    status = SelectShadowBatchesFrame(db, tickets, invalid, batches);
+    Check(status == CandidateStatus::InvalidView && batches.empty(),
+          "cand.invalid-shadow-view-retains-fallback");
+}
+
 void CheckLargeWorld() {
     RenderDatabase db{};
     LeafRegistry leaves{};
@@ -257,6 +282,7 @@ void CheckLargeWorld() {
 
 int main() {
     CheckCoarse();
+    CheckEmptyShadowView();
     CheckLargeWorld();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

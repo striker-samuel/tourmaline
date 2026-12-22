@@ -15,7 +15,7 @@
 //
 //   <stem>.geometry               — the DATA BLOB: the whole scene graph
 //                                  (hierarchy, raw TRS as authored, node
-//                                  names, static/noLightmap flags, light/
+//                                  names, static/lightmap/fade flags, light/
 //                                  camera defs) + the geometry blobs (the
 //                                  packed SoA GPU heap streams — the same
 //                                  layout the pak cooker stores) +
@@ -242,10 +242,11 @@ struct MeshAsset {
         int32_t level = 0;
     };
     std::vector<Node> nodes;
-    std::vector<std::string> names;  // per node ("" = unnamed)
-    std::vector<glm::mat4> locals;   // raw TRS as authored
-    std::vector<uint8_t> staticRoot; // per node (0/1)
-    std::vector<uint8_t> noLightmap; // per node (0/1)
+    std::vector<std::string> names;     // per node ("" = unnamed)
+    std::vector<glm::mat4> locals;      // raw TRS as authored
+    std::vector<uint8_t> staticRoot;    // per node (0/1)
+    std::vector<uint8_t> noLightmap;    // per node (0/1)
+    std::vector<uint8_t> ditherCloseup; // per node (0/1), inherited by children
     struct Instance {
         uint32_t node = 0;
         uint32_t geometry = 0;
@@ -526,7 +527,7 @@ bool MeshArtifactStale(const std::filesystem::path& gltfPath,
 // simplification rules, meshlet building, attribute stamping, format
 // layout). Every recorded import fingerprint flips, so all artifacts
 // re-derive once, deliberately.
-inline constexpr uint32_t kImportPipelineRevision = 3;
+inline constexpr uint32_t kImportPipelineRevision = 4;
 
 // The import fingerprint: the settings + implementation-identity half of
 // staleness (the CONTENT half is SourceContentDigest — identity and

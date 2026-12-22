@@ -97,7 +97,7 @@ has no duration: started sources keep sounding until stopped,
 replaced, or the instance stops.
 
 **Strict parse** (`tour::ParseAudioGraphText`,
-engine/Engine/Asset/audiograph.h): every malformation — unknown verb,
+[audiograph.h](../engine/include/Engine/Asset/audiograph.h)): every malformation — unknown verb,
 dangling edge, node that never reaches `output`, a cycle, an invalid
 param binding, non-ascending keys — fails with the LINE NUMBER. The
 SAME parse runs at THREE gates: the catalog's ids pass (a malformed
@@ -167,14 +167,10 @@ immediate sets, teardown — with RMS assertions over rendered chunks.
 
 ## The content pipeline
 
-The kind's full ladder (the shaders/gi pattern):
-
-- **ABI kind byte** `kCatalogKindAudioGraph = 7` (appmanifest.h;
-  kinds append, never renumber) + the `"audiograph"` string join.
-- **Pak kind** `PakAssetKind::AudioGraph = 16` — the authored text
-  VERBATIM, the FOURTH VFS-addressable kind (PakBackend
-  Exists/TryRead/ListDir/Stat serve it by path; cross-pak graphs
-  resolve like sounds).
+- SMPA uses **101** for both `kCatalogKindAudioGraph` and
+  `PakAssetKind::AudioGraph`. The catalog spelling is `audiograph`.
+  The pak stores the authored text verbatim at its logical path.
+  Cross-pak references resolve through the content registry.
 - **Content ids** 0x7000..0x7FFF (`IdRangeForKind`); the identity is
   the file's `.meta` sidecar GUID.
 - **Plan kind** `PlanAssetKind::AudioGraph`; the recipe resolver
@@ -183,7 +179,7 @@ The kind's full ladder (the shaders/gi pattern):
   in emission order), the parsed **cue table** (catalog-time
   validation), the `AudioGraphKey`/`AudioCueKey` typed keys, the
   `project::audiographs` + `project::audiocues` namespaces, the
-  `AssetKind::AudioGraph = 7` enum row, the flat `Assets` table and
+  `AssetKind::AudioGraph = 101` enum row, the flat `Assets` table and
   the `AssetTraits<AudioGraphKey>` query binding.
 - **The cook**: the content-set lane validates the parse (corrupt
   never ships) and embeds the blob; the per-pak `#ids` identity table
@@ -293,10 +289,9 @@ never fatal). The reverb is a **send**: the dry path is never
 attenuated; the listener-room weight drives the wet gain.
 
 **Listener-side evaluation** (AudioRuntime, after ResolveListener):
-walk the durable pak clusters' `audioRooms` rows (the emitter-walk's
-shape — stable keys, merged transforms through `clusterMergedNodes`,
-never cached merged ids), sort by descending audio priority (stable
-cluster/node tie-breaks), blend by **ordered coverage**: each room
+walk the durable pages' `audioRooms` rows, resolve merged transforms
+through `World::pageMergedNodes`, and sort by descending audio priority
+with stable page/node tie-breaks. Blend by **ordered coverage** so each room
 contributes `remaining * weight(room)` of its wet/rt60/damping, the
 leftover coverage stays at the OUTDOOR baseline (wet 0, rt60 0.35 s,
 damping 0.5). ONE change-detected `SetEnvironmentReverb` command per

@@ -28,6 +28,7 @@ the alpine flake graph.
     "1c3907fed613479394ec4bb679e070f8"
   ],
   "moonIntensity": 3300,
+  "exposureHighlightKey": 0.725,
   "ssr": true, "ssgi": true, "diffuseProbes": true,
   "atmosphereScale": { "referenceY": 29, "heightScale": 1.1, "distanceScale": 1.45 },
   "weather": {
@@ -43,20 +44,32 @@ the alpine flake graph.
     "summit": { "mask": "snow", "assets": "powder" }
   },
   "assetPalettes": {
-    "sand": {},
+    "sand": {
+      "materials": {"water": "365f70,1.14", "shallows": "c0ad7b,1.05"}
+    },
     "powder": {
       "snowLine": 1650,
+      "materials": {"water": "3799b7,0.64", "shallows": "9bd5d3,0.92"},
       "procedurals": ["2f97f795ad0444cfaed093c4f3c38f89"]
     }
   }
 }
 ```
 
-[Forest descent](../tools/forest_descent.py) stages seven examples. Project
+Each ecotope chooses an asset palette. Its optional `materials.water` row
+sets the deep color and extinction multiplier (0 to 4). The
+`materials.shallows` row sets bed color and wave amplitude (0 to 2).
+Colors use six hexadecimal sRGB digits. The shader blends in linear space
+using the painted meadow, heath and wetland weights at the water surface.
+The snow ecotope overlays either row by elevation using the same altitude
+band as terrain snow. An omitted snow row preserves the underlying blend.
+
+[Forest descent](../tools/forest_descent.py) stages eight examples. Project
 assets with matching GUIDs take precedence over the examples during staging.
 
 | Asset | Effect |
 | --- | --- |
+| [rain](../tools/procedurals/rain.procedural) | Wind-driven lit rain with temperature and storm inputs |
 | [alpine](../tools/procedurals/alpine.procedural) | Wind-driven flakes with higher emission in storms |
 | [cliff_streamers](../tools/procedurals/cliff_streamers.procedural) | Wind streaks on the mountain |
 | [rolling_wake](../tools/procedurals/rolling_wake.procedural) | Swept wind volumes affecting grass and particles |
@@ -89,6 +102,15 @@ additional cooling. The sample uses an artistic lapse rate of 11 degrees
 per kilometre. Both the vertical scale and the horizontal optical scale
 come from the world's existing `atmosphereScale` settings.
 
+For a live comparison set `TOURMALINE_WEATHER` to `clear`, `storm` or
+`heavyStorm`. This replaces the profile while preserving local temperature
+and the lapse rate. The graph's `Rain` input scales the square of storm
+intensity by a smooth transition from 0 to 4 degrees Celsius. In warm
+air the default outputs are 0, 0.3025 and 1. The same value darkens and
+smooths exposed materials and roughens water. This is a camera-local
+approximation without shelter tests or accumulated puddles. A playback
+override leaves baked cubemaps unchanged.
+
 The camera's weather controls sun and sky attenuation, cloud coverage,
 wind gain and fog. A storm reduces height falloff so volumetric fog
 can reach the summit. Heat shimmer builds between 27 and 36 degrees,
@@ -98,12 +120,27 @@ silhouettes. The displacement limit is in internal pixels. This is a
 local weather model. It does not integrate a changing temperature
 along the ray or relight baked reflection probes.
 
-Each weather ecotope accepts `fogDensityScale` and `sunScatterScale`.
-Both default to 1 and accept values from 0 to 4. The first scales base
-volumetric density before adding storm extinction. The second scales
-the sun contribution to volumetric scattering. Both follow the camera's
-ecotope weights. A short exponential blend smooths crossings in live
-views. Reflection captures evaluate each station independently.
+Weather ecotopes support three lighting multipliers. Each defaults to 1
+and accepts values from 0 to 4.
+
+* `fogDensityScale` scales base volumetric density before storm extinction.
+  Set `openFogDensityScale` for a different multiplier in open ground.
+  The canopy weight blends both density and sun scattering independently.
+  Local fog volumes still blend towards their own absolute densities.
+  The base environment keeps the current weather and the frame's density
+  override outside these volumes.
+* `sunScatterScale` scales direct sunlight in the fog. An optional
+  `openSunScatterScale` sets the value in clearings. The painted canopy
+  density blends between the two.
+* `daylightIblScale` adjusts the sky light that reaches shaded surfaces
+  without changing the visible sky or direct sun. It scales the analytic
+  environment and the sky seen by live DDGI rays. At night the multiplier
+  returns to 1. Existing baked probes keep their captured radiance.
+
+All three follow the camera's blended ecotope weights across the view.
+A short exponential blend smooths crossings in live views. Reflection
+captures evaluate each station independently. Recapture probes after
+changing the lighting.
 
 ### Cloud volume
 
@@ -137,11 +174,14 @@ The design draws on Andrew Schneider's [SIGGRAPH 2017 overview](https://www.guer
 and the vertical profiles and light transport described in
 [Nubis, Evolved (SIGGRAPH 2022)](https://d3d3g8mu99pzk9.cloudfront.net/AndrewSchneider/NubisEvolved/NubisEvolved-NoVideos.pdf).
 The noise generator, shader and parameters are local implementations.
-The shader places samples on camera-relative shells, starting at 45 metres
-and increasing the spacing by 8.2% per shell. It jumps to the first shell
-intersecting the bank, takes up to 46 samples, skips light taps in empty space
-and stops when throughput falls below 0.8%. Three samples toward the sun
-estimate self-shadowing. A narrow forward lobe highlights backlit edges.
+The shader places samples on camera-relative shells. The first is about
+40 metres thick and each successive shell is 6.1% thicker. The march
+jumps to the first shell intersecting the bank, takes up to 74 samples,
+skips light taps in empty space and stops when throughput falls below
+0.8%. The local shell spacing filters the finer lobes even where a peak
+cuts a shell short. Three samples toward the sun estimate self-shadowing.
+Near cloud edges, one extra sample shades the smaller billows.
+A narrow forward lobe highlights backlit edges.
 Three approximate scattering orders reuse that optical depth at half,
 quarter and eighth strength. Each order carries less energy and scatters
 it more broadly, lifting dense interiors without extra texture reads.
@@ -164,6 +204,29 @@ perspective all off. Disabling the entire volumetric pass group removes
 both the visible bank and its terrain shadow. A baked probe captures one
 instant of the moving density.
 
+The visible bank uses the same jittered projection as the terrain. SMAA
+T2x subtracts the change in sample position when selecting a history
+texel. On a stationary camera, the two samples stay in one pixel even
+when half-precision motion would round a half-pixel offset above or below
+the texel boundary. Clear sky keeps its zero motion. A cloud over a
+surface still shares that surface's motion during a camera move.
+
+### Highlight protection
+
+Set `exposureHighlightKey` on the world to keep bright slopes legible
+when the camera also sees a shaded valley. The value sets a target for
+broad highlights in linear light after exposure and before tone mapping.
+The island builder uses 0.725. Lower values protect more detail but can
+darken the foreground. Zero or an omitted field keeps the standard
+percentile meter. Manual exposure is unaffected.
+
+The renderer reuses the 64-bin histogram, shifting its range up by 11
+bins so the meter can distinguish sunlit snow from bright sky. It limits
+the normal exposure target using the geometric mean of the 70th through
+95th percentiles. That leaves small glints and the sun disc out of the
+average. Adaptation speed and the authored exposure limits still apply.
+Narrow highlights in a dark scene may still clip.
+
 ### Moon and snowfall
 
 The optional `moonIntensity` gives a full moon opposite the sun the
@@ -179,8 +242,8 @@ The alpine graph fades falling snow from full at freezing to zero at
 graph increases flake size and rate and narrows the emitter around the
 camera. At full storm it stays below the 5000 flakes per second graph limit.
 
-The alpine weight fades in from 420 metres below the authored `snowLine`
-to 120 metres above it. The terrain shader and rolling contacts share
+The alpine weight fades in from 590 metres below the authored `snowLine`
+to 45 metres above it. The terrain shader and rolling contacts share
 `terrain_snow.hlsli`. They allow powder on steeper sheltered slopes and
 leave sheer rock exposed. The terrain is the top of the snowpack. At full
 cover, the loose layer extends 98 cm below the exposed summit and 127 cm
@@ -239,6 +302,78 @@ entry. Each material retains a stable emitter even when idle. Each frame
 accepts up to 32 contacts, expanded into up to 128 GPU spawn records.
 The shaders share the particle pool and draw passes.
 
+## Ambient effect palettes
+
+Use `procedurals` for permanently assigned routes such as water, contact,
+surface placement and body motion. Put local sprite graphs in named
+`effectPalettes`. A world can reference a list directly with `effectPalette`,
+an ecotope can reference one through its asset palette, and a sparse tile
+can bind another. All three sources contribute to the view.
+
+This example assigns dust to the dune and adds summer seed only to one
+meadow tile. Positions are signed world X and Z in metres. A camera at
+(−360, −12400) occupies tile (−2, −49).
+
+```json
+{
+  "version": 2,
+  "ecotopes": {
+    "field": { "mask": "meadow", "assets": "pasture" },
+    "dune": { "mask": "heath", "assets": "strand" }
+  },
+  "assetPalettes": {
+    "pasture": {},
+    "strand": { "effectPalette": "sand" }
+  },
+  "effectPalettes": {
+    "sand": ["b2cbd07e205348d09826f682327849f7"],
+    "summer": [{ "guid": "af000b8c10bc4852ab7ab72328b7103d", "priority": 1 }]
+  },
+  "effectTiles": {
+    "size": 256, "blend": 16,
+    "tiles": [{ "x": -2, "z": -49, "palette": "summer", "ecotope": "field" }]
+  }
+}
+```
+
+The loader compiles each referenced palette GUID once. A tile is located
+by flooring each horizontal coordinate divided by `size`. Its contribution
+blends with neighbouring tiles over `blend` metres on each side of an edge.
+Zero makes a hard boundary. The maximum is half the tile width. Omit
+`ecotope` to remove the tile's habitat condition. The mixer visits at most
+four tiles plus the world and active ecotopes. Shared GUIDs combine into
+one emission rate, clamped to full weight. Use distinct GUIDs for distinct
+habitat tests. A graph active across different masks loses the single-mask
+ground filter. Avoid repeating a resident graph in an ambient palette.
+
+The 4 MiB cooked effects entry bounds the library. It can contain many
+more graphs than run at once. Of 32 simultaneous emitter rows, world
+effects can take 24, leaving at least eight for gameplay. Resident rows
+come first. Ambient graphs compete for the remainder by signed priority
+(default 0), then local weight, then asset index. Each admitted graph
+occupies complete routes. Active rows keep their identity when ranks
+change. An outgoing effect stops spawning while its particles age. Under
+pressure a newcomer can reclaim the row with the least remaining time.
+The 65,536 particle pool stays the same size.
+
+`TerrainDrift` places wind-driven sprites near the ground. The GPU checks
+both the starting point and the estimated downwind endpoint on the
+current terrain triangles before taking a particle slot. The tests reject
+steep paths, river coverage, dense canopy, invalid ground and ground
+within six metres of sea level. The local mask must contribute at least
+74% when a habitat is bound. Gravity and drag govern flight after launch.
+See [dune dust](../tools/procedurals/dune_drift.procedural),
+[meadow seed](../tools/procedurals/meadow_seed.procedural) and
+[ridge spindrift](../tools/procedurals/ridge_spindrift.procedural).
+
+A nonzero `speciesMask` switches to a canopy anchor. The CPU checks nearby
+resident placement cells for a matching prototype and stand tint byte in
+the inclusive range `standMin` to `standMax`. The nearest match within
+eight metres supplies a root, and `height` offsets the source above it.
+Without a match the source is silent. [Autumn leaves](../tools/procedurals/autumn_leaves.procedural)
+uses the deciduous prototypes in the copper belt. Existing leaves keep
+moving in world space when the source changes trees.
+
 ## Execution
 
 The terrain cook validates the graphs and writes the definition and a
@@ -258,11 +393,70 @@ as the default. Water stays a continuous shaded surface. The GPU simulates
 and draws the droplets, snow and gust sprites. No coastline scan or particle
 readback runs on the CPU.
 
-The world budget is eight sprite routes, four wind layers, four mesh layers
-and four foam layers. Motion can supply up to 32 bodies. With no motion,
+`RiverSpray` uses the steep sections of a river ribbon. Its `rate` is a
+candidate budget per second and `radius` limits the distance from the
+viewer in metres. The GPU samples a disc around the viewer, with more
+candidates close by. For each point it tests up to 16 nearby segments
+from a randomized start. Denser networks can produce thinner spray.
+It recovers the coordinates on the same two triangles as the water
+pass, evaluates the moving crest and checks it against
+the selected ground triangles before reserving a particle. Small surface
+detail and individual rock meshes can still occlude droplets. Empty or
+level reaches emit nothing. Accepted particles drift downstream in world
+space. The producer leaves the ocean wave controls unchanged.
+
+[River spray](../tools/procedurals/river_spray.procedural) shows how a
+single parameter can drive two `GpuLitSprites` routes. A short streak
+marks a lifted droplet and an expanding soft sprite forms mist. The
+descent cook references the asset by GUID when waterways are enabled.
+
+The world budget is 24 sprite routes, four wind layers, eight mesh layers
+and four foam layers. Eight of the 32 sprite emitter slots stay available
+for gameplay and previews. The shared simulation pool holds 65,536
+particles. Motion can supply up to 32 bodies. With no motion,
 motion-dependent emitters keep their slots and emit nothing. Surface
 placement samples the palette at each candidate. Camera and motion effects
 use weights at their respective anchors.
+
+The `GroundCards` renderer takes the same `TerrainScatter` roots as
+`GpuMeshInstances`. Each instance consists of four triangles folded along
+the centre of one sprite. The root follows the displaced ground in both
+the depth and colour passes. Rain and terrain shadowing apply as they do
+for other ground cover. `length` is in metres, `widthRatio` and `curl`
+are fractions of length. `floor` and `ceiling` are elevations in world
+units. The low and high bands soften over 75 and 120 metres respectively.
+`patchiness` groups objects into drifts and `tintVariation` varies individual
+colours. A fixed `siteSeed` keeps positions stable through colour edits.
+[Ground litter](../tools/procedurals/ground_litter.procedural) is an
+example. The draw needs a TSF7 ground sheet and fades out from 10 to
+18 metres. A world without a sheet skips the draw. The atlas fitter
+uses a distinct stem to align each scanned leaf with the fold. Leaves
+without a reliable stem retain their original centre. A change to density
+adds or removes sites without moving those that remain. The last partial
+batch shrinks as the eye moves away.
+
+### Canopy colours
+
+A world may specify an optional `canopyPalette` in `world.effects`.
+Each prototype has at most one accent. For example, a small and a tall
+birch share a gold accent in Copper Meadow.
+
+```json
+{
+  "canopyPalette": [
+    {"prototype": 1, "standMin": 72, "standMax": 94, "gain": [3.30, 2.02, 0.22]},
+    {"prototype": 7, "standMin": 72, "standMax": 94, "gain": [3.30, 2.02, 0.22]}
+  ]
+}
+```
+
+Prototype indices run from 0 to 7. The stand tint byte in a painted tile
+selects the accent between `standMin` and `standMax` inclusive. The
+effect fades over 16 values on either side. Each channel of `gain`
+ranges from zero to four. The renderer compresses the three multipliers
+into RGB565, rejecting gains that quantize to black. The leaf mask
+controls how much of this tint reaches each tree. Unpainted tiles and
+omitted prototypes use the usual canopy colours.
 
 For a standalone check, open the cooked package with `Benchmark --pak
 <path> --no-vfs --bench 120` and a camera over the coast. Check the
@@ -454,3 +648,24 @@ To check shadow contrast, capture frame 73 with
 forest shafts. Start at 138 seconds and compare `full` and `near` terrain
 shadows for the sand ruts. This comparison keeps cascades on. It changes
 all heightfield contributions, including fog and distant canopy shading.
+
+### Ground sprites, small meshes and precipitation
+
+A TSF2 terrain material set includes four grass tuft variants in a
+two-by-two RGBA atlas. The GPU scatter renderer uses crossed cards,
+selects one variant per root and applies the grass palette, local wind
+and the current terrain displacement. The colour and depth shaders apply
+the same 0.38 alpha cutoff. The atlas cooker filters linear premultiplied
+colour and compensates for coverage loss in the lower mips.
+
+For an inline mesh, set `mesh.terrainMaterial` to an integer from 0 to 3
+to sample a terrain layer. The order is meadow, strand, wetland, rock.
+The renderer tint multiplies the sampled colour. Leave the field absent
+to use the mesh tint alone. See the [Highlands library](nvforest_scene.md#optional-highlands-scan-library).
+
+`TOURMALINE_WEATHER=clear`, `storm` and `heavyStorm` override the profile for
+a repeatable view. With no override, the weather field follows the map.
+The Rain input uses squared storm strength and smoothly fades between zero
+and four degrees Celsius. The precipitation graph emits wind-driven streaks.
+Terrain, vegetation, mesh materials and water respond to the same rain
+value. This is a current-weather response with no puddle accumulation.

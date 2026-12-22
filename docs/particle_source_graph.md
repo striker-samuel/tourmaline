@@ -118,8 +118,8 @@ applications can call the external mesh emitter API with compiled rows.
   the Surface Brush panel, not yet as a full draggable canvas. The shared
   graph topology makes a dedicated canvas possible without changing
   evaluation.
-- Max GPU emitters is 16, shared with demo and transient sources; the
-  editor reserves 11 external rows. There is no per-emitter stable-ID
+- The GPU supports 32 sprite emitters shared with world, demo and
+  transient sources. The editor reserves 11 external rows. There is no per-emitter stable-ID
   rebinding across topology edits, and no indirect GPU emitter allocation.
 - Surface strokes and the particle graph are editor-only until a future
   cooked graph asset + world-component schema is introduced. Runtime

@@ -526,6 +526,169 @@
       "frames": 600
     },
     {
+      "id": "cinder-sound-flight",
+      "label": "Cinder Sound, volcanic inlet flight",
+      "subsystem": "gfx-filter",
+      "notes": "Travel 3 km up the inlet toward the eroded caldera. Includes heightfield shadows, sea reflections and local fog. See docs/cinder_sound.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/CinderSound/CinderSound.pak"
+      ],
+      "app_args": [
+        "--bench_move",
+        "300"
+      ],
+      "camera": {
+        "position": [
+          -2400,
+          585,
+          5700
+        ],
+        "forward": [
+          0.37,
+          0.135,
+          -0.918
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-2400,585,5700",
+        "TOURMALINE_CAM_FWD": "0.37,0.135,-0.918",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_VOLUMETRIC": "1",
+        "TOURMALINE_TERRAIN_GRASS": "1"
+      },
+      "frames": 600
+    },
+    {
+      "id": "cinder-sound-meadow",
+      "label": "Cinder Sound, West pasture grass",
+      "subsystem": "gfx-filter",
+      "notes": "Static grass view at eye height. Set TOURMALINE_TERRAIN_GRASS=0 for the ground-only control. See docs/cinder_sound.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/CinderSound/CinderSound.pak"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -3110,
+          90.04,
+          5420
+        ],
+        "forward": [
+          0.78,
+          -0.05,
+          -0.62
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-3110,90.04,5420",
+        "TOURMALINE_CAM_FWD": "0.78,-0.05,-0.62",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_VOLUMETRIC": "1",
+        "TOURMALINE_TERRAIN_GRASS": "1"
+      },
+      "frames": 600
+    },
+    {
+      "id": "cinder-sound-sun",
+      "label": "Cinder Sound, Reed inlet sun shafts",
+      "subsystem": "gfx-filter",
+      "notes": "Compare full and near terrain shadows at fixed exposure. The near setting disables the distant terrain shadow in both the fog and the surface shader. See docs/cinder_sound.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/CinderSound/CinderBistros.pak"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -2495.0,
+          36.3,
+          6098.0
+        ],
+        "forward": [
+          0.94,
+          0.07,
+          -0.27
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-2495,36.3,6098",
+        "TOURMALINE_CAM_FWD": "0.94,0.07,-0.27",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_VOLUMETRIC": "1",
+        "TOURMALINE_TERRAIN_GRASS": "1",
+        "TOURMALINE_AMBIENT": "ddgi",
+        "TOURMALINE_RNG_SEED": "42"
+      },
+      "frames": 600
+    },
+    {
+      "id": "cinder-sound-bistro",
+      "label": "Cinder Sound, Wetland Bistro at street level",
+      "subsystem": "gfx-filter",
+      "notes": "Three resident Bistro blocks. Compare dynamic DDGI and sky ambient from the wetland street. See docs/cinder_sound.md.",
+      "source_args": [
+        "--pak",
+        "../../perf/CinderSound/CinderBistros.pak"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          -2630.74,
+          38.82,
+          6068.48
+        ],
+        "forward": [
+          -0.947,
+          -0.022,
+          -0.321
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "-2630.74,38.82,6068.48",
+        "TOURMALINE_CAM_FWD": "-0.947,-0.022,-0.321",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
+        "TOURMALINE_TERRAIN": "1",
+        "TOURMALINE_BISTRO_TERRAIN": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
+        "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
+        "TOURMALINE_TERRAIN_WATER": "29",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_VOLUMETRIC": "1",
+        "TOURMALINE_TERRAIN_GRASS": "1",
+        "TOURMALINE_AMBIENT": "ddgi",
+        "TOURMALINE_RNG_SEED": "42"
+      },
+      "frames": 600
+    },
+    {
       "id": "bistro-fp-lights-off",
       "label": "Bistro Forward+ baseline (crowd off)",
       "subsystem": "forward+",

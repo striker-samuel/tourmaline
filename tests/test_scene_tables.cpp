@@ -277,7 +277,11 @@ int main() {
         s.localTransform[staticChild][3].y = 4.0f;
         s.localTransform[dynamicSibling][3].z = 6.0f;
         ::tour::MarkSubtreeStatic(s, staticParent);
+        ::tour::MarkDitherCloseup(s, staticParent);
         const auto cooked = tour::BuildStaticExportHierarchy(s);
+        Check(cooked.ditherCloseup[staticParent] && cooked.ditherCloseup[staticChild] &&
+                  !cooked.ditherCloseup[dynamicSibling] && !s.ditherCloseup[staticChild],
+              "static-export: detached mesh keeps its inherited fade without touching siblings");
         Check(cooked.hierarchy[staticParent].parent == -1 &&
                   cooked.hierarchy[staticChild].parent == -1 &&
                   cooked.hierarchy[staticParent].firstChild == -1 &&

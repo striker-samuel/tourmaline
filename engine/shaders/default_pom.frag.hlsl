@@ -159,6 +159,8 @@ float PomSelfShadow(int occIdx, float2 uvHit, float sHit, float3 lts)
 PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 {
     PSOut OUT;
+    MaterialValues mat = pc.bMats.Get().mats[IN.meshMaterial];
+
     // Dither-on-closeup (matches lit/unlit): a flagged subtree screen-doors
     // away with the same keep-test so this view's silhouette agrees with
     // lit while the dissolve runs.
@@ -166,11 +168,10 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     {
         FrameUniforms frameEarly = pc.frameUniforms.Get();
         FramePSHot hotEarly = frameEarly.frameHot.Get();
-        if (!CloseupDitherKeep(IN.worldPos, hotEarly.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - hotEarly.cameraPos, clipPos.xy, mat))
             discard;
     }
 
-    MaterialValues mat = pc.bMats.Get().mats[IN.meshMaterial];
     const bool layered = (mat.layerMaterials.w > 1);
 
     int baseColorIdx = mat.tex.x;
@@ -194,7 +195,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // sanitized handedness).
     // ---------------------------------------------------------------
     float3 N = normalize(IN.normal);
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         N = -N;
     // Geometric (unmapped) normal for shadow-bias facing classification.
     float3 geomN = N;

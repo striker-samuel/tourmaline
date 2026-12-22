@@ -91,11 +91,22 @@ static glm::vec3 HsvToRgbCpp(float h, float s, float v) {
 // metered percentile luminance is exposure-independent; the smoothed
 // exposure converges near TONEMAP_EXPOSURE for the default sunlit view.
 // -----------------------------------------------------------------------------
-static smvk::ExposureDesc MakeExposureDesc() {
+static float ExposureHighlightKey(const tour::World* world) {
+    return world && world->terrainSource.effects
+        ? world->terrainSource.effects->exposureHighlightKey : 0.f;
+}
+
+static smvk::ExposureDesc MakeExposureDesc(const tour::World* world) {
 	smvk::ExposureDesc d{};
 	d.bins = smvk::kExposureBinCount;
 	d.minLogLum = -10.0f; // ~0.001 pre-exposure (deep shadow)
 	d.maxLogLum = 12.0f;  // ~4096 pre-exposure (sun disc / fireflies)
+	if (ExposureHighlightKey(world) > 0.f) {
+		const float offset = (d.maxLogLum - d.minLogLum) * tour::exposure::HighlightBins /
+		                     static_cast<float>(d.bins - 1);
+		d.minLogLum += offset;
+		d.maxLogLum += offset;
+	}
 	d.sampleStep = 4;     // every 4th pixel per axis (~6% of texels)
 	d.keyValue = 0.18f;   // middle-grey target
 	d.percentile = 0.6f;  // robust to sky/sun outliers
@@ -414,17 +425,12 @@ static smvk::ForwardPlusDesc MakeForwardPlusDesc() {
 // Engine/Rendergraph/particles.h). Caps must stay in sync with the shader
 // defines MAX_PARTICLES / MAX_PARTICLE_EMITTERS and the sim numthreads.
 // -----------------------------------------------------------------------------
-static constexpr uint32_t PARTICLE_MAX = 65536;
-static constexpr uint32_t PARTICLE_MAX_EMITTERS = 16;
-static constexpr uint32_t PARTICLE_SIM_THREADS = 64;
+static constexpr uint32_t PARTICLE_MAX = smvk::ParticlesDesc{}.maxParticles;
+static constexpr uint32_t PARTICLE_MAX_EMITTERS = smvk::ParticlesDesc{}.maxEmitters;
+static constexpr uint32_t PARTICLE_SIM_THREADS = smvk::ParticlesDesc{}.simThreads;
 
 static smvk::ParticlesDesc MakeParticlesDesc() {
-	smvk::ParticlesDesc d{};
-	d.maxParticles = PARTICLE_MAX;
-	d.maxEmitters = PARTICLE_MAX_EMITTERS;
-	d.simThreads = PARTICLE_SIM_THREADS;
-	d.name = "particles";
-	return d;
+    return {};
 }
 
 // -----------------------------------------------------------------------------

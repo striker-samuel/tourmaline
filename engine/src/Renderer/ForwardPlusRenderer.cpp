@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "CloseupDraw.h"
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/ForwardPlusRenderer.h>
@@ -100,7 +101,7 @@ void RecordPrepass(smvk::CommandBuffer& cmd,
         if (gpuRasterOwnsNode && gpuRasterOwnsNode(item.node))
             return; // depth/G-buffer already written by GPU scene
         const ::tour::DitherCloseupState ditherState =
-            ::tour::DitherCloseupStateFor(world->m_hierarchy, int(item.node), ditherEye);
+            CloseupDrawState(*world, item.node, item.material, ditherEye);
         if (ditherState == ::tour::DitherCloseupState::Hidden)
             return;
         const bool ditherFade = ditherState == ::tour::DitherCloseupState::Fade;

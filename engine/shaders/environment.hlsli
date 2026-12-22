@@ -707,7 +707,7 @@ void EnvZoneResolveCell(float3 p, FrameUniforms frame,
     cache.candidateCount = c.candidateCount;
 }
 
-bool EnvZoneSegment(float3 p, FrameUniforms frame,
+bool EnvZoneSegment(float3 p, FrameUniforms frame, bool localOnly,
     inout EnvZoneMarchCache cache, out float weight, out EnvZoneLook z)
 {
     weight = 0.0;
@@ -762,6 +762,11 @@ bool EnvZoneSegment(float3 p, FrameUniforms frame,
             break;
         }
     }
+    // Record zero wins the priority walk like any other shape. In the
+    // fog march its effective density already includes weather and camera
+    // overrides, so the static record must contribute no second blend.
+    if (localOnly && rec == 0u)
+        return false;
     const EnvTileRecord r = GPU_PTR(EnvTileRecord)(
         frame.envZones + uint64_t(rec) * 48u).Get();
     EnvTileUnpack(r, z);
@@ -774,7 +779,7 @@ bool EnvZoneAt(float3 p, FrameUniforms frame, out float weight,
     out EnvZoneLook z)
 {
     EnvZoneMarchCache cache = (EnvZoneMarchCache)0;
-    return EnvZoneSegment(p, frame, cache, weight, z);
+    return EnvZoneSegment(p, frame, false, cache, weight, z);
 }
 
 // Evaluate once per sky/water vertex, never per sky pixel. The sun

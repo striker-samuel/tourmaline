@@ -70,8 +70,12 @@ class LocalForest {
         const auto& field = src.hfield;
         const auto& meta = field.meta;
         const float size = tour::CanopyConfig::TileSize(meta);
-        const tour::WorldMaskGrid masks{
-            &src.masks, smvk::terrain::BlocksPerAxis(meta), 256, src.maskPages, meta.resolution};
+        const tour::WorldMaskGrid masks{&src.masks,
+                                        smvk::terrain::BlocksPerAxis(meta),
+                                        256,
+                                        src.maskPages,
+                                        meta.resolution,
+                                        src.ecotopeCollections};
         const auto lo = center - glm::vec2(80), hi = center + glm::vec2(80);
         const auto first = glm::ivec2(glm::floor(lo / size));
         const auto last = glm::ivec2(glm::floor(hi / size));

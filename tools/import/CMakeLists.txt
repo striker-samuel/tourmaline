@@ -11,7 +11,16 @@ project(Import)
 # import surface: the editor's open/drop and the pak cook's
 # derive-if-stale all run the SAME MeshImporter. import.exe is the
 # headless/CLI form.
-add_executable(Import main.cpp)
+add_executable(Import main.cpp raster_impostor.cpp)
+
+# Matching offline pipeline for the vegetation generators and artists.
+add_executable(CutoutMips cutout_cli.cpp)
+target_link_libraries(CutoutMips PRIVATE source_import)
+set_target_properties(CutoutMips PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_executable(CanopyCandidates canopy_candidates.cpp)
+target_link_libraries(CanopyCandidates PRIVATE engine)
+set_target_properties(CanopyCandidates PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_dependencies(Import CutoutMips CanopyCandidates)
 
 # Explicit offline target for static block proxies. Outputs feed the normal importer.
 add_executable(HlodBake EXCLUDE_FROM_ALL hlod_bake.cpp)
@@ -21,6 +30,7 @@ set_target_properties(HlodBake PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINAR
 target_link_libraries(Import
 PRIVATE
 source_import
+nlohmann_json::nlohmann_json
 engine
 )
 # The USD adapter is a SEPARATE shared library (usd_import.dll): Import.exe

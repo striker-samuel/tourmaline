@@ -91,7 +91,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     {
         FrameUniforms frameEarly = pc.frameUniforms.Get();
         FramePSHot hotEarly = frameEarly.frameHot.Get();
-        if (!CloseupDitherKeep(IN.worldPos, hotEarly.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - hotEarly.cameraPos, clipPos.xy, mat))
             discard;
     }
     if (!TM_CoverageKeep(e.alpha, alphaCutoff, shadingModelF, alphaModeF,

@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// profile_tests: CPU-side tests for the frame-time histogram state
-// machine (Engine/Profile/profile.h — RecordFrameTime /
-// GetFrameHistogramData / SetFrameHistogramEnabled). No GPU, no ImGui
-// (the drawing side is exercised by the App/editor overlays).
+// CPU-side tests for the frame-time histogram and compact GPU trace.
+// The trace exercises Dear ImGui draw data without a renderer or GPU.
 //
 // What it pins down:
 //   1. disabled: RecordFrameTime records nothing (the zero-cost path —
@@ -16,11 +14,14 @@
 //      caps, avg tracks the last 1024 only).
 //   5. re-enable: the history resets (stale buckets never leak in).
 
-#include <cmath>
-
+#include <Engine/Profile/gpu_trace.h>
 #include <Engine/Profile/profile.h>
+#include <Engine/RHI/swapchain.h>
 
+#include <cmath>
+#include <imgui.h>
 #include <iostream>
+#include <limits>
 
 namespace {
 
@@ -38,6 +39,103 @@ void Check(bool cond, const char* name) {
 }
 
 constexpr size_t kRing = 1024; // mirror of the engine's ring (profile.cpp)
+
+using Trace = tour::profiler::GpuTrace;
+constexpr int Newest = Trace::Capacity - 1;
+
+void TestGpuTracePasses() {
+    Trace trace;
+    trace.ToggleFreeze();
+    Check(!trace.Held(), "trace.empty");
+    const smvk::GpuPassTiming passes[] = {{"Main", 4, true},
+                                          {"Main", .5, true},
+                                          {"MainDepth", 10, true},
+                                          {"ShadowCascade0Batch1", 1, true},
+                                          {"EvsmBlurV", .5, true},
+                                          {"PointShadow0F3", .125, true},
+                                          {"SunContactShadows", .25, true},
+                                          {"SSR", 2, true},
+                                          {"SSRBlur", .5, true},
+                                          {"PlanarReflectionCapture", 1, true},
+                                          {"VolumetricShadowSPD", .25, true},
+                                          {"Volumetric", 1, true},
+                                          {"VolumetricComposite", .5, true},
+                                          {"Volumetric", 77, false},
+                                          {"SSR", std::numeric_limits<double>::quiet_NaN(), true},
+                                          {"Main", -1, true}};
+    trace.Push({8, passes});
+    const auto& s = trace.At(Newest);
+    Check(s[Trace::Frame] == 8 && s[Trace::Main] == 4.5f, "trace.independent-frame-and-main");
+    Check(s[Trace::Shadows] == 1.875f && s[Trace::Reflections] == 3.5f &&
+              s[Trace::Volumetrics] == 1.75f,
+          "trace.pass-families");
+    const smvk::GpuPassTiming partial[] = {{"Main", 0, true}, {"SSR", 1, false}};
+    trace.Push({7, partial});
+    Check(trace.At(Newest)[Trace::Main] == 0 && trace.At(Newest)[Trace::Reflections] < 0 &&
+              trace.At(Newest)[Trace::Shadows] < 0,
+          "trace.zero-distinct-from-missing");
+    trace.Push({});
+    Check(trace.At(Newest)[Trace::Frame] < 0 && trace.At(Newest)[Trace::Main] < 0,
+          "trace.no-stale-timings");
+    trace.HoldPeak();
+    Check(trace.Held() && trace.Index() == Newest - 2, "trace.peak-skips-gaps");
+}
+
+void TestGpuTraceFreeze() {
+    Trace trace;
+    trace.Push({18, {}});
+    trace.Push({7, {}});
+    trace.ToggleFreeze();
+    for (int i = 0; i <= Trace::Capacity; ++i)
+        trace.Push({double(i), {}});
+    Check(trace.Held() && trace.At(trace.Index())[Trace::Frame] == 7 &&
+              trace.At(Newest - 1)[Trace::Frame] == 18,
+          "trace.held-snapshot-survives-wrap");
+    trace.Select(-1);
+    Check(trace.Index() == Newest - 1, "trace.scrub-clamp-to-oldest");
+    trace.ToggleFreeze();
+    Check(!trace.Held() && trace.At(0)[Trace::Frame] == 1 &&
+              trace.At(Newest)[Trace::Frame] == Trace::Capacity,
+          "trace.resume-with-current-history");
+}
+
+void TestGpuTraceUi() {
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {1024, 600};
+    unsigned char* pixels;
+    int w, h;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    Trace trace;
+    const smvk::GpuPassTiming passes[] = {{"Main", .18, true}, {"SSR", .04, true}};
+    trace.Push({19, passes});
+    trace.Push({8, passes});
+    const auto draw = [&](bool interactive) {
+        ImGui::NewFrame();
+        trace.Draw(interactive, false);
+        ImGui::Render();
+    };
+    draw(false);
+    Check(ImGui::GetDrawData()->TotalVtxCount > 0, "trace.draw-live");
+    draw(true);
+    const auto click = [&](float x, float y) {
+        io.AddMousePosEvent(x, y);
+        draw(true);
+        io.AddMouseButtonEvent(0, true);
+        draw(true);
+        io.AddMouseButtonEvent(0, false);
+        draw(true);
+    };
+    // At default DPI the panel ends 10 px from the bottom right corner.
+    click(936, 574);
+    Check(trace.Held() && trace.Index() == Newest - 1, "trace.peak-button");
+    click(985, 574);
+    Check(!trace.Held(), "trace.live-button");
+    click(910, 500);
+    Check(trace.Held() && trace.Index() == Newest - 1, "trace.scrub");
+    ImGui::DestroyContext();
+}
 
 void TestDisabledRecordsNothing() {
     tour::profiler::SetFrameHistogramEnabled(false);
@@ -129,6 +227,9 @@ int main() {
     TestOverflowAndGaps();
     TestRingEviction();
     TestReEnableResets();
+    TestGpuTracePasses();
+    TestGpuTraceFreeze();
+    TestGpuTraceUi();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures == 0 ? 0 : 1;
 }

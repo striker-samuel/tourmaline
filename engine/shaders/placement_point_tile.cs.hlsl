@@ -15,7 +15,7 @@
 #include "placement_domains.hlsli"
 #include "gpu_platform.hlsli"
 
-// Must match C++ PlacementScatterPush (64 bytes).
+// Shared 64-byte prefix of C++ PlacementScatterPush.
 struct PlacementScatterPush
 {
     GPU_PTR_WRITE(PlacementInstanceBuffer) outInstances; // 0
@@ -85,6 +85,7 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     PlacementRenderInstance inst;
     inst.position = p;
+    inst.rootGrade = 0u;
     inst.rotation = PlacementQuatFromYaw(yaw);
     inst.scale = float3(sc, sc, sc);
     inst.prototypeId = proto;

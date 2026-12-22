@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Rain","xy":[0,0]},
+    {"id":2,"type":"Parameter","name":"dropsPerSecond","xy":[0,145],"values":{"value":4800}},
+    {"id":3,"type":"Multiply","xy":[260,0]},
+    {"id":4,"type":"WindX","xy":[0,330]},
+    {"id":5,"type":"WindZ","xy":[0,480]},
+    {"id":6,"type":"Parameter","name":"windDrift","xy":[0,640],"values":{"value":0.23}},
+    {"id":7,"type":"Multiply","xy":[260,330]},
+    {"id":8,"type":"Multiply","xy":[260,480]},
+    {"id":9,"type":"CameraBox","xy":[550,0],"values":{"radius":12,"vy":-16.5,"spread":0.037,"drag":0.012,"gravity":0.12,"life":1.65,"lifeRange":0.45,"response":0.14}},
+    {"id":10,"type":"GpuLitSprites","xy":[900,0],"values":{"size":0.012,"endRatio":0.82,"aspect":14.5,"intensity":3.45,"red":0.72,"green":0.84,"blue":0.96}}
+  ],
+  "links": [
+    [1,1,3,"a"],[2,2,3,"b"],[3,3,9,"rate"],
+    [4,4,7,"a"],[5,5,8,"a"],[6,6,7,"b"],[7,6,8,"b"],
+    [8,7,9,"vx"],[9,8,9,"vz"],[10,9,10,"source"]
+  ]
+}

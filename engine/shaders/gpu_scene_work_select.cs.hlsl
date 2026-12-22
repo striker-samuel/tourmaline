@@ -47,17 +47,13 @@ struct Push {
     GPU_PTR_WRITE(Choices) choices;
     GPU_PTR_WRITE(Counts) counts;
     GPU_PTR_WRITE(DemandBuffer) demand;
-    // 8 bytes of padding: the C++ WorkSelectPush declares `alignas(16)
-    // glm::uvec4 limits` after the uint64 `demand`, so `limits` sits at
-    // offset 80 — but DXC packs `uint4` at the next 4-byte boundary (72).
-    // Explicitly pad so limits/limits2/lodEyeBudget/lodProjection offsets
-    // match the C++ 16-byte-aligned layout.
-    uint2 _pad;
+    // Camera residuals occupy the former padding and reserved word.
+    float2 lodEyeLowXY;
     uint4 limits; // candidates, groups, instance slots, mesh slots
     uint2 limits2; // lod slots, submesh slots
     float minDetailPixels; // Main view only, zero keeps all sizes
-    uint reserved;
-    float4 lodEyeBudget; // absolute float camera xyz, pixel budget w
+    float lodEyeLowZ;
+    float4 lodEyeBudget; // split eye high xyz, pixel budget w
     float4 lodProjection; // viewport height, vertical FOV radians, enabled, orthographic texels/world (0 = perspective)
     GPU_PTR(GpuSceneShadowStats) stats; // atomic statistics sink (read-modify-write)
     uint statsEnabled;                  // 0 = skip the atomics
@@ -119,9 +115,10 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         sqrt(max(dot(bx,bx) + xy + xz,
                  max(dot(by,by) + xy + yz, dot(bz,bz) + xz + yz))) :
         max(length(bx), max(length(by), length(bz)));
-    const float3 center =
-        (inst.value.worldPosition.high.xyz - pcW.lodEyeBudget.xyz) +
-        inst.value.worldPosition.low.xyz +
+    DoubleFloat3 eye;
+    eye.high = pcW.lodEyeBudget;
+    eye.low = float4(pcW.lodEyeLowXY, pcW.lodEyeLowZ, 0.0f);
+    const float3 center = DoubleFloatRelative(inst.value.worldPosition, eye) +
         bx * inst.value.localSphere.x + by * inst.value.localSphere.y +
         bz * inst.value.localSphere.z;
     const float radius = inst.value.localSphere.w * scale;

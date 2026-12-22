@@ -50,6 +50,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // halves from the bins (the cull's counts + the prefix's offsets).
     PlacementIndirectCmd cmd;
     cmd.indexCount = row.indexCount;
+    if (proto < PLACEMENT_CROWN_BINS && row.seasonal.x)
+        cmd.indexCount = row.seasonal[pc.bins.Get().v[PLACEMENT_BINS_CROWN_BASE + proto]];
     cmd.firstIndex = row.firstIndex;
     cmd.vertexOffset = row.vertexOffset;
     cmd.instanceCount =

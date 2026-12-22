@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 // placement_prefix.cs.hlsl — PR03 chain 2/4: the bin prefix sums.
-// ONE thread (the bin count is <= 8 — the prototype budget): counts ->
-// exclusive offsets + total. Serial-in-one-thread on purpose: a scan
-// over 8 elements is cheaper than any parallel scan's dispatch cost,
-// and the result is deterministic by construction.
+// One thread computes the exclusive offsets and total. Even a full
+// three-tier canopy palette only needs 24 bins.
 
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
@@ -17,8 +15,6 @@ GPU_PUSH(PlacementCullPush, pc);
 void mainCS()
 {
     uint acc = 0;
-    // Serial over the RUNTIME proto count (not the fixed 8): the bin count is
-    // the tile's local prototype palette, so a serial scan stays cheap.
     for (uint p = 0; p < pc.protoCount; ++p)
     {
         pc.bins.Get().v[PLACEMENT_BINS_OFFSET_BASE + p] = acc;

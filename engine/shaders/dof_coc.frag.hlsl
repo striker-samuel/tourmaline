@@ -45,7 +45,7 @@ PSOut mainPS(PSIn IN)
     float d = depthTex.Load(int3(px, 0)).r;
     float2 ndcXY = float2((float(px.x) + 0.5f) * cp.invDepthW * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * cp.invDepthH * 2.0f - 1.0f);
-    float dist = DofViewDist(d, ndcXY, frame.invProj);
+    float dist = DofLensDistance(d, ndcXY, frame.invProj);
     float packed = DofPackCoc(dist, cp.focusDistance, cp.focusRange);
     OUT.outColor = float4(packed, packed, packed, 1.0f);
     return OUT;

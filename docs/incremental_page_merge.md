@@ -42,7 +42,7 @@ Then the fold decomposes into page-scoped deltas:
   per *settled batch*, not inline per page.
 
 This is the foundation for Epoch 4/5 of `docs/world_tile_streaming_epochs.md`
-(stable asset-owned records, remove `clusterMergedNodes` + the full
+(stable asset-owned records, remove `pageMergedNodes` + the full
 `ResolveAndFixup_pages` on the streaming path).
 
 ## Future work: content-addressed asset IDs

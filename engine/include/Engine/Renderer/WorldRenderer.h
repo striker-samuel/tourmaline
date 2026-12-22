@@ -63,6 +63,7 @@
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
 #include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_runtime.h>
+#include <Engine/Renderer/gpu_scene_texture_demand.h>
 #include <Engine/Renderer/gpu_scene_transparent_bin.h>
 #include <Engine/Renderer/gpu_scene_transparent_order.h>
 #include <Engine/Renderer/gpu_scene_validation.h>
@@ -131,6 +132,7 @@
 
 namespace tour {
 struct PlacementWorldRuntime;
+class EffectEmitters;
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
 struct DdgiBakeFingerprintCache;
@@ -605,6 +607,21 @@ enum class ViewMode : int {
     // dynamic DDGI field is suppressed so only the baked pages own the ambient.
     // A/B against full DDGI to judge exactly what the frozen far field adds.
     DdgiBakedOnly = 38,
+    // Gray clay (combo/env only — no free F-key): a uniform neutral-gray
+    // Lambert material (sun + sky, no textures/specular/emissive) so
+    // geometry form and lighting read without albedo noise — the lookdev
+    // "clay render" discipline. Flat-FS swap (default_clay), unfogged.
+    Clay = 39,
+    // GPU placement identity views (combo/env only): color the procedural
+    // placement instances (terrain/baked vegetation) by their prototype/
+    // species index (the ecotope canopy palette) or their per-instance
+    // random id (stableLow). The regular scene renders Lit under these —
+    // they are placement-only readouts (default.vert carries no placement
+    // id), so they do NOT ride the shared DebugFs family; the placement
+    // draw path selects its own FS via PlacementIdModeForView and the
+    // scene-side gates treat them as Lit (IsPlacementIdView).
+    Ecotopes = 40, // placement_ecotope_debug (prototype palette)
+    RandomId = 41, // placement_randid_debug (stableLow hash)
 };
 
 // The diffuse SSGI debug views (see the ViewMode block): rendered by
@@ -712,6 +729,7 @@ enum class DebugFs : int {
     Sss,   // default_sss_debug
     Hair,  // default_hair_debug
     Water, // default_water_debug
+    Clay,  // default_clay (gray clay Lambert)
     Count
 };
 
@@ -757,6 +775,31 @@ enum class DebugFs : int {
         return DebugFs::Hair;
     case ViewMode::WaterPreview:
         return DebugFs::Water;
+    case ViewMode::Clay:
+        return DebugFs::Clay;
+    default:
+        return std::nullopt;
+    }
+}
+
+// The placement-only identity views (Ecotopes / RandomId): they swap ONLY
+// the procedural placement draw FS and leave the regular scene Lit. The
+// scene-side gates (ExposureMeteringActive / DebugVisualizationActive /
+// gpuSceneRasterMode / sorted-blend / masked-depth replay) treat them as
+// Lit via this predicate, while the placement draw path selects its own
+// program via PlacementIdModeForView.
+[[nodiscard]] inline bool IsPlacementIdView(ViewMode v) {
+    return v == ViewMode::Ecotopes || v == ViewMode::RandomId;
+}
+
+// Maps a placement-only identity view onto its placement draw-FS selector.
+enum class PlacementIdMode : int { Ecotope = 0, RandomId = 1 };
+[[nodiscard]] inline std::optional<PlacementIdMode> PlacementIdModeForView(ViewMode v) {
+    switch (v) {
+    case ViewMode::Ecotopes:
+        return PlacementIdMode::Ecotope;
+    case ViewMode::RandomId:
+        return PlacementIdMode::RandomId;
     default:
         return std::nullopt;
     }
@@ -961,7 +1004,7 @@ struct FrameUniforms {
     float cubemapLodBias = 0.0f; // 656 added to roughness LOD (UI)
     uint32_t probeTileFresh = 0; // 660 1 = tile cull filed probe entries
     uint32_t probeEntries = 0;   // 664 type-2 tail length
-    uint32_t probePad_ = 0;      // 668 16-align tail
+    float snowLine = 0.f;        // 668 alpine ecotope, 0 disables snow
     // ---- Deferred shadows (tiled/zBin pipeline, see
     // smvk::DeferredShadows + deferredshadow*.hlsli). Raw BDAs: the HLSL
     // side declares matching vk::BufferPointer fields. dsEnabled flips the
@@ -1082,9 +1125,9 @@ struct FrameUniforms {
     // EnvTileRecord array (records[0] = the base/default look — the old
     // zone-zero), envZoneCount = live records (0 = every consumer takes
     // the plain env path), envZoneFlags bit0 = tiles live, bit1 = ANY
-    // live record authors volumetric fog (a positive absolute
+    // local record authors volumetric fog (a positive absolute
     // volumetricDensity — the volumetric pass's zone-density gate leg;
-    // packed from WorldEnvTiles::AnyVolumetricFog, the SAME scan the
+    // packed from WorldEnvTiles::HasLocalFog, the SAME scan the
     // CPU volOn gates read). The old
     // reserved block is re-split IN PLACE into the tile-grid header +
     // a shorter reserved — every pinned offset below stays put
@@ -1108,14 +1151,13 @@ struct FrameUniforms {
     glm::vec4 atmosphere{1.f, 1.f, .76f, .002f}; // Rayleigh, Mie, g, observer km
     glm::vec4 airScale{1.f, 1.f, 8.f, 1.2f};     // path and vertical m/unit, scale heights km
     worldchannels::WorldPalette worldPalette{};  // 1792..1856
-    uint32_t envReservedTail[6]{};               // 1856..1880
+    std::array<uint32_t, 8> canopyPalette{};     // 1856..1888
     // ---- SG 2D lightmaps (STATIC geometry, Engine/GI/lightmap.h):
     // atlas layers ride the bindless texture slots. lmLayerKind selects
     // the layout: 0 = the classic 9 RGBA16F stream layers, 1 = BC6H
     // one-texture-per-lobe (12 slots, texture l = lobe l; slots past
     // the scene's lobe count stay UINT32_MAX). APPEND-ONLY tail (after
     // envZoneReserved): every pinned offset above stays put. ----
-    uint32_t lmPad0_[2] = {};   // 1880 (16-align to lmLayers@1888)
     uint32_t lmLayers[12] = {}; // 1888 atlas bindless slots
     uint32_t lmEnabled = 0;     // 1936 1 = lightmap branch active
     uint32_t lmLayerKind = 0;   // 1940 0 = RGBA16F stream, 1 = BC6H
@@ -1166,21 +1208,14 @@ struct FrameUniforms {
     // (0,0,1,1) over its OWN dedicated image - kept as a rect so the
     // mapping stays source-agnostic); bias = the NDC depth bias;
     // enabled = 0 when the atlas is absent/disabled/no marked casters
-    // (the sun leg falls back to the CSM tap or fully lit). The pad
-    // mirrors HLSL's float4x4 16-byte alignment (glm::mat4 is UNALIGNED
-    // in this build and packs at 2056 - the mirror contract needs
-    // 2064).
-    // The EXPLICIT pad is load-bearing on BOTH sides: DXC's
-    // BufferPointer layout does NOT implicitly 16-align a float4x4
-    // following a uint array - the HLSL mirror carries its own
-    // float2 fogShadowPad_ (common.hlsli), without which the shader's
-    // matrix reads 8 bytes early (garbage clip.w, an always-"behind"
-    // projection - the coarse leg's original empty-tile root cause).
-    uint32_t fogShadowPad_[2] = {}; // 2056 (the HLSL mat4 align gap)
-    glm::mat4 fogShadowVP{};        // 2064
-    glm::vec4 fogShadowRect{};      // 2128
-    float fogShadowBias = 0.0f;     // 2144
-    uint32_t fogShadowEnabled = 0;  // 2148
+    // (the sun leg falls back to the CSM tap or fully lit).
+    // The terrain lookup occupies the eight-byte gap before the matrix.
+    // Zero disables canopy lighting. Never retain this address across flights.
+    uint64_t canopyGround = 0;     // 2056
+    glm::mat4 fogShadowVP{};       // 2064
+    glm::vec4 fogShadowRect{};     // 2128
+    float fogShadowBias = 0.0f;    // 2144
+    uint32_t fogShadowEnabled = 0; // 2148
     // ---- Sun contact shadows (Engine/Rendergraph/contact_shadow.h,
     // the pre-Main depth raymarch): the visibility texture's bindless
     // index, sampled by the lit body's sun block
@@ -1274,14 +1309,15 @@ struct FrameUniforms {
     uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid at the selected quality
     uint32_t ssProbesDebug = 0; // 3532 1 = raw irradiance, 2 = probe lattice + age (debug view)
     uint32_t ssProbesWorldPosIndex =
-        0; // 3536 current-slot world-position image (probe age + sky detection)
-    uint32_t diffusePad = 0;
+        0;                     // 3536 current-slot world-position image (probe age + sky detection)
+    float canopyArea = 0;      // 3540 projected crown area at full planting
     uint64_t diffuseGrid = 0;  // 3544 per-flight SH9, within the original tail padding
     CloudLayerParams clouds{}; // 3552 shared by terrain and sky
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
 // dsVizParams must directly follow frameHot (no config-dependent tail).
+static_assert(offsetof(FrameUniforms, snowLine) == 668, "snowLine offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, frameHot) == 1296, "frameHot offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, dsVizParams) == 1304, "dsVizParams offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, flags) == 1312, "flags offset: HLSL mirror");
@@ -1372,6 +1408,7 @@ static_assert(offsetof(FrameUniforms, envTileFarCount) == 1744, "far count HLSL 
 static_assert(offsetof(FrameUniforms, atmosphere) == 1760);
 static_assert(offsetof(FrameUniforms, airScale) == 1776);
 static_assert(offsetof(FrameUniforms, worldPalette) == 1792);
+static_assert(offsetof(FrameUniforms, canopyPalette) == 1856);
 static_assert(offsetof(FrameUniforms, envTileReserved) == 1748,
               "envTileReserved offset: HLSL mirror");
 // SG 2D lightmap tail (append-only; see the block above envZoneReserved).
@@ -1395,6 +1432,7 @@ static_assert(offsetof(FrameUniforms, worldFieldCount) == 1984,
 static_assert(offsetof(FrameUniforms, giVolumeVisLayers) == 1992,
               "giVolumeVisLayers offset: HLSL mirror");
 // The fog-shadow tail (the append-only block above).
+static_assert(offsetof(FrameUniforms, canopyGround) == 2056);
 static_assert(offsetof(FrameUniforms, fogShadowVP) == 2064,
               "fogShadowVP offset: HLSL mirror (2056 + the mat4 16-align pad)");
 static_assert(offsetof(FrameUniforms, fogShadowRect) == 2128, "fogShadowRect offset: HLSL mirror");
@@ -1412,6 +1450,7 @@ static_assert(offsetof(FrameUniforms, ssProbesTileGrid) == 3528,
 static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, canopyArea) == 3540);
 static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
 static_assert(offsetof(FrameUniforms, clouds) == 3552);
 static_assert(sizeof(FrameUniforms) == 3600,
@@ -1628,6 +1667,7 @@ struct AppResources {
     smvk::Holder<smvk::ShaderModuleHandle> fragSssDebugShader;   // default_sss_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragHairDebugShader;  // default_hair_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragWaterDebugShader; // default_water_debug
+    smvk::Holder<smvk::ShaderModuleHandle> fragClayShader;       // default_clay (gray clay)
     // Shader-LOD farthest-level program (see World::UseVertexLitShaderAt):
     // its own VS computes the lighting per vertex (see
     // default_vertexlit.vert.hlsl) and the FS is a fog pass-through.
@@ -2543,17 +2583,10 @@ class WorldRenderer : public IRenderer {
     bool VolumetricEnabled() const {
         return m_volumetricEnabled;
     }
-    // Zone-authored volumetric fog is live (the env-tile bake published
-    // + any record carries ABSOLUTE volumetricDensity): the volOn
-    // gates' THIRD density leg — the zone tables can raise extinction
-    // from a zero pass density (the base record carries the scene
-    // env's own volumetrics; node zones carry theirs), exactly like
-    // the world-field leg beside it. Every volOn mirror (the pass
-    // build, the fog degrade, the fog tile-list gate) and the shader's
-    // early-out (FrameUniforms::envZoneFlags bit1) read the SAME scan
-    // (WorldEnvTiles::AnyVolumetricFog) — never let one drift.
+    // Match the shader early-out (envZoneFlags bit 1). The global
+    // density is resolved separately from local volume overrides.
     [[nodiscard]] bool ZoneVolumetricFogLive() const {
-        return m_envTilesPublished && m_envTiles.AnyVolumetricFog();
+        return m_envTilesPublished && m_envTiles.HasLocalFog();
     }
     // World voxel fields (Engine/WorldFields): renderers/passes needing
     // CPU-side access (e.g. a wind consumer feeding physics) reach the
@@ -2651,7 +2684,7 @@ class WorldRenderer : public IRenderer {
     struct PlacementBinding {
         tour::PlacementWorldRuntime* runtime = nullptr;
         tour::PlacementStreamProvider provider;
-        std::array<tour::PlacementIndirectCmd, 8> seeds{};
+        std::array<tour::PlacementIndirectCmd, 3 * 8> seeds{}; // Near, reduced and octahedral
         uint32_t seedCount = 0;
         uint32_t material = UINT32_MAX;
         float radius = 64.f;
@@ -2668,6 +2701,27 @@ class WorldRenderer : public IRenderer {
     }
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     tour::PlacementDrawPrograms m_placementSurfaceDraw;
+    // Shading debug-view twins for the procedural draw paths (placement
+    // instanced + mesh particles): the procedural VS paired with the shared
+    // debug FS module (m_resources.debugFsModules), plus a wireframe twin
+    // over the shared wire FS (default_wire consumes only SV_Position, so it
+    // links with either procedural VS). Built lazily in RenderFrame once the
+    // procedural VS module and the view's FS module are both loaded; a
+    // missing FS keeps the slot shaderCount 0 and the view falls back to the
+    // lit/surface program at record time. Mirrors m_gpuSceneTaskDebugPrograms.
+    std::array<smvk::ShaderProgram, size_t(DebugFs::Count)> m_placementDebugPrograms{};
+    std::array<smvk::ShaderProgram, size_t(DebugFs::Count)> m_meshParticleDebugPrograms{};
+    smvk::ShaderProgram m_placementWireProgram{};
+    smvk::ShaderProgram m_meshParticleWireProgram{};
+    // Placement-only identity-view programs (placement VS + a placement-ID
+    // debug FS): Ecotopes colors by prototype/species palette, RandomId by
+    // the per-instance stableLow hash. NOT part of DebugFs (the scene's
+    // default.vert carries no placement id, so these FSs only pair with the
+    // placement VS). Modules + programs built lazily in RenderFrame.
+    smvk::Holder<smvk::ShaderModuleHandle> m_placementEcotopeFsModule;
+    smvk::Holder<smvk::ShaderModuleHandle> m_placementRandomIdFsModule;
+    smvk::ShaderProgram m_placementEcotopeProgram{};
+    smvk::ShaderProgram m_placementRandomIdProgram{};
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
     uint64_t m_gpuPlacementTerrainRevision = 0;
     bool m_gpuPlacementReady = false;
@@ -2684,6 +2738,7 @@ class WorldRenderer : public IRenderer {
     std::vector<BakedPlacementInstance> m_bakedPlacementInstances;
     bool m_bakedPlacementReady = false;
     tour::gpu_scene::RenderDatabase m_gpuSceneDatabase;
+    tour::gpu_scene::TextureFootprints m_textureFootprints;
     tour::gpu_scene::WorldSynchronizer m_gpuSceneSync;
     tour::gpu_scene::Uploader m_gpuSceneUploader;
     tour::gpu_scene::IndexedGeometryPublisher m_gpuSceneIndexedGeometry;
@@ -3146,7 +3201,7 @@ class WorldRenderer : public IRenderer {
     // (normal.xyz, d); the validation harness passes all-pass planes. Returns
     // false on any resource/shader failure (direct stays active).
     bool PrepareTransparentGpuChain(uint32_t frameIndex,
-                                    const glm::vec3& camPos,
+                                    const glm::dvec3& camPos,
                                     const glm::vec3& camFwd,
                                     float nearPlane,
                                     float farPlane,
@@ -3156,7 +3211,7 @@ class WorldRenderer : public IRenderer {
     // -> count -> scan -> scatter -> drawbuild) whose command buffer + count
     // Main consumes via DrawIndexedIndirectCount.
     bool BuildTransparentGpuChain(uint32_t frameIndex,
-                                  const glm::vec3& camPos,
+                                  const glm::dvec3& camPos,
                                   const glm::vec3& camFwd,
                                   float nearPlane,
                                   float farPlane,
@@ -3164,14 +3219,14 @@ class WorldRenderer : public IRenderer {
     // Stage B validation: run the chain (blocking) and read back its buckets +
     // ordered indices + work rows + commands to compare against CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,
-                                     const glm::vec3& camPos,
+                                     const glm::dvec3& camPos,
                                      const glm::vec3& camFwd,
                                      float nearPlane,
                                      float farPlane);
     // Stage B broad-phase diagnostic: run the bin (blocking) and compare its
     // buckets against the CPU leaf-cull + sphere-cull + depth oracle.
     void RunTransparentLeafCullDiag(uint32_t frameIndex,
-                                    const glm::vec3& camPos,
+                                    const glm::dvec3& camPos,
                                     const glm::vec3& camFwd,
                                     float nearPlane,
                                     float farPlane,
@@ -3709,7 +3764,7 @@ class WorldRenderer : public IRenderer {
     tour::FrameVector<TransparentDrawItem> CollectGpuSceneTransparentDraws(
         const smvk::RenderView& cullView,
         bool sortBackToFront,
-        const glm::vec3& sortCamPos,
+        const glm::dvec3& sortCamPos,
         bool sortedOnly = false);
 
     void ResetLodStats();
@@ -3945,6 +4000,7 @@ class WorldRenderer : public IRenderer {
     // loop when the tile lists are not fresh (deferred shadows own them).
     bool m_particlesEnabled = true;
     ParticleDemo m_particleDemo{};
+    std::unique_ptr<EffectEmitters> m_effectEmitters;
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
     tour::PlacementDrawPrograms m_meshParticleDraw;
@@ -4082,7 +4138,7 @@ class WorldRenderer : public IRenderer {
     // empty - the fallback is the zero-regression contract).
     uint8_t m_probeSweepKey = 0;
     float m_previousStorm = -1.f;
-    glm::vec2 m_previousFogScale{1.f};
+    glm::vec3 m_previousClimateScale{1.f};
     std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
@@ -4430,6 +4486,9 @@ class WorldRenderer : public IRenderer {
     // GPU-scene cascade draw helper (hoisted from WorldRendererGpuSceneCascades.inl
     // so the shadow record functions can reach it as a member).
     struct GpuCascadeSubmission {
+        // An empty selection owns its GPU casters without any buffers.
+        // Leave ready false so it cannot enqueue indirect reads or draws.
+        bool culledAll = false;
         bool ready = false;
         bool counted = false;
         smvk::BufferHandle commands{};
@@ -4564,6 +4623,7 @@ class WorldRenderer : public IRenderer {
         std::span<const DebugDrawRange> debugDrawRanges;
         uint32_t debugDrawFlight = 0;
         smvk::RenderView transparentCullView{};
+        smvk::RenderView relativeBlendView{};
         smvk::RenderView liveMainCullView{};
         uint64_t mainSkinBda = 0;
         uint32_t mainSkinBase = UINT32_MAX;
@@ -5387,7 +5447,7 @@ class WorldRenderer : public IRenderer {
     // otherwise the stale tiles (rasterized with last frame's VP) are sampled
     // with this frame's VP and the shadows tear.
     bool m_cameraMovedThisFrame = false;
-    glm::vec3 m_shadowPrevCamPos{0.0f};
+    glm::dvec3 m_shadowPrevCamPos{0.0f};
     glm::quat m_shadowPrevCamOri{1.0f, 0.0f, 0.0f, 0.0f};
     bool m_shadowPrevCamValid = false;
     // Directional-light direction changed this frame (the cached shadow atlas
@@ -5845,7 +5905,7 @@ class WorldRenderer : public IRenderer {
     tour::worldpartition::WorldId m_activeMapId = 0;
     double m_mapStreamingRadius = 512.0;
     std::unique_ptr<smvk::ThreadPool> m_worldFieldWorkPool;
-    glm::vec3 m_worldFieldPrevEye{0.0f};
+    glm::dvec3 m_worldFieldPrevEye{0.0f};
     bool m_worldFieldPrevEyeValid = false;
     // ---- Artistic LUT grading (TPP-style 32^3 strip, see tonemap.h) ----
     // content/luts/*.png: 1024x32 sRGB-encoded strips. F7 exports the
@@ -6152,7 +6212,8 @@ class WorldRenderer : public IRenderer {
     // for them: those composites must stay off the readout either way.
     bool FlatDebugViewActive() const;
     // ---- Bloom chain (HDR down/up, see bloom.h) ----
-    bool m_bloomEnabled = true;    // runs before Tonemap; gated with m_passes.bloom (B)
+    bool m_bloomEnabled = true; // runs before Tonemap; gated with m_passes.bloom (B)
+    float m_lensFlareIntensity = 0.f;
     float m_bloomIntensity = 0.6f; // tonemap bloom-add scale (== BLOOM_INTENSITY)
     float m_bloomThreshold =
         800.0f; // pre-exposure HDR at the manual-exposure reference (== BLOOM_THRESHOLD; knee
@@ -6254,6 +6315,7 @@ class WorldRenderer : public IRenderer {
     // Heightfield shadow mode/steps for the terrain frag tail (RunConfig
     // snapshot at Configure: TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
     int m_terrainHfShadow = 2;
+    bool m_canopyFog = true;
     int m_terrainHfSteps = 32;
     // World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the runtime
     // rework of the old OBB-volume zone system): the zone tables BAKE onto

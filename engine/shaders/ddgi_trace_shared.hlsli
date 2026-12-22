@@ -25,9 +25,9 @@ void RayHitMaterial(RayMaterial mat, out float3 baseColor, out float metallic) {
 
 float3 DdgiSkyRadiance(FrameUniforms frame, float3 direction) {
     // Miss: evaluate the environment radiance in this direction. Sky up,
-    // ground down, scaled by the UNGATED sky scale (ground.w =
-    // iblIntensity = skyIntensity), never skyZenith.w (the specular sky
-    // intensity) AND never fogEndAndFlags.w: that flag is the
+    // ground down, scaled by the UNGATED sky lighting (ground.w includes
+    // the local daylight multiplier). Never use skyZenith.w (visible
+    // dome intensity) or fogEndAndFlags.w. The latter is the
     // diffuse-IBL-isolation gate, and it is 0 while DDGI owns the
     // ambient (IblWanted() is false) — folding it in would zero the
     // field this tracer is supposed to produce. EvaluateSpecularEnv

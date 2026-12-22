@@ -447,13 +447,8 @@ int main() {
             Check(out.valid && out.record == 0 && out.weight == 1.0f, "envtile.out-of-grid-base");
         }
 
-        // AnyVolumetricFog (the volOn gates' zone-density leg + the
-        // shader's envZoneFlags bit1 source — the scan that keeps the
-        // volumetric pass marching at ZERO pass density whenever the
-        // env table authors fog): only a record's ABSOLUTE
-        // volumetricDensity counts; the base record carries the scene
-        // env's own (tour::SceneEnv's 0.015 default), so a default-constructed
-        // env already authors fog.
+        // The global density may be overridden or suppressed by weather.
+        // Only a local zone can keep the pass active independently of it.
         {
             // The pure-base bake (no node zones): the base record's
             // 0.015 default alone makes the scan true.
@@ -461,6 +456,7 @@ int main() {
                 ::tour::TransformHierarchy s;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-base-build");
+                Check(!t.HasLocalFog(), "envtile.base-does-not-override-frame-density");
                 Check(t.AnyVolumetricFog(),
                       "envtile.fogscan-base-authored (the base record carries the scene env's "
                       "volumetrics)");
@@ -478,7 +474,8 @@ int main() {
                     row->environment.volumetricDensity = 0.0f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-none-build");
-                Check(!t.AnyVolumetricFog(), "envtile.fogscan-none (no fog authored anywhere)");
+                Check(!t.HasLocalFog() && !t.AnyVolumetricFog(),
+                      "envtile.fogscan-none (no fog authored anywhere)");
             }
             // ONE node zone authoring absolute volumetricDensity: the
             // scan is true — the zone raises extinction from a zero
@@ -493,7 +490,7 @@ int main() {
                     row->environment.volumetricDensity = 0.02f;
                 WorldEnvTiles t;
                 Check(t.Build(s, glm::vec2(0, 0), 1, 1, 0.0f, 40.0f), "envtile.fogscan-zone-build");
-                Check(t.AnyVolumetricFog(),
+                Check(t.HasLocalFog() && t.AnyVolumetricFog(),
                       "envtile.fogscan-zone-authored (a node zone's absolute density)");
             }
         }

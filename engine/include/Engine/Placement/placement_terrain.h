@@ -14,6 +14,7 @@
 // matches the placement domain exactly.
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -21,6 +22,10 @@
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
+
+namespace tour::worldchannels {
+struct EcotopeCollections;
+}
 
 namespace tour {
 // (namespace/RHI boundary audit) fully qualified - no broad
@@ -202,6 +207,7 @@ struct WorldMaskGrid {
     uint32_t tileRes = 0;
     std::shared_ptr<const TerrainTileCache> pages{};
     worldchannels::ResolutionProfile resolution{};
+    std::shared_ptr<const worldchannels::EcotopeCollections> canopySource{};
     const std::vector<uint8_t>& Tile(size_t i) const {
         return pages ? pages->Sample<1>(i) : (*tiles)[i];
     }
@@ -241,9 +247,10 @@ inline float WorldTileHaloMeters(float minSpacing, float heightTexel) {
 // The per-tile harvested world data (the residency entry owns it; the
 // layer binding REPOINTS at it per tile — heights + domain + eco).
 struct WorldTileData {
-    HeightfieldData heights;  // the tile window (+ halo), meters
-    HeightfieldDomain domain; // extent = the HALF-OPEN tile rect
-    EcotopeMaskData eco;      // the tile's paint window (+ the same halo)
+    HeightfieldData heights;      // the tile window (+ halo), meters
+    HeightfieldDomain domain;     // extent = the HALF-OPEN tile rect
+    EcotopeMaskData eco;          // the tile's paint window (+ the same halo)
+    std::vector<uint32_t> stands; // optional local prototype weights and crown tint
 };
 
 // Builds one world placement tile's data: the heightfield window

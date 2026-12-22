@@ -204,6 +204,24 @@ void TestMouseLookFramerateIndependent() {
     Check(glm::distance(f60, glm::vec3(0.0f, 0.0f, -1.0f)) > 0.05f, "camera.mouselook.turns");
 }
 
+void TestLargeWorldMotion() {
+    const glm::dvec3 eye(1.0e9 + .125, -1.0e9 - .25, 1.0e9 + .5);
+    tour::CameraPositioner_FirstPerson camera;
+    camera.lookAt(eye, eye + glm::dvec3(1, 0, 0), {0, 1, 0});
+    camera.setUpVector({0, 1, 0});
+    Check(camera.getForward().x > .9999f, "camera.large.short-target");
+    camera.movement_.forward_ = true;
+    camera.update(1.0 / 60.0, glm::vec2(0), false);
+    const auto step = camera.cameraPosition_.x - eye.x;
+    Check(step > 0 && step < 1, "camera.large.sub-metre-motion");
+    camera.reset();
+    Check(camera.cameraPosition_ == eye, "camera.large.reset-exact");
+    tour::CameraChangeTracker tracker;
+    (void)tracker.Observe({eye});
+    Check(tracker.Observe({eye + glm::dvec3(6, 0, 0)}) == tour::CameraChange::Cut,
+          "camera.large.sub-float-cut");
+}
+
 void TestResetAnchorsAtLookAt() {
     // The camera reset (App keybind::CAMERA_RESET -> positioner.reset())
     // returns to the LAST lookAt pose — every framing site (Configure
@@ -279,6 +297,7 @@ int main() {
     TestMatchesInfiniteInRange();
     TestSafeLookAt();
     TestMouseLookFramerateIndependent();
+    TestLargeWorldMotion();
     TestResetAnchorsAtLookAt();
     TestCameraCutSemantics();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

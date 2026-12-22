@@ -68,6 +68,9 @@ inline void MarkMaskEdit(std::span<uint64_t> revisions,
 // Diameter < one leaf bounds the extra draws to four leaves per camera.
 // Keep the bit packing in sync with terrain_grid.hlsli.
 inline constexpr unsigned Refined = 1u << 28;
+// Paint comes from the coarse root while height uses the resident atlas.
+// An ordinary 17-wide leaf may have a nonzero step too.
+inline constexpr unsigned RootPaint = 1u << 29;
 inline constexpr float ReliefBound = 0.14f;
 constexpr float RefinementRadius(float leafWidth) {
     return std::min(42.0f, leafWidth * 0.4f);
@@ -86,6 +89,15 @@ inline float RefinementPixels(float unit,
         return (8.f * radius + 1.f) / std::max(0.1f, distance);
     const float ring = span == 4 ? unit : 3.f * unit;
     return 8.f * (radius + ring) / std::max(0.1f, horizontal);
+}
+// A coarse neighbour can force the entire adjacent quadrant back to
+// span four. Include the enclosing half block plus room for a span-two
+// transition around the camera's detail radius, even on steep slopes.
+constexpr float AtlasPatchReach(float unit, float radius) {
+    return unit * (Cells / 2 + 2) + radius;
+}
+inline float AtlasPatchPixels(float unit, unsigned span, float horizontal) {
+    return 8.f * span * unit / std::max(horizontal, 1.f);
 }
 constexpr unsigned RefinedGrid(unsigned grid, unsigned x, unsigned z) {
     return grid | Refined | (x << 20u) | (z << 24u);

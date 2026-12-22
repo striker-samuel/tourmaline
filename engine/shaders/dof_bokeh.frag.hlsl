@@ -54,7 +54,7 @@ PSOut mainPS(PSIn IN)
     float2 invExtent = bp.texelSize;
     float2 ndcXY = float2((float(px.x) + 0.5f) * invExtent.x * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * invExtent.y * 2.0f - 1.0f);
-    float centerDist = DofViewDist(dCenter, ndcXY, frame.invProj);
+    float centerDist = DofLensDistance(dCenter, ndcXY, frame.invProj);
     bool centerBg = DofIsBackground(dCenter);
 
     float3 centerTap = SanitizeHdr(hdrTex.Sample(smp, IN.uv).rgb);
@@ -75,7 +75,8 @@ PSOut mainPS(PSIn IN)
             float theta = (float(i) / 16.0f) * 6.2831853f + float(ring) * 0.2617994f;
             float hexR = DofHexRadius(theta);
             float2 dir = float2(cos(theta), sin(theta));
-            float2 tapUv = IN.uv + dir * (hexR * ringR * centerRadiusPx) * bp.texelSize;
+            float2 tapUv = clamp(IN.uv + dir * (hexR * ringR * centerRadiusPx) * bp.texelSize,
+                                 0.5f * bp.texelSize, 1.0f - 0.5f * bp.texelSize);
 
             float tapPacked = cocTex.Sample(smp, tapUv).r;
             float tapR01 = DofUnpackRadius01(tapPacked);
@@ -93,7 +94,7 @@ PSOut mainPS(PSIn IN)
             {
                 float2 tapNdc = float2((float(tapPx.x) + 0.5f) * invExtent.x * 2.0f - 1.0f,
                                        (float(tapPx.y) + 0.5f) * invExtent.y * 2.0f - 1.0f);
-                float tapDist = DofViewDist(tapD, tapNdc, frame.invProj);
+                float tapDist = DofLensDistance(tapD, tapNdc, frame.invProj);
                 if (tapDist < centerDist * 0.98f)
                     w *= 0.25f;
             }

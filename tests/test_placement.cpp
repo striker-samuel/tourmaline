@@ -267,7 +267,8 @@ void TestPointsSoA() {
 void TestRenderInstanceAbi() {
     Check(sizeof(tour::RenderInstance) == 56, "place.abi.instance-56B");
     Check(offsetof(tour::RenderInstance, position) == 0, "place.abi.pos-offset");
-    Check(offsetof(tour::RenderInstance, padRotAlign) == 12, "place.abi.pad-offset");
+    Check(offsetof(tour::RenderInstance, rootGrade) == 12, "place.abi.grade-offset");
+    Check(tour::RenderInstance{}.rootGrade == 0, "place.abi.default-upright");
     Check(offsetof(tour::RenderInstance, rotation) == 16, "place.abi.rotation-offset");
     Check(offsetof(tour::RenderInstance, scale) == 32, "place.abi.scale-offset");
     Check(offsetof(tour::RenderInstance, prototypeId) == 44, "place.abi.proto-offset");
@@ -1578,7 +1579,7 @@ void TestScatterParams() {
               offsetof(::tour::PlacementDomainParams, ecoChannels) == 208 &&
               offsetof(::tour::PlacementDomainParams, ecoOX) == 216,
           "place.scatter.eco-tail");
-    Check(sizeof(::tour::PlacementScatterPush) == 64, "place.scatter.push-64B");
+    Check(sizeof(::tour::PlacementScatterPush) == 104, "place.scatter.push-104B");
     // The append-counter triple ABI (the capacity-guard contract).
     Check(sizeof(::tour::PlacementCountGpu) == 16, "place.count.16B");
     Check(offsetof(::tour::PlacementCountGpu, count) == 0 &&
@@ -2065,7 +2066,9 @@ void TestConBruteForce() {
 
 void TestDrawFeed() {
     using namespace tour;
-    Check(sizeof(::tour::PlacementVsPush) == 40, "place.draw.push-40B");
+    Check(sizeof(::tour::PlacementVsPush) == 48, "place.draw.push-48B");
+    Check(offsetof(::tour::PlacementVsPush, ground) == 32, "place.draw.roots-offset");
+    Check(offsetof(::tour::PlacementVsPush, contacts) == 40, "place.draw.contacts-offset");
     Check(offsetof(::tour::PlacementVsPush, visible) == 0, "place.draw.visible-offset");
     Check(offsetof(::tour::PlacementVsPush, instances) == 8, "place.draw.instances-offset");
     Check(offsetof(::tour::PlacementVsPush, cullFlags) == 28, "place.draw.flags-offset");
@@ -2075,9 +2078,10 @@ void TestDrawFeed() {
     // prototype count, not the fixed 8 — so the per-tile bin capacity is
     // 3*1024 words + the total + pad.
     Check(sizeof(::tour::PlacementBinsGpu) ==
-              (3u * ::tour::kPlacementMaxProtos + 8u) * sizeof(uint32_t),
+              (3u * ::tour::kPlacementMaxProtos + 8u + ::tour::kPlacementCrownBins) *
+                  sizeof(uint32_t),
           "place.draw.bins-sized-to-max-protos");
-    Check(sizeof(::tour::PlacementProtoRow) == 32, "place.draw.proto-row-32B");
+    Check(sizeof(::tour::PlacementProtoRow) == 48, "place.draw.proto-row-48B");
     Check(sizeof(::tour::PlacementIndirectCmd) == 20 && ::tour::kPlacementIndirectStride == 20,
           "place.draw.indirect-20B");
     constexpr auto hiz = ::tour::PlacementHizInfo(1921, 1081, 12);
@@ -2086,11 +2090,11 @@ void TestDrawFeed() {
     Check(!::tour::PlacementHizInfo(0, 1, 1) && !::tour::PlacementHizInfo(1, 16384, 1) &&
               !::tour::PlacementHizInfo(1, 1, 16) && !::tour::PlacementCullPush{}.hizInfo,
           "place.draw.hiz-fail-open");
-    Check(sizeof(::tour::PlacementCullPush) == 104, "place.draw.cull-push-104B");
+    Check(sizeof(::tour::PlacementCullPush) == 120, "place.draw.cull-push-120B");
     Check(offsetof(::tour::PlacementCullPush, protoTable) == 48 &&
               offsetof(::tour::PlacementCullPush, camPos) == 80,
           "place.draw.cull-push-tail");
-    Check(sizeof(::tour::PlacementScatterVisPush) == 48, "place.draw.scatter-vis-48B");
+    Check(sizeof(::tour::PlacementScatterVisPush) == 64, "place.draw.scatter-vis-64B");
     // The prototype table (PR2: bounds/distance + index ranges moved off the
     // 256-byte push onto a BDA buffer, so the draw-build push is a 32-byte
     // header carrying the table's BDA).
@@ -3528,7 +3532,65 @@ void TestTerrainTracks() {
     Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
 }
 
+static void TestCanopyAnchor() {
+    using namespace tour;
+    const auto forest = [](int x, uint32_t mix) {
+        WorldTileData data;
+        data.domain.extentMin = {1000.f * x, 0.f};
+        data.domain.extentMax = data.domain.extentMin + 1000.f;
+        data.heights.width = data.heights.height = 2;
+        data.heights.heights.assign(4, 60.f);
+        data.eco.width = data.eco.height = 2;
+        data.eco.channels = 1;
+        data.eco.weights.assign(4, 1.f);
+        data.stands.assign(32 * 32, mix);
+        return data;
+    };
+    constexpr uint32_t stand = (76u << 24) | 7u;
+    auto left = forest(-1, stand);
+    auto right = forest(0, stand);
+    const CanopyAnchor sample{{0, 62, 500}, 1u, 76u, 94u, 35.f};
+    auto a = sample, b = sample;
+    Check(a.Consider(left, {-1, 0, 0}, 2) && b.Consider(right, {}, 2), "canopy.anchor-across-edge");
+    a.Consider(right, {}, 2);
+    b.Consider(left, {-1, 0, 0}, 2);
+    Check(a.ground == b.ground && a.distanceSq < 64.f && std::abs(a.ground.y - 60.f) < 1.e-4f,
+          "canopy.anchor-nearest-independent-of-tile-order");
+
+    // Collision reads four planes. The renderer retains green as plane 0.
+    auto data = forest(0, stand);
+    data.eco.channels = 4;
+    data.eco.weights.assign(16, 0.f);
+    std::fill_n(data.eco.weights.begin() + 4, 4, 1.f);
+    std::vector<TreeCylinder> trees;
+    const TrunkShape shapes[] = {{.3f, 10.f}, {.15f, 5.f}};
+    QueryCanopy(data, {}, shapes, {0, 492}, {8, 508}, trees);
+    auto anchor = sample;
+    const bool found = anchor.Consider(right, {}, 2);
+    Check(found && std::any_of(trees.begin(),
+                               trees.end(),
+                               [&](const auto& t) {
+                                   return t.species == 0 && t.root.x == anchor.ground.x &&
+                                          t.root.z == anchor.ground.z;
+                               }),
+          "canopy.anchor-uses-collision-tree");
+    auto reject = [&](WorldTileData& t) {
+        auto q = sample;
+        return !q.Consider(t, {}, 2);
+    };
+    auto fir = forest(0, (76u << 24) | (7u << 3));
+    auto frost = forest(0, (202u << 24) | 7u);
+    Check(reject(fir) && reject(frost), "canopy.anchor-species-and-stand-gates");
+    data.heights.heights.assign(4, 29.f);
+    Check(reject(data), "canopy.anchor-water");
+    right.eco.weights.assign(4, 0.f);
+    Check(reject(right), "canopy.anchor-clearing");
+    fir.stands.clear();
+    Check(reject(fir), "canopy.anchor-no-stand-lookup");
+}
+
 int main() {
+    TestCanopyAnchor();
     TestTerrainTracks();
     TestSplineProducer();
     TestPaintedPointCloud();
