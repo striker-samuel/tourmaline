@@ -12,6 +12,10 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 
+add_executable(StaticVisibilityTests test_static_visibility.cpp)
+target_include_directories(StaticVisibilityTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/include")
+add_test(NAME static_visibility_tests COMMAND StaticVisibilityTests)
+
 # The same tests can also build standalone from tests/simd.
 add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp simd/test_shared_rules.cpp simd/test_algorithms.cpp
     simd/test_algorithm_profile.cpp)

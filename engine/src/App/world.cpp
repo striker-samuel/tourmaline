@@ -3,6 +3,8 @@
 
 #include <Engine/App/world.h>
 #include <Engine/Utils/simd.h>
+#include <Engine/Utils/static_visibility.h>
+#include <Engine/Utils/thread_pool.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
 
@@ -1619,7 +1621,7 @@ void World::ResolveAndFixup_pages() {
     meshLodInfos.clear();
     flags.clear();
     // The full resolve replaces every node slot, so the incremental
-    // static-cull BVH (per-page subtrees + primitive list) must reset too.
+    // static-cull BVH (per-page subtrees) must reset too.
     InvalidateStaticBvh();
     // The retained cluster-slot -> merged-node map (stable keys for
     // the entity layers; rebuilt with the world every resolve).
@@ -3410,11 +3412,9 @@ std::optional<World::MaterialLocation> World::ResolveMaterialAcrossClusters(Stri
 void World::InvalidateStaticBvh() {
     staticBvhValid_ = false;
     sceneBoundsCacheValid_ = false;
-    staticBvhAdopted_ = false;
     staticBvh_.nodes.clear();
     staticBvh_.primIndices.clear();
     staticBvh_.primToNode.clear();
-    staticBvhPrims_.clear();
     staticBvhPageRoots_.clear();
 }
 
@@ -3446,11 +3446,6 @@ namespace {
 } // namespace
 
 void World::RebuildStaticBvh() {
-    // The single-page cooked tree cannot cover a multi-page world: discard
-    // it on the first MergePage that grows the world, then rebuild every
-    // page's subtree (a one-time transition cost on the streaming path).
-    if (staticBvhAdopted_ && pages.size() > 1)
-        InvalidateStaticBvh();
     EnsureLodChainsCached(*this);
 
     // The DIRECT world-scene-instances path (the editor's instancing lane)
@@ -3488,14 +3483,12 @@ void World::RebuildStaticBvh() {
             staticBvh_.primIndices[i] = i;
         staticBvh_.nodes.reserve(N * 2);
         staticBvh_.primToNode.clear();
-        staticBvhPrims_ = std::move(prims);
         if (N > 0)
-            buildRecursive(staticBvh_, staticBvhPrims_, 0, N, /*maxLeafSize=*/4);
+            buildRecursive(staticBvh_, prims, 0, N, /*maxLeafSize=*/4);
         staticBvh_.primToNode.resize(N);
         for (uint32_t slot = 0; slot < N; ++slot)
-            staticBvh_.primToNode[slot] = staticBvhPrims_[staticBvh_.primIndices[slot]].node;
+            staticBvh_.primToNode[slot] = prims[staticBvh_.primIndices[slot]].node;
         staticBvhPageRoots_.assign(N > 0 ? 1u : 0u, 0);
-        staticBvhAdopted_ = false;
         staticBvhValid_ = true;
         return;
     }
@@ -3513,7 +3506,6 @@ void World::RebuildStaticBvh() {
             continue;
         staticBvhPageRoots_[i] = BuildPageStaticBvhSubtree(*pages[i]);
     }
-    staticBvhAdopted_ = false;
     staticBvhValid_ = true;
 }
 
@@ -3532,6 +3524,10 @@ uint32_t World::BuildPageStaticBvhSubtree(WorldPage& page) {
 
     std::vector<Partition> prims;
     prims.reserve(page.m_hierarchy.tables.meshes.size());
+    const bool hasBake = !page.cookedStaticBvh.nodes.empty() && page.cookedStaticBvhStateHash;
+    std::vector<uint32_t> localToPrim;
+    if (hasBake)
+        localToPrim.assign(nodeMap.size(), UINT32_MAX);
     for (const ::tour::MeshRow& crow : page.m_hierarchy.tables.meshes) {
         if (crow.node >= nodeMap.size() || nodeMap[crow.node] == UINT32_MAX)
             continue;
@@ -3557,6 +3553,8 @@ uint32_t World::BuildPageStaticBvhSubtree(WorldPage& page) {
                     bounds.expand(WorldAabbForMesh(m, model));
             }
         }
+        if (hasBake)
+            localToPrim[crow.node] = static_cast<uint32_t>(prims.size());
         prims.push_back(Partition{bounds, bounds.centroid(), worldNode});
     }
     if (prims.empty())
@@ -3566,17 +3564,38 @@ uint32_t World::BuildPageStaticBvhSubtree(WorldPage& page) {
     // primIndices slot range) and build its subtree in place.
     const uint32_t primBase = static_cast<uint32_t>(staticBvh_.primIndices.size());
     const uint32_t count = static_cast<uint32_t>(prims.size());
-    staticBvhPrims_.insert(staticBvhPrims_.end(), prims.begin(), prims.end());
-    staticBvh_.primIndices.resize(primBase + count);
-    for (uint32_t i = 0; i < count; ++i)
-        staticBvh_.primIndices[primBase + i] = primBase + i;
-    staticBvh_.nodes.reserve(staticBvh_.nodes.size() + count * 2);
-    const uint32_t root =
-        buildRecursive(staticBvh_, staticBvhPrims_, primBase, count, /*maxLeafSize=*/4);
-    staticBvh_.primToNode.resize(primBase + count);
-    for (uint32_t slot = primBase; slot < primBase + count; ++slot) {
-        const uint32_t primId = staticBvh_.primIndices[slot];
-        staticBvh_.primToNode[slot] = staticBvhPrims_[primId].node;
+    const uint32_t root = static_cast<uint32_t>(staticBvh_.nodes.size());
+    // Keep an adopted primary page in place. Both the builder and the
+    // refitter use page-local primitive IDs until publication below.
+    auto& tree = staticBvh_;
+    tree.primIndices.resize(primBase + count);
+    auto& baked = page.cookedStaticBvh;
+    if (hasBake && RefitStaticPage(baked, prims.data(), count,
+                                   localToPrim.data(), localToPrim.size())) {
+        std::copy(baked.primIndices.begin(), baked.primIndices.end(),
+                  tree.primIndices.begin() + primBase);
+        for (auto node : baked.nodes) {
+            if (node.isLeaf()) {
+                node.leftFirst += primBase;
+            } else {
+                node.leftFirst += root;
+                node.right += root;
+            }
+            tree.nodes.push_back(node);
+        }
+    } else {
+        for (uint32_t i = 0; i < count; ++i)
+            tree.primIndices[primBase + i] = i;
+        buildRecursive(tree, prims, primBase, count, /*maxLeafSize=*/4);
+    }
+    baked = {};
+    page.cookedStaticBvhStateHash = 0;
+    page.cookedStaticBvhNodeCount = 0;
+    tree.primToNode.resize(primBase + count);
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& id = tree.primIndices[primBase + i];
+        tree.primToNode[primBase + i] = prims[id].node;
+        id += primBase;
     }
     return root;
 }
@@ -3597,9 +3616,9 @@ bool World::AdoptCookedStaticBvh() {
     };
     if (staticBvhValid_)
         return false; // already cached this resolve cycle
-    // Single contributing cluster with an UNCONSUMED cooked tree (the
-    // section rides the pak's scene blob; multi-cluster/additive worlds
-    // rebuild - the per-cluster trees do not merge).
+    // Multiple pages use the per-page remap and refit path below.
+    if (pages.size() > 1)
+        return false;
     WorldPage* seed = nullptr;
     for (const MeshLocation& loc : meshLocations) {
         if (!loc.cluster || !loc.handle.valid())
@@ -3671,10 +3690,8 @@ bool World::AdoptCookedStaticBvh() {
     staticBvhValid_ = true;
     // The adopted cooked tree is a single balanced tree rooted at node 0;
     // register it as the ONE page subtree root so the multi-root traversal
-    // (StaticVisibilityMask) walks it. The first MergePage that grows the
-    // world discards it (see RebuildStaticBvh).
+    // (StaticVisibilityMask) walks it alongside later streamed pages.
     staticBvhPageRoots_.assign(1, 0);
-    staticBvhAdopted_ = true;
     std::fprintf(stderr,
                  "[World] adopted the cooked static-cull BVH (%u prims, %zu nodes)\n",
                  static_cast<uint32_t>(staticBvh_.primIndices.size()),
@@ -3714,22 +3731,12 @@ const ::tour::BvhTree& World::EnsureStaticBvh() const {
     return staticBvh_;
 }
 
-std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes, int planeCount) const {
+std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes,
+                                                 int planeCount,
+                                                 smvk::ThreadPool* workers) const {
     const ::tour::BvhTree& tree = EnsureStaticBvh();
     if (tree.nodes.empty() || tree.primIndices.empty() || !planes || planeCount <= 0)
         return {};
-    std::vector<int> slots;
-    slots.reserve(tree.primIndices.size());
-    // Traverse every page's subtree root: pages never share hierarchy, so
-    // the world cull is the union of the per-page subtrees' culls (the
-    // top-level "root" is the root list, not a single balancing node).
-    std::vector<int> rootSlots;
-    for (uint32_t root : staticBvhPageRoots_) {
-        if (root == UINT32_MAX)
-            continue;
-        ::tour::frustumCullBVH(tree, (int)root, planes, planeCount, rootSlots);
-        slots.insert(slots.end(), rootSlots.begin(), rootSlots.end());
-    }
     std::vector<uint8_t> mask(m_hierarchy.hierarchy.size(), 0);
     // Dynamic (non-static) nodes pass through: the caller sphere-tests
     // them per item. Static nodes default to culled; visible ones are
@@ -3738,13 +3745,12 @@ std::vector<uint8_t> World::StaticVisibilityMask(const glm::vec4* planes, int pl
         if (!::tour::IsStaticNode(m_hierarchy, (int)i))
             mask[i] = 1;
     }
-    for (int slot : slots) {
-        if (slot < 0 || (size_t)slot >= tree.primToNode.size())
-            continue;
-        const uint32_t node = tree.primToNode[(size_t)slot];
-        if (node < mask.size())
-            mask[node] = 1;
-    }
+    if (tree.primIndices.size() < kStaticCullParallelThreshold)
+        workers = nullptr;
+    auto intersects = [&](const Aabb& box) { return aabbInFrustum(planes, planeCount, box); };
+    if (!CullStaticForest(tree, staticBvhPageRoots_.data(), staticBvhPageRoots_.size(),
+                          workers, intersects, mask.data(), mask.size()))
+        return {};
     return mask;
 }
 

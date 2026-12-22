@@ -21,6 +21,8 @@
 #include <Engine/Renderer/gpu_scene_task_mesh_abi.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Rendergraph/renderer.h>
+#include <Engine/Utils/thread_pool.h>
+#include <memory>
 
 namespace tour {
 struct AppFrameContext;
@@ -40,6 +42,12 @@ static_assert(sizeof(DepthSkinTail) == 32,
 inline constexpr uint32_t kDepthSkinTailOffset = 208;
 
 struct ForwardPlusRenderer : public smvk::IFrameRenderer {
+    // Dedicated to synchronous visibility queries. Never queue behind
+    // streaming or field generation on the render thread.
+    std::unique_ptr<smvk::ThreadPool> cullWorkers;
+    bool triedCullWorkers = false;
+    smvk::ThreadPool* CullWorkers(size_t primitives);
+
     smvk::ForwardPlus* fp = nullptr; // owned by ViewportResources
     smvk::ForwardPlusDesc desc{};
     smvk::ShaderProgram prepassMaskedProgram{}; // main-owned, init-stable
