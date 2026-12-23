@@ -53,6 +53,7 @@
 // --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
+#include <Engine/Utils/staged_output.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -1717,29 +1718,21 @@ int Run(const PakArgs& c) {
         if (!args.shaderList.empty() && !PackShaderList(args.shaderList, writer))
             return 1;
         const std::vector<uint8_t> pak = writer.Finalize();
-        {
-            std::filesystem::path out(args.outPak);
-            std::error_code ec;
+        const std::filesystem::path out(args.outPak);
+        std::error_code ec;
+        if (!out.parent_path().empty())
             std::filesystem::create_directories(out.parent_path(), ec);
-            FILE* f = std::fopen(out.string().c_str(), "wb");
-            if (!f) {
-                tool::err() << "Cannot open output: " << args.outPak << std::endl;
-                return 1;
-            }
-            std::fwrite(pak.data(), 1, pak.size(), f);
-            std::fclose(f);
+        tour::io::StagedOutput output(out);
+        if (ec || pak.empty() || !output.Write(pak.data(), pak.size()) || !output.Close()) {
+            tool::err() << "Cannot write shader pak: " << args.outPak << std::endl;
+            return 1;
         }
-        tool::out() << "Packed " << writer.EntryCount()
-                    << " shader"
-                       " blob(s) ("
-                    << pak.size() << " B, compressed=" << writer.CompressedEntryCount() << ") -> "
-                    << args.outPak << "\n";
         // The self-check: re-open through the production reader (the
         // same CRC/TOC gate every runtime open runs). File-backed: read
         // only the header + footer + TOC, never the whole image.
         if (args.verify) {
             std::string verr;
-            auto reader = tour::PakReader::OpenFile(args.outPak, verr);
+            auto reader = tour::PakReader::OpenFile(output.Path().string(), verr);
             if (!reader) {
                 tool::err() << "Verify: ::tour::PakReader rejected: " << verr << std::endl;
                 return 1;
@@ -1748,6 +1741,15 @@ int Run(const PakArgs& c) {
                         << reader->BlobsOfKind(tour::PakAssetKind::Shader).size()
                         << " shader blob(s) read back OK\n";
         }
+        if (!output.Publish()) {
+            tool::err() << "Cannot publish shader pak: " << args.outPak << std::endl;
+            return 1;
+        }
+        tool::out() << "Packed " << writer.EntryCount()
+                    << " shader"
+                       " blob(s) ("
+                    << pak.size() << " B, compressed=" << writer.CompressedEntryCount() << ") -> "
+                    << args.outPak << "\n";
         return 0;
     }
 
