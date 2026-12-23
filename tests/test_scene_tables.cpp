@@ -144,7 +144,8 @@ int main() {
         ::tour::MarkAllRootsChanged(source);
         ::tour::recalculateGlobalTransforms(source);
         const char* path = "audit03_scene_double_roundtrip.bin";
-        ::tour::saveScene(path, source);
+    Check(!::tour::saveScene("", source), "scene v1: reject empty output");
+    Check(::tour::saveScene(path, source), "scene v1: publish output");
         ::tour::TransformHierarchy loaded;
         ::tour::loadScene(path, loaded);
         Check(loaded.hierarchy.size() == 2, "scene v1: node count");
