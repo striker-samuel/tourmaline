@@ -27,10 +27,31 @@ GpuTrace::Lane PassLane(std::string_view name) {
         name == "PlacementShadowCull" || name == "GpuSceneHierarchyShadow" ||
         name == "GPUSceneCascadeBuild" || name == "GpuSceneCascadeBuildFused")
         return GpuTrace::Shadows;
-    return GpuTrace::LaneCount;
+    if (name.starts_with("MainDepth") || name == "ForwardPlusDepth" || name == "OccluderDepth" ||
+        name == "GpuSceneDepth" || name == "GpuSceneTaskMeshDepth" ||
+        name == "GpuSceneTaskTemporalSeed" || name == "GpuSceneHizSeed" ||
+        name == "GpuSceneMeshletHizSeed")
+        return GpuTrace::Depth;
+    if (name.starts_with("Ssgi") || name.starts_with("GiVolume") || name.starts_with("GiProbe") ||
+        name.starts_with("Ddgi") || name.starts_with("Cortao"))
+        return GpuTrace::GI;
+    if (name.find("Cull") != std::string_view::npos || name.starts_with("GpuSceneHierarchy") ||
+        name.starts_with("GpuSceneLeaf") || name.starts_with("GpuSceneHiz") ||
+        name.starts_with("GfxHiz") || name.starts_with("Hzb") || name.starts_with("HiZ"))
+        return GpuTrace::Culling;
+    if (name.starts_with("Bloom") || name.starts_with("Tonemap") || name.starts_with("Dof") ||
+        name.starts_with("MotionBlur") || name.starts_with("Smaa") || name.starts_with("Taa") ||
+        name.starts_with("Dlss") || name.starts_with("DLSS") || name.starts_with("Exposure") ||
+        name.starts_with("GodRays") || name.starts_with("Distortion"))
+        return GpuTrace::Post;
+    return GpuTrace::Other;
 }
 
-constexpr GpuTrace::Sample Missing{-1.f, -1.f, -1.f, -1.f, -1.f};
+constexpr auto Missing = [] {
+    GpuTrace::Sample sample;
+    sample.fill(-1.f);
+    return sample;
+}();
 
 } // namespace
 
@@ -39,15 +60,24 @@ void GpuTrace::Push(const smvk::RetiredGpuTimings& timing) {
     sample = Missing;
     if (std::isfinite(timing.frameMs) && timing.frameMs >= 0)
         sample[Frame] = static_cast<float>(timing.frameMs);
-    // Fold repeated names and split passes like the Stats tab. Async work
-    // may overlap, so the frame lane always uses the independent query pair.
+    // The acquired span expires next frame. Reuse row storage on wrap and
+    // retain individual occurrences even when the lane combines them.
+    auto& rows = live_.passes[live_.next];
+    size_t count = 0;
     for (const auto& pass : timing.passes) {
         if (!pass.valid || !std::isfinite(pass.milliseconds) || pass.milliseconds < 0)
             continue;
         const auto lane = PassLane(pass.name);
-        if (lane != LaneCount)
-            sample[lane] = std::max(0.f, sample[lane]) + static_cast<float>(pass.milliseconds);
+        const float ms = static_cast<float>(pass.milliseconds);
+        sample[lane] = std::max(0.f, sample[lane]) + ms;
+        if (count == rows.size())
+            rows.emplace_back();
+        auto& row = rows[count++];
+        row.name = pass.name;
+        row.ms = ms;
+        row.lane = lane;
     }
+    rows.resize(count);
     live_.next = (live_.next + 1) % Capacity;
     live_.count = std::min(Capacity, live_.count + 1);
 }
@@ -57,6 +87,13 @@ const GpuTrace::Sample& GpuTrace::At(int column) const {
     if (column < Capacity - ring.count || column >= Capacity)
         return Missing;
     return ring.frames[(ring.next + column) % Capacity];
+}
+
+std::span<const GpuTrace::Pass> GpuTrace::SelectedPasses() const {
+    const auto& ring = History();
+    if (!ring.count)
+        return {};
+    return ring.passes[(ring.next + Index()) % Capacity];
 }
 
 void GpuTrace::Select(int column) {

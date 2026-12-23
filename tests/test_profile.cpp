@@ -69,6 +69,8 @@ void TestGpuTracePasses() {
     Check(s[Trace::Shadows] == 1.875f && s[Trace::Reflections] == 3.5f &&
               s[Trace::Volumetrics] == 1.75f,
           "trace.pass-families");
+    Check(s[Trace::Depth] == 10 && trace.SelectedPasses().size() == 13,
+          "trace.retain-repeats-skip-invalid");
     const smvk::GpuPassTiming partial[] = {{"Main", 0, true}, {"SSR", 1, false}};
     trace.Push({7, partial});
     Check(trace.At(Newest)[Trace::Main] == 0 && trace.At(Newest)[Trace::Reflections] < 0 &&
@@ -79,6 +81,37 @@ void TestGpuTracePasses() {
           "trace.no-stale-timings");
     trace.HoldPeak();
     Check(trace.Held() && trace.Index() == Newest - 2, "trace.peak-skips-gaps");
+}
+
+void TestGpuTraceDetails() {
+    Trace trace;
+    smvk::GpuPassTiming passes[] = {{"GpuSceneTaskMeshDepth", 2, true},
+                                    {"ForwardPlusCull", 1, true},
+                                    {"GfxHizSpd", .5, true},
+                                    {"SsgiHzb", .25, true},
+                                    {"BloomDown0", .5, true},
+                                    {"PlacementShadowCull", .125, true},
+                                    {"Custom", 3, true},
+                                    {"Custom", 1, true}};
+    trace.Push({6, passes});
+    passes[0].name = "reused";
+    const auto& s = trace.At(Newest);
+    Check(s[Trace::Depth] == 2 && s[Trace::Culling] == 1.5f && s[Trace::GI] == .25f &&
+              s[Trace::Post] == .5f && s[Trace::Shadows] == .125f && s[Trace::Other] == 4,
+          "trace.exclusive-categories-and-measured-other");
+    trace.Push({});
+    trace.HoldPeak();
+    for (int i = 0; i < Trace::Capacity; ++i)
+        trace.Push({});
+    const auto rows = trace.SelectedPasses();
+    Check(rows.size() == 8 && rows.front().name == "GpuSceneTaskMeshDepth" &&
+              rows.back().lane == Trace::Other && rows.back().ms == 1,
+          "trace.peak-owns-pass-names-after-wrap");
+    trace.Select(Newest);
+    Check(trace.SelectedPasses().empty(), "trace.scrub-to-gap");
+    trace.ToggleFreeze();
+    Check(trace.SelectedPasses().empty() && trace.At(Newest)[Trace::Other] < 0,
+          "trace.clear-reused-slot");
 }
 
 void TestGpuTraceFreeze() {
@@ -134,6 +167,10 @@ void TestGpuTraceUi() {
     Check(!trace.Held(), "trace.live-button");
     click(910, 500);
     Check(trace.Held() && trace.Index() == Newest - 1, "trace.scrub");
+    const int compactVertices = ImGui::GetDrawData()->TotalVtxCount;
+    click(880, 574);
+    draw(true);
+    Check(ImGui::GetDrawData()->TotalVtxCount > compactVertices, "trace.draw-pass-list");
     ImGui::DestroyContext();
 }
 
@@ -228,6 +265,7 @@ int main() {
     TestRingEviction();
     TestReEnableResets();
     TestGpuTracePasses();
+    TestGpuTraceDetails();
     TestGpuTraceFreeze();
     TestGpuTraceUi();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
