@@ -18141,10 +18141,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // Detect cuts at render cadence, before the temporal snapshots and
     // the frame uniforms read previous-view state. External camera drives
     // and explicit NotifyCameraCut() calls share this reset path.
-    const tour::CameraFramePose cameraPose{m_cameraPositioner.cameraPosition_,
-                                           m_cameraPositioner.getOrientation(),
-                                           m_sceneFovYDeg,
-                                           m_sceneNearClip};
+    const auto cameraPose = m_cameraPositioner.framePose(m_sceneFovYDeg, m_sceneNearClip);
     m_cameraCutThisFrame = m_cameraChanges.Observe(cameraPose) == tour::CameraChange::Cut;
     // Shadow-atlas invalidation on ANY visible camera motion (not just the
     // 45-degree/5-metre cut): the persistent cascade tiles are keyed to the

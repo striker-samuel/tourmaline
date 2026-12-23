@@ -154,7 +154,9 @@ void tour::CameraPositioner_FirstPerson::update(double deltaSeconds,
             moveSpeed_ = glm::normalize(moveSpeed_) * maxSpeed;
     }
 
-    cameraPosition_ += glm::dvec3(moveSpeed_) * deltaSeconds;
+    const glm::dvec3 displacement = glm::dvec3(moveSpeed_) * deltaSeconds;
+    cameraPosition_ += displacement;
+    integratedMotion_ += displacement;
 }
 
 glm::mat4 tour::CameraPositioner_FirstPerson::getViewMatrix() const {
