@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Utils/staged_output.h>
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
 
@@ -724,15 +725,9 @@ bool GiVolume::WriteFile(const std::string& path, std::string& err) const {
     std::vector<uint8_t> bytes;
     if (!WriteToMemory(bytes, err))
         return false;
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        err = "GiVolume: cannot open output " + path;
-        return false;
-    }
-    const size_t written = std::fwrite(bytes.data(), 1, bytes.size(), f);
-    std::fclose(f);
-    if (written != bytes.size()) {
-        err = "GiVolume: short write to " + path;
+    tour::io::StagedOutput output(path);
+    if (!output.Write(bytes.data(), bytes.size()) || !output.Publish()) {
+        err = "Failed to write or publish cubemap_volume output " + path;
         return false;
     }
     return true;
