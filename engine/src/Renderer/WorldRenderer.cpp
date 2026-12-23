@@ -12903,6 +12903,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     const auto& indices =
         world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                              tour::IteratorFlagBit_StaticVertexFmt);
+    uint32_t boundMaterial = UINT32_MAX;
     for (uint32_t index : indices) {
         if (draws >= f.maxDraws)
             break;
@@ -12940,26 +12941,31 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         if (glm::dot(delta, delta) > limit * limit ||
             !smvk::RenderViewIntersectsSphere(f.cullView, center, radius))
             continue;
-        const auto* mat = static_cast<const tour::World&>(world).GetMaterial(item.material);
-        if (!mat)
-            continue;
         if (CloseupDrawState(world, item.node, item.material, f.eye) ==
             ::tour::DitherCloseupState::Hidden)
             continue;
-        smvk::RasterSettings raster = mat->pipeline.raster;
-        if (raster.cullMode == smvk::CullMode::Back)
-            raster.cullMode = smvk::CullMode::Front;
-        else if (raster.cullMode == smvk::CullMode::Front)
-            raster.cullMode = smvk::CullMode::Back;
-        cmd.BindRenderPipeline(self->m_viewportResources.planarReflections.captureProgram,
-                               ::tour::Static,
-                               smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
-                                                   .writeEnable = true,
-                                                   .depthTestEnable = true},
-                               smvk::StencilSettings{},
-                               smvk::BlendSettings::Opaque(),
-                               smvk::MSAASettings::Count1(),
-                               raster);
+        // Draw items are material sorted. Only push constants and indexed
+        // draws intervene, so a run needs one lookup and one pipeline bind.
+        if (item.material != boundMaterial) {
+            const auto* mat = static_cast<const tour::World&>(world).GetMaterial(item.material);
+            if (!mat)
+                continue;
+            smvk::RasterSettings raster = mat->pipeline.raster;
+            if (raster.cullMode == smvk::CullMode::Back)
+                raster.cullMode = smvk::CullMode::Front;
+            else if (raster.cullMode == smvk::CullMode::Front)
+                raster.cullMode = smvk::CullMode::Back;
+            cmd.BindRenderPipeline(self->m_viewportResources.planarReflections.captureProgram,
+                                   ::tour::Static,
+                                   smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
+                                                       .writeEnable = true,
+                                                       .depthTestEnable = true},
+                                   smvk::StencilSettings{},
+                                   smvk::BlendSettings::Opaque(),
+                                   smvk::MSAASettings::Count1(),
+                                   raster);
+            boundMaterial = item.material;
+        }
         auto pc = f.pc;
         std::copy_n(glm::value_ptr(model), 16, pc.model);
         pc.materialId = item.material;
