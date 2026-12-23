@@ -120,6 +120,10 @@ static double s_benchUpdates = 0.0, s_benchPasses = 0.0, s_benchReadbacks = 0.0,
               s_benchRgResolveBuffers = 0.0, s_benchRgCompileHeap = 0.0,
               s_benchRgResolveViews = 0.0, s_benchRgSnapshotSync = 0.0,
               s_benchRgBarrierCompile = 0.0, s_benchRgRecord = 0.0, s_benchRgRecordFn = 0.0;
+static struct {
+    double terrain = 0, placement = 0, meshes = 0;
+    uint64_t captures = 0, visited = 0, surfaces = 0, binds = 0, maskedCaptures = 0;
+} s_benchPlanar;
 static double s_benchComputeSubmitMs = 0;
 static uint64_t s_benchComputePasses = 0, s_benchComputeSubmits = 0, s_benchAsyncRequests = 0;
 
@@ -12827,6 +12831,10 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     const auto& f = fc.rg->FrameData().Get<PlanarCaptureFrame>(pd.frameSlot);
     if (!self->m_world)
         return;
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double, std::milli>;
+    const bool measure = self->m_host.BenchMeasuring();
+    const auto begin = measure ? Clock::now() : Clock::time_point{};
     uint32_t draws = 0;
     auto& planar = self->m_viewportResources.planarReflections;
     if (self->m_passes.terrain && self->m_terrainEnabled && self->m_terrain.valid &&
@@ -12861,6 +12869,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             &planar.terrainNearProgram,
             &planar.terrainFarProgram);
     }
+    const auto terrainEnd = measure ? Clock::now() : Clock::time_point{};
     cmd.BindStaticVertexFmt();
     for (auto& binding : self->PlacementLayers()) {
         if (!f.reflectPlacement || binding.mirrorSlice == UINT32_MAX)
@@ -12886,6 +12895,12 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                      f.pc.mainRenderView,
                                      binding.mirrorSlice);
     }
+    const auto placementEnd = measure ? Clock::now() : Clock::time_point{};
+    if (measure) {
+        ++s_benchPlanar.captures;
+        s_benchPlanar.terrain += Ms(terrainEnd - begin).count();
+        s_benchPlanar.placement += Ms(placementEnd - terrainEnd).count();
+    }
     if (draws >= f.maxDraws)
         return;
 
@@ -12903,10 +12918,29 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     const auto& indices =
         world.ItemIndicesFor(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                              tour::IteratorFlagBit_StaticVertexFmt);
+    // Dense views hit the draw cap quickly. Only pay for a reflected BVH
+    // walk after a sparse prefix, with enough candidates left to amortize
+    // the node mask. Never trigger a lazy world rebuild on a record worker.
+    constexpr size_t probe = 512;
+    const uint32_t terrainDraws = draws;
+    uint32_t boundMaterial = UINT32_MAX;
+    uint32_t binds = 0;
+    size_t visited = 0;
+    std::vector<uint8_t> visible;
     for (uint32_t index : indices) {
         if (draws >= f.maxDraws)
             break;
+        if (visited == probe && indices.size() >= 8 * probe &&
+            draws - terrainDraws < (f.maxDraws - terrainDraws) / 8 &&
+            world.m_hierarchy.hierarchy.size() / 4 <= indices.size() && world.HasStaticBvh()) {
+            // Frozen nodes use LOD-union bounds. Dynamic nodes pass through
+            // to the original per-mesh tests. Keep material and budget order.
+            visible = world.StaticVisibilityMask(f.cullView.m_viewPlanes, 6);
+        }
+        ++visited;
         const auto& item = world.drawItems[index];
+        if (item.node < visible.size() && !visible[item.node])
+            continue;
         if (item.mesh >= world.meshLocations.size() ||
             item.material == tour::World::kInvalidIndex ||
             (!f.includeMasked && (item.flags & tour::IteratorFlagBit_Masked) != 0))
@@ -12940,26 +12974,32 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
         if (glm::dot(delta, delta) > limit * limit ||
             !smvk::RenderViewIntersectsSphere(f.cullView, center, radius))
             continue;
-        const auto* mat = static_cast<const tour::World&>(world).GetMaterial(item.material);
-        if (!mat)
-            continue;
         if (CloseupDrawState(world, item.node, item.material, f.eye) ==
             ::tour::DitherCloseupState::Hidden)
             continue;
-        smvk::RasterSettings raster = mat->pipeline.raster;
-        if (raster.cullMode == smvk::CullMode::Back)
-            raster.cullMode = smvk::CullMode::Front;
-        else if (raster.cullMode == smvk::CullMode::Front)
-            raster.cullMode = smvk::CullMode::Back;
-        cmd.BindRenderPipeline(self->m_viewportResources.planarReflections.captureProgram,
-                               ::tour::Static,
-                               smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
-                                                   .writeEnable = true,
-                                                   .depthTestEnable = true},
-                               smvk::StencilSettings{},
-                               smvk::BlendSettings::Opaque(),
-                               smvk::MSAASettings::Count1(),
-                               raster);
+        // Draw items are material sorted. Only push constants and indexed
+        // draws intervene, so a run needs one lookup and one pipeline bind.
+        if (item.material != boundMaterial) {
+            const auto* mat = static_cast<const tour::World&>(world).GetMaterial(item.material);
+            if (!mat)
+                continue;
+            smvk::RasterSettings raster = mat->pipeline.raster;
+            if (raster.cullMode == smvk::CullMode::Back)
+                raster.cullMode = smvk::CullMode::Front;
+            else if (raster.cullMode == smvk::CullMode::Front)
+                raster.cullMode = smvk::CullMode::Back;
+            cmd.BindRenderPipeline(self->m_viewportResources.planarReflections.captureProgram,
+                                   ::tour::Static,
+                                   smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
+                                                       .writeEnable = true,
+                                                       .depthTestEnable = true},
+                                   smvk::StencilSettings{},
+                                   smvk::BlendSettings::Opaque(),
+                                   smvk::MSAASettings::Count1(),
+                                   raster);
+            boundMaterial = item.material;
+            ++binds;
+        }
         auto pc = f.pc;
         std::copy_n(glm::value_ptr(model), 16, pc.model);
         pc.materialId = item.material;
@@ -12973,6 +13013,13 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             cmd.DrawIndexed(surface.indexCount, 1, surface.firstIndex, surface.baseVertex);
             ++draws;
         }
+    }
+    if (measure) {
+        s_benchPlanar.meshes += Ms(Clock::now() - placementEnd).count();
+        s_benchPlanar.visited += visited;
+        s_benchPlanar.surfaces += draws - terrainDraws;
+        s_benchPlanar.binds += binds;
+        s_benchPlanar.maskedCaptures += !visible.empty();
     }
 }
 
@@ -15682,6 +15729,18 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                     : "(off)");
         }
         const double n = (double)m_host.GetFrameBudget(); // this render already accumulated
+        if (s_benchPlanar.captures) {
+            const double captures = static_cast<double>(s_benchPlanar.captures);
+            std::printf("[perf] planar record CPU per capture terrain %.4f ms placement %.4f ms "
+                        "meshes %.4f ms | visited %.1f mesh surfaces %.1f binds %.1f BVH %.1f%%\n",
+                        s_benchPlanar.terrain / captures,
+                        s_benchPlanar.placement / captures,
+                        s_benchPlanar.meshes / captures,
+                        s_benchPlanar.visited / captures,
+                        s_benchPlanar.surfaces / captures,
+                        s_benchPlanar.binds / captures,
+                        100.0 * s_benchPlanar.maskedCaptures / captures);
+        }
         std::printf("[perf] phases updates %.3f ms (u/l/m %.3f + stream %.3f + fp %.3f [gen %.3f "
                     "up %.3f ds %.3f]) passes %.3f ms (preA %.3f preB %.3f preC %.3f postMain "
                     "%.3f) readbacks %.3f ms ui %.3f ms execute %.3f ms (desc %.3f + graph %.3f)\n",
