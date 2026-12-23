@@ -1850,15 +1850,22 @@ bool LoadTourFromString(const std::string& text,
                         // more numeric tokens when present; a following flag
                         // (-s/-enabled/...) is never a rotation value.
                         if (i + 1 < toks.size()) {
-                            const auto& first = toks[i + 1];
+                            // The tokeniser leaves the trailing ';' attached to the
+                            // final token (e.g. "-resident;"), so strip it before
+                            // deciding whether the next token is a flag or a numeric
+                            // rotation component.
+                            std::string first = toks[i + 1];
+                            if (!first.empty() && first.back() == ';')
+                                first.pop_back();
                             const bool flag = first == "-s" || first == "-enabled" ||
                                               first == "-resident" || first == "-instance" ||
                                               first == "-guid" || first == "-name" ||
                                               first == "-p" || first == "-n" || first == "-t";
-                            if (!flag && first != ";") {
+                            if (!flag && !first.empty()) {
                                 if (!component(r.rotate.x) || !component(r.rotate.y) ||
                                     !component(r.rotate.z)) {
-                                    err = "line " + std::to_string(lineNo) + ": bad source rotation";
+                                    err =
+                                        "line " + std::to_string(lineNo) + ": bad source rotation";
                                     return false;
                                 }
                                 r.hasRotate = true;
