@@ -556,6 +556,75 @@ the same bytes. Capture runtime updates at publication boundaries. A GPU-produce
 range needs an equivalent CPU producer from replayable inputs. A readback is
 useful for diagnosis and cannot be the only way to regenerate a world.
 
+## Manual task and mesh shader step
+
+Let the author explicitly attach a pair of HLSL entry points to a range.
+The DSL only wires the inputs and schedules the draw. The author writes the
+payload, culling, amplification, mesh topology and vertex attributes. No
+automatic stage selection, code generation or general shader abstraction is
+required for this step.
+
+Proposed syntax for drawing up to eight blades per selected point
+
+```text
+step draw_grass : task_mesh {
+    points      = cloud.range(first, count)
+    task        = "grass.task.hlsl" :: mainAS
+    mesh        = "grass.mesh.hlsl" :: mainMS
+    task_groups = (points.count, 1, 1)
+    material    = grass
+}
+```
+
+Here the author chooses one task group per parent. The engine binds the
+declared read-only range and view inputs, checks the dispatch dimensions and
+skips an empty draw. The task shader reads the parent at the group index
+relative to the bound slice. It decides how many mesh groups to launch.
+For example, the following is author-written task shader code assuming a
+project header defines the payload, range access and visibility helpers.
+
+```hlsl
+groupshared GrassPayload payload;
+
+[numthreads(32, 1, 1)]
+void mainAS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    if (lane == 0) {
+        Point p = LoadPoint(group.x);
+        payload.parent = group.x;
+        payload.count = Visible(p) ? p.copies : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    DispatchMesh(payload.count, 1u, 1u, payload);
+}
+```
+
+Validate the authored eight-child bound before drawing. The mesh entry
+receives the same payload layout, loads the parent and uses its local mesh
+group index as the child ordinal. It can emit a blade with four vertices
+and two triangles. To pack several blades per mesh group, change the HLSL
+and dispatch math directly. The graph connection stays the same.
+
+Follow the existing [task](../../engine/shaders/gpu_scene_meshlet.task.hlsl)
+and [mesh](../../engine/shaders/gpu_scene_meshlet.mesh.hlsl) entry conventions
+and [geometry path](../gpu_scene_geometry_paths.md) capability checks. Validate
+payload compatibility, resource declarations, mesh outputs and material/pass
+interfaces at pipeline creation. A required unsupported step reports an error
+unless the author supplies an explicit alternative. Never silently substitute
+another generator.
+
+**CPU replay boundary.** Persistent children, identities, transforms and
+gameplay data must have a CPU implementation. Keep those rules upstream or
+supply a matching CPU function and exact comparison fixtures for custom
+amplification. Arbitrary HLSL cannot be replayed automatically. View culling
+and raster-only triangles may stay in the shaders. When another stage needs
+the generated records later, explicitly write a buffer in a separate CPU or
+compute step. The task payload is local to the draw.
+
+Test zero, one and eight children, a nonzero slice offset, a rejected
+over-limit input, an invisible parent and a mismatched payload. Check that
+changing the view never changes persistent child IDs or population counts.
+
 ## Candidate features and noise experiments
 
 Keep the existing seeded quintic value noise unchanged. New algorithms get
