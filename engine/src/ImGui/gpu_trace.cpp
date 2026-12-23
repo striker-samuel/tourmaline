@@ -37,11 +37,16 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
     const float width = px(164) + graphW + pad;
     const float body = graphH + (LaneCount - 1) * row;
     const float extra = interactive ? px(25) : (Held() ? px(19) : 0.f);
-    const ImVec2 size(width, body + 2 * pad + extra);
+    const float compactHeight = body + 2 * pad + extra;
     // Stay clear of the right-hand settings panel and the optional histogram.
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float side = sidebarOpen && display.x >= width + 508.f ? 488.f : 0.f;
     const float bottom = FrameHistogramEnabled() ? 76.f : 0.f;
+    const float available = display.y - bottom - compactHeight - 20.f;
+    const float details = interactive && showPasses_ && available >= px(72)
+                              ? (std::min)(available, px(220))
+                              : 0.f;
+    const ImVec2 size(width, compactHeight + details);
     ImGui::SetNextWindowPos(
         {display.x - side - 10.f, display.y - bottom - 10.f}, ImGuiCond_Always, {1, 1});
     ImGui::SetNextWindowSize(size);
@@ -80,6 +85,9 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
                 if (ImGui::IsKeyPressed(ImGuiKey_RightArrow))
                     Select(Index() + 1);
             }
+            ImGui::SetCursorScreenPos({gx + graphW - px(156), footer});
+            if (ImGui::Button(showPasses_ ? "Less" : "Passes", {px(59), px(21)}))
+                showPasses_ = !showPasses_;
             ImGui::SetCursorScreenPos({gx + graphW - px(95), footer});
             if (ImGui::Button("Peak", {px(45), px(21)}))
                 HoldPeak();
@@ -95,7 +103,8 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
             if (Valid(now[j]) && now[j] > 0 && (!largest || now[j] > now[largest]))
                 largest = j;
         constexpr const char* labels[LaneCount] = {
-            "GPU frame", "Main", "Shadows", "Reflections", "Volumetrics"};
+            "GPU frame", "Main", "Shadows", "Reflections", "Volumetrics",
+            "Depth", "Cull / Hi-Z", "GI / AO", "Post FX", "Other"};
         const float ceiling = budget * 1.5f;
         const auto x = [&](int i) { return gx + (i + .5f) * pitch; };
         const auto y = [&](float ms) {
@@ -177,7 +186,7 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
             const float ty = footer + (interactive ? px(2) : 0);
             const int age = Capacity - 1 - Index();
             if (Held() && age)
-                std::snprintf(text, sizeof(text), "%d frame%s ago", age, age == 1 ? "" : "s");
+                std::snprintf(text, sizeof(text), "-%d frames", age);
             else if (Held())
                 std::snprintf(text, sizeof(text), "Held");
             else
@@ -189,10 +198,41 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
                               "%.2f ms %s",
                               std::abs(now[Frame] - budget),
                               now[Frame] > budget ? "over" : "under");
-                dl->AddText({left + px(124), ty}, color(now[Frame]), text);
+                dl->AddText({left + px(88), ty}, color(now[Frame]), text);
             } else {
-                dl->AddText({left + px(124), ty}, dim, "No timestamp");
+                dl->AddText({left + px(88), ty}, dim, "No timestamp");
             }
+        }
+        if (details > 0) {
+            ImGui::SetCursorScreenPos({left, pos.y + compactHeight});
+            if (ImGui::SmallButton(slowestFirst_ ? "Slowest first" : "Pass order"))
+                slowestFirst_ = !slowestFirst_;
+            ImGui::SameLine();
+            ImGui::TextDisabled("GPU passes can overlap");
+            ImGui::SetCursorPosX(pad);
+            if (ImGui::BeginChild("PassList", {width - 2 * pad, -pad})) {
+                const auto passes = SelectedPasses();
+                std::vector<const Pass*> rows;
+                rows.reserve(passes.size());
+                for (const auto& pass : passes)
+                    rows.push_back(&pass);
+                if (slowestFirst_)
+                    std::stable_sort(rows.begin(), rows.end(), [](const Pass* a, const Pass* b) {
+                        return a->ms > b->ms;
+                    });
+                if (rows.empty())
+                    ImGui::TextDisabled("No pass timestamps");
+                for (const auto* pass : rows) {
+                    ImGui::Text("%6.2f ms", pass->ms);
+                    ImGui::SameLine(px(82));
+                    ImGui::TextDisabled("%s", labels[pass->lane]);
+                    ImGui::SameLine(px(172));
+                    ImGui::TextUnformatted(pass->name.c_str());
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", pass->name.c_str());
+                }
+            }
+            ImGui::EndChild();
         }
     }
     ImGui::End();
