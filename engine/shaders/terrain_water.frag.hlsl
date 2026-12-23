@@ -822,8 +822,14 @@ float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec 
             across += frame.invViewportSize * transverse * (1.f - contact)
                     * (min(14.f, .007f * focalPixels) * roughSea * lateral / (lateral + .0042f));
             stride += min(6.f, .0029f * focalPixels) * scatter;
-            float4 mirror = WaterMirror(slot, tap, stepUV * ((stride + 2.25f * cone) * (1.0f - contact)), across);
-            // The clipped half-resolution mirror can miss the first strip of
+            // At full contact all seven taps coincide. Use one fetch and
+            // keep the extra shore lookup below for uncovered geometry.
+            float4 mirror;
+            [branch] if (contact >= 1.f)
+                mirror = textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], tap, 0);
+            else
+                mirror = WaterMirror(slot, tap, stepUV * ((stride + 2.25f * cone) * (1.0f - contact)), across);
+            // The clipped reduced-resolution mirror can miss the first strip of
             // shore, exposing sky or a more distant hillside. At grazing angles
             // a single water pixel spans many metres, so use its footprint.
             [branch]
@@ -831,8 +837,11 @@ float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec 
             {
                 // Step 1.5 mirror texels into the reflection along projected
                 // world down. Normalize in pixels to handle aspect and roll.
+                uint mirrorWidth, mirrorHeight;
+                textures[NonUniformResourceIndex(slot)].GetDimensions(mirrorWidth, mirrorHeight);
+                float2 mirrorStep = axis / float2(mirrorWidth, mirrorHeight);
                 float4 shore = textures[NonUniformResourceIndex(slot)].SampleLevel(
-                    samplers[2], saturate(tap + 3.0f * stepUV), 0);
+                    samplers[2], saturate(tap + 1.5f * mirrorStep), 0);
                 // Premultiplied "over" preserves the original tap wherever
                 // the extra sample finds no geometry.
                 mirror += contact * (shore - saturate(shore.a) * mirror);
