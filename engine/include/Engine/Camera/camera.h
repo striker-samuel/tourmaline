@@ -75,6 +75,8 @@ struct CameraFramePose {
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
     float fovYDegrees = 45.0f;
     float nearClip = 0.01f;
+    // Cumulative displacement from input updates, sampled at render cadence.
+    glm::dvec3 integratedMotion{0.0};
 };
 
 class CameraChangeTracker {
@@ -84,9 +86,13 @@ class CameraChangeTracker {
     }
 
     [[nodiscard]] CameraChange Observe(const CameraFramePose& pose) {
+        // Fast flight can cover many metres per frame. Apply the teleport
+        // threshold only to displacement outside the input integrator.
+        const auto travel = pose.integratedMotion - previous_.integratedMotion;
+        const auto jump = (pose.position - previous_.position) - travel;
         // Quaternion sign does not change orientation. Compare the shortest
         // rotation, not Euler components (which wrap at 180/360 degrees).
-        const bool jumped = valid_ && (glm::distance(pose.position, previous_.position) > 5.0f ||
+        const bool jumped = valid_ && (glm::length(jump) > 5.0 ||
                                        glm::abs(glm::dot(glm::normalize(pose.orientation),
                                                          glm::normalize(previous_.orientation))) <
                                            0.9238795f || // 45 degrees
@@ -146,6 +152,9 @@ class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
     CameraPositioner_FirstPerson(const glm::dvec3& pos,
                                  const glm::dvec3& target,
                                  const glm::vec3& up);
+    [[nodiscard]] CameraFramePose framePose(float fovYDegrees, float nearClip) const {
+        return {cameraPosition_, getOrientation(), fovYDegrees, nearClip, integratedMotion_};
+    }
     void update(double deltaSeconds, const glm::vec2& mousePos, bool mousePressed);
 
     virtual glm::mat4 getViewMatrix() const override;
@@ -210,6 +219,9 @@ class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
     glm::dvec3 starting_pos{0.0};
     glm::quat starting_cameraOrientation;
     glm::vec3 starting_up;
+
+  private:
+    glm::dvec3 integratedMotion_{0.0};
 };
 
 } // namespace tour
