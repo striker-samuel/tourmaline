@@ -320,7 +320,7 @@ the right parameter mapping. Start with one additional pipeline, cap the pilot a
 eight additional shapes per target, and publish build time, bytes and hit rate
 before raising it. Rank by measured total scatter time saved across activations.
 
-### Failure and lifetime rules
+### Renderer responsibilities on failure and resource retirement
 
 - A valid program with no specialization, a missing module, incompatible layout,
   failed pipeline or disabled feature uses a certified generic GPU path or CPU.
@@ -372,8 +372,8 @@ the corresponding language, storage and reference backend support first.
   the pilot. For a future ABI, point to a versioned table from a typed parameter
   record. Use buffer device addresses for buffers and existing bindless indices
   for images. No descriptor per graph edge. Validate type, alignment, ranges,
-  residency and required slots before recording. Declare every transitive read
-  to the render graph. Retain the backing resources through the flight fence.
+  residency and required slots before recording. Report transitive reads in the
+  usage list. The renderer retains the backing resources through the flight fence.
   Check reflected offsets and strides against C++ on every target.
 - **Registers.** Count scalar lanes, so a float3 costs three virtual values.
   Compute last uses, release dead lanes, reuse slots and compare legal schedules
@@ -515,10 +515,9 @@ invalidate the entire dependent layer.
   Reject out-of-range reads and invalid subviews. Never clamp or wrap them.
 - **Lowering.** A slice changes metadata and can share the backing binding.
   A filter can export a stable index list referencing the frozen source.
-  Materialize records only when a consumer requires them. Track the backing
-  allocation, index list and count as render-graph reads, with producer barriers
-  and retirement through the last consumer. A range retained across frames
-  owns a lease on its input revision or a materialized copy.
+  Materialize records only when a consumer requires them. Report reads of
+  the backing allocation, index list and count. The host retains the referenced
+  revision or a materialized copy for ranges that survive across frames.
 - **Budgets.** Charge distinct backing views, count/index buffers, scan scratch,
   maximum output records and bytes separately from scalar registers. Resolve
   logical handles to CPU spans or device addresses at execution. Never save a
@@ -556,10 +555,74 @@ the same bytes. Capture runtime updates at publication boundaries. A GPU-produce
 range needs an equivalent CPU producer from replayable inputs. A readback is
 useful for diagnosis and cannot be the only way to regenerate a world.
 
+## Inspecting resource usage without scheduling work
+
+The DSL describes data flow. The compiler exposes read-only resource usage
+per step. The host can inspect it before recording work, even in a CPU-only
+tool. This metadata query requires no GPU readback, queue submission or wait.
+There are no DSL commands for barriers, fences, queues or resource retirement.
+
+Proposed host-side interface with logical IDs local to a compiled program
+
+```cpp
+enum class UseKind { Read, Write, ReadWrite, Sample, IndirectArguments };
+enum class Consumer { Cpu, Compute, Task, Mesh, Fragment, DrawIndirect };
+
+struct ByteRange {
+    uint64_t offset;
+    uint64_t size;
+};
+
+struct ResourceUse {
+    uint32_t stepId;
+    uint32_t bindingId;
+    Consumer consumer;
+    UseKind use;
+    std::optional<ByteRange> bytes; // absent means the entire bound view
+};
+
+std::span<const ResourceUse> CompiledProgram::Uses(uint32_t stepId) const;
+```
+
+The program owns the returned metadata. A separate binding table maps each
+binding to the resource, view and revision for one execution. Known byte ranges
+are relative to that view. Resolve runtime slices against the frozen binding
+snapshot. For GPU-produced counts, report the full possible range and the
+count buffer as a separate input. Never stall to discover tighter bounds.
+An empty range is distinct from an unknown one.
+
+Example for a filter that exports indices into a point cloud. Here the task
+payload carries the source index and the mesh shader fetches the point again.
+
+| Step | Consumer | Binding | Use |
+| --- | --- | --- | --- |
+| Filter | Compute | Cloud slice | Read |
+| Filter | Compute | Selected indices | Write |
+| Filter | Compute | Draw arguments | Write |
+| Draw grass | DrawIndirect | Draw arguments | IndirectArguments |
+| Draw grass | Task | Selected indices | Read |
+| Draw grass | Task | Cloud slice | Read |
+| Draw grass | Mesh | Cloud slice | Read |
+
+Infer usage from typed operations. For handwritten HLSL, use reflected bindings
+where possible and require resource declarations for hidden address-table or
+bindless accesses. Include every reachable backing resource. Reject unresolved
+bindings and writes through read-only views. A runtime-modifiable buffer can
+still be read-only for a particular step.
+
+The renderer adapter resolves aliases and translates these records into
+[render graph](../../engine/include/Engine/Rendergraph/rendergraph.h)
+`AddBufferHint` and `AddImageHint` calls, following the existing
+[scatter pass](../../engine/include/Engine/Rendergraph/placement_pass.h).
+Keep physical handles, stage/access masks and resolved `PassUsage` in the
+renderer. Let the graph and resource owners handle ordering, barriers and
+lifetime. Track the whole allocation when the graph cannot distinguish slices.
+Workgroup coordination inside handwritten HLSL remains shader-local.
+
 ## Manual task and mesh shader step
 
 Let the author explicitly attach a pair of HLSL entry points to a range.
-The DSL only wires the inputs and schedules the draw. The author writes the
+The DSL connects the inputs. The renderer schedules the draw. The author writes the
 payload, culling, amplification, mesh topology and vertex attributes. No
 automatic stage selection, code generation or general shader abstraction is
 required for this step.
@@ -673,6 +736,7 @@ accept bit and identity before atomic append. Disable it for timing.
 
 | Gate | Required evidence |
 | --- | --- |
+| Resource usage | Inspect usage without a device. Check direct and indirect draws, hidden references, aliasing slices, runtime counts and read-only violations. Compare resolved graph hints with expected consumers. Verify that changing a binding revision leaves compiled usage metadata intact. |
 | Discrete inputs | Compare full views with adjacent slices, empty and last-element slices, padded strides, bad alignment, invalid lengths, count overflow and mismatched zip inputs. Vary constant and runtime sources independently of the selection window. Verify an in-flight edit preserves the old snapshot. |
 | Amplification | Check fixed repeat, zero counts, [2, 0, 3], maximum and over-limit counts, duplicate keys, reordered parents and split dispatches. Require exact CPU/GPU child IDs and canonical bytes, including after edits and capacity retries. |
 | Compiler | Table-driven coverage of all 18 existing ops, dead nodes, shared DAGs, non-final outputs, 1/64/65 instructions, invalid forward references, missing channels and nonfinite parameters. Identical descriptors across repeat cooks. Force hash collisions and check full equality. |
