@@ -393,6 +393,22 @@ void TestMeshEntitiesAndAnimators() {
         Check(std::abs(t.y - 0.25f) < 1e-3f, "anim.crossfade-blend");
     }
 
+    anim.Play(clip, false);
+    w.Update(1.25f);
+    Check(!anim.Playing() &&
+              std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 2.0f) < 1e-4f,
+          "anim.one-shot-endpoint");
+    anim.Play(tour::Clip{}, false);
+    w.Update(0.1f);
+    Check(!anim.Playing(), "anim.empty-one-shot-retires");
+    anim.Play(clip, true);
+    anim.SetSpeed(1e20f);
+    w.Update(1.0f);
+    anim.SetSpeed(1.0f);
+    w.Update(0.25f);
+    Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 0.5f) < 1e-4f,
+          "anim.large-wrap-resumes");
+
     // DestroyMesh: the ATTACHED animator dies with the entity (the
     // Kill() contract) + the cluster's claim clears.
     const AnimatorHandle animHandle = anim.handle();
