@@ -7,6 +7,73 @@ HLSL only if real activation traces justify maintaining a compiler. Keep the cur
 interpreter available throughout. This document proposes experiments and release
 criteria. No timings below are measurements.
 
+## Implementation status and integrator checks
+
+The pilot implements an in-memory CPU snapshot, a field schedule and an
+opt-in GPU experiment. **No GPU path is certified for exact CPU replication.**
+The rest of this document describes the target contract and rollout gates.
+
+- [PlacementFieldPlan](../../engine/include/Engine/Placement/placement_field_plan.h)
+  validates the current instruction set, walks dependencies from acceptIndex,
+  reuses temporary slots and reports input requirements. A budget limits
+  eligibility. It cannot change a rule's result.
+- [PlacementReplay](../../engine/include/Engine/Placement/placement_replay.h)
+  owns a copy of the resolved layer and tile. Supply the actual harvested
+  domain, halo and mask. Keep source data stable during Capture. Run the
+  original SSA and scheduled CPU evaluators on that same snapshot. They
+  share primitive arithmetic. Each run returns sorted instances, full IDs
+  and canonical little-endian PLR1 bytes. Only the result is encoded.
+  The input snapshot is currently in memory.
+- Set `PlacementWorldRuntime::fieldMode` before Create to Baseline, Schedule,
+  DirectMask or Combined from `PlacementFieldMode`. Start fresh per arm.
+  Baseline remains the default. These are uniform branches in one heightfield
+  shader. DirectMask reads the selected channel from instruction 0 for one-mask, one-prototype rules. Schedule
+  defers unneeded terrain inputs. Ineligible cases retain the interpreter.
+  The pilot does not generate per-graph HLSL or change the push layout.
+
+Example for an ordinary resolved CPU binding
+
+```cpp
+auto snapshot = tour::PlacementReplay::Capture(layer, tile);
+if (!snapshot)
+    throw std::runtime_error("invalid placement replay input");
+auto expected = snapshot->Run();
+auto actual = snapshot->Run(tour::PlacementReplay::Backend::Scheduled);
+if (actual.bytes != expected.bytes)
+    throw std::runtime_error("scheduled placement changed the tile");
+```
+
+Build from a configured tree. The first two test executables do not link the
+renderer. For a machine without the project build dependencies, the same CPU
+sources can be built directly from a checkout with the GLM submodule present.
+
+```sh
+c++ -std=c++20 -Iengine/include tests/test_placement_field_plan.cpp -o plan-test
+./plan-test
+c++ -std=c++20 -fno-fast-math -ffp-contract=off -Iengine/include -Iexternal/glm \
+  tests/test_placement_replay.cpp engine/src/Placement/placement_ids.cpp \
+  engine/src/Placement/placement_domain.cpp engine/src/Placement/placement_eval.cpp \
+  engine/src/Placement/placement_prototype.cpp engine/src/Placement/placement_tile.cpp \
+  -o replay-test
+./replay-test
+```
+
+Rebuild the heightfield shader and confirm the executable loads that SPIR-V.
+A stale shader can ignore new push bits. Run the usual device suite, then
+run `PlacementGpuTests --strict-replay` from its normal build directory.
+The new single-mask fixture checks dispatch flags and compares all four arms
+byte-for-byte against GPU baseline. The strict switch additionally compares
+each arm with CPU bytes and prints the first differing offset. The PLR1
+header occupies 20 bytes, followed by 64 bytes per row (ID, prototype,
+candidate, position, quaternion and scale). A strict failure blocks rollout.
+Record compiler flags, device, driver and the first mismatch. Confirm actual
+branch execution in a shader capture before interpreting timing results.
+
+Remaining work includes portable snapshot files, cross-architecture arithmetic,
+canopy and override replay, automatic CPU recovery, deterministic production
+overflow handling, device qualification and real performance measurements.
+Readback validation rejects overflow. It does not repair production tiles.
+
 ## What changes for a player?
 
 A camera crossing a tile boundary can trigger thousands of evaluations of the
@@ -431,8 +498,139 @@ screenshots cannot waive an identity mismatch.
 Example after configuring a Release tree with tests and matching shaders
 
 ```sh
+cmake --build out/build/x64-Release --target PlacementFieldPlanTests PlacementReplayTests
 cmake --build out/build/x64-Release --target PlacementTests PlacementGpuTests Benchmark
-ctest --test-dir out/build/x64-Release -C Release -R '^placement_tests$' --output-on-failure
+ctest --test-dir out/build/x64-Release -C Release -R '^placement_(field_plan_|replay_)?tests --output-on-failure
+ctest --test-dir out/build/x64-Release -C Release -R '^placement_gpu_tests$' --output-on-failure
+```
+
+The device suite needs a real Vulkan context and display. Record skips explicitly.
+A headless CPU pass alone cannot qualify a variant.
+
+## Benchmark protocol
+
+Measure CPU-only scalar, optimized single-thread and worker-pool replay alongside
+the GPU arms. Report core count, ISA, worker count, tiles/s, p95 tile time,
+peak memory, input decoding, sorting and upload time for CPU-generated tiles.
+Exercise a forced GPU-to-CPU transition mid-route. Include any sidecar, stable
+compaction and publication costs in end-to-end results. Compare speedups only
+between runs producing identical canonical bytes. Report a nonconforming legacy
+baseline separately. Set CPU throughput and memory budgets for the target
+server and client before testing. Missing a budget calls for optimization,
+never reduced parity.
+
+### Isolate the source of any gain
+
+Run a two-by-two experiment on the same eligible graphs. Keep seed, terrain,
+candidate order, acceptance and output buffers fixed. Verify actual shader code
+and selected path. An optimizer may already eliminate some work.
+
+| Arm | Evaluator | Terrain sampling |
+| --- | --- | --- |
+| A | Existing interpreter | Existing order |
+| B | Interpreter | Dependency-aware |
+| C | Straight-line shader | Existing order |
+| D | Straight-line shader | Dependency-aware |
+
+Compare B/A for scheduling, C/A for code generation and D/B for the incremental
+value of compiling after scheduling. Report D/A for the combined result. If B
+captures the gain, stop there. Test profile and group size changes in a separate
+sweep. Keep baseline A unchanged as a historical control. If it fails strict parity,
+repeat A through D with the same certified arithmetic and publication path
+before making performance decisions.
+
+### Workloads
+
+1. **Kernel isolation.** Reuse the GPU test fixture with real input buffers,
+   reset counts outside timed scatter and use GPU timestamps around batches
+   large enough to exceed timer resolution. Vary mask coverage 0/25/50/100%,
+   clustered versus random acceptance, 1/4/8 prototypes, and 1/8/32/64 live
+   instructions with both chains and wide DAGs. Include the compound meadow,
+   mask-only and noise-heavy rules. Count real accepts and avoid overflow.
+2. **Activation and traversal.** Replay a fixed sequence of tile interests,
+   including initial fill, a steady border crossing, teleport beyond capacity,
+   return and a mask edit. Hold slot budget and activation tokens constant.
+   Record request-to-ready time, pending queue, canceled work and final tile set.
+   Include CPU harvest, upload bytes, scatter, spacing and end-to-end frame time.
+   Use the grass sample directly and a verified Bistro terrain workload. A
+   generic Bistro camera may never activate this layer.
+3. **Resident control.** Hold the camera after settlement. Verify zero new
+   activations and measure cull, draw and frame cost. Exclude these frames from
+   scatter throughput. Include them in a separately labeled full-route result.
+4. **Edit and variant stress.** Alternate values on one shape, then alternate
+   shapes beyond the variant budget. Track pipeline creations, cache hits,
+   fallback counts, memory high-water mark, cooked bytes and time to first
+   correct tile. Value-only changes should create zero new shader shapes.
+
+The scripted traversal and per-candidate capture above are
+proposed additions. The [existing harness](../../benchmarks/README.md) provides
+fixed-camera replay. Export a verified placement scenario from App, review its
+catalog entry and confirm nonzero activations in the intended window. Build
+the dedicated Benchmark host with matching cooked data. Example shell template
+after setting SCENARIO to that entry and ARM to the build label
+
+```sh
+python tools/perf_harness.py list
+python tools/perf_harness.py bench --scenario "$SCENARIO" \
+  --exe out/build/x64-Release/Benchmark --repeat 5 \
+  --env TOURMALINE_BENCH_OUTPUT=3840x2160 \
+  --env TOURMALINE_RENDER_SCALE=0.75 --output "out/perf/$ARM"
+```
+
+Use matched build defaults for harness comparisons. Its compare command rejects
+different environment pins. If using a backend override, analyze explicitly
+paired raw captures with the override as the only intended difference. Verify
+2880x1620 internal and 3840x2160 output from the log and record the scaler.
+The sample executable and scripted fixture need their own runs.
+
+### Measurement discipline and decision rule
+
+- Keep the shared Vulkan pipeline cache enabled and the directory consistent.
+  Separate first real use from saved-cache repeats. No dummy work or per-pass
+  preload. Measure pipeline creation on the CPU as well as dispatch on the GPU.
+- Pin commits, shader flags, assets, device, driver, clocks/power policy, view,
+  seeds, frame budget and background load. Alternate arm order across at least
+  five paired runs. Repeat noisy results with more independent runs. Archive
+  raw timestamps, manifests and logs. Profile counters separately from clean
+  runs. Avoid blocking readbacks and validation layers in performance runs.
+- Report median per-run average frame time as the harness does. Derive p95/p99
+  from raw frame or activation samples separately. Collect at least 1,000 events
+  per arm for p99, show sample counts and worst hitches. Bootstrap paired
+  differences by run, never treat neighboring frames as independent trials.
+  Include absolute milliseconds and 95% intervals. If inconclusive, collect more.
+- Compute scatter ns/candidate as summed scatter GPU ns divided by submitted
+  candidates. Also report accepted count, GPU ms per activated tile and total
+  route time. Do not sum overlapping queue durations into frame time. Reject
+  comparisons with different completed work, fallback contamination or overflow.
+- **Proposed pilot gate.** Require all correctness checks, at least 10% median
+  scatter improvement over A on the target workload and at least 5% lower p95
+  activation latency there. Require intervals excluding zero gain. Block rollout
+  for over 2% regression in resident median frame time or traversal p99, or a new
+  first-use hitch above the agreed frame budget. Set that budget before running.
+  Require D to beat B by another 5% in scatter to fund general code generation.
+  Treat uncertain regressions as unresolved. Keep wins scoped to tested devices.
+
+Publish one row per workload, arm and device with run count, active variant,
+coverage, candidates, accepted, scatter ns/candidate, activation p95, frame
+median/p99, first-use ms, registers, scratch bytes, pipeline count, artifact
+size and verdict. Link raw results and parity logs. Include unsuccessful cases.
+
+## Delivery roadmap
+
+| PR | Deliverable | Exit decision |
+| --- | --- | --- |
+| 0 | CPU-only replay package, numeric specification, complete domain and output coverage, canonical bytes and golden CI | Require exact CPU replication first. Qualify generic GPU paths separately. No feature ships without a CPU implementation. |
+| 1 | Baseline counters, reproducible activation fixture, deterministic comparison and override | Demonstrate a measurable scatter bottleneck and reproduce A against itself within noise. Otherwise redirect effort. |
+| 2 | Validated dependency analysis and deferred height/normal scheduling behind a switch | Compare A/B and pass parity, edit, overflow and lifetime tests. |
+| 3 | One prebuilt mask shader, with independent scheduling toggle | Complete A/B/C/D. Ship only the smallest qualifying change. |
+| 4 | Bounded cook-time emitter, shape manifest, target reports and fallback diagnostics | Admit frequent Bistro or meadow shapes only with incremental wins and budget evidence. |
+| 5 | Typed field ports and second device profile, then versioned noise and multi-output experiments | Require reference support, stable assets, per-profile evidence and visual review per feature. |
+| 6 | Optional wider prototype table and shared fields | Proceed only with a real content case, end-to-end capacity audit and explicit migration tests. |
+
+Before changing defaults, attach the benchmark matrix, device allowlist, rollback
+exercise and remaining unsupported cases to the implementation PR. Keep the
+reference path available for bug reproduction and future hardware.
+ --output-on-failure
 ctest --test-dir out/build/x64-Release -C Release -R '^placement_gpu_tests$' --output-on-failure
 ```
 
