@@ -67,8 +67,15 @@ inline SkyboxAsset ReadSkyboxAsset(const nlohmann::json& asset) {
             profile[key] = value; // atmosphere setting (validated by ApplyAtmosphere)
         }
     }
-    if (!profile.empty())
-        ApplyAtmosphere(out.environment, profile);
+    if (!profile.empty()) {
+        // The sun fields ride the `daylight` gate of ApplyAtmosphere (a
+        // global look may set the sun; a local zone may not). A skybox IS
+        // a global sky definition, so pass a scratch render-settings to
+        // enable sunColor/sunAzimuth/sunElevation/sunIntensity; the postfx
+        // fields it would also write are simply discarded.
+        SceneRenderSettings scratch;
+        ApplyAtmosphere(out.environment, profile, &scratch);
+    }
     return out;
 }
 

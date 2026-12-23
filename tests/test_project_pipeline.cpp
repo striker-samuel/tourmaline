@@ -45,8 +45,10 @@
 
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/asset_plan.h>
+#include <Engine/Asset/catalog_c.h> // TOUR_C_KIND_* (the C ABI kind bytes)
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Scene/skybox_asset.h>
 
 #include "cook_tool.h"
 #include "gi_baker.h"
@@ -4824,6 +4826,53 @@ void TestProjectResourcePaths() {
           "resourcepath.no-substring-search");
 }
 
+void TestSkyboxAsset() {
+    // The kind byte is an ABI: Skybox = 44 (the render-resources gap,
+    // after SpriteSet = 43), matching PakAssetKind::Skybox + the C kind.
+    Check(smvk::kCatalogKindSkybox == 44 && tour::PakAssetKind::Skybox == tour::PakAssetKind(44) &&
+              TOUR_C_KIND_SKYBOX == 44,
+          "skybox.kind-byte");
+    {
+        uint8_t k = 0xFF;
+        Check(smvk::CatalogKindFromString("skybox", k) && k == smvk::kCatalogKindSkybox &&
+                  std::string(smvk::CatalogKindToString(smvk::kCatalogKindSkybox)) == "skybox",
+              "skybox.kind-mapping");
+    }
+    // JSON round-trip: WriteSkyboxAsset -> ReadSkyboxAsset is lossless
+    // for the authored fields (the .skybox cook stores this text verbatim).
+    {
+        tour::SkyboxAsset a;
+        a.environment.skyColor = glm::vec3(0.2f, 0.4f, 0.8f);
+        a.environment.skyIntensity = 500.f;
+        a.environment.sunElevation = 12.f;
+        a.environment.fogColor = glm::vec3(0.5f, 0.6f, 0.7f);
+        a.environment.fogDensity = 0.02f;
+        a.atmosphere.rayleigh = 1.5f;
+        a.atmosphere.mie = 2.0f;
+        a.panoramaUri = "content/sky/evening.hdr";
+        a.panoramaBlend = 0.4f;
+        const tour::SkyboxAsset b = tour::ReadSkyboxAsset(tour::WriteSkyboxAsset(a));
+        Check(glm::all(glm::equal(b.environment.skyColor, a.environment.skyColor)) &&
+                  std::abs(b.environment.skyIntensity - a.environment.skyIntensity) < 1e-3f &&
+                  std::abs(b.environment.sunElevation - a.environment.sunElevation) < 1e-3f &&
+                  std::abs(b.environment.fogDensity - a.environment.fogDensity) < 1e-3f &&
+                  b.atmosphere.rayleigh == a.atmosphere.rayleigh &&
+                  b.atmosphere.mie == a.atmosphere.mie && b.panoramaUri == a.panoramaUri &&
+                  std::abs(b.panoramaBlend - a.panoramaBlend) < 1e-3f,
+              "skybox.json-roundtrip");
+    }
+    // A malformed skybox refuses to parse (loud, never a silent default).
+    {
+        bool threw = false;
+        try {
+            (void)tour::ReadSkyboxAsset(nlohmann::json::parse("{\"skyColor\":\"not-a-color\"}"));
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        Check(threw, "skybox.malformed-refused");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 0 && argv[0])
         g_argv0 = argv[0];
@@ -4848,6 +4897,7 @@ int main(int argc, char** argv) {
     TestRecipeResolution();
     TestAppManifest();
     TestProjectCatalog();
+    TestSkyboxAsset();
     TestProjectHeaderStamp();
     TestCProjectCatalog();
     TestNodeSchemaCodegen();
