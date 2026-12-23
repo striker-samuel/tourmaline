@@ -520,7 +520,7 @@
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
         "TOURMALINE_TERRAIN_WATER": "29",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/bistro_valley.msgpack",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "1",
         "TOURMALINE_VOLUMETRIC": "1"
       },
       "frames": 600
@@ -561,7 +561,7 @@
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
         "TOURMALINE_TERRAIN_WATER": "29",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "1",
         "TOURMALINE_VOLUMETRIC": "1",
         "TOURMALINE_TERRAIN_GRASS": "1"
       },
@@ -600,7 +600,7 @@
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
         "TOURMALINE_TERRAIN_WATER": "29",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "1",
         "TOURMALINE_VOLUMETRIC": "1",
         "TOURMALINE_TERRAIN_GRASS": "1"
       },
@@ -639,7 +639,7 @@
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
         "TOURMALINE_TERRAIN_WATER": "29",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "1",
         "TOURMALINE_VOLUMETRIC": "1",
         "TOURMALINE_TERRAIN_GRASS": "1",
         "TOURMALINE_AMBIENT": "ddgi",
@@ -680,7 +680,7 @@
         "TOURMALINE_TERRAIN_HFSHADOW_STEPS": "32",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS": "1",
         "TOURMALINE_TERRAIN_WATER": "29",
-        "TOURMALINE_BISTRO_TERRAIN_ZONES": "../../../benchmarks/cinder_sound.json",
+        "TOURMALINE_BISTRO_TERRAIN_ZONES": "1",
         "TOURMALINE_VOLUMETRIC": "1",
         "TOURMALINE_TERRAIN_GRASS": "1",
         "TOURMALINE_AMBIENT": "ddgi",

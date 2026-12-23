@@ -2970,12 +2970,6 @@ int Run(const PakArgs& c) {
         std::filesystem::create_directories(std::filesystem::path(args.outPak).parent_path(), bec);
     }
     std::string beginErr;
-    if (!writer.BeginFile(args.outPak, &beginErr)) {
-        tool::err() << "Cannot open output: " << beginErr << std::endl;
-        return 1;
-    }
-    smvk::WorldPageSerializeStats stats;
-
     // The project's node schemas (--schema files, parsed here into the
     // cooked registry the serializer emits as the "#schemas" blob).
     std::vector<smvk::NodeSchema> cookSchemas;
@@ -2996,6 +2990,44 @@ int Run(const PakArgs& c) {
         for (smvk::NodeSchema& s : parsed)
             cookSchemas.push_back(std::move(s));
     }
+    // setSchema authors a contiguous float prefix and optional terminal text.
+    // Reject mismatched layouts before opening the destination pak.
+    for (const auto& command : tour.commands) {
+        if (command.verb != ::tour::Verb::SetSchema)
+            continue;
+        const auto schema = std::find_if(cookSchemas.begin(), cookSchemas.end(),
+                                         [&](const auto& s) {
+                                             return std::to_string(s.id) == command.text;
+                                         });
+        if (schema == cookSchemas.end()) {
+            tool::err() << "setSchema " << command.text << " needs a matching --schema file\n";
+            return 1;
+        }
+        size_t bytes = 0;
+        bool stringTail = false;
+        for (const auto& field : schema->fields) {
+            using Type = smvk::SchemaFieldType;
+            if (stringTail || (field.type != Type::F32 && field.type != Type::Vec2 &&
+                               field.type != Type::Vec3 && field.type != Type::Vec4 &&
+                               field.type != Type::Str)) {
+                tool::err() << "unsupported setSchema field " << field.name << "\n";
+                return 1;
+            }
+            stringTail = field.type == Type::Str;
+            if (!stringTail)
+                bytes += size_t(field.stride) * field.count;
+        }
+        if (stringTail != command.flag || bytes != command.schemaFields.size() * sizeof(float)) {
+            tool::err() << "setSchema layout mismatch for " << schema->name << "\n";
+            return 1;
+        }
+    }
+    if (!writer.BeginFile(args.outPak, &beginErr)) {
+        tool::err() << "Cannot open output: " << beginErr << std::endl;
+        return 1;
+    }
+    smvk::WorldPageSerializeStats stats;
+
     std::string err;
     std::vector<const tour::WorldPage*> cookPtrs;
     for (auto& sc : scenePages)

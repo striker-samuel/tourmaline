@@ -847,8 +847,8 @@ RunConfig RunConfig::Parse() {
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
         c.probeSweep = v;
-    if ((v = Get("TOURMALINE_FOREST_DESCENT")) && *v) {
-        c.forestDescent = v;
+    if (ToInt(Get("TOURMALINE_FOREST_DESCENT"), 0) == 1) {
+        c.forestDescent = true;
         if (const char* start = Get("TOURMALINE_DESCENT_START")) {
             const float seconds = float(std::atof(start));
             if (seconds > 0 && seconds <= 200)
@@ -856,8 +856,8 @@ RunConfig RunConfig::Parse() {
         }
     }
     c.bistroTerrainShadows = ToInt(Get("TOURMALINE_BISTRO_TERRAIN_SHADOWS"), 1) != 0;
-    if (c.bistroTerrain && (v = Get("TOURMALINE_BISTRO_TERRAIN_ZONES")) && *v) {
-        c.bistroTerrainZones = v;
+    if (c.bistroTerrain && ToInt(Get("TOURMALINE_BISTRO_TERRAIN_ZONES"), 0) == 1) {
+        c.bistroTerrainZones = true;
         if (!c.volumetric.has_value())
             c.volumetric = OnOffPin::On;
     }
@@ -1020,9 +1020,9 @@ void RunConfig::Log() const {
     if (bistroTerrain)
         std::fprintf(
             stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
-    if (!bistroTerrainZones.empty())
-        std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=%s", bistroTerrainZones.c_str());
-    if (!bistroTerrainZones.empty() || !terrainGrass || terrainGrassAlphaSize)
+    if (bistroTerrainZones)
+        std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=1");
+    if (bistroTerrainZones || !terrainGrass || terrainGrassAlphaSize)
         std::fprintf(stderr,
                      " TERRAIN_GRASS=%d TERRAIN_GRASS_ALPHA_SIZE=%u",
                      int(terrainGrass),

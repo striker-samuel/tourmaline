@@ -10,6 +10,7 @@ import subprocess
 import cv2
 import numpy as np
 
+from map_nodes import append_descent
 from island_noise import noise as _groves
 from nvforest_scene import mosaic_rules, png, read, write
 
@@ -350,7 +351,7 @@ def capture_probes(out, bins, terrain, zones, run, static_scene):
         return manifest
 
 
-def cook(out, tools, lines, bake):
+def cook(out, tools, lines, bake, zone):
     def run(name, *args):
         subprocess.run([tools / name, *args], cwd=tools, check=True)
 
@@ -363,13 +364,14 @@ def cook(out, tools, lines, bake):
         static_scene = [s for s in lines if s.startswith("reference ") or
                         (s.startswith("source ") and any(f'-name "{name}"' in s
                                                         for name in ("Trees", "TreeOctahedra", "Island", "Camp")))]
-        manifest = capture_probes(out, tools, terrain, read(out / "zones.json"), run, static_scene)
+        manifest = capture_probes(out, tools, terrain, zone, run, static_scene)
         lines = [*lines, f'giAsset -kind captures -source "{manifest}";']
         flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off",
                  "--cubemap-solar", "on"]
     write(tour, "\n".join(lines) + "\n")
     run("Cook", content, "--tour", tour, "--lods", "on", "--meshlets", "on", "--lightmap", "off", *flags)
     run("Pak", content, "--tour", tour, "--terrain", terrain, "--verify", "on",
+        "--schema", Path(__file__).resolve().parents[1] / "benchmarks/maps.nodeschema",
         "--out-pak", out / "ForestDescent.pak")
 
 
@@ -590,10 +592,7 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
     if waterways and library:
         from island_waters import lake_air
         zone["weather"].setdefault("clearAirZones", lake_air())
-    write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
     stage_effects(base, terrain, zone, weather, waterways=waterways)
-    for path in base.glob("*.statemachine"):
-        shutil.copyfile(path, out / path.name)
     if (base / "content/credits").exists():
         shutil.copytree(base / "content/credits", content / "credits")
     shutil.copytree(forest / "credits", out / "credits")
@@ -625,7 +624,7 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
                         "--meshlets", "on", "--force"], cwd=tools, check=True)
     if library:
         from island_population import populate
-        populate(out, library, tools, lines, masks, waterways, roads=roads,
+        populate(out, library, tools, lines, masks, waterways, roads=roads, route=zone["descent"],
                  grass_coverage_min=grass_coverage_min)
         if roads and (roads.camps or roads.rests):
             from island_camp import stage
@@ -633,7 +632,8 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
     if scale_reference is not None:
         from island_scale import stage as stage_scale
         stage_scale(out, tools, read(scale_reference), lines)
-    cook(out, tools, lines, bake)
+    append_descent(lines, zone["descent"], base)
+    cook(out, tools, lines, bake, zone)
 
 
 if __name__ == "__main__":

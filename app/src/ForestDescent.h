@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "BistroValley.h"
-#include "LevelZones.h"
-#include "MountainDescent.h"
+#include "DescentNodes.h"
 #include "SnowTrackStamps.h"
 #include <Engine/App/Element.h>
 #include <Engine/App/world.h>
@@ -14,23 +12,9 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
 #include <SDL3/SDL_keyboard.h>
-#include <filesystem>
-#include <fstream>
 #include <map>
 
 namespace app::bistro {
-
-inline nlohmann::json ReadDescent(const std::string& path) {
-    auto config = ReadLevelZones(path);
-    auto& camera = config.at("descent").at("camera");
-    const auto graph =
-        std::filesystem::path(path).parent_path() / camera.at("graph").get<std::string>();
-    std::ifstream source(graph);
-    if (!source)
-        throw std::runtime_error("cannot open descent camera " + graph.string());
-    camera["source"] = std::string(std::istreambuf_iterator<char>(source), {});
-    return config;
-}
 
 // The course solver runs independently of graphics (including when seeking).
 // Cache only terrain windows touched by the pack. No visibility readback or
@@ -114,28 +98,26 @@ class ForestDescent final : public tour::IAppElement {
   public:
     ForestDescent(tour::WorldRenderer& renderer,
                   std::shared_ptr<tour::World*> world,
-                  const std::string& path,
                   float seek,
                   bool fixed,
                   bool stress500)
-        : renderer_(renderer), world_(std::move(world)), config_(ReadDescent(path)),
-          run_(config_.at("descent"), stress500), seek_(unsigned(120 * seek)), fixed_(fixed) {
-        const auto& balls = config_.at("descent").at("balls");
-        for (size_t i = 0; i < balls.size(); ++i)
-            if (balls[i].value("finish", "") == "Chrome")
-                reflectionSubject_ = i;
-    }
-    // Finish spawning before the renderer allocates scene tables and registers
-    // GPU instances. Keep the durable handles across the single page merge.
-    void PrepareStress(tour::World& world) {
-        if (run_.stressSources.empty())
+        : renderer_(renderer), world_(std::move(world)), seek_(unsigned(120 * seek)),
+          fixed_(fixed), stress500_(stress500) {}
+
+    // Decode once after world assembly, before GPU instances are allocated.
+    void Prepare(tour::World& world) {
+        const auto settings = ReadDescent(world.m_hierarchy);
+        reflectionSubject_ = settings.reflectionSubject;
+        authored_ = settings.balls.size();
+        run_.emplace(settings, stress500_);
+        if (run_->stressSources.empty())
             return;
         extra_.clear();
         const auto roots = AuthoredRoots(world);
-        for (size_t source : run_.stressSources) {
-            const auto& b = run_.group[roots.size() + extra_.size()];
+        for (size_t source : run_->stressSources) {
+            const auto& b = run_->group[roots.size() + extra_.size()];
             glm::mat4 transform(b.radius);
-            transform[3] = glm::vec4(run_.summit + glm::vec3(b.lane, b.radius, -b.advance), 1);
+            transform[3] = glm::vec4(run_->summit + glm::vec3(b.lane, b.radius, -b.advance), 1);
             auto mesh = world.SpawnMeshFromNode(roots[source], transform, UINT32_MAX);
             if (!mesh)
                 throw std::runtime_error("cannot instance a rolling sphere");
@@ -146,7 +128,7 @@ class ForestDescent final : public tour::IAppElement {
                      "[Descent] CPU stress: %zu authored + %zu spawned = %zu bodies at 120 Hz\n",
                      roots.size(),
                      extra_.size(),
-                     run_.group.size());
+                     run_->group.size());
     }
 
     const char* ElementName() const override {
@@ -160,12 +142,14 @@ class ForestDescent final : public tour::IAppElement {
     void onDetach() override {
         renderer_.SetTerrainTracks({});
         renderer_.SetReflectionProbeFocus(std::nullopt);
+        if (!run_)
+            return;
         std::fprintf(stderr,
                      "[Descent] elapsed=%.2f station=%.1f ballHits=%u treeHits=%u\n",
-                     run_.elapsed,
-                     run_.station,
-                     run_.impacts,
-                     run_.treeHits);
+                     run_->elapsed,
+                     run_->station,
+                     run_->impacts,
+                     run_->treeHits);
     }
     void onUpdate(float dt) override {
         if (!*world_)
@@ -178,7 +162,7 @@ class ForestDescent final : public tour::IAppElement {
             Bind(world);
         const bool j = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_J];
         if (j && !jDown_)
-            run_.TogglePanorama();
+            run_->TogglePanorama();
         jDown_ = j;
         const auto& src = world.terrainSource;
         const auto& meta = src.hfield.meta;
@@ -193,20 +177,20 @@ class ForestDescent final : public tour::IAppElement {
         if (src.effects)
             src.effects->contactCount = 0;
         auto step = [&] {
-            const float u = float(run_.station);
-            forest_.Update(world, {run_.CourseX(u), run_.summit.z - u});
-            if (run_.Step(ground, paint, forest_.trunks)) {
+            const float u = float(run_->station);
+            forest_.Update(world, {run_->CourseX(u), run_->summit.z - u});
+            if (run_->Step(ground, paint, forest_.trunks)) {
                 std::fprintf(stderr,
                              "[Descent] water reached. %zu bodies, %u trunk impacts\n",
-                             run_.bodies.size(),
-                             run_.treeHits);
-                run_.Reset();
+                             run_->bodies.size(),
+                             run_->treeHits);
+                run_->Reset();
                 haveMotion_ = false;
                 tracks_->RetirePages();
                 last_ = {};
                 strokes_ = {};
                 canopyLift_ = 0;
-                run_.Step(ground, paint);
+                run_->Step(ground, paint);
             }
             StampContacts();
         };
@@ -221,7 +205,7 @@ class ForestDescent final : public tour::IAppElement {
             return;
         ticks_ -= steps;
         // Seeking replays physics and stamps but never emits historical hits.
-        for (auto& body : run_.bodies)
+        for (auto& body : run_->bodies)
             body.contact = {};
         for (int i = 0; i < steps; ++i)
             step();
@@ -230,16 +214,16 @@ class ForestDescent final : public tour::IAppElement {
             // pack's priority in the bounded particle and wind inputs.
             static_assert(MountainDescent::MaxAuthored <= tour::WindVolumes::Capacity);
             effects->bodyCount = 0;
-            for (size_t i = 0; i < run_.subjects.size(); ++i) {
-                const auto& hit = run_.bodies[i].contact;
+            for (size_t i = 0; i < run_->subjects.size(); ++i) {
+                const auto& hit = run_->bodies[i].contact;
                 if (hit.surface && (hit.distance > 0 || hit.impact > 0))
                     effects->AddContact(
                         {hit.surface, hit.point, hit.velocity, hit.distance, hit.impact});
-                const auto p = run_.subjects[i].center;
+                const auto p = run_->subjects[i].center;
                 if (haveMotion_ && effects->bodyCount < effects->motion.size()) {
                     auto v = (p - previous_[i]) / (float(steps) * MountainDescent::StepSeconds);
                     if (glm::dot(v, v) > .01f)
-                        effects->motion[effects->bodyCount++] = {p, v, run_.group[i].radius};
+                        effects->motion[effects->bodyCount++] = {p, v, run_->group[i].radius};
                 }
                 previous_[i] = p;
             }
@@ -247,15 +231,15 @@ class ForestDescent final : public tour::IAppElement {
         }
         auto& scene = world.m_hierarchy;
         for (size_t i = 0; i < nodes_.size(); ++i) {
-            const auto& body = run_.bodies[i];
+            const auto& body = run_->bodies[i];
             auto model =
-                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(run_.group[i].radius));
-            model[3] = glm::vec4(run_.subjects[i].center, 1);
+                glm::scale(glm::mat4_cast(body.DisplayRotation()), glm::vec3(run_->group[i].radius));
+            model[3] = glm::vec4(run_->subjects[i].center, 1);
             scene.localTransform[nodes_[i]] = model;
             tour::markAsChanged(scene, int(nodes_[i]));
         }
         for (const auto& [node, body] : lights_) {
-            scene.localTransform[node][3] = glm::vec4(run_.subjects[body].center, 1);
+            scene.localTransform[node][3] = glm::vec4(run_->subjects[body].center, 1);
             tour::markAsChanged(scene, int(node));
         }
         tour::recalculateGlobalTransforms(scene);
@@ -263,27 +247,27 @@ class ForestDescent final : public tour::IAppElement {
         renderer_.CameraPositioner().lookAt(
             frame.eye, frame.target, tour::ResolveLookAtUp(frame.eye, frame.target));
         renderer_.SetSceneFovY(frame.fovY);
-        if (reflectionSubject_ && *reflectionSubject_ < run_.subjects.size())
-            renderer_.SetReflectionProbeFocus(run_.subjects[*reflectionSubject_].center);
+        if (reflectionSubject_ && *reflectionSubject_ < run_->subjects.size())
+            renderer_.SetReflectionProbeFocus(run_->subjects[*reflectionSubject_].center);
         if (frame.cut)
             renderer_.NotifyCameraCut();
         if (frame.cut || !frames_ || frames_ % 120 == 0)
             std::fprintf(
                 stderr,
                 "[Descent] t=%.2f shot=%s station=%.1f y=%.1f trunks=%zu hits=%u trackPages=%zu\n",
-                run_.elapsed,
-                run_.Shot().data(),
-                run_.station,
-                run_.subjects[1].center.y,
+                run_->elapsed,
+                run_->Shot().data(),
+                run_->station,
+                run_->subjects[1].center.y,
                 forest_.trunks.size(),
-                run_.treeHits,
+                run_->treeHits,
                 tracks_->Pages());
         ++frames_;
     }
 
   private:
     template <class Ground> tour::CinematicFrame Camera(float dt, Ground& ground) {
-        auto frame = run_.Frame(dt, aspect_, ground);
+        auto frame = run_->Frame(dt, aspect_, ground);
         // Avoid cutting through nearby crowns. Allow branches farther down
         // the sight line to frame the pack. Ease back down after leaving a grove.
         float need = 0;
@@ -291,8 +275,8 @@ class ForestDescent final : public tour::IAppElement {
         const glm::vec2 ray = glm::vec2(frame.target.x, frame.target.z) - eye;
         const float inv = 1.f / std::max(glm::dot(ray, ray), .01f);
         // Wide shots can put the eye outside the collision query.
-        const float u = float(run_.station);
-        const glm::vec2 pack(run_.CourseX(u), run_.summit.z - u);
+        const float u = float(run_->station);
+        const glm::vec2 pack(run_->CourseX(u), run_->summit.z - u);
         const bool remote = glm::distance(eye, pack) > 40.f;
         if (remote)
             viewForest_.Update(**world_, eye);
@@ -315,10 +299,10 @@ class ForestDescent final : public tour::IAppElement {
     }
 
     void StampContacts() {
-        for (size_t i = 0; i < run_.bodies.size(); ++i) {
-            const auto& body = run_.bodies[i];
-            const auto& ball = run_.group[i];
-            const auto& center = run_.subjects[i].center;
+        for (size_t i = 0; i < run_->bodies.size(); ++i) {
+            const auto& body = run_->bodies[i];
+            const auto& ball = run_->group[i];
+            const auto& center = run_->subjects[i].center;
             auto& prev = last_[i];
             const float depth = body.penetration - body.air;
             if (depth < .005f || body.waterAge >= 0) {
@@ -345,7 +329,7 @@ class ForestDescent final : public tour::IAppElement {
     std::vector<tour::NodeId> AuthoredRoots(const tour::World& world) const {
         std::vector<tour::NodeId> roots;
         const auto& scene = world.m_hierarchy;
-        for (size_t i = 0; i < config_.at("descent").at("balls").size(); ++i) {
+        for (size_t i = 0; i < authored_; ++i) {
             const glm::vec3 spawn(-879.f + 4.f * float(i), 3265.f, -113.f);
             const auto matches = [&](const auto& r) {
                 return glm::length(glm::vec3(scene.globalTransform[r.node][3]) - spawn) < .01f;
@@ -362,9 +346,9 @@ class ForestDescent final : public tour::IAppElement {
         if (!fx)
             throw std::runtime_error("ForestDescent requires a cooked world.effects definition");
         tracks_->bumpHeight = fx->bumps;
-        run_.bumps.heightCm = uint8_t(std::lround(100.f * fx->bumps));
+        run_->bumps.heightCm = uint8_t(std::lround(100.f * fx->bumps));
         tracks_->snowLine = fx->ecotopes.snowLine;
-        run_.snowLine = tracks_->snowLine;
+        run_->snowLine = tracks_->snowLine;
         renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;
         nodes_ = AuthoredRoots(world);
@@ -384,14 +368,14 @@ class ForestDescent final : public tour::IAppElement {
                 throw std::runtime_error("missing dynamic stress mesh after world merge");
             nodes_.push_back(node);
         }
-        if (nodes_.size() != run_.group.size())
+        if (nodes_.size() != run_->group.size())
             throw std::runtime_error("descent render and simulation counts differ");
     }
     std::vector<smvk::MeshEntityHandle> extra_;
     tour::WorldRenderer& renderer_;
     std::shared_ptr<tour::World*> world_;
-    nlohmann::json config_;
-    MountainDescent run_;
+    size_t authored_ = 0;
+    std::optional<MountainDescent> run_;
     LocalForest forest_, viewForest_;
     std::shared_ptr<tour::TerrainTracks> tracks_ = std::make_shared<tour::TerrainTracks>();
     std::array<std::optional<glm::vec2>, MountainDescent::MaxBalls> last_{};
@@ -403,7 +387,7 @@ class ForestDescent final : public tour::IAppElement {
     bool haveMotion_ = false;
     std::optional<size_t> reflectionSubject_;
     unsigned seek_, frames_ = 0;
-    bool fixed_, jDown_ = false;
+    bool fixed_, stress500_, jDown_ = false;
     float aspect_ = 16.f / 9;
     float canopyLift_ = 0;
     double ticks_ = 0;

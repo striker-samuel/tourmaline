@@ -1,0 +1,16 @@
+createTransform -root -name "Course" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 0 -at 46101 -t 0 600 0 512 64 200 512 85 0 6 3;
+createTransform -root -name "CourseSamples0" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 1 -at 46102 -t 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0;
+createTransform -root -name "DescentCamera" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 2 -at 46103 -v "statemachine 1%0Aentry Follow%0Astate Follow%0A" -t 1.5 1;
+createTransform -root -name "Shot0_0" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 3 -at 46104 -v "Follow" -t 0 0 4 10 45 2 5 0 0 0 0 0.04 1 0 0 0 0;
+createTransform -root -name "Shot1_0" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 4 -at 46104 -v "Follow" -t 1 0 12 30 45 2 5 0 0 0 0 0.04 1 0 0 0 0;
+createTransform -root -name "RollSettings0" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 5 -at 46105 -t 0 0 0 3 0.2 0.1 0 0 27 0 0 0;
+createTransform -root -name "RollSettings1" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 6 -at 46105 -t 1 6 0 0.7 0.2 0.1 0 0 0.343 0 0 1;
+createTransform -root -name "RollSettings2" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 7 -at 46105 -t 2 -6 0 0.5 0.2 0.1 0 0 0.125 0 0 0;

@@ -119,12 +119,12 @@ int main() {
         SetVar("TOURMALINE_BISTRO_LIVE_DETAIL", "1");
         UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_VOLUMETRIC");
-        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "valley.json");
-        Check(tour::RunConfig::Parse().bistroTerrainZones.empty(),
+        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
+        Check(!tour::RunConfig::Parse().bistroTerrainZones,
               "settings.no-zones-outside-bistro");
         SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
         const auto valley = tour::RunConfig::Parse();
-        Check(valley.bistroTerrainZones == "valley.json" && valley.volumetric == tour::OnOffPin::On,
+        Check(valley.bistroTerrainZones && valley.volumetric == tour::OnOffPin::On,
               "settings.valley-enables-fog");
         SetVar("TOURMALINE_VOLUMETRIC", "0");
         Check(tour::RunConfig::Parse().volumetric == tour::OnOffPin::Off,

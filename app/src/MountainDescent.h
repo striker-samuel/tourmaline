@@ -8,115 +8,15 @@
 #include <Engine/Scene/surface_bumps.h>
 #include <array>
 #include <glm/gtc/quaternion.hpp>
-#include <nlohmann/json.hpp>
+#include <optional>
 
 namespace app::bistro {
-
-inline tour::CinematicCameraAsset ReadCinematicCamera(const nlohmann::json& camera) {
-    tour::CinematicCameraAsset result;
-    std::string err;
-    if (!tour::ParseStateMachineText(camera.at("source").get<std::string>(), result.machine, err))
-        throw std::runtime_error(err);
-    result.clearance = camera.value("clearance", result.clearance);
-    result.distanceScale = camera.value("distanceScale", result.distanceScale);
-    auto read = [&](const std::string& state, const char* bank, tour::CinematicShot& shot) {
-        const auto& row = camera.at(bank).at(state);
-        const auto v = row.at("offset").get<std::array<float, 3>>();
-        shot.offset = {v[0], v[1], v[2]};
-        shot.fovY = row.value("fovY", shot.fovY);
-        shot.lead = row.value("lead", shot.lead);
-        shot.response = row.value("response", shot.response);
-        shot.moveSeconds = row.value("moveSeconds", shot.moveSeconds);
-        if (shot.moveSeconds > 0) {
-            const auto end = row.at("endOffset").get<std::array<float, 3>>();
-            shot.endOffset = {end[0], end[1], end[2]};
-        }
-        shot.speedPullback = row.value("speedPullback", shot.speedPullback);
-        shot.minHold = row.value("minHold", shot.minHold);
-        if (row.contains("screenFollow")) {
-            const auto& rule = row.at("screenFollow");
-            const auto anchor = rule.at("anchor").get<std::array<float, 2>>();
-            auto& follow = shot.screenFollow.emplace();
-            follow.anchor = {anchor[0], anchor[1]};
-            follow.padding = rule.value("padding", follow.padding);
-        }
-    };
-    for (const auto& state : result.machine.states) {
-        read(state, "shots", result.shots.emplace_back());
-        read(state, "panoramic", result.alternateShots.emplace_back());
-    }
-    return result;
-}
 
 // The course guides the group, with independent lateral and downhill
 // motion in its moving frame. Each body has its own spin and ballistic arc.
 // Course coordinates are horizontal metres from the summit towards -Z.
 class MountainDescent {
   public:
-    explicit MountainDescent(const nlohmann::json& data, bool stress500 = false)
-        : cameraData_(ReadCinematicCamera(data.at("camera"))), camera_(cameraData_) {
-        const auto xyz = data.at("origin").get<std::array<float, 3>>();
-        summit = {xyz[0], xyz[1], xyz[2]};
-        length = data.at("length").get<float>();
-        side = data.at("side").get<float>();
-        spacing_ = data.at("spacing").get<float>();
-        lateral_ = data.at("lateral").get<std::vector<float>>();
-        if (!(length > 100 && length < 40000 && side >= 64 && side <= 512 && spacing_ >= 1 &&
-              spacing_ < length && lateral_.size() * spacing_ > length + 200 + spacing_ &&
-              glm::length(summit) < 40000) ||
-            std::any_of(
-                lateral_.begin(), lateral_.end(), [](float x) { return !(std::abs(x) < 20000); }))
-            throw std::runtime_error("invalid mountain descent profile");
-        sandStart = data.value("sandStart", length);
-        if (!(sandStart >= 0 && sandStart <= length))
-            throw std::runtime_error("invalid dune start");
-        halfRateDistance_ = data.value("halfRateDistance", 85.f);
-        const auto& balls = data.at("balls");
-        if (!(halfRateDistance_ >= 0 && halfRateDistance_ < 40000) || !balls.is_array() ||
-            balls.size() < 3 || balls.size() > MaxAuthored)
-            throw std::runtime_error("invalid descent group or tick distance");
-        for (const auto& row : balls) {
-            Ball b{row.at("lane"),
-                   row.at("advance"),
-                   row.at("radius"),
-                   row.at("bounce"),
-                   row.at("sink")};
-            const auto shape = row.value("shape", std::string("Sphere"));
-            if (shape == "Cylinder")
-                b.shape = Shape::Cylinder;
-            else if (shape == "Capsule")
-                b.shape = Shape::Capsule;
-            else if (shape != "Sphere")
-                throw std::runtime_error("unknown rolling shape");
-            b.halfLength = row.value("halfLength", 0.f);
-            b.mass = row.value("mass", b.radius * b.radius * b.radius);
-            b.launch = {row.value("drift", 0.f), row.value("pace", 0.f)};
-            if (!(std::abs(b.lane) < side * .5f && std::abs(b.advance) < 22 && b.radius >= .25f &&
-                  b.radius <= 10 && b.bounce >= 0 && b.bounce < 1 && b.sink >= 0 && b.sink <= .5f &&
-                  b.mass > 0 && std::isfinite(b.mass) && b.halfLength >= 0 && b.halfLength <= 10 &&
-                  glm::length(b.launch) <= 12 && (b.halfLength > 0) == (b.shape != Shape::Sphere)))
-                throw std::runtime_error("invalid descent ball");
-            group.push_back(b);
-        }
-        if (stress500)
-            FillStressPack();
-        bodies.resize(group.size());
-        subjects.resize(group.size());
-        if (data.value("panoramic", false))
-            TogglePanorama();
-    }
-    MountainDescent(const MountainDescent&) = delete;
-    MountainDescent& operator=(const MountainDescent&) = delete;
-
-    glm::vec3 summit{};
-    float side{}, length{}, snowLine{}, sandStart{};
-    tour::SurfaceBumps bumps{};
-    static constexpr float SeaLevel = 29.f;
-    static constexpr float StepSeconds = 1.f / 120.f;
-    static constexpr unsigned MaxAuthored = 32;
-    static constexpr unsigned MaxBalls = 500;
-    // Each extra body reuses an authored sphere's geometry and material.
-    std::vector<size_t> stressSources;
     enum class Shape { Sphere, Cylinder, Capsule };
     struct Ball {
         float lane, advance, radius, bounce, sink;
@@ -133,6 +33,64 @@ class MountainDescent {
             return shape == Shape::Cylinder ? std::hypot(radius, halfLength) : radius + halfLength;
         }
     };
+    struct Settings {
+        tour::CinematicCameraAsset camera;
+        glm::vec3 origin{};
+        float length{}, side{}, spacing{}, sandStart{}, halfRateDistance = 85;
+        std::vector<float> lateral;
+        std::vector<Ball> balls;
+        bool panoramic = false;
+        std::optional<size_t> reflectionSubject;
+    };
+
+    explicit MountainDescent(const Settings& data, bool stress500 = false)
+        : cameraData_(data.camera), camera_(cameraData_) {
+        summit = data.origin;
+        length = data.length;
+        side = data.side;
+        spacing_ = data.spacing;
+        lateral_ = data.lateral;
+        if (!(length > 100 && length < 40000 && side >= 64 && side <= 512 && spacing_ >= 1 &&
+              spacing_ < length && lateral_.size() * spacing_ > length + 200 + spacing_ &&
+              glm::length(summit) < 40000) ||
+            std::any_of(
+                lateral_.begin(), lateral_.end(), [](float x) { return !(std::abs(x) < 20000); }))
+            throw std::runtime_error("invalid mountain descent profile");
+        sandStart = data.sandStart;
+        if (!(sandStart >= 0 && sandStart <= length))
+            throw std::runtime_error("invalid dune start");
+        halfRateDistance_ = data.halfRateDistance;
+        const auto& balls = data.balls;
+        if (!(halfRateDistance_ >= 0 && halfRateDistance_ < 40000) ||
+            balls.size() < 3 || balls.size() > MaxAuthored)
+            throw std::runtime_error("invalid descent group or tick distance");
+        for (const auto& b : balls) {
+            if (!(std::abs(b.lane) < side * .5f && std::abs(b.advance) < 22 && b.radius >= .25f &&
+                  b.radius <= 10 && b.bounce >= 0 && b.bounce < 1 && b.sink >= 0 && b.sink <= .5f &&
+                  b.mass > 0 && std::isfinite(b.mass) && b.halfLength >= 0 && b.halfLength <= 10 &&
+                  glm::length(b.launch) <= 12 && (b.halfLength > 0) == (b.shape != Shape::Sphere)))
+                throw std::runtime_error("invalid descent ball");
+            group.push_back(b);
+        }
+        if (stress500)
+            FillStressPack();
+        bodies.resize(group.size());
+        subjects.resize(group.size());
+        if (data.panoramic)
+            TogglePanorama();
+    }
+    MountainDescent(const MountainDescent&) = delete;
+    MountainDescent& operator=(const MountainDescent&) = delete;
+
+    glm::vec3 summit{};
+    float side{}, length{}, snowLine{}, sandStart{};
+    tour::SurfaceBumps bumps{};
+    static constexpr float SeaLevel = 29.f;
+    static constexpr float StepSeconds = 1.f / 120.f;
+    static constexpr unsigned MaxAuthored = 32;
+    static constexpr unsigned MaxBalls = 500;
+    // Each extra body reuses an authored sphere's geometry and material.
+    std::vector<size_t> stressSources;
     struct Body {
         glm::quat rotation{1, 0, 0, 0};
         float verticalSpeed = 0, height = 0, air = 0, waterAge = -1;
