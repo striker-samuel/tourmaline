@@ -16,7 +16,7 @@ float4 CloudNoise(float3 uvw, CloudLayerParams w)
     return volumeTextures[w.cloudShape].SampleLevel(samplers[0], uvw, 0);
 }
 
-float3 HighCloud(float3 hdr, float3 eye, float3 ray, float hit, float time,
+float3 HighCloud(float3 hdr, inout float3 sunDisc, float3 eye, float3 ray, float hit, float time,
                  EnvironmentFrameData env, CloudLayerParams w)
 {
     float dy = w.upperY - eye.y;
@@ -48,6 +48,7 @@ float3 HighCloud(float3 hdr, float3 eye, float3 ray, float hit, float time,
     float shade = (dy < 0. ? .23 : .065) + .13 * edge + rim;
     float3 ambient = env.skyZenith.rgb * env.skyZenith.w * (1.20 + .75 * edge);
     float3 direct = env.sunColor.rgb * env.sunColor.w * smoothstep(-.06, .16, sun.y);
+    sunDisc *= 1. - opacity;
     return lerp(hdr, ambient + direct * shade, opacity);
 }
 
@@ -154,7 +155,7 @@ float CloudPhase(float mu, float asymmetry)
     return (1. - asymmetry * asymmetry) * inv * inv * inv;
 }
 
-float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time, float airDistance,
+float3 CloudBank(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
                  EnvironmentFrameData env, CloudLayerParams w)
 {
     // Clip to the actual hit, including inside the layer. The highest
@@ -188,6 +189,9 @@ float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time, floa
                            .042 * CloudPhase(mu, .12), .022);
     float3 direct = env.sunColor.rgb * env.sunColor.w * smoothstep(-.06, .16, sun.y);
     float3 ambient = env.skyZenith.rgb * env.skyZenith.w * float3(.86, .98, 1.15);
+    // Haze can pick up diffuse sky, but the direct disc must travel only
+    // through the transmitted background. Clamp for HDR target rounding.
+    float3 hazeColor = max(hdr - sunDisc, 0.);
     float3 light = 0.;
     float through = 1.;
     float front = begin;
@@ -255,7 +259,7 @@ float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time, floa
         float sky = (.85 + .98 * altitude) * (1. - .45 * middle);
         float opacity = 1. - exp2(-density * min(stepLen, 610.) * .007);
         float haze = smoothstep(2300., 21000., t * airDistance);
-        float3 scatter = lerp(ambient * sky + direct * (directLight + bounce), hdr, haze);
+        float3 scatter = lerp(ambient * sky + direct * (directLight + bounce), hazeColor, haze);
         light += through * opacity * scatter;
         through *= 1. - opacity;
         if (through < .008)
@@ -264,13 +268,13 @@ float3 CloudBank(float3 hdr, float3 eye, float3 ray, float hit, float time, floa
     return light + hdr * through;
 }
 
-float3 CloudLayers(float3 hdr, float3 eye, float3 ray, float hit, float time, float airDistance,
+float3 CloudLayers(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
                    EnvironmentFrameData env, CloudLayerParams w)
 {
     if (ray.y > 0.)
-        hdr = HighCloud(hdr, eye, ray, hit, time, env, w);
-    hdr = CloudBank(hdr, eye, ray, hit, time, airDistance, env, w);
+        hdr = HighCloud(hdr, sunDisc, eye, ray, hit, time, env, w);
+    hdr = CloudBank(hdr, sunDisc, eye, ray, hit, time, airDistance, env, w);
     if (ray.y <= 0.)
-        hdr = HighCloud(hdr, eye, ray, hit, time, env, w);
+        hdr = HighCloud(hdr, sunDisc, eye, ray, hit, time, env, w);
     return hdr;
 }
