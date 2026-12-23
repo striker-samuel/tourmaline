@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/asset_registry.h>
 // GetMeshHeapVertexBase reads StaticMeshAllocation::vertexBase through the
 // forward-declared pointer — the heap header carries the full definition.
@@ -115,7 +115,7 @@ bool WorldPage::RegisterMeshUri(StringViewT uri, WorldPageStaticMeshHandle handl
         return false;
     const StringViewT key = uriArena_.AllocateString(n);
     meshByUri_.Insert(key, handle);
-    meshUriLedger_.emplace_back(handle, key);
+    meshUriByHandle_[(uint64_t(handle.index()) << 32) | handle.gen()] = key;
     return true;
 }
 
@@ -278,13 +278,9 @@ std::optional<TextureHandle> WorldPage::FindTextureByUri(StringViewT uri) const 
 StringViewT WorldPage::GetMeshUri(WorldPageStaticMeshHandle handle) const {
     if (!handle.valid())
         return {};
-    // Ledger newest-first (see meshUriLedger_): the forward map keeps
-    // only the newest handle per uri, so a shared-asset scene's earlier
-    // occurrences resolve here — through their own registration rows.
-    for (auto it = meshUriLedger_.rbegin(); it != meshUriLedger_.rend(); ++it)
-        if (it->first == handle)
-            return it->second;
-    return {};
+    // O(1) reverse lookup (latest registration wins via operator[]).
+    const auto it = meshUriByHandle_.find((uint64_t(handle.index()) << 32) | handle.gen());
+    return it != meshUriByHandle_.end() ? it->second : StringViewT{};
 }
 
 StringViewT WorldPage::GetMaterialUri(WorldPageMaterialHandle handle) const {

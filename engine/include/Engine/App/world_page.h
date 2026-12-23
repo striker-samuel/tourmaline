@@ -707,7 +707,13 @@ struct WorldPage {
     // contract the forward map always had: a destroyed handle's
     // reverse row is unreachable garbage until the WorldPage dies
     // with its arena).
-    std::vector<std::pair<WorldPageStaticMeshHandle, smvk::StringViewT>> meshUriLedger_;
+    // Mesh reverse lookup is an O(1) hash map instead of a ledger: GetMeshUri
+    // sits on the render hot path (per-mesh material/texture resolution), so
+    // the append-only vector's linear scan was a real cost. operator[] keeps
+    // the same latest-wins semantics as the newest-first ledger walk (a
+    // handle re-registered under a new uri reports its latest one), and the
+    // entries are never pruned, matching the old liveness contract.
+    std::unordered_map<uint64_t, smvk::StringViewT> meshUriByHandle_;
     std::vector<std::pair<WorldPageMaterialHandle, smvk::StringViewT>> materialUriLedger_;
     std::vector<std::pair<WorldPageLightHandle, smvk::StringViewT>> lightUriLedger_;
     std::vector<std::pair<WorldPageCameraHandle, smvk::StringViewT>> cameraUriLedger_;
