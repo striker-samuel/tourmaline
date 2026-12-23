@@ -56,7 +56,7 @@ glm::mat4 smvk::GetSpotLightView(const smvk::SpotLight& l) {
     if (glm::abs(glm::dot(dir, up)) > 0.99f)
         up = glm::vec3(0.0f, 0.0f, 1.0f);
 
-    return glm::lookAt(pos, pos + dir, up);
+    return glm::translate(glm::lookAt(glm::vec3(0.0f), dir, up), -pos);
 }
 static std::array<glm::vec3, 8> GetFrustumCornersWorldSpace_Rays_ReverseZInfFarFriendly(
     const glm::mat4& invProj,
@@ -317,7 +317,7 @@ glm::mat4 smvk::GetSpotLightVP(const glm::vec3& position,
     if (glm::abs(glm::dot(dir, up)) > 0.99f)
         up = glm::vec3(0.0f, 0.0f, 1.0f);
 
-    const glm::mat4 view = glm::lookAt(position, position + dir, up);
+    const glm::mat4 view = glm::translate(glm::lookAt(glm::vec3(0.0f), dir, up), -position);
     const float farPlane = std::max(range, nearPlane + 0.01f);
     // Clamp FOV so extreme outer angles can't produce a degenerate matrix.
     const float fov = glm::clamp(outerAngle * 2.0f, 0.05f, glm::radians(170.0f));
@@ -382,7 +382,7 @@ glm::mat4 smvk::GetPointShadowFaceVP(const glm::vec3& position,
 
     const glm::vec3 fwd = kFaceFwd[face];
     const glm::vec3 up = kFaceUp[face];
-    const glm::mat4 view = glm::lookAt(position, position + fwd, up);
+    const glm::mat4 view = glm::translate(glm::lookAt(glm::vec3(0.0f), fwd, up), -position);
     // 90-degree FOV + unit aspect: tan(45deg) = 1, so a direction whose
     // dominant axis is `fwd` lands at |NDC.x|, |NDC.y| <= 1 exactly (the
     // boundary |su| = 1 / |sv| = 1 is the face seam shared with the
@@ -419,7 +419,7 @@ glm::mat4 smvk::GetSpotLightVPLiSPSM(const glm::vec3& position,
     if (glm::abs(glm::dot(dir, up)) > 0.99f)
         up = glm::vec3(0.0f, 0.0f, 1.0f);
 
-    const glm::mat4 lightView = glm::lookAt(position, position + dir, up);
+    const glm::mat4 lightView = glm::translate(glm::lookAt(glm::vec3(0.0f), dir, up), -position);
     const float farPlane = std::max(range, nearPlane + 0.01f);
     const float fov = glm::clamp(outerAngle * 2.0f, 0.05f, glm::radians(170.0f));
     const glm::mat4 lightProj = glm::perspectiveRH_ZO(fov, aspect, nearPlane, farPlane);
