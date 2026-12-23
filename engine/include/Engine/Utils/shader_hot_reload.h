@@ -19,8 +19,8 @@
 // downstream re-swaps).
 //
 // THE INVALIDATION RULES (CompileShaders.cmake's model):
-//   - a .hlsl edit recompiles THAT file's base output + its VARIANT
-//     TWINS (the baked-define permutations below);
+//   - a .hlsl edit recompiles that file, its .hlsl wrappers and their
+//     variant twins (the baked-define permutations below);
 //   - a .hlsli edit recompiles EVERYTHING (includes are coarse —
 //     no per-file include graph at runtime).
 //

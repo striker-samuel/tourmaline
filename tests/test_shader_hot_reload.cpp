@@ -213,6 +213,8 @@ void TestWatcher() {
     WriteBytes(src / "common.hlsli", kInclude);
     WriteBytes(src / "testonly.vert.hlsl", kVert);
     WriteBytes(src / "testonly.frag.hlsl", kFragA);
+    WriteBytes(src / "wrapper.frag.hlsl", "#include \"testonly.frag.hlsl\"\n");
+    WriteBytes(src / "outer.frag.hlsl", "# include \"wrapper.frag.hlsl\"\n");
 
     std::string err;
     Check(smvk::shader_reload::Start(src.generic_string(), out.generic_string(), err),
@@ -235,9 +237,13 @@ void TestWatcher() {
         Check(HasChange(log, "testonly.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled),
               "watch.hlsl-edit-recompiles");
         Check(ValidSpirv(out / "testonly.frag.hlsl.spv"), "watch.edited-spv-valid");
+        Check(log.size() == 3 &&
+                  HasChange(log, "wrapper.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled) &&
+                  HasChange(log, "outer.frag.hlsl.spv", smvk::shader_reload::Status::Recompiled),
+              "watch.recompiles-only-entry-and-transitive-wrappers");
     }
     // A .hlsli edit invalidates EVERYTHING (the coarse include rule):
-    // both .hlsl files recompile.
+    // both stages recompile.
     {
         const std::string include2 = std::string(kInclude) + "\nstatic const float4 kTint2 = 1;\n";
         WriteBytes(src / "common.hlsli", include2.c_str());
