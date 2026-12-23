@@ -7,6 +7,7 @@
 // (import-deterministic). Translation happens only at the save/load
 // boundary (CmdToTour / TourToCmd).
 
+#include <charconv>
 #include "editor_app.h"
 #include "editor_transform_trs.h"
 
@@ -7058,23 +7059,14 @@ void EditorApp::LoadImagesFromDoc(const tour::Doc& doc) {
         m_nextImageId = id;
         return;
     }
-    auto u64 = [](const std::string& s, uint64_t fb) {
-        // (One explicit return type: std::stoull's unsigned long long and
-        // the uint64_t fb are distinct types on LP64 - MSVC folds them,
-        // GCC/Clang reject the inconsistent deduction.)
-        try {
-            return s.empty() ? fb : static_cast<uint64_t>(std::stoull(s));
-        } catch (...) {
-            return fb;
-        }
+    auto parseNumber = [](const std::string& s, auto fallback) {
+        auto value = fallback;
+        const char* end = s.data() + s.size();
+        const auto result = std::from_chars(s.data(), end, value);
+        return result.ec == std::errc{} && result.ptr == end ? value : fallback;
     };
-    auto toI = [](const std::string& s, int fb) {
-        try {
-            return s.empty() ? fb : std::stoi(s);
-        } catch (...) {
-            return fb;
-        }
-    };
+    auto u64 = [&](const std::string& s, uint64_t fb) { return parseNumber(s, fb); };
+    auto toI = [&](const std::string& s, int fb) { return parseNumber(s, fb); };
     // Parse into (id, key, value) first, then fold per-id records.
     std::map<uint64_t, ImageDef> defs;
     uint64_t nextId = 1;
@@ -7099,11 +7091,11 @@ void EditorApp::LoadImagesFromDoc(const tour::Doc& doc) {
         else if (attr == "path")
             def.path = val;
         else if (attr == "wrap")
-            def.wrap = toI(val, 0);
+            def.wrap = std::clamp(toI(val, 0), 0, 2);
         else if (attr == "cs")
-            def.colorspace = toI(val, 0);
+            def.colorspace = std::clamp(toI(val, 0), 0, 1);
         else if (attr == "filter")
-            def.filter = toI(val, 0);
+            def.filter = std::clamp(toI(val, 0), 0, 1);
     }
     m_images.clear();
     for (auto& [id, def] : defs) {
