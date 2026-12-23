@@ -1466,6 +1466,7 @@ enum GpuStageTimer : uint32_t {
     // covered by kGpuStageMainDraw / kGpuStagePcfRaster.
     kGpuStageMotion,
     kGpuStageTransparent,
+    kGpuStagePlanarCapture, // reflected geometry, excludes Main's water shading
     kGpuStageCount
 };
 
