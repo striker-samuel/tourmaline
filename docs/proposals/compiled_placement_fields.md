@@ -1,6 +1,7 @@
 # Compiling GPU placement rules
 
-**Proposed decision.** Start with a dependency analysis and one prebuilt heightfield
+**Proposed decision.** Require exact CPU-only replay first.
+Then start with a dependency analysis and one prebuilt heightfield
 shader for a single painted mask. Measure those independently. Expand to generated
 HLSL only if real activation traces justify maintaining a compiler. Keep the current
 interpreter available throughout. This document proposes experiments and release
@@ -19,9 +20,125 @@ It already represents an expression as static single assignment (SSA), with one
 value per instruction and one density output, `acceptIndex`. The separate
 [ProceduralProgram](../../engine/include/Engine/Graph/procedural_program.h)
 already compiles an effects graph at load and evaluates per emitter. Leave it,
-the editor asset format, CPU oracle, instance layout, visibility and draw ownership
-alone. Start with world heightfields. Grid, mesh, point, spline and canopy retain
+visibility and draw ownership alone. Extend the CPU oracle and cook contract
+before enabling compiled execution. Start with world heightfields. Grid, mesh, point, spline and canopy retain
 their existing paths until separately qualified.
+
+## Release contract: full CPU replication
+
+**A CPU-only build must reproduce the complete placement result from the same
+content and inputs, without a GPU, driver, shader compiler, capture or readback.**
+Every shipped rule, noise generator, domain, prototype selector, constraint and
+output port needs a CPU implementation first. The CPU reference defines the
+world. A device profile may change schedule, storage and throughput only.
+No visual tolerance, rare boundary exception or faster benchmark waives this.
+
+This covers persistent placement through post-constraint instances, including
+the transforms and attributes consumed by rendering, physics and gameplay.
+It does not require the CPU to rasterize pixels or simulate GPU queue timing.
+For a fixed revision and requested tile set, candidate decisions, full IDs,
+survivors, canonical order and every serialized output bit must agree on every
+supported backend. Internal scratch order can vary. A consumer that observes
+ordering must receive canonical order.
+
+### What the current tests leave open
+
+- [GPU tests](../../tests/test_placement_gpu.cpp) compare sorted instances and
+  tolerate floating transform differences. The [tile contract](../../engine/include/Engine/Placement/placement_tile.h)
+  explicitly allows CPU double versus GPU float cell-boundary disagreement.
+  Either can change a later query or spacing winner.
+- [The heightfield shader](../../engine/shaders/placement_hf_tile.cs.hlsl)
+  uses atomic append. Capacity pressure can select different survivors.
+  [RenderInstance](../../engine/include/Engine/Placement/placement_point.h)
+  carries only low ID bits. Canopy also repurposes customB for appearance.
+  Neither field alone is an authoritative identity.
+- [QueryCanopy](../../engine/include/Engine/Placement/placement_canopy.h)
+  reconstructs collision cylinders. It cannot certify all emitted render
+  attributes. Compare payload, rotation and species as well as trunks.
+
+### Portable input and output contract
+
+1. Cook a versioned, pointer-free replay package containing the original IR,
+   numeric semantics version, parameters, graph seed, node and generator IDs,
+   candidate counts, tile coordinates, origin and units, domain data, prototype
+   order and weights, overrides, mask and terrain samples, spline controls,
+   halo and constraint volume. Include immutable dependency digests. Resolve
+   them to CPU-readable bytes before evaluation. Pin the snapshot through
+   completion. For dynamic edits replay the ordered revision log.
+2. Expose a proposed headless C++ entry point taking that snapshot and tile
+   key and returning a complete result or a typed error. Start from
+   `EvaluateTile(..., &ids)` and the scalar evaluator. Keep an independent
+   scalar implementation of the original graph so a faulty optimization cannot
+   validate itself. A fast SIMD or threaded CPU path must pass the same suite.
+   A GPU-derived input such as a spline raster needs a deterministic CPU
+   producer from the same source. Reject missing inputs explicitly.
+3. Carry the original candidate index and full StableID in a sidecar or recreate
+   them losslessly from the frozen key and index. Retain them across compaction,
+   constraints, overrides and sorting. Serialize in tile order, then prototype,
+   full StableID and candidate index as tie-breaker. Specify integer widths,
+   little-endian field encoding, quaternion convention and canonical zero.
+   Include position, rotation, scale, custom attributes, all new result ports
+   and counts. Never compare struct padding, pointers or append offsets.
+4. Save stage digests for domain samples, live field results, acceptance,
+   prototype selection, elected cells and final records in diagnostic builds.
+   Verify exact bytes against CPU goldens. On a mismatch report the first
+   differing candidate, operation, input bits and output bits. A matching
+   count or screenshot is insufficient.
+
+### Deterministic math from sampling to emission
+
+Version the numerical contract before enabling specialization. Start with a
+portable strict binary32 reference with explicit rounding after each primitive,
+round-to-nearest ties-to-even, no implicit contraction or reassociation, defined
+subnormal handling and positive zero normalization. Specify domain errors,
+nonfinite intermediates, conversion bounds and overflow as deterministic errors
+or explicit per-op results. Use unsigned wrapping integer operations for stable
+hashes and RNG. Freeze channel IDs, seed mixing and comparison operators.
+Do not rely on compiler flags alone.
+
+- Specify interpolation order, lattice floor for negatives, origin conversion,
+  edge clamps and halo ownership. Use explicit sample loads and the same
+  arithmetic across CPU and GPU. Avoid device-dependent texture filtering.
+- Give division, normalization, sqrt, pow, acos, atan2, sine and cosine a
+  specified reproducible implementation wherever they affect output. Use
+  shared versioned tables or bounded algorithms with exact coefficients and
+  evaluation order. A backend unable to meet the contract must use the CPU.
+  Include quaternion generation, canopy tint and spline tangents in the audit.
+- Use identical arithmetic for cell assignment and squared-distance comparisons.
+  Test adjacent representable values on either side of each boundary. An
+  alternative integer coordinate grid needs a versioned range, rounding rule,
+  wide accumulator proof and explicit world migration. Never add an epsilon
+  to settle ties. Keep the existing 8-bit density floor and strict random
+  threshold. Quantization alone cannot fix disagreement before the floor.
+- Preserve the original spacing snapshot algorithm. Elect by priority then
+  smaller candidate index, compare the elected snapshot across the same
+  neighborhood using strict distance and identical outside-volume behavior.
+  Freeze tile ownership and halo inputs independently of streaming order.
+
+### Publication, fallback and migration
+
+Reserve capacity for the proven output bound or use count, deterministic prefix
+scan and stable scatter. If an append overflows, discard the entire unpublished
+generation and retry with sufficient storage or regenerate on CPU. Never publish
+the first atomic winners. If neither fits, report failure and retain the prior
+complete revision. No partial tile may drive physics or persistence.
+
+For strict content select a certified specialized shader, a certified generic
+GPU evaluator, or the CPU reference in that order. Unknown devices default to
+CPU until qualified. A valid GPU-ineligible rule with CPU support must still run
+headlessly. Invalid content fails validation on all paths. The current interpreter
+is a legacy comparison path until independently qualified. Invalidate affected
+tiles and caches on semantic version changes. Do not mix revisions within one
+published result. On a confirmed mismatch quarantine the affected backend and
+rebuild from the frozen CPU inputs before republishing.
+
+Keep existing worlds pinned to their original semantics during development.
+Produce per-tile before/after diffs for identities, transforms and overrides.
+Require an explicit migration when strict arithmetic changes a world. Legacy
+results that depended on an unrecorded GPU race cannot be reconstructed from
+the seed alone. Preserve a baked snapshot if those exact historical instances
+must survive. A snapshot is not proof of procedural replication. Do not label
+legacy content fully replicable until it passes the strict contract.
 
 ## Where the work goes
 
@@ -54,7 +171,8 @@ still happen. Use device counters to verify the mechanism.
 1. **Validate the original program.** Use [ValidateProgramForGpu](../../engine/include/Engine/Placement/placement_gpu.h)
    before pruning anything. Preserve capability checks, the 64 instruction cap,
    operand arity and ordering, finite parameters, mask channels and output bounds.
-   An invalid dead node must still fail validation.
+   An invalid dead node must still fail validation. Separate GPU eligibility
+   failures from semantic errors. Route valid unsupported shapes to CPU.
 2. **Walk backward from the output.** Follow only used operands. Record live ops
    in original order and a map back to source indices. PosY and AltitudeMask read
    height. NormalY and SlopeMask read the normal. Noise2 reads XZ and seed.
@@ -125,7 +243,7 @@ and HLSL. A zero mask is not a general early exit for arbitrary graphs.
 
 | Identity | Include | On change |
 | --- | --- | --- |
-| Shader shape | Domain, scheduling assumptions, ordered ops and used edges, output, parameter slot mapping, baked values, ABI, helper/compiler versions and target flags | Match a cooked entry by hash and full descriptor or use interpreter |
+| Shader shape | Domain, scheduling assumptions, ordered ops and used edges, output, parameter slot mapping, baked values, ABI, helper/compiler versions and target flags | Match a cooked entry by hash and full descriptor or use certified fallback |
 | Layer contents | Existing revision inputs plus any new semantic inputs, including dynamic values, seeds, masks and dependency versions | Refresh resources and invalidate affected tiles even if shape matches |
 | Device pipeline | Existing renderer and shared Vulkan cache identity | Use normal creation, reload and retirement paths |
 
@@ -138,8 +256,8 @@ before raising it. Rank by measured total scatter time saved across activations.
 ### Failure and lifetime rules
 
 - A valid program with no specialization, a missing module, incompatible layout,
-  failed pipeline or disabled feature uses the current validated interpreter.
-  Invalid or failed program uploads retain the existing refusal/retry behavior.
+  failed pipeline or disabled feature uses a certified generic GPU path or CPU.
+  Invalid inputs fail. Failed uploads cancel or retry the GPU generation.
   Never dispatch an old plan against new data.
 - Publish program, parameter mapping and revision together. Retain buffers,
   modules and program storage until the final consuming flight completes. Keep
@@ -149,10 +267,10 @@ before raising it. Rank by measured total scatter time saved across activations.
   acceptance, species, scale and custom payload. Explicitly exclude both from
   the pilot. Preserve constraint priorities, independent RNG channels and
   original candidate indices even if evaluation order changes.
-- Add a proposed interpreter override and diagnostics for chosen backend,
+- Add a proposed CPU and interpreter overrides and diagnostics for chosen backend,
   shape, revision, fallback reason and counts. Emit once per change. On a
   parity failure disable the shape, invalidate its affected resident tiles and
-  regenerate through the interpreter. Switching future dispatches alone leaves
+  regenerate through the CPU reference. Switching future dispatches alone leaves
   bad resident data visible.
 
 ## A scalable contract for ports, bindings and registers
@@ -227,7 +345,7 @@ a diagnostic. A larger draw buffer cannot make them work.
 ### Target selection and reproducibility
 
 Cook a portable reference representation alongside optional variants. Start
-unknown devices on the validated baseline. Select by supported shader features,
+unknown devices on the CPU reference. Select by supported shader features,
 resource limits and a measured device profile. Record vendor, device, driver,
 compiler, shader digest and profile revision with tuning results. Invalidate
 tuning on a mismatch. Allow explicit profile selection for reproduction.
@@ -241,7 +359,7 @@ outputs=density prototypes=3 groupSize=64
 compact=over-budget general=eligible schedule=height-after-accept
 ```
 
-Try rescheduling first, then a compatible larger variant or the interpreter.
+Try rescheduling first, then a compatible larger variant or CPU.
 Report which node and live range exceeded the budget. A graph that needs a new
 opcode must have a matching reference evaluator before admission. Do not lower
 octaves, discard outputs, change seeds or reduce prototype counts based on GPU.
@@ -276,6 +394,20 @@ placement. Animate wind or tint downstream.
 
 ## Validation plan
 
+**Gate zero runs without Vulkan.** Add a CPU-only replay test target with no
+renderer initialization. Generate golden packages from reviewed scalar outputs
+and hand-checked primitive vectors. Run on x86-64 and ARM64, Debug and Release,
+with different compilers, scalar and SIMD, one and many workers, shuffled tile
+orders, eviction, save/load and replay after edits. Require identical canonical
+bytes and failure codes. Check single-tile and region queries against the same
+full-world slice, including neighboring influences. Make golden updates explicit
+and reviewed. Never regenerate expected bytes from the backend under test.
+
+Run the same corpus on each GPU backend and each eligible profile. Require
+zero mismatches, including fallback transitions and CPU-generated tiles beside
+GPU-generated neighbors. Verify replay from a clean CPU-only process without
+any derived GPU caches. No GPU may be needed to create test inputs.
+
 Extend [PlacementTests](../../tests/test_placement.cpp) and
 [PlacementGpuTests](../../tests/test_placement_gpu.cpp). Add a test-only buffer
 indexed by candidate to capture pre-quantization density, quantized value,
@@ -285,11 +417,11 @@ accept bit and identity before atomic append. Disable it for timing.
 | --- | --- |
 | Compiler | Table-driven coverage of all 18 existing ops, dead nodes, shared DAGs, non-final outputs, 1/64/65 instructions, invalid forward references, missing channels and nonfinite parameters. Identical descriptors across repeat cooks. Force hash collisions and check full equality. |
 | Differential | Run CPU, interpreter and every eligible variant on identical inputs. Start with 1,000 seeded bounded valid graphs on CPU and a stratified 100 on device, 4,096 candidates each, plus every shipped shape. Log actual specialized dispatch counts. Forced variant tests fail if they silently fall back. |
-| Decisions | Require exact quantized density and accept bits for the specialized path versus baseline on the same device. Preserve existing CPU parity. Sweep both sides of k/255, slope cutoffs, zero denominators, degenerate edges, negative coordinates, edge-clamped masks, very large tiles and density scales above one. Investigate every discrepancy before enabling a shape. |
-| Instances | Without overflow compare multisets independent of append order. Require exact identity, prototype, custom payload, counts and spacing survivors. Use the existing NearlyEqualF tolerance for transforms. Include full diagnostic ID and candidate index to disambiguate low-word collisions. |
-| Capacity | Exercise 0 where allowed, 1, 63, 64, 65 and group tails. With forced overflow check attempted count, bounded writes, canaries, overflow count and membership in the accepted set. Atomic winners may vary. Repeat with sufficient capacity for exact set comparison. |
+| Decisions | Require exact live field results, quantized density and accept bits against the scalar CPU on all targets. Sweep both sides of k/255, slope cutoffs, zero denominators, degenerate edges, negative coordinates, edge-clamped masks, very large tiles and density scales above one. Investigate every discrepancy before enabling a shape. |
+| Instances | Compare canonical bytes including full IDs, candidate indices, transforms, prototype, custom payload, counts and spacing survivors. Require exact order after canonicalization. NearlyEqualF is diagnostic only. |
+| Capacity | Exercise 0 where allowed, 1, 63, 64, 65 and group tails. Force overflow and verify guards, counts and zero partial publication. Require identical final CPU bytes after retry or CPU recovery. Force allocation failure and check the typed error and preserved prior revision. |
 | Integration | Edit only thresholds, then topology, masks, prototype count and slope settings. Cross tile boundaries, evict, reload and cancel during multiple frames in flight. Inject missing variants, failed uploads and stale completions. Require no stale draws, validation errors or leaked resources. Verify main, depth, shadow and motion captures. |
-| Portability | Run reference and specialized tests on at least two GPU architectures before broad enablement. Keep untested profiles opt-in. Repeat after compiler or driver changes. |
+| Portability | Run reference and specialized tests on at least two GPU architectures before broad enablement. Keep untested profiles on CPU. Repeat after compiler or driver changes. |
 
 Save the smallest failing graph, parameters, tile, seed, candidate, revision,
 device, emitted HLSL and first differing intermediate. Classify pre-existing
@@ -309,6 +441,16 @@ A headless CPU pass alone cannot qualify a variant.
 
 ## Benchmark protocol
 
+Measure CPU-only scalar, optimized single-thread and worker-pool replay alongside
+the GPU arms. Report core count, ISA, worker count, tiles/s, p95 tile time,
+peak memory, input decoding, sorting and upload time for CPU-generated tiles.
+Exercise a forced GPU-to-CPU transition mid-route. Include any sidecar, stable
+compaction and publication costs in end-to-end results. Compare speedups only
+between runs producing identical canonical bytes. Report a nonconforming legacy
+baseline separately. Set CPU throughput and memory budgets for the target
+server and client before testing. Missing a budget calls for optimization,
+never reduced parity.
+
 ### Isolate the source of any gain
 
 Run a two-by-two experiment on the same eligible graphs. Keep seed, terrain,
@@ -325,7 +467,9 @@ and selected path. An optimizer may already eliminate some work.
 Compare B/A for scheduling, C/A for code generation and D/B for the incremental
 value of compiling after scheduling. Report D/A for the combined result. If B
 captures the gain, stop there. Test profile and group size changes in a separate
-sweep. Keep baseline A unchanged as a control.
+sweep. Keep baseline A unchanged as a historical control. If it fails strict parity,
+repeat A through D with the same certified arithmetic and publication path
+before making performance decisions.
 
 ### Workloads
 
@@ -407,6 +551,7 @@ size and verdict. Link raw results and parity logs. Include unsuccessful cases.
 
 | PR | Deliverable | Exit decision |
 | --- | --- | --- |
+| 0 | CPU-only replay package, numeric specification, complete domain and output coverage, canonical bytes and golden CI | Require exact CPU replication first. Qualify generic GPU paths separately. No feature ships without a CPU implementation. |
 | 1 | Baseline counters, reproducible activation fixture, deterministic comparison and override | Demonstrate a measurable scatter bottleneck and reproduce A against itself within noise. Otherwise redirect effort. |
 | 2 | Validated dependency analysis and deferred height/normal scheduling behind a switch | Compare A/B and pass parity, edit, overflow and lifetime tests. |
 | 3 | One prebuilt mask shader, with independent scheduling toggle | Complete A/B/C/D. Ship only the smallest qualifying change. |
