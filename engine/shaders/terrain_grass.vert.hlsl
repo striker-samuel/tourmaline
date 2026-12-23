@@ -158,14 +158,17 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             }
         }
     }
+    // The refined terrain displaces each sub-triangle corner. Capture the
+    // displacement gradient beside the corner height so the grass card can
+    // follow the SAME displaced surface (see the normal adjustment below).
+    float2 dispSlopeA = 0.f, dispSlopeB = 0.f, dispSlopeC = 0.f;
     [branch] if (refined)
     {
-        float2 unused;
         float2 origin = float2(parentUpper ? 16u-sub : sub) * (1.f/16.f);
         float step = parentUpper ? -1.f/16.f : 1.f/16.f;
-        TerrainPoint cornerA = DisplacedCorner(leaf, a, b, c, origin + step * uint(upper), unused);
-        TerrainPoint cornerB = DisplacedCorner(leaf, a, b, c, origin + step * uint2(!upper, upper), unused);
-        c = DisplacedCorner(leaf, a, b, c, origin + step * uint2(upper, !upper), unused);
+        TerrainPoint cornerA = DisplacedCorner(leaf, a, b, c, origin + step * uint(upper), dispSlopeA);
+        TerrainPoint cornerB = DisplacedCorner(leaf, a, b, c, origin + step * uint2(!upper, upper), dispSlopeB);
+        c = DisplacedCorner(leaf, a, b, c, origin + step * uint2(upper, !upper), dispSlopeC);
         a = cornerA;
         b = cornerB;
     }
@@ -181,6 +184,18 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float4 paint = a.paint + (b.paint - a.paint) * uv.x + (c.paint - a.paint) * uv.y;
     float3 normal = cross(ac, ab);
     normal *= rsqrt(max(dot(normal, normal), 1e-10f));
+    // The displaced terrain surface is not the flat triangle the corners
+    // define: near-camera refinement adds centimetre relief whose slope
+    // (TerrainDisplacement's gradient) the corner height alone cannot
+    // express. Fold the interpolated gradient into the normal so the grass
+    // card tilts and shades against the SAME surface the terrain mesh
+    // renders, keeping its base on the ground through refinement instead of
+    // letting the rising terrain swallow it.
+    if (refined)
+    {
+        float2 dispSlope = dispSlopeA * (1.f - uv.x - uv.y) + dispSlopeB * uv.x + dispSlopeC * uv.y;
+        normal = normalize(normal - float3(dispSlope.x, 0.f, dispSlope.y));
+    }
     float heath = saturate(paint.r);
     float marsh = saturate(paint.b);
     float meadow = saturate(1.0f - heath - marsh);
