@@ -128,7 +128,18 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             float dist = max(length(toHit), 1e-6);
             float3 ray = toHit / dist;
             float hit = surface ? dist : 1e8;
-            hdr = CloudLayers(hdr, frame.cameraPos, ray, hit, frame.time,
+            float3 sunDisc = 0.;
+            [branch] if (!surface && frame.env.fogEndAndFlags.y >= .5 && cp.aerialPerspective > 0.)
+            {
+                // Match the dome's parallel rays and horizon fog in sky.vert/frag.
+                float3 skyRay = frame.proj[3][3] != 0.
+                    ? normalize(mul((float3x3)frame.invView, float3(0., 0., -1.))) : ray;
+                sunDisc = AtmosphereSunDisc(skyRay, frame.env.sunDirection, frame.env.sunColor,
+                                            frame.atmosphere, frame.airScale.zw);
+                if (frame.env.fogEndAndFlags.z > .5)
+                    sunDisc *= 1. - .5 * saturate(1. - abs(skyRay.y) * 4.);
+            }
+            hdr = CloudLayers(hdr, sunDisc, frame.cameraPos, ray, hit, frame.time,
                               frame.airScale.x * cp.aerialPerspective, frame.env, frame.clouds);
         }
     }
