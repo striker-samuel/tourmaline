@@ -197,6 +197,10 @@ bool CatalogKindFromString(const std::string& kind, uint8_t& out) {
         out = kCatalogKindSpriteSet;
         return true;
     }
+    if (kind == "skybox") {
+        out = kCatalogKindSkybox;
+        return true;
+    }
     if (kind == "statemachine") {
         out = kCatalogKindStateMachine;
         return true;
@@ -230,6 +234,8 @@ const char* CatalogKindToString(uint8_t kind) {
         return "audiograph";
     case kCatalogKindSpriteSet:
         return "spriteset";
+    case kCatalogKindSkybox:
+        return "skybox";
     case kCatalogKindStateMachine:
         return "statemachine";
     case kCatalogKindNavMesh:

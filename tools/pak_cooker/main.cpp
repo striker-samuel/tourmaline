@@ -106,6 +106,7 @@
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/Scene/skybox_asset.h>
 #include <Engine/Utils/shader_library.h> // DetectBytecode (the --shaders pack gate)
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -3355,6 +3356,27 @@ int Run(const PakArgs& c) {
             }
             tool::out() << "Embedded content-set audiograph " << vfsPath << " (" << agBytes
                         << " B, " << doc.cues.size() << " cues)\n";
+            continue;
+        }
+        if (ext == ".skybox") {
+            // An AUTHORED PROCEDURAL SKYBOX (.skybox — the reusable sky
+            // asset, Engine/Scene/skybox_asset.h): the authored JSON
+            // verbatim as a Skybox-kind blob (VFS-addressable, parsed by
+            // the runtime after ReadAsset). The strict reader validates it
+            // here - a malformed skybox never ships.
+            try {
+                (void)tour::ReadSkyboxAsset(
+                    nlohmann::json::parse(std::string(bytes->begin(), bytes->end())));
+            } catch (const std::exception& ex) {
+                tool::err() << "Content-set skybox failed to parse (" << ex.what()
+                            << "): " << vfsPath << std::endl;
+                return 1;
+            }
+            if (!writer.AddBlob(tour::PakAssetKind::Skybox, vfsPath, std::move(*bytes))) {
+                tool::err() << "Content-set skybox AddBlob failed: " << vfsPath << std::endl;
+                return 1;
+            }
+            tool::out() << "Embedded content-set skybox " << vfsPath << "\n";
             continue;
         }
         std::vector<uint8_t> embed;

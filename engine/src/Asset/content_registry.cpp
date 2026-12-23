@@ -63,6 +63,9 @@ bool CatalogKindToPakKind(uint8_t kind, tour::PakAssetKind& out) {
     case smvk::kCatalogKindSpriteSet:
         out = tour::PakAssetKind::SpriteSet;
         return true;
+    case smvk::kCatalogKindSkybox:
+        out = tour::PakAssetKind::Skybox;
+        return true;
     case smvk::kCatalogKindAudioGraph:
         out = tour::PakAssetKind::AudioGraph;
         return true;

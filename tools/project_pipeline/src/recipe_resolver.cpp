@@ -17,8 +17,8 @@
 //   3) topological sort — dependencies first, authored order as the
 //      stable tiebreak; the plan's pak order IS the mount order
 
-#include <project_pipeline/recipe_resolver.h>
 #include <project_pipeline/build_pipeline.h>
+#include <project_pipeline/recipe_resolver.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -103,6 +103,8 @@ PlanAssetKind ClassifyAsset(const std::string& path, bool& known) {
         return PlanAssetKind::SpriteSet;
     if (ext == ".shape")
         return PlanAssetKind::Shape;
+    if (ext == ".skybox")
+        return PlanAssetKind::Skybox;
     known = false;
     return PlanAssetKind::Texture;
 }

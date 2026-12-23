@@ -73,6 +73,7 @@ inline constexpr uint8_t kCatalogKindShape = 21;
 inline constexpr uint8_t kCatalogKindTexture = 41;
 inline constexpr uint8_t kCatalogKindShader = 42;
 inline constexpr uint8_t kCatalogKindSpriteSet = 43;
+inline constexpr uint8_t kCatalogKindSkybox = 44;
 inline constexpr uint8_t kCatalogKindGi = 63;
 inline constexpr uint8_t kCatalogKindSound = 100;
 inline constexpr uint8_t kCatalogKindAudioGraph = 101;
