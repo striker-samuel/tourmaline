@@ -26,6 +26,7 @@
 
 #include <Engine/Memory/pool.h>
 #include <Engine/Placement/placement_draw.h>
+#include <Engine/Placement/placement_field_plan.h>
 #include <Engine/Placement/placement_gpu.h>
 #include <Engine/Placement/placement_terrain.h>
 #include <Engine/Placement/placement_tile.h>
@@ -412,6 +413,10 @@ struct PlacementPass {
 // caller falls back to the CPU oracle with a diagnostic — never a
 // silent density substitution).
 // ---------------------------------------------------------------------------
+// Independent switches for controlled A/B/C/D measurements. Baseline is
+// the only production default until exact replay qualifies a device.
+enum class PlacementFieldMode { Baseline, Schedule, DirectMask, Combined };
+
 struct PlacementProgramGpu {
     uint64_t programId = 0;
     uint64_t revision = 0;
@@ -419,6 +424,31 @@ struct PlacementProgramGpu {
     smvk::LogicalBufferHandle instrsL{};
     uint32_t instrCount = 0;
     uint32_t acceptIndex = 0;
+    PlacementFieldPlan fieldPlan;
+
+    // Scatter push bits, separate from PlacementDomainParams::flags.
+    // Called after the upload and before activation, never per candidate.
+    uint32_t HeightfieldFlags(PlacementFieldMode mode,
+                              const PlacementSystem::LayerBinding& layer,
+                              bool canopy,
+                              uint32_t capacity,
+                              PlacementFieldBudget budget = {}) const {
+        if (mode == PlacementFieldMode::Baseline || !Valid() || canopy || layer.spline ||
+            layer.domainKind != DomainKind::Heightfield || layer.config.candidatesPerTile > capacity ||
+            !fieldPlan.Fits(budget))
+            return 0;
+        uint32_t flags = 0;
+        if (mode == PlacementFieldMode::Schedule || mode == PlacementFieldMode::Combined) {
+            if (!fieldPlan.NeedsHeight())
+                flags |= 8u;
+            if (!fieldPlan.NeedsNormal())
+                flags |= 16u;
+        }
+        if ((mode == PlacementFieldMode::DirectMask || mode == PlacementFieldMode::Combined) &&
+            instrCount == 1 && fieldPlan.NeedsMask() && layer.prototypes.size() == 1)
+            flags |= 32u;
+        return flags;
+    }
 
     [[nodiscard]] bool Valid() const {
         return !instrs.empty() && !instrsL.empty() && instrCount > 0;
@@ -429,6 +459,7 @@ struct PlacementProgramGpu {
         instrsL = {};
         instrs = {};
         instrCount = acceptIndex = 0;
+        fieldPlan = {};
     }
     // Validates + converts + uploads. Returns false (with a stderr
     // diagnostic) when the program is not GPU-evaluable — the caller
@@ -499,6 +530,8 @@ struct PlacementProgramGpu {
         revision = rev;
         instrCount = (uint32_t)n;
         acceptIndex = prog.acceptIndex;
+        // An unavailable schedule simply leaves the original interpreter active.
+        fieldPlan.Compile(prog, ecoChannels);
         return true;
     }
     // Re-uploads only when the (programId, revision) key changed.
@@ -2196,6 +2229,9 @@ struct PlacementConstraint {
 // ---------------------------------------------------------------------------
 struct PlacementWorldRuntime {
     bool canopy = false;
+    // Set before Create. Changing a benchmark arm requires a fresh runtime.
+    PlacementFieldMode fieldMode = PlacementFieldMode::Baseline;
+    PlacementFieldBudget fieldBudget{};
     struct GroundBinding {
         smvk::LogicalBufferHandle input{};
         uint64_t address = 0;
@@ -3227,13 +3263,17 @@ struct PlacementWorldRuntime {
                              push);
             if (canopy)
                 push.flags |= 4u;
+            push.flags |= program.HeightfieldFlags(
+                fieldMode, tileLayer, canopy, pass.desc.maxInstancesPerTile, fieldBudget);
             if (!at.field.logical.empty())
                 at.field.Rasterize(rg, scatter.hfProgram, at.params.logical, push);
             smvk::RenderPass& eval =
                 PlacementScatterPrograms::AddScatterPass(rg,
                                                          pass,
                                                          uint32_t(slot),
-                                                         {at.hf.heightsL},
+                                                         {at.hf.heightsL,
+                                                          at.eco.weightsL,
+                                                          program.instrsL},
                                                          at.params.logical,
                                                          "PlacementWorldScatter");
             if (!at.field.logical.empty())

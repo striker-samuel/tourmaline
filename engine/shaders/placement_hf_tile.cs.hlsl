@@ -123,8 +123,18 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         if ((flags & 16u) != 0u)
             tangentYaw = atan2(delta.y, delta.x);
     }
-    float y = PlacementHfHeight(pc.prm.Get(), x, z) + lift;
-    float3 nrm = PlacementHfNormal(pc.prm.Get(), x, z);
+    // Match PlacementProgramGpu::HeightfieldFlags. The host proves that
+    // deferred inputs cannot reach acceptIndex. Dead SSA ops get defined
+    // placeholders. Spline and canopy always use the original schedule.
+    bool ordinary = !canopy && (flags & 4u) == 0u && pc.fieldSize == 0u;
+    bool lateHeight = ordinary && (pc.flags & 8u) != 0u;
+    bool lateNormal = ordinary && (pc.flags & 16u) != 0u;
+    float y = 0.0f;
+    float3 nrm = float3(0, 1, 0);
+    [branch] if (!lateHeight)
+        y = PlacementHfHeight(pc.prm.Get(), x, z) + lift;
+    [branch] if (!lateNormal)
+        nrm = PlacementHfNormal(pc.prm.Get(), x, z);
     float3 p = float3(x, y, z);
 
     // ---- THE PROGRAM + accept (PR02: the actual graph SSA). ----
@@ -137,9 +147,18 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     eco.oz = pc.prm.Get().ecoOZ;
     eco.sx = pc.prm.Get().ecoSX;
     eco.sz = pc.prm.Get().ecoSZ;
-    float d = PlacementEvaluateField(pc.prm.Get().instrs,
-        pc.prm.Get().instrCount, pc.prm.Get().acceptIndex,
-        p, nrm, pc.seedLo, pc.seedHi, eco);
+    float d;
+    [branch] if (ordinary && (pc.flags & 32u) != 0u)
+    {
+        PlacementFieldInstr mask = pc.prm.Get().instrs.Get().i[0];
+        d = PlacementSampleEcoMask(eco, (uint)mask.params.x, x, z);
+    }
+    else
+    {
+        d = PlacementEvaluateField(pc.prm.Get().instrs,
+            pc.prm.Get().instrCount, pc.prm.Get().acceptIndex,
+            p, nrm, pc.seedLo, pc.seedHi, eco);
+    }
     [branch] if (pc.fieldSize != 0u)
     {
         float2 lo = float2(pc.prm.Get().extMinX, pc.prm.Get().extMinZ);
@@ -153,6 +172,11 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         keep = CanopyAccept(id, d);
     if (!keep)
         return;
+
+    [branch] if (lateHeight)
+        p.y = PlacementHfHeight(pc.prm.Get(), x, z) + lift;
+    [branch] if (lateNormal && pc.prm.Get().slopeToRock != 0u && pc.prm.Get().protoCount > 1u)
+        nrm = PlacementHfNormal(pc.prm.Get(), x, z);
 
     // ---- Prototype + transform (own channels). ----
     float rv = PlacementRandom01(id, PLACEMENT_CH_VARIANT);

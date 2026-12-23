@@ -56,6 +56,7 @@
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
 #include <Engine/Placement/placement_gpu.h>
+#include <Engine/Placement/placement_replay.h>
 #include <Engine/Placement/placement_prototype.h>
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/RHI/resource_manager.h>
@@ -478,7 +479,8 @@ void BuildHfCompoundProgram(::tour::PlacementProgram& prog) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
     // Unbuffered progress: stderr survives an abort (stdout block-buffers
     // into a pipe and is lost).
     std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -1742,6 +1744,78 @@ int main() {
               "gpu.eco-maskless-refuses");
         Check(!::tour::PlacementProgramGpu().Upload(rm, rg, maskless, 0),
               "gpu.eco-maskless-program-refuses");
+
+        // One mask, one prototype. Compare the four independent dispatch
+        // modes against the same snapshot. No capacity truncation permitted.
+        auto pilot = lb;
+        pilot.prototypes.clear();
+        pilot.prototypes.add(a);
+        pilot.program.instrs.resize(1);
+        pilot.program.acceptIndex = 0;
+        auto replay = tour::PlacementReplay::Capture(pilot, tile);
+        tour::PlacementProgramGpu pilotProgram;
+        tour::PlacementParamsGpu pilotParams;
+        tour::PlacementDomainParams pilotData{};
+        const bool ready = replay && pilotProgram.Upload(rm, rg, pilot, 1) &&
+                           FillScatterParams(pilot, pilotProgram.View(rm), ecoView, bdas, pilotData) &&
+                           pilotParams.Upload(rm, rg, pilotData);
+        Check(ready, "gpu.mask-pilot-ready");
+        if (ready) {
+            using Mode = tour::PlacementFieldMode;
+            const auto cpu = replay->Run();
+            Check(!cpu.instances.empty() &&
+                      cpu.bytes == replay->Run(tour::PlacementReplay::Backend::Scheduled).bytes,
+                  "gpu.mask-pilot-cpu-exact");
+            Check(!pilotProgram.HeightfieldFlags(Mode::Combined, pilot, true, 4096) &&
+                      !pilotProgram.HeightfieldFlags(Mode::Combined, pilot, false, 1) &&
+                      !pilotProgram.HeightfieldFlags(Mode::Combined, pilot, false, 4096, {0, 0, 0}),
+                  "gpu.mask-pilot-fallback");
+            std::vector<uint8_t> baseline;
+            const auto runArm = [&](Mode mode, uint32_t expectedFlags) {
+                tour::PlacementScatterPush arm{};
+                BuildScatterPush(pilot, tile, pass.TileInstancesAddress(rm, 2),
+                                 pass.TileCountAddress(rm, 2), pilotParams.Address(rm), arm);
+                arm.flags |= pilotProgram.HeightfieldFlags(mode, pilot, false, 4096);
+                Check(arm.flags == expectedFlags, "gpu.mask-pilot-dispatch-flags");
+                pass.ClearTile(rm, 2);
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    auto& eval = tour::PlacementScatterPrograms::AddScatterPass(
+                        g, pass, 2, {hfGpu.heightsL, ecoGpu.weightsL, pilotProgram.instrsL},
+                        pilotParams.logical, "PlacementMaskPilot");
+                    auto& frame = g.PassFrameData<ScatterEvalFrame>(eval);
+                    frame.program = &scatter.hfProgram;
+                    frame.push = arm;
+                    eval.SetRecordFn(&RecordScatterEval);
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                std::vector<tour::RenderInstance> rows;
+                uint32_t lost = 1;
+                pass.DownloadTile(rm, 2, rows, 4096, &lost);
+                const auto bytes = replay->EncodeReadback(rows, lost);
+                Check(bytes && SortedEqual(rows, cpu.instances), "gpu.mask-pilot-parity");
+                if (!bytes)
+                    return;
+                if (mode == Mode::Baseline)
+                    baseline = *bytes;
+                Check(*bytes == baseline, "gpu.mask-pilot-exact-vs-baseline");
+                if (strictReplay) {
+                    if (*bytes != cpu.bytes) {
+                        auto mismatch = std::mismatch(bytes->begin(), bytes->end(),
+                                                      cpu.bytes.begin(), cpu.bytes.end());
+                        std::fprintf(stderr, "mask arm %u first divergent byte %zu\n",
+                                     expectedFlags, size_t(mismatch.first - bytes->begin()));
+                    }
+                    Check(*bytes == cpu.bytes, "gpu.mask-pilot-exact-vs-cpu");
+                }
+            };
+            runArm(Mode::Baseline, 0u);
+            runArm(Mode::Schedule, 24u);
+            runArm(Mode::DirectMask, 32u);
+            runArm(Mode::Combined, 56u);
+        }
+        pilotParams.Destroy(rg);
+        pilotProgram.Destroy(rg);
     }
 
     // =====================================================================
