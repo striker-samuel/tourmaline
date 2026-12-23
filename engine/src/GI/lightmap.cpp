@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Utils/staged_output.h>
 #include <Engine/GI/lightmap.h>
 
 // NOTE: pool.h must precede Rendergraph/environment.h (bake.h pulls it).
@@ -2428,15 +2429,9 @@ bool SgLightmapAtlas::WriteFile(const std::string& path, std::string& err) const
     for (const auto& s : segs)
         file.insert(file.end(), s.begin(), s.end());
 
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        err = "SgLightmapAtlas: cannot open output " + path;
-        return false;
-    }
-    const size_t written = std::fwrite(file.data(), 1, file.size(), f);
-    std::fclose(f);
-    if (written != file.size()) {
-        err = "SgLightmapAtlas: short write to " + path;
+    tour::io::StagedOutput output(path);
+    if (!output.Write(file.data(), file.size()) || !output.Publish()) {
+        err = "Failed to write or publish lightmap output " + path;
         return false;
     }
     return true;

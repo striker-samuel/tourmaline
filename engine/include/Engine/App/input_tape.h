@@ -5,6 +5,7 @@
 // Engine-owned, platform-neutral input tape. Versioned little-endian binary
 // format; no SDL, renderer or game-code dependency. Ticks are zero based and
 // represent the inputs delivered BEFORE the corresponding simulation update.
+#include <Engine/Utils/staged_output.h>
 #include <Engine/App/input.h>
 
 #include <cmath>
@@ -207,33 +208,9 @@ class InputTape {
         std::vector<uint8_t> bytes;
         if (!Encode(bytes, error))
             return false;
-        const std::filesystem::path target{std::string(path)};
-        const std::filesystem::path temp{std::string(path) + ".tmp"};
-        std::error_code ec;
-        if (std::filesystem::exists(target, ec) || std::filesystem::exists(temp, ec)) {
-            error = "input tape: destination or temporary file already exists";
-            return false;
-        }
-        {
-            std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-            if (!output) {
-                error = "input tape: cannot create output";
-                return false;
-            }
-            output.write(reinterpret_cast<const char*>(bytes.data()),
-                         static_cast<std::streamsize>(bytes.size()));
-            output.flush();
-            if (!output) {
-                error = "input tape: write failed";
-                output.close();
-                std::filesystem::remove(temp, ec);
-                return false;
-            }
-        }
-        std::filesystem::rename(temp, target, ec);
-        if (ec) {
-            std::filesystem::remove(temp, ec);
-            error = "input tape: rename failed";
+        tour::io::StagedOutput output{std::string(path)};
+        if (!output.Write(bytes.data(), bytes.size()) || !output.Publish(false)) {
+            error = "input tape: write failed or destination already exists";
             return false;
         }
         return true;

@@ -901,7 +901,7 @@ bool recalculateGlobalTransforms(TransformHierarchy& scene);
 bool recalculateGlobalTransformsDynamic(TransformHierarchy& scene);
 
 void loadScene(const char* fileName, TransformHierarchy& scene);
-void saveScene(const char* fileName, const TransformHierarchy& scene);
+bool saveScene(const char* fileName, const TransformHierarchy& scene);
 
 void dumpTransforms(const char* fileName, const TransformHierarchy& scene);
 void printChangedNodes(const TransformHierarchy& scene);
