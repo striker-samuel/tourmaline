@@ -604,7 +604,7 @@ void TestStore() {
         std::vector<uint8_t> got;
         Check(!store.Get("mesh", "models/x/m#mesh.0", got, err), "store.removed.gone");
         // A nonempty directory fails deletion even on privileged CI runners.
-        const auto pak = std::filesystem::path(root) / "artifacts" / "texture.pak";
+        const auto pak = std::filesystem::path(root) / smvk::cache::ArtifactPakFileName("texture");
         const auto saved = pak.string() + ".saved";
         std::filesystem::rename(pak, saved);
         std::filesystem::create_directory(pak);
@@ -617,7 +617,7 @@ void TestStore() {
               "store.reset.failed-keeps-row");
         Check(store.ResetClass("texture", err), "store.reset.class");
         Check(!store.Get("texture", "models/x/tex.png", got, err), "store.reset.cleared");
-        Check(!std::filesystem::exists(std::filesystem::path(root) / "artifacts" / "texture.pak"),
+        Check(!std::filesystem::exists(pak),
               "store.reset.pak.gone");
         std::string cerr;
         Check(db.Count(cerr) == 0, "store.reset.registry.empty");
