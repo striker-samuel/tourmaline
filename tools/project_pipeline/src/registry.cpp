@@ -14,8 +14,12 @@
 //     original=<original external path (reimport metadata ONLY — the
 //               project relocates freely, this path is never resolved)>
 //     fingerprint=<import fingerprint at publish time>
-//     geometry=<blobs> lods=<levels> meshlets=<sets>
+//     geometry=<blobs>
+//     lods=<levels>
+//     meshlets=<sets>
 
+#include <Engine/Utils/staged_output.h>
+#include <charconv>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -67,21 +71,35 @@ std::vector<RegistryRow> ParseRegistry(const std::string& path) {
                 r.st.original = val;
             else if (key == "fingerprint")
                 r.st.fingerprint = val;
-            else if (key == "geometry")
-                r.geometry = uint32_t(std::atoi(val.c_str()));
-            else if (key == "lods")
-                r.lods = uint32_t(std::atoi(val.c_str()));
-            else if (key == "meshlets")
-                r.meshlets = uint32_t(std::atoi(val.c_str()));
+            else if (key == "geometry" || key == "lods" || key == "meshlets") {
+                // Older registries packed all three counts on one line.
+                std::istringstream fields(body);
+                std::string field;
+                while (fields >> field) {
+                    const auto split = field.find('=');
+                    if (split == std::string::npos)
+                        continue;
+                    const auto name = field.substr(0, split);
+                    uint32_t count = 0;
+                    const char* end = field.data() + field.size();
+                    const auto parsed = std::from_chars(field.data() + split + 1, end, count);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end)
+                        continue;
+                    if (name == "geometry")
+                        r.geometry = count;
+                    else if (name == "lods")
+                        r.lods = count;
+                    else if (name == "meshlets")
+                        r.meshlets = count;
+                }
+            }
         }
     }
     return rows;
 }
 
 bool WriteRegistry(const std::string& path, const std::vector<RegistryRow>& rows) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out)
-        return false;
+    std::ostringstream out;
     out << "# Tourmaline project import registry (one record per imported"
            " source family; the project-relative src is the key)\n";
     for (const RegistryRow& r : rows) {
@@ -89,10 +107,14 @@ bool WriteRegistry(const std::string& path, const std::vector<RegistryRow>& rows
             << "\tguid=" << r.st.guid << "\n"
             << "\toriginal=" << r.st.original << "\n"
             << "\tfingerprint=" << r.st.fingerprint << "\n"
-            << "\tgeometry=" << r.geometry << " lods=" << r.lods << " meshlets=" << r.meshlets
-            << "\n";
+            << "\tgeometry=" << r.geometry << "\n\tlods=" << r.lods
+            << "\n\tmeshlets=" << r.meshlets << "\n";
     }
-    return out.good();
+    if (!out)
+        return false;
+    const auto bytes = out.str();
+    tour::io::StagedOutput output(path);
+    return output.Write(bytes.data(), bytes.size()) && output.Publish();
 }
 
 } // namespace
