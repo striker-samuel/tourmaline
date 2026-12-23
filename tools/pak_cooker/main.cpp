@@ -2568,9 +2568,7 @@ int Run(const PakArgs& c) {
         // The gate's component hashes (the refuse lines name the
         // diverging side — env / lights / grid — so an asymmetry is
         // diagnosable from the log alone).
-        auto diagParts = [&](const tour::WorldPage& c) {
-            const tour::BakeCellGrid diag =
-                tour::BuildBakeCellGrid(const_cast<tour::WorldPage&>(c));
+        auto diagParts = [&](const tour::WorldPage& c, const tour::BakeCellGrid& diag) {
             return "env=" + tour::BakeEnvHash(c.m_hierarchy) +
                    " lights=" + tour::BakeLightsHash(c) + " grid=" + diag.root + " (" +
                    std::to_string(diag.meshCount) + " meshes, " +
@@ -2647,7 +2645,8 @@ int Run(const PakArgs& c) {
                 else if (fresh != def.bakeInputHash)
                     gateRefuse("the GI volume '" + def.bakeSource + "'",
                                "the scene changed since the bake; recorded=" + def.bakeInputHash +
-                                   " fresh=" + fresh + "; gate " + diagParts(*gateCluster));
+                                   " fresh=" + fresh + "; gate " +
+                                   diagParts(*gateCluster, ensureGrid()));
                 else if (embedGi(def.bakeSource, "GI-volume bake"))
                     for (auto& sc : scenePages)
                         sc->RegisterGiBinding(tour::GiBinding::Kind::GiVolume, def.bakeSource);
@@ -2704,6 +2703,13 @@ int Run(const PakArgs& c) {
                             const bool setFresh = !sn.giCapturesHash.empty() &&
                                                   tour::BakeInputHash(folded) == sn.giCapturesHash;
                             if (!setFresh) {
+                                // Match the cooker's whole-scene fold for GPU-rendered faces.
+                                tour::BakeCellGrid renderedGrid;
+                                if (!faces.empty())
+                                    renderedGrid = tour::BuildBakeCellGrid(
+                                        *gateCluster, tour::BakeCellScope::WholeScene);
+                                const auto& captureGrid =
+                                    faces.empty() ? ensureGrid() : renderedGrid;
                                 for (size_t r = 0; r < rows.size(); ++r) {
                                     const auto& row = rows[r];
                                     if (row.inputHash.empty()) {
@@ -2719,7 +2725,7 @@ int Run(const PakArgs& c) {
                                     cfgHash.diffuseSH = !row.diffuse.empty();
                                     cfgHash.diffuseOnly = row.diffuseOnly;
                                     const std::string fresh = tour::CubemapBakeUnitHash(
-                                        ensureGrid(),
+                                        captureGrid,
                                         *gateCluster,
                                         row.position,
                                         row.influenceRadius,
@@ -2735,13 +2741,13 @@ int Run(const PakArgs& c) {
                                         // the gate's component hashes, so
                                         // the diverging fold names itself
                                         // from the log alone.
-                                        const std::string detail = "the scene changed since the "
-                                                                   "bake (env/lights/geometry "
-                                                                   "or the capture config)"
-                                                                   "; recorded=" +
-                                                                   row.inputHash +
-                                                                   " fresh=" + fresh + "; gate " +
-                                                                   diagParts(*gateCluster);
+                                        const std::string detail =
+                                            "the scene changed since the "
+                                            "bake (env/lights/geometry "
+                                            "or the capture config)"
+                                            "; recorded=" +
+                                            row.inputHash + " fresh=" + fresh + "; gate " +
+                                            diagParts(*gateCluster, captureGrid);
                                         gateRefuse("the capture '" + row.vfsPath + "'", detail);
                                     }
                                 }

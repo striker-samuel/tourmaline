@@ -74,12 +74,12 @@ inline glm::vec4 QuatFromYaw(float yaw) {
 
 // GPU instance record fed to the renderer (culling/LOD/indirect).
 // Must match placement_common.hlsli PlacementRenderInstance (56 bytes):
-// pos(12) pad(4) rotation(16) scale(12) proto(4) stableLow(4) customB(4).
+// pos(12) rootGrade(4) rotation(16) scale(12) proto(4) stableLow(4) customB(4).
 // rotation is a full quaternion (xyzw) so baked vegetation keeps its
 // terrain-aligned tilt; the procedural scatter path writes QuatFromYaw(yaw).
 struct RenderInstance {
     glm::vec3 position{0.0f};                   // 12
-    float padRotAlign = 0.0f;                   // 4  (aligns rotation to 16 in the GPU view)
+    uint32_t rootGrade = 0;                     // 4  canopy dY/dX, dY/dZ as two binary16 values
     glm::vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f}; // 16 quaternion (xyzw)
     glm::vec3 scale{1.0f};                      // 12
     uint32_t prototypeId = 0;                   // 4

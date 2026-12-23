@@ -1600,12 +1600,18 @@ static constexpr VkImageAspectFlags VkAspectMaskFromFormat(VkFormat format) {
 static VkDescriptorType DescriptorTypeFor(smvk::BindingKind kind) {
     using Kind = smvk::BindingKind;
     switch (kind) {
-    case Kind::Sampled: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    case Kind::Sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
-    case Kind::StorageImage: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    case Kind::StorageBuffer: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    case Kind::Acceleration: return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-    default: throw std::logic_error("Unknown engine descriptor kind");
+    case Kind::Sampled:
+        return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    case Kind::Sampler:
+        return VK_DESCRIPTOR_TYPE_SAMPLER;
+    case Kind::StorageImage:
+        return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    case Kind::StorageBuffer:
+        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    case Kind::Acceleration:
+        return VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+    default:
+        throw std::logic_error("Unknown engine descriptor kind");
     }
 }
 
@@ -2210,7 +2216,8 @@ std::string PipelineCacheFilePath(const VkPhysicalDeviceProperties& props) {
         if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
             dir = std::filesystem::path(local) / "Tourmaline" / "PipelineCache";
         else if (const char* home = std::getenv("USERPROFILE"); home && *home)
-            dir = std::filesystem::path(home) / "AppData" / "Local" / "Tourmaline" / "PipelineCache";
+            dir =
+                std::filesystem::path(home) / "AppData" / "Local" / "Tourmaline" / "PipelineCache";
 #else
         if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
             dir = std::filesystem::path(xdg) / "tourmaline";
@@ -2223,8 +2230,10 @@ std::string PipelineCacheFilePath(const VkPhysicalDeviceProperties& props) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     if (ec) {
-        fprintf(stderr, "[PipelineCache] cannot create '%s' (%s), running without disk cache\n",
-                dir.string().c_str(), ec.message().c_str());
+        fprintf(stderr,
+                "[PipelineCache] cannot create '%s' (%s), running without disk cache\n",
+                dir.string().c_str(),
+                ec.message().c_str());
         return {};
     }
 
@@ -2348,8 +2357,8 @@ void SaveDiskPipelineCache() {
     std::filesystem::path tmpPath = fsPath;
     // Concurrent hosts may save the same device cache. Never truncate a
     // sibling's open file, even if both clocks return the same tick.
-    tmpPath += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-               ".tmp";
+    tmpPath +=
+        "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
     bool ok = false;
     if (std::FILE* f = std::fopen(tmpPath.string().c_str(), "wbx")) {
         ok = std::fwrite(&header, sizeof(header), 1, f) == 1 &&
@@ -2623,7 +2632,8 @@ bool smvk::VulkanCore::Init() {
                 .subgroupWidth = subgroups.subgroupSize,
                 .minSubgroupWidth = vkPhysicalDeviceVulkan13Properties_.minSubgroupSize,
                 .maxSubgroupWidth = vkPhysicalDeviceVulkan13Properties_.maxSubgroupSize,
-                .computeSubgroups = (subgroups.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0,
+                .computeSubgroups =
+                    (subgroups.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0,
                 .basic = (ops & VK_SUBGROUP_FEATURE_BASIC_BIT) != 0,
                 .ballot = (ops & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0,
                 .arithmetic = (ops & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0};
@@ -3130,9 +3140,10 @@ bool smvk::VulkanCore::Init() {
 
             // Overlap disk I/O and hashing with driver setup. A disabled cache
             // never resolves a directory or launches a worker.
-            const std::string cacheFile = config_.useDiskPipelineCache
-                                              ? PipelineCacheFilePath(vkPhysicalDeviceProperties2_.properties)
-                                              : std::string{};
+            const std::string cacheFile =
+                config_.useDiskPipelineCache
+                    ? PipelineCacheFilePath(vkPhysicalDeviceProperties2_.properties)
+                    : std::string{};
             const char* cachePath = cacheFile.empty() ? nullptr : cacheFile.c_str();
             std::future<PipelineCacheSeed> seed;
             if (cachePath)
@@ -3589,8 +3600,10 @@ smvk::VulkanResourceManager::VulkanResourceManager(VulkanCore::CoreConfiguration
     // The ray slot remains reserved on devices without ray queries.
     VkDescriptorSetLayoutBinding bindings[kBinding_NumBindings]{};
     for (const auto& slot : smvk::EngineBindingSlots(g_rayQueriesSupported)) {
-        bindings[slot.binding] = getDSLBinding(slot.binding, DescriptorTypeFor(slot.kind),
-                                              slot.capacity, smvk::toVkShaderStageFlags(smvk::BindlessStages));
+        bindings[slot.binding] = getDSLBinding(slot.binding,
+                                               DescriptorTypeFor(slot.kind),
+                                               slot.capacity,
+                                               smvk::toVkShaderStageFlags(smvk::BindlessStages));
     }
 
     const uint32_t flags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT
@@ -11360,6 +11373,7 @@ void smvk::detail::vulkan::VulkanSwapchain::CreateTimestampPools() {
         timestampWritten_[i] = false;
     }
     gpuTimingValid_ = false;
+    freshGpuTiming_ = false;
     lastGpuMs_ = 0.0;
     previousRetiredEnd_ = 0;
     lastGpuPasses_.clear();
@@ -11857,6 +11871,9 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
     // overlay's last successful result into a different flight's hitch log.
     const uint64_t previousEnd = previousRetiredEnd_;
     previousRetiredEnd_ = 0;
+    // The smoothed HUD keeps its last successful reading. A history needs
+    // a gap instead of attributing that old number to this flight.
+    freshGpuTiming_ = false;
     if (timings) {
         timings->retiredGpuMs = -1.0;
         timings->retiredGapMs = -1.0;
@@ -11877,6 +11894,7 @@ smvk::VulkanFrameBuffer smvk::detail::vulkan::VulkanSwapchain::AcquireFramebuffe
         if (qr == VK_SUCCESS && timestampPeriod_ > 0.0f && ticks[1] > ticks[0]) {
             lastGpuMs_ = double(ticks[1] - ticks[0]) * double(timestampPeriod_) / 1e6;
             gpuTimingValid_ = true;
+            freshGpuTiming_ = true;
             if (timings) {
                 timings->retiredGpuMs = lastGpuMs_;
                 // Compare ticks before converting. An overlap, wrap or

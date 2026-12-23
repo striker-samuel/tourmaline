@@ -28,6 +28,31 @@ struct ProceduralFrame {
         ProceduralProgram::Inputs inputs;
     };
     std::array<smvk::ParticleEmitterGpu, ProceduralProgram::MaxSprites> sprites{};
+    // Keep an unbound canopy producer silent during asset preview, on
+    // resident tile misses and at zero weight. Its stable slot still ages
+    // previously emitted sprites without moving them to a new tree.
+    struct CanopyRequest {
+        size_t emitter;
+        float rate;
+        ProceduralProgram::Output::Drift drift;
+    };
+    std::array<CanopyRequest, ProceduralProgram::MaxSprites> canopy{};
+    size_t canopyCount = 0;
+    bool terrainDrift = false;
+    template <class Find> void ResolveCanopy(Find&& find) {
+        for (size_t i = 0; i < canopyCount; ++i) {
+            const auto& request = canopy[i];
+            auto& row = sprites[request.emitter];
+            const auto& d = request.drift;
+            glm::vec3 base;
+            if (find(d.speciesMask, d.standMin, d.standMax, base)) {
+                base.y += d.height;
+                row.position = glm::vec4(base, row.position.w);
+                row.life.z = request.rate;
+            }
+        }
+        canopyCount = 0;
+    }
     // Average wave producers by active ecotope weight. A second renderer
     // of the same producer contributes more sprites but no extra swell.
     glm::vec4 waveSum{};
@@ -42,6 +67,8 @@ struct ProceduralFrame {
     void Clear() {
         spriteCount = 0;
         spawnCount = 0;
+        canopyCount = 0;
+        terrainDrift = false;
         waveSum = {};
         waveWeight = 0;
         wind.Clear();
@@ -73,9 +100,10 @@ struct ProceduralFrame {
             const auto& out = evaluated.outputs[index++];
             if (route.Surface()) {
                 auto layer = out.surface;
-                layer.channels.w = float(paletteSlot);
+                layer.SetSite(paletteSlot, out.roadDeposit, out.shoreBoost, out.meadowPockets);
                 if (route.producer == ProceduralProgram::Op::TerrainScatter)
-                    surfaces.meshes[surfaces.meshCount++] = {layer, route.mesh};
+                    surfaces.meshes[surfaces.meshCount++] = {
+                        layer, route.mesh, out.siteSeed, out.patchiness, out.floor};
                 else
                     surfaces.foam[surfaces.foamCount++] = layer;
                 continue;
@@ -109,7 +137,23 @@ struct ProceduralFrame {
             row.direction = glm::vec4(length > 0 ? p.velocity : glm::vec3(0, -1, 0), p.spread);
             row.velocity = {.75f * length, 1.25f * length, p.drag, p.gravity};
             row.position = glm::vec4(center, p.radius);
-            if (route.producer == ProceduralProgram::Op::WaveSpray) {
+            if (route.producer == ProceduralProgram::Op::TerrainDrift) {
+                row.fade = {.18f, .34f, .085f, 0.f}; // world space, no camera wrap
+                if (out.drift.speciesMask) {
+                    if (row.life.z > 0 && out.drift.standMin <= out.drift.standMax)
+                        canopy[canopyCount++] = {spriteCount, row.life.z, out.drift};
+                    row.life.z = 0.f; // resolve to a world box only on a matching tree
+                } else {
+                    row.life.w = float(smvk::kParticleShape_TerrainDrift);
+                    row.position.y = out.drift.height;
+                    // Three low bits of the integer spawn seed select the
+                    // same local ecotope as the producer. Four = unbound.
+                    row.size.w = row.size.w * 8.f + float(paletteSlot);
+                    const float distance = std::abs(camera.center.y - camera.inputs.height);
+                    row.life.z *= 1.f - glm::smoothstep(p.radius + 3.f, p.radius + 15.f, distance);
+                    terrainDrift = true;
+                }
+            } else if (route.producer == ProceduralProgram::Op::WaveSpray) {
                 auto end = waveSources.begin() + waveCount;
                 if (std::find(waveSources.begin(), end, route.producerId) == end) {
                     waveSources[waveCount++] = route.producerId;
@@ -117,6 +161,11 @@ struct ProceduralFrame {
                     waveWeight += weight;
                 }
                 row.life.w = float(smvk::kParticleShape_Shore);
+                row.fade.w = 0.f;
+            } else if (route.producer == ProceduralProgram::Op::RiverSpray) {
+                // Radius limits emission around the camera. The resulting
+                // particles stay in world space even if the viewer turns.
+                row.life.w = float(smvk::kParticleShape_Rapid);
                 row.fade.w = 0.f;
             }
             row.tail = {0.f, sprite.aspect > 1.f ? -sprite.aspect : 0.f, weight, p.response};
@@ -149,7 +198,11 @@ struct ProceduralFrame {
                 row.tail.y = smvk::kParticleRender_Leaf;
                 row.size.z = sprite.aspect;
             } else if (route.renderer == ProceduralProgram::Op::GpuLitSprites) {
-                if (route.producer == ProceduralProgram::Op::SurfaceContact)
+                if (route.producer == ProceduralProgram::Op::SurfaceContact ||
+                    ((route.producer == ProceduralProgram::Op::WaveSpray ||
+                      route.producer == ProceduralProgram::Op::RiverSpray ||
+                      route.producer == ProceduralProgram::Op::TerrainDrift) &&
+                     sprite.aspect <= 1.f))
                     row.tail.y = smvk::kParticleRender_Powder;
                 else if (sprite.aspect > 1.f) {
                     row.tail.y = smvk::kParticleRender_Strands;

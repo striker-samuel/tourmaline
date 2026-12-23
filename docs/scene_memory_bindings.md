@@ -1,22 +1,23 @@
 # Semantic scene memory bindings — integration prototype
 
-PR #206 includes PR #207's arena-backed scene storage. The authoritative
-`Scene::hierarchy`, `localTransform`, and `globalTransform` fields are
-now `tour::ArenaFlatArray<T>`, not `std::vector<T>`.
+The world's `tour::TransformHierarchy` stores node links and local and
+global transforms in `tour::ArenaFlatArray<T>` fields. The memory API
+provides read-only views of these streams.
 
 ## Discover streams
 
-```cpp
-#include <Engine/Scene/scene_memory_bindings.h>
+Include `<Engine/Scene/scene_memory_bindings.h>` and use the world's hierarchy.
 
-using namespace tour::scene::memory;
-ForEachView(world.scene, [](View v, Layout layout) {
+```cpp
+using namespace tour::memory;
+auto& scene = world.m_hierarchy;
+ForEachView(scene, [](View v, Layout layout) {
     // v.semantic / v.data / v.count / v.capacity / v.stride / v.alignment
     // layout.fields / layout.fieldCount / layout.nodeIndexed
 });
-auto hierarchy = GetView(world.scene, Semantic::Hierarchy);
-auto layout = Describe(world.scene, Semantic::Hierarchy);
-// hierarchy: parent, firstChild, nextSibling, lastSibling, level
+auto hierarchy = GetView(scene, Semantic::NodeLinks);
+auto layout = Describe(scene, Semantic::NodeLinks);
+// NodeLinks fields include parent, firstChild, nextSibling, lastSibling and level.
 ```
 
 View pointers are *borrowed*, and must be re-queried after mutation/growth
@@ -41,21 +42,20 @@ ExternalBinding input{
     Semantic::LocalTransform, locals, old.count, 1024,
     sizeof(glm::mat4), 16, Access::ReadWrite
 };
-if (!BindExternal(scene, input)) {
-    // Refused: bad count, unsupported stride/semantic, access, alignment...
-}
-// The current locals are copied into the caller's memory.
-// Subsequent engine writes through Scene's localTransform hit locals[].
-const auto view = GetView(scene, Semantic::LocalTransform);
-assert(view.data == locals);
-assert(view.ownership == Ownership::External);
+if (BindExternal(scene, input)) {
+    // The engine copies the current transforms into locals on binding.
+    const auto view = GetView(scene, Semantic::LocalTransform);
+    assert(view.data == locals);
+    assert(view.ownership == Ownership::External);
 
-// Before locals[] is destroyed or reused:
-DetachExternal(scene, Semantic::LocalTransform);
+    // Detach before locals goes out of scope.
+    const bool detached = DetachExternal(scene, Semantic::LocalTransform);
+    assert(detached);
+}
 ```
 
 `BindExternal` currently supports **only** `LocalTransform`,
-`GlobalTransform`, and `Hierarchy`. They require exact contiguous stride
+`GlobalTransform`, and `NodeLinks`. They require exact contiguous stride
 and a bound count matching the current scene count. You can allocate enough
 room for future nodes with `capacity`.
 
@@ -81,7 +81,7 @@ access layer throughout the scene mutation and serialization code.
 
   ```cpp
   auto addresses = uploader.DeviceAddresses(context, flight);
-  auto gpuStreams = tour::scene::memory::GetGpuViews(database, addresses, flight);
+  auto gpuStreams = tour::memory::GetGpuViews(database, addresses, flight);
   // semantic, address, row count/stride, generation and alive offsets
   ```
 

@@ -5,33 +5,37 @@ Source of truth: `engine/include/Engine/Asset/tour.h`, `engine/src/Asset/tour.cp
 `editor/src/editor_app.cpp`, `editor/src/editor_cook.cpp`,
 `editor/src/editor_world.cpp`.
 
-Status: documents behavior as implemented (tour version `kTourVersion = 1`).
-Forward-compat rule everywhere: **unknown verbs / attrs warn-and-skip, never abort.**
+The file version is `kTourVersion = 1`. The loader warns and skips
+unknown verbs. Attribute validation depends on the verb. For example,
+an unknown `setExportAttr` field fails parsing.
 
 ---
 
 ## 1. What a `.tour` is
 
-* An ASCII, Maya-`.ma`-flavored **CRUD command log applied ON TOP of a source scene**.
-* Never a blob store: meshes, textures stay in the source glTF + loose files;
-  the tour references them by **cluster-space id / pool index / path** only.
+* A text command log describes a scene and edits to its sources.
+* Meshes and images stay in external files. Commands can identify nodes
+  by UUID, name or page-local ID and refer to materials by pool index.
 * The interchange between two consumers that must agree:
   * **Editor** — live edits + undo (`editor/src/editor_commands.*`, `TourToCmd`/`CmdToTour`).
-  * **PakCooker `--tour`** — deterministic replay onto a fresh import
+  * **Cook `--tour`** — deterministic replay onto a fresh import
     (`ApplyTourToCluster`), before meshopt/LOD/bake so pool indices match.
 * WYSIWYG contract: `deterministic source import + tour replay = cooked pak`.
 
-File order (writer-enforced, `SaveTour`, `engine/src/Asset/tour.cpp:999`):
+[`SaveTour`](../engine/src/Asset/tour.cpp) writes these sections in order.
 
-```
-1. //Name: <file> / //Last modified: <stamp>   (comments, Maya header flavor)
-2. source ...                                   (optional, DEPRECATED)
-3. reference ...                                (0..N, root first by convention)
-4. fileInfo ...                                 (constants block)
-5. fileNode ...                                 (0..N, cooked file/image decls)
-6. <direct commands> + tabulated -ref children (indented with \t)
-7. override ...                                 (0..N, ordered — later wins)
-8. editorSet ...                                (0..N, editor-only, never cooked)
+```text
+1. //Name: <file> / //Last modified: <stamp>
+2. editorSet ...         (optional bake.gicook.guid and bake.cubemap.guid)
+3. source -p ...         (optional legacy scene source)
+4. reference / source    (scene references and per-node mesh sources)
+5. fileInfo ...          (format constants)
+6. fileNode ...           (file and image declarations)
+7. materialAsset, textureAsset, lightCookieBake, giAsset
+8. commands               (including indented -ref children)
+9. override ...           (ordered rules)
+10. connectAttr ...       (connections)
+11. editorSet ...         (remaining settings)
 ```
 
 Every statement ends with `;`. `//` starts a comment outside quotes.
@@ -42,20 +46,22 @@ create (human tabulation only — parse order is file order).
 
 ## 2. Lexing / syntax
 
-* Tokenizer (`Tokenize`, `engine/src/Asset/tour.cpp:46`):
-  whitespace-split, `"` grouping with `\` escapes, `//` comment outside quotes.
+* `Tokenize` splits on whitespace and groups double-quoted text.
+  It handles backslash escapes and starts `//` comments outside quotes.
   Explicitly quoted `""` yields one empty token (cook empty strings round-trip).
 * Trailing `;` token is stripped; a bare `;` (space before terminator) carries nothing.
 * Flags: `-n -m -p -at -t -v -s -pattern -enabled -source -name -ref -uuid -type -root -fingerprint`.
   `-t`/`-s` consume values until the next flag or `;`.
 * `-v` word values accept `1/on/true/yes` and `0/off/false/no` (`ParseFlagWord`).
-* Numbers: `ParseU32` (from_chars), `ParseDouble` (stod). Bad ids/triples are hard
-  errors; unknown verbs/attrs are warnings.
+* `ParseU32` uses `from_chars` and `ParseDouble` uses `stod`.
+  Malformed IDs and triples can fail parsing.
 
 Minimal grammar (informal):
 
 ```
-tour      := header? source? reference* fileInfo* fileNode* command* override* editorSet*
+tour      := header? bakeGuid* legacySource? (reference|nodeSource)*
+             fileInfo* fileNode* materialAsset* textureAsset* lightCookieBake*
+             giAsset* command* override* connectAttr* editorSet*
 header    := "//Name:" TEXT NL "//Last modified:" TEXT NL
 command   := verb flags ";" ("//" TEXT)?
 flags     := ("-n" UINT | "-m" UINT | "-p" (UINT|QUOTED) | "-at" WORD
@@ -68,7 +74,11 @@ flags     := ("-n" UINT | "-m" UINT | "-p" (UINT|QUOTED) | "-at" WORD
 
 ## 3. Header blocks
 
-### 3.1 `source` (DEPRECATED)
+### 3.1 Scene and per-node sources
+
+The deprecated form below names the scene's original source. Per-node
+`source -n <parent> -p "<mesh>" -name "<name>"` still places a mesh
+asset such as a `.geometry` file.
 
 ```
 source -p "content/models/Bistro/bistro.gltf" -fingerprint "9f3a...";
@@ -124,40 +134,46 @@ fileNode -name "brick" -path "tex/brick.ktx2" -colorspace srgb -wrap repeat -fil
   (baseColor/emissive = sRGB, else linear).
 * Words and `0/1` numerics accepted. Lines without `-path` are skipped with warning.
 
-### 3.5 `editorSet` — editor-only state (NEVER cooked)
+### 3.5 `editorSet` — scene and editor settings
 
-```
-editorSet -k "env.sunAzimuth" -v "30";
-editorSet -k "place.graph" -v "...";
+```text
+editorSet -k "env.default.sunAzimuth" -v "30";
+editorSet -k "render.bloomEnabled" -v "1";
 editorSet -k "path.remap.tex/a.ktx2" -v "tex/b.ktx2";
 ```
 
-`ApplyTourToCluster` ignores this section. Carries: IBL env, placement graphs,
-path remaps, viewport prefs. Editor IBL must never leak into paks.
+`ApplyTourToCluster` reads authored scene settings from
+`Doc::editorSettings`. These include the default and per-node environments
+(`env.default.*`, `env.n.*`, `env.current`), scene-wide `render.*` settings
+and the `camera.default` node reference. Viewport preferences stay in the
+editor. See [environment serialization](../editor/src/editor_env.cpp)
+and [cook replay](../engine/src/Asset/tour.cpp).
 
 ### 3.6 `exportSettings` — cook-settings node (replaced the old `cook` block)
 
-Cook settings are no longer a dedicated `cook` line: they live as an
-`exportSettings` scene node (`createNode -at exportSettings` + `setExportAttr`
-verbs, payload `SceneExportSettings` / `Scene::exportForNode`). See
-`engine/include/Engine/Asset/tour.h` (`ExportSettingsFromDoc`, `ApplyExportAttr`).
+Use `createNode -at exportSettings` and `setExportAttr` to author
+`SceneExportSettings`. [`FindExport`](../engine/include/Engine/Scene/scene_tables.h)
+looks up the node's `ExportRow`. The settings guide the cook and are
+excluded from runtime content. See `ExportSettingsFromDoc` and
+`ApplyExportAttr` in [tour.h](../engine/include/Engine/Asset/tour.h).
 
 ---
 
 ## 4. Id spaces and addressing
 
-### 4.1 Cluster-space vs world-space
+### 4.1 Page-local and world IDs
 
-* **File ids are CLUSTER-space**: the importer builds clusters deterministically,
-  so the same source yields the same ids in editor and cooker.
-* **Live ids are WORLD-space** (`EditCmd.node`, `editor/src/editor_commands.h:97`).
-* Translation happens **only at the save/load boundary**
-  (`CmdToTour` / `TourToCmd`, `editor/src/editor_app.h:1091`):
-  `WorldToCluster` / `ClusterToWorld`, `WorldMatToCluster` / `ClusterMatToWorld`
-  (single-cluster scenes; `-1` = unmapped).
-* Recorded node names and uuids are **resolution keys** on the generic node
-  verbs (uuid exact → unique full name → DAG suffix → numeric id); only
-  keyless numeric commands keep the verify-only warn-and-apply-by-id path.
+* File IDs index nodes in a source page. Live `EditCmd.node` values
+  index nodes in the merged world.
+* [`CmdToTour` and `TourToCmd`](../editor/src/editor_commands.cpp) translate
+  node IDs with `WorldToCluster` and `PageToWorld`. For material indices
+  they use `WorldMatToCluster` and `PageMatToWorld`.
+* Generic node verbs resolve an exact UUID, then a unique name or DAG path
+  suffix. A numeric ID can disambiguate a match. If a supplied key cannot
+  resolve, strict replay fails and reference replay warns and skips the
+  command. Commands without keys use the numeric ID directly.
+* Typed attribute commands targeting a page-local node can use `-uuid`.
+  Their `-name` argument carries attribute data.
 
 ### 4.2 Created-node `-ref` addressing
 
@@ -195,31 +211,33 @@ uuid -n 45 -v a1b2c3...;
 delete -uuid a1b2c3... -n 45 -name "Shop_Wall";
 ```
 
-Resolution (`ResolveDeleteTarget`): **uuid exact → unique full-name → DAG-path
-suffix (`grp/mesh`, any depth) → id disambiguator** (id valid + still naming the
-same node) → legacy nameless id. False = warn-and-skip.
+`ResolveDeleteTarget` tries an exact UUID, a unique full name, then a DAG
+path suffix such as `grp/mesh`. The numeric ID can disambiguate a match
+or identify a node on its own for a keyless command. An unresolved
+delete fails strict replay. Reference replay warns and skips it.
 
 Maya parity (see `ResolveDeleteTarget`/`SetNodeUuid` in `tour.cpp`):
 
 | Maya | Here |
 |---|---|
-| `MUuid` (persistent) | `uuidForNode`, `SetNodeUuid` (rejects dup live holder; re-set own = no-op true) |
+| `MUuid` (persistent) | `GetNodeUuid` reads the UUID. `SetNodeUuid` rejects a UUID held by another live node. |
 | `MObject` (runtime) | numeric node id (live scene only, never file identity) |
 | `MDagPath` (location) | `DagFullPath` / `DagShortestUniquePath` / `ResolveDagPath` |
 | name+namespace (human) | `getNodeName` (namespaced for refs) |
 
-* `TourReparent` (`tour.cpp:3461`): index-preserving, cycle-guarded, refuses root
-  and `MAX_NODE_LEVEL` overflow, appends as last child, fixes subtree levels.
-* Delete never renumbers, never reclaims pool resources — only LINKS drop
-  (`mesh/material/light/givolume/cubemapForNode`).
+* `TourReparent` preserves indices, guards against cycles, refuses root
+  moves and `MAX_NODE_LEVEL` overflow, appends the node as the last child
+  and updates subtree levels.
+* Delete removes mesh, material, light, GI volume, cubemap and export
+  associations. Node indices and pool resources remain in place.
 
 ---
 
 ## 5. Command verbs
 
-`Verb` enum (`tour.h:182`), `Command` struct (`tour.h:476`), writer
-(`SaveTour`, `tour.cpp:999`), parser (`LoadTour`, `tour.cpp:1642`), replay
-(`ApplyTourToCluster`, `tour.cpp:3920`), one-liners (`Describe`, `tour.cpp:5974`).
+[tour.h](../engine/include/Engine/Asset/tour.h) declares `Verb` and
+`Command`. [tour.cpp](../engine/src/Asset/tour.cpp) implements `SaveTour`,
+`LoadTour`, `ApplyTourToCluster` and `Describe`.
 
 ### 5.1 Node updates
 
@@ -252,8 +270,8 @@ setMatAttr -m 12 -at alphaMode -t mask;
 ```
 
 `text` = attr. `vec4` for `baseColor/emissive/layers`; enum word for `alphaMode`
-(`opaque|mask|blend`); `number` otherwise. Cook mapping (`ApplyMatAttr`,
-`tour.cpp:1818`): diffuse/emissive(+strength on `w`)/metallic/roughness/
+(`opaque|mask|blend`), `number` otherwise. `ApplyMatAttr` maps
+diffuse/emissive(+strength on `w`)/metallic/roughness/
 alphaCutoff/emissiveStrength/normalScale/occlusionStrength/doubleSided/
 castsShadows/`layers` (cluster-local pool ids, `w` = active count)/
 texture slots (`baseColorTex/metallicRoughTex/normalTex/occlusionTex/emissiveTex`,
@@ -329,12 +347,13 @@ createNode -at givolume -p 0 -name "GIVol_1" -t 0 1 0 0 0.5 0.1 0.1 -s 8 4 8;
 createNode -at cubemap -p 0 -name "Cube_1" -t 0 1.5 0 -v 1.5;
 ```
 
-* `-at` type table (`CreateNodeTypes`, `tour.h:394`): DAG kinds
-  (`transform/pointLight/spotLight/terrain/givolume/cubemap` — take scene presence)
-  vs system kinds (`material/file/image/camera` — parsed+validated, skipped at
-  cook replay with a log; editor-managed).
-* DAG types **lower to legacy verbs at parse** (single payload path downstream);
-  system types stay `Verb::CreateNode`.
+* `CreateNodeTypes` lists the DAG types `transform`, `pointLight`,
+  `spotLight`, `terrain`, `givolume`, `cubemap`, `camera`, `audioSource`,
+  `audioRoom` and `exportSettings`. The parser translates most to their
+  corresponding creation verbs. `exportSettings` keeps `Verb::CreateNode`
+  and stores its properties in subsequent `setExportAttr` commands.
+* The system types `material`, `file` and `image` keep `Verb::CreateNode`.
+  Cook replay skips these editor-managed nodes.
 * Legacy aliases `point/spot` accepted for `pointLight/spotLight`.
 * **Every node is named**: all `createNode` types (DAG and system),
   every non-root `reference` / per-node `source`, and `fileNode`
@@ -371,39 +390,39 @@ override -pattern "Tree.*" -at material -m 3 -enabled on;
 
 ## 6. Replay semantics (cook vs editor)
 
-### Cook (`ApplyTourToCluster`, `tour.cpp:1873`)
+### Cook (`ApplyTourToCluster`)
 
 1. Direct commands in file order (transforms deferred to second pass).
 2. Terrain tile upload pass (heights final after all stamps).
 3. Transform TRS second pass + `recalculateGlobalTransforms`.
 4. Wide-override pass (locals win, later rules win).
-5. `editorSettings` ignored. System `createNode`s warn-skip. `fileNodes` consumed
-   by KTX stage (not here).
+5. Resolve authored scene settings from `editorSettings` (§3.5).
+   The texture stage consumes `fileNodes` separately.
 
 `strict=true` aborts with `*err`; `strict=false` (reference replay) warns + skips.
 
 ### Editor (`ReplayTourDoc`, `TourToCmd`, `ExecCmd`)
 
-* Parses doc → fingerprint check → adopts cook block → rebuilds `m_history`
-  (`EditCmd` stack) via `TourToCmd`, executes forward with live-id recording
-  (`m_replayingTour`, `m_tourCreated*`).
-* Unresolved targets (stale ref): kept OUT of history but re-emitted VERBATIM as
-  `m_orphanTourCmds` — reference round-trips never erase edits.
-* Save (`CmdToTour` + `SaveTourTo`): emits `commands[0..cursor]` in cluster space,
-  coalesced (`CoalescedSaveIndices`), tabulated `-ref` children, then overrides,
-  `editorSettings`, cook block.
+* `ReplayTourDoc` rebuilds `m_history` by converting commands with
+  `TourToCmd` and executing them with live IDs.
+* The editor can retain unresolved commands in `m_orphanTourCmds`.
+  Saving drops orphan commands whose creation-family references are
+  out of range and logs the reason.
+* `SaveTourTo` uses `CoalescedSaveIndices` and `CmdToTour` to write the
+  active edits in page-local space. Export settings are node commands.
 
 ---
 
 ## 7. Editor context — overall design
 
-`EditorApp : smvk::AppImpl` (`editor/src/editor_app.h:281`). The editor never
-reimplements cooking/baking — the tour log is the interchange; PakCooker replays it.
+[`EditorApp`](../editor/src/editor_app.h) derives from
+[`tour::App`](../engine/include/Engine/App/app.h). The editor passes
+a snapshot of the tour log to the cooking and baking tools.
 
 ### 7.1 Context layers (what "editor context" owns)
 
 ```
-AppImpl (window, smvk::Context m_context, swapchain, frame loop)
+tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 └─ EditorApp
    ├─ RHI residency: m_context (device/queues/VMA), AllocateStaticVertexFmt heap,
    │  TextureStreamer (+TexMode Streaming/Coarse/Full), bindless remap
@@ -418,11 +437,10 @@ AppImpl (window, smvk::Context m_context, swapchain, frame loop)
    ├─ Interaction: EditorMode LAYOUT/LIGHTING/TEST/PROFILE (modal_bindings.h registry),
    │  selection (multi + Mesh/Face/Vertex highlight + World/NonDag pseudo-selection),
    │  gizmo drag state, override rules, references, env, placement, images, path remaps
-   └─ Outputs: CookToPak (temp coalesced tour + PakCooker --tour worker + GiBaker stage),
-      LM PNG export
+   └─ Outputs: CookToPak (temporary tour snapshot and cook stages), LM PNG export
 ```
 
-* **RHI context** (`m_context`, from `AppImpl`): device, upload/flush, buffer/texture/
+* **RHI context** (`m_context`, from `tour::App`): device, upload/flush, buffer/texture/
   shader creation. Most editor views use the editor's own forward passes (`editor_render.cpp`)
   for unlit, UV, meshlet and authoring overlays. **One selected viewport at a time**
   instead composites the full `WorldRenderer` live render graph: ordinary Lit on
@@ -440,20 +458,20 @@ AppImpl (window, smvk::Context m_context, swapchain, frame loop)
 
 ### 7.2 Scene loading flows
 
-* `OpenAnySceneFile`: `.tour` → `OpenTourFile`; else `OpenScene` (`.pak:N` vs `.gltf`).
+* `OpenAnySceneFile` routes `.tour` files to `OpenTourFile` and glTF sources
+  (`.gltf` or `.glb`) through the editor import path. The editor refuses
+  cooked pak opens. Use **Run in App** to view cooked scenes.
 * `LoadGltfIntoWorld(path, tourOverride)`: import → definition build from tour doc
   (root ref + `<stem>.tour` or override) → `ReplayTourDoc` → overrides/env/refs/placement
   restore → autosave check. `m_tourPath = TourPath()` (`<stem>.tour` next to source).
-* `LoadPakIntoWorld`: read-only GPU world (`LoadClusterFromPak`), no glTF picking,
-  no tour; `TryLoadSiblingSglm` (`gi/<stem>.sglm`) + `TryLoadGiVolumes` (`.givolumemanifest`+`.givolume`).
-* `OpenTourFile(path)`: load differing source if needed, replay doc into fresh stack,
-  adopt cook block, file becomes save target.
+* `OpenTourFile(path)` loads the source if needed, replays the document
+  into a fresh history and sets the save target.
 * `CloseScene`: reset world + history + refs/env/placement, save prefs
   (`Documents/tourmalineEditor/editor.prefs`).
 
 ### 7.3 Document = undo stack
 
-* `EditCmd` (`editor_commands.h:20`): every scene edit with exact inverse
+* [`EditCmd`](../editor/src/editor_commands.h) records each edit and its inverse
   (`Rename/Translate/Rotate/Scale/AssignMaterial/SetMatAttr/SetNoLightmap/
   SetDitherCloseup/SetVisibility/Parent/CreateLight/CreateTerrain/TerrainPaint/
   SetLightAttr/Delete/CreateTransform/CreateGiVolume/SetGiVolumeAttr/CreateCubemap/
@@ -476,11 +494,11 @@ AppImpl (window, smvk::Context m_context, swapchain, frame loop)
 | Picking/gizmo | `editor_pick.cpp`, `editor_gizmo.cpp` | CPU brute-force ray (no accel); face/vertex are highlight-only; shift = snap; one upload/one line pass per visible viewport |
 | Overrides | `editor_overrides.cpp` | Regex expand + guarded restore; `HasLocalOverride` history scan; inspector badges (local vs inherited/wide) |
 | References | `editor_references.cpp` | `m_references` master list + `m_refPlaceholders`; add/remove/replace/reload/enable; `ReloadReferencesViaTemp` (snapshot temp tour, no lost edits); `DisplaceCreatedUnderRef` placeholder dance (`REFPH_*`) |
-| Env (IBL, never cooked) | `editor_app.h:1224` | `EditorEnv` default + per-node map; cooked sun seeds default; `editorSet` persistence |
-| Placement (never cooked) | `editor_placement*.cpp` | Scatter graphs → `PlacementProgram`; live CPU preview; `place.*` settings |
-| Images/file nodes | `editor_app.h:789` | `ImageDef` (path+wrap/colorspace/filter) → cluster texture on use; `fileNode` cooked, `editorSettings` not |
+| Environment | `editor_env.cpp` | `EditorEnv` aliases `tour::SceneEnv`. The default and per-node environments persist through `editorSet` and cook into the scene. |
+| Placement | `editor_placement*.cpp` | Scatter graphs and live CPU preview. Cook can process baked placement assets. |
+| Images/file nodes | `editor_app.h` | `ImageDef` stores the path, wrapping, color space and filter. The texture cook uses `fileNode` declarations. |
 | Paths | `editor_paths.cpp` | Unified source/tour/ref/URI/cook/atlas view; live relink = undoable slot reassign + `path.remap.*`; copy-fix is cook-safe |
-| Cook/Run | `editor_cook.cpp` | `CookToPak`: temp coalesced tour → `PakCooker --tour` pipe worker (`CookFeed` live console) → optional `GiBaker` givolume+world stages; the cooked pak runs in the App (`--pak`, never `--gltf` — the App loads our format only); pak scenes refuse cook |
+| Cook/Run | `editor_cook.cpp` | `CookToPak` snapshots the coalesced tour for the cook worker. `CookFeed` displays progress. Run the cooked output with App using `--pak` or `--project`. |
 | LM inspect/export | `editor_lmexport.cpp` | `.sglm` atlas inspection and offscreen unwrapped PNG export; F8 now uses the full renderer's baked-GI debug rather than the retired lightmap-only shader |
 | Live preview | `editor_render.cpp`, `editor_live_preview_policy.h` | One inlined `WorldRenderer`: viewport 0 Lit by default or the chosen F8 baked view; propagates current selection and draws subtree bounds in the full renderer |
 | Asset browser | `editor_ui.cpp`, `editor_asset_inspect.h`, `editor_asset_browser_nav.h` | Typed inspectors for recognized asset formats; fallback file/directory metadata and bounded, read-only UTF-8 preview for other entries; hide internal cubemap/GI-cook artifacts from browser tiles and collections (not from disk or cooking) |
@@ -520,10 +538,10 @@ never overlap the rendered view; splitters resize (`m_outlinerW/inspectorW/botto
  parent -n 45 -p 12;
  uuid -n 45 -v 9f3a4b1c2d3e4f5a6b7c8d9e0f1a2b3c;
  delete -uuid 9f3a4b1c2d3e4f5a6b7c8d9e0f1a2b3c -n 45 -name "Shop_Wall";
- createLight -p 0 -name "Spot_1" -at spot -t 1 2 3 1500 25 20 35 0 1;
+ createNode -at spotLight -p 0 -name "Spot_1" -t 1 2 3 1500 25 20 35 0 1;
  	setLightAttr -ref 0 -at intensity -v 1500;
  override -pattern "Building_.*" -at visibility -v 1 -enabled on;
- editorSet -k "env.sunAzimuth" -v "30";
+ editorSet -k "env.default.sunAzimuth" -v "30";
 ```
 
 ---
@@ -531,10 +549,10 @@ never overlap the rendered view; splitters resize (`m_outlinerW/inspectorW/botto
 ## 9. Conformance checklist (for future edits)
 
 * [ ] Writer keeps section order §1; `;` terminates; strings quoted (`Quote`).
-* [ ] New verbs/attrs: parser warns-and-skips old files; replay `strict=false` skips per-command.
+* [ ] Test unknown verbs and invalid attributes separately. Check strict and reference replay.
 * [ ] New `createNode -at`: register in `kCreateNodeTypes` + family mapping + replay case.
 * [ ] Ids in-file are cluster-space; names/uuid are resolution keys; parents prefer symbolic `-p`.
 * [ ] Deletes carry uuid+name+id; replay drops links only.
 * [ ] Overrides: locals win, later rules win, evaluated last.
-* [ ] `editorSettings` never read by cook; `fileNodes` always honored by cook.
+* [ ] Check that cook applies authored scene settings and leaves viewport preferences in the editor.
 * [ ] Cook flows through temp coalesced tour; canonical `.tour` untouched until explicit save.

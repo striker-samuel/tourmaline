@@ -9,7 +9,7 @@ legacy renderer/AssetStore has already been migrated.
 - There is **one runtime `tour::World`** and **one active authored Map ID**.
 - A `tour::scene::Scene` is immutable authoring input. Each activation
   creates a synthetic instance root and descendants directly inside the
-  one authoritative `World::scene` (no second mutable Scene mirror).
+  one authoritative `World::m_hierarchy` (no second mutable Scene mirror).
 - Each runtime instance has a monotonic ID, a registered Region root, a
   source-node-slot to generational-World-NodeHandle mapping and per-instance
   asset leases. On retirement only those node slots are deleted.
@@ -51,7 +51,7 @@ See `docs/map_streaming_integrator.md` for the current state.
 
 Static BVH cooking/consumption, eviction hysteresis, asynchronous IO,
 GPU scene direct instance publication, lightmap/LOD parity, and removal of
-retainedClusters/assetRefs are also open migration gates. No CPU/GPU perf
+`retainedPages` and `WorldPage::assetRefs` are also open migration gates. No CPU/GPU perf
 claim is made by this PR.
 
 ## Integrator verification

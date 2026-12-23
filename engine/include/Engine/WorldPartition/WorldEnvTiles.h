@@ -105,19 +105,12 @@ class WorldEnvTiles {
     uint32_t RecordCount() const {
         return recordCount_;
     }
-    // Zone-authored volumetric fog present: ANY live record (the base
-    // [0] included — it carries the scene env's own volumetrics pair)
-    // with a positive ABSOLUTE volumetricDensity. Only the absolute
-    // density can raise extinction from a zero pass density (the
-    // volOn gates' zone leg + the shader's zone early-out bit — the
-    // pair must stay in sync); the volumetrics RATIO alone is
-    // multiplicative over the pass intensity the gates already require
-    // positive, so a ratio-only record with no density anywhere
-    // contributes nothing. The base record's density is SceneEnv's
-    // default 0.015, so a published bake virtually always passes this
-    // scan — by design: the scene env (the base block) IS a zone
-    // author, and the env table owns the look.
+    // Inspect the entire authored table, or just its local fog volumes.
+    // The global frame density already incorporates the base look,
+    // weather and run overrides. Only local records can independently
+    // add extinction when that global density is zero.
     bool AnyVolumetricFog() const;
+    bool HasLocalFog() const;
     const smvk::envzones::EnvZoneGpu* Shapes() const {
         return shapes_.data();
     }

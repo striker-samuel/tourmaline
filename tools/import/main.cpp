@@ -5,6 +5,7 @@
 // creation). POSITIONAL grammar:
 //
 //   import.exe <input> [--meshlets on|off] [--lods on|off]
+//       [--lod-ratios 0.75,0.5,0.3,0.15] [--lod-error 0.01]
 //       [--shader-lods on|off] [--force] [--help]
 //
 // Dispatch by extension (ONE raw-import place — the editor's open/drop
@@ -53,7 +54,10 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <string_view>
+#include <vector>
 
+#include "raster_impostor.h"
 #include <source_import/asset_export.h>
 #include <source_import/source_formats.h>
 
@@ -63,10 +67,38 @@ bool ParseOnOff(const std::string& v) {
     return v == "on" || v == "1" || v == "true";
 }
 
+bool ParseFraction(std::string_view token, float& value) {
+    if (token.empty())
+        return false;
+    const auto end = token.data() + token.size();
+    const auto result = std::from_chars(token.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end && value >= 0.f && value <= 1.f;
+}
+
+bool ParseRatios(std::string_view csv, std::vector<float>& ratios) {
+    ratios.clear();
+    float previous = 1.f;
+    for (;;) {
+        const auto comma = csv.find(',');
+        float ratio;
+        if (!ParseFraction(csv.substr(0, comma), ratio) || ratio <= 0.f || ratio >= previous)
+            return false;
+        ratios.push_back(ratio);
+        if (comma == std::string_view::npos)
+            return true;
+        previous = ratio;
+        csv.remove_prefix(comma + 1);
+    }
+}
+
 void Usage() {
     std::cout << "import.exe <input> [--meshlets on|off] [--lods on|off]\n"
+              << "    [--lod-ratios 0.75,0.5,0.3,0.15] [--lod-error 0.01]\n"
               << "    [--meshlet-split-factor 2.0] [--meshlet-min-tris 24]\n"
               << "    [--shader-lods on|off] [--impostor on|off]\n"
+              << "    [--raster-impostor octahedral|off] [--raster-impostor-res 96]\n"
+              << "    [--raster-impostor-count N] (first N meshes, defaults to all)\n"
+              << "    --impostor controls the independent ray-tracing proxy.\n"
               << "    [--box-proxy on|off] [--impostor-res 64] [--force]\n"
               << "  (the raw-source -> engine-format converter:\n"
               << "   .glb/.gltf/.obj derives the .geometry + .material/.anim\n"
@@ -85,6 +117,8 @@ void Usage() {
 int main(int argc, char** argv) {
     std::string input;
     bool force = false;
+    bool raster = false;
+    unsigned rasterResolution = 96, rasterCount = 0;
     smvk::assets::DeriveConfig config{};
     bool seenFlag = false;
     for (int i = 1; i < argc; ++i) {
@@ -140,11 +174,42 @@ int main(int argc, char** argv) {
             if (!need(v))
                 return 1;
             config.lods = ParseOnOff(v);
+        } else if (a == "--lod-ratios") {
+            std::string v;
+            if (!need(v) || !ParseRatios(v, config.lodRatios)) {
+                std::cerr << "Expected strictly decreasing LOD ratios between 0 and 1\n";
+                return 1;
+            }
+        } else if (a == "--lod-error") {
+            std::string v;
+            if (!need(v) || !ParseFraction(v, config.lodTargetError)) {
+                std::cerr << "Expected a relative LOD error in [0,1]\n";
+                return 1;
+            }
         } else if (a == "--shader-lods") {
             std::string v;
             if (!need(v))
                 return 1;
             config.shaderLods = ParseOnOff(v);
+        } else if (a == "--raster-impostor") {
+            std::string v;
+            if (!need(v) || (v != "octahedral" && v != "off")) {
+                Usage();
+                return 1;
+            }
+            raster = v == "octahedral";
+        } else if (a == "--raster-impostor-res" || a == "--raster-impostor-count") {
+            std::string v;
+            if (!need(v))
+                return 1;
+            const bool res = a == "--raster-impostor-res";
+            auto& target = res ? rasterResolution : rasterCount;
+            const auto parsed = std::from_chars(v.data(), v.data() + v.size(), target);
+            if (parsed.ec != std::errc{} || parsed.ptr != v.data() + v.size() ||
+                (res ? target < 32 || target > 256 : target < 1 || target > 16)) {
+                std::cerr << "Expected 32..256 pixels or 1..16 prototypes\n";
+                return 1;
+            }
         } else if (a == "--impostor") {
             std::string v;
             if (!need(v))
@@ -180,6 +245,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // GPU Scene encodes at most sixteen levels, including the original
+    // mesh and any additional shadow-only box.
+    if (config.lods && config.lodRatios.size() + 1u + unsigned(config.boxProxyLod) > 16u) {
+        std::cerr << "LOD chain exceeds 16 levels including the source and box proxy\n";
+        return 1;
+    }
+
     const std::filesystem::path inPath(input);
     if (!std::filesystem::exists(inPath)) {
         std::cerr << "Input not found: " << input << std::endl;
@@ -202,6 +274,10 @@ int main(int argc, char** argv) {
     // Single-image import (editor CreateTextureAsset parity): an
     // existing .texture is never stale (settings live there; source
     // repaints flow through the loose read at cook) — --force recreates.
+    if (isImage && raster) {
+        std::cerr << "Raster impostors require a mesh source\n";
+        return 1;
+    }
     if (isImage) {
         const std::filesystem::path texGuess =
             inPath.parent_path() / (inPath.stem().string() + ".texture");
@@ -243,6 +319,14 @@ int main(int argc, char** argv) {
     if (!smvk::assets::ImportMeshSource(inPath, "", nullptr, config, manifest, &stats, &err)) {
         std::cerr << "Import failed: " << (err.empty() ? "unknown" : err) << std::endl;
         return 1;
+    }
+    if (raster) {
+        try {
+            BakeRasterImpostors(inPath, rasterResolution, rasterCount);
+        } catch (const std::exception& e) {
+            std::cerr << "Raster impostor bake failed: " << e.what() << "\n";
+            return 1;
+        }
     }
     std::cout << "Imported: " << input << "\n"
               << "  materials=" << stats.materials << " anims=" << stats.anims

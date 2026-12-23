@@ -39,9 +39,8 @@ struct SmaaPush
     uint outputLinear;      // nb/resolve: 1 = decode to linear for the sRGB
                             //   swapchain store, 0 = keep encoded bytes
                             //   (UNORM history target)
-    float jitterDeltaX;     // nb only: (prevJitter - currJitter) in UV; the
-    float jitterDeltaY;     //   packed velocity magnitude strips it so the
-                            //   resolve attenuation sees true motion only
+    float jitterDeltaX;     // nb and resolve: prevJitter - currJitter in UV
+    float jitterDeltaY;
 };
 
 GPU_PUSH(SmaaPush, sp);

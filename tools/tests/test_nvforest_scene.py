@@ -1,10 +1,12 @@
 """Asset-free checks for the optional NVIDIA forest converter."""
 
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
@@ -30,6 +32,84 @@ finally:
 
 @unittest.skipIf(forest is None, "Install the optional forest converter dependencies")
 class ForestTests(unittest.TestCase):
+    def test_sparse_copper_mix_splits_runs_and_preserves_sand(self):
+        # A dense stand, authored dry ground and an empty cell are controls.
+        rgba = np.zeros((1, 7, 4), "u1")
+        rgba[0, :, 1] = [9, 11, 24, 48, 9, 0, 0]
+        rgba[0, 4, 2] = 1
+        lo = np.ones((1, 7), "u1")
+        lo[0, -1] = 3
+        mix = np.zeros_like(lo)
+        saved = rgba.copy()
+        records = forest_descent._woodland_runs(rgba, lo, mix, True)
+        np.testing.assert_array_equal(records["n"], [2, 1, 2, 2])
+        np.testing.assert_array_equal(records["weights"][:, 0], [64, 80, 100, 0])
+        np.testing.assert_array_equal(rgba, saved)
+        legacy = forest_descent._woodland_runs(rgba, lo, mix, False)
+        np.testing.assert_array_equal(legacy["n"], [5, 2])
+        np.testing.assert_array_equal(legacy["weights"][:, 0], [100, 0])
+
+    def test_only_copper_weight_changes_in_both_slots(self):
+        rgba = np.zeros((1, 4, 4), "u1")
+        rgba[:, :, 1] = 9
+        lo = np.arange(4, dtype="u1")[None, :]
+        mix = np.asarray([[7, 1, 1, 0]], dtype="u1")
+        out = forest_descent._woodland_runs(rgba, lo, mix, True)
+        np.testing.assert_array_equal(out["ids"][:, :2], [[3, 4], [4, 5], [5, 6], [6, 5]])
+        np.testing.assert_array_equal(out["weights"][:, :2], [[12, 64], [64, 12], [88, 12], [100, 0]])
+        # The remaining base weight follows the encoded total, including
+        # mixed cells. EcotopeTable::Resolve keeps the painted cedar wetness.
+        resolved = (out["weights"][:, :2].astype("i") * [[68, 240], [240, 0], [0, 0], [0, 0]]).sum(1)
+        np.testing.assert_array_equal((resolved + 127) // 255, [63, 60, 0, 0])
+
+    def test_cutouts_keep_grass_minimum_local_and_preserve_data_maps(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = forest.Model(root / "Test.gltf", canopy=False)
+            model.plant_material("MoorGrass")
+            model.plant_material("Sprays")
+            model.plant_material("Wood", bark=True)
+            model.save()
+            grids = {"MoorGrass": "2x2", "Sprays": "4x2", "Wood": "1x1"}
+            for size in (0, 16):
+                with patch("subprocess.run") as run:
+                    textures.cook_cutouts(model.path, root, grids, min_cells={"MoorGrass": size})
+                self.assertEqual(run.call_count, 2)
+                for call, name, minimum in zip(run.call_args_list, ("MoorGrass", "Sprays"), (size, 4)):
+                    args = call.args[0]
+                    self.assertEqual(args[1], root / (name+".png"))
+                    self.assertEqual(args[args.index("--grid")+1], grids[name])
+                    self.assertEqual(args[args.index("--cutoff")+1], "0.41")
+                    self.assertEqual(args[args.index("--min-cell")+1], str(minimum))
+                doc = json.loads(model.path.read_text(encoding="utf-8"))
+                self.assertEqual([item["uri"] for item in doc["images"]],
+                                 ["MoorGrass.coverage.ktx2", "MoorGrassNormal.png",
+                                  "MoorGrassSurface.png", "Sprays.coverage.ktx2",
+                                  "SpraysNormal.png", "SpraysSurface.png", "Wood.png"])
+
+    def test_island_preview_budget_is_local_and_overridable(self):
+        source = {"PATH": "tools", "TOURMALINE_PIPELINE_CACHE_DIR": "shared",
+                  "TOURMALINE_STREAMING": "0"}
+        env = forest_descent.island_preview_environment(source)
+        self.assertEqual(env, {"PATH": "tools", "TOURMALINE_PIPELINE_CACHE_DIR": "shared",
+                               "TOURMALINE_MEM_TEXTURE_MB": "1280"})
+        self.assertNotIn("TOURMALINE_MEM_TEXTURE_MB", source)
+        source["TOURMALINE_MEM_TEXTURE_MB"] = "1024"
+        env = forest_descent.island_preview_environment(source)
+        self.assertEqual(env["TOURMALINE_MEM_TEXTURE_MB"], "1024")
+
+    def test_groves_are_consistent_across_tiles_without_repeating_bands(self):
+        x, z = np.meshgrid(np.arange(-6144, 6144, 32), np.arange(-6144, 6144, 32))
+        route = dict(origin=[0, 0, 0], spacing=1, length=0, lateral=[0])
+        def sample(x, z):
+            return forest_descent.woodland(x, z, np.full(x.shape, 800.), route)[0]
+        density = sample(x, z)
+        np.testing.assert_array_equal(density[:, 191:], sample(x[:, 191:], z[:, 191:]))
+        self.assertTrue(100 < density.mean() < 165)
+        self.assertGreater(np.std(np.diff(density.astype(float), axis=1)), 4)
+        spectrum = np.abs(np.fft.rfft2(density - density.mean())) ** 2
+        self.assertLess(spectrum.max() / spectrum.sum(), .03)
+
     def test_island_canopy_bands_and_course(self):
         x = np.zeros(5)
         z = np.zeros(5)
@@ -66,7 +146,9 @@ class ForestTests(unittest.TestCase):
                     "assetPalettes": {"a": {"snowLine": 1650, "procedurals": [guid]}}}
             forest_descent.stage_effects(root, terrain, zone)
             definition = json.loads((terrain / "world.effects").read_text())
-            spray, debris = definition["procedurals"]
+            self.assertEqual(definition["exposureHighlightKey"], .725)
+            zone["exposureHighlightKey"] = 0.
+            spray, debris, rain = definition["procedurals"]
             summit = definition["weather"]["ecotopes"]["summit"]
             self.assertEqual((summit["profile"], summit["temperatureC"]), ("heavyStorm", 7))
             self.assertLess(summit["sunScatterScale"], 1)
@@ -75,6 +157,7 @@ class ForestTests(unittest.TestCase):
             forest_descent.stage_effects(root, terrain, zone)
             staged = json.loads((terrain / "world.effects").read_text())
             self.assertEqual(staged["weather"], zone["weather"])
+            self.assertEqual(staged["exposureHighlightKey"], 0.)
             self.assertTrue(all(staged[k] for k in ("ssr", "ssgi", "diffuseProbes")))
             forest_descent.stage_effects(root, terrain, zone, weather="clear")
             fixed = json.loads((terrain / "world.effects").read_text())
@@ -83,11 +166,56 @@ class ForestTests(unittest.TestCase):
             self.assertEqual(staged["atmosphereScale"], zone["atmosphereScale"])
             self.assertEqual(definition["assetPalettes"], zone["assetPalettes"])
             assets = terrain / "effects"
-            self.assertEqual({p.stem for p in assets.glob("*.procedural")}, {guid, spray, debris})
+            self.assertEqual({p.stem for p in assets.glob("*.procedural")}, {guid, spray, debris, rain})
+            self.assertIn('"type":"Rain"', (assets / (rain + ".procedural")).read_text())
             self.assertEqual((assets / (guid + ".procedural")).read_text(), override)
+            forest_descent.stage_effects(root, terrain, zone, waterways=True)
+            river = json.loads((terrain / "world.effects").read_text())["procedurals"]
+            self.assertEqual(river[:-1], [spray, debris, rain])
+            graph = json.loads((assets / (river[-1] + ".procedural")).read_text())
+            self.assertEqual(sum(n["type"] == "RiverSpray" for n in graph["nodes"]), 2)
+            self.assertEqual(sum(n["type"] == "GpuLitSprites" for n in graph["nodes"]), 2)
             (root / "duplicate.procedural.meta").write_text(meta)
             with self.assertRaisesRegex(ValueError, "Duplicate procedural GUID"):
                 forest_descent.stage_effects(root, terrain, zone)
+
+    def test_island_palettes_resolve_only_referenced_graphs_and_respect_authorship(self):
+        import json
+
+        zone = {"version": 2,
+                "ecotopes": {k: {"mask": k, "assets": k} for k in ("snow", "heath", "meadow")},
+                "assetPalettes": {"snow": {"snowLine": 1650}, "heath": {}, "meadow": {}}}
+        forest_descent.island_effect_palettes(zone, scanned_trees=True)
+        self.assertEqual([x["prototype"] for x in zone["canopyPalette"]], [1, 7])
+        zone["canopyPalette"] = []
+        self.assertEqual(len(zone["effectTiles"]["tiles"]), 5)
+        self.assertEqual(len(forest_descent.effect_assets(zone)), 4)
+        library = zone["effectPalettes"]
+        self.assertEqual(set(library), {"ridge", "summer", "dune", "copper"})
+        library["other"] = ["0" * 32]
+        zone["effectPalette"] = "day"
+        library["day"] = [{"guid": library["copper"][0], "priority": 2}]
+        zone["effectTiles"]["tiles"] = zone["effectTiles"]["tiles"][:1]
+        zone["assetPalettes"]["meadow"]["effectPalette"] = "day"
+        # Changing the island defaults must never reset an authored tile or binding.
+        before = json.dumps(zone)
+        forest_descent.island_effect_palettes(zone, scanned_trees=True)
+        self.assertEqual(json.dumps(zone), before)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "terrain").mkdir()
+            forest_descent.stage_effects(root, root / "terrain", zone)
+            doc = json.loads((root / "terrain/world.effects").read_text())
+            self.assertEqual(doc["canopyPalette"], [])
+            self.assertEqual(doc["effectPalettes"], library)
+            self.assertEqual(doc["effectTiles"], zone["effectTiles"])
+            keys = forest_descent.effect_assets(doc)
+            self.assertEqual(len(keys), 6)
+            self.assertNotIn("0" * 32, keys)
+            self.assertEqual(keys, {p.stem for p in (root / "terrain/effects").glob("*.procedural")})
+        zone["effectPalette"] = "missing"
+        with self.assertRaisesRegex(ValueError, "Unknown effect palette"):
+            forest_descent.effect_assets(zone)
 
     def test_descent_light_reaches_the_coast_and_keeps_fog_in_woods(self):
         zone = {"ecotopes": {"ridge": {"mask": "snow"}, "woods": {"mask": "meadow"},
@@ -100,20 +228,78 @@ class ForestTests(unittest.TestCase):
             self.assertGreater(rows["woods"]["fogDensityScale"], rows[name]["fogDensityScale"])
             self.assertGreater(rows["woods"]["sunScatterScale"], rows[name]["sunScatterScale"])
         self.assertTrue(zone["daylight"]["autoExposure"])
+        self.assertLess(rows["woods"]["openSunScatterScale"], rows["woods"]["sunScatterScale"])
+        self.assertNotIn("openSunScatterScale", rows["ridge"])
+        self.assertGreater(rows["woods"]["daylightIblScale"], 1.)
+        for name in ("ridge", "beach", "water"):
+            self.assertNotIn("daylightIblScale", rows[name])
+        self.assertLess(rows["woods"]["openFogDensityScale"], rows["woods"]["fogDensityScale"])
+        self.assertNotIn("openFogDensityScale", rows["ridge"])
+        rows["woods"].update(fogDensityScale=.54, openFogDensityScale=.29)
+        cooked = forest_descent.descent_weather(zone)["ecotopes"]["woods"]
+        self.assertEqual((cooked["fogDensityScale"], cooked["openFogDensityScale"]), (.54, .29))
+        rows["woods"]["openSunScatterScale"] = .34
+        rows["woods"]["daylightIblScale"] = .75
+        self.assertEqual(forest_descent.descent_weather(zone)["ecotopes"]["woods"]["openSunScatterScale"], .34)
+        self.assertEqual(forest_descent.descent_weather(zone)["ecotopes"]["woods"]["daylightIblScale"], .75)
+
+    def test_island_mist_follows_canopy_without_fogging_open_coast(self):
+        zone = {"ecotopes": {"fen": {"mask": "wetland"}, "grove": {"mask": "meadow"},
+                             "dune": {"mask": "heath"}, "peak": {"mask": "snow"}}}
+        rows = forest_descent.descent_weather(zone)["ecotopes"]
+        wet, grass = rows["fen"], rows["grove"]
+        self.assertEqual(wet["openFogDensityScale"], .28)
+        self.assertGreater(wet["fogDensityScale"], grass["openFogDensityScale"])
+        self.assertLess(grass["openFogDensityScale"], 1.)
+        self.assertLess(grass["openSunScatterScale"], grass["sunScatterScale"])
+        for dry in ("dune", "peak"):
+            self.assertNotIn("openFogDensityScale", rows[dry])
+            self.assertEqual(rows[dry]["fogDensityScale"], .18)
+        authored = {"fogDensityScale": .11, "openFogDensityScale": .07}
+        zone["weather"] = {"ecotopes": {"fen": authored}}
+        cooked = forest_descent.descent_weather(zone)["ecotopes"]["fen"]
+        self.assertEqual({key: cooked[key] for key in authored}, authored)
+        zone["weather"] = {"ecotopes": {"fen": {"fogDensityScale": .11}}}
+        cooked = forest_descent.descent_weather(zone)["ecotopes"]["fen"]
+        self.assertEqual(cooked["openFogDensityScale"], .11)
+
+    def test_water_colors_follow_ecotope_assets(self):
+        names = ["snow", "heath", "meadow", "wetland"]
+        palettes = {key: {} for key in names}
+        palettes["snow"] = {"materials": {"water": "66aabb,1.22"}}
+        zone = {"ecotopes": {str(i): {"mask": k, "assets": k} for i, k in enumerate(names)},
+                "assetPalettes": palettes}
+        forest_descent.water_materials(zone)
+        self.assertEqual(palettes["snow"]["materials"]["water"], "66aabb,1.22")
+        for bank in ("water", "shallows"):
+            self.assertEqual(len({p["materials"][bank] for p in palettes.values()}), len(names))
+
+    def test_extra_reflection_probes_validate_before_capture(self):
+        stations = [(1., 2., 3.)]
+        valid = {"position": [1., 2., 4.], "radius": 120.}
+        self.assertEqual(forest_descent.reflection_probes(stations, [valid]),
+                         [(1., 2., 3., 650.), (1., 2., 4., 120.)])
+        for rows in (None, {}, [valid]*64, [valid, valid], [None],
+                     [dict(valid, position=[1., 2., 3.00000001])],
+                     [dict(valid, position=[1., 2.])], [dict(valid, radius=0)],
+                     [dict(valid, radius=1e6)], [dict(valid, radius=True)],
+                     [dict(valid, position=[1., 2., np.nan])]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                forest_descent.reflection_probes(stations, rows)
 
     def test_solar_stream_order(self):
         import struct
 
         with TemporaryDirectory() as folder:
             root = Path(folder)
-            poses = [(0., 1., 2.), (3., 4., 5.)]
+            poses = [(0., 1., 2., 650.), (3., 4., 5., 125.)]
             for i in range(120):
                 np.full((4, 4, 4), i+1, dtype="<f4").tofile(root / f"{i}.rgba32f")
             forest_descent.write_probe_stream(root, poses, 1, 10)
             with (root / "capture").open("rb") as stream:
                 self.assertEqual(struct.unpack("<4sIII", stream.read(16)), (b"RCF2", 1, 2, 10))
                 for i, pose in enumerate(poses):
-                    self.assertEqual(struct.unpack("<4f", stream.read(16)), (*pose, 650.))
+                    self.assertEqual(struct.unpack("<4f", stream.read(16)), pose)
                     faces = np.fromfile(stream, "<f4", count=10*6*4).reshape(10, 6, 4)
                     for key in range(10):
                         start = 1 + 60*i + 6*key
@@ -282,6 +468,23 @@ class ForestTests(unittest.TestCase):
         detail = forest.crown_detail(alpha, green)
         self.assertLess(detail[64, 64], 0)
         self.assertGreater(detail[64, 80], 0)
+
+    def test_reduce_cutout_color_filters_visible_light_only(self):
+        image = np.full((2, 8, 3), (255, 0, 255), dtype="u1")
+        opacity = np.zeros((2, 8), dtype="u1")
+        image[1, 0] = (32, 127, 92)
+        opacity[1, 0] = 128
+        image[0, 6:] = [(0, 0, 0), (255, 255, 255)]
+        opacity[0, 6:] = 255
+        reduced = textures.reduce_cutout_color(image, opacity, (4, 1))
+        # A half-covered sprig retains its colour, as does its padded edge.
+        self.assertEqual(reduced[0, 0].tolist(), [32, 127, 92])
+        self.assertEqual(reduced[0, 1].tolist(), [32, 127, 92])
+        # The linear-light midpoint is around sRGB 188.
+        self.assertEqual(reduced[0, 3].tolist(), [188, 188, 188])
+        self.assertFalse(textures.reduce_cutout_color(image, opacity*0, (1, 1)).any())
+        with self.assertRaises(ValueError):
+            textures.reduce_cutout_color(image, opacity[:, :2], (1, 1))
 
     def test_packed_surface_and_coverage(self):
         image = np.zeros((4, 8, 4), dtype="u1")

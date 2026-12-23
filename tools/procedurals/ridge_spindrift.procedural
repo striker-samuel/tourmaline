@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"WindSpeed","xy":[0,0]},
+    {"id":2,"type":"Smoothstep","xy":[240,0],"values":{"low":3.5,"high":10.1}},
+    {"id":3,"type":"Parameter","name":"powderRate","xy":[240,195],"values":{"value":138}},
+    {"id":4,"type":"Multiply","xy":[500,0]},
+    {"id":5,"type":"Temperature","xy":[0,380]},
+    {"id":6,"type":"Smoothstep","xy":[240,380],"values":{"low":-1.5,"high":2}},
+    {"id":7,"type":"Subtract","xy":[500,380],"values":{"a":1}},
+    {"id":8,"type":"Multiply","xy":[780,0]},
+    {"id":9,"type":"Max","xy":[240,615],"values":{"b":7.6}},
+    {"id":10,"type":"Parameter","name":"maxDrift","xy":[240,795],"values":{"value":4.2}},
+    {"id":11,"type":"Divide","xy":[500,680]},
+    {"id":12,"type":"WindX","xy":[500,865]},
+    {"id":13,"type":"WindZ","xy":[500,1010]},
+    {"id":14,"type":"Multiply","xy":[780,575]},
+    {"id":15,"type":"Multiply","xy":[780,810]},
+    {"id":16,"type":"TerrainDrift","xy":[1050,0],"values":{"height":0.11,"radius":10,"vy":0.43,"spread":0.048,"life":0.74,"lifeRange":0.4,"drag":0.26,"gravity":0.036,"response":0.08}},
+    {"id":17,"type":"GpuLitSprites","xy":[1410,0],"values":{"size":0.145,"endRatio":3.55,"aspect":1,"intensity":0.96,"red":0.79,"green":0.865,"blue":0.95}}
+  ],
+  "links": [
+    [1,1,2,"x"],[2,2,4,"a"],[3,3,4,"b"],[4,5,6,"x"],[5,6,7,"b"],
+    [6,4,8,"a"],[7,7,8,"b"],[8,8,16,"rate"],
+    [9,1,9,"a"],[10,10,11,"a"],[11,9,11,"b"],
+    [12,12,14,"a"],[13,11,14,"b"],[14,13,15,"a"],[15,11,15,"b"],
+    [16,14,16,"vx"],[17,15,16,"vz"],[18,16,17,"source"]
+  ]
+}

@@ -13,6 +13,9 @@
 #include "material_coverage.hlsli"
 #include "ddgi_sample.hlsli"
 #include "ssprobes_common.hlsli"
+#include "placement_ground.hlsli"
+#include "cloud_layers.hlsli"
+#include "canopy_lighting.hlsli"
 
 // Material fetch override (mesh-shader path): the mesh FS twin feeds
 // per-draw material through a flat varying (one dispatch covers many
@@ -526,13 +529,14 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     FrameUniforms frame = pc.frameUniforms.Get();
     FramePSHot hot = frame.frameHot.Get();
 
+    MaterialValues mat = pc.bMats.Get().mats[GFX_MATERIAL_ID];
+
     // Dither-on-closeup (per-draw flag, flat; TransformHierarchy::ditherCloseup — see
     // common.hlsli CloseupDitherKeep): the flagged subtree screen-doors
     // away as the camera closes on its anchor. Placed FIRST so discarded
-    // fragments skip every fetch below (the depth legs pair the same
-    // pattern, so the holes see the real background). Debug-view FSs
-    // deliberately never declare the flag: they show the authored
-    // geometry solid. The A2C variant expresses the fade through the
+    // fragments skip texture fetches (the depth legs pair the same
+    // pattern, so the holes see the real background). Debug views use
+    // the same keep test. The A2C variant expresses the fade through the
     // output coverage instead (no OpKill — see the remap at the output).
 #if !defined(ALPHA_TO_COVERAGE)
 #ifdef GFX_MESH_PSIN
@@ -543,24 +547,22 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 #endif
 #ifdef GPU_SCENE_DITHER_RELATIVE
     if ((IN.ditherCloseup & 1u) != 0u
-        && !CloseupDitherKeepCameraRelative(IN.cameraRelativePos, clipPos.xy))
+        && !CloseupDitherKeep(IN.cameraRelativePos, clipPos.xy, mat))
         discard;
 #else
     if ((IN.ditherCloseup & 1u) != 0u
-        && !CloseupDitherKeep(IN.worldPos, hot.cameraPos, clipPos.xy))
+        && !CloseupDitherKeep(IN.worldPos - hot.cameraPos, clipPos.xy, mat))
         discard;
 #endif
 #else
 #ifdef GPU_SCENE_DITHER_RELATIVE
     const float closeupKeepA2C = (IN.ditherCloseup != 0u)
-        ? CloseupDitherFactorCameraRelative(IN.cameraRelativePos) : 1.0f;
+        ? CloseupDitherFactor(IN.cameraRelativePos, mat) : 1.0f;
 #else
     const float closeupKeepA2C = (IN.ditherCloseup != 0u)
-        ? CloseupDitherFactor(IN.worldPos, hot.cameraPos) : 1.0f;
+        ? CloseupDitherFactor(IN.worldPos - hot.cameraPos, mat) : 1.0f;
 #endif
 #endif
-
-    MaterialValues mat = pc.bMats.Get().mats[GFX_MATERIAL_ID];
 
     // ---------------------------------------------------------------
     // Layered materials (vertex-color blending).
@@ -722,7 +724,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     const bool ditheredTransp = (pc.pad_pc == 0);
     const bool isBlendMat = (alphaModeF == 2.0f);
 #else
-    // Alpha test for Masked (ShadingModel::Masked == 2) + dithered
+    // Alpha test for cutouts, including unlit cards, plus dithered
     // transparency for Blend (alphaMode == 2) — the ONE keep test shared
     // with the depth prepass, G-buffer and debug FS (TM_CoverageKeep), so
     // every consumer agrees on which samples survive.
@@ -818,7 +820,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     if (!(dot(N, N) >= 0.5f))
         N = float3(0.0f, 1.0f, 0.0f);
     // Double-sided handling: flip if backface when no culling
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         N = -N;
     // Geometric (unmapped) normal for shadow-bias facing classification.
     // ODB must key off the face orientation, not the normal-mapped shading
@@ -1124,6 +1126,11 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // are false, so the range test rejects them).
     // ---------------------------------------------------------------
     {
+        // Rain darkens porous dielectrics. Preserve polished metal,
+        // emissive output and the project's final material override.
+        float film = frame.clouds.rain * saturate(.28f + .72f * N.y) * (1.f - metallic);
+        baseColor *= 1.f - .32f * film;
+        roughness = lerp(roughness, min(roughness, .17f), film);
         TMSurface surface;
         surface.baseColor = baseColor;
         surface.metallic = metallic;
@@ -1248,6 +1255,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         //     shadow = GetShadowFactor(1, IN.worldPos, light);
     }
 
+    const float crownShadow = 1.f - shadow;
     // Sun contact shadows (Engine/Rendergraph/contact_shadow.h - the
     // pre-Main depth raymarch): short-range screen-space sun occlusion
     // the CSM texel size cannot resolve, min'd with the cascade factor
@@ -1427,6 +1435,27 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // a covered pixel (that was the historical ~30x sky double-count:
     // sky baked into the source AND added again here).
     float3 irradiance = EvaluateIrradiance(N, frame.env);
+    // Match the near-field canopy transmission on the terrain. Restrict
+    // this estimate to the sky fallback. Local GI still replaces it.
+    [branch] if (frame.canopyGround != 0 && crownShadow > 0.f &&
+                 frame.env.sunColor.w > 0.f && L.y > 0.f && metallic < 1.f)
+    {
+        float distanceToEye = length(frame.cameraPos.xyz - IN.worldPos);
+        [branch] if (distanceToEye < 512.f)
+        {
+            float cover = GroundCrownCover(frame.canopyGround, IN.worldPos);
+            if (cover > 0.f)
+                cover *= StandCrownArea(frame.canopyGround, IN.worldPos.xz, frame.canopyArea.xx).x;
+            float bounce = CanopyShadowWeight(cover, crownShadow, distanceToEye);
+            [branch] if (bounce > 0.f)
+            {
+                float3 beam = frame.env.sunColor.rgb * frame.env.sunColor.w;
+                if (frame.clouds.cloudUvScale > 0.f)
+                    beam *= CloudSunVisibility(IN.worldPos, L, frame.time, frame.clouds);
+                irradiance += CanopyScatter(beam, L, geomN, irradiance) * bounce;
+            }
+        }
+    }
     if (vegetation && translucency > 0.0f) {
         // Thin leaves see both hemispheres. Redistribute the sky response
         // before the ordinary GI fallback so covered pixels retain their GI.

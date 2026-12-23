@@ -4,27 +4,28 @@
 // Stable back-to-front sort of single-surface StandardLit blends.
 // One pipeline for cull/compact and all eight 4-bit LSD radix digits.
 // Dispatches have compute dependencies between histogram, scan and scatter.
-#include "gpu_table.hlsli"
+#include "gpu_platform.hlsli"
+#include "double_float.hlsli"
 
 #define MAX_BLEND 1048576u
 #define BLOCK 256u
 #define COMPACT 32u
 struct Source {
     float4 sphere;
-    float4 center;
+    DoubleFloat3 center;
     uint4 geometry; // indexCount, firstIndex, baseVertex bits, LOD override or ~0
     uint4 identity; // slot, generation, fragment culling class, unused
 };
 struct LodOverride { float4 sphere; uint4 geometry; };
 struct Work { uint4 identity; uint4 detail; };
 struct Draw { uint indexCount; uint instanceCount; uint firstIndex; int baseVertex; uint firstInstance; };
-typedef gpu::Table<Source, MAX_BLEND> Sources;
-typedef gpu::Table<LodOverride, MAX_BLEND> Overrides;
+struct Sources { Source rows[MAX_BLEND]; };
+struct Overrides { LodOverride rows[MAX_BLEND]; };
 struct Keys { uint2 pairs[MAX_BLEND]; };
 struct Ranks { uint values[MAX_BLEND]; };
 struct Histogram { uint bins[16u * (MAX_BLEND / BLOCK)]; };
-typedef gpu::Table<Draw, MAX_BLEND + 1u> Commands;
-typedef gpu::Table<Work, MAX_BLEND> WorkBuffer;
+struct Commands { Draw rows[MAX_BLEND + 1u]; };
+struct WorkBuffer { Work rows[MAX_BLEND]; };
 
 // Mirrors BlendOrderPush. The count occupies the first word of the spare
 // command after the maximum possible output, never a drawable slot.
@@ -41,13 +42,14 @@ struct Push {
     uint shift;
     uint phase;
     uint pad;
-    float4 eye;
+    DoubleFloat3 eye;
     float4 planes[6];
 };
 GPU_PUSH(Push, pc);
 groupshared uint sharedWords[BLOCK];
 
-bool visible(float4 sphere) {
+bool visible(float4 sphere, float3 translation) {
+    sphere.xyz += translation;
     [unroll] for (uint p=0; p<6; ++p) {
         const float4 plane = pc.planes[p];
         precise float d = plane.x*sphere.x + plane.y*sphere.y + plane.z*sphere.z + plane.w;
@@ -95,10 +97,10 @@ void mainCS(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     uint2 pair = uint2(0u,0u);
     if (active && compact && pc.phase == 0u) {
         Source src = pc.sources.Get().rows[i];
-        bool keep = visible(src.sphere);
+        const float3 d = DoubleFloatRelative(src.center, pc.eye);
+        bool keep = visible(src.sphere, d);
         if (!keep && src.geometry.w != 0xffffffffu)
-            keep = visible(pc.lods.Get().rows[src.geometry.w].sphere);
-        const float3 d = src.center.xyz - pc.eye.xyz;
+            keep = visible(pc.lods.Get().rows[src.geometry.w].sphere, d);
         precise float dist2 = d.x*d.x + d.y*d.y + d.z*d.z;
         // Distance is nonnegative. Inverted float bits sort far to near.
         pair = uint2(~asuint(dist2), i | (keep ? 0u : 0x80000000u));

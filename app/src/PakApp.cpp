@@ -1202,17 +1202,10 @@ int RunPakApp(PakAppConfig cfg) {
             app.AddElement(std::make_shared<BenchPassRecorder>(app));
         // App owns the lab; reverse detach order protects the World.
         auto fixtureUi = std::make_shared<app::RuntimeProcedurals>(app, renderer, worldHandle);
-        renderer.SetExtraUi(
-            [weak = std::weak_ptr<app::RuntimeProcedurals>(fixtureUi), &renderer]() {
-                if (!renderer.DebugPanelOpen())
-                    return;
-                if (auto ui = weak.lock()) {
-                    ImGui::SetNextWindowSize(ImVec2(450, 620), ImGuiCond_FirstUseEver);
-                    if (ImGui::Begin("Procedurals (App)"))
-                        ui->DrawRuntimeProceduralsTab();
-                    ImGui::End();
-                }
-            });
+        renderer.SetExtraUi([weak = std::weak_ptr<app::RuntimeProcedurals>(fixtureUi)]() {
+            if (auto ui = weak.lock())
+                ui->DrawRuntimeProceduralsTab();
+        });
         app.AddElement(fixtureUi);
         fixtureUi.reset();
 

@@ -6,6 +6,7 @@
 // Must match the C++ mirrors in Engine/Rendergraph/particles.h (sizes are
 // asserted there; this DXC rejects global static_assert).
 
+#include "engine_limits.hlsli"
 #include "gpu_platform.hlsli"
 
 // Render variants in tail.y, shared with ParticleEmitterGpu on the CPU.
@@ -15,8 +16,6 @@
 #define PARTICLE_POWDER 3.f
 #define PARTICLE_LEAF 4.f
 #define PARTICLE_STRANDS 5.f
-#define MAX_PARTICLES 65536
-#define MAX_PARTICLE_EMITTERS 16
 
 // Spawn-volume shapes (ParticleEmitterGpu::life.w).
 #define PARTICLE_SHAPE_CONE 0
@@ -25,8 +24,10 @@
 #define PARTICLE_SHAPE_GROUND 3
 #define PARTICLE_SHAPE_BOX 4
 #define PARTICLE_SHAPE_SHORE 5
+#define PARTICLE_SHAPE_RAPID 6
+#define PARTICLE_SHAPE_TERRAIN_DRIFT 7
 
-// GPU particle (64 bytes). posLife.w <= 0 = dead slot (the draw VS collapses
+// GPU particle (96 bytes). posLife.w <= 0 = dead slot (the draw VS collapses
 // it to an off-screen degenerate; the sim pass recycles the slot).
 // params: x = 1/lifeMax, y = emitter index, z = rotation speed (rad/s),
 // w = spawn seed.
@@ -82,7 +83,7 @@ struct ParticleFreeListBuffer
 
 // ---- Push constants (one per stage family; sizes asserted on the C++ side).
 
-// particles_emit.cs.hlsl (64 bytes).
+// particles_emit.cs.hlsl (112 bytes).
 struct ParticlesEmitPush
 {
     GPU_PTR_READ(ParticleEmitterBuffer) emitters;      // 0
@@ -93,8 +94,17 @@ struct ParticlesEmitPush
     uint maxParticles;                                      // 36
     float dt;                                               // 40
     uint frameSeed;                                         // 44
-    uint64_t shoreline; // 48
+    uint64_t shoreline; // 48 ShoreSpray descriptor, optional
     uint64_t contacts;  // 56, ParticleContactGpu records in this flight
+    uint64_t rivers;    // 64
+    uint64_t rapids;    // 72
+    uint64_t ground;    // 80
+    uint rapidCount;    // 88
+    float time;         // 92
+    float waterLevel;   // 96
+    float snowLine;     // 100
+    float bumpHeight;   // 104
+    uint riverAtlas;    // 108
 };
 
 // particles_sim.cs.hlsl (64 bytes). Gravity + the ambient wrap camera

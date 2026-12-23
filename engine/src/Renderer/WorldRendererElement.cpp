@@ -59,6 +59,8 @@ bool WorldRendererElement::onAttach() {
                         return;
                     m_imgui->NewFrame(frame.uiExtent);
                     renderer.DrawSettingsUi(frame);
+                    if (m_gpuTrace)
+                        m_gpuTrace->Draw(m_uiMode, renderer.DebugPanelOpen());
                     m_imgui->AddPass(*frame.graph,
                                      frame.uiTarget,
                                      frame.uiExtent,
@@ -79,6 +81,7 @@ bool WorldRendererElement::onAttach() {
 }
 
 void WorldRendererElement::onDetach() {
+    SetGpuTraceVisible(false);
     m_renderer.onDetach();
     m_renderer.ReleaseUiPreviewBindings();
     m_renderer.SetUiFrameService({});
@@ -176,7 +179,29 @@ void WorldRendererElement::onPostUpdate(float dt) {
 }
 
 void WorldRendererElement::onRender(ElementFrame& frame) {
+    if (m_gpuTrace && frame.fb && frame.fb->swapchain)
+        m_gpuTrace->Push(frame.fb->swapchain->GetRetiredGpuTimings());
     m_renderer.RenderLayerInto(frame);
+}
+
+// Change the query range before AcquireFramebuffer resets it. Large scenes
+// can exhaust the default pass slots before Main. Leave --bench-passes alone
+// if its recorder already requested the extended range.
+void WorldRendererElement::SetGpuTraceVisible(bool visible) {
+    if (visible == m_gpuTrace.has_value())
+        return;
+    if (visible) {
+        if (!m_imgui || !m_renderer.m_swapchain)
+            return;
+        m_ownsDetailedTimers = !m_renderer.m_swapchain->SetDetailedGpuPassTiming(true);
+        m_gpuTrace.emplace();
+    } else {
+        if (m_ownsDetailedTimers && m_renderer.m_swapchain)
+            m_renderer.m_swapchain->SetDetailedGpuPassTiming(false);
+        m_ownsDetailedTimers = false;
+        m_gpuTrace.reset();
+    }
+    std::fprintf(stderr, "[ui] GPU trace %s\n", visible ? "on" : "off");
 }
 
 void WorldRendererElement::Update(float dt) {
@@ -200,7 +225,7 @@ void WorldRendererElement::Update(float dt) {
     if (m_benchMoveSpeed > 0.0f && m_host.GetFrameBudget() > 0 && m_host.BenchMeasuring() &&
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
-        cam.cameraPosition_ += cam.getForward() * (m_benchMoveSpeed * dt);
+        cam.cameraPosition_ += glm::dvec3(cam.getForward()) * double(m_benchMoveSpeed * dt);
         if (m_host.BenchFinalFrame()) {
             const auto eye = cam.getPosition();
             std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
@@ -267,6 +292,23 @@ void WorldRendererElement::HandleShortcuts() {
 
     if (m_input.isKeyPressed(keybind::UI_TOGGLE)) {
         SetUIMode(!m_uiMode);
+    }
+    if (m_input.isKeyPressed(keybind::GPU_TRACE_TOGGLE))
+        SetGpuTraceVisible(!m_gpuTrace);
+    if (m_gpuTrace && m_input.isKeyPressed(keybind::GPU_TRACE_FREEZE)) {
+        m_gpuTrace->ToggleFreeze();
+        if (m_gpuTrace->Held()) {
+            const auto& sample = m_gpuTrace->At(m_gpuTrace->Index());
+            std::fprintf(stderr, "[ui] GPU trace frozen (ms)");
+            constexpr const char* names[] = {
+                "frame", "main", "shadows", "reflections", "volumetrics"};
+            for (size_t i = 0; i < sample.size(); ++i)
+                if (sample[i] >= 0)
+                    std::fprintf(stderr, " %s=%.3f", names[i], sample[i]);
+            std::fprintf(stderr, "\n");
+        } else {
+            std::fprintf(stderr, "[ui] GPU trace live\n");
+        }
     }
     // TAB: the debug panel (the right-hand sidebar) — hidden by
     // default for a clean frame; the window's close X flips the same

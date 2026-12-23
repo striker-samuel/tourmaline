@@ -5,7 +5,7 @@
 #include "common.hlsli"
 #include "terrain_patch.hlsli"
 
-// One indexed quad per contour segment. The first eight words contain
+// One indexed grid per contour segment. The first eight words contain
 // the indexed indirect command and padding. Each cell emits at most two
 // segments, so the append count cannot exceed the allocated range.
 struct ShorePush {
@@ -19,8 +19,17 @@ struct ShorePush {
     float baseY;
     float range;
     uint atlas;
+    uint indexCount;
+    uint reserved;
 };
 GPU_PUSH(ShorePush, pc);
+
+// Evaluate a shared edge in the same order in both cells. Otherwise
+// rounding in the crossing position can change the normal and swell.
+float2 Crossing(float2 a, float2 b, float ha, float hb)
+{
+    return ha > 0 ? lerp(a,b,ha/(ha-hb)) : lerp(b,a,hb/(hb-ha));
+}
 
 void EmitContour(float2 a, float2 b, float2 c, float3 h)
 {
@@ -30,8 +39,8 @@ void EmitContour(float2 a, float2 b, float2 c, float3 h)
     float2 points[3] = {a, b, c};
     uint odd = firstbitlow(countbits(mask) == 1 ? mask : 7u ^ mask);
     uint j = (odd + 1u) % 3u, k = (odd + 2u) % 3u;
-    float2 p = lerp(points[odd], points[j], h[odd] / (h[odd] - h[j]));
-    float2 q = lerp(points[odd], points[k], h[odd] / (h[odd] - h[k]));
+    float2 p = Crossing(points[odd], points[j], h[odd], h[j]);
+    float2 q = Crossing(points[odd], points[k], h[odd], h[k]);
     if (all(p == q))
         return;
     uint slot;
@@ -58,7 +67,7 @@ void mainCS(uint3 id : SV_DispatchThreadID)
     {
         if (all(id.xy == 0u))
         {
-            pc.output.Get().words[0] = 6;
+            pc.output.Get().words[0] = pc.indexCount;
             pc.output.Get().words[1] = 0;
             pc.output.Get().words[2] = pc.firstIndex;
             pc.output.Get().words[3] = 0;

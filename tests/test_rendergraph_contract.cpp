@@ -9,7 +9,7 @@
 //      192..256 of IRenderer::PushConstants and fits (filtered 48B at 192
 //      — 32B base + the 16B VS-skin tail at 224, whose bytes the mesh tail
 //      re-pushes: mutually exclusive legs — mesh tail 16B at 224, uvflat
-//      16B at 192, placement 32B at 192).
+//      16B at 192, placement 48B at 192).
 //   2. Mesh eligibility: MeshDrawEligible truth table (opaque-only) —
 //      the CPU partition feeds DrawMeshTasks exactly the
 //      ranges the indexed loop skips (exactly-once).
@@ -356,7 +356,14 @@ int main() {
     Check(tour::kFilteredVsPushOffset + sizeof(tour::FilteredVsPush) <= kScratchEnd,
           "contract.filtered-fits-scratch");
     Check(tour::kPlacementVsPushOffset == kScratchStart, "contract.placement-offset-192");
-    Check(sizeof(tour::PlacementVsPush) == 40, "contract.placement-size-40");
+    Check(sizeof(tour::PlacementVsPush) == 48, "contract.placement-size-48");
+    Check(tour::kPlacementVsPushOffset + offsetof(tour::PlacementVsPush, ground) == 224 &&
+              tour::kPlacementVsPushOffset + offsetof(tour::PlacementVsPush, contacts) == 232,
+          "contract.placement-ground-and-snow-contact-offsets");
+    const smvk::cortao::CortaoComposePush ambient{};
+    Check(sizeof(ambient) == 24 && offsetof(smvk::cortao::CortaoComposePush, intensity) == 12 &&
+              ambient.envSpecIndex == UINT32_MAX && !ambient.diffuseAmbientOn,
+          "contract.cortao-hdr-only-default");
     Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch

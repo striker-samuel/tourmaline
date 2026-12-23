@@ -314,10 +314,11 @@ void RuntimeProcedurals::ApplyRuntimeProceduralRequest() {
             m_retired.push_back({m_runtimeProcMesh, m_runtimeProcMaterial});
         }
         m_runtimeProcNode = uint32_t(node);
-        const glm::vec3 center = m_renderer.CameraPositioner().cameraPosition_ +
+        const glm::vec3 center = m_renderer.CameraPositioner().getPosition() +
                                  m_renderer.CameraPositioner().getForward() * m_runtimeProcDistance;
         dyn.m_hierarchy.localTransform[size_t(node)] = glm::translate(glm::mat4(1.0f), center);
-        dyn.m_hierarchy.globalTransform[size_t(node)] = dyn.m_hierarchy.localTransform[size_t(node)];
+        dyn.m_hierarchy.globalTransform[size_t(node)] =
+            dyn.m_hierarchy.localTransform[size_t(node)];
         SetMesh(dyn.m_hierarchy, uint32_t(node), newMesh.index());
         SetMaterial(dyn.m_hierarchy, uint32_t(node), newMaterial.index());
         m_runtimeProcMesh = newMesh;
@@ -358,7 +359,7 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         // camera orientation into the node frame points the cone where
         // the camera looks. Translate * Rotate (parent = root -> global
         // == local).
-        const glm::mat4 frame = glm::translate(glm::mat4(1.0f), cam.cameraPosition_) *
+        const glm::mat4 frame = glm::translate(glm::mat4(1.0f), cam.getPosition()) *
                                 glm::mat4_cast(cam.getOrientation());
         const int node = addNode(dyn.m_hierarchy, -1, 0);
         if (node < 0)
@@ -466,7 +467,7 @@ void RuntimeProcedurals::DrawRuntimeProceduralsTab() {
     ImGui::SliderFloat3("Center", &light.center.x, -30.0f, 30.0f);
     ImGui::SameLine();
     if (ImGui::Button("At camera"))
-        light.center = m_renderer.CameraPositioner().cameraPosition_;
+        light.center = m_renderer.CameraPositioner().getPosition();
     ImGui::SliderFloat("Spiral radius (m)", &light.radius, 0.5f, 30.0f);
     ImGui::SliderFloat("Height (m)", &light.height, 0.0f, 12.0f);
     ImGui::SliderFloat("Bob (m)", &light.bob, 0.0f, 4.0f);

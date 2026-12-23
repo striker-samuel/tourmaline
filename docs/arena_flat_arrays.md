@@ -7,7 +7,7 @@ independent of the semantic scene-memory descriptor PR.
 
 ## Why this first
 
-The cache is a renderer-owned snapshot of `World::scene.globalTransform`.
+The cache is a renderer-owned snapshot of `world.m_hierarchy.globalTransform`.
 Its lifetime is the renderer lifetime; it can be copied each frame without
 owning scene nodes or participating in scene mutation journals. It is a safe
 place to exercise replacing `std::vector<T>` without changing core scene

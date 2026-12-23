@@ -49,7 +49,8 @@ struct CloudLayerParams {
     float uvScale = 0.f, storm = 0.f;
     float windX = 0.f, windZ = 0.f, lowerY = 0.f, upperY = 0.f;
     float biasX = 0.f, biasZ = 0.f;
-    uint32_t clampSampler = 0, pad = 0;
+    uint32_t clampSampler = 0;
+    float rain = 0.f; // warm precipitation, independent of the cloud pass
 
     bool Active() const {
         return uvScale > 0.f && coverage != UINT32_MAX && shape != UINT32_MAX &&
@@ -58,7 +59,8 @@ struct CloudLayerParams {
 };
 static_assert(sizeof(CloudLayerParams) == 48 && offsetof(CloudLayerParams, windX) == 16 &&
               offsetof(CloudLayerParams, biasX) == 32 &&
-              offsetof(CloudLayerParams, clampSampler) == 40);
+              offsetof(CloudLayerParams, clampSampler) == 40 &&
+              offsetof(CloudLayerParams, rain) == 44);
 
 // Even with the local fog integrator off, a bank that casts terrain
 // shadows must still appear in the full-resolution composite.
@@ -667,7 +669,10 @@ struct VolumetricFog {
         DestroyShaders();
     }
 
-    bool AddTerrainShadow(RenderGraph& rg, ResourceManager& ctx, const tour::TerrainFogPush& p) {
+    bool AddTerrainShadow(RenderGraph& rg,
+                          ResourceManager& ctx,
+                          const tour::TerrainFogPush& p,
+                          LogicalBufferHandle crowns = {}) {
         if (p.heightSlot == UINT32_MAX || vsModule.empty())
             return false;
         constexpr uint32_t size = tour::TerrainFogSize;
@@ -710,11 +715,20 @@ struct VolumetricFog {
             terrainBindless = std::move(sample);
         }
         auto& pass = rg.AddPass("TerrainFogShadow");
+        if (p.crowns) {
+            assert(!crowns.empty());
+            BufferSyncRequest read{};
+            read.barrierMasks.stageMask = PipelineStageBit_Fragment;
+            read.barrierMasks.accessMask = AccessFlags::ShaderRead;
+            pass.AddBufferHint(crowns, read);
+        }
         pass.SetOffset(0, 0).SetExtent({size, size});
         pass.SetColor({terrainLogical}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
         auto& f = rg.PassFrameData<Frame<tour::TerrainFogPush>>(pass);
         f.program = &terrainProgram;
         f.push = p;
+        if (!p.crowns)
+            f.push.invTileSize = 0;
         pass.SetRecordFn(&Record<tour::TerrainFogPush>);
         return true;
     }

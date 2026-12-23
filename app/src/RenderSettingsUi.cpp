@@ -6,7 +6,6 @@
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
 #include <Engine/ImGui/atmosphere_controls.h>
-#include <Engine/ImGui/physical_camera_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <Engine/RHI/resource_manager.h>
@@ -61,13 +60,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
             const ImVec2 disp = ImGui::GetIO().DisplaySize;
             const float pad = 8.0f;
             const float sideW = 480.0f;
-            ImGui::SetNextWindowPos(ImVec2(disp.x - sideW - pad, pad), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(sideW, disp.y - pad * 2.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(disp.x - sideW - pad, pad), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(ImVec2(sideW, disp.y - pad * 2.0f), ImGuiCond_FirstUseEver);
         }
-        ImGui::Begin("Tourmaline - Debug",
-                     &m_debugPanelOpen,
-                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                         ImGuiWindowFlags_NoCollapse);
+        ImGui::Begin("Tourmaline - Debug", &m_debugPanelOpen, ImGuiWindowFlags_NoCollapse);
         {
             // Live FPS/CPU/GPU readouts live in the text HUD (Ctrl+T)
             // now (DrawHudOverlay); the panel keeps controls only.
@@ -601,27 +597,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 // blur, DOF, LUT.
                 ImGui::SeparatorText("Post Processing");
                 {
-                    auto& lens = m_physicalCamera;
-                    ImGui::Checkbox("Physical camera", &lens.enabled);
-                    if (lens.enabled) {
-                        for (const auto& control : ui::kLensControls) {
-                            const auto& p = control.property;
-                            ImGui::DragFloat(control.label,
-                                             &(lens.*p.member),
-                                             control.speed,
-                                             p.low,
-                                             p.high,
-                                             control.format,
-                                             ImGuiSliderFlags_AlwaysClamp);
-                            if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("%s", control.hint);
-                        }
-                        ImGui::TextDisabled("Vertical FOV %.2f deg   Focus %.3f m   EV100 %.2f",
-                                            ActiveFovYDeg(),
-                                            lens.focusMeters(),
-                                            lens.ev100());
-                    } else
-                        ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
+                    ImGui::Checkbox("Auto-exposure (X)", &m_autoExposureEnabled);
                     {
                         static const char* const kTonemapNames[4] = {
                             "Reinhard", "ACES", "Uncharted2", "GT7"};
@@ -634,33 +610,31 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SetTooltip("GT7: Polyphony Digital SDR (250-nit paper white, "
                                               "ICtCp chroma preserve).");
                     }
-                    if (!lens.enabled) {
-                        ImGui::SliderFloat("Manual exposure",
-                                           &m_manualExposure,
-                                           0.00005f,
-                                           0.02f,
-                                           "%.5f",
-                                           ImGuiSliderFlags_Logarithmic);
-                        ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
-                        ImGui::SliderFloat(
-                            "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
-                        ImGui::SliderFloat(
-                            "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
-                        ImGui::SliderFloat("Min exposure",
-                                           &m_exposureMin,
-                                           0.000001f,
-                                           0.001f,
-                                           "%.6f",
-                                           ImGuiSliderFlags_Logarithmic);
-                        ImGui::SliderFloat("Max exposure",
-                                           &m_exposureMax,
-                                           0.005f,
-                                           0.1f,
-                                           "%.4f",
-                                           ImGuiSliderFlags_Logarithmic);
-                        if (m_exposureMin > m_exposureMax)
-                            std::swap(m_exposureMin, m_exposureMax);
-                    }
+                    ImGui::SliderFloat("Manual exposure",
+                                       &m_manualExposure,
+                                       0.00005f,
+                                       0.02f,
+                                       "%.5f",
+                                       ImGuiSliderFlags_Logarithmic);
+                    ImGui::SliderFloat("EV bias", &m_exposureEvBias, -4.0f, 4.0f, "%.1f");
+                    ImGui::SliderFloat(
+                        "Adapt to dark (/s)", &m_exposureSpeedToDark, 0.1f, 8.0f, "%.2f");
+                    ImGui::SliderFloat(
+                        "Adapt to bright (/s)", &m_exposureSpeedToBright, 0.1f, 8.0f, "%.2f");
+                    ImGui::SliderFloat("Min exposure",
+                                       &m_exposureMin,
+                                       0.000001f,
+                                       0.001f,
+                                       "%.6f",
+                                       ImGuiSliderFlags_Logarithmic);
+                    ImGui::SliderFloat("Max exposure",
+                                       &m_exposureMax,
+                                       0.005f,
+                                       0.1f,
+                                       "%.4f",
+                                       ImGuiSliderFlags_Logarithmic);
+                    if (m_exposureMin > m_exposureMax)
+                        std::swap(m_exposureMin, m_exposureMax);
                     ImGui::Checkbox("Bloom (B)", &m_bloomEnabled);
                     if (m_bloomEnabled) {
                         ImGui::SliderFloat(
@@ -680,26 +654,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::SliderInt("Blur samples", &m_motionBlurSamples, 1, 32);
                         ImGui::SliderFloat(
                             "Blur max radius (px)", &m_motionBlurMaxRadius, 0.0f, 64.0f);
-                        if (!lens.enabled)
-                            ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
+                        ImGui::SliderFloat("Blur strength", &m_motionBlurStrength, 0.0f, 2.0f);
                         ImGui::Checkbox("Tile dilation (16px tiles, 5x5)",
                                         &m_motionBlurTileDilation);
-                    }
-                    if (!lens.enabled)
-                        ImGui::Checkbox("Depth of field", &m_dofEnabled);
-                    if (DofEnabled()) {
-                        ImGui::Checkbox("HQ bokeh (48-tap hex gather)", &m_dofHqBokeh);
-                        if (!lens.enabled) {
-                            ImGui::SliderFloat(
-                                "Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
-                            ImGui::SliderFloat("Focus range (m)", &m_dofFocusRange, 0.0f, 20.0f);
-                        }
-                        ImGui::SliderFloat("Low max radius (px)", &m_dofMaxRadius, 0.0f, 64.0f);
-                        ImGui::SliderFloat(
-                            "Bokeh max radius (px)", &m_dofBokehMaxRadius, 0.0f, 64.0f);
-                        ImGui::SliderFloat("Highlight boost", &m_dofHighlightBoost, 1.0f, 4.0f);
-                        ImGui::SliderFloat(
-                            "Highlight threshold", &m_dofHighlightThreshold, 0.0f, 8.0f);
                     }
                     // Color grading / LUT. The renderer no longer scans a
                     // directory: the runtime asset service supplies decoded
@@ -736,7 +693,35 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     m_displayTestPattern = false;
                 }
 
-                // ---- Atmosphere: sky, sun, zones, fog.
+                // ---- Geometry & streaming: LODs + texture streaming.
+                ImGui::SeparatorText("Geometry & Streaming");
+                {
+                    ImGui::Checkbox("GPU-scene rendering (U)", &m_gpuSceneRasterEnabled);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("On: GPU-driven meshlet raster (default).\n"
+                                          "Off: legacy direct per-node draw path (CPU cull +\n"
+                                          "full meshes) — same as the U key.");
+                    ImGui::Checkbox("Enable LODs (L)", &m_lodEnabled);
+                    ImGui::SliderFloat("Pixel budget (px)", &m_lodPixelBudget, 0.25f, 8.0f, "%.2f");
+                    ImGui::Checkbox("Full-rate LOD updates", &m_lodFullRate);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("On: every node re-evaluates every frame.\n"
+                                          "Off: halfrate refresh - decisions up to 1 frame stale.\n"
+                                          "Selection is hysteretic either way.");
+                    ImGui::Checkbox("Vertex-lit farthest LOD (shader LODs)", &m_lodShaderEnabled);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip(
+                            "The farthest LOD shades vertex-lit (sun + ambient,\n"
+                            "no shadows/point lights/specular/textures). F5 shows it.");
+                    ImGui::Checkbox("Texture streaming (applies to next scene load)",
+                                    &m_textureStreamingEnabled);
+                }
+                ImGui::EndTabItem();
+            }
+            // ---------------------------------------------------------
+            // World: environment + atmosphere (sky, sun, weather, fog).
+            // ---------------------------------------------------------
+            if (ImGui::BeginTabItem("World")) {
                 ImGui::SeparatorText("Atmosphere");
                 {
                     ImGui::Checkbox("Sky dome (K)", &m_skyEnabled);
@@ -936,8 +921,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     }
                 }
 
-                // ---- Scene: particles + decals (the live scene tools).
-                ImGui::SeparatorText("Scene Effects");
+                ImGui::EndTabItem();
+            }
+            // ---------------------------------------------------------
+            // Procedurals: particles + decals (live content authoring).
+            // ---------------------------------------------------------
+            if (ImGui::BeginTabItem("Procedurals")) {
+                ImGui::SeparatorText("Particles & Decals");
                 {
                     ImGui::Checkbox("Enable particles (F)", &m_particlesEnabled);
                     ImGui::SameLine();
@@ -1026,29 +1016,74 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     if (ImGui::Button("Splat at crosshair (J)"))
                         SpawnDecalAtCrosshair();
                 }
+                ImGui::SeparatorText("Runtime fixtures");
+                if (m_extraUi)
+                    m_extraUi();
 
-                // ---- Geometry & streaming: LODs + texture streaming.
-                ImGui::SeparatorText("Geometry & Streaming");
+                ImGui::EndTabItem();
+            }
+            // ---------------------------------------------------------
+            // Camera: lens + fly-camera controls. Lens flare / aperture
+            // moved here from Quality; the fly-speed + pose moved from
+            // Stats, so camera state lives in one place.
+            // ---------------------------------------------------------
+            if (ImGui::BeginTabItem("Camera")) {
+                ImGui::SeparatorText("Lens & effects");
                 {
-                    ImGui::Checkbox("GPU-scene rendering (U)", &m_gpuSceneRasterEnabled);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("On: GPU-driven meshlet raster (default).\n"
-                                          "Off: legacy direct per-node draw path (CPU cull +\n"
-                                          "full meshes) — same as the U key.");
-                    ImGui::Checkbox("Enable LODs (L)", &m_lodEnabled);
-                    ImGui::SliderFloat("Pixel budget (px)", &m_lodPixelBudget, 0.25f, 8.0f, "%.2f");
-                    ImGui::Checkbox("Full-rate LOD updates", &m_lodFullRate);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("On: every node re-evaluates every frame.\n"
-                                          "Off: halfrate refresh - decisions up to 1 frame stale.\n"
-                                          "Selection is hysteretic either way.");
-                    ImGui::Checkbox("Vertex-lit farthest LOD (shader LODs)", &m_lodShaderEnabled);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip(
-                            "The farthest LOD shades vertex-lit (sun + ambient,\n"
-                            "no shadows/point lights/specular/textures). F5 shows it.");
-                    ImGui::Checkbox("Texture streaming (applies to next scene load)",
-                                    &m_textureStreamingEnabled);
+                    float fovY = m_camFovDegOverride.value_or(m_sceneFovYDeg);
+                    ImGui::SliderFloat("Field of view (deg)", &fovY, 20.0f, 120.0f, "%.1f");
+                    if (ImGui::IsItemEdited())
+                        m_camFovDegOverride = fovY;
+                    ImGui::SliderFloat("Sun lens flare", &m_lensFlareIntensity, 0.0f, 4.0f, "%.2f");
+                    ImGui::Checkbox("Depth of field", &m_dofEnabled);
+                    if (m_dofEnabled) {
+                        ImGui::Checkbox("HQ bokeh (48-tap hex gather)", &m_dofHqBokeh);
+                        ImGui::SliderFloat("Focus distance (m)", &m_dofFocusDistance, 0.5f, 100.0f);
+                        ImGui::SliderFloat(
+                            "Aperture (focus range m)", &m_dofFocusRange, 0.0f, 20.0f);
+                        ImGui::SliderFloat("Low max radius (px)", &m_dofMaxRadius, 0.0f, 64.0f);
+                        ImGui::SliderFloat(
+                            "Bokeh max radius (px)", &m_dofBokehMaxRadius, 0.0f, 64.0f);
+                        ImGui::SliderFloat("Highlight boost", &m_dofHighlightBoost, 1.0f, 4.0f);
+                        ImGui::SliderFloat(
+                            "Highlight threshold", &m_dofHighlightThreshold, 0.0f, 8.0f);
+                    }
+                }
+                ImGui::SeparatorText("Fly camera");
+                {
+                    const glm::vec3 euler = m_cameraPositioner.getEulerDegrees();
+                    const glm::quat q = m_cameraPositioner.getOrientation();
+                    ImGui::Text(
+                        "Camera yaw %.1f pitch %.1f roll %.1f (deg)", euler.y, euler.x, euler.z);
+                    ImGui::TextDisabled("quat: %.3f %.3f %.3f %.3f", q.x, q.y, q.z, q.w);
+                    // Position editor: type a world position and press
+                    // Enter (or click away) to teleport there, keeping the
+                    // current look direction. The field shows the live
+                    // position while not being edited.
+                    glm::vec3 camPos = m_cameraPositioner.getPosition();
+                    ImGui::SetNextItemWidth(320.0f);
+                    ImGui::InputFloat3("Camera position", &camPos.x, "%.1f");
+                    if (ImGui::IsItemDeactivatedAfterEdit())
+                        m_cameraPositioner.setPosition(camPos);
+                    // Fly-camera velocity knobs: base speed, the Shift
+                    // "fast" multiplier, and the response shape. The
+                    // island is ~28 km, so the slider tops out well past
+                    // the walking default.
+                    ImGui::SeparatorText("Camera speed");
+                    ImGui::SliderFloat(
+                        "Base speed (m/s)", &m_cameraPositioner.maxSpeed_, 0.1f, 1000.0f, "%.1f");
+                    ImGui::SliderFloat("Fast multiplier (Shift)",
+                                       &m_cameraPositioner.fastCoef_,
+                                       1.0f,
+                                       64.0f,
+                                       "%.1f");
+                    ImGui::SliderFloat("Acceleration (m/s^2)",
+                                       &m_cameraPositioner.acceleration_,
+                                       0.5f,
+                                       2000.0f,
+                                       "%.1f");
+                    ImGui::SliderFloat(
+                        "Damping (s)", &m_cameraPositioner.damping_, 0.05f, 2.0f, "%.2f");
                 }
                 ImGui::EndTabItem();
             }
@@ -1090,6 +1125,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "PBR / SSS (naive preview)",
                         "PBR / Hair (naive preview)",
                         "PBR / Water (naive preview)",
+                        "Gray clay (neutral Lambert)",
                         "Clipping (shadows + highlights)",
                         "Clipping (shadows only)",
                         "Clipping (highlights only)",
@@ -1099,6 +1135,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "DDGI baked only (lit)",
                         "Screen-space probes irradiance",
                         "Screen-space probes (lattice + age)",
+                        "Placement ecotopes (prototype palette)",
+                        "Placement random id (stableLow)",
                     };
                     // Combo index <-> ViewMode mapping (SsrContribution stays
                     // env-only; UV1 and Normals are combo/env only; the
@@ -1136,6 +1174,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::SssPreview,
                         ViewMode::HairPreview,
                         ViewMode::WaterPreview,
+                        ViewMode::Clay,
                         // Clipping views: tonemap-pass annotations (the
                         // post-fx chain stays live under them).
                         ViewMode::ClippingCombined,
@@ -1147,6 +1186,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::DdgiBakedOnly,
                         ViewMode::ScreenSpaceProbesIrradiance,
                         ViewMode::ScreenSpaceProbesProbes,
+                        ViewMode::Ecotopes,
+                        ViewMode::RandomId,
                     };
                     // The combo count follows the arrays (the old hardcoded
                     // 20 once left appended modes existing but unselectable).
@@ -1589,47 +1630,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 "Async passes may overlap; repeated names are grouped.");
                         }
                     }
-                    ImGui::Separator();
-                    {
-                        const glm::vec3 euler = m_cameraPositioner.getEulerDegrees();
-                        const glm::quat q = m_cameraPositioner.getOrientation();
-                        ImGui::Text("Camera yaw %.1f pitch %.1f roll %.1f (deg)",
-                                    euler.y,
-                                    euler.x,
-                                    euler.z);
-                        ImGui::TextDisabled("quat: %.3f %.3f %.3f %.3f", q.x, q.y, q.z, q.w);
-                        // Position editor: type a world position and press
-                        // Enter (or click away) to teleport there, keeping the
-                        // current look direction. The field shows the live
-                        // position while not being edited.
-                        glm::vec3 camPos = m_cameraPositioner.getPosition();
-                        ImGui::SetNextItemWidth(320.0f);
-                        ImGui::InputFloat3("Camera position", &camPos.x, "%.1f");
-                        if (ImGui::IsItemDeactivatedAfterEdit())
-                            m_cameraPositioner.setPosition(camPos);
-                        // Fly-camera velocity knobs: base speed, the Shift
-                        // "fast" multiplier, and the response shape. The
-                        // island is ~28 km, so the slider tops out well past
-                        // the walking default.
-                        ImGui::SeparatorText("Camera speed");
-                        ImGui::SliderFloat("Base speed (m/s)",
-                                           &m_cameraPositioner.maxSpeed_,
-                                           0.1f,
-                                           1000.0f,
-                                           "%.1f");
-                        ImGui::SliderFloat("Fast multiplier (Shift)",
-                                           &m_cameraPositioner.fastCoef_,
-                                           1.0f,
-                                           64.0f,
-                                           "%.1f");
-                        ImGui::SliderFloat("Acceleration (m/s^2)",
-                                           &m_cameraPositioner.acceleration_,
-                                           0.5f,
-                                           2000.0f,
-                                           "%.1f");
-                        ImGui::SliderFloat(
-                            "Damping (s)", &m_cameraPositioner.damping_, 0.05f, 2.0f, "%.2f");
-                    }
                     ImGui::Text("Swapchain %ux%u  framesInFlight=%u",
                                 fb.swapchain->GetExtent().width,
                                 fb.swapchain->GetExtent().height,
@@ -1904,10 +1904,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ImGui::TextDisabled("Motion blur target/shaders missing - sharp HDR");
                     if (!m_viewportResources.dof.Valid())
                         ImGui::TextDisabled("DOF targets/shaders missing - sharp HDR");
-                    else if (m_physicalCamera.enabled)
-                        ImGui::TextDisabled("Physical DOF   f/%.2f   focus %.2f m",
-                                            m_physicalCamera.aperture,
-                                            m_physicalCamera.focusMeters());
                     else
                         ImGui::TextDisabled("DOF: %s focus %.1fm range %.1fm (%s)",
                                             m_dofEnabled ? "ON" : "off",
@@ -2153,32 +2149,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 ImGui::TextDisabled("      F4 cascades  F5 LOD colors  F6 vertex colors  F9 UV0  "
                                     "F10 cubemap  F11 POM");
                 ImGui::TextDisabled("      [5] mirror probes  [6] GI probe points  [7] DDGI grid");
+                ImGui::TextDisabled("      [8] GPU trace  [9] freeze/resume trace");
 #if defined(DS_DEBUG_VIZ)
                 ImGui::TextDisabled("      Y DS visualizer (%s)",
                                     m_dsDebugMode == DsDebugViz::Off ? "off" : "on");
 #endif
                 ImGui::TextDisabled("Keys (actions): Z/1-4 AA  P wireframe  F7 capture  ` texture "
                                     "viewer  Ctrl+T stats HUD");
-                ImGui::EndTabItem();
-            }
-            // Export the active cooked-scene camera and replayable settings
-            // as a git-tracked stress scenario. This is not displayed by the
-            // editor, whose borrowed world has no stable pak entry point.
-            if (!m_benchmarkSourceArgs.empty() && ImGui::BeginTabItem("Benchmarks")) {
-                ImGui::SeparatorText("Benchmark scenarios");
-                ImGui::InputText("Label##bench", m_benchmarkLabel, sizeof(m_benchmarkLabel));
-                ImGui::InputText(
-                    "Subsystem##bench", m_benchmarkSubsystem, sizeof(m_benchmarkSubsystem));
-                ImGui::InputTextMultiline("Notes##bench",
-                                          m_benchmarkNotes,
-                                          sizeof(m_benchmarkNotes),
-                                          ImVec2(-1.0f, 48.0f));
-                if (ImGui::Button("Export for benchmark"))
-                    ExportBenchmarkScenario();
-                ImGui::TextDisabled(
-                    "Saves camera and supported run pins to benchmarks/scenarios.json");
-                if (!m_benchmarkExportMessage.empty())
-                    ImGui::TextWrapped("%s", m_benchmarkExportMessage.c_str());
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
@@ -4714,11 +4691,9 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
     }
 #endif
 
-    // Host-installed extra UI (SetExtraUi): app-owned overlays
-    // (the sponza invaders HUD) draw between the panel/tool
-    // windows and the pass recording, inside the same ImGui
-    // frame — same target, same composite.
-    if (m_extraUi)
-        m_extraUi();
+    // Host-installed extra UI (SetExtraUi) is now drawn INSIDE the
+    // debug panel's "Procedurals" tab (Runtime fixtures section), so
+    // it shares one panel with the other settings instead of a
+    // separate popup window.
 }
 } // namespace tour

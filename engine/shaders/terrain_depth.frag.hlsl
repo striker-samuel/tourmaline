@@ -6,10 +6,10 @@
 #include "terrain_push.hlsli"
 #include "terrain_coverage.hlsli"
 
-// Match the coverage used by TerrainGroundSurface in Main and the G-buffer.
-void mainPS(float4 pos : SV_Position, [[vk::location(3)]] float4 color : COLOR1) {
-    if (pcT.surfaceMode == 1u)
-        ClipGrass(color, pos.xy);
+// The same VS and interpolated hole mask as Main, without any lighting.
+void mainPS([[vk::location(2)]] float2 detail : TEXCOORD2, [[vk::location(3)]] float4 color : COLOR1) {
+    if (pcT.surfaceMode == 1u && color.a < 1.5f)
+        ClipGrass(detail, true);
     else
         ClipTerrain(color);
 }

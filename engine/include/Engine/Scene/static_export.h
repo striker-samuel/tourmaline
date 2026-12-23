@@ -13,6 +13,7 @@ struct StaticExportHierarchy {
     std::vector<NodeLinks> hierarchy;
     std::vector<glm::mat4> transforms;
     std::vector<uint8_t> staticRoots;
+    std::vector<uint8_t> ditherCloseup;
 };
 
 // Static subtrees have no runtime transform dependencies: emit each member
@@ -21,7 +22,8 @@ struct StaticExportHierarchy {
 inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::TransformHierarchy& scene) {
     const size_t count = scene.hierarchy.size();
     StaticExportHierarchy out{
-        scene.hierarchy, scene.localTransform, std::vector<uint8_t>(count, 0)};
+        scene.hierarchy, scene.localTransform, std::vector<uint8_t>(count, 0), scene.ditherCloseup};
+    out.ditherCloseup.resize(count, 0);
     std::vector<uint8_t> flattened(count, 0);
     const auto live = [&](int n) {
         return n >= 0 && size_t(n) < count && ::tour::IsLiveSlot(scene, uint32_t(n));
@@ -33,12 +35,15 @@ inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::TransformH
         if (!live(int(s)))
             continue;
         bool isStatic = false;
+        bool fade = false;
         glm::mat4 world(1.0f);
         int n = int(s);
         size_t depth = 0;
         while (live(n) && depth++ < count) {
             if (size_t(n) < scene.staticRoot.size() && scene.staticRoot[size_t(n)] != 0)
                 isStatic = true;
+            if (size_t(n) < scene.ditherCloseup.size() && scene.ditherCloseup[size_t(n)])
+                fade = true;
             world = scene.localTransform[size_t(n)] * world;
             n = scene.hierarchy[size_t(n)].parent;
         }
@@ -46,6 +51,9 @@ inline StaticExportHierarchy BuildStaticExportHierarchy(const ::tour::TransformH
             continue;
         flattened[s] = 1;
         out.staticRoots[s] = 1;
+        // A detached leaf can no longer walk to the flagged group.
+        // Dynamic children keep their links and inherit at runtime.
+        out.ditherCloseup[s] = uint8_t(fade);
         out.transforms[s] = world;
         out.hierarchy[s] = NodeLinks{
             .parent = -1, .firstChild = -1, .nextSibling = -1, .lastSibling = -1, .level = 0};

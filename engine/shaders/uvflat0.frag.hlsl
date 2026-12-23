@@ -29,6 +29,8 @@ struct PSOut
 PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 {
     PSOut OUT;
+    MaterialValues mat = pc.bMats.Get().mats[IN.meshMaterial];
+
     // Dither-on-closeup (matches lit/unlit): a flagged subtree screen-doors
     // away with the same keep-test so this view's silhouette agrees with
     // lit while the dissolve runs.
@@ -36,11 +38,9 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     {
         FrameUniforms frameEarly = pc.frameUniforms.Get();
         FramePSHot hotEarly = frameEarly.frameHot.Get();
-        if (!CloseupDitherKeep(IN.worldPos, hotEarly.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - hotEarly.cameraPos, clipPos.xy, mat))
             discard;
     }
-
-    MaterialValues mat = pc.bMats.Get().mats[IN.meshMaterial];
 
     float3 c = mat.diffuse.rgb;
     float alpha = mat.diffuse.a * IN.color.a;

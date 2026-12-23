@@ -351,7 +351,7 @@ struct PlacementEcoView {
     }
 };
 
-// Must match the scatter kernels' push (64 bytes).
+// Common 64-byte scatter prefix. Only the heightfield kernel reads the canopy tail.
 struct PlacementScatterPush {
     uint64_t outInstances = 0;
     uint64_t outCount = 0;
@@ -364,8 +364,12 @@ struct PlacementScatterPush {
     uint32_t candidateCount = 0;
     int32_t tileX = 0, tileY = 0, tileZ = 0;
     uint32_t flags = 0;
+    uint64_t crownHeights = 0;
+    float crownTops[8]{}; // mesh-space top relative to the placement pivot
 };
-static_assert(sizeof(PlacementScatterPush) == 64,
+static_assert(sizeof(PlacementScatterPush) == 104 &&
+                  offsetof(PlacementScatterPush, crownHeights) == 64 &&
+                  offsetof(PlacementScatterPush, crownTops) == 72,
               "PlacementScatterPush moved — update scatter kernels");
 
 // ---------------------------------------------------------------------------
@@ -398,6 +402,9 @@ static_assert(sizeof(PlacementScatterPush) == 64,
 // entries (the runtime prototype count carried in the pushes). The procedural
 // scatter keeps protoCount <= 8; the baked path uses up to 695.
 inline constexpr uint32_t kPlacementMaxProtos = 1024;
+// Full and reduced canopy meshes for up to eight species. Octahedral
+// cards and every other placement type keep their original index counts.
+inline constexpr uint32_t kPlacementCrownBins = 16;
 struct PlacementBinsGpu {
     uint32_t counts[kPlacementMaxProtos] = {};  // cull's atomics: per-proto visible counts
     uint32_t offsets[kPlacementMaxProtos] = {}; // prefix's exclusive sums (bin base in visible[])
@@ -405,6 +412,7 @@ struct PlacementBinsGpu {
     uint32_t total = 0;                            // sum of counts
     uint32_t hizRejected = 0;                      // only for sampled diagnostic frames
     uint32_t pad[6] = {};
+    uint32_t crownTier[kPlacementCrownBins] = {};
 };
 
 // Per-proto metadata (a BDA buffer, replacing the push-carried arrays): the
@@ -416,8 +424,10 @@ struct PlacementProtoRow {
     uint32_t indexCount = 0;
     uint32_t firstIndex = 0;
     int32_t vertexOffset = 0;
+    glm::uvec4 seasonal{}; // optional index counts for bare, sheltered, winter, with litter
 };
-static_assert(sizeof(PlacementProtoRow) == 32, "PlacementProtoRow moved — update the HLSL mirror");
+static_assert(offsetof(PlacementProtoRow, seasonal) == 32);
+static_assert(sizeof(PlacementProtoRow) == 48, "PlacementProtoRow moved — update the HLSL mirror");
 
 // VkDrawIndexedIndirectCommand shape (the gfxfilter GfxIndirectCmd
 // precedent). The immutable halves (indexCount/firstIndex/vertexOffset)
@@ -442,8 +452,9 @@ inline constexpr uint32_t kPlacementCullFrustum = 1;
 inline constexpr uint32_t kPlacementCullAlive = 2;
 inline constexpr uint32_t kPlacementCullDistance = 4;
 inline constexpr uint32_t kPlacementCullDiagnostic = 8;
+inline constexpr uint32_t kPlacementCullCanopyLods = 16;
 
-// Must match placement_cull.hlsli PlacementCullPush (104 bytes, dx-layout).
+// Must match placement_cull.hlsli PlacementCullPush (120 bytes, dx-layout).
 // The kernels SELF-BOUND the live count from the count buffer
 // (min(raw, capacity)); the dispatch width is the CPU-known capacity.
 // The per-proto conservative spheres + draw distances live in the proto
@@ -464,7 +475,10 @@ struct PlacementCullPush {
     uint64_t hiz = 0;              // current-view MIN pyramid, zero disables
     glm::vec3 camPos{0.0f};        // species-distance origin (per-view CPU data)
     float maxInstanceScale = 1.0f; // radius scaling bound (config.maxScale)
-    uint64_t ground = 0;
+    uint64_t ground = 0;           // Per-slot resolved tree heights, zero keeps the source pose.
+    float snowLine = -1.f;         // negative disables range trimming
+    float contactReach = 0.f;
+    glm::vec2 contactEye{};
 };
 // Fail open if a view cannot be represented in the existing push layout.
 constexpr uint32_t PlacementHizInfo(uint32_t width, uint32_t height, uint32_t mips) {
@@ -473,7 +487,9 @@ constexpr uint32_t PlacementHizInfo(uint32_t width, uint32_t height, uint32_t mi
     return width | (height << 14u) | (mips << 28u);
 }
 static_assert(offsetof(PlacementCullPush, hizInfo) == 68 && offsetof(PlacementCullPush, hiz) == 72);
-static_assert(sizeof(PlacementCullPush) == 104 && offsetof(PlacementCullPush, ground) == 96,
+static_assert(offsetof(PlacementCullPush, snowLine) == 104 &&
+              offsetof(PlacementCullPush, contactEye) == 112);
+static_assert(sizeof(PlacementCullPush) == 120 && offsetof(PlacementCullPush, ground) == 96,
               "PlacementCullPush moved — update placement_cull.hlsli");
 
 inline constexpr const char* kPlacementCullCsPath = "content/shaders/placement_cull.cs.hlsl.spv";
@@ -485,18 +501,20 @@ inline constexpr const char* kPlacementDrawBuildCsPath =
     "content/shaders/placement_drawbuild.cs.hlsl.spv";
 
 // Must match placement_scatter_visible.cs.hlsl PlacementScatterVisPush
-// (48 bytes). The kernels SELF-BOUND from the count buffer
-// (min(raw, capacity)); the dispatch width is the CPU-known capacity.
+// (64 bytes). Select the same LOD bin in the cull and scatter kernels.
 struct PlacementScatterVisPush {
     uint64_t instances = 0;
     uint64_t count = 0;
     uint64_t mask = 0;
     uint64_t bins = 0;
     uint64_t visible = 0;
-    uint32_t protoCount = 1; // chain parity; unused by the kernel
+    uint32_t protoCount = 1;
+    uint32_t cullFlags = 0;
+    glm::vec3 camPos{};
     uint32_t pad0 = 0;
 };
-static_assert(sizeof(PlacementScatterVisPush) == 48,
+static_assert(sizeof(PlacementScatterVisPush) == 64 &&
+                  offsetof(PlacementScatterVisPush, camPos) == 48,
               "PlacementScatterVisPush moved — update placement_scatter_visible.cs.hlsl");
 
 // Must match placement_drawbuild.cs.hlsl PlacementDrawBuildPush

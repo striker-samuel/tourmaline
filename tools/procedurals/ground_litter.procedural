@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Parameter","name":"litterCover","xy":[0,0],"values":{"value":0.84}},
+    {"id":2,"type":"TerrainScatter","xy":[290,0],"values":{"meadow":1,"heath":0,"wetland":0,"alpine":0,"suitability":0.59,"fertility":0.18}},
+    {"id":3,"type":"GroundCards","xy":[550,0],"values":{"length":0.182,"widthRatio":0.95,"curl":0.148,"floor":132,"ceiling":1090,"red":2.35,"green":1.72,"blue":1.18,"patchiness":0.78,"tintVariation":0.86,"siteSeed":14823550}}
+  ],
+  "links": [[1,1,2,"density"],[2,2,3,"source"]]
+}

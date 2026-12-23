@@ -104,6 +104,13 @@ struct RasterIndirectCommand {
     uint32_t firstInstance = 0;
 };
 
+// A task-only frame can have an allocated raster stream containing
+// nothing but empty commands. Main and motion must agree on when the
+// native meshes after the meshlet boundary still need indexed draws.
+[[nodiscard]] constexpr bool NeedsIndexedRaster(bool taskActive, bool nativeSuffix) noexcept {
+    return !taskActive || nativeSuffix;
+}
+
 // The compact kernel only emits the four StandardLit classes and cannot
 // address native geometry appended after the cooked meshlet table.
 [[nodiscard]] constexpr bool CanCompactIndexedMeshlets(uint32_t projectLitCount,

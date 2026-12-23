@@ -569,7 +569,7 @@ def plant_atlas(plants, folder, layered):
 
 
 class Model:
-    def __init__(self, path):
+    def __init__(self, path, *, canopy=True):
         self.path = path
         self.doc = {
             "asset": {"version": "2.0", "generator": "Tourmaline forest importer"},
@@ -584,6 +584,8 @@ class Model:
             "materials": [],
         }
         self.blob = path.with_suffix(".bin").open("wb")
+        if not canopy:
+            return
         for label in ("Canopy", "Branches"):
             index = self.plant_material(label)
             self.doc["materials"][index]["doubleSided"] = label == "Branches"
@@ -1296,6 +1298,9 @@ def project(source, output, importer, cache, reuse_terrain=False, *, mosaic=Fals
         write(folder / "ecotopes.placement", mosaic_rules(model.doc["meshes"], uri))
     write(folder / "spline.placement", bank_placement(course, f"{uri}#mesh.{rock}/prim.0"))
     model.save()
+    from vegetation_textures import cook_cutouts
+    cook_cutouts(model_path, importer.parent, {"Canopy": "8x8", "Branches": "16x16",
+                                               "Twigs": "46x46", "Broadleaf": "21x21"})
     print("Importing", model_path, flush=True)
     subprocess.run(
         [importer, model_path, "--lods", "off", "--impostor", "off", "--force"],

@@ -28,8 +28,10 @@ struct PlacementScatterVisPush
     GPU_PTR_READ(PlacementMaskBuffer) mask;          // 16
     GPU_PTR(PlacementBinsBuffer) bins;        // 24
     GPU_PTR_WRITE(PlacementVisibleBuffer) visible;   // 32
-    uint protoCount;  // 40 (chain parity; unused here)
-    uint pad0;        // 44
+    uint protoCount;  // 40
+    uint cullFlags;   // 44
+    float3 camPos;    // 48
+    uint pad0;        // 60
 };
 
 GPU_PUSH(PlacementScatterVisPush, pc);
@@ -46,10 +48,14 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if ((w & (1u << (slot % PLACEMENT_MASK_BITS))) == 0)
         return;
 
-    const uint proto = min(pc.instances.Get().items[slot].prototypeId,
-        pc.protoCount - 1);
-    uint n;
-    InterlockedAdd(pc.bins.Get().v[PLACEMENT_BINS_APPEND_BASE + proto], 1u, n);
-    pc.visible.Get().v[pc.bins.Get().v[PLACEMENT_BINS_OFFSET_BASE + proto] + n]
-        = slot;
+    const uint3 draws = PlacementDrawBins(pc.instances.Get().items[slot], pc.protoCount,
+                                           pc.cullFlags, pc.camPos);
+    [unroll] for (uint j = 0; j < 2; ++j) {
+        if (j == 0 || draws.z) {
+            uint proto = draws[j], n;
+            InterlockedAdd(pc.bins.Get().v[PLACEMENT_BINS_APPEND_BASE + proto], 1u, n);
+            pc.visible.Get().v[pc.bins.Get().v[PLACEMENT_BINS_OFFSET_BASE + proto] + n]
+                = PlacementVisibleSlot(slot, draws.z, j);
+        }
+    }
 }

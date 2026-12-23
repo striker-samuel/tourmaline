@@ -11,6 +11,16 @@
 
 #include "placement_shared.hlsl.h"
 
+// One camera-local bed in the tail of the shared per-flight root buffer.
+// Mirrors PlacementWorldRuntime::ContactSide and ContactBytes.
+static const uint CONTACT_SIDE = 96u;
+static const uint COVER_SIDE = CONTACT_SIDE / 6u;
+struct RootContacts {
+    float4 grid;
+    float y[CONTACT_SIDE*CONTACT_SIDE];
+    float cover[COVER_SIDE*COVER_SIDE];
+};
+
 // Winner priority compare: returns true when a beats b (hi, then lo).
 bool PlacementPriorityBeats(uint2 a, uint2 b) {
     return (a.y > b.y) || (a.y == b.y && a.x > b.x);
@@ -30,13 +40,13 @@ uint PlacementSlopeToRock(uint weightedProto, float3 normal,
     return slopeDeg > thresholdDeg ? 1u : weightedProto;
 }
 
-// Must match C++ RenderInstance (56 bytes): pos(12) pad(4) rotation(16)
+// Must match C++ RenderInstance (56 bytes): pos(12) rootGrade(4) rotation(16)
 // scale(12) proto(4) stableLow(4) customB(4). rotation is a full quaternion
 // (xyzw) so baked vegetation keeps its terrain-aligned tilt; the procedural
 // scatter shaders write QuatFromYaw.
 struct PlacementRenderInstance {
     float3 position;
-    float padRotAlign;
+    uint rootGrade;
     float4 rotation;
     float3 scale;
     uint prototypeId;

@@ -355,8 +355,8 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         e.baseHeight = baseH;
         e.tails = MipTails::FromKtx(*ktxTex);
         e.residentBase = base;
-        e.desiredBase = base;
-        e.lastRequestFrame = 0;
+        e.demand.desiredBase = base;
+        e.demand.lastRequestFrame = 0;
         e.lastChangeFrame = 0;
         entries_.emplace(EntryKey(holder), std::move(e));
         ++slotMetaEpoch_; // new slot content: gfx meta table re-upload
@@ -411,8 +411,8 @@ bool TextureStreamer::RegisterExisting(smvk::TextureHandle handle,
     }
     e.residentBase = residentBase;
     e.opacityInput = opacityInput;
-    e.desiredBase = residentBase;
-    e.lastRequestFrame = 0;
+    e.demand.desiredBase = residentBase;
+    e.demand.lastRequestFrame = 0;
     e.lastChangeFrame = 0;
     entries_.emplace(EntryKey(handle), std::move(e));
     ++slotMetaEpoch_; // new slot content: gfx meta table re-upload
@@ -428,10 +428,7 @@ void TextureStreamer::RequestMip(smvk::TextureHandle handle,
         return;
     Entry& e = it->second;
     const uint32_t want = std::min(wantedFullMip, e.fullMips - 1);
-    if (!e.everRequested || want < e.desiredBase)
-        e.desiredBase = want;
-    e.everRequested = true;
-    e.lastRequestFrame = frameIndex;
+    e.demand.Request(want, frameIndex, config_.evictCooldownFrames);
 }
 
 uint32_t TextureStreamer::ResolveFullMip(uint32_t residentBase,
@@ -452,10 +449,7 @@ void TextureStreamer::RequestMipFromLod(smvk::TextureHandle handle,
         return;
     Entry& e = it->second;
     const uint32_t want = ResolveFullMip(e.residentBase, e.fullMips, residentLod);
-    if (!e.everRequested || want < e.desiredBase)
-        e.desiredBase = want;
-    e.everRequested = true;
-    e.lastRequestFrame = frameIndex;
+    e.demand.Request(want, frameIndex, config_.evictCooldownFrames);
 }
 
 std::vector<smvk::TextureHandle> TextureStreamer::BuildBindlessSlotMap() const {
@@ -532,10 +526,7 @@ void TextureStreamer::RequestMipsByDistance(
                                                    approxWorldSize,
                                                    config_.mipBias);
         const uint32_t clamped = std::min(want, e.fullMips - 1);
-        if (!e.everRequested || clamped < e.desiredBase)
-            e.desiredBase = clamped;
-        e.everRequested = true;
-        e.lastRequestFrame = frameIndex;
+        e.demand.Request(clamped, frameIndex, config_.evictCooldownFrames);
     }
 }
 void TextureStreamer::RequestMipsByDistance(
@@ -568,10 +559,7 @@ void TextureStreamer::RequestMipsByDistance(
                                                    approxWorldSize,
                                                    config_.mipBias);
         const uint32_t clamped = std::min(want, e.fullMips - 1);
-        if (!e.everRequested || clamped < e.desiredBase)
-            e.desiredBase = clamped;
-        e.everRequested = true;
-        e.lastRequestFrame = frameIndex;
+        e.demand.Request(clamped, frameIndex, config_.evictCooldownFrames);
     }
 }
 
@@ -810,10 +798,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         (void)key;
         if (e.errorPinned)
             continue;
-        const bool stale =
-            !e.everRequested || (frameIndex - e.lastRequestFrame) > config_.evictCooldownFrames;
-        if (stale)
-            e.desiredBase = maxBaseFor(e.fullMips);
+        e.demand.Decay(frameIndex, config_.evictCooldownFrames, maxBaseFor(e.fullMips));
     }
 
     // 2. Upgrades: demand is sharper than residency. Biggest deficit first
@@ -830,13 +815,14 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         (void)key;
         if (e.errorPinned)
             continue; // pink error entry: demand is final
-        if (e.desiredBase < e.residentBase)
-            upgrades.push_back({&e, e.residentBase - e.desiredBase});
+        if (e.demand.desiredBase < e.residentBase)
+            upgrades.push_back({&e, e.residentBase - e.demand.desiredBase});
     }
     std::sort(upgrades.begin(), upgrades.end(), [](const Candidate& a, const Candidate& b) {
         if (a.deficit != b.deficit)
             return a.deficit > b.deficit;
-        return a.e->tails.bytes[a.e->desiredBase] < b.e->tails.bytes[b.e->desiredBase];
+        return a.e->tails.bytes[a.e->demand.desiredBase] <
+               b.e->tails.bytes[b.e->demand.desiredBase];
     });
 
     // Make room before promoting. With strict admission a policy that
@@ -848,7 +834,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
     uint64_t reserve = 0;
     for (size_t i = 0; i < std::min<size_t>(upgrades.size(), config_.maxUpgradesPerFrame); ++i) {
         const Entry& e = *upgrades[i].e;
-        const auto extra = bytes(e, e.desiredBase) - bytes(e, e.residentBase);
+        const auto extra = bytes(e, e.demand.desiredBase) - bytes(e, e.residentBase);
         reserve += std::min(extra, config_.budgetBytes - reserve);
     }
     uint32_t downgradesDone = 0;
@@ -858,7 +844,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         for (auto& pair : entries_) {
             auto& e = pair.second;
             if (!e.errorPinned && e.residentBase < maxBaseFor(e.fullMips) &&
-                e.desiredBase > e.residentBase)
+                e.demand.desiredBase > e.residentBase)
                 cands.push_back(&e);
         }
         std::sort(cands.begin(), cands.end(), [&](Entry* a, Entry* b) {
@@ -869,7 +855,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
             if (total <= config_.budgetBytes - reserve ||
                 attempts++ >= config_.maxDowngradesPerFrame)
                 break;
-            const auto target = std::min(e->desiredBase, maxBaseFor(e->fullMips));
+            const auto target = std::min(e->demand.desiredBase, maxBaseFor(e->fullMips));
             const auto reclaimed = bytes(*e, e->residentBase) - bytes(*e, target);
             if (retarget(*e, target, frameIndex)) {
                 ++downgradesDone;
@@ -886,7 +872,7 @@ uint32_t TextureStreamer::Update(uint32_t frameIndex,
         for (Candidate& c : upgrades) {
             if (total >= config_.budgetBytes || attempts >= config_.maxUpgradesPerFrame)
                 break;
-            if (upgrade(*c.e, c.e->desiredBase, frameIndex, total)) {
+            if (upgrade(*c.e, c.e->demand.desiredBase, frameIndex, total)) {
                 ++upgradesDone;
                 ++attempts;
             } else if (c.e->allocationBlocked && c.e->allocationFailureFrame == frameIndex) {
@@ -957,7 +943,7 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
             return 0;
         // Don't restart a multi-frame demand upload with a competing
         // warmup target every tick. Let normal demand publish first.
-        if (e.errorPinned || !e.residentBase || e.desiredBase < e.residentBase)
+        if (e.errorPinned || !e.residentBase || e.demand.desiredBase < e.residentBase)
             continue;
         const auto it = coveragePx.find(ctx_.GetTextureBindlessIndex(e.handle));
         if (it == coveragePx.end())
@@ -983,9 +969,7 @@ uint32_t TextureStreamer::WarmVisibleMips(const FrameMinDistanceMap& coveragePx,
         const auto target = e.residentBase;
         ++statsUpgrades_;
         ++done;
-        e.desiredBase = e.everRequested ? std::min(e.desiredBase, target) : target;
-        e.everRequested = true;
-        e.lastRequestFrame = frameIndex;
+        e.demand.Request(target, frameIndex, config_.evictCooldownFrames);
     }
     return done;
 }
@@ -1020,12 +1004,12 @@ std::vector<TextureStreamEntryDebug> TextureStreamer::GetEntriesDebug() const {
         d.name = e.name;
         d.fullMips = e.fullMips;
         d.residentBase = e.residentBase;
-        d.desiredBase = e.desiredBase;
+        d.desiredBase = e.demand.desiredBase;
         d.residentWidth = std::max(1u, e.baseWidth >> e.residentBase);
         d.residentHeight = std::max(1u, e.baseHeight >> e.residentBase);
         d.residentBytes = e.tails.bytes[e.residentBase];
         d.fullBytes = e.tails.bytes[0];
-        d.lastRequestFrame = e.lastRequestFrame;
+        d.lastRequestFrame = e.demand.lastRequestFrame;
         out.push_back(std::move(d));
     }
     std::sort(out.begin(),

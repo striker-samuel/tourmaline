@@ -54,6 +54,7 @@ struct Material {
     bool clothSheen = false;
     bool skinDualLobe = false;
     bool vegetation = false;
+    bool keepBackfaceNormals = false;
     float translucency = 0.0f;
 };
 

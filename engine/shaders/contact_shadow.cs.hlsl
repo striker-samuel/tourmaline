@@ -117,17 +117,46 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     const float4 origin = float4(ndc * receiverZ, nearPlane, receiverZ);
     const float4 direction = mul(frame.viewProj, float4(toSun, 0.f));
     // Stop before a contact ray collapses to a couple of screen samples.
-    const float2 rayPixels = .5f * depthSize * (direction.xy - ndc * direction.w)
-                          * (sp.maxDistance / receiverZ);
+    const float2 pixelRate = .5f * depthSize * (direction.xy - ndc * direction.w);
+    const float2 rayPixels = pixelRate * (sp.maxDistance / receiverZ);
+    // A thick terrain band admits separated leaves at arm's length.
+    // Preserve the short, one-texel stride on the thin setting.
+    float softRange = sp.continuousSurface ?
+        smoothstep(.055f, .16f, sp.thickness) * (1.f - smoothstep(8.f, 16.f, receiverZ)) : 0.f;
     float weight = 1.f;
+    float strideScale = 1.f;
+    float planeRate = 0.f;
+    float depthToSurface = 1.f;
     [branch] if (sp.continuousSurface)
     {
-        weight = smoothstep(4.f, 12.f, length(rayPixels));
+        float span = length(rayPixels);
+        weight = smoothstep(4.f, 12.f, span);
+        // Close to the ground a fixed metre step skips whole grass blades,
+        // stamping their silhouettes once per tap. Bound the spacing to
+        // one visibility texel for thin contacts. Broader contacts
+        // integrate the gathered depth coverage over a longer footprint.
+        float texels = length(rayPixels * invDepth / invOut);
+        float spacing = lerp(1.f, 2.4f, softRange);
+        strideScale = min(1.f, spacing * float(sp.steps) / max(texels, 1.f));
         // Skirts and silhouette discontinuities have no continuous tangent
         // plane. Reject their receivers using the second depth difference
         // (zero on a slope), converted to metres at this depth.
         const float4 a = depthTex.GatherRed(hardSmp, uv - .5f * invDepth);
         const float4 b = depthTex.GatherRed(hardSmp, uv + .5f * invDepth);
+        // Reversed depth is affine on a projected triangle. The sun
+        // can dip below that triangle while its smooth normal still
+        // receives light. Subtract the plane's own depth excess from
+        // each hit so contacts do not draw a grid on rolling terrain.
+        // Projected pixel offset at time t is pixelRate * t / clip.w.
+        const float2 gradient = .5f * (b.zx - a.xz);
+        planeRate = max(0.f, ndcD * direction.w + dot(gradient, pixelRate));
+        // Bias in metres normal to the receiver. Looking along a
+        // crease magnifies a millimetre of relief into centimetres of
+        // view depth. Keep the thin-occluder ceiling in view space.
+        const float2 g = gradient * (.5f * depthSize / ndcD);
+        const float2 focal = float2(frame.proj[0][0], frame.proj[1][1]);
+        const float3 plane = float3(g * focal, 1.f - dot(g, ndc));
+        depthToSurface = rsqrt(max(1.f, dot(plane, plane)));
         const float2 bend = abs(a.xz + b.zx - 2.f * ndcD) * (receiverZ / ndcD);
         weight *= 1.f - smoothstep(.5f, 1.5f, max(bend.x,bend.y) / sp.thickness);
     }
@@ -136,7 +165,14 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
         contactStorage[sp.outImageIndex][tid.xy] = 1.f;
         return;
     }
-    const float stepSize = max(sp.maxDistance, 1e-4f) / float(max(sp.steps, 1u));
+    const float invSteps = rcp(float(max(sp.steps, 1u)));
+    const float stepSize = max(sp.maxDistance, 1e-4f) * strideScale * invSteps;
+    // At ground level several consecutive samples can lie within one
+    // blade. Measure the blocked length against the contact thickness.
+    // Farther out, still require four taps for full coverage.
+    const float stepCoverage = min(.25f, stepSize / max(sp.thickness, 1e-5f));
+    float coverage = 0.f;
+    float foliage = 0.f;
 
     // The march: fixed step, IGN-free v1 (the initial tuning table - no
     // temporal accumulation to converge, so a per-pixel dither would only
@@ -144,7 +180,8 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
     [loop]
     for (uint i = 1u; i <= sp.steps; ++i)
     {
-        const float4 clip = origin + direction * (float(i) * stepSize + sp.startBias);
+        const float tRay = float(i) * stepSize + sp.startBias;
+        const float4 clip = origin + direction * tRay;
         // Behind the camera (w <= 0): untestable, stay lit.
         if (clip.w <= 0.0f)
             break;
@@ -155,6 +192,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
             break;
 
         float tapD;
+        float support = 1.f;
         [branch] if (sp.continuousSurface)
         {
             // NDC depth is affine across a planar slope. A single nearest
@@ -163,6 +201,24 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
             const float4 z = depthTex.GatherRed(hardSmp, tapUv);
             const float2 t = frac(tapUv * depthSize - .5f);
             tapD = lerp(lerp(z.w, z.z, t.x), lerp(z.x, z.y, t.x), t.y);
+            // A depth jump across a cutout interpolates a fictitious
+            // occluder. Reject the discontinuity using the departure
+            // from a plane (opposing corners sum equally on slopes).
+            float bend = abs((z.x + z.z) - (z.y + z.w)) * (receiverZ / ndcD);
+            support = 1.f - smoothstep(.25f * sp.thickness, sp.thickness, bend);
+            // A filtered depth between a blade and the ground cannot
+            // determine coverage. Test all four depths independently
+            // before averaging, without another texture lookup.
+            [branch] if (softRange > 0.f)
+            {
+                float4 inverseDepth = rcp(max(kDofBackgroundEps, z));
+                float4 excess = clip.w - nearPlane * inverseDepth;
+                float4 above = (excess - planeRate * tRay * inverseDepth)
+                             * (receiverZ / clip.w) * depthToSurface;
+                float4 leaf = smoothstep(sp.startBias, sp.startBias + .022f, above)
+                            * (1.f - smoothstep(.50f * sp.thickness, sp.thickness, excess));
+                foliage += dot(leaf, .25f.xxxx) * (1.f - smoothstep(.55f, 1.f, float(i) * invSteps));
+            }
         }
         else
             tapD = depthTex.SampleLevel(hardSmp, tapUv, 0).r;
@@ -187,12 +243,32 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
                 break;
             }
             float extent = max(sp.thickness - sp.startBias, 1e-5f);
-            float hit = smoothstep(0.f, .5f, (delta - sp.startBias) / extent);
-            visibility = min(visibility, 1.f - hit * weight);
-            if (hit >= 1.f)
+            // Excess NDC depth = planeRate * t / clip.w. The same
+            // conversion as rayDist - sceneDist cancels clip.w.
+            float rise = delta - planeRate * tRay / max(tapD, kDofBackgroundEps);
+            // The plane equation was normalised at the receiver,
+            // not the tap. Undo perspective magnification on short rays.
+            float separation = rise * (receiverZ / clip.w) * depthToSurface;
+            float hit = smoothstep(0.f, .5f, (separation - sp.startBias) / extent);
+            // A grazing crease that quickly runs out of the thin
+            // band is ambiguous. Fade its far boundary as well.
+            hit *= smoothstep(0.f, .42f, (sp.thickness - delta) / extent);
+            // On the shortened rays a lone thin stem covers only a
+            // fraction of the footprint. A solid surface fills it in a
+            // few taps. Feather the shortened endpoint as the eye moves.
+            float nearWeight = 1.f - strideScale;
+            float tail = smoothstep(.7f, 1.f, float(i) * invSteps);
+            coverage += hit * support * (1.f - nearWeight * tail);
+            float occ = lerp(hit, saturate(coverage * stepCoverage), nearWeight);
+            visibility = min(visibility, 1.f - occ * weight);
+            if (occ >= 1.f)
                 break;
         }
     }
 
+    // A single leaf is translucent. About five centimetres of
+    // overlapping stems reach the full contact opacity.
+    float tuft = saturate(foliage * min(.21f, stepSize * 21.f));
+    visibility = min(visibility, 1.f - .8f * weight * softRange * tuft);
     contactStorage[sp.outImageIndex][tid.xy] = visibility;
 }

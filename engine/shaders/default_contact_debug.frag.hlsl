@@ -71,7 +71,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     {
         FrameUniforms frameEarly = pc.frameUniforms.Get();
         FramePSHot hotEarly = frameEarly.frameHot.Get();
-        if (!CloseupDitherKeep(IN.worldPos, hotEarly.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - hotEarly.cameraPos, clipPos.xy, mat))
             discard;
     }
 
@@ -121,7 +121,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     if (light.shadow_map_index >= 0 && pc.numCascades > 0)
     {
         float3 faceN = normalize(IN.normal);
-        if (!IN.isFrontFace)
+        if (FlipMaterialNormal(mat, IN.isFrontFace))
             faceN = -faceN;
         if (hot.evsmMode != 0u)
             csm = GetShadowFactorEvsmCascadedFromPC(0, IN.worldPos, faceN,
@@ -132,7 +132,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 
     float3 L = normalize(-light.direction);
     float3 faceN = normalize(IN.normal);
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         faceN = -faceN;
     float NdotL = saturate(dot(faceN, L));
 

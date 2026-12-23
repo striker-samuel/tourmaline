@@ -38,6 +38,11 @@
 // could overflow this — the loud clamp lives in WorldRenderer.
 #define MAX_MATERIALS 4096
 
+// Sprite emitters share the particle pool. Extra routes cost one 128-byte
+// row per flight and a 4-byte carry, without growing simulation or draw work.
+#define MAX_PARTICLES 65536
+#define MAX_PARTICLE_EMITTERS 32
+
 // RUNTIME SIMULTANEOUS-LIGHT budget: how many lights may be BOUND AT ONCE
 // in a frame's light buffers. NOT a per-scene/level limit — worlds own
 // any number of light entities; per-frame collection clamps what a

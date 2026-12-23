@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"WindSpeed","xy":[0,625]},
+    {"id":2,"type":"Smoothstep","xy":[260,535],"values":{"low":0.25,"high":3.95}},
+    {"id":3,"type":"Lerp","xy":[1190,435],"values":{"a":1.15,"b":3.48}},
+    {"id":4,"type":"Max","xy":[520,725],"values":{"b":5}},
+    {"id":5,"type":"Parameter","name":"maxDrift","xy":[520,915],"values":{"value":0.5}},
+    {"id":6,"type":"Divide","xy":[770,765]},
+    {"id":7,"type":"WindX","xy":[1010,675]},
+    {"id":8,"type":"WindZ","xy":[1010,942]},
+    {"id":9,"type":"Multiply","xy":[1440,638]},
+    {"id":10,"type":"Multiply","xy":[1440,852]},
+    {"id":11,"type":"TerrainDrift","xy":[2420,240],"values":{"radius":1.2,"height":4.15,"speciesMask":135,"standMin":76,"standMax":94,"vy":-0.76,"spread":0.36,"drag":0.24,"gravity":0.019,"life":2.72,"lifeRange":0.39,"response":0.08}},
+    {"id":12,"type":"GpuLeaves","xy":[2760,240],"values":{"size":0.058,"endRatio":0.9,"aspect":1.15,"intensity":1,"red":0.61,"green":0.205,"blue":0.035}},
+    {"id":13,"type":"Time","xy":[0,175]},
+    {"id":14,"type":"Multiply","xy":[250,0],"values":{"b":0.73}},
+    {"id":15,"type":"Sin","xy":[480,0]},
+    {"id":16,"type":"Multiply","xy":[710,0],"values":{"b":0.6}},
+    {"id":17,"type":"Multiply","xy":[710,215],"values":{"b":2.23}},
+    {"id":18,"type":"Add","xy":[945,120]},
+    {"id":19,"type":"Sin","xy":[1175,120]},
+    {"id":20,"type":"Smoothstep","xy":[1400,105],"values":{"low":-0.3,"high":0.35}},
+    {"id":21,"type":"Lerp","xy":[1640,105],"values":{"a":0.08,"b":1}},
+    {"id":22,"type":"Multiply","xy":[1890,230]},
+    {"id":23,"type":"EcotopeWeight","xy":[1640,450]},
+    {"id":24,"type":"Max","xy":[1890,450],"values":{"b":0.5}},
+    {"id":25,"type":"Divide","xy":[2140,245]}
+  ],
+  "links": [
+    [1,1,2,"x"],[2,2,3,"t"],[3,25,11,"rate"],
+    [4,1,4,"a"],[5,5,6,"a"],[6,4,6,"b"],
+    [7,7,9,"a"],[8,6,9,"b"],[9,8,10,"a"],[10,6,10,"b"],
+    [11,9,11,"vx"],[12,10,11,"vz"],[13,11,12,"source"],
+    [14,13,14,"a"],[15,14,15,"radians"],[16,15,16,"a"],
+    [17,13,17,"a"],[18,17,18,"a"],[19,16,18,"b"],
+    [20,18,19,"radians"],[21,19,20,"x"],[22,20,21,"t"],
+    [23,3,22,"a"],[24,21,22,"b"],[25,23,24,"a"],
+    [26,22,25,"a"],[27,24,25,"b"]
+  ]
+}

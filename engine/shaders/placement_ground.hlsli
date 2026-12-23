@@ -3,9 +3,9 @@
 #pragma once
 #include "terrain_stitch.hlsli"
 
-// Mirror the 40-byte Grounding header, SurfaceLookup and 48-byte Patch
+// Mirror the 48-byte Grounding header, SurfaceLookup and 48-byte Patch
 // records. No mesh readback or camera-dependent edits to persistent poses.
-// Cull, depth, shadow, mirror and lit draws all query the same flight.
+// PlacementRoots resolves the poses shared by all views in this flight.
 struct RootPatch {
     float4 region;
     uint64_t samples;
@@ -22,7 +22,7 @@ float RootVertexY(RootPatch leaf, uint2 v, uint64_t table, uint width)
     uint2 page = coord + uint2(leaf.first % row, leaf.first / row);
     // Large maps economize on stored root samples. Match PatchPoint's
     // atlas displacement at those roots and at shared page boundaries.
-    if (row < 17u || (width > 64u && (any(page == 0) || any(page == 128)))) {
+    if ((leaf.grid & TERRAIN_ROOT_PAINT) != 0u || row < 17u || (width > 64u && (any(page == 0) || any(page == 128)))) {
         float4 map = vk::RawBufferLoad<float4>(table + 16u);
         float2 elevation = vk::RawBufferLoad<float2>(table + 32u);
         uint slot = vk::RawBufferLoad<uint>(table + 12u);
@@ -51,34 +51,103 @@ bool RootBarycentrics(float2 p, uint2 a, uint2 b, uint2 c, out float2 uv)
     return det > 0 && all(uv >= 0.f) && uv.x + uv.y <= 1.f;
 }
 
-float PlacementGroundY(uint64_t table, float3 p)
+bool GroundPatchAt(uint64_t table, float3 p, out RootPatch leaf, out uint width)
 {
+    leaf = (RootPatch)0;
+    width = 0;
     if (!table)
-        return p.y;
-    uint width = vk::RawBufferLoad<uint>(table + 8u);
+        return false;
+    width = vk::RawBufferLoad<uint>(table + 8u);
     float4 map = vk::RawBufferLoad<float4>(table + 16u);
     float2 root = (p.xz - map.xy) / map.z;
     if (any(root < 0.f) || any(root >= float(width)))
-        return p.y;
+        return false;
     uint2 block = uint2(root);
-    uint64_t entries = table + 40u;
+    uint64_t entries = table + 48u;
     uint id = vk::RawBufferLoad<uint>(entries + (block.y * width + block.x) * 4u);
     if (id == 0xffffffffu)
-        return p.y;
+        return false;
     if (id & 0x80000000u) {
         uint2 cell = uint2(frac(root) * 8.f);
         id = vk::RawBufferLoad<uint>(entries + ((id & 0x7fffffffu) + cell.y * 8u + cell.x) * 4u);
         if (id == 0xffffffffu)
-            return p.y;
+            return false;
     }
     uint2 base = vk::RawBufferLoad<uint2>(table);
     uint64_t address = (uint64_t(base.y) << 32 | base.x) + id * 48u;
-    RootPatch leaf;
     leaf.region = vk::RawBufferLoad<float4>(address);
     uint4 data = vk::RawBufferLoad<uint4>(address + 16u);
     leaf.samples = uint64_t(data.y) << 32 | data.x;
     leaf.first = data.z;
     leaf.grid = data.w;
+    return true;
+}
+
+// Shared paint sampling for canopy receivers and surface emitters. Avoid
+// reading any page when the query lies outside the selected terrain.
+bool GroundPaintAt(uint64_t table, float3 p, out float4 paint, out float h)
+{
+    paint = 0.f;
+    h = 0.f;
+    uint width;
+    RootPatch leaf;
+    if (!GroundPatchAt(table, p, leaf, width))
+        return false;
+    uint row = leaf.grid & 255u;
+    uint step = (leaf.grid >> 8u) & 255u;
+    // A root page has step zero and samples the entire resident row.
+    // Render it while a detailed tile is streaming, including smaller
+    // resident rows on large maps. Clamp before taking the +1 taps.
+    if (row < 2u)
+        return false;
+    bool rootPaint = (leaf.grid & TERRAIN_ROOT_PAINT) != 0u;
+    uint first = rootPaint ? 0u : leaf.first;
+    uint cells = step && !rootPaint ? 16u : row - 1u;
+    float2 local = saturate((p.xz - leaf.region.xy) / leaf.region.z);
+    if (rootPaint)
+        local = (uint2(leaf.first % 129u, leaf.first / 129u) + local * (16u * step)) / 128.f;
+    step = rootPaint ? 1u : max(1u, step);
+    local *= float(cells);
+    uint2 cell = min(uint2(local), cells - 1u);
+    float2 f = local - cell;
+    uint i = first + step * (cell.y * row + cell.x);
+    uint64_t addr = leaf.samples + 8u * i;
+    uint2 a = vk::RawBufferLoad<uint2>(addr);
+    uint2 b = vk::RawBufferLoad<uint2>(addr + 8u * step);
+    uint2 c = vk::RawBufferLoad<uint2>(addr + 8u * step * row);
+    uint2 d = vk::RawBufferLoad<uint2>(addr + 8u * step * (row + 1u));
+    float4 weights = float4(1.f-f.x, f.x, 1.f-f.x, f.x) * float4(1.f-f.y, 1.f-f.y, f.y, f.y);
+    h = dot(asfloat(uint4(a.x,b.x,c.x,d.x)), weights);
+    if (rootPaint || row < 17u) {
+        float4 map = vk::RawBufferLoad<float4>(table + 16u);
+        float2 elevation = vk::RawBufferLoad<float2>(table + 32u);
+        uint slot = vk::RawBufferLoad<uint>(table + 12u);
+        h = elevation.x + elevation.y * textures[NonUniformResourceIndex(slot)].SampleLevel(
+            samplers[2], (p.xz - map.xy) * map.w, 0).r;
+    }
+    uint4 channels = uint4(a.y,b.y,c.y,d.y);
+    [unroll] for (uint j = 0; j < 4; ++j)
+        paint[j] = dot(float4((channels >> (8u*j)) & 255u), weights) / 255.f;
+    return true;
+}
+
+// The same painted canopy carried by terrain vertices, sampled under a
+// shadowed receiver. Ignore geometry well above or below the forest floor.
+float GroundCrownCover(uint64_t table, float3 p)
+{
+    float4 paint;
+    float h;
+    if (!GroundPaintAt(table, p, paint, h))
+        return 0.f;
+    return paint.g * smoothstep(-3.f, -.25f, p.y - h) * (1.f-smoothstep(3.f, 11.f, p.y-h));
+}
+
+float PlacementGroundY(uint64_t table, float3 p)
+{
+    uint width;
+    RootPatch leaf;
+    if (!GroundPatchAt(table, p, leaf, width))
+        return p.y;
     float2 local = clamp((p.xz - leaf.region.xy) * (16.f / leaf.region.z), 0.f, 16.f);
     uint2 cell = min(uint2(local), 15u);
     float2 f = local - cell;

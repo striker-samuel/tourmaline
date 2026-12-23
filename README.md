@@ -296,6 +296,24 @@ The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.
 
 The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale `sponza_10-*.pak` files. For a manual Sponza install, download the manifest and matching pak into `<build-dir>/content/paks/` and verify both against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
 
+#### Runtime GPU trace
+
+Press **8** to show or hide the compact GPU trace. **9** freezes the displayed
+history while the scene keeps running. Press **9** again to return to live
+timings. **Ctrl+T** still toggles the independent text HUD.
+
+The trace keeps 180 completed GPU frames. The dashed line marks 16.67 ms
+(60 FPS). Green is below 90% of that budget, yellow is 90–100%, and red
+is over budget. Press **I** for the cursor, then drag across the graphs or
+choose **Peak** to inspect the slowest frame. **>** marks the largest shown
+pass group. A dash means timing data was unavailable.
+
+The lower rows share a scale fitted to the visible history. Each row sums
+valid rendergraph timestamps for one pass family. Those passes can overlap
+and other passes also run, so the top row uses the GPU's independent frame
+timestamps. The trace enables extra timestamps while visible. Hide it when
+taking performance baselines.
+
 ### Other entry points (after the platform setup above)
 
 **Cook and run the checked-in game sample.** `samples/04_project_game` is a small C++ game with its own source assets and recipe; it does not require the Sponza release. From the **repository root**, with the matching build directory configured, run:

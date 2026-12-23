@@ -6,6 +6,7 @@
 // future migrations can delete the old site with confidence.
 
 #include <Engine/App/RunConfig.h>
+#include <Engine/WorldPartition/WeatherState.h>
 
 #include <SDL3/SDL_filesystem.h>
 #include <algorithm> // std::clamp (the giIntensity pin bound)
@@ -236,6 +237,14 @@ RunConfig RunConfig::Parse() {
     }
     c.terrainRelief = std::clamp(ToInt(Get("TOURMALINE_TERRAIN_RELIEF"), 3), 0, 3);
     c.terrainGrass = ToInt(Get("TOURMALINE_TERRAIN_GRASS"), 1) != 0;
+    if ((v = Get("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE")) != nullptr) {
+        const auto raw = Trimmed(v);
+        uint32_t side = 0;
+        const auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), side);
+        if (error == std::errc{} && end == raw.data() + raw.size() && side >= 64 && side <= 1024 &&
+            (side & (side - 1)) == 0)
+            c.terrainGrassAlphaSize = side;
+    }
     if ((v = Get("TOURMALINE_TERRAIN_WATER")) != nullptr) {
         const std::string raw = Trimmed(v);
         float level = 0;
@@ -281,6 +290,7 @@ RunConfig RunConfig::Parse() {
     }
     // Tiled-terrain heightfield shadows (terrain_hfield/blocks + shadow).
     // hfshadow: 0|off|1|near|2|full (unset = full). Invalid warns, stays unset.
+    c.canopyFog = ToInt(Get("TOURMALINE_CANOPY_FOG"), 1) != 0;
     if ((v = Get("TOURMALINE_TERRAIN_HFSHADOW")) != nullptr) {
         const std::string hs = Trimmed(v);
         if (hs == "0" || StrCaseCmp(hs.c_str(), "off") == 0)
@@ -395,6 +405,21 @@ RunConfig RunConfig::Parse() {
             std::fprintf(
                 stderr, "[RunConfig] bad TOURMALINE_AO (want off|ssao|sao|cortao): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DOF")) != nullptr)
+        c.dof = std::atoi(v) != 0;
+    const auto opticalPin = [&](const char* name, std::optional<float>& dst, float lo, float hi) {
+        if (const char* value = Get(name)) {
+            const float n = ToFloat(value, -1.f);
+            if (n >= lo && n <= hi)
+                dst = n;
+            else
+                std::fprintf(stderr, "[RunConfig] bad %s: %s\n", name, value);
+        }
+    };
+    opticalPin("TOURMALINE_DOF_FOCUS", c.dofFocus, .1f, 1.e6f);
+    opticalPin("TOURMALINE_DOF_RANGE", c.dofRange, 0.f, 1.e6f);
+    opticalPin("TOURMALINE_DOF_RADIUS", c.dofRadius, 0.f, 64.f);
+    opticalPin("TOURMALINE_LENS_FLARE", c.lensFlare, 0.f, 4.f);
     if ((v = Get("TOURMALINE_AUTO_EXPOSURE")) != nullptr)
         c.autoExposure = std::atoi(v) != 0;
     if ((v = Get("TOURMALINE_CUBEMAP")) != nullptr)
@@ -796,6 +821,14 @@ RunConfig RunConfig::Parse() {
         const auto& p = AtmosphereParameters[i];
         c.atmosphere.values[i] = boundedFloat(p.pin, p.low, p.high);
     }
+    if (const char* value = Get("TOURMALINE_WEATHER")) {
+        const auto& names = worldchannels::WeatherNames;
+        auto found = std::find(names.begin(), names.end(), Trimmed(value));
+        if (found != names.end())
+            c.weatherProfile = worldchannels::WeatherState(found - names.begin());
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_WEATHER: %s\n", value);
+    }
     c.timeOfDay = boundedFloat("TOURMALINE_TIME_OF_DAY", 0, 24);
     if (c.timeOfDay == 24.f)
         c.timeOfDay = 0;
@@ -973,6 +1006,8 @@ void RunConfig::Log() const {
     for (size_t i = 0; i < atmosphere.values.size(); ++i)
         if (atmosphere.values[i])
             std::fprintf(stderr, " %s=%g", AtmosphereParameters[i].key, *atmosphere.values[i]);
+    if (weatherProfile)
+        std::fprintf(stderr, " WEATHER=%s", worldchannels::WeatherNames[size_t(*weatherProfile)]);
     if (timeOfDay || daySeconds)
         std::fprintf(stderr,
                      " TIME_OF_DAY=%g DAY_SECONDS=%g",
@@ -987,8 +1022,11 @@ void RunConfig::Log() const {
             stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
     if (!bistroTerrainZones.empty())
         std::fprintf(stderr, " BISTRO_TERRAIN_ZONES=%s", bistroTerrainZones.c_str());
-    if (!bistroTerrainZones.empty())
-        std::fprintf(stderr, " TERRAIN_GRASS=%d", int(terrainGrass));
+    if (!bistroTerrainZones.empty() || !terrainGrass || terrainGrassAlphaSize)
+        std::fprintf(stderr,
+                     " TERRAIN_GRASS=%d TERRAIN_GRASS_ALPHA_SIZE=%u",
+                     int(terrainGrass),
+                     terrainGrassAlphaSize);
     if (bistroTerrain || terrainRelief != 3)
         std::fprintf(stderr, " TERRAIN_RELIEF=%d", terrainRelief);
     if (water.plane != WaterPlane::Auto)
@@ -1108,11 +1146,18 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_TEXTURE_FILTER",
         "TOURMALINE_TERRAIN",
         "TOURMALINE_TEXSTREAM_MIP_BIAS",
+        // WorldRenderer reads these directly for reproducible captures.
+        "TOURMALINE_MOTION_BLUR",
+        "TOURMALINE_LODBUDGET",
+        "TOURMALINE_SHADOW_LODBUDGET",
         "TOURMALINE_RAYTRACED_SHADOWS", // WorldRenderer hardware sunlight override
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
+        "TOURMALINE_CANOPY_FOG",
         "TOURMALINE_TERRAIN_RELIEF",
         "TOURMALINE_TERRAIN_GRASS",
+        "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",
+        "TOURMALINE_TERRAIN_SOLID",
         "TOURMALINE_TERRAIN_WATER",
         "TOURMALINE_WATER_MODEL",
         "TOURMALINE_RIVER",
@@ -1171,6 +1216,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_SHADOW_MIN_CASTER_TEXELS",
         "TOURMALINE_GPU_SCENE_MIN_PIXELS",
         "TOURMALINE_LOD",
+        "TOURMALINE_WEATHER",
         "TOURMALINE_TIME_OF_DAY",
         "TOURMALINE_DAY_SECONDS",
         "TOURMALINE_DAY_PROBES",
@@ -1343,6 +1389,10 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_GPU_SCENE_VISIBILITY_PROD",
         "TOURMALINE_GRID_DIAG",
         "TOURMALINE_DOF",
+        "TOURMALINE_DOF_FOCUS",
+        "TOURMALINE_DOF_RANGE",
+        "TOURMALINE_DOF_RADIUS",
+        "TOURMALINE_LENS_FLARE",
         "TOURMALINE_CASCADE_MAX_DISTANCE",
         "TOURMALINE_CUBEMAP_BUDGET",
         "TOURMALINE_CAM_TOUR",

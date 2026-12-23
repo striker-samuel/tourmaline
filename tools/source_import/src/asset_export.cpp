@@ -616,6 +616,8 @@ void WriteMaterialAsset(const std::filesystem::path& path,
     o << "clothSheen=" << (m.info.clothSheen ? 1 : 0) << "\n";
     o << "skinDualLobe=" << (m.info.skinDualLobe ? 1 : 0) << "\n";
     o << "vegetation=" << (m.info.vegetation ? 1 : 0) << "\n";
+    if (m.info.keepBackfaceNormals)
+        o << "keepBackfaceNormals=1\n";
     const char* shading = (m.info.shadingModel == tour::ShadingModel::Unlit)    ? "unlit"
                           : (m.info.shadingModel == tour::ShadingModel::Masked) ? "masked"
                                                                                 : "lit";
@@ -736,6 +738,8 @@ bool LoadMaterialAssetText(const std::string& text, MaterialAsset& out, std::str
             out.info.skinDualLobe = std::atoi(val.c_str()) != 0;
         else if (key == "vegetation")
             out.info.vegetation = std::atoi(val.c_str()) != 0;
+        else if (key == "keepBackfaceNormals")
+            out.info.keepBackfaceNormals = std::atoi(val.c_str()) != 0;
         else if (key == "shading") {
             if (val == "unlit")
                 out.info.shadingModel = tour::ShadingModel::Unlit;
@@ -863,6 +867,10 @@ constexpr uint32_t kMeshMagic = ('M' << 24) | ('E' << 16) | ('S' << 8) | 'H';
 // .mesh files fail closed — reimport from zero per the no-conversion
 // policy.
 constexpr uint32_t kMeshVersion = 5;
+// The second node flag byte had seven unused bits. Keep the on-disk
+// stride and the lightmap bit independent of the subtree fade bit.
+constexpr uint8_t kNodeNoLightmap = 1u << 0;
+constexpr uint8_t kNodeDitherCloseup = 1u << 1;
 
 } // namespace
 
@@ -905,11 +913,19 @@ static void WriteMeshAsset(const std::filesystem::path& path,
     PutU32(b, nodeCount);
     for (const glm::mat4& t : m.locals)
         PutMat4(b, t);
-    // Flags (staticRoot / noLightmap), nodeCount bytes each.
+    // Always write nodeCount bytes, including when a flag table is absent.
     PutU32(b, nodeCount);
-    PutBytes(b, m.staticRoot.data(), m.staticRoot.size());
+    for (size_t i = 0; i < nodeCount; ++i)
+        b.push_back(i < m.staticRoot.size() && m.staticRoot[i] ? 1u : 0u);
     PutU32(b, nodeCount);
-    PutBytes(b, m.noLightmap.data(), m.noLightmap.size());
+    for (size_t i = 0; i < nodeCount; ++i) {
+        uint8_t flags = 0;
+        if (i < m.noLightmap.size() && m.noLightmap[i])
+            flags |= kNodeNoLightmap;
+        if (i < m.ditherCloseup.size() && m.ditherCloseup[i])
+            flags |= kNodeDitherCloseup;
+        b.push_back(flags);
+    }
     // Geometry instances (node -> blob + material GUID).
     PutU32(b, uint32_t(m.instances.size()));
     for (const MeshAsset::Instance& i : m.instances) {
@@ -1135,10 +1151,18 @@ bool LoadMeshAssetBytes(const uint8_t* data, size_t size, MeshAsset& out, std::s
     out.staticRoot.resize(srCount);
     for (uint8_t& v : out.staticRoot)
         v = r.U8();
-    const uint32_t nlmCount = r.U32();
-    out.noLightmap.resize(nlmCount);
-    for (uint8_t& v : out.noLightmap)
-        v = r.U8();
+    const uint32_t flagCount = r.U32();
+    if (flagCount != nodeCount) {
+        err = "invalid mesh node flag count";
+        return false;
+    }
+    out.noLightmap.resize(flagCount);
+    out.ditherCloseup.resize(flagCount);
+    for (size_t i = 0; i < flagCount; ++i) {
+        const uint8_t flags = r.U8();
+        out.noLightmap[i] = (flags & kNodeNoLightmap) != 0;
+        out.ditherCloseup[i] = (flags & kNodeDitherCloseup) != 0;
+    }
     out.instances.resize(r.U32());
     for (MeshAsset::Instance& i : out.instances) {
         i.node = r.U32();
@@ -1656,6 +1680,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
         m.info.clothSheen = mat.clothSheen;
         m.info.skinDualLobe = mat.skinDualLobe;
         m.info.vegetation = mat.vegetation;
+        m.info.keepBackfaceNormals = mat.keepBackfaceNormals;
         m.info.normalScale = mat.normalTex ? mat.normalTex->scaleOrStrength : 1.0f;
         m.info.occlusionStrength = mat.occlusionTex ? mat.occlusionTex->scaleOrStrength : 1.0f;
 
@@ -1771,6 +1796,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             mesh.locals = scene.localTransform;
             mesh.staticRoot = scene.staticRoot;
             mesh.noLightmap = scene.noLightmap;
+            mesh.ditherCloseup = scene.ditherCloseup;
             // The cluster skeleton (the Northlight data path; the import
             // post pass built it): the joint ids are CLUSTER scene node ids,
             // and this node list is a 1:1 copy of that scene - so the ids
@@ -2790,6 +2816,7 @@ tour::WorldPageMaterialHandle ImportMaterialAssetToCluster(tour::WorldPage& clus
     info.clothSheen = m.info.clothSheen;
     info.skinDualLobe = m.info.skinDualLobe;
     info.vegetation = m.info.vegetation;
+    info.keepBackfaceNormals = m.info.keepBackfaceNormals;
     // Texture refs: image files beside the .material (the URI IS the POSIX
     // file path). Failures bind the BUILT-IN pink error texture
     // (editor://error_texture) instead of leaving the slot empty: a

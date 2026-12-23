@@ -38,14 +38,12 @@ and its animator, even when a separate asset reference keeps the page in
 memory. If only a separate material page leaves, the mesh survives with
 its default material. Material handles are local to the page that owns them.
 
-`SpawnMesh(MeshKey)` — the typed-key lane — is LANDED end to end:
-`app::AssetManager::LoadMesh(project::meshes::X)` acquires the mesh's
-owning-scene carrier (the AssetStore), and
+To spawn a mesh from a generated key, first call
+`app::AssetManager::LoadMesh(project::meshes::X, err)`. On success,
 `app::AssetManager::SpawnMesh(handle, frame, UINT32_MAX)` resolves the
-handle's CURRENT world mesh row (fresh; a parked carrier has none) into
-the engine's row-driven `World::SpawnMesh(worldMeshIndex, ...)` — the
-shared spawn core behind `SpawnMeshFromNode`. Game code drives the
-project's typed keys, never authored scene nodes.
+asset's current world mesh row and calls `World::SpawnMesh`. A parked
+page retains the asset but has no current row, so spawning from it
+returns an empty handle.
 
 ## The Animator
 
@@ -68,13 +66,11 @@ layered poses (lerp translate/scale, shortest-path nlerp rotate), and
 each animator keeps its pose in a PRIVATE joint array — independent
 playback state for every entity, exactly.
 
-`World::Update(dt)` (driven by the renderer's frame build with the
-frame's dt — bench-deterministic) advances every animator and flushes
-the FIRST animator per target cluster into the cluster's scene, where
-the existing skinning path consumes it (`Cluster::
-poseExternallyDriven` tells the renderer to skip its own clip advance —
-no double cursors). Claims reset each Update; a dead animator's
-cluster is re-claimed by the next animator.
+`World::Update(dt)` advances every animator and writes the first
+animator's pose for each target page into that page's hierarchy.
+`WorldPage::poseExternallyDriven` tells the renderer to skip its own
+clip advance. The next update selects the first remaining animator
+if the previous one was destroyed.
 
 ## Ownership + destruction
 

@@ -2,10 +2,11 @@
 
 ## Status
 
-The production **mixed static-opaque GPU + legacy raster handoff is now wired**
-behind the unchanged `TOURMALINE_GPU_SCENE_RASTER=1` opt-in. This document
-records the implementation contract and outstanding verification. The PR
-must stay draft until Vulkan scene parity and its compiler/tests pass.
+GPU-scene raster defaults on for eligible views. Set
+`TOURMALINE_GPU_SCENE_RASTER=0` to compare against direct rendering.
+See [geometry path selection](gpu_scene_geometry_paths.md#4-path-selection-and-engagement)
+for the current rules. The remainder of this document records the original
+Phase 2 handoff and its validation checklist.
 
 This is *Main and Forward+ depth/G-buffer ownership*, not GPU shadows,
 motion-vector cutover, or full GPU-scene material/skinning parity. Shadow
@@ -78,17 +79,13 @@ owned; only a successful GPU work preparation commits admission.
 
 - [ ] Windows/MSVC and Linux/Clang compilation, shader cook and C++ tests
 - [ ] GPU/CPU validator parity across multi-flight source retire/reuse
-- [ ] Raster opt-in screenshot parity: static-only, then static + skinned,
+- [ ] Compare GPU-scene and direct screenshots for static-only, then static + skinned,
       masked/transparent, layered/lightmap/project-lit and mixed LOD scenes
 - [ ] Forward+ thin G-buffer parity, shadow map and motion-vector continuity
 - [ ] Vulkan validation: no new VUIDs or device faults
 - [ ] Large-scene frame-time, memory/command-budget and visual profiling
 
-## Separate capacity work (not a Phase 2 blocker)
+## Subsequent capacity work
 
-GitHub Issues are disabled for the repository. Track dynamic GfxFilter
-`kMaxDraws=65535` and `kMaxBatchSlots=262144` as a follow-up: change
-dependent buffers, shaders, skinning bounds and temporal arrays together
-to per-flight growable BDA/count/capacity, with multidimensional/chunked
-dispatch for device workgroup limits. The separate `kMaxBatches=65536`
-filtered-index survivor ring requires its own capacity policy.
+See the [GfxFilter capacity record](gfx_dynamic_capacity_gpu_default.md)
+and [retirement history](gfx_retirement.md) for changes after Phase 2.

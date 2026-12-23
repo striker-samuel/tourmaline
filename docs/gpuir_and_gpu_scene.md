@@ -390,24 +390,25 @@ maturity:
   GPU instance-cull validation** are committed and validated headless
   (`GpuSceneDatabaseTests`, `GpuSceneWorldTests`, `GpuSceneLodTests`,
   `GpuSceneLeafTests`, `GpuSceneCandidatesTests`, `GpuSceneValidationTests`).
-- **Full GPU-driven culling/compaction/indirect-dispatch** runs under
-  `TOURMALINE_GPU_SCENE_VALIDATE=1` (32,768-candidate bound), reading its
-  output back for CPU/GPU parity. It does not yet own production draws.
+- `TOURMALINE_GPU_SCENE_VALIDATE=1` runs a separate CPU/GPU parity
+  check with readback, limited to 32,768 candidates. Disable validation
+  to exercise production GPU-scene rasterization.
 - **The indexed raster backend is live** (`m_gpuSceneRasterEnabled`,
   default on; `TOURMALINE_GPU_SCENE_RASTER=0` to disable), consuming the
   `WorldSynchronizer` database + `PersistentGeometryRegistry` descriptors,
   with the four-way admission gate. This is the `[GpuSceneRaster]` path in
   runtime logs.
-- **Task/mesh** is opt-in (`TOURMALINE_GPU_SCENE_TASK_MESH=1`) on devices
-  with `VK_EXT_mesh_shader`.
+- **Task/mesh** defaults on with task and mesh shader support.
+  `TOURMALINE_GPU_SCENE_TASK_MESH=0` opts out.
+  `TOURMALINE_GPU_SCENE_INDEXED_MESHLETS=1` takes precedence.
+  See [geometry path selection](gpu_scene_geometry_paths.md#4-path-selection-and-engagement)
+  for preparation failures and indexed alternatives.
 - **Dynamic pipeline bins** (`gpu_scene_dynamic_pipeline_bins.md`) and
   **HLOD** (`gpu_scene_hlod.md`) are draft/staged, not yet wired.
 
-The known remaining gap for true large-world GPU culling is the **float32 →
-double authority migration**: `World::scene` global transforms and the
-first-person camera still compute in float32, so `DoubleFloat3` transport
-cannot recover precision already lost there. That migration is the
-prerequisite for promoting the validation path to production ownership.
+Large-world precision is still limited by float32 composition of
+`World::m_hierarchy` global transforms and the first-person camera.
+`DoubleFloat3` transport cannot recover precision already lost there.
 
 ---
 

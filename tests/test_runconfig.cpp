@@ -160,6 +160,16 @@ int main() {
               "atmosphere.game-safety");
         for (const auto& p : tour::AtmosphereParameters)
             UnsetVar(p.pin);
+        SetVar("TOURMALINE_WEATHER", "storm");
+        Check(tour::RunConfig::Parse().weatherProfile == tour::worldchannels::WeatherState::Storm,
+              "settings.light-rain");
+        SetVar("TOURMALINE_WEATHER", "heavyStorm");
+        Check(tour::RunConfig::Parse().weatherProfile ==
+                  tour::worldchannels::WeatherState::HeavyStorm,
+              "settings.heavy-rain");
+        SetVar("TOURMALINE_WEATHER", "typo");
+        Check(!tour::RunConfig::Parse().weatherProfile, "settings.invalid-weather");
+        UnsetVar("TOURMALINE_WEATHER");
         SetVar("TOURMALINE_TIME_OF_DAY", "24");
         SetVar("TOURMALINE_DAY_SECONDS", "120");
         SetVar("TOURMALINE_DAY_PROBES", "day.givolume");
@@ -239,8 +249,15 @@ int main() {
                               "TOURMALINE_CAM_YAW",
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
+                              "TOURMALINE_CANOPY_FOG",
+                              "TOURMALINE_DOF",
+                              "TOURMALINE_DOF_FOCUS",
+                              "TOURMALINE_DOF_RANGE",
+                              "TOURMALINE_DOF_RADIUS",
+                              "TOURMALINE_LENS_FLARE",
                               "TOURMALINE_TERRAIN_RELIEF",
                               "TOURMALINE_TERRAIN_GRASS",
+                              "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",
                               "TOURMALINE_TERRAIN_WATER",
                               "TOURMALINE_WATER_MODEL",
                               "TOURMALINE_RIVER",
@@ -298,6 +315,17 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
     UnsetVar("TOURMALINE_TERRAIN_GRASS");
+    Check(tour::RunConfig::Parse().terrainGrassAlphaSize == 0, "terrain.rgba-default");
+    for (auto value : {"64", "128", "256", "512", "1024"}) {
+        SetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE", value);
+        Check(tour::RunConfig::Parse().terrainGrassAlphaSize == uint32_t(std::atoi(value)),
+              "terrain.compact-alpha");
+    }
+    for (auto value : {"0", "-1", "32", "130", "256oops", "2048"}) {
+        SetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE", value);
+        Check(tour::RunConfig::Parse().terrainGrassAlphaSize == 0, "terrain.rgba-fallback");
+    }
+    UnsetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE");
     UnsetVar("TOURMALINE_WATER_MODEL");
     UnsetVar("TOURMALINE_RIVER");
     Check(tour::RunConfig::Parse().water.plane == tour::WaterPlane::Auto, "water.auto");
@@ -335,6 +363,22 @@ int main() {
         Check(!tour::RunConfig::Parse().terrainWaterLevel, "terrain.water-off-or-invalid");
     }
     UnsetVar("TOURMALINE_TERRAIN_WATER");
+    Check(tour::RunConfig::Parse().canopyFog, "terrain.canopy-default");
+    SetVar("TOURMALINE_CANOPY_FOG", "0");
+    SetVar("TOURMALINE_DOF", "1");
+    SetVar("TOURMALINE_DOF_FOCUS", "26");
+    SetVar("TOURMALINE_DOF_RANGE", "19");
+    SetVar("TOURMALINE_DOF_RADIUS", "2.5");
+    SetVar("TOURMALINE_LENS_FLARE", "0.75");
+    {
+        const auto c = tour::RunConfig::Parse();
+        Check(!c.canopyFog && c.dof == true && c.dofFocus == 26.f && c.dofRange == 19.f &&
+                  c.dofRadius == 2.5f && c.lensFlare == .75f,
+              "optics.pins");
+    }
+    for (const char* n :
+         {"CANOPY_FOG", "DOF", "DOF_FOCUS", "DOF_RANGE", "DOF_RADIUS", "LENS_FLARE"})
+        UnsetVar((std::string("TOURMALINE_") + n).c_str());
     SetVar("TOURMALINE_TERRAIN_HFSHADOW", "off");
     Check(tour::RunConfig::Parse().terrainHfShadow == 0, "terrain.shadow-off");
     SetVar("TOURMALINE_TERRAIN_HFSHADOW", "near");

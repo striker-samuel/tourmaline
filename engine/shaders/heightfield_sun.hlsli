@@ -48,7 +48,8 @@ float TerrainRayDistance(float i, float invCount, float start, float stride, flo
 }
 
 float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float groundY,
-                               float3 toSun, float viewDepth)
+                               float3 toSun, float viewDepth,
+                               uint bedSlot = 0xffffffffu, float proxy = 1.f)
 {
     const float reach = 4096.0f;
     float horizontal = length(toSun.xz);
@@ -71,6 +72,10 @@ float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float ground
     float invCount = rcp(float(count));
     float stride = min(.55f * pitch, (end - start) * invCount);
     float extra = end - start - stride * count;
+    // Inside the directional cascades the static silhouettes already
+    // have real caster geometry. Keep the terrain ray at every distance.
+    // The raised pyramid is conservative for either choice of taps.
+    uint slot = proxy <= 0.f ? bedSlot : field.shadowHeightSlot;
     float visibility = 1.0f;
     [loop]
     for (int first = 0; first < count; first += 8)
@@ -96,12 +101,20 @@ float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float ground
             float2 sampleUv = uv + dir * t;
             if (any(sampleUv < 0.0f) || any(sampleUv > 1.0f))
                 return visibility;
-            float h = textures[NonUniformResourceIndex(field.shadowHeightSlot)]
+            float h = textures[NonUniformResourceIndex(slot)]
                 .SampleLevel(samplers[2], sampleUv, 0).r;
             float y = field.baseY + h * field.range;
             float clearance = groundY + slope * t + bias - y;
             float width = max(0.05f, spread * t);
             float lit = smoothstep(-width, width, clearance);
+            [branch] if (proxy > 0.f && proxy < 1.f && lit < 1.f)
+            {
+                // Crossfade visibility rather than changing the height
+                // of a cliff as the camera travels through the last split.
+                float bed = textures[NonUniformResourceIndex(bedSlot)].SampleLevel(samplers[2], sampleUv, 0).r;
+                float above = groundY + slope*t + bias - (field.baseY + bed*field.range);
+                lit = lerp(smoothstep(-width, width, above), lit, proxy);
+            }
             lit = lerp(lit, 1.0f, smoothstep(0.84f * reach, reach, t));
             visibility = min(visibility, lit);
             if (visibility <= 0.0f)

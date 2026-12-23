@@ -33,11 +33,13 @@
 #include <Engine/App/keybindings.h>
 #include <Engine/Camera/camera.h>
 #include <Engine/ImGui/imgui_overlay.h>
+#include <Engine/Profile/gpu_trace.h>
 #include <Engine/Renderer/WorldRenderer.h>
 
 #include <glm/glm.hpp>
 
 #include <chrono>
+#include <optional>
 
 namespace tour {
 
@@ -109,6 +111,7 @@ class WorldRendererElement : public IAppElement {
     // verbatim — see keybindings.h; WASDQE/Space/Shift/Ctrl are reserved
     // for the camera and never used here).
     void HandleShortcuts();
+    void SetGpuTraceVisible(bool visible);
     // FPS camera drive (the old WorldRenderer::UpdateCamera verbatim:
     // keys/gamepad into the positioner, relative deltas into the virtual
     // cursor, mouselook).
@@ -122,6 +125,8 @@ class WorldRendererElement : public IAppElement {
     uint32_t m_defaultParticleTick = 0;
     // Lifetime owner of the optional ImGui context.
     tour::LinearPtr<smvk::ImGuiOverlay> m_imgui{};
+    std::optional<profiler::GpuTrace> m_gpuTrace;
+    bool m_ownsDetailedTimers = false;
     // Control state (moved from the renderer):
     bool m_uiMode = false;
     bool m_disableControl = false;

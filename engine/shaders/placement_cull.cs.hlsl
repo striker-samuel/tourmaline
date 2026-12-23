@@ -16,7 +16,6 @@
 #include "gfxfilter.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
-#include "placement_ground.hlsli"
 #include "gpu_platform.hlsli"
 
 GPU_PUSH(PlacementCullPush, pc);
@@ -34,9 +33,9 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         return;
 
     PlacementRenderInstance inst = pc.instances.Get().items[slot];
-    inst.position.y = PlacementGroundY(pc.ground, inst.position);
-    const uint proto = min(inst.prototypeId, pc.protoCount - 1);
-    const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
+    const uint3 draws = PlacementDrawBins(inst, pc.protoCount, pc.cullFlags, pc.camPos);
+    inst.position.y = PlacementRootY(pc.ground, slot, inst.position.y);
+    const PlacementProtoRow row = pc.protoTable.Get().rows[draws.x];
 
     bool visible = PlacementInstanceVisible(pc.renderViews, pc.renderViewIndex,
                                             pc.cullFlags, row, pc.camPos, inst);
@@ -76,8 +75,16 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         InterlockedOr(pc.mask.Get().w[slot / PLACEMENT_MASK_BITS],
             1u << (slot % PLACEMENT_MASK_BITS));
+        // The second LOD can have ranges even if the first does not.
+        if (draws.x < PLACEMENT_CROWN_BINS && (row.seasonal.x || draws.z)) {
+            uint tier = PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye);
+            InterlockedMax(pc.bins.Get().v[PLACEMENT_BINS_CROWN_BASE + draws.x], tier);
+            if (draws.z && draws.y < PLACEMENT_CROWN_BINS)
+                InterlockedMax(pc.bins.Get().v[PLACEMENT_BINS_CROWN_BASE + draws.y], tier);
+        }
         uint binCount; // unused by design — the prefix pass reads counts[]
-        InterlockedAdd(pc.bins.Get().v[PLACEMENT_BINS_COUNT_BASE + proto],
-            1u, binCount);
+        InterlockedAdd(pc.bins.Get().v[PLACEMENT_BINS_COUNT_BASE + draws.x], 1u, binCount);
+        if (draws.z)
+            InterlockedAdd(pc.bins.Get().v[PLACEMENT_BINS_COUNT_BASE + draws.y], 1u, binCount);
     }
 }

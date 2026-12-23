@@ -15,6 +15,7 @@ add_library(source_import STATIC
     src/obj_import.cpp
     src/source_scene.cpp
     src/tex_transcode.cpp
+    src/cutout_mips.cpp
     src/material_pack.cpp
     src/asset_export.cpp
     src/tour_world.cpp

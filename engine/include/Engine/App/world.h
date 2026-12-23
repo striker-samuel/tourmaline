@@ -117,7 +117,7 @@ typedef enum IteratorFlagBits {
     // updates and dynamic BVH rebuilds; collapsed mega-mesh nodes keep
     // this flag as well.
     IteratorFlagBit_Static = 1u << 9,
-    // Cutout material (ShadingModel::Masked): alpha-tested draw path.
+    // Alpha-tested draw path, including masked unlit materials.
     // Set alongside Opaque so the masked/solid phase splits in the
     // shadow, prepass and motion passes test one bit instead of
     // fetching the material per node per pass.
@@ -1085,6 +1085,8 @@ struct World {
     uint32_t LodChainLength(uint32_t meshIndex) const;
     std::optional<MeshLocation> ResolveLodMesh(uint32_t meshIndex, uint32_t lodIndex) const;
     tour::StaticMesh* GetLodMesh(uint32_t meshIndex, uint32_t lodIndex);
+    // Low-cost colour passes must skip shadow-only boxes and deferred siblings.
+    const tour::StaticMesh* CoarsestRenderableMesh(uint32_t meshIndex) const;
     void RebuildLodChains();
     // Simplifier error for a chain entry (0 for LOD0, world units).
     // Falls back to 0 when the marker is missing.

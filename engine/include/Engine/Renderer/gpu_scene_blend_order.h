@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <Engine/Core/double_float.h>
 #include <glm/glm.hpp>
 
 #include <array>
@@ -13,7 +14,8 @@ namespace tour::gpu_scene {
 // gpu_scene_blend_order.cs.hlsl. One row per compatible transparent source.
 // Multi-LOD meshes have a narrow per-flight override at geometry.w.
 struct BlendSource {
-    glm::vec4 sphere, center;
+    glm::vec4 sphere; // world-oriented offset from the split instance translation
+    DoubleFloat3 center;
     glm::uvec4 geometry, identity;
 };
 struct BlendLodOverride {
@@ -23,12 +25,13 @@ struct BlendLodOverride {
 struct BlendOrderPush {
     uint64_t sources, lods, inputKeys, outputKeys, ranks, hist, commands, work;
     uint32_t count, shift, phase, pad;
-    glm::vec4 eye;
+    DoubleFloat3 eye;
     std::array<glm::vec4, 6> planes;
 };
-static_assert(sizeof(BlendSource) == 64 && sizeof(BlendLodOverride) == 32);
-static_assert(sizeof(BlendOrderPush) == 192 && offsetof(BlendOrderPush, count) == 64 &&
-              offsetof(BlendOrderPush, planes) == 96);
+static_assert(sizeof(BlendSource) == 80 && offsetof(BlendSource, geometry) == 48 &&
+              sizeof(BlendLodOverride) == 32);
+static_assert(sizeof(BlendOrderPush) == 208 && offsetof(BlendOrderPush, count) == 64 &&
+              offsetof(BlendOrderPush, planes) == 112);
 
 // Two key/index arrays, one local rank per key, 16 histogram counts per
 // block. Align every address so both vector and scalar BDA loads are valid.

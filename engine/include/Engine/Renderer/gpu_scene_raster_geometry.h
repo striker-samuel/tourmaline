@@ -604,19 +604,15 @@ class IndexedGeometryPublisher {
     }();
 };
 
-// Per-view rebase data used by the GPU-scene VS. The renderer's existing
-// absolute VP is translated into the same camera-relative space used by
-// DoubleFloatRelative. Rendering far beyond float camera authority still
-// requires a genuine double-precision camera construction.
+// The main view publishes a translation-free VP and split double eye.
+// Keep the exact raster pair for motion history, including projection jitter.
 class RasterViewPublisher {
   public:
     static constexpr uint32_t Flights = smvk::limits::MaxFramesInFlight;
 
     [[nodiscard]] bool Publish(smvk::ResourceManager& ctx,
                                uint32_t flight,
-                               const glm::mat4& worldViewProjection,
-                               const glm::dvec3& cameraWorld,
-                               float windTime = 0.0f) {
+                               const RasterViewData& view) {
         if (flight >= Flights)
             return false;
         if (buffers_[flight].empty()) {
@@ -626,14 +622,6 @@ class RasterViewPublisher {
             if (buffers_[flight].empty())
                 return false;
         }
-        glm::dmat4 translated(1.0);
-        translated[3] = glm::dvec4(cameraWorld, 1.0);
-        RasterViewData view{};
-        view.relativeViewProjection = glm::mat4(glm::dmat4(worldViewProjection) * translated);
-        view.origin = tour::SplitDoubleFloat(cameraWorld);
-        // Only xyz participate in double-float math. Shadow and previous
-        // views carry their matching animation sample in the same lane.
-        view.origin.high.w = windTime;
         ctx.UploadDataToBuffer(buffers_[flight],
                                &view,
                                sizeof(view),

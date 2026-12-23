@@ -47,10 +47,9 @@ round-trip. Tests: `TourTests` (`TestAudioSource`), `SceneTableTests`.
   0x2xxx, meshes 0x3xxx, sounds 0x4xxx). The generated `project.h`
   carries `namespace sounds { inline constexpr SoundKey bells{...}; }`
   (typed keys — see below).
-- **Pak blobs**: `PakAssetKind::Sound = 11` — raw `.wav` bytes at the
-  original VFS path, the SECOND VFS-addressable kind (with textures):
-  `PakBackend::TryRead` serves them, cross-pak ownership
-  (contentSet/excludeVfs/policing) works identically.
+- **Pak blobs** store raw WAV bytes at the original logical path. Both
+  `PakAssetKind::Sound` and `kCatalogKindSound` are **100** in SMPA.
+  The persistent sound ID remains in the `0x4xxx` range.
 - **The cooked scene** stores **numeric ids, never paths**: the scene
   blob's v18 audio section (`cluster_serializer.cpp`) writes
   `(node, volume, flags, minDist, maxDist, sounds[(u64 soundId, f32
@@ -59,31 +58,36 @@ round-trip. Tests: `TourTests` (`TestAudioSource`), `SceneTableTests`.
   idempotent, first-build-safe). **A non-empty map with an unresolved
   referenced path FAILS the cook** (never silently omit); an empty map
   (bare cooks) stamps 0 = unresolved with a loud runtime warning.
-- Each pak’s `#ids` table stores its sound identities. In the sample project,
-  `runtime.ReadAsset(project::sounds::bells, err)` returns the raw bytes on success.
+- **Lookup** uses the sound row in the owning pak's `#ids` table.
+  Appmanifest v2 lists paks in mount order and selects the entry scene.
+  `runtime.ReadAsset(project::sounds::bells, err)` reads the WAV bytes
+  through the session's content registry.
 
 ## 3. Playback (the scene-aware layer)
 
-`app/src/AudioRuntime.h` — an `IAppElement` over the mixer:
+Use the [audio runtime](../app/src/AudioRuntime.h) with a live emitter.
+If loading the scene here, use the [scene service](project_scenes.md)
+and resolve `bellTowerNode` in the merged world **after** the load.
+This example uses the generated sound key from sample 04.
 
 ```cpp
-// With the sample scene loaded and bellTowerNode resolved in the merged world
 std::string err;
-if (app::PrefetchSound(project::sounds::bells, err)) {
-    auto voice = app::PlaySound(world, bellTowerNode, project::sounds::bells);
-    app::SetAudioSourceVolume(world, bellTowerNode, 0.5f);
-    // Later, when playback should end
-    app::StopSound(voice);
-    app::ReleaseSound(project::sounds::bells);
-}
-app::SetListener(pos, fwd, up); // By default the listener follows the camera.
+if (!app::PrefetchSound(project::sounds::bells, err)) return;
+app::SetAudioSourceVolume(world, bellTowerNode, 0.5f);
+auto voice = app::PlaySound(world, bellTowerNode, project::sounds::bells, 1.0f, &err);
+app::ReleaseSound(project::sounds::bells); // Drop the explicit prefetch pin.
+if (!voice.valid()) return;
+// Keep the handle and call app::StopSound(voice) when playback should end.
 ```
+
+The listener follows the camera by default. Call
+`app::SetListener(pos, fwd, up)` to supply a custom pose.
 
 - **Mixer**: per-voice pan (constant-power, `SetVoiceSpatial(vol,
   pan)`) — all spatial reasoning lives ABOVE the mixer.
-- **Emitter states** are keyed by the STABLE (owning cluster, cluster-local
-  node) pair through `World::clusterMergedNodes` — merged node ids
-  rebuild on every resolve; emitters (and their voices) cannot be confused after a rebuild.
+- **Emitter states** use the owning page and page-local node as their
+  stable key. The runtime looks up the current merged node through
+  `World::pageMergedNodes` after a world rebuild.
   Per frame: linear min→max distance rolloff + right-axis pan against
   the listener, change-detected mixer commands.
 - **Lifecycle**: `playOnLoad` autoplays the first slot once per scene

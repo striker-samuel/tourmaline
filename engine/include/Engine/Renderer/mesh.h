@@ -110,6 +110,7 @@ inline constexpr uint32_t kMaterialFlagClothSheen = 1u << 1; // Order: 1886 velv
 inline constexpr uint32_t kMaterialFlagSkinDualLobe = 1u << 2;
 // COLOR_0 encodes trunk lever, branch flexibility and ecotope. Coverage stays in A.
 inline constexpr uint32_t kMaterialFlagVegetation = 1u << 3;
+inline constexpr uint32_t kMaterialFlagKeepBackfaceNormals = 1u << 4;
 // Receive the sun contact march's visibility (Engine/Rendergraph/
 // contact_shadow.h): off for materials that must not pick it up
 // (mirror-like surfaces, emissive props); the cascade shadow is
@@ -291,6 +292,8 @@ struct MaterialCreateInfo {
     bool clothSheen = false;
     bool skinDualLobe = false;
     bool vegetation = false;
+    // Keep an authored clump normal on both sides of a foliage card.
+    bool keepBackfaceNormals = false;
     // Far-LOD shading program (see ShaderLodPolicy): the farthest
     // cooked level may use the cheap vertex-lit program. DEFAULT
     // OFF — the glTF importer only derives this when the derive
@@ -333,7 +336,9 @@ struct Material {
         return alphaMode == AlphaMode::Blend;
     }
     bool isCutout() const noexcept {
-        return alphaMode == AlphaMode::Mask;
+        // Unlit materials can also be cutouts. Keep the explicit masked
+        // shading model for materials authored directly by engine clients.
+        return alphaMode == AlphaMode::Mask || shadingModel == ShadingModel::Masked;
     }
 
     void rebuildPipeline() {

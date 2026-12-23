@@ -5,6 +5,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/smvk.h>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,13 @@ struct GpuPassTiming {
     std::string name;
     double milliseconds = 0.0;
     bool valid = false;
+};
+
+// Non-owning snapshot of the flight retired by this acquisition. The pass
+// span expires at the next acquire or swapchain recreation.
+struct RetiredGpuTimings {
+    double frameMs = -1.0; // No fresh timestamp pair on this acquisition.
+    std::span<const GpuPassTiming> passes;
 };
 
 // Optional acquire diagnostics. Host wall times include retried acquires.
@@ -96,8 +104,10 @@ class Swapchain {
     // Last retired frame's individually timestamped rendergraph passes,
     // in execution/Optick-scope order. Async work may overlap.
     std::vector<GpuPassTiming> GetGpuPassTimings() const;
-    // Set between frames. Extra timestamps can perturb the workload.
-    void SetDetailedGpuPassTiming(bool enabled);
+    RetiredGpuTimings GetRetiredGpuTimings() const;
+    // Set between frames. Extra timestamps can perturb the workload. Returns
+    // the previous setting so temporary consumers can preserve another recorder.
+    bool SetDetailedGpuPassTiming(bool enabled);
     bool HasGpuTiming() const;
     // GPU stage timings (ms) of the last retired frame — the shadow-path
     // instrumentation for BOTH shadow representations (see GpuStageTimer

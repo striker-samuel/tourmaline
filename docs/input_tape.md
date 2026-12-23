@@ -15,20 +15,20 @@ For cross-agent snapshot recording, the supported front end is
 `toursnapshot input-tape` use the format described here.
 
 
-Record in App against the chosen cooked source:
+Run from the build directory with the Sponza demo installed. Create
+`exports/` before recording. On Linux use `./App` in place of `./App.exe`.
 
 ```sh
-App --project content/game.tapp --input-record exports/walk.tinp
-App --project content/game.tapp --input-replay exports/walk.tinp
+./App.exe --project content/paks/sponza_10.tapp --input-record exports/walk.tinp
+./App.exe --project content/paks/sponza_10.tapp --input-replay exports/walk.tinp
 ```
 
-Alternatively use `--pak content/paks/world.pak`. Both flags accept
-`--input-record=FILE` or `--input-replay=FILE`, but are mutually exclusive.
-A replay terminates automatically after the last recorded simulation tick.
-The paths are relative to the process working directory; **create the output
-directory first**. Existing output paths (and `.tmp` siblings) are refused
-rather than overwritten. A failed recording or truncated replay causes a
-non-zero process exit.
+You can also load a pak with `--pak content/paks/world.pak`. Choose
+either `--input-record` or `--input-replay`. Both accept `--flag=FILE`
+and resolve relative paths from the working directory. Recording refuses
+to overwrite the destination or its `.tmp` sibling. Replay ends after
+the last recorded simulation tick. A failed recording or truncated
+replay causes a nonzero exit.
 
 Frames include every normalized input event seen before the simulation
 update, preserving order, key transitions and repeats, modifier bits, mouse

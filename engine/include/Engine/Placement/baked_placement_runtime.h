@@ -186,7 +186,7 @@ inline constexpr float kBakedReferenceProjection = 935.3074f;
         }
         RenderInstance ri;
         ri.position = pt.position;
-        ri.padRotAlign = 0.0f;
+        ri.rootGrade = 0;
         ri.rotation = glm::vec4(pt.rotation[0], pt.rotation[1], pt.rotation[2], pt.rotation[3]);
         ri.scale = pt.scale;
         ri.prototypeId = pt.renderPrototypeId; // global for now; remapped below

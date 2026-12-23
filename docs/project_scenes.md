@@ -1,25 +1,44 @@
 # ProjectScenes — the runtime scene-instance layer
 
-[`ProjectScenes`](../app/src/ProjectScenes.h) uses [`ProjectRuntime`](../app/src/ProjectRuntime.h) to load, remove, and prefetch scenes by numeric asset ID. Game code can pass generated `project::scenes` keys without knowing pak filenames or cooked scene names.
+[`app::ProjectScenes`](../app/src/ProjectScenes.h) manages scene instances
+and asset pins over a shared [`ProjectRuntime`](../app/src/ProjectRuntime.h).
+Game code selects scenes with numeric IDs or generated `project::scenes`
+keys.
 
-## How the runtime resolves scene IDs
+## Resolving a scene ID
 
-The [v2 manifest](../engine/include/Engine/Asset/appmanifest.h) selects the entry scene and lists the paks in mount order. Each pak stores its asset identities in `#ids`. The runtime combines those records into a registry.
+An appmanifest v2 `.tapp` specifies the entry pak and cooked scene name
+plus the ordered `[paks]` list. Each listed pak must supply its own
+`#ids` table. `ProjectRuntime::Load` discovers these tables in mount order
+and builds the content registry. See the [SMPA format](pak_vnext.md).
 
-[`ResolveSceneTarget`](../app/src/ProjectScenes.cpp) looks up the scene ID and caches the pak, cooked name, and scene index. If the recorded name is absent from the pak, resolution fails. If the record omits the name, the pak must contain exactly one scene. Recook ambiguous or mismatched content.
+`ProjectScenes::ResolveSceneTarget(id, err)` looks up the scene's owning
+pak and `ContentRecord::sceneName`, finds the matching cooked scene with
+`ListPakScenes`, and caches the name and index. A missing named scene
+fails resolution. An empty name is unambiguous only when the pak has
+exactly one scene. Recook a multi-scene pak with missing names.
 
 ## Scene instances
 
-This example assumes an existing `app::ProjectScenes` instance named `scenes`, a project with `Church` and `Crypt` scene keys and a function that returns `bool`.
+For a host with a live world, reuse its runtime and `smvk::OverlayVfs`.
+Here `resources` and `streamer` are pointers to the host's resource manager
+and texture streamer. The scene keys are illustrative.
 
 ```cpp
 std::string err;
-auto church = scenes.LoadScene(world, ctx, streamer, project::scenes::Church, err);
-if (!church) return false;
-auto crypt = scenes.LoadSceneAdditive(world, ctx, streamer, project::scenes::Crypt, err);
-if (!crypt) return false;
-return scenes.RemoveScene(church, world, err);
+app::ProjectSceneRuntimeContext services{runtime, vfs, resources, streamer};
+app::ProjectScenes scenes(services);
+
+auto church = scenes.LoadScene(world, project::scenes::Church, err);
+if (!church || !err.empty()) return; // Report err before continuing.
+auto crypt = scenes.LoadSceneAdditive(world, project::scenes::Crypt, err);
+if (!crypt) return;
+if (!scenes.RemoveScene(church, world, err)) return;
 ```
+
+The service retains the bound pointers. Hosts can also pass them explicitly
+with `LoadScene(world, resources, streamer, sceneId, err)` and the matching
+`LoadSceneAdditive` overload.
 
 - **`SceneHandle`** — 64-bit generational (generation `<<32 | index`,
   generation starts at 1; all-zero = "no scene"). The same shape as
@@ -28,13 +47,14 @@ return scenes.RemoveScene(church, world, err);
   default them to zero. `RemoveScene` bumps the slot's generation —
   stale copies fail validation forever, a freed slot's replacement can
   never be resolved by accident.
-- **`LoadScene`** = REPLACE (unloads every loaded project scene, then
-  loads); **`LoadSceneAdditive`** stacks on top. Both deserialize the
-  pak blob into a NEW registered cluster (`World::LoadClusterFromPak`
-  through the `clusterLoader` seam) and run the apphost's shared
-  `PostLoadTail` (anim attach, cooked static flags, the resolve that
-  folds the cluster into the merged world scene) — an additive scene
-  gets the entry scene's exact treatment.
+- **`LoadScene`** loads the replacement before removing the instances
+  previously loaded by this service. If loading fails, the old instances
+  remain live. If removal fails after a successful load, the method returns
+  the new handle and sets `err`. Check both.
+- **`LoadSceneAdditive`** keeps existing instances. Both load methods
+  register a fresh `tour::WorldPage` through `World::LoadPageFromPak`
+  and run the shared post-load processing for animation, static flags and
+  merging into the world hierarchy.
 - **`RemoveScene`** = `World::UnloadCluster` (the merged scene rebuild
   drops the scene's nodes) + the ownership release (below).
 - The constructor's **adopt-or-open pass**: every manifest pak is
@@ -44,23 +64,21 @@ return scenes.RemoveScene(church, world, err);
   so its reads serve through the SAME image), else preloaded in
   parallel, then mounted in manifest order at priority 10. One pak
   image per archive in memory, whatever opens it first.
-- The pak→cluster step is the public `clusterLoader` seam: the GPU-less
-  tests (`tests/test_pak_host.cpp` `TestProjectScenes`) substitute a
-  hand-built offline cluster; the default runs the real deserialize
-  and refuses a null `ResourceManager` (the engine's GPU-less test
-  convention — `EnsureDynamicCluster`'s).
+- The public `clusterLoader` callback has type `ProjectScenes::PageLoader`.
+  The default loader requires a resource manager. GPU-free tests in
+  [test_pak_host.cpp](../tests/test_pak_host.cpp) supply an offline page.
 
 ## Ownership-aware prefetch
 
-```
-scenes.Prefetch(project::sounds::Bells);   // warm the pak + PIN the id
-scenes.Release(project::sounds::Bells);    // drop the pin
+```cpp
+if (!scenes.Prefetch(project::sounds::bells, err)) return;
+// Keep the pin while the sound is needed.
+scenes.Release(project::sounds::bells);
 ```
 
-- `Prefetch(id)` warms the owning pak (the background preload + CRC
-  open — the expensive half of a first read) and pins the id; scenes
-  additionally resolve + cache their `SceneTarget`. `Release` drops a
-  pin. Pins survive scene removal.
+- `Prefetch(id, err)` opens the owning pak and pins the ID on success.
+  For scenes it also resolves and caches the `SceneTarget`. Each
+  `Release(id)` drops one pin. Pins survive scene removal.
 - **The ownership registry**: a loaded scene OWNS the assets registered
   against it (`SceneAcquireAsset` — scene-aware layers register at
   their discover points; the audio layer registers each scene's sound
@@ -76,16 +94,8 @@ scenes.Release(project::sounds::Bells);    // drop the pin
 
 ## Where it runs
 
-Main/render thread only (the world loading it builds on is
-load-time-only there). The tests run the whole machinery headless in
-CI; every cooked project launch exercises the default cluster loader.
-
-## The entry path
-
-The apphost's `--project` launch (`LoadProjectWorld`) keeps its own
-entry flow — it preloads every pak BEFORE Vulkan init (the startup
-overlap is a feature) and loads the entry scene by the manifest's
-recorded identity. `ProjectScenes` is the layer GAME CODE drives on
-the live world (scene switching, additive level stacking, streaming
-prefetch) — the entry scene loads through it untouched until a host
-opts in.
+Run scene operations on the main/render thread. In a `--project` launch,
+the host starts preloading the paks before Vulkan initialization.
+`LoadProjectWorld` loads the manifest's entry scene separately. Subsequent
+`LoadScene` calls replace only instances tracked by that `ProjectScenes`
+service. The host's independently loaded entry scene stays in the world.

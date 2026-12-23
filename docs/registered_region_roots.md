@@ -1,6 +1,6 @@
 # Registered region roots: transition and target architecture
 
-This branch introduces a **region registry over World::scene**. A region is
+The region registry operates on `World::m_hierarchy`. A region is
 a designated generational node root, not another Scene. The nearest registered
 ancestor determines its node-lifetime ownership boundary. Resource lifetimes
 are independent from that boundary.
@@ -21,7 +21,7 @@ are independent from that boundary.
 
 ## Target invariants
 
-1. One authoritative `World::scene`; no independent cluster-local scene
+1. One authoritative `World::m_hierarchy`; no independent cluster-local scene
    graphs or mirror node identities.
 2. A node's parent is immutable after creation at runtime. The authoring
    editor may change hierarchy within an ownership boundary.
@@ -37,10 +37,10 @@ are independent from that boundary.
 
 The bridge above is NOT the final single-scene architecture. In particular:
 
-- Replace `Cluster::scene` import/resolve and `clusterMergedNodes` with direct,
+- Replace `WorldPage::m_hierarchy` import/resolve and `pageMergedNodes` with direct,
   incremental append/retire of stable world slots. Do not invoke a full
   world-scene rebuild on scene load/unload.
-- Replace `Cluster` resource pools and `retainedClusters` with asset-owner
+- Replace `WorldPage` resource pools and `retainedPages` with asset-owner
   records and independent resource retention, including pak-image pins and
   deferred GPU allocation retirement.
 - Change `ProjectScenes` load/additive/instantiate/remove to allocate

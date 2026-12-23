@@ -24,6 +24,7 @@
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
+#include <Engine/Scene/exposure_profile.h>
 
 namespace {
 
@@ -88,18 +89,39 @@ int main() {
                       "cloud varies across each axis and wraps without a discontinuity");
             }
         }
-        Check(tour::snow::AlpineWeight(0, 4000) == 0 && tour::snow::AlpineWeight(1650, 1200) == 0 &&
+        Check(tour::snow::AlpineWeight(0, 4000) == 0 && tour::snow::AlpineWeight(1650, 1050) == 0 &&
+                  tour::snow::AlpineWeight(1650, 1200) > 0 &&
                   tour::snow::AlpineWeight(1650, 1500) > 0 &&
                   tour::snow::AlpineWeight(1650, 1770) == 1,
               "alpine cover fades below the cliff and leaves lowland grass clear");
+        Check(tour::snow::CrownLitter(29.f / 255.f, 128.f / 255.f) &&
+                  !tour::snow::CrownLitter(17.f / 255.f, 128.f / 255.f) &&
+                  !tour::snow::CrownLitter(29.f / 255.f, 0.f),
+              "litter and needle beds carry separate tags");
+        Check(tour::snow::CrownSnowSolid(0.f, -16.f) && !tour::snow::CrownSnowSolid(1.f, -16.f) &&
+                  !tour::snow::CrownSnowSolid(0.f, .25f) && !tour::snow::CrownSnowSolid(0.f, -8.f),
+              "only the joint snow tag selects a branch load");
+        const auto load = tour::snow::CrownSnowLoad;
+        Check(load(0.f, 1.f) == 0.f && load(1.f, 0.f) == 1.f && load(.60f, 0.f) >= .49f &&
+                  load(.45f, .8f) > load(.45f, .2f) && load(.75f, .2f) > load(.45f, .2f),
+              "clumps grow first in sheltered pockets and clear completely below the snow line");
+        const auto cap = tour::snow::CrownSnowCover;
+        Check(cap(0, 1, 1, 1, 1) == 0 && cap(1, -1, 1, 1, 1) == 0 && cap(1, 0, 0, 1, 1) == 0 &&
+                  cap(1, 1, 0, 0, 1) > .8f && cap(1, 0, 1, 1, 1) > cap(1, 0, 1, 0, 1) &&
+                  cap(1, 1, 1, 1, 1) > cap(1, 1, 1, 1, .2f),
+              "snow sits on open sprays and root ledges, leaving undersides and upright bark bare");
         Check(std::abs(tour::snow::PowderDepth(1650, 2500) - 1.27f) < 1e-5f &&
                   std::abs(tour::snow::PowderDepth(1650, 4200) - .98f) < 1e-5f &&
                   tour::snow::PowderDepth(1650, 3700) > tour::snow::PowderDepth(1650, 4200),
               "sheltered powder is thicker and fits signed track centimetres");
-        Check(tour::snow::TerrainSnowCover(1650, 2500, .50f) == 1 &&
-                  tour::snow::TerrainSnowCover(1650, 2500, .10f) == 0 &&
-                  tour::snow::TerrainSnowCover(1650, 4100, .50f) < .6f,
-              "sheltered slopes retain snow while vertical faces and summit stay exposed");
+        Check(
+            tour::snow::TerrainSnowCover(1650, 2500, .50f) == 1 &&
+                tour::snow::TerrainSnowCover(1650, 2500, .10f) == 0 &&
+                tour::snow::TerrainSnowCover(1650, 2500, .32f) > .75f &&
+                tour::snow::TerrainSnowCover(1650, 4100, .32f) < .5f &&
+                tour::snow::TerrainSnowCover(1650, 4100, .50f) > .9f &&
+                tour::snow::TerrainSnowCover(1650, 4100, .10f) == 0,
+            "cliff shelves hold snow, with more exposed rock at the summit and on vertical walls");
     }
     {
         auto field = MakeField(.0f);
@@ -560,13 +582,19 @@ int main() {
         const std::string guid(32, 'b');
         const auto definition = nlohmann::json::parse(R"({
             "version":2, "waterLevel":29, "startHour":5.95, "daySeconds":312,
-            "moonIntensity":7500,
+            "moonIntensity":7500, "exposureHighlightKey":0.725,
+            "daylightHorizon":[0.5,0.75,1],
             "atmosphereScale":{"heightScale":2,"referenceY":100,"distanceScale":1.5},
             "ssr":true,"ssgi":true,"diffuseProbes":true,
-            "weather":{"ecotopes":{"cliff":{"profile":"heavyStorm","temperatureC":4,"fogDensityScale":0.2,"sunScatterScale":0.5},"dunes":{"temperatureC":38}},
+            "weather":{"ecotopes":{"cliff":{"profile":"heavyStorm","temperatureC":4,"fogDensityScale":0.2,"sunScatterScale":0.5},"dunes":{"temperatureC":38,"openSunScatterScale":0.2,"openFogDensityScale":0.4,"daylightIblScale":3}},
+                       "clearAirZones":[
+                            {"center":[20,2,-10],"radii":[40,20,60],"fogScale":0.2,"aerialScale":0.3},
+                            {"center":[20,2,-10],"radii":[20,10,30],"fogScale":0.6,"aerialScale":0.4}],
                        "heatPixels":4,"lapseRate":10,"nightCooling":8},
             "ecotopes":{"dunes":{"assets":"sand","mask":"heath"},"cliff":{"assets":"powder","mask":"snow"}},
-            "assetPalettes":{"powder":{"snowLine":1650},"sand":{}},
+            "assetPalettes":{"powder":{"snowLine":1650,
+                "materials":{"water":"38a1b5,1.0","shallows":"95dab5,0.5"}},
+                "sand":{"materials":{"water":"247582,1.0"}}},
             "clouds":{"coverage":[[0,128],[255,128]],"convection":[[255,0],[128,0]]},
             "wind":{"grid":[[[0,5],[0,5]],[[0,5],[0,5]]]},
             "procedurals":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]})");
@@ -575,8 +603,10 @@ int main() {
             return tour::ProceduralGraph::Read(nlohmann::json::parse(R"({
                 "version":1,"nodes":[
                     {"id":1,"type":"WaveSpray","xy":[0,0],"values":{"rate":450,"swell":1.75}},
-                    {"id":2,"type":"GpuSprites","xy":[200,0]}],
-                "links":[[1,1,2,"source"]]})"));
+                    {"id":2,"type":"GpuSprites","xy":[200,0]},
+                    {"id":3,"type":"RiverSpray","values":{"radius":92,"rate":546}},
+                    {"id":4,"type":"GpuLitSprites"}],
+                "links":[[1,1,2,"source"],[2,3,4,"source"]]})"));
         });
         tour::PakWriter writer;
         Check(writer.AddBlob(tour::PakAssetKind::Terrain, Fx::Blob, bytes), "effects.write");
@@ -584,6 +614,218 @@ int main() {
         std::string error;
         auto pak = tour::PakReader::Open(image, error);
         auto fx = Fx::Decode(pak->Payload(*pak->Find(tour::PakAssetKind::Terrain, Fx::Blob)));
+        {
+            // 256 distinct local programs. One shared graph straddles the
+            // negative and positive tiles, and another comes from the biome.
+            using Json = nlohmann::json;
+            auto library = definition;
+            library.erase("procedurals");
+            const auto ambient = tour::ProceduralGraph::Read(Json::parse(R"({
+                "version":1,"nodes":[
+                    {"id":1,"type":"CameraBox","values":{"rate":32,"life":1}},
+                    {"id":2,"type":"GpuLitSprites"}],"links":[[1,1,2,"source"]]})"));
+            auto uid = [](int i) {
+                std::string s = std::to_string(i);
+                return std::string(32 - s.size(), '0') + s;
+            };
+            library["effectPalette"] = "sky";
+            library["assetPalettes"]["sand"]["effectPalette"] = "dune";
+            auto& palettes = library["effectPalettes"];
+            palettes["sky"] = Json::array({uid(1)});
+            palettes["dune"] = Json::array({uid(2)});
+            palettes["unused"] = Json::array({uid(3)});
+            auto& tiles = library["effectTiles"];
+            tiles["size"] = 256;
+            tiles["blend"] = 16;
+            for (int i = 0; i < 256; ++i) {
+                const auto name = std::to_string(i);
+                palettes[name] = Json::array({uid(4), uid(5 + i)});
+                tiles["tiles"].push_back({{"x", i - 1}, {"z", -1}, {"palette", name}});
+            }
+            size_t calls = 0;
+            auto resolve = [&](const std::string&) {
+                ++calls;
+                return ambient;
+            };
+            auto test = Fx::Decode(Fx::Encode(library, resolve));
+            Check(test.palettes.tiles.size() == 256 && test.palettes.assets.size() == 259 &&
+                      calls == 259,
+                  "effects.sparse-palette-dedup-and-skip-unused");
+            tour::ProceduralFrame sample;
+            tour::EffectEmitters playback;
+            auto at = [&](float x, float heath) {
+                sample.Clear();
+                playback.Append(
+                    test.palettes, {0, heath, 0, 0}, {{x, 0.f, -64.f}, {}}, .02f, sample);
+            };
+            auto active = [&] {
+                return std::count_if(sample.Emitters().begin(),
+                                     sample.Emitters().end(),
+                                     [](const auto& e) { return e.life.z > 0; });
+            };
+            at(-64, 0);
+            Check(active() == 3 && sample.sprites[2].life.z == 32, "effects.negative-tile");
+            const auto oldId = sample.sprites[2].tail.x;
+            at(0, .25f);
+            Check(active() == 5 && sample.sprites[0].life.z == 32 &&
+                      sample.sprites[1].life.z == 32 && sample.sprites[2].life.z == 16 &&
+                      sample.sprites[3].life.z == 16 && sample.sprites[4].life.z == 8,
+                  "effects.weighted-ecotope-and-tile-boundary");
+            at(128, 0);
+            Check(active() == 3 && sample.sprites[2].life.z == 0 &&
+                      sample.sprites[2].tail.x == oldId && sample.sprites[3].life.z == 32,
+                  "effects.stable-live-tail-and-shared-asset");
+            at(256 * 260.f, 0);
+            Check(active() == 1, "effects.no-tile-no-local-emission");
+            // A changing habitat rank must not redirect a pending leaf
+            // request to another emitter or change either generation.
+            {
+                auto crossing = definition;
+                crossing.erase("procedurals");
+                crossing["assetPalettes"]["sand"]["effectPalette"] = "bank";
+                crossing["assetPalettes"]["powder"]["effectPalette"] = "slope";
+                crossing["effectPalettes"]["bank"] = Json::array({uid(1)});
+                crossing["effectPalettes"]["slope"] = Json::array({uid(2)});
+                auto canopy = tour::ProceduralGraph::Read(Json::parse(R"({
+                    "version":1,"nodes":[
+                        {"id":1,"type":"TerrainDrift","values":{"rate":12,"height":3,"speciesMask":7}},
+                        {"id":2,"type":"GpuLeaves"}],"links":[[1,1,2,"source"]]})"));
+                auto pair = Fx::Read(crossing, [&](const std::string& id) {
+                    return id == uid(1) ? canopy : ambient;
+                });
+                tour::EffectEmitters slots;
+                auto update = [&](float bank) {
+                    sample.Clear();
+                    slots.Append(pair.palettes, {0, bank, 0, 1 - bank}, {}, .02f, sample);
+                    sample.ResolveCanopy([](auto mask, auto, auto, auto& root) {
+                        root = glm::vec3(3, 5, 7);
+                        return mask == 7;
+                    });
+                    Check(sample.sprites[0].position.y == 8 &&
+                              sample.sprites[0].life.z == 12 * bank &&
+                              sample.sprites[1].position.y == 0 &&
+                              sample.sprites[1].life.z == 32 * (1 - bank),
+                          "effects.canopy-stays-on-tree-when-weights-cross");
+                };
+                update(.75f);
+                const auto leaf = sample.sprites[0].tail.x, weather = sample.sprites[1].tail.x;
+                update(.25f);
+                Check(leaf != weather && sample.sprites[0].tail.x == leaf &&
+                          sample.sprites[1].tail.x == weather,
+                      "effects.rank-change-preserves-emitter-generations");
+            }
+            for (int i = 0; i < 40; ++i)
+                palettes["sky"].push_back({{"guid", uid(1000 + i)}, {"priority", i + 1}});
+            auto full = Fx::Read(library, resolve);
+            sample.Clear();
+            playback = {};
+            playback.Append(full.palettes, {}, {}, .02f, sample);
+            Check(active() == tour::ProceduralProgram::MaxSprites,
+                  "effects.palette-overflow-bounded-to-live-budget");
+            for (int i = 0; i < 5; ++i) {
+                auto bad = library;
+                switch (i) {
+                case 0:
+                    bad["effectPalette"] = "no such palette";
+                    break;
+                case 1:
+                    bad["effectTiles"]["blend"] = 130;
+                    break;
+                case 2:
+                    bad["effectTiles"]["tiles"][1]["x"] = -1;
+                    break;
+                case 3:
+                    bad["effectPalettes"]["sky"].push_back(uid(1));
+                    break;
+                case 4:
+                    bad["effectTiles"]["tiles"][0]["ecotope"] = "missing";
+                    break;
+                }
+                bool rejected = false;
+                try {
+                    Fx::Read(bad, resolve);
+                } catch (const std::runtime_error&) {
+                    rejected = true;
+                }
+                Check(rejected, "effects.reject-invalid-palette");
+            }
+        }
+        {
+            auto definitionWithAccent = definition;
+            definitionWithAccent.erase("procedurals");
+            const auto row = nlohmann::json::parse(
+                R"({"prototype":7,"standMin":72,"standMax":94,"gain":[4,0,4]})");
+            definitionWithAccent["canopyPalette"] = nlohmann::json::array({row});
+            const auto tinted = Fx::Read(definitionWithAccent, {});
+            Check(tinted.canopyPalette[0] == 0 && tinted.canopyPalette[7] == 0x5e48f81fu,
+                  "effects.pack-stand-range-and-rgb565");
+            for (auto key : {"prototype", "standMin", "standMax", "gain", "duplicate"}) {
+                auto invalid = definitionWithAccent;
+                auto& table = invalid["canopyPalette"];
+                auto& entry = table[0];
+                if (std::string_view(key) == "duplicate")
+                    table.push_back(row);
+                else if (std::string_view(key) == "gain")
+                    entry[key] = {0, 5, 0};
+                else
+                    entry[key] = 256;
+                bool rejected = false;
+                try {
+                    Fx::Read(invalid, {});
+                } catch (const std::runtime_error&) {
+                    rejected = true;
+                }
+                Check(rejected, "effects.reject-invalid-canopy-accent");
+            }
+        }
+        {
+            const glm::vec3 sky(.25f, .5f, 1.f), horizon(.5f, .75f, 1.f);
+            tour::daynight::Lighting clock{};
+            Check(Fx{}.SkyHorizon(sky, clock) == sky && fx.SkyHorizon(sky, clock) == horizon,
+                  "effects.horizon-roundtrip-and-default");
+            clock.active = true;
+            clock.daylight = .5f;
+            Check(fx.SkyHorizon(sky, clock) == .5f * (sky + horizon),
+                  "effects.horizon-partial-day");
+            clock.twilight = 1.f;
+            Check(fx.SkyHorizon(sky, clock) == sky, "effects.preserve-sunset");
+            clock.twilight = clock.daylight = 0.f;
+            Check(fx.SkyHorizon(sky, clock) == sky, "effects.preserve-moonlight");
+        }
+        Check(fx.exposureHighlightKey == .725f && Fx{}.exposureHighlightKey == 0.f,
+              "effects.highlight-key-roundtrip-and-default");
+        {
+            std::array<uint32_t, 64> bins{};
+            const float step = 22.f / 63.f;
+            const float lo = -10.f + step * tour::exposure::HighlightBins;
+            const auto lum = [&](int bin) { return std::exp2(lo + step * (float(bin) + .5f)); };
+            const auto bias = [&](float body, float key) {
+                return tour::exposure::HighlightBias(
+                    bins, 100, lo, lo + 22.f, body, .18f, .45f, key);
+            };
+            bins[49] = 62;
+            bins[56] = 38;
+            Check(bias(lum(49), 0.f) == .45f, "effects.disabled-highlight-preserves-bias");
+            const auto target = [&](float body) {
+                return .18f * std::exp2(bias(body, .725f)) / body;
+            };
+            Check(std::abs(target(lum(49)) * lum(56) - .725f) < .0001f,
+                  "effects.broad-snow-controls-exposure");
+            bins[49] = 95;
+            bins[56] = 0;
+            bins[63] = 5;
+            Check(bias(lum(49), .725f) == .45f, "effects.ignore-small-glints");
+            bins.fill(0);
+            bins[49] = 80;
+            bins[60] = 20;
+            const float upper = std::exp2(lo + step * (49.5f * .4f + 60.5f * .6f));
+            Check(std::abs(target(lum(49)) * upper - .725f) < .0001f,
+                  "effects.fractional-highlight-bins");
+            bins.fill(0);
+            bins[54] = 100;
+            Check(std::abs(target(lum(54)) * lum(52) - .18f * std::exp2(.45f)) < .0001f,
+                  "effects.high-key-scene-preserves-old-white-point");
+        }
         Check(fx.cloud && fx.cloud->coverage == std::vector<uint8_t>{0, 128, 255, 128} &&
                   fx.cloud->convection == std::vector<uint8_t>{255, 0, 128, 0},
               "effects.cloud-coverage-and-convection-roundtrip");
@@ -591,17 +833,92 @@ int main() {
               "effects.weather-roundtrip");
         Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Alpine] == 1.f,
               "effects.alpine-weight");
+        tour::worldchannels::WorldPalette palette;
+        fx.ecotopes.ApplyMaterials(palette);
+        Check(fx.ecotopes.alpineWater == 0x40b5a138u && fx.ecotopes.alpineShallows == 0x40b5da95u &&
+                  palette.words[4] == 0x40827524u,
+              "effects.independent-alpine-and-heath-water");
         Check(fx.weather.has_value(), "effects.weather-present");
         tour::worldchannels::WeatherChannel weather(1, 100, 256, fx.weather.value());
         auto air = fx.atmosphere;
         Check(air.distanceScale == 1.5f && air.referenceY == 100 && air.heightScale == 2,
               "effects.atmosphere-scale-cooked");
+        using tour::worldchannels::WeatherState;
+        const auto shower = weather.Sample({0, 1, 0, 0}, 1, 600, air, -1, 0, WeatherState::Storm);
+        const auto heavy =
+            weather.Sample({0, 1, 0, 0}, 1, 600, air, -1, 0, WeatherState::HeavyStorm);
+        const auto cold =
+            weather.Sample({0, 0, 0, 1}, 1, 2600, air, -1, 0, WeatherState::HeavyStorm);
+        Check(Near(shower.Rain(), .55f * .55f) && heavy.Rain() == 1 && cold.Rain() == 0 &&
+                  weather.Sample({0, 1, 0, 0}, 1, 600, air).Rain() == 0,
+              "weather.rain-respects-profile-and-freezing");
+        const auto openingAt = [&](glm::vec3 eye, WeatherState state = WeatherState::Clear) {
+            return weather.Sample({0, 1, 0, 0}, 1, 600, air, -1, 0, state, 1.f, eye);
+        };
+        const glm::vec3 shore(20, 2, -10);
+        const auto inside = openingAt(shore);
+        const auto edge = openingAt({53.6f, 2, -10});
+        const auto above = openingAt({20, 22, -10});
+        const auto rain = openingAt(shore, WeatherState::HeavyStorm);
+        Check(Near(inside.fogDensityScale, .2f) && Near(inside.aerialScale, .3f) &&
+                  Near(inside.temperatureC, shower.temperatureC),
+              "weather.clear-air-overlap-and-altitude");
+        Check(Near(edge.fogDensityScale, .6f) && Near(edge.aerialScale, .65f) &&
+                  Near(above.fogDensityScale, 1.f) && Near(above.aerialScale, 1.f),
+              "weather.clear-air-feather-and-height");
+        Check(Near(rain.fogDensityScale, 1.f) && Near(rain.aerialScale, 1.f) &&
+                  Near(rain.extinction, heavy.extinction) && Near(heavy.aerialScale, 1.f),
+              "weather.storm-restores-fog-and-absent-position-is-neutral");
+        for (int i = 0; i < 4; ++i) {
+            auto bad = definition.at("weather");
+            auto& zone = bad["clearAirZones"][0];
+            if (i == 0)
+                zone["radii"][1] = 0;
+            if (i == 1)
+                zone["center"] = {1, 2};
+            if (i == 2)
+                zone["aerialScale"] = 1.1;
+            if (i == 3)
+                zone["extra"] = 1;
+            bool rejected = false;
+            try {
+                tour::worldchannels::WeatherProfile::Read(bad, fx.ecotopes);
+            } catch (const std::runtime_error&) {
+                rejected = true;
+            }
+            Check(rejected, "weather.invalid-clear-air-zone");
+        }
         const auto mixed = weather.Sample({0, .5f, 0, .5f}, 1, 600, air);
         Check(mixed.state == tour::worldchannels::WeatherState::Storm && mixed.storm == .55f &&
                   Near(mixed.temperatureC, 11.f) && mixed.extinction > 0 && mixed.windScale > 1,
               "effects.ecotope-temperature-and-vertical-scale");
         Check(Near(mixed.fogDensityScale, .6f) && Near(mixed.sunScatterScale, .75f),
               "effects.ecotope-shaft-blend");
+        Check(Near(mixed.iblScale, 2.f) && Near(cold.iblScale, 1.f) && Near(shower.iblScale, 3.f) &&
+                  Near(weather.Sample({0, 1, 0, 0}, .25f, 600, air).iblScale, 1.5f),
+              "effects.ecotope-ibl-default-blend-and-twilight");
+        for (float invalid : {-.1f, 4.1f}) {
+            auto bad = definition.at("weather");
+            bad["ecotopes"]["dunes"]["daylightIblScale"] = invalid;
+            bool rejected = false;
+            try {
+                tour::worldchannels::WeatherProfile::Read(bad, fx.ecotopes);
+            } catch (const std::runtime_error&) {
+                rejected = true;
+            }
+            Check(rejected, "effects.invalid-daylight-ibl");
+        }
+        const auto opening = [&](float cover) {
+            return weather.Sample({0, .5f, 0, .5f}, 1, 600, air, -1, 0, std::nullopt, cover);
+        };
+        Check(Near(opening(0.f).sunScatterScale, .35f) &&
+                  Near(opening(.1725f).sunScatterScale, .55f) &&
+                  Near(opening(.5f).sunScatterScale, mixed.sunScatterScale) &&
+                  Near(opening(0.f).fogDensityScale, .30f) &&
+                  Near(opening(.1725f).fogDensityScale, .45f) &&
+                  Near(opening(.5f).fogDensityScale, mixed.fogDensityScale) &&
+                  opening(0.f).state == mixed.state,
+              "weather.open-scatter-blends-with-canopy");
         const auto summit = weather.Sample({0, 0, 0, 1}, 1, 600, air);
         const auto moving = weather.Sample({0, 0, 0, 1}, 1, 600, air, 0.f, .2f);
         Check(summit.storm == 1.f && moving.state == summit.state && moving.storm > 0 &&
@@ -609,6 +926,7 @@ int main() {
                   fx.diffuseProbes.value(),
               "effects.fixed-bake-and-weather-transition");
         auto night = weather.Sample({0, 1, 0, 0}, 0, 100, air);
+        Check(night.iblScale == 1.f, "effects.moonlight-independent-of-daylight-ibl");
         Check(night.heatPixels == 0 && night.temperatureC == 30 &&
                   weather.Sample({0, 1, 0, 0}, 1, 100, air).heatPixels == 4 &&
                   weather.Sample({0, 1, 0, 0}, 1, 750, air).heatPixels == 0,
@@ -631,10 +949,189 @@ int main() {
         const auto& binding = fx.ecotopes.procedurals.at(0);
         tour::ProceduralFrame frame;
         Check(binding.guid == guid && frame.Append(binding.program, {}, {}, {}) &&
-                  frame.spriteCount == 1 && frame.sprites[0].life.z == 450 &&
-                  frame.sprites[0].life.w == smvk::kParticleShape_Shore,
+                  frame.spriteCount == 2 && frame.sprites[0].life.z == 450 &&
+                  frame.sprites[0].life.w == smvk::kParticleShape_Shore &&
+                  frame.sprites[0].fade.w == 0 && frame.surfaces.foamCount == 0,
               "effects.standalone-gpu-shore-emitter");
+        Check(frame.sprites[1].life.w == smvk::kParticleShape_Rapid &&
+                  frame.sprites[1].life.z == 546 && frame.sprites[1].position.w == 92 &&
+                  frame.sprites[1].fade.w == 0 &&
+                  frame.sprites[1].tail.y == smvk::kParticleRender_Powder,
+              "effects.river-crest-spray-no-camera-wrap");
         Check(frame.Waves().y == 1.75f, "effects.wave-surface-parameters");
+        {
+            using Program = tour::ProceduralProgram;
+            tour::ProceduralFrame full;
+            for (size_t i = 0; i < Program::MaxSprites / 2; ++i)
+                Check(full.Append(binding.program, {}, {}, {}), "effects.reserve-sprite-pair");
+            Check(full.spriteCount == Program::MaxSprites && full.spriteCount > 16 &&
+                      full.spriteCount + Program::ReservedSprites ==
+                          smvk::ParticlesDesc{}.maxEmitters &&
+                      !full.Append(binding.program, {}, {}, {}) &&
+                      full.spriteCount == Program::MaxSprites &&
+                      full.sprites.back().life.w == smvk::kParticleShape_Rapid,
+                  "effects.reject-excess-sprites-keep-gameplay-slots");
+        }
+        {
+            // A separate artist-authored graph controls the moving lip.
+            // Its speed is independent of the deep ocean WaveSpray inputs.
+            auto graph = tour::ProceduralGraph::Read(nlohmann::json::parse(R"({
+                "version":1,"nodes":[
+                    {"id":1,"type":"Shoreline","values":{"density":0.5,"heath":0.75,"wind":0.25}},
+                    {"id":2,"type":"FoamRibbon","values":{"width":11,"variation":0.125,"opacity":0.875}},
+                    {"id":3,"type":"Time"}],
+                "links":[[1,1,2,"source"],[2,3,2,"speed"]]})"));
+            const auto beach =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(graph.Write()));
+            tour::ProceduralFrame::Site site{};
+            site.inputs.seconds = .625f;
+            site.inputs.weight = 0.f;
+            Check(frame.Append(beach, site, {}, {}, 1) && frame.surfaces.foamCount == 1 &&
+                      frame.spriteCount == 2 && frame.Waves().x == 1.f,
+                  "effects.shore-joins-separate-ribbon-no-extra-emitter");
+            const auto& layer = frame.surfaces.foam[0];
+            Check(layer.shape == glm::vec4(11.f, .125f, .625f, .875f) && layer.weights.y == .375f &&
+                      layer.channels.z == .25f && layer.channels.w == 1.f,
+                  "effects.shore-ribbon-speed-and-local-ecotope");
+        }
+        auto detail = nlohmann::json::parse(R"({"version":1,"nodes":[
+            {"id":1,"type":"TerrainScatter","values":{"density":0.015625}},
+            {"id":2,"type":"GpuMeshInstances","values":{"riverBankBoost":4},
+            "mesh":{"positions":[[0,0,0],[1,0,0],[0,0,1]],"indices":[0,2,1],
+            "terrainMaterial":3}}],"links":[[1,1,2,"source"]]})");
+        {
+            auto foliage = detail;
+            auto& sink = foliage["nodes"][1];
+            sink.erase("mesh");
+            sink["type"] = "GroundCards";
+            sink["values"] = {{"length", .125f},
+                              {"widthRatio", .75f},
+                              {"curl", .125f},
+                              {"patchiness", .875f},
+                              {"tintVariation", .5f},
+                              {"floor", 127},
+                              {"ceiling", 870},
+                              {"siteSeed", 91}};
+            const auto paper = tour::ProceduralGraph::Read(foliage).Write();
+            const auto program =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(paper));
+            tour::ProceduralFrame site;
+            Check(site.Append(program, {}, {}, {}, 1) && site.surfaces.Valid() &&
+                      site.surfaces.meshCount == 1,
+                  "effects.folded-cutout-roundtrip");
+            const auto& card = site.surfaces.meshes[0];
+            Check(card.layer.GroundCards() && !card.geometry && card.patchiness == .875f &&
+                      card.floor == 127 && card.layer.channels.w == 1.f && card.siteSeed == 91 &&
+                      card.layer.shape == glm::vec4(.125f, .75f, .125f, 870.f) &&
+                      card.layer.tint.w == -1.5f && card.layer.CandidatesPerBatch() == 1,
+                  "effects.ground-cards-retain-size-fold-palette");
+            site.surfaces.meshes[0].layer.tint.w = -2.01f;
+            Check(!site.surfaces.Valid(), "effects.reject-excess-card-variation");
+        }
+        auto serialized = tour::ProceduralGraph::Read(detail).Write();
+        const auto rocks =
+            tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(serialized));
+        Check(rocks.MeshCount() == 1 && rocks.Routes().front().mesh &&
+                  rocks.Routes().front().mesh->terrainMaterial == 3,
+              "effects.scattered-rock-material-round-trip");
+        {
+            tour::ProceduralGraph::MeshData patch;
+            patch.positions = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, -.5f, -1}, {0, 1, 0}};
+            patch.indices = {0, 2, 1, 0, 1, 3, 0, 1, 4};
+            Check(patch.Compile()->vertices[0].normal.z == 0.f,
+                  "scatter.untinted-mesh-keeps-facets");
+            patch.terrainMaterial = 3;
+            const auto v = patch.Compile()->vertices;
+            Check(v.size() == 9 && v[0].normal.z < -.1f && v[0].normal.y > .9f &&
+                      v[1].normal.z == 0.f && v[6].normal.z == 1.f && v[6].normal.y == 0.f,
+                  "scatter.blend-shared-slope-preserve-crease");
+            patch.positions.push_back(patch.positions[0]);
+            patch.indices[3] = 5;
+            Check(patch.Compile()->vertices[0].normal.z == 0.f, "scatter.preserve-split-normal");
+        }
+        const auto evaluated = rocks.Evaluate({});
+        Check(evaluated.outputs[0].surface.shape.z == 4.f &&
+                  evaluated.outputs[0].surface.CandidatesPerBatch() == 5,
+              "effects.bank-deposit-candidate-budget");
+        Check(evaluated.outputs[0].surface.tint.w == 1.f, "effects.rigid-mesh-default-shape");
+        Check(evaluated.outputs[0].roadDeposit == 0.f, "effects.road-deposit-default-off");
+        {
+            auto recolored = detail;
+            auto& renderer = recolored["nodes"][1];
+            renderer["values"]["red"] = .34;
+            renderer["values"]["scale"] = 1.77;
+            const auto stable =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(recolored));
+            Check(stable.Evaluate({}).outputs[0].siteSeed == evaluated.outputs[0].siteSeed,
+                  "scatter.stable-site-after-color-and-size-edits");
+            renderer.erase("mesh");
+            renderer["values"]["siteSeed"] = 0;
+            const auto cards =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(recolored));
+            Check(cards.Evaluate({}).outputs[0].siteSeed == 0, "scatter.zero-is-an-explicit-seed");
+        }
+        {
+            auto varied = detail;
+            varied["nodes"][1]["values"]["shapeVariation"] = .625;
+            varied["nodes"][1]["values"]["roadDeposit"] = 1.;
+            varied["nodes"][1]["values"]["siteSeed"] = 16777215;
+            const auto doc = tour::ProceduralGraph::Read(varied).Write();
+            const auto program = tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(doc));
+            tour::ProceduralFrame site;
+            Check(site.Append(program, {}, {}, {}) && site.surfaces.Valid() &&
+                      site.surfaces.meshes[0].siteSeed == 0xffffffu &&
+                      site.surfaces.meshes[0].layer.tint.w == 1.625f &&
+                      site.surfaces.meshes[0].layer.channels.w == 4.5f &&
+                      site.surfaces.meshes[0].layer.CandidatesPerBatch() == 5,
+                  "effects.rigid-site-variation-preserves-budget");
+            for (unsigned slot = 0; slot < 4; ++slot) {
+                tour::ProceduralFrame paletteSite;
+                Check(paletteSite.Append(program, {}, {}, {}, slot) &&
+                          paletteSite.surfaces.meshes[0].layer.channels.w == float(slot) + .5f,
+                      "effects.full-road-deposit-preserves-palette");
+            }
+            varied["nodes"][1]["values"]["shoreBoost"] = 25.13;
+            const auto beach = tour::ProceduralGraph::Read(varied).Write();
+            const auto coast = tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(beach));
+            for (unsigned slot = 0; slot <= 4; ++slot) {
+                tour::ProceduralFrame shore;
+                Check(shore.Append(coast, {}, {}, {}, slot), "effects.shore-deposit-append");
+                auto layer = shore.surfaces.meshes[0].layer;
+                Check(layer.ShoreBoost() == 25.25f && layer.CandidatesPerBatch() == 27 &&
+                          (uint32_t(layer.channels.w) & 7u) == slot,
+                      "effects.shore-deposit-budget-preserves-slot");
+                layer.ClearShoreBoost();
+                Check(layer.channels.w == float(slot) + .5f && layer.CandidatesPerBatch() == 5,
+                      "effects.inland-deposit-retains-road-and-river");
+            }
+            varied["nodes"][1]["values"]["meadowPockets"] = .8;
+            const auto inland = tour::ProceduralGraph::Read(varied).Write();
+            const auto patches =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(inland));
+            tour::ProceduralFrame patch;
+            Check(patch.Append(patches, {}, {}, {}, 1), "effects.meadow-pocket-append");
+            auto stones = patch.surfaces.meshes[0].layer;
+            Check(stones.ShoreBoost() == 25.25f && stones.CandidatesPerBatch() == 27,
+                  "effects.meadow-pockets-preserve-shore-budget");
+            stones.ClearShoreBoost();
+            Check(stones.channels.w == 12.f * 2048.f + 1.5f && stones.CandidatesPerBatch() == 5,
+                  "effects.meadow-pockets-preserve-slot-road-and-river");
+            auto& shape = site.surfaces.meshes[0].layer.tint.w;
+            shape = 2.01f;
+            Check(!site.surfaces.Valid(), "effects.reject-excess-variation");
+            shape = 0.f;
+            Check(!site.surfaces.Valid(), "effects.reject-tuft-with-rigid-geometry");
+        }
+        for (auto value : nlohmann::json::array({-1, 1.5, 4})) {
+            detail["nodes"][1]["mesh"]["terrainMaterial"] = value;
+            bool rejected = false;
+            try {
+                (void)tour::ProceduralGraph::Read(detail);
+            } catch (const std::exception&) {
+                rejected = true;
+            }
+            Check(rejected, "effects.invalid-detail-material");
+        }
         const auto flurries = tour::ProceduralProgram::Compile(
             tour::ProceduralGraph::Read(nlohmann::json::parse(R"({"version":1,"nodes":[
             {"id":1,"type":"Storm"},{"id":2,"type":"Heat"},{"id":3,"type":"CameraBox"},
@@ -650,6 +1147,108 @@ int main() {
               "effects.weather-graph-inputs-and-lit-response");
         const auto graphPath = std::filesystem::path(__FILE__).parent_path().parent_path() /
                                "tools/procedurals/alpine.procedural";
+        {
+            const auto graph =
+                tour::ProceduralGraph::Load(graphPath.parent_path() / "breakers.procedural");
+            const auto surf =
+                tour::ProceduralProgram::Compile(tour::ProceduralGraph::Read(graph.Write()));
+            tour::ProceduralFrame::Site beach{};
+            tour::ProceduralFrame foam;
+            auto emit = [&] {
+                foam.Clear();
+                Check(foam.Append(surf, beach, {}, {}) && foam.spriteCount == 2,
+                      "effects.breakers-two-rows");
+            };
+            emit();
+            const auto& drops = foam.sprites[0];
+            const auto& mist = foam.sprites[1];
+            Check(drops.life.w == smvk::kParticleShape_Shore &&
+                      mist.life.w == smvk::kParticleShape_Shore &&
+                      drops.tail.y == smvk::kParticleRender_Strands &&
+                      mist.tail.y == smvk::kParticleRender_Powder && drops.life.y < mist.life.x &&
+                      drops.size.x > drops.size.y && mist.size.x < mist.size.y &&
+                      drops.fade.w == 0 && mist.fade.w == 0 && foam.Waves() == glm::vec4(1.f),
+                  "effects.breakers-lit-droplets-and-dispersing-mist");
+            const float calm = drops.life.z + mist.life.z;
+            // Foam is timed per crest in the emitter. A global clock must
+            // never suppress an energetic breaker on a different stretch.
+            beach.inputs.seconds = 2.85f;
+            emit();
+            Check(calm > 0 && drops.life.z + mist.life.z == calm, "effects.breakers-local-phase");
+            beach.inputs.wind = {24, -12};
+            emit();
+            const float gale = drops.life.z + mist.life.z;
+            Check(gale > calm && gale <= 3600 && mist.direction.x > 0 && mist.direction.z < 0 &&
+                      std::abs(mist.direction.z) <= .8f && std::abs(mist.direction.x) <= .8f,
+                  "effects.breakers-gust-budget");
+            beach.inputs.weight = .5f;
+            emit();
+            Check(drops.life.z + mist.life.z == .5f * gale && foam.Waves() == glm::vec4(1.f),
+                  "effects.breakers-weight-once");
+        }
+        {
+            using Program = tour::ProceduralProgram;
+            const auto graph =
+                tour::ProceduralGraph::Load(graphPath.parent_path() / "dune_drift.procedural");
+            const auto drift = Program::Compile(tour::ProceduralGraph::Read(graph.Write()));
+            tour::ProceduralFrame::Site dune{};
+            dune.center = {10, 106, 20};
+            dune.inputs.height = 105;
+            dune.inputs.temperatureC = 28;
+            dune.inputs.wind = {12, -3};
+            dune.inputs.weight = .5f;
+            tour::ProceduralFrame lifted;
+            auto emit = [&] {
+                lifted.Clear();
+                Check(lifted.Append(drift, dune, {}, {}, tour::MapEcotopes::Heath) &&
+                          lifted.spriteCount == 1,
+                      "effects.drift-stable-row");
+                return lifted.sprites[0];
+            };
+            const auto dry = emit();
+            Check(dry.life.z == 90 && dry.life.w == smvk::kParticleShape_TerrainDrift &&
+                      dry.fade.w == 0 && dry.position.y == .18f && dry.position.w == 14 &&
+                      dry.direction.x > 0 && dry.direction.y > 0 && dry.direction.z < 0 &&
+                      dry.tail.y == smvk::kParticleRender_Powder && lifted.terrainDrift &&
+                      (uint32_t(dry.size.w) & 7u) == tour::MapEcotopes::Heath,
+                  "effects.drift-wind-height-powder-weight-once");
+            dune.inputs.rain = .5f;
+            Check(emit().life.z == 0, "effects.drift-no-rain");
+            dune.inputs.rain = 0;
+            dune.inputs.storm = .8f;
+            Check(emit().life.z == 0, "effects.drift-no-storm");
+            dune.inputs.storm = 0;
+            dune.inputs.temperatureC = 0;
+            Check(emit().life.z == 0, "effects.drift-no-cold");
+            dune.inputs.temperatureC = 28;
+            dune.inputs.wind = {0, 0};
+            Check(emit().life.z == 0, "effects.drift-no-wind");
+            dune.inputs.wind = {12, -3};
+            dune.center.y = 165;
+            Check(emit().life.z == 0, "effects.drift-no-aerial");
+            dune.center.y = 106;
+            dune.inputs.weight = 0;
+            Check(emit().life.z == 0, "effects.drift-inactive-ecotope");
+            const auto canopy = Program::Compile(tour::ProceduralGraph::Read(nlohmann::json::parse(
+                R"({"version":1,"nodes":[{"id":1,"type":"TerrainDrift","values":{"height":4,
+                "speciesMask":135,"standMin":76,"standMax":76,"rate":2,"radius":1.1,"vy":-1}},
+                {"id":2,"type":"GpuLeaves"}],"links":[[1,1,2,"source"]]})")));
+            lifted.Clear();
+            dune.inputs.weight = .5f;
+            Check(lifted.Append(canopy, dune, {}, {}) && lifted.canopyCount == 1 &&
+                      !lifted.terrainDrift && lifted.sprites[0].life.z == 0,
+                  "effects.drift-waits-for-live-canopy");
+            lifted.ResolveCanopy([](uint32_t mask, uint32_t lo, uint32_t hi, glm::vec3& origin) {
+                origin = {9, 104, 22};
+                return mask == 135 && lo == 76 && hi == 76;
+            });
+            const auto& leaf = lifted.sprites[0];
+            Check(lifted.canopyCount == 0 && leaf.life.z == 1 && leaf.fade.w == 0 &&
+                      leaf.position == glm::vec4(9, 108, 22, 1.1f) && leaf.direction.y < 0 &&
+                      leaf.life.w == smvk::kParticleShape_Box &&
+                      leaf.tail.y == smvk::kParticleRender_Leaf,
+                  "effects.drift-fixed-canopy-anchor");
+        }
         const auto alpine =
             tour::ProceduralProgram::Compile(tour::ProceduralGraph::Load(graphPath));
         const auto flakes = [&](float height, float temperature) {
@@ -675,10 +1274,13 @@ int main() {
              {"sand", {}, {30, 0, 0}, 1, 5},
              {"grass", {4, 5, 6}, {25, 0, 0}, 2, 3},
              {"grass", {7, 8, 9}, {25, 0, 0}, 1, 0}}};
-        Check(frame.Append(leaves, {}, {}, {}, 4, hits) && frame.spriteCount == 2 &&
+        const auto leafEmitter = frame.spriteCount;
+        Check(frame.Append(leaves, {}, {}, {}, 4, hits) && frame.spriteCount == leafEmitter + 1 &&
                   frame.spawnCount == 2 && frame.spawns[0].position.x == 4 &&
                   frame.spawns[0].count == 11 && frame.spawns[1].count == 2 &&
-                  frame.spawns[0].emitter == 1 && frame.sprites[1].tail.y > 2.f,
+                  frame.spawns[0].emitter == leafEmitter &&
+                  frame.spawns[1].emitter == leafEmitter &&
+                  frame.sprites[leafEmitter].tail.y == smvk::kParticleRender_Leaf,
               "effects.high-speed-grass-hits-share-stable-emitter");
         frame.Clear();
         Check(frame.Append(leaves, {}, {}, {}) && !frame.spawnCount && frame.sprites[0].life.z == 0,
@@ -706,12 +1308,20 @@ int main() {
         invalidClouds = malformed;
         invalidClouds["definition"]["clouds"]["convection"][1][1] = -1;
         Check(rejects(invalidClouds), "effects.reject-negative-convection");
+        auto invalidHorizon = malformed;
+        invalidHorizon["definition"]["daylightHorizon"] = {.5, .5};
+        Check(rejects(invalidHorizon), "effects.reject-missing-horizon-blue");
+        invalidHorizon["definition"]["daylightHorizon"] = {.5, .5, 1.1};
+        Check(rejects(invalidHorizon), "effects.reject-overbright-horizon");
         auto invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["ecotopes"]["ocean"] = {{"temperatureC", 10}};
         Check(rejects(invalidWeather), "effects.reject-unknown-weather-ecotope");
         invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["ecotopes"]["cliff"]["fogDensityScale"] = -1;
         Check(rejects(invalidWeather), "effects.reject-negative-fog-scale");
+        invalidWeather = malformed;
+        invalidWeather["definition"]["weather"]["ecotopes"]["dunes"]["openFogDensityScale"] = 4.2;
+        Check(rejects(invalidWeather), "effects.reject-excessive-clearing-fog");
         invalidWeather = malformed;
         invalidWeather["definition"]["weather"]["stormStrength"] = 1.5;
         Check(rejects(invalidWeather), "effects.reject-out-of-range-weather");

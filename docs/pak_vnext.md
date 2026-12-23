@@ -2,12 +2,10 @@
 
 # Pak vNext: SMPA (the paged format)
 
-**Status:** landed — the container layer of the consolidated content
-architecture. Phases 5 (the async pak pager, [pak_pager.h](../engine/include/Engine/Asset/pak_pager.h))
-and 6 (the compiled static plans, [asset_plan.h](../engine/include/Engine/Asset/asset_plan.h)) are ALSO
-landed on top of the primitives defined here; the remaining open work
-is the subset/pak-grouped mesh fast path + the permanent shared mesh
-store (see the follow-ups at the end).
+The SMPA container supports an [async pager](../engine/include/Engine/Asset/pak_pager.h)
+and [compiled mesh plans](../engine/include/Engine/Asset/asset_plan.h).
+Read the [compiled-plan compatibility warning](#compiled-mesh-plans)
+before relying on the generated layout hash for deployment.
 
 ## The format
 
@@ -76,50 +74,45 @@ until the pager replaces the preload path.
   permanent shared-mesh store work (Phase 7 residue) — the pager
   already serves every VFS-addressed asset read (see below).
 
-## The compiled static plans (Phase 6 — landed)
+## Compiled mesh plans
 
-`Engine/Asset/asset_plan.h` + the private generated
-`project_plans.h` + the fail-closed runtime gate:
+`tour::MeshPlanRef` addresses a mesh family by pak mount index, stable
+base slot and geometry identity. The private generated `project_plans.h`
+contains the per-mesh constants, `PlansPakCount` and `PlansLayoutHash`.
+The public catalog in `project.h` has a separate identity fingerprint.
 
-- **`smvk::MeshPlanRef`** — the compiled plan type: the pak MOUNT
-  INDEX + the family's BASE pak SLOT + the .geometry identity. The
-  SMPA slots ARE the stable page addresses; the plan never carries a
-  TOC position, a runtime path join, or the mesh-plan join itself.
-- **The private `project_plans.h`** contains one `MeshPlanRef` per mesh
-  plus `PlansPakCount` and `PlansLayoutHash`. The build checks every
-  published package and its mesh slots before replacing the `.tapp`,
-  including when no header was requested. Both
-  `Project ids` and `Project explain` select the recipe's `.tapp` in `--pak-dir`. Use
-  `--manifest-name` for a custom release name. A fresh project or a
-  change to catalog identities or ownership produces an empty plan
-  until the next cook. A missing listed file fails the refresh.
-- **The layout hash** uses the same `PakLayoutFingerprint` and
-  `FoldPakLayouts` functions in the generator and runtime. It covers
-  mount order, package names, slot tables (slot, kind, codec flags,
-  length and path hash in slot order) and the cooked mesh plan.
-  The fold strips the publication digest from `<stem>-<digest>.pak`
-  so a payload-only update with unchanged layout needs no recompile.
-  The publisher verifies every stored page CRC before committing.
-- **The fail-closed gate** — `ProjectRuntime::AttachCompiledPlans(
-  PlansPakCount, PlansLayoutHash)`: opens every manifest pak through
-  the light mount, folds, compares. A count or fold mismatch is a
-  LOUD abort — redeploy or rebuild; NEVER a silent fallback to the
-  dynamic resolver.
-- **The plan load lane** — `AssetManager::LoadMeshByPlan` /
-  `AssetStore::AcquireFamilyClusterByPlan`: the pak by MOUNT INDEX
-  (no name lookup), the slot validated against the deployed TOC
-  through the O(1) slot index (`PakReader::FindBySlot` — no walk),
-  per-asset fail-closed on kind/family mismatch, then the SAME
-  ownership machinery as the catalog lane (shared, never duplicated).
-  Dedup keys by the plan identity (pakIndex, baseSlot).
+**Compatibility warning.** The generator and runtime currently pass
+different names to [`FoldPakLayouts`](../engine/src/Asset/pak.cpp).
+Even when the slot tables and mesh plans agree, a generated hash can
+fail the runtime check.
 
-Pinned by `planfp.*` (test_assets.cpp: fold determinism,
-content-exclusion, length/plan sensitivity, the list fold),
-`plansgen.*` (test_project_pipeline.cpp: the emission, the
-hash-matches-gate-fold identity, content-only-keeps-hash,
-layout-change-moves-hash, the refusals) + `planlane.*`
-(test_pak_host.cpp: the gate's three outcomes, the plan load +
-dedup + spawn, the wrong-slot and bad-index fail-closed refusals).
+- [`EmitPlansHeader`](../tools/project_pipeline/src/project_catalog.cpp)
+  opens the catalog's output files and folds logical pak IDs in plan
+  order. If none of those files opens, it emits an empty header with
+  `PlansPakCount = 0`. A partial set or a missing mesh family fails
+  generation. A [published release](publish_recovery.md) can contain
+  only digest-suffixed files, so an empty header alone does not establish
+  that the project has never been cooked.
+- [`ProjectRuntime::AttachCompiledPlans(count, hash, err)`](../app/src/ProjectRuntime.cpp)
+  opens the deployed files and folds the ordered filenames from the
+  manifest. A count or hash mismatch returns `false` and sets `err`.
+  The caller must handle failure before loading by plan.
+- Both sides use `PakLayoutFingerprint` for the slot metadata and cooked
+  mesh-plan bytes. Ordinary payload bytes are excluded from that
+  fingerprint, but changing them can change the published filename.
+  Verify the generated constants against the target release before
+  assuming a payload-only update is compatible.
+
+To load by plan, `AssetManager::LoadMeshByPlan` calls
+`AssetStore::AcquireFamilyClusterByPlan`. It selects the pak by mount
+index, looks up the slot with `PakReader::FindBySlot`, checks kind and
+family, and uses the same ownership rules as catalog loads. The cache
+key is `(pakIndex, baseSlot)`.
+
+The `planfp.*` tests cover the fingerprint inputs. The `plansgen.*`
+and `planlane.*` tests exercise generation and the runtime check
+separately. They do not pass an emitted header through the runtime
+check against a content-addressed release.
 
 ## The async pager (`smvk::PakPager`, Phase 5 — landed)
 
@@ -164,19 +157,18 @@ read exactly once).
 
 ## The geometry Stage 6 disk-range lane (Phase 7 — landed)
 
-The pager-based LOD promote (the `geometry_streamer.h` stage-6 TODO,
-realized): deferred siblings promote from their ENTRY'S OWN BYTES
-through the async pager instead of the pinned whole image.
+With a page source installed, deferred LOD promotion can read a single
+entry through the async pager.
 
-- `Cluster::PromoteDeferredMeshLodFromPage(uri, entryPayload,
-  entryBytes)`: the record's file-absolute stream offsets rebase by
+- `WorldPage::PromoteDeferredMeshLodFromPage(uri, entryPayload,
+  entryBytes)` rebases the record's file-absolute stream offsets using
   the new `DeferredMeshLod::entryOffset`; every range must FIT the
   page (a truncated page refuses loudly — never a wild upload); the
   upload stages from the page (contiguous — the whole blob). The
   promote tail (meta re-attach + registration) is shared with the
   image-pin lane (`FinishPromoteDeferred`) — one tail, two payload
   lanes.
-- `smvk::SetLodPageSource(...)` (geometry_streamer.h): the
+- `tour::SetLodPageSource(...)` (geometry_streamer.h): the
   host-installed page source; `World::PromoteLodLevel` consults it
   FIRST (no source / no page → the classic image-pin lane,
   unchanged). The pin rides the release closure through a shared

@@ -31,6 +31,7 @@
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
 #include <Engine/platform.h>
+#include <glm/vec2.hpp>
 
 #include <cassert>
 #include <cstdint>
@@ -98,8 +99,9 @@ struct TonemapPush {
     float motionTexelSizeY = 0.0f;
     uint32_t lensFlareTextureIndex = UINT32_MAX; // immutable optical lookup atlas
     float lensFlareIntensity = 0.0f;
+    glm::vec2 sunUv{-1.f};
 };
-static_assert(sizeof(TonemapPush) == 128);
+static_assert(sizeof(TonemapPush) == 136 && offsetof(TonemapPush, sunUv) == 128);
 
 inline constexpr uint32_t kTonemapReinhard = 0;
 inline constexpr uint32_t kTonemapACES = 1;
@@ -119,10 +121,8 @@ struct TonemapDesc {
     float displayBrightness = 1.0f;
     bool displayTestPattern = false;
     const char* name = "Tonemap";
-    // Screen-space optical ghosts/halo from the bloom bright pass. Zero disables.
-    // Disabled by default (0.0): the texture-driven ghosts/halo produced
-    // negative-artifact speckles in the composite; re-enable after the tint
-    // math is fixed.
+    // Local to the source window. An offscreen sun disables all optical taps.
+    glm::vec2 sunUv{-1.f};
     float lensFlareIntensity = 0.0f;
 };
 
@@ -333,7 +333,10 @@ struct Tonemapper {
         push.bloomTextureIndex = bloomOn ? bloomBindlessIndex : UINT32_MAX;
         push.bloomIntensity = bloomOn ? bloomIntensity : 0.0f;
         const bool flareOn = bloomOn && lensFlareTextureIndex != UINT32_MAX &&
-                             overrideDesc.lensFlareIntensity > 0.0f;
+                             overrideDesc.lensFlareIntensity > 0.0f && overrideDesc.sunUv.x > 0 &&
+                             overrideDesc.sunUv.x < 1 && overrideDesc.sunUv.y > 0 &&
+                             overrideDesc.sunUv.y < 1;
+        push.sunUv = overrideDesc.sunUv;
         push.lensFlareTextureIndex = flareOn ? lensFlareTextureIndex : UINT32_MAX;
         push.lensFlareIntensity = flareOn ? overrideDesc.lensFlareIntensity : 0.0f;
         // Mode 1 without a valid motion texture falls back to the scene

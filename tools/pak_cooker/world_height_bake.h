@@ -51,6 +51,26 @@ inline uint64_t RasterPlacedHeight(const smvk::terrain::TerrainMeta& meta,
             if (!upload || upload->indices.size() % 3 != 0)
                 continue;
             const glm::mat4& transform = scene.globalTransform[size_t(row.node)];
+            // Reject complete instances before walking their LOD0 indices.
+            // Repeated cliff scans can cover millions of triangles, but
+            // nearly every instance touches only one terrain tile.
+            const auto lo = upload->aabbMin;
+            const auto hi = upload->aabbMax;
+            if (glm::all(glm::greaterThanEqual(hi, lo)) && glm::any(glm::greaterThan(hi, lo))) {
+                const glm::vec3 half = (hi - lo) * .5f;
+                const glm::vec3 center(transform * glm::vec4(lo + half, 1.f));
+                // Absolute columns cover rotated, sheared and mirrored instances.
+                const glm::vec3 radius = glm::abs(glm::vec3(transform[0])) * half.x +
+                                         glm::abs(glm::vec3(transform[1])) * half.y +
+                                         glm::abs(glm::vec3(transform[2])) * half.z;
+                // Keep one sample of slack on tile borders. Invalid or
+                // missing bounds fall through to the exact triangle test.
+                if (center.x + radius.x < minX - step ||
+                    center.x - radius.x > minX + meta.hTileSize + step ||
+                    center.z + radius.z < minZ - step ||
+                    center.z - radius.z > minZ + meta.hTileSize + step)
+                    continue;
+            }
             const auto vertex = [&](uint32_t i) {
                 return glm::vec3(transform * glm::vec4(upload->vertices[i].pos, 1.0f));
             };

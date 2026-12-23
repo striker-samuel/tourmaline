@@ -85,7 +85,7 @@ struct WorldPalette {
                          float(w >> 24) * range[unsigned(bank)]) /
                255.f;
     }
-    bool Set(PaletteBank bank, PaletteKey key, glm::vec4 v) {
+    static bool Pack(PaletteBank bank, glm::vec4 v, uint32_t& packed) {
         v.w /= range[unsigned(bank)];
         uint32_t word = 0;
         for (int i = 0; i < 4; ++i) {
@@ -93,7 +93,12 @@ struct WorldPalette {
                 return false;
             word |= uint32_t(v[i] * 255.f + .5f) << (8 * i);
         }
-        words[Index(bank, key)] = word;
+        packed = word;
+        return true;
+    }
+    bool Set(PaletteBank bank, PaletteKey key, glm::vec4 v) {
+        if (!Pack(bank, v, words[Index(bank, key)]))
+            return false;
         Enable(bank);
         return true;
     }
@@ -132,24 +137,8 @@ static_assert(sizeof(WorldPalette) == 64);
 
 // Parse one terrain.meta row. An omitted bank keeps the legacy shader
 // values. A partial bank inherits defaults for its other keys.
-inline bool ParsePaletteRow(WorldPalette& out,
-                            uint32_t& seen,
-                            std::string_view name,
-                            std::string_view value) {
-    using P = WorldPalette;
-    const auto dot = name.find('.');
-    if (dot == std::string_view::npos)
-        return false;
-    const auto b = std::find(P::banks.begin(), P::banks.end(), name.substr(0, dot));
-    const auto k = std::find(P::keys.begin(), P::keys.end(), name.substr(dot + 1));
-    if (b == P::banks.end() || k == P::keys.end())
-        return false;
-    const auto bank = PaletteBank(b - P::banks.begin());
-    const auto key = PaletteKey(k - P::keys.begin());
-    const auto bit = 1u << P::Index(bank, key);
-    if (seen & bit)
-        return false;
-    glm::vec4 v(0);
+inline bool ParsePaletteValue(PaletteBank bank, std::string_view value, glm::vec4& v) {
+    v = glm::vec4(0);
     int first = 0;
     if (bank != PaletteBank::Simulation) {
         if (value.size() < 8 || value[6] != ',')
@@ -173,7 +162,28 @@ inline bool ParsePaletteRow(WorldPalette& out,
             value.remove_prefix(1);
         }
     }
-    if (!value.empty() || !out.Set(bank, key, v))
+    return value.empty();
+}
+
+inline bool ParsePaletteRow(WorldPalette& out,
+                            uint32_t& seen,
+                            std::string_view name,
+                            std::string_view value) {
+    using P = WorldPalette;
+    const auto dot = name.find('.');
+    if (dot == std::string_view::npos)
+        return false;
+    const auto b = std::find(P::banks.begin(), P::banks.end(), name.substr(0, dot));
+    const auto k = std::find(P::keys.begin(), P::keys.end(), name.substr(dot + 1));
+    if (b == P::banks.end() || k == P::keys.end())
+        return false;
+    const auto bank = PaletteBank(b - P::banks.begin());
+    const auto key = PaletteKey(k - P::keys.begin());
+    const auto bit = 1u << P::Index(bank, key);
+    if (seen & bit)
+        return false;
+    glm::vec4 v;
+    if (!ParsePaletteValue(bank, value, v) || !out.Set(bank, key, v))
         return false;
     seen |= bit;
     return true;

@@ -31,6 +31,9 @@ The shared CPU model is `Engine/Asset/spriteset.h`: `ParseSpriteSetText`, `Sprit
 
 ## Packaging
 
-`Project.exe ids` assigns stable `0x8xxx` IDs and emits typed `project::spritesets` constants; `Pak.exe` validates and stores the authored text verbatim as `PakAssetKind::SpriteSet`. The content registry maps catalog kind 7 to pak kind 17, without renumbering existing kinds.
+`Project.exe ids` assigns stable `0x8xxx` IDs and emits typed
+`project::spritesets` constants. `Pak.exe` validates the authored text
+and stores it verbatim. SMPA uses **43** for both `kCatalogKindSpriteSet`
+and `PakAssetKind::SpriteSet`.
 
 A `spriteset` asset is metadata and does not automatically embed its image; the recipe must include the image explicitly. The authored dimensions must match the actual source image (or KTX2) for correct UVs; image-dimension verification is a possible follow-up.

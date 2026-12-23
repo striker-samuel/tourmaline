@@ -25,8 +25,30 @@ struct TerrainFogPush {
     float dirX = 0, dirZ = 0;
     float risePerMetre = 0;
     float reach = 0;
+
+    // World-aligned 8 x 8 window of published placement tiles. Zero is
+    // missing, slot + 1 fits one byte. Rebuild only this lookup per view.
+    uint64_t crowns = 0;
+    float invTileSize = 0;
+    float baseY = 0, invRange = 0;
+    int32_t firstX = 0, firstZ = 0;
+    uint32_t pad = 0;
+    uint32_t slots[16]{};
+
+    bool SetTile(int32_t x, int32_t z, uint32_t slot) {
+        const uint32_t dx = uint32_t(x) - uint32_t(firstX);
+        const uint32_t dz = uint32_t(z) - uint32_t(firstZ);
+        if (dx >= 8 || dz >= 8 || slot >= 255)
+            return false;
+        const uint32_t cell = dz * 8 + dx;
+        const uint32_t shift = (cell & 3) * 8;
+        auto& word = slots[cell / 4];
+        word = (word & ~(255u << shift)) | ((slot + 1) << shift);
+        return true;
+    }
 };
-static_assert(sizeof(TerrainFogPush) == 56 && offsetof(TerrainFogPush, cellSize) == 32);
+static_assert(sizeof(TerrainFogPush) == 152 && offsetof(TerrainFogPush, cellSize) == 32 &&
+              offsetof(TerrainFogPush, crowns) == 56 && offsetof(TerrainFogPush, slots) == 88);
 
 inline TerrainFogPush MakeTerrainFogPush(uint32_t slot,
                                          uint32_t sampler,
@@ -41,7 +63,8 @@ inline TerrainFogPush MakeTerrainFogPush(uint32_t slot,
                                          float distance,
                                          float sunX,
                                          float sunY,
-                                         float sunZ) {
+                                         float sunZ,
+                                         float crownTileSize = 0.f) {
     TerrainFogPush p{};
     const float horizontal = std::hypot(sunX, sunZ);
     if (slot == UINT32_MAX || steps <= 0 || !atlasRes || !(worldSize > 0) || !(heightRange > 0) ||
@@ -53,7 +76,15 @@ inline TerrainFogPush MakeTerrainFogPush(uint32_t slot,
     p.originX = originX;
     p.originZ = originZ;
     p.pitch = worldSize / atlasRes;
-    p.cellSize = std::max(p.pitch, distance / (TerrainFogSize / 2 - 2));
+    float cell = p.pitch;
+    if (crownTileSize > 0) {
+        p.invTileSize = 1.f / crownTileSize;
+        p.invRange = 1.f / heightRange;
+        p.firstX = int32_t(std::floor(eyeX / crownTileSize)) - 4;
+        p.firstZ = int32_t(std::floor(eyeZ / crownTileSize)) - 4;
+        cell = std::min(cell, crownTileSize / 192.f);
+    }
+    p.cellSize = std::max(cell, distance / (TerrainFogSize / 2 - 2));
     const auto start = [&](float eye, float origin) {
         return origin + (std::floor((eye - origin) / p.cellSize) - TerrainFogSize / 2) * p.cellSize;
     };

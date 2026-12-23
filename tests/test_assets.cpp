@@ -2506,6 +2506,23 @@ void TestLodSelection() {
         // on LOD0 for a 3x-scaled instance.
         Check(world.SelectLodIndex(0, 5000.0f, h, fov, 1.0f) == 1, "lod.world.far.unscaled");
         Check(world.GetLodMesh(0, 1) != nullptr, "lod.world.mesh");
+        {
+            const auto* base = world.GetMesh(0);
+            const auto* coarse = world.GetLodMesh(0, 1);
+            auto& levels = world.lodChains[0].levels;
+            Check(coarse && base && coarse != base, "lod.reflection.distinct");
+            auto box = levels.front();
+            box.shadowOnly = true;
+            levels.push_back(box);
+            Check(world.CoarsestRenderableMesh(0) == coarse, "lod.reflection.skip_box");
+            levels.back().shadowOnly = false;
+            levels.back().resident = false;
+            Check(world.CoarsestRenderableMesh(0) == coarse, "lod.reflection.skip_deferred");
+            levels[1].resident = false;
+            Check(world.CoarsestRenderableMesh(0) == base, "lod.reflection.fallback");
+            levels[1].resident = true;
+            levels.pop_back();
+        }
         // Hysteresis through the ::tour::World (sibling world error 1.5): 1.1 px is
         // inside the loose side of the band but over the plain bar — the
         // stateless pick is LOD0, the band keeps LOD1; 1.3 px refines.
