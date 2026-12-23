@@ -27,15 +27,15 @@
 // as grain, not banding. The vector is scaled (shutter strength),
 // clamped to maxRadiusPx, then sampleCount box taps centered on the
 // pixel (t in [-0.5, +0.5)). Sub-pixel motion (< 0.5px) early-outs to
-// the center tap. Depth-weighted foreground tap rejection (background
-// bleeding ONTO movers) is the remaining upgrade path.
+// the center tap. Sky stays sharp, and geometry taps whose bilinear
+// footprint includes clear depth are excluded from the average.
 //
 // Usage (app/src/main.cpp):
 //   smvk::MotionBlur motionBlur;
 //   motionBlur.Ensure(ctx, rg, renderExtent, desc);   // output + tile maps + programs
 //   if (enabled)
 //     motionBlur.AddMotionBlurPass(rg, hdrView, hdrBindless,
-//                                  motionView, motionBindless,
+//                                  motionView, motionBindless, depthView, depthBindless,
 //                                  linearSampler, renderExtent, desc);
 //     // emits MotionBlurTiles + MotionBlurTileDilate (when desc.tileDilation)
 //     // ahead of the gather, all in one call
@@ -70,7 +70,7 @@ struct MotionBlurDesc {
 // motionblur_tiles.cs.hlsl and the tile math in both compute shaders.
 inline constexpr uint32_t kMotionBlurTilePixels = 16;
 
-// Must match motionblur.frag.hlsl MotionBlurPush (52 bytes).
+// Must match motionblur.frag.hlsl MotionBlurPush (56 bytes).
 struct MotionBlurPush {
     uint32_t hdrTextureIndex = UINT32_MAX;
     uint32_t motionTextureIndex = UINT32_MAX;
@@ -94,8 +94,9 @@ struct MotionBlurPush {
     // (floor(uv * tileScale), clamped). Zero when tiles are off.
     float tileScaleX = 0.0f;
     float tileScaleY = 0.0f;
+    uint32_t depthTextureIndex = UINT32_MAX;
 };
-static_assert(sizeof(MotionBlurPush) == 52);
+static_assert(sizeof(MotionBlurPush) == 56);
 
 // Must match motionblur_tiles.cs.hlsl MotionBlurTilesPush (32 bytes).
 struct MotionBlurTilesPush {
@@ -578,6 +579,8 @@ struct MotionBlur {
                                   uint32_t hdrBindlessIndex,
                                   LogicalImageViewHandle motionView,
                                   uint32_t motionBindlessIndex,
+                                  LogicalImageViewHandle depthView,
+                                  uint32_t depthBindlessIndex,
                                   uint32_t linearSamplerIndex,
                                   Extent2D passExtent,
                                   const MotionBlurDesc& overrideDesc,
@@ -586,6 +589,7 @@ struct MotionBlur {
                                   const char* name = nullptr) const {
         assert(Valid());
         assert(!hdrView.empty() && hdrBindlessIndex != UINT32_MAX);
+        assert(!depthView.empty() && depthBindlessIndex != UINT32_MAX);
         postHdr.Select(hdrView);
         assert(!motionView.empty() && motionBindlessIndex != UINT32_MAX);
         assert(passExtent.width != 0 && passExtent.height != 0);
@@ -606,6 +610,7 @@ struct MotionBlur {
         push.hdrTextureIndex = hdrBindlessIndex;
         push.motionTextureIndex = motionBindlessIndex;
         push.tileVelTextureIndex = tilesOn ? tileVelBindlessIndex : UINT32_MAX;
+        push.depthTextureIndex = depthBindlessIndex;
         push.samplerIndex = linearSamplerIndex;
         push.sampleCount = std::clamp(overrideDesc.sampleCount, 1u, 32u);
         push.maxRadiusPx = (std::max)(0.0f, overrideDesc.maxRadiusPx);
@@ -621,8 +626,8 @@ struct MotionBlur {
         pass.SetOffset(0, 0)
             .SetExtent(passExtent)
             .SetInputImages(
-                tilesOn ? std::vector<LogicalImageViewHandle>{hdrView, motionView, tileVelLogical}
-                        : std::vector<LogicalImageViewHandle>{hdrView, motionView})
+                tilesOn ? std::vector<LogicalImageViewHandle>{hdrView, motionView, depthView, tileVelLogical}
+                        : std::vector<LogicalImageViewHandle>{hdrView, motionView, depthView})
             .SetColor({postHdr.Current().logicalView},
                       AttachmentLoadOp::DontCare,
                       AttachmentStoreOp::Store);
@@ -639,6 +644,8 @@ struct MotionBlur {
                                   uint32_t hdrBindlessIndex,
                                   LogicalImageViewHandle motionView,
                                   uint32_t motionBindlessIndex,
+                                  LogicalImageViewHandle depthView,
+                                  uint32_t depthBindlessIndex,
                                   uint32_t linearSamplerIndex,
                                   Extent2D passExtent,
                                   float jitterDeltaX = 0.0f,
@@ -649,6 +656,8 @@ struct MotionBlur {
                                  hdrBindlessIndex,
                                  motionView,
                                  motionBindlessIndex,
+                                 depthView,
+                                 depthBindlessIndex,
                                  linearSamplerIndex,
                                  passExtent,
                                  desc,
