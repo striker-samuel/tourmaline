@@ -1419,6 +1419,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_FAST_VERTEX",
         // Stale doc-only (AGENTS.md): warn to guide migration, not error.
         "TOURMALINE_TRANSPARENCY",
+        "TOURMALINE_PLANAR_REFLECTION",
     };
     auto known = [&](const char* n) {
         for (const auto& p : AtmosphereParameters)
