@@ -4,6 +4,7 @@
 #include <Engine/Placement/placement_physics.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace tour {
 using namespace ::smvk;
@@ -17,7 +18,7 @@ float InstanceRadius(const PlacementQuerySource& src, size_t i) {
             r = src.prototypes->at(p).collisionRadius;
     }
     const glm::vec3& s = (*src.instances)[i].scale;
-    return r * std::max(s.x, std::max(s.y, s.z));
+    return r * std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)});
 }
 
 } // namespace
@@ -28,22 +29,28 @@ std::optional<PlacementHit> RaycastPlacements(const PlacementQuerySource& src,
                                               float maxDist) {
     if (!src.instances || src.instances->empty() || maxDist <= 0.0f)
         return std::nullopt;
+    const float length = glm::length(dir);
+    if (!(length > 0.0f) || !std::isfinite(length))
+        return std::nullopt;
+    const glm::vec3 unit = dir / length;
     std::optional<PlacementHit> best;
     for (size_t i = 0; i < src.instances->size(); ++i) {
         const RenderInstance& in = (*src.instances)[i];
         const float r = InstanceRadius(src, i);
-        glm::vec3 oc = in.position - origin;
-        float t = glm::dot(oc, dir);
-        if (t < 0.0f || t > maxDist + r)
-            continue;
-        glm::vec3 closest = origin + dir * t;
-        glm::vec3 d = in.position - closest;
-        float d2 = glm::dot(d, d);
-        if (d2 > r * r)
-            continue;
-        float tHit = t - std::sqrt(std::max(r * r - d2, 0.0f));
-        if (tHit < 0.0f)
-            tHit = 0.0f;
+        const glm::vec3 oc = in.position - origin;
+        float tHit = 0.0f;
+        if (glm::dot(oc, oc) > r * r) {
+            const float t = glm::dot(oc, unit);
+            if (t < 0.0f || t > maxDist + r)
+                continue;
+            const glm::vec3 d = oc - unit * t;
+            const float d2 = glm::dot(d, d);
+            if (d2 > r * r)
+                continue;
+            tHit = std::max(0.0f, t - std::sqrt(r * r - d2));
+            if (tHit > maxDist)
+                continue;
+        }
         if (!best || tHit < best->distance) {
             PlacementHit h;
             h.prototypeId = in.prototypeId;
@@ -68,14 +75,13 @@ std::vector<PlacementHit> QueryPlacementsAABB(const PlacementQuerySource& src,
     for (size_t i = 0; i < src.instances->size(); ++i) {
         const RenderInstance& in = (*src.instances)[i];
         const float r = InstanceRadius(src, i);
-        if (in.position.x + r < boxMin.x || in.position.x - r > boxMax.x ||
-            in.position.y + r < boxMin.y || in.position.y - r > boxMax.y ||
-            in.position.z + r < boxMin.z || in.position.z - r > boxMax.z)
+        const glm::vec3 delta = in.position - glm::clamp(in.position, boxMin, boxMax);
+        if (glm::dot(delta, delta) > r * r)
             continue;
         PlacementHit h;
         h.prototypeId = in.prototypeId;
         h.position = in.position;
-        h.distance = 0.0f;
+        h.distance = glm::distance(in.position, boxMin * 0.5f + boxMax * 0.5f);
         if (src.ids && i < src.ids->size())
             h.id = (*src.ids)[i];
         else

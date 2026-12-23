@@ -1261,6 +1261,22 @@ void TestPhysicsQuery() {
     Check(box.size() == 1 && box[0].id == ids[0], "place.phys.aabb-one");
     auto boxAll = ::tour::QueryPlacementsAABB(src, glm::vec3(-50, -50, -50), glm::vec3(50, 50, 50));
     Check(boxAll.size() == 2, "place.phys.aabb-all");
+
+    inst.resize(1);
+    const glm::vec3 origin(0), axis(1, 0, 0);
+    inst[0].position = glm::vec3(5.8f, 0.9f, 0);
+    Check(!RaycastPlacements(src, origin, axis, 5), "place.phys.range");
+    inst[0].position = glm::vec3(-0.5f, 0, 0);
+    hit = RaycastPlacements(src, origin, axis, 5);
+    Check(hit && hit->distance == 0, "place.phys.inside");
+    inst[0].position = glm::vec3(1.9f, 1.9f, 0);
+    Check(QueryPlacementsAABB(src, glm::vec3(-1), glm::vec3(1)).empty(), "place.phys.corner");
+    inst[0].position = glm::vec3(3, 0, 0);
+    inst[0].scale = glm::vec3(-2, 1, 1);
+    box = QueryPlacementsAABB(src, glm::vec3(-1), glm::vec3(1));
+    Check(box.size() == 1 && box[0].distance == 3, "place.phys.mirror-tangent");
+    hit = RaycastPlacements(src, origin, axis * 2.0f, 1);
+    Check(hit && hit->distance == 1, "place.phys.non-unit");
 }
 
 void TestPromotion() {
