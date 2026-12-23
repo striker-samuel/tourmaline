@@ -368,7 +368,7 @@ int main(int argc, const char* argv[]) {
     // some configurations (the blob validates — same driver/GPU — but
     // the driver faults on its own cached data anyway). The shipped App
     // keeps the cache (startup speed + bench determinism) on the
-    // F:/pipelinecache scratch disk. An explicit user setting wins —
+    // per-user cache path. An explicit user setting wins —
     // this only defaults when unset, so the cache can be re-enabled
     // for A/B runs without a rebuild.
     if (!std::getenv("TOURMALINE_PIPELINE_CACHE_DIR")) {
