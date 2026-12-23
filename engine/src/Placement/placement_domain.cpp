@@ -7,7 +7,6 @@
 #include <cmath>
 
 namespace tour {
-using namespace ::smvk;
 
 DomainSample GridDomain::sample(StableID id, uint32_t candidateIndex) const {
     DomainSample s;

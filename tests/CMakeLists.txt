@@ -837,6 +837,24 @@ target_include_directories(PlacementFieldPlanTests PRIVATE ${CMAKE_CURRENT_SOURC
 target_compile_features(PlacementFieldPlanTests PRIVATE cxx_std_20)
 add_test(NAME placement_field_plan_tests COMMAND PlacementFieldPlanTests)
 
+# Exercise the real CPU scatter sources without the renderer, loader or SDL.
+add_executable(PlacementReplayTests test_placement_replay.cpp
+    ../engine/src/Placement/placement_ids.cpp
+    ../engine/src/Placement/placement_domain.cpp
+    ../engine/src/Placement/placement_prototype.cpp
+    ../engine/src/Placement/placement_eval.cpp
+    ../engine/src/Placement/placement_tile.cpp)
+target_include_directories(PlacementReplayTests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../external/glm)
+target_compile_features(PlacementReplayTests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(PlacementReplayTests PRIVATE /fp:strict)
+else()
+    target_compile_options(PlacementReplayTests PRIVATE -fno-fast-math -ffp-contract=off)
+endif()
+add_test(NAME placement_replay_tests COMMAND PlacementReplayTests)
+
 add_executable(PlacementTests test_placement.cpp)
 
 target_link_libraries(PlacementTests

@@ -11,7 +11,6 @@
 #include <unordered_map>
 
 namespace tour {
-using namespace ::smvk;
 namespace {
 
 // Model matrix for transient draws is built by the caller; yaw-only here.

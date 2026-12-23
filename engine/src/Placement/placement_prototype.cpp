@@ -4,7 +4,6 @@
 #include <Engine/Placement/placement_prototype.h>
 
 namespace tour {
-using namespace ::smvk;
 
 void PrototypeTable::add(Prototype p) {
     if (p.weight < 0.0f)
