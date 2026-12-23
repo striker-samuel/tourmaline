@@ -59,20 +59,24 @@ round-trip. Tests: `TourTests` (`TestAudioSource`), `SceneTableTests`.
   idempotent, first-build-safe). **A non-empty map with an unresolved
   referenced path FAILS the cook** (never silently omit); an empty map
   (bare cooks) stamps 0 = unresolved with a loud runtime warning.
-- **The appmanifest** `[ids]` table carries the sound rows; the runtime
-  façade's `ReadAsset(project::sounds::Bells)` returns the raw bytes.
+- Each pak’s `#ids` table stores its sound identities. In the sample project,
+  `runtime.ReadAsset(project::sounds::bells, err)` returns the raw bytes on success.
 
 ## 3. Playback (the scene-aware layer)
 
 `app/src/AudioRuntime.h` — an `IAppElement` over the mixer:
 
-```
-auto church = scenes.LoadScene(world, ctx, stream, project::scenes::Church);
-PrefetchSound(project::sounds::Bells);          // warm + PIN the clip
-auto voice = PlaySound(world, bellTowerNode, project::sounds::Bells);
-SetAudioSourceVolume(world, bellTowerNode, 0.5f);
-StopSound(voice);
-SetListener(pos, fwd, up);                      // or follow the camera (default)
+```cpp
+// With the sample scene loaded and bellTowerNode resolved in the merged world
+std::string err;
+if (app::PrefetchSound(project::sounds::bells, err)) {
+    auto voice = app::PlaySound(world, bellTowerNode, project::sounds::bells);
+    app::SetAudioSourceVolume(world, bellTowerNode, 0.5f);
+    // Later, when playback should end
+    app::StopSound(voice);
+    app::ReleaseSound(project::sounds::bells);
+}
+app::SetListener(pos, fwd, up); // By default the listener follows the camera.
 ```
 
 - **Mixer**: per-voice pan (constant-power, `SetVoiceSpatial(vol,
