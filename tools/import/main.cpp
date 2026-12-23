@@ -47,6 +47,8 @@
 // editor's MeshImporter), ONE artifact-consumer place.
 
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -95,6 +97,14 @@ int main(int argc, char** argv) {
             dst = argv[++i];
             return true;
         };
+        auto number = [&](const std::string& value, auto& out) {
+            const char* end = value.data() + value.size();
+            const auto result = std::from_chars(value.data(), end, out);
+            if (result.ec == std::errc{} && result.ptr == end && std::isfinite(out))
+                return true;
+            std::cerr << "Invalid number for " << a << ": " << value << std::endl;
+            return false;
+        };
         const bool isFlag = a.size() >= 2 && a[0] == '-' && a[1] == '-';
         if (!isFlag) {
             if (seenFlag || !input.empty()) {
@@ -117,12 +127,14 @@ int main(int argc, char** argv) {
             std::string v;
             if (!need(v))
                 return 1;
-            config.meshletSplitFactor = std::stof(v);
+            if (!number(v, config.meshletSplitFactor))
+                return 1;
         } else if (a == "--meshlet-min-tris") {
             std::string v;
             if (!need(v))
                 return 1;
-            config.meshletMinTris = (uint32_t)std::stoul(v);
+            if (!number(v, config.meshletMinTris))
+                return 1;
         } else if (a == "--lods") {
             std::string v;
             if (!need(v))
@@ -147,7 +159,8 @@ int main(int argc, char** argv) {
             std::string v;
             if (!need(v))
                 return 1;
-            config.impostorResolution = (uint32_t)std::stoul(v);
+            if (!number(v, config.impostorResolution))
+                return 1;
         } else if (a == "--force") {
             force = true;
         } else if (a == "--help" || a == "-h") {
