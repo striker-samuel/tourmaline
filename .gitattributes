@@ -69,3 +69,6 @@
 # --- install_dependencies scripts: keep them runnable on their platform ---
 *.sh text eol=lf
 *.ps1 text eol=crlf
+
+# Binary level maps must survive checkout without line-ending conversion.
+*.msgpack binary

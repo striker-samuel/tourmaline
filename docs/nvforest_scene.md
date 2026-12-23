@@ -244,7 +244,10 @@ ray-tracing instances. See [placement collections](ecotope_palette.md).
 
 To create a separate island, point the converter at a local rolling-ball
 SnowDescent source project with its original 40 km terrain, 31 rolling
-bodies, zones and Descent.statemachine. Choose an unused destination.
+bodies, `zones.msgpack` and Descent.statemachine. Install `msgpack` with
+`python -m pip install msgpack`. For an older source project, run
+`python tools/level_zones.py out/perf/SnowDescent/zones.json` once to
+create the binary map alongside the original. Choose an unused destination.
 
 ```powershell
 python tools/forest_descent.py --base out/perf/SnowDescent --forest $project --out out/perf/ForestDescent --bin $bin
@@ -252,7 +255,7 @@ $island = (Resolve-Path out/perf/ForestDescent).Path
 if (!$env:TOURMALINE_PIPELINE_CACHE_DIR) {
     $env:TOURMALINE_PIPELINE_CACHE_DIR = "$island/.pipeline-cache"
 }
-$env:TOURMALINE_FOREST_DESCENT = "$island/zones.json"
+$env:TOURMALINE_FOREST_DESCENT = "$island/zones.msgpack"
 $env:TOURMALINE_TERRAIN_WATER = "29"
 $env:TOURMALINE_TERRAIN_HFSHADOW = "full"
 $env:TOURMALINE_STREAMING = "1"

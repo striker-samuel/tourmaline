@@ -3,6 +3,7 @@
 #pragma once
 
 #include "BistroValley.h"
+#include "LevelZones.h"
 #include "MountainDescent.h"
 #include "SnowTrackStamps.h"
 #include <Engine/App/Element.h>
@@ -20,10 +21,7 @@
 namespace app::bistro {
 
 inline nlohmann::json ReadDescent(const std::string& path) {
-    std::ifstream in(path);
-    if (!in)
-        throw std::runtime_error("cannot open forest descent settings " + path);
-    auto config = nlohmann::json::parse(in);
+    auto config = ReadLevelZones(path);
     auto& camera = config.at("descent").at("camera");
     const auto graph =
         std::filesystem::path(path).parent_path() / camera.at("graph").get<std::string>();

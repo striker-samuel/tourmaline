@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "LevelZones.h"
 #include <Engine/Scene/atmosphere_profile.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/scene.h>
@@ -9,7 +10,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <glm/gtc/matrix_transform.hpp>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -132,10 +132,7 @@ inline ValleyMap InstallValleySettings(tour::TransformHierarchy& scene, const nl
 }
 
 inline ValleyMap InstallValley(tour::TransformHierarchy& scene, const std::string& path) {
-    std::ifstream input(path);
-    if (!input)
-        throw std::runtime_error("cannot open valley map " + path);
-    return InstallValleySettings(scene, nlohmann::json::parse(input));
+    return InstallValleySettings(scene, ReadLevelZones(path));
 }
 
 } // namespace app::bistro
