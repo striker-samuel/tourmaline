@@ -1,0 +1,419 @@
+# Compiling GPU placement rules
+
+**Proposed decision.** Start with a dependency analysis and one prebuilt heightfield
+shader for a single painted mask. Measure those independently. Expand to generated
+HLSL only if real activation traces justify maintaining a compiler. Keep the current
+interpreter available throughout. This document proposes experiments and release
+criteria. No timings below are measurements.
+
+## What changes for a player?
+
+A camera crossing a tile boundary can trigger thousands of evaluations of the
+same rule. The goal is to shorten the time until those tiles are ready and reduce
+long frames during traversal or edits. A stationary camera with resident tiles
+may see no gain. If terrain harvest, uploads, spacing or drawing dominate, spend
+the next optimization there.
+
+The target is [PlacementProgram](../../engine/include/Engine/Placement/placement_ir.h).
+It already represents an expression as static single assignment (SSA), with one
+value per instruction and one density output, `acceptIndex`. The separate
+[ProceduralProgram](../../engine/include/Engine/Graph/procedural_program.h)
+already compiles an effects graph at load and evaluates per emitter. Leave it,
+the editor asset format, CPU oracle, instance layout, visibility and draw ownership
+alone. Start with world heightfields. Grid, mesh, point, spline and canopy retain
+their existing paths until separately qualified.
+
+## Where the work goes
+
+[PlacementEvaluateField](../../engine/shaders/placement_field.hlsli) loops over
+up to 64 instructions, loads operands through a dynamically indexed local array
+and switches on the opcode. A dispatch shares one program. Lanes generally agree
+on the opcode, so do not assume divergent switches. Look for instruction overhead,
+dynamic indexing, register pressure and scratch traffic in compiled code. An array
+in source alone does not establish a spill.
+
+There is a larger opportunity outside the loop. The [heightfield kernel](../../engine/shaders/placement_hf_tile.cs.hlsl)
+requests height and normal before acceptance. [The normal helper](../../engine/shaders/placement_domains.hlsli)
+uses four more bilinear height evaluations. A rule can tell us which of these
+inputs actually affect the result.
+
+| Existing workload | Rule and scale | Earliest safe evaluation |
+| --- | --- | --- |
+| [Grass](../../samples/05_grass/05_grass.cpp) | One mask, one prototype, 64 x 64 x 16 = 65,536 candidates per tile at default density | Sample XZ mask, decide, fetch height for survivors. Omit normals. |
+| [Bistro](../../app/src/BistroTerrain.h) | 320 candidates per tile, suitability times optional water gate times optional inverse wetland mask | Water gate needs height. Otherwise defer height. One prototype needs no slope selection. Measure spacing separately. |
+| [Compound meadow fixture](../../tests/test_placement_gpu.cpp) | Altitude, slope, seeded noise, multiplies and remap | Height and normal feed density. Specialization can still remove interpretation. |
+
+For grass with N candidates and K accepted, the source-level height evaluation
+count can drop from 5N to K. At 25% acceptance that is 327,680 versus 16,384
+per default tile. This is a work estimate. Caching, compiler motion, divergent
+survivor lanes and append contention determine actual cost. Terrain uploads
+still happen. Use device counters to verify the mechanism.
+
+## Proposed execution plan
+
+1. **Validate the original program.** Use [ValidateProgramForGpu](../../engine/include/Engine/Placement/placement_gpu.h)
+   before pruning anything. Preserve capability checks, the 64 instruction cap,
+   operand arity and ordering, finite parameters, mask channels and output bounds.
+   An invalid dead node must still fail validation.
+2. **Walk backward from the output.** Follow only used operands. Record live ops
+   in original order and a map back to source indices. PosY and AltitudeMask read
+   height. NormalY and SlopeMask read the normal. Noise2 reads XZ and seed.
+   EcotopeMask reads XZ and mask data. Merge requirements through arithmetic.
+   Reject unknown semantics for specialization. Keep the original program intact.
+3. **Include consumers after density.** Every survivor needs position. Slope
+   selection needs a normal when enabled with multiple prototypes. If only
+   selection uses it, compute it after acceptance. A normal may be needed without
+   center height. Preserve independent decisions for those two inputs.
+4. **Select once per layer revision.** In [placement_pass.h](../../engine/include/Engine/Rendergraph/placement_pass.h),
+   build the plan alongside successful program upload at creation and refresh.
+   At scatter recording check actual domain, flags and resource availability.
+   Select a stable program for `ScatterEvalFrame`. Keep raster dispatch on its
+   existing program. No per-candidate lookup or CPU readback.
+5. **Share the kernel.** Factor input scheduling and field evaluation behind
+   small HLSL helpers. Use the existing push layout, parameter buffer, mask
+   addressing, stable ID generation, acceptance, transform and bounded append.
+   Keep the baseline kernel independently selectable for comparisons.
+
+### First specialization
+
+Match exactly one validated EcotopeMask instruction with output zero, ordinary
+heightfield scatter, one prototype and no canopy or spline flags. Use the existing
+instruction buffer for the channel. This keeps edits cheap and avoids a new
+descriptor or parameter ABI. Conceptual sequence inside the shared shader
+
+```text
+id = existingStableID(seed, node, tile, candidateIndex)
+xz = existingHeightfieldPick(id, bounds)
+d  = PlacementSampleEcoMask(eco, channelFromInstructionZero, xz.x, xz.y)
+q  = PlacementQuantizeDensity(d * densityScale)
+if !(q >= 1 || PlacementRandom01(id, PLACEMENT_CH_DENSITY) < q)
+    return
+y = PlacementHfHeight(params, xz.x, xz.y)
+emitUsingExistingTransformAndAppend(id, xz, y)
+```
+
+Preserve the exact accept expression even for boundary values. For the generic
+scheduling experiment pass defined placeholders for inputs proven unused by
+every executed instruction. If dead ops remain interpreted, conservatively
+analyze all executed ops or upload a separately validated compact stream.
+Never use uninitialized values. Keep resource dependencies for all reads.
+
+### If more shapes earn their cost
+
+At cook time, lower a bounded list of frequent shapes to HLSL locals in SSA
+order. Reuse shared numeric helpers. Generate from a closed opcode table, with
+source-index comments for debugging. Use the existing shader build and validation
+path. No runtime source compiler dependency. For the full Bistro rule the
+generated expression should retain this grouping
+
+```hlsl
+float suitable = PlacementSampleEcoMask(eco, channelG, x, z);
+float dry = PlacementSmoothstepF(low, high, y);
+float weighted = suitable * dry;
+float wet = PlacementSampleEcoMask(eco, channelB, x, z);
+return weighted * (1.0f - wet);
+```
+
+Load thresholds and channels from matching parameter slots. Use separate shapes
+when an optional factor is absent. Share coordinate calculations across mask
+channels only after parity tests. Do not reassociate products, replace guarded
+math with intrinsics, approximate slope, or fold floating expressions across
+targets without evidence of identical decisions. Preserve the edge clamp,
+precise interpolation, zero-width remap, degenerate smoothstep, guarded power
+and seeded lattice noise from [the CPU evaluator](../../engine/src/Placement/placement_eval.cpp)
+and HLSL. A zero mask is not a general early exit for arbitrary graphs.
+
+| Identity | Include | On change |
+| --- | --- | --- |
+| Shader shape | Domain, scheduling assumptions, ordered ops and used edges, output, parameter slot mapping, baked values, ABI, helper/compiler versions and target flags | Match a cooked entry by hash and full descriptor or use interpreter |
+| Layer contents | Existing revision inputs plus any new semantic inputs, including dynamic values, seeds, masks and dependency versions | Refresh resources and invalidate affected tiles even if shape matches |
+| Device pipeline | Existing renderer and shared Vulkan cache identity | Use normal creation, reload and retirement paths |
+
+Do not key a shader by program ID alone. Two layers can share code while retaining
+distinct seeds and buffers. Equal live graphs with different dead slots must use
+the right parameter mapping. Start with one additional pipeline, cap the pilot at
+eight additional shapes per target, and publish build time, bytes and hit rate
+before raising it. Rank by measured total scatter time saved across activations.
+
+### Failure and lifetime rules
+
+- A valid program with no specialization, a missing module, incompatible layout,
+  failed pipeline or disabled feature uses the current validated interpreter.
+  Invalid or failed program uploads retain the existing refusal/retry behavior.
+  Never dispatch an old plan against new data.
+- Publish program, parameter mapping and revision together. Retain buffers,
+  modules and program storage until the final consuming flight completes. Keep
+  transfer-to-compute barriers, tile generation checks, cancellation, LRU and
+  pending-slot publication unchanged. Test reload during an in-flight edit.
+- Keep spline raster and multiplication before quantization. Canopy has its own
+  acceptance, species, scale and custom payload. Explicitly exclude both from
+  the pilot. Preserve constraint priorities, independent RNG channels and
+  original candidate indices even if evaluation order changes.
+- Add a proposed interpreter override and diagnostics for chosen backend,
+  shape, revision, fallback reason and counts. Emit once per change. On a
+  parity failure disable the shape, invalidate its affected resident tiles and
+  regenerate through the interpreter. Switching future dispatches alone leaves
+  bad resident data visible.
+
+## A scalable contract for ports, bindings and registers
+
+Keep authoring independent of a device. A graph declares typed ports and resource
+semantics. A compiler reports demand. A target profile decides how to execute
+that same graph. All numbers here are starting budgets to test, not hardware
+limits or promises about native registers.
+
+| Proposed profile | Live scalar temporary budget | External field slots | Parameter float4 slots | Result scalars | Inline prototype tier | Threads per group |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact | 8 | 2 | 4 | 1 | 1 | 64 |
+| General | 16 | 4 | 8 | 4 | 4 | 64 |
+| Expanded | 32 | 8 | 16 | 8 | 8 | 64 initially, test 128 |
+
+These are admission ceilings for optional compiled paths. Allocate only what a
+shape uses. The first implementation exposes one density result, uses the current
+parameter ABI and keeps the existing 64-thread dispatch. Larger profiles require
+the corresponding language, storage and reference backend support first.
+
+- **Ports.** Use named, typed inputs for world XZ, height, normal, seed and
+  candidate ID. Distinguish uniform layer parameters, per-tile resources and
+  per-candidate values. Resolve names to numeric indices at compile time. Give
+  nodes fixed signatures such as `Noise2At(float2, seed, frequency) -> float`.
+  Preserve the existing implicit XZ form. New optional result ports could drive
+  prototype weights, scale, yaw, tint and custom data. Define defaults from the
+  existing scatter path. Evaluate only the density slice before acceptance,
+  schedule survivor outputs afterward and account for shared live values.
+- **Bindings.** One external slot identifies a typed field view with transform,
+  extent, channel count, edge policy and resource reference. Multiple channels
+  of one mask share the view. Keep the existing 64-byte scatter push layout in
+  the pilot. For a future ABI, point to a versioned table from a typed parameter
+  record. Use buffer device addresses for buffers and existing bindless indices
+  for images. No descriptor per graph edge. Validate type, alignment, ranges,
+  residency and required slots before recording. Declare every transitive read
+  to the render graph. Retain the backing resources through the flight fence.
+  Check reflected offsets and strides against C++ on every target.
+- **Registers.** Count scalar lanes, so a float3 costs three virtual values.
+  Compute last uses, release dead lanes, reuse slots and compare legal schedules
+  by peak live lanes. For example, consume two masks into a product before
+  starting a noise chain. Preserve arithmetic grouping. Recompute cheap pure
+  inputs when that shortens lifetimes. Avoid duplicating mask or noise work
+  without profiling. Emit straight-line locals. A dynamically indexed register
+  array can recreate the original problem. Report hidden helper costs separately.
+- **Hardware.** Native registers include address math, hash state, samples and
+  emission. A virtual budget cannot force physical allocation. Inspect final
+  device code or profiler statistics for registers, scratch traffic, occupancy
+  and time. Choose the fastest verified schedule, even if occupancy is lower.
+  If testing 128 threads, change candidate indexing, dispatch rounding and tail
+  tests together. Keep the spline raster dispatch independent.
+
+### Prototype capacity is a separate axis
+
+[GPU definitions](../../engine/include/Engine/Placement/placement_gpu.h) allow
+1,024 downstream bins. The domain upload currently caps procedural weights at
+eight and [the shader](../../engine/shaders/placement_domains.hlsli) reads eight.
+Use 1, 4 and 8 as code shapes with exact active count, zeroed unused weights
+and the existing sum order, random channel, strict comparison and zero-total
+behavior. Select by actual layer size before any packing clamp. Never silently
+drop prototypes to meet a profile.
+
+For 9 to 32 prototypes, test a versioned table of cumulative weights
+accessed after acceptance. Build it in a specified float order and test boundary
+draws against a reference linear scan. Compare linear versus first-prefix-greater
+binary search. Do not substitute alias sampling if it remaps stable choices.
+Audit CPU selection, serialization, editor limits, upload, shader validation,
+prototype residency, cull bins, indirect commands, shadows and physics together.
+Test 0, 1, 4, 5, 8, 9, 32 and 33 entries, zero weights and ties. Until a
+compatible reference path exists, reject unsupported new assets at cook with
+a diagnostic. A larger draw buffer cannot make them work.
+
+### Target selection and reproducibility
+
+Cook a portable reference representation alongside optional variants. Start
+unknown devices on the validated baseline. Select by supported shader features,
+resource limits and a measured device profile. Record vendor, device, driver,
+compiler, shader digest and profile revision with tuning results. Invalidate
+tuning on a mismatch. Allow explicit profile selection for reproduction.
+Keep tuning offline and use the shared pipeline cache at runtime.
+
+Example compiler report for a hypothetical graph
+
+```text
+ops=23 liveOps=18 peakScalarTemps=12 externalViews=2 params4=5
+outputs=density prototypes=3 groupSize=64
+compact=over-budget general=eligible schedule=height-after-accept
+```
+
+Try rescheduling first, then a compatible larger variant or the interpreter.
+Report which node and live range exceeded the budget. A graph that needs a new
+opcode must have a matching reference evaluator before admission. Do not lower
+octaves, discard outputs, change seeds or reduce prototype counts based on GPU.
+Any artist-selected quality mode changing placement needs an explicit content
+revision and regenerated tiles. Keep the variant list sparse. Avoid multiplying
+all profiles by all features and workgroup sizes.
+
+## Candidate features and noise experiments
+
+Keep the existing seeded quintic value noise unchanged. New algorithms get
+versioned identities, CPU golden vectors and explicit coordinate inputs.
+Start with composable operations before adding dedicated opcodes.
+
+| Candidate | Use | First experiment and risk |
+| --- | --- | --- |
+| fBm, ridged and billow | Break up uniform meadows and rock bands | Expand 2 or 4 octaves at cook time. Specify frequency, gain, seed per octave and normalization. Check expanded instruction count and aliasing. |
+| Gradient noise | Directional variation and smooth transitions | Use a fixed gradient table and integer lattice hash. Compare directional artifacts and cost against value noise at equal coverage. |
+| Cellular / Worley F1 and F2 minus F1 | Groves, clearings and boundary strips | Specify jitter, distance units, neighbor search bound and tie order. Validate against a wider CPU search, especially near corners. |
+| Domain warp | Bend biome boundaries and river margins | Feed two decorrelated fields into explicit XZ ports. Bound displacement, account for mask halos and benchmark extra samples. |
+| Periodic noise and anisotropic coordinates | Seamless motifs and wind-aligned vegetation | Wrap lattice coordinates with defined negative modulo. Test both sides of each period and tile seam. |
+| Painted curves, signed distances and curvature | Trail exclusion, shoreline bands and ridgelines | Specify sampling footprint, missing data policy, halo width and cache invalidation for neighboring edits. |
+| Shared low-frequency fields | Amortize repeated biome calculations across layers | Compare direct evaluation against tile raster plus reads, including memory and rebuilds. Interpolation changes results unless proven equivalent. Treat approximate sampling as a new authored mode. |
+| Multi-output scatter and candidate distributions | Correlated species, size, tint and less regular spacing | Separate attribute RNG streams. A different candidate sequence such as blue noise changes identity mapping and needs its own generator version and migration. |
+
+For every noise family document input units, output range, seed mixing, period,
+maximum octaves and behavior at large or negative coordinates. Test origin rebasing,
+adjacent tile borders and deterministic regeneration in reversed tile order.
+Use finite inputs and bound lattice conversions. Compare histograms, directional
+spectra, seam error and accepted density at matched scales. Keep numerical parity
+tests separate from visual approval. Do not introduce frame time into persistent
+placement. Animate wind or tint downstream.
+
+## Validation plan
+
+Extend [PlacementTests](../../tests/test_placement.cpp) and
+[PlacementGpuTests](../../tests/test_placement_gpu.cpp). Add a test-only buffer
+indexed by candidate to capture pre-quantization density, quantized value,
+accept bit and identity before atomic append. Disable it for timing.
+
+| Gate | Required evidence |
+| --- | --- |
+| Compiler | Table-driven coverage of all 18 existing ops, dead nodes, shared DAGs, non-final outputs, 1/64/65 instructions, invalid forward references, missing channels and nonfinite parameters. Identical descriptors across repeat cooks. Force hash collisions and check full equality. |
+| Differential | Run CPU, interpreter and every eligible variant on identical inputs. Start with 1,000 seeded bounded valid graphs on CPU and a stratified 100 on device, 4,096 candidates each, plus every shipped shape. Log actual specialized dispatch counts. Forced variant tests fail if they silently fall back. |
+| Decisions | Require exact quantized density and accept bits for the specialized path versus baseline on the same device. Preserve existing CPU parity. Sweep both sides of k/255, slope cutoffs, zero denominators, degenerate edges, negative coordinates, edge-clamped masks, very large tiles and density scales above one. Investigate every discrepancy before enabling a shape. |
+| Instances | Without overflow compare multisets independent of append order. Require exact identity, prototype, custom payload, counts and spacing survivors. Use the existing NearlyEqualF tolerance for transforms. Include full diagnostic ID and candidate index to disambiguate low-word collisions. |
+| Capacity | Exercise 0 where allowed, 1, 63, 64, 65 and group tails. With forced overflow check attempted count, bounded writes, canaries, overflow count and membership in the accepted set. Atomic winners may vary. Repeat with sufficient capacity for exact set comparison. |
+| Integration | Edit only thresholds, then topology, masks, prototype count and slope settings. Cross tile boundaries, evict, reload and cancel during multiple frames in flight. Inject missing variants, failed uploads and stale completions. Require no stale draws, validation errors or leaked resources. Verify main, depth, shadow and motion captures. |
+| Portability | Run reference and specialized tests on at least two GPU architectures before broad enablement. Keep untested profiles opt-in. Repeat after compiler or driver changes. |
+
+Save the smallest failing graph, parameters, tile, seed, candidate, revision,
+device, emitted HLSL and first differing intermediate. Classify pre-existing
+CPU/GPU discrepancies separately and block affected specializations. Passing
+screenshots cannot waive an identity mismatch.
+
+Example after configuring a Release tree with tests and matching shaders
+
+```sh
+cmake --build out/build/x64-Release --target PlacementTests PlacementGpuTests Benchmark
+ctest --test-dir out/build/x64-Release -C Release -R '^placement_tests$' --output-on-failure
+ctest --test-dir out/build/x64-Release -C Release -R '^placement_gpu_tests$' --output-on-failure
+```
+
+The device suite needs a real Vulkan context and display. Record skips explicitly.
+A headless CPU pass alone cannot qualify a variant.
+
+## Benchmark protocol
+
+### Isolate the source of any gain
+
+Run a two-by-two experiment on the same eligible graphs. Keep seed, terrain,
+candidate order, acceptance and output buffers fixed. Verify actual shader code
+and selected path. An optimizer may already eliminate some work.
+
+| Arm | Evaluator | Terrain sampling |
+| --- | --- | --- |
+| A | Existing interpreter | Existing order |
+| B | Interpreter | Dependency-aware |
+| C | Straight-line shader | Existing order |
+| D | Straight-line shader | Dependency-aware |
+
+Compare B/A for scheduling, C/A for code generation and D/B for the incremental
+value of compiling after scheduling. Report D/A for the combined result. If B
+captures the gain, stop there. Test profile and group size changes in a separate
+sweep. Keep baseline A unchanged as a control.
+
+### Workloads
+
+1. **Kernel isolation.** Reuse the GPU test fixture with real input buffers,
+   reset counts outside timed scatter and use GPU timestamps around batches
+   large enough to exceed timer resolution. Vary mask coverage 0/25/50/100%,
+   clustered versus random acceptance, 1/4/8 prototypes, and 1/8/32/64 live
+   instructions with both chains and wide DAGs. Include the compound meadow,
+   mask-only and noise-heavy rules. Count real accepts and avoid overflow.
+2. **Activation and traversal.** Replay a fixed sequence of tile interests,
+   including initial fill, a steady border crossing, teleport beyond capacity,
+   return and a mask edit. Hold slot budget and activation tokens constant.
+   Record request-to-ready time, pending queue, canceled work and final tile set.
+   Include CPU harvest, upload bytes, scatter, spacing and end-to-end frame time.
+   Use the grass sample directly and a verified Bistro terrain workload. A
+   generic Bistro camera may never activate this layer.
+3. **Resident control.** Hold the camera after settlement. Verify zero new
+   activations and measure cull, draw and frame cost. Exclude these frames from
+   scatter throughput. Include them in a separately labeled full-route result.
+4. **Edit and variant stress.** Alternate values on one shape, then alternate
+   shapes beyond the variant budget. Track pipeline creations, cache hits,
+   fallback counts, memory high-water mark, cooked bytes and time to first
+   correct tile. Value-only changes should create zero new shader shapes.
+
+The scripted traversal, per-candidate capture and backend switches above are
+proposed additions. The [existing harness](../../benchmarks/README.md) provides
+fixed-camera replay. Export a verified placement scenario from App, review its
+catalog entry and confirm nonzero activations in the intended window. Build
+the dedicated Benchmark host with matching cooked data. Example shell template
+after setting SCENARIO to that entry and ARM to the build label
+
+```sh
+python tools/perf_harness.py list
+python tools/perf_harness.py bench --scenario "$SCENARIO" \
+  --exe out/build/x64-Release/Benchmark --repeat 5 \
+  --env TOURMALINE_BENCH_OUTPUT=3840x2160 \
+  --env TOURMALINE_RENDER_SCALE=0.75 --output "out/perf/$ARM"
+```
+
+Use matched build defaults for harness comparisons. Its compare command rejects
+different environment pins. If using a backend override, analyze explicitly
+paired raw captures with the override as the only intended difference. Verify
+2880x1620 internal and 3840x2160 output from the log and record the scaler.
+The sample executable and scripted fixture need their own runs.
+
+### Measurement discipline and decision rule
+
+- Keep the shared Vulkan pipeline cache enabled and the directory consistent.
+  Separate first real use from saved-cache repeats. No dummy work or per-pass
+  preload. Measure pipeline creation on the CPU as well as dispatch on the GPU.
+- Pin commits, shader flags, assets, device, driver, clocks/power policy, view,
+  seeds, frame budget and background load. Alternate arm order across at least
+  five paired runs. Repeat noisy results with more independent runs. Archive
+  raw timestamps, manifests and logs. Profile counters separately from clean
+  runs. Avoid blocking readbacks and validation layers in performance runs.
+- Report median per-run average frame time as the harness does. Derive p95/p99
+  from raw frame or activation samples separately. Collect at least 1,000 events
+  per arm for p99, show sample counts and worst hitches. Bootstrap paired
+  differences by run, never treat neighboring frames as independent trials.
+  Include absolute milliseconds and 95% intervals. If inconclusive, collect more.
+- Compute scatter ns/candidate as summed scatter GPU ns divided by submitted
+  candidates. Also report accepted count, GPU ms per activated tile and total
+  route time. Do not sum overlapping queue durations into frame time. Reject
+  comparisons with different completed work, fallback contamination or overflow.
+- **Proposed pilot gate.** Require all correctness checks, at least 10% median
+  scatter improvement over A on the target workload and at least 5% lower p95
+  activation latency there. Require intervals excluding zero gain. Block rollout
+  for over 2% regression in resident median frame time or traversal p99, or a new
+  first-use hitch above the agreed frame budget. Set that budget before running.
+  Require D to beat B by another 5% in scatter to fund general code generation.
+  Treat uncertain regressions as unresolved. Keep wins scoped to tested devices.
+
+Publish one row per workload, arm and device with run count, active variant,
+coverage, candidates, accepted, scatter ns/candidate, activation p95, frame
+median/p99, first-use ms, registers, scratch bytes, pipeline count, artifact
+size and verdict. Link raw results and parity logs. Include unsuccessful cases.
+
+## Delivery roadmap
+
+| PR | Deliverable | Exit decision |
+| --- | --- | --- |
+| 1 | Baseline counters, reproducible activation fixture, deterministic comparison and override | Demonstrate a measurable scatter bottleneck and reproduce A against itself within noise. Otherwise redirect effort. |
+| 2 | Validated dependency analysis and deferred height/normal scheduling behind a switch | Compare A/B and pass parity, edit, overflow and lifetime tests. |
+| 3 | One prebuilt mask shader, with independent scheduling toggle | Complete A/B/C/D. Ship only the smallest qualifying change. |
+| 4 | Bounded cook-time emitter, shape manifest, target reports and fallback diagnostics | Admit frequent Bistro or meadow shapes only with incremental wins and budget evidence. |
+| 5 | Typed field ports and second device profile, then versioned noise and multi-output experiments | Require reference support, stable assets, per-profile evidence and visual review per feature. |
+| 6 | Optional wider prototype table and shared fields | Proceed only with a real content case, end-to-end capacity audit and explicit migration tests. |
+
+Before changing defaults, attach the benchmark matrix, device allowlist, rollback
+exercise and remaining unsupported cases to the implementation PR. Keep the
+reference path available for bug reproduction and future hardware.
