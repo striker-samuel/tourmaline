@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,7 +65,7 @@ bool ReadFloat(const Tokens& t, size_t& i, float& out) {
     try {
         size_t pos = 0;
         out = std::stof(s, &pos);
-        return pos == s.size();
+        return pos == s.size() && std::isfinite(out);
     } catch (...) {
         return false;
     }
@@ -76,7 +78,7 @@ bool ReadDouble(const Tokens& t, size_t& i, double& out) {
     try {
         size_t pos = 0;
         out = std::stod(s, &pos);
-        return pos == s.size();
+        return pos == s.size() && std::isfinite(out);
     } catch (...) {
         return false;
     }
@@ -86,13 +88,9 @@ bool ReadUint(const Tokens& t, size_t& i, uint32_t& out) {
     std::string s;
     if (!ReadString(t, i, s) || s.empty())
         return false;
-    try {
-        size_t pos = 0;
-        out = static_cast<uint32_t>(std::stoul(s, &pos));
-        return pos == s.size();
-    } catch (...) {
-        return false;
-    }
+    const char* end = s.data() + s.size();
+    const auto result = std::from_chars(s.data(), end, out);
+    return result.ec == std::errc{} && result.ptr == end;
 }
 
 bool ReadBool(const Tokens& t, size_t& i, bool& out) {
