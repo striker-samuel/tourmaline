@@ -33,6 +33,7 @@
 #include <glm/glm.hpp>
 
 #include <Engine/App/RunConfig.h>
+#include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/App/app.h>
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
@@ -3551,6 +3552,7 @@ class WorldRenderer : public IRenderer {
   protected:
     // Configurable resolution knobs (see "Resolution config" in the .cpp).
     float m_renderScale = 1.0f;
+    tour::RenderScaleEdit m_renderScaleEdit;
     float m_uiScale = 1.0f;
     float m_uiDpiScale = 1.0f; // synced from ImGuiOverlay at init (auto = monitor DPI)
     // Frame timing: CPU wall time vs GPU execution time (EMA-smoothed ms
