@@ -2140,16 +2140,9 @@ inline void CreateShaderModuleIn(const std::vector<char>& code, VkShaderModule& 
 //   - Save a changed blob once at clean device teardown via temp file
 //     and rename. Serializing the whole cache during pipeline creation
 //     stalls startup and rendering even when the driver hits its cache.
-// TOURMALINE_PIPELINE_CACHE_DIR (replaces the retired TOURMALINE_
-// PIPELINE_CACHE file-path contract — that one's unset default
-// littered a pipeline_cache.bin into EVERY working dir the hosts
-// ran from): unset = F:/pipelinecache (the dedicated scratch disk,
-// created when missing); a path = that dir; "off"/"0" = no disk
-// seed or save (the in-process cache still runs — it dedupes
-// compiles across pipeline objects even without a file). The blob
-// itself is always <dir>/pipeline_cache.bin, never the working dir.
-// One shared file is safe across GPUs/drivers: the identity header
-// above seeds empty on any mismatch, never a wrong blob.
+// TOURMALINE_PIPELINE_CACHE_DIR overrides the per-user cache directory.
+// "off"/"0" disables disk I/O only. Separate compatible device/driver
+// populations by filename and still validate every seed against the header.
 // ============================================================
 namespace {
 
@@ -2168,7 +2161,7 @@ constexpr uint32_t kPipelineCacheFileMagic = 0x43504D53; // "SMPC" LE
 constexpr size_t kMaxPipelineCacheBytes = 256u << 20;
 
 VkPipelineCache g_diskPipelineCache = VK_NULL_HANDLE;
-const char* g_diskPipelineCachePath = nullptr;
+std::string g_diskPipelineCachePath;
 size_t g_pipelineSeedSize = 0;
 uint64_t g_pipelineSeedHash = 0;
 
@@ -2204,42 +2197,46 @@ void NotePipelineCreated(std::atomic<uint64_t>& counter) {
 // created when missing — an unusable dir degrades to cache-off with
 // a log line, never a crash; the load/save sites keep their own
 // torn-file tolerance on top). Resolved once at first use.
-const char* PipelineCacheFilePath() {
-    static const char* sPath = []() -> const char* {
-        static std::string storage;
-        const char* env = std::getenv("TOURMALINE_PIPELINE_CACHE_DIR");
-        if (env && (std::strcmp(env, "off") == 0 || std::strcmp(env, "0") == 0))
-            return nullptr;
-        // Default home: the scratch drive on Windows; the XDG cache
-        // dir elsewhere (a literal "F:/..." would be a CWD-relative
-        // directory named "F:" off Windows).
-        auto defaultDir = []() -> std::string {
+std::string PipelineCacheFilePath(const VkPhysicalDeviceProperties& props) {
+    const char* env = std::getenv("TOURMALINE_PIPELINE_CACHE_DIR");
+    if (env && (std::strcmp(env, "off") == 0 || std::strcmp(env, "0") == 0))
+        return {};
+
+    std::filesystem::path dir;
+    if (env && *env) {
+        dir = env;
+    } else {
 #if defined(_WIN32)
-            return "F:/pipelinecache";
+        if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
+            dir = std::filesystem::path(local) / "Tourmaline" / "PipelineCache";
+        else if (const char* home = std::getenv("USERPROFILE"); home && *home)
+            dir = std::filesystem::path(home) / "AppData" / "Local" / "Tourmaline" / "PipelineCache";
 #else
-            if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
-                return std::string(xdg) + "/tourmaline";
-            if (const char* home = std::getenv("HOME"); home && *home)
-                return std::string(home) + "/.cache/tourmaline";
-            return "pipelinecache";
+        if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+            dir = std::filesystem::path(xdg) / "tourmaline";
+        else if (const char* home = std::getenv("HOME"); home && *home)
+            dir = std::filesystem::path(home) / ".cache" / "tourmaline";
+        else
+            dir = "pipelinecache";
 #endif
-        };
-        const std::string dir = (env && *env) ? std::string(env) : defaultDir();
-        std::error_code mk;
-        std::filesystem::create_directories(dir, mk);
-        std::error_code probe;
-        if (!std::filesystem::is_directory(dir, probe)) {
-            fprintf(stderr,
-                    "[PipelineCache] scratch dir '%s' unusable (%s) — "
-                    "running without the disk cache\n",
-                    dir.c_str(),
-                    mk ? mk.message().c_str() : "not a directory");
-            return nullptr;
-        }
-        storage = (std::filesystem::path(dir) / "pipeline_cache.bin").generic_string();
-        return storage.c_str();
-    }();
-    return sPath;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        fprintf(stderr, "[PipelineCache] cannot create '%s' (%s), running without disk cache\n",
+                dir.string().c_str(), ec.message().c_str());
+        return {};
+    }
+
+    std::string name = "pipeline_cache_" + std::to_string(props.vendorID) + "_" +
+                       std::to_string(props.deviceID) + "_" + std::to_string(props.driverVersion) +
+                       "_" + std::to_string(sizeof(void*)) + "_";
+    constexpr char hex[] = "0123456789abcdef";
+    for (uint8_t byte : props.pipelineCacheUUID) {
+        name += hex[byte >> 4];
+        name += hex[byte & 15];
+    }
+    return (dir / (name + ".bin")).string();
 }
 
 uint64_t PipelineCacheFnv1a64(const uint8_t* data, size_t size) {
@@ -2288,7 +2285,7 @@ void CreateDiskPipelineCache(const char* path, PipelineCacheSeed seed) {
     g_graphicsPipelinesCreated.store(0, std::memory_order_relaxed);
     g_computePipelinesCreated.store(0, std::memory_order_relaxed);
     PrintPipelineCreationCounts("startup");
-    g_diskPipelineCachePath = path;
+    g_diskPipelineCachePath = path ? path : "";
     g_pipelineSeedSize = seed.blob.size();
     g_pipelineSeedHash = seed.hash;
 
@@ -2317,9 +2314,9 @@ void CreateDiskPipelineCache(const char* path, PipelineCacheSeed seed) {
 // hash); temp file + rename so a crash mid-write can never tear
 // the stored file.
 void SaveDiskPipelineCache() {
-    const char* path = g_diskPipelineCachePath;
-    if (!path)
+    if (g_diskPipelineCachePath.empty())
         return;
+    const char* path = g_diskPipelineCachePath.c_str();
 
     SMVK_PROFILE_RENDER("Pipeline_CacheSave");
     size_t size = 0;
@@ -2349,13 +2346,16 @@ void SaveDiskPipelineCache() {
 
     std::filesystem::path fsPath(path);
     std::filesystem::path tmpPath = fsPath;
-    tmpPath += ".tmp";
+    // Concurrent hosts may save the same device cache. Never truncate a
+    // sibling's open file, even if both clocks return the same tick.
+    tmpPath += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+               ".tmp";
     bool ok = false;
-    if (std::FILE* f = std::fopen(tmpPath.string().c_str(), "wb")) {
+    if (std::FILE* f = std::fopen(tmpPath.string().c_str(), "wbx")) {
         ok = std::fwrite(&header, sizeof(header), 1, f) == 1 &&
              std::fwrite(data.data(), size, 1, f) == 1;
         ok = (std::fflush(f) == 0) && ok;
-        std::fclose(f);
+        ok = (std::fclose(f) == 0) && ok;
     } else {
         fprintf(stderr, "[PipelineCache] cannot open %s for writing\n", tmpPath.string().c_str());
         return;
@@ -3130,8 +3130,10 @@ bool smvk::VulkanCore::Init() {
 
             // Overlap disk I/O and hashing with driver setup. A disabled cache
             // never resolves a directory or launches a worker.
-            const char* cachePath =
-                config_.useDiskPipelineCache ? PipelineCacheFilePath() : nullptr;
+            const std::string cacheFile = config_.useDiskPipelineCache
+                                              ? PipelineCacheFilePath(vkPhysicalDeviceProperties2_.properties)
+                                              : std::string{};
+            const char* cachePath = cacheFile.empty() ? nullptr : cacheFile.c_str();
             std::future<PipelineCacheSeed> seed;
             if (cachePath)
                 seed = std::async(std::launch::async | std::launch::deferred,
