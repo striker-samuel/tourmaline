@@ -473,6 +473,36 @@
         "TOURMALINE_CAM_FWD": "-0.988,-0.018,0.152",
         "TOURMALINE_AUTO_EXPOSURE": "0",
         "TOURMALINE_AA": "off",
+        "TOURMALINE_DEBUGVIEW": "depth"
+      },
+      "frames": 15,
+      "id": "dbg-depth",
+      "label": "Sponza debug view: depth",
+      "subsystem": "debugview"
+    },
+    {
+      "source_args": [
+        "--project",
+        "content/paks/sponza_10.tapp"
+      ],
+      "app_args": [],
+      "camera": {
+        "position": [
+          8.82,
+          5.38,
+          -0.6
+        ],
+        "forward": [
+          -0.988,
+          -0.018,
+          0.152
+        ]
+      },
+      "environment": {
+        "TOURMALINE_CAM_POS": "8.82,5.38,-0.60",
+        "TOURMALINE_CAM_FWD": "-0.988,-0.018,0.152",
+        "TOURMALINE_AUTO_EXPOSURE": "0",
+        "TOURMALINE_AA": "off",
         "TOURMALINE_DEBUGVIEW": "ssgi_confidence",
         "TOURMALINE_SSGI": "1"
       },

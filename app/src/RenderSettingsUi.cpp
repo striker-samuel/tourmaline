@@ -1116,6 +1116,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "SSGI diffuse: ambient baseline",
                         "SSGI diffuse: contribution",
                         "Normals (mapped, world-space)",
+                        "Depth (logarithmic)",
                         "Motion vectors (V)",
                         "Sun contact shadows (contribution)",
                         "PBR / Material Health",
@@ -1144,8 +1145,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // env-only; UV1 and Normals are combo/env only; the
                     // Ssgi diffuse views likewise — they render through
                     // the SSGI compose's debugView push, not a fragment
-                    // swap, so they need the chain enabled; MotionVectors
-                    // renders through the tonemap's debug branch).
+                    // swap, so they need the chain enabled; Depth and
+                    // MotionVectors render through the tonemap's debug branch).
                     static const ViewMode kComboViews[] = {
                         ViewMode::Lit,
                         ViewMode::Unlit,
@@ -1165,6 +1166,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::SsgiBaseline,
                         ViewMode::SsgiContribution,
                         ViewMode::NormalsMapped,
+                        ViewMode::Depth,
                         ViewMode::MotionVectors,
                         ViewMode::ContactShadows,
                         ViewMode::PbrHealth,
@@ -2346,6 +2348,11 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "the SHADING normal as color: vertex normal + the";
             lines[1] = "material's normal map (lit-path tangent-space math);";
             lines[2] = "layered materials fall back to the geometric normal.";
+            break;
+        case ViewMode::Depth:
+            title = "Depth (logarithmic)";
+            lines[0] = "Near surfaces are bright, distant surfaces are dark.";
+            lines[1] = "Black means clear depth. MSAA shows prepass depth.";
             break;
         case ViewMode::MotionVectors:
             title = "Motion vectors (V)";

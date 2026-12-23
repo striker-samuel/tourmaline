@@ -23,8 +23,8 @@ struct TonemapPush
     uint tonemapMode; // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint bloomTextureIndex; // 0xffffffff = disabled
     float bloomIntensity;
-    uint debugView; // 0=scene, 1=motion vectors
-    uint motionTextureIndex; // 0xffffffff = disabled
+    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth
+    uint debugTextureIndex; // 0xffffffff = disabled
     float motionDebugScale;
     uint gammaEncode; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
     uint aoTextureIndex; // half-res SSAO, 0xffffffff = disabled
@@ -48,7 +48,7 @@ struct TonemapPush
     float displayBlueGain;
     float displayBrightness;
     uint displayTestPattern;
-    uint pointSamplerIndex;   // nearest/clamp sampler for the motion texture (debugView 1)
+    uint pointSamplerIndex;   // nearest/clamp sampler for motion and depth
     float2 motionTexelSize;   // motion image size in texels (UV -> pixels scale)
     uint lensFlareTextureIndex; // immutable optical LUT, 0xffffffff = disabled
     float lensFlareIntensity;
@@ -310,18 +310,30 @@ PSOut mainPS(PSIn IN)
     // content just outside the rect. Full-image layers pass (0,0,1,1).
     const float2 uv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, IN.uv);
 
+    // Reverse-Z stores near / distance. Spread 16 stops across grayscale
+    // while preserving clear depth (0) and the near plane (1) exactly.
+    if (tp.debugView == 6u && tp.debugTextureIndex < 100000u)
+    {
+        float depth = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
+            .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).r;
+        float value = log2(1.0f + 65535.0f * saturate(depth)) / 16.0f;
+        float3 gray = value.xxx;
+        OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(gray) : gray, 1.0f);
+        return OUT;
+    }
+
     // Motion vector debug view: direction -> hue, magnitude -> intensity.
     // Replaces the scene composite entirely while enabled. The raw vectors
     // include the temporal-jitter delta (non-zero on a still camera with
     // T2x/DLSS active - required for their reprojection); strip it so the
     // view shows TRUE motion only.
-    if (tp.debugView == 1 && tp.motionTextureIndex != 0xffffffff && tp.motionTextureIndex < 100000)
+    if (tp.debugView == 1 && tp.debugTextureIndex != 0xffffffff && tp.debugTextureIndex < 100000)
     {
         // Point-sample the velocity buffer at the FULL-frame uv (the motion
         // image is always full-extent; the HDR srcUvWindow remap is wrong
         // for it on stacked/sub-rect layers, and a linear tap bleeds motion
         // across depth silhouettes - the "misaligned texture" artifact).
-        float2 v = textures[NonUniformResourceIndex(tp.motionTextureIndex)]
+        float2 v = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
             .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).rg;
         v = v - tp.jitterDelta;
         // UV delta -> screen pixels, then a readable magnitude ramp. The
