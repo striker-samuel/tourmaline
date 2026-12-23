@@ -25,10 +25,10 @@ struct DofCocPush
     uint pad0;
     float focusDistance;
     float focusRange;
-    float maxRadiusPx; // reserved (normalizes future half-res CoC); unpack uses push max
+    float maxRadiusPx; // normalization radius for a physical lens
     float invDepthW;
     float invDepthH;
-    uint pad1;
+    float cocRadiusAtInfinity;
     uint pad2;
     uint pad3;
 };
@@ -46,7 +46,7 @@ PSOut mainPS(PSIn IN)
     float2 ndcXY = float2((float(px.x) + 0.5f) * cp.invDepthW * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * cp.invDepthH * 2.0f - 1.0f);
     float dist = DofLensDistance(d, ndcXY, frame.invProj);
-    float packed = DofPackCoc(dist, cp.focusDistance, cp.focusRange);
+    float packed = DofPackCoc(dist, cp.focusDistance, cp.focusRange, cp.cocRadiusAtInfinity, cp.maxRadiusPx);
     OUT.outColor = float4(packed, packed, packed, 1.0f);
     return OUT;
 }
