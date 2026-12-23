@@ -13,6 +13,25 @@
 using namespace smvk::ddgi;
 
 int main() {
+    // Open view to interior, then back outside. Rounding up to half a metre
+    // used to erase the first 34 cm of contraction from 44 m.
+    assert(std::abs(UpdateFarDistance(44.0f, 10.0f) - 43.66f) < 0.0001f);
+    for (float start : {44.0f, 80.0f, 160.0f}) {
+        float distance = start;
+        for (int frame = 0; frame < 600; ++frame) {
+            const float next = UpdateFarDistance(distance, 10.0f);
+            assert(next >= 10.0f && next < distance);
+            distance = next;
+        }
+        assert(distance < 10.4f);
+        assert(CoarseSpacing(distance, 1.5f) == 3.0f);
+        assert(UpdateFarDistance(distance, start) == start);
+        assert(CoarseSpacing(start, 1.5f) == 6.0f);
+    }
+    assert(UpdateFarDistance(10.0f, 10.0f) == 10.0f);
+    assert(CoarseSpacing(30.0f, 1.5f) == 4.0f);
+    assert(CoarseSpacing(30.1f, 1.5f) == 4.5f);
+
     // Both endpoints of the live hysteresis slider must survive a rebuild.
     Grid grid{};
     Sizes sizes{};
