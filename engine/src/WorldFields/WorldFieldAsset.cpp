@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Utils/staged_output.h>
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -138,12 +139,11 @@ bool WorldFieldAssetBuilder::WriteToFile(const char* path) const {
     bytes.resize(total);
     if (Serialize(bytes.data(), bytes.size()) != total)
         return false;
-    std::FILE* f = std::fopen(path, "wb");
-    if (!f)
+    tour::io::StagedOutput output(path);
+    if (!output.Write(bytes.data(), bytes.size()) || !output.Publish()) {
         return false;
-    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    std::fclose(f);
-    return ok;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
