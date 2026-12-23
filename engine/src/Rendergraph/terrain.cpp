@@ -1547,26 +1547,33 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                    : 0;
     std::vector<GrassBatch> grassBatches;
     uint32_t subcells = 0;
-    std::fill(rt.lookup.begin(), rt.lookup.end(), radius > 0.f ? lod::Forest::Culled : -1);
+    // Mark demand in the existing block lookup before replacing it with tree indices.
+    // Only the requested pages (at most PageCount) need a resident slot search.
+    constexpr int requested = -3;
+    const int unseen = radius > 0.f ? lod::Forest::Culled : -1;
+    std::fill(rt.lookup.begin(), rt.lookup.end(), unseen);
+    for (uint32_t bi : wanted)
+        rt.lookup[bi] = requested;
+    const float reach = lod::AtlasPatchReach(unit, radius);
+    const bool atlasMatches =
+        blocksPerAxis > 64 ||
+        hfield.meta.hRes * hfield.meta.worldSize <= atlasRes * hfield.meta.hTileSize;
     for (const auto& group : geometry.lodBlocks) {
         for (uint32_t bi : group) {
-            auto it = std::find_if(rt.slots.begin(), rt.slots.end(), [&](auto& s) {
-                return s.block == bi && !s.upload;
-            });
             const auto& b = blocks[bi];
-            const bool demand = std::find(wanted.begin(), wanted.end(), bi) != wanted.end();
-            // After a cut, 16 quads across a kilometre can put the eye
-            // under the coarse triangle for several frames. Build near
-            // leaves from the resident height atlas until the page arrives.
-            // Keep the same 64-root cap and the same 2:1 edge balancing.
-            const auto gap = glm::clamp(eye, b.min, b.max) - eye;
-            const float reach = lod::AtlasPatchReach(unit, radius);
-            const bool atlasMatches =
-                blocksPerAxis > 64 ||
-                hfield.meta.hRes * hfield.meta.worldSize <= atlasRes * hfield.meta.hTileSize;
-            const bool bridge = it == rt.slots.end() && atlasMatches &&
-                                gap.x * gap.x + gap.z * gap.z < reach * reach;
-            if (!demand || (it == rt.slots.end() && !bridge)) {
+            auto it = rt.slots.end();
+            bool bridge = false;
+            if (rt.lookup[bi] == requested) {
+                it = std::find_if(rt.slots.begin(), rt.slots.end(), [&](auto& s) {
+                    return s.block == bi && !s.upload;
+                });
+                // After a cut, use the height atlas near the eye until the page arrives.
+                if (it == rt.slots.end() && atlasMatches) {
+                    const auto gap = glm::clamp(eye, b.min, b.max) - eye;
+                    bridge = gap.x * gap.x + gap.z * gap.z < reach * reach;
+                }
+            }
+            if (it == rt.slots.end() && !bridge) {
                 rt.lookup[bi] = -1;
                 if (needGround)
                     surface.entries[bi] = uint32_t(patches.size());
@@ -1603,6 +1610,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             });
         }
     }
+    // Warm-view requests outside the live frustum have no tree.
+    if (warm)
+        for (uint32_t bi : wanted)
+            if (rt.lookup[bi] == requested)
+                rt.lookup[bi] = unseen;
     lod::Forest forest{blocksPerAxis, trees, rt.lookup};
     forest.Balance();
     for (auto& t : trees) {
