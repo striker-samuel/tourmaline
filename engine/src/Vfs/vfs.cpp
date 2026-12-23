@@ -86,6 +86,14 @@ bool NormalizeRelative(const std::string& path, VfsPath& out) {
     return true;
 }
 
+// Directory listings allow the virtual root, including "." and "a/..".
+bool NormalizeDirectory(const VfsPath& dir, VfsPath& out) {
+    if ((!dir.empty() && (dir.front() == '/' || dir.front() == '\\')) ||
+        (dir.size() >= 2 && dir[1] == ':'))
+        return false;
+    return NormalizeRelative(dir, out);
+}
+
 } // namespace
 
 VfsPath vfs::Normalize(const std::string& path) {
@@ -152,7 +160,9 @@ std::optional<std::vector<uint8_t>> LooseBackend::TryRead(const VfsPath& path) c
 
 std::vector<VfsPath> LooseBackend::ListDir(const VfsPath& dir) const {
     std::vector<VfsPath> out;
-    const VfsPath n = vfs::Normalize(dir);
+    VfsPath n;
+    if (!NormalizeDirectory(dir, n))
+        return {};
     std::filesystem::path hostDir = std::filesystem::path(rootDir_);
     if (!n.empty())
         hostDir /= n;
@@ -210,7 +220,9 @@ std::optional<std::vector<uint8_t>> MemBackend::TryRead(const VfsPath& path) con
 }
 
 std::vector<VfsPath> MemBackend::ListDir(const VfsPath& dir) const {
-    const VfsPath n = vfs::Normalize(dir);
+    VfsPath n;
+    if (!NormalizeDirectory(dir, n))
+        return {};
     const std::string prefix = n.empty() ? std::string{} : n + "/";
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<VfsPath> out;
@@ -331,7 +343,9 @@ std::vector<uint8_t> OverlayVfs::ReadBinary(const VfsPath& path) const {
 }
 
 std::vector<VfsPath> OverlayVfs::ListDir(const VfsPath& dir) const {
-    const VfsPath n = vfs::Normalize(dir);
+    VfsPath n;
+    if (!NormalizeDirectory(dir, n))
+        return {};
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<VfsPath> out;
     for (const auto& m : mounts_) {
