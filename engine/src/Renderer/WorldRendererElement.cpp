@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 // The bench-turn yaw composes a world-space rotation quat directly.
 #include <glm/gtc/quaternion.hpp>
@@ -301,7 +302,9 @@ void WorldRendererElement::HandleShortcuts() {
             const auto& sample = m_gpuTrace->At(m_gpuTrace->Index());
             std::fprintf(stderr, "[ui] GPU trace frozen (ms)");
             constexpr const char* names[] = {
-                "frame", "main", "shadows", "reflections", "volumetrics"};
+                "frame", "main", "shadows", "reflections", "volumetrics",
+                "depth", "culling", "gi_ao", "post", "other"};
+            static_assert(std::size(names) == tour::profiler::GpuTrace::LaneCount);
             for (size_t i = 0; i < sample.size(); ++i)
                 if (sample[i] >= 0)
                     std::fprintf(stderr, " %s=%.3f", names[i], sample[i]);
