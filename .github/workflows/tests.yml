@@ -68,6 +68,9 @@ jobs:
             libdbus-1-dev libudev-dev libunwind-dev libpipewire-0.3-dev \
             libdecor-0-dev libgbm-dev libdrm-dev libv4l-dev libinput-dev gdb
 
+      - name: Install Python msgpack (level zones format)
+        run: python3 -m pip install msgpack
+
       - name: Cache KTX-Software install
         id: ktx-cache
         uses: actions/cache@v4
@@ -196,6 +199,9 @@ jobs:
 
       - name: Fetch third-party deps (install_dependencies.ps1)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File install_dependencies.ps1
+
+      - name: Install Python msgpack (level zones format)
+        run: python -m pip install msgpack
 
       - name: Configure (tests ON)
         run: >
