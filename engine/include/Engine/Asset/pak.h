@@ -179,6 +179,14 @@ enum class PakAssetKind : uint32_t {
     // every graphics host.
     Shader = 42,
     SpriteSet = 43,
+    // SKYBOX (the authored procedural-sky asset kind): one blob per
+    // .skybox file, keyed by its original VFS path, payload = the
+    // authored JSON text verbatim (SkyboxAsset — see
+    // Engine/Scene/skybox_asset.h; validated at pack time). A VFS-
+    // addressable kind: PakBackend serves Skybox blobs by path so
+    // scenes/worlds resolve SceneEnv::skyboxUri cross-pak exactly like
+    // textures and audio graphs.
+    Skybox = 44,
 
     // Lighting and cameras.
     // Cooked punctual light (KHR_lights_punctual). One blob per light,
@@ -288,6 +296,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Texture:
     case PakAssetKind::Shader:
     case PakAssetKind::SpriteSet:
+    case PakAssetKind::Skybox:
     case PakAssetKind::Light:
     case PakAssetKind::Camera:
     case PakAssetKind::Decal:

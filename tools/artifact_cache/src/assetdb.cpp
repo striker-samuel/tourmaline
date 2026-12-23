@@ -791,6 +791,8 @@ bool IdRangeForKind(const std::string& kind, uint64_t& base, uint64_t& last) {
         base = 0xA000;
     else if (kind == "shape")
         base = 0xB000;
+    else if (kind == "skybox")
+        base = 0xC000;
     else
         return false;
     last = base + 0xFFF;
@@ -892,10 +894,10 @@ bool AssetDatabase::EnsureContentId(const std::string& guid,
     }
     uint64_t base = 0, last = 0;
     if (!IdRangeForKind(kind, base, last)) {
-        err =
-            "unknown content kind '" + kind +
-            "' "
-            "(scene|texture|mesh|sound|shader|gi|audiograph|spriteset|statemachine|navmesh|shape)";
+        err = "unknown content kind '" + kind +
+              "' "
+              "(scene|texture|mesh|sound|shader|gi|audiograph|spriteset|statemachine|navmesh|shape|"
+              "skybox)";
         return false;
     }
     try {

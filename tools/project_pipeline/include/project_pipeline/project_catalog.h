@@ -88,6 +88,7 @@ struct ProjectCatalog {
     std::vector<CatalogEntry> statemachines; // 0x9xxx
     std::vector<CatalogEntry> navmeshes;     // 0xAxxx
     std::vector<CatalogEntry> shapes;        // 0xBxxx
+    std::vector<CatalogEntry> skyboxes;      // 0xCxxx
     // Active buckets in ABI order. Each view borrows this catalog. Keep
     // names, kind bytes and row selection together across both language
     // bindings, the deployment fingerprint, #ids and CLI inspection.
@@ -98,7 +99,7 @@ struct ProjectCatalog {
         const char* cName;
         const std::vector<CatalogEntry>& entries;
     };
-    [[nodiscard]] std::array<Bucket, 11> Buckets() const;
+    [[nodiscard]] std::array<Bucket, 12> Buckets() const;
 
     // The per-graph CUE tables (parsed from the authored text at
     // catalog time — the same loud-validation discipline as the schema

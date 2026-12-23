@@ -70,6 +70,13 @@ enum class PlanAssetKind : uint8_t {
     NavMesh,      // precomputed CPU navigation triangle mesh
     SpriteSet,
     Shape, // authored spline/point-cloud/primitive source
+    // AUTHORED PROCEDURAL SKYBOXES (.skybox files — the reusable sky
+    // asset, Engine/Scene/skybox_asset.h): VFS-addressable content
+    // (PakAssetKind::Skybox blobs carrying the authored JSON verbatim,
+    // validated at pack time), resolved through the stable 0xCxxx
+    // content ids and referenced by scenes/worlds via
+    // SceneEnv::skyboxUri.
+    Skybox,
 };
 
 struct PlanAsset {
