@@ -385,7 +385,7 @@ Tourmaline is still a research-and-development engine. In particular:
 - **The editor is not a complete DCC replacement.** It has custom scene-authoring workflows, but its viewport is not identical to the full game renderer.
 - **Runtime systems are intentionally scoped.** Some asset kinds remain scene/cluster-internal; multiple independent animated instances do not yet have independent rendered palettes within one cluster.
 - **Jolt integration is incomplete.** The dependency and isolated simulation tests are present, not a full scene-driven physics runtime.
-- **USD/Omniverse integration, renderer-pairing remasters, and a cinematic timeline format** are architectural ideas, **not shipped features** of this repository.
+- **[OpenUSD source import](docs/openusd_import.md)** is available as an optional offline conversion step. The runtime reads native Tourmaline assets. Live USD/Omniverse integration, renderer-pairing remasters and a cinematic timeline format remain proposals.
 
 If you need a stable, fully supported production engine today, treat Tourmaline as experimental.
 
