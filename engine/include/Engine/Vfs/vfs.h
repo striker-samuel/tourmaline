@@ -25,7 +25,9 @@ namespace smvk {
 //   "shaders/default.vert.hlsl.spv"
 // Normalization (backslashes -> '/', '.' / duplicate-separator collapsing,
 // '..' resolution with root-escape rejection) lives in vfs::Normalize().
-// An empty normalized path means "invalid".
+// File operations reject an empty normalized path. ListDir accepts the
+// empty path and valid relative paths resolving to root, including ".".
+// Absolute paths and attempts to move above root return no entries.
 using VfsPath = std::string;
 
 struct VfsStat {
