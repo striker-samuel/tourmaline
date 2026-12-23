@@ -213,3 +213,27 @@ float3 AtmosphereSky(float3 dir, float4 skyZenith, float3 ground,
     return lerp(sky, groundHdr, groundWeight)
         + AtmosphereSunDisc(dir, sunDirection, sunColor, air, scaleHeight);
 }
+
+// Distant-atmosphere (horizon haze) radiance: the color a surface fades
+// into at the horizon, from the SAME single-scattering model the visible
+// dome uses (AtmosphereSky). A level sightline toward the sun's azimuth is
+// the brightest horizon path; the direct sun disc is deliberately excluded
+// (it is an image, not haze). Because this is evaluated from the physical
+// model, the horizon haze tracks sun elevation and the atmospheric
+// density/scale-height profile with no hardcoded fog color, so sunrise and
+// sunset keep a warm, physically coherent horizon. Returns HDR (pre-exposure).
+float3 AtmosphereHorizonHaze(float4 skyZenith, float4 sunDirection, float4 sunColor,
+    float4 air, float2 scaleHeight)
+{
+    const float skyIntensity = max(skyZenith.w, 0.0f);
+    if (skyIntensity <= 0.0f || sunColor.w <= 0.0f)
+        return float3(0.0f, 0.0f, 0.0f);
+    const float3 toSun = normalize(sunDirection.xyz + 1e-9f);
+    float3 viewDir = float3(toSun.x, 0.0f, toSun.z);
+    const float len2 = dot(viewDir, viewDir);
+    viewDir = len2 > 1e-8f ? viewDir * rsqrt(len2) : float3(0.0f, 0.0f, 1.0f);
+    const float3 tint = max(skyZenith.rgb, 0.0f) / float3(0.35f, 0.50f, 0.70f);
+    const float3 illumination = max(sunColor.rgb, 0.0f) * sunColor.w;
+    return AtmosphereScattering(viewDir, toSun, air, scaleHeight)
+        * illumination * (skyIntensity / 600.0f) * tint;
+}
