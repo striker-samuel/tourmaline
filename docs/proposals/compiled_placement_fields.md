@@ -434,6 +434,128 @@ Any artist-selected quality mode changing placement needs an explicit content
 revision and regenerated tiles. Keep the variant list sparse. Avoid multiplying
 all profiles by all features and workgroup sizes.
 
+## Discrete buffers, ranges and deferred amplification
+
+**Proposed DSL extension.** A field answers a question at a coordinate. A
+`range<T>` enumerates an exact sequence of records. A point cloud can supply
+a position, size and stable key per record, survive filtering as a range, and
+feed one or more generators later. No implicit interpolation, wrapping or
+resampling occurs. Sampling a terrain field at a point remains explicit.
+
+Today [PlacementPointCloudData](../../engine/include/Engine/Placement/placement_domain.h)
+owns positions and optional normals for one tile. The
+[point shader](../../engine/shaders/placement_point_tile.cs.hlsl) maps each
+source index to one candidate. Keep that behavior for legacy assets. Add the
+following collection operations above the scalar field IR. The syntax below is
+illustrative and does not change the current parser or GPU ABI.
+
+### A point cloud plus a count
+
+```text
+record Point {
+    key    : id128
+    center : float3
+    size   : float
+    copies : uint
+}
+
+const   maxCopies : uint = 8
+const   palette   : buffer<Species> = asset("meadow")
+runtime cloud     : buffer<Point>
+runtime first     : uint
+runtime count     : uint
+
+stage select {
+    let source = cloud.range(first, count)
+    export seeds = source.filter(p => p.size > 0)
+}
+
+stage scatter(seeds : range<Point>) {
+    export plants = seeds.amplify(
+        count = p => p.copies,
+        max_per_parent = maxCopies,
+        emit = (p, child) => plant(p.center, p.size, palette, child)
+    )
+}
+```
+
+At the host boundary, a typed span is the equivalent of `Point* + count`.
+Here `count` is the number of input records, `p.size` is an attribute such
+as radius in metres, and `p.copies` determines output cardinality. For a
+fixed multiplier use `seeds.repeat(4)` to enumerate four child ordinals per
+seed. A point cloud with 1,000 selected records then produces 4,000 candidates
+before acceptance. A separate size buffer can be paired with the same slice
+using `zip(points, sizes)`. Require matching lengths and source ordering.
+For independently reordered streams join by unique key instead.
+
+### Binding lifetime and mutability
+
+| Qualifier | What is fixed | What an edit does |
+| --- | --- | --- |
+| `const` | Cooked contents and logical length for an asset version | Replace the asset version and invalidate dependent results. Recompile only if a specialized fact changed. |
+| `runtime` | Element schema, access contract and declared bounds | Publish a new immutable view with a new revision. Data, active range and count can change without rebuilding the shader. |
+
+Qualify buffer contents and range parameters independently. A constant cloud
+can have a runtime selection window. A runtime cloud can feed a fixed slice.
+Both are read-only to a consuming dispatch. A producer writes a separate
+version, then publishes buffer, logical length, range and revision together.
+Never mutate a view still in use. A constant buffer need not be embedded in
+the shader. A runtime count must never become an accidental compile-time
+constant. Include baked values in the variant key and revisions in result
+cache keys. Updating one record dirties its dependent tiles, including old and
+new bounds, halos and downstream children. If dependencies are unknown,
+invalidate the entire dependent layer.
+
+- **View contract.** Bind a resource identity, schema version, byte offset,
+  stride, byte capacity, logical element length, first element, count and
+  revision. Use half-open ranges. Validate `first <= length` and
+  `count <= length - first` before address arithmetic. Check alignment,
+  stride, element footprint and final byte against the allocation with checked
+  arithmetic. An empty view at the end is legal and performs no loads.
+  Reject out-of-range reads and invalid subviews. Never clamp or wrap them.
+- **Lowering.** A slice changes metadata and can share the backing binding.
+  A filter can export a stable index list referencing the frozen source.
+  Materialize records only when a consumer requires them. Track the backing
+  allocation, index list and count as render-graph reads, with producer barriers
+  and retirement through the last consumer. A range retained across frames
+  owns a lease on its input revision or a materialized copy.
+- **Budgets.** Charge distinct backing views, count/index buffers, scan scratch,
+  maximum output records and bytes separately from scalar registers. Resolve
+  logical handles to CPU spans or device addresses at execution. Never save a
+  raw pointer in IR, asset data or replay packages.
+
+### Deterministic one-to-many execution
+
+1. Freeze the ordered input view. Assign each parent a persistent source key.
+   A subrange preserves the original key. For legacy index identity preserve
+   the original absolute index and owner tile. Require explicit stable keys for
+   reorderable input. Reject duplicate keys within a source namespace.
+2. Evaluate a pure unsigned child count per parent. Zero is valid. Validate
+   against the declared per-parent maximum. Use checked multiplication for
+   fixed repeat and a checked exclusive prefix sum for variable counts.
+   Counts `[2, 0, 3]` give offsets `[0, 2, 2]` and five children.
+3. Validate total records, bytes, dispatch dimensions and the product of
+   nested expansion bounds before emission. Emit parent-major, then by child
+   ordinal. GPU producers can drive an indirect dispatch from the validated
+   count. Preserve the same logical order across chunks. Group size, atomic
+   arrival and allocator offsets must never select winners.
+4. Derive child identity from a versioned generator namespace, full parent ID,
+   stable output port and local child ordinal. Exclude revision, slice offset,
+   prefix sum and dispatch index. Increasing one parent's count preserves all
+   existing sibling IDs and unrelated families. Pass the child ID to random
+   channels. Carry lineage through compaction and spacing. The current
+   `customB` candidate-index reconstruction alone cannot represent this.
+5. On resource pressure split into deterministic chunks or run the same graph
+   on CPU. Apply cross-chunk constraints to the complete logical population.
+   Reject impossible declared bounds or arithmetic overflow with a typed error.
+   Preserve the last complete revision. Never publish a truncated family.
+
+**CPU replay is mandatory.** Record the schema, source namespace, revision,
+range, keys and canonical input records, or immutable references resolving to
+the same bytes. Capture runtime updates at publication boundaries. A GPU-produced
+range needs an equivalent CPU producer from replayable inputs. A readback is
+useful for diagnosis and cannot be the only way to regenerate a world.
+
 ## Candidate features and noise experiments
 
 Keep the existing seeded quintic value noise unchanged. New algorithms get
@@ -482,6 +604,8 @@ accept bit and identity before atomic append. Disable it for timing.
 
 | Gate | Required evidence |
 | --- | --- |
+| Discrete inputs | Compare full views with adjacent slices, empty and last-element slices, padded strides, bad alignment, invalid lengths, count overflow and mismatched zip inputs. Vary constant and runtime sources independently of the selection window. Verify an in-flight edit preserves the old snapshot. |
+| Amplification | Check fixed repeat, zero counts, [2, 0, 3], maximum and over-limit counts, duplicate keys, reordered parents and split dispatches. Require exact CPU/GPU child IDs and canonical bytes, including after edits and capacity retries. |
 | Compiler | Table-driven coverage of all 18 existing ops, dead nodes, shared DAGs, non-final outputs, 1/64/65 instructions, invalid forward references, missing channels and nonfinite parameters. Identical descriptors across repeat cooks. Force hash collisions and check full equality. |
 | Differential | Run CPU, interpreter and every eligible variant on identical inputs. Start with 1,000 seeded bounded valid graphs on CPU and a stratified 100 on device, 4,096 candidates each, plus every shipped shape. Log actual specialized dispatch counts. Forced variant tests fail if they silently fall back. |
 | Decisions | Require exact live field results, quantized density and accept bits against the scalar CPU on all targets. Sweep both sides of k/255, slope cutoffs, zero denominators, degenerate edges, negative coordinates, edge-clamped masks, very large tiles and density scales above one. Investigate every discrepancy before enabling a shape. |
@@ -500,7 +624,7 @@ Example after configuring a Release tree with tests and matching shaders
 ```sh
 cmake --build out/build/x64-Release --target PlacementFieldPlanTests PlacementReplayTests
 cmake --build out/build/x64-Release --target PlacementTests PlacementGpuTests Benchmark
-ctest --test-dir out/build/x64-Release -C Release -R '^placement_(field_plan_|replay_)?tests --output-on-failure
+ctest --test-dir out/build/x64-Release -C Release -R '^placement_(field_plan_|replay_)?tests$' --output-on-failure
 ctest --test-dir out/build/x64-Release -C Release -R '^placement_gpu_tests$' --output-on-failure
 ```
 
@@ -561,6 +685,12 @@ before making performance decisions.
    shapes beyond the variant budget. Track pipeline creations, cache hits,
    fallback counts, memory high-water mark, cooked bytes and time to first
    correct tile. Value-only changes should create zero new shader shapes.
+5. **Discrete amplification.** Hold the child total fixed while varying parent
+   count, count skew, slice alignment and chunk size. Compare fixed repeat
+   with count/scan/emit and materialized inputs with index views. Measure
+   scan time, bytes copied, peak live memory, records/s and edit-to-ready
+   latency for a one-record patch versus full replacement. Confirm unchanged
+   runtime schemas cause zero new shader variants and compare CPU replay bytes.
 
 The scripted traversal and per-candidate capture above are
 proposed additions. The [existing harness](../../benchmarks/README.md) provides
@@ -626,136 +756,8 @@ size and verdict. Link raw results and parity logs. Include unsuccessful cases.
 | 4 | Bounded cook-time emitter, shape manifest, target reports and fallback diagnostics | Admit frequent Bistro or meadow shapes only with incremental wins and budget evidence. |
 | 5 | Typed field ports and second device profile, then versioned noise and multi-output experiments | Require reference support, stable assets, per-profile evidence and visual review per feature. |
 | 6 | Optional wider prototype table and shared fields | Proceed only with a real content case, end-to-end capacity audit and explicit migration tests. |
-
-Before changing defaults, attach the benchmark matrix, device allowlist, rollback
-exercise and remaining unsupported cases to the implementation PR. Keep the
-reference path available for bug reproduction and future hardware.
- --output-on-failure
-ctest --test-dir out/build/x64-Release -C Release -R '^placement_gpu_tests$' --output-on-failure
-```
-
-The device suite needs a real Vulkan context and display. Record skips explicitly.
-A headless CPU pass alone cannot qualify a variant.
-
-## Benchmark protocol
-
-Measure CPU-only scalar, optimized single-thread and worker-pool replay alongside
-the GPU arms. Report core count, ISA, worker count, tiles/s, p95 tile time,
-peak memory, input decoding, sorting and upload time for CPU-generated tiles.
-Exercise a forced GPU-to-CPU transition mid-route. Include any sidecar, stable
-compaction and publication costs in end-to-end results. Compare speedups only
-between runs producing identical canonical bytes. Report a nonconforming legacy
-baseline separately. Set CPU throughput and memory budgets for the target
-server and client before testing. Missing a budget calls for optimization,
-never reduced parity.
-
-### Isolate the source of any gain
-
-Run a two-by-two experiment on the same eligible graphs. Keep seed, terrain,
-candidate order, acceptance and output buffers fixed. Verify actual shader code
-and selected path. An optimizer may already eliminate some work.
-
-| Arm | Evaluator | Terrain sampling |
-| --- | --- | --- |
-| A | Existing interpreter | Existing order |
-| B | Interpreter | Dependency-aware |
-| C | Straight-line shader | Existing order |
-| D | Straight-line shader | Dependency-aware |
-
-Compare B/A for scheduling, C/A for code generation and D/B for the incremental
-value of compiling after scheduling. Report D/A for the combined result. If B
-captures the gain, stop there. Test profile and group size changes in a separate
-sweep. Keep baseline A unchanged as a historical control. If it fails strict parity,
-repeat A through D with the same certified arithmetic and publication path
-before making performance decisions.
-
-### Workloads
-
-1. **Kernel isolation.** Reuse the GPU test fixture with real input buffers,
-   reset counts outside timed scatter and use GPU timestamps around batches
-   large enough to exceed timer resolution. Vary mask coverage 0/25/50/100%,
-   clustered versus random acceptance, 1/4/8 prototypes, and 1/8/32/64 live
-   instructions with both chains and wide DAGs. Include the compound meadow,
-   mask-only and noise-heavy rules. Count real accepts and avoid overflow.
-2. **Activation and traversal.** Replay a fixed sequence of tile interests,
-   including initial fill, a steady border crossing, teleport beyond capacity,
-   return and a mask edit. Hold slot budget and activation tokens constant.
-   Record request-to-ready time, pending queue, canceled work and final tile set.
-   Include CPU harvest, upload bytes, scatter, spacing and end-to-end frame time.
-   Use the grass sample directly and a verified Bistro terrain workload. A
-   generic Bistro camera may never activate this layer.
-3. **Resident control.** Hold the camera after settlement. Verify zero new
-   activations and measure cull, draw and frame cost. Exclude these frames from
-   scatter throughput. Include them in a separately labeled full-route result.
-4. **Edit and variant stress.** Alternate values on one shape, then alternate
-   shapes beyond the variant budget. Track pipeline creations, cache hits,
-   fallback counts, memory high-water mark, cooked bytes and time to first
-   correct tile. Value-only changes should create zero new shader shapes.
-
-The scripted traversal, per-candidate capture and backend switches above are
-proposed additions. The [existing harness](../../benchmarks/README.md) provides
-fixed-camera replay. Export a verified placement scenario from App, review its
-catalog entry and confirm nonzero activations in the intended window. Build
-the dedicated Benchmark host with matching cooked data. Example shell template
-after setting SCENARIO to that entry and ARM to the build label
-
-```sh
-python tools/perf_harness.py list
-python tools/perf_harness.py bench --scenario "$SCENARIO" \
-  --exe out/build/x64-Release/Benchmark --repeat 5 \
-  --env TOURMALINE_BENCH_OUTPUT=3840x2160 \
-  --env TOURMALINE_RENDER_SCALE=0.75 --output "out/perf/$ARM"
-```
-
-Use matched build defaults for harness comparisons. Its compare command rejects
-different environment pins. If using a backend override, analyze explicitly
-paired raw captures with the override as the only intended difference. Verify
-2880x1620 internal and 3840x2160 output from the log and record the scaler.
-The sample executable and scripted fixture need their own runs.
-
-### Measurement discipline and decision rule
-
-- Keep the shared Vulkan pipeline cache enabled and the directory consistent.
-  Separate first real use from saved-cache repeats. No dummy work or per-pass
-  preload. Measure pipeline creation on the CPU as well as dispatch on the GPU.
-- Pin commits, shader flags, assets, device, driver, clocks/power policy, view,
-  seeds, frame budget and background load. Alternate arm order across at least
-  five paired runs. Repeat noisy results with more independent runs. Archive
-  raw timestamps, manifests and logs. Profile counters separately from clean
-  runs. Avoid blocking readbacks and validation layers in performance runs.
-- Report median per-run average frame time as the harness does. Derive p95/p99
-  from raw frame or activation samples separately. Collect at least 1,000 events
-  per arm for p99, show sample counts and worst hitches. Bootstrap paired
-  differences by run, never treat neighboring frames as independent trials.
-  Include absolute milliseconds and 95% intervals. If inconclusive, collect more.
-- Compute scatter ns/candidate as summed scatter GPU ns divided by submitted
-  candidates. Also report accepted count, GPU ms per activated tile and total
-  route time. Do not sum overlapping queue durations into frame time. Reject
-  comparisons with different completed work, fallback contamination or overflow.
-- **Proposed pilot gate.** Require all correctness checks, at least 10% median
-  scatter improvement over A on the target workload and at least 5% lower p95
-  activation latency there. Require intervals excluding zero gain. Block rollout
-  for over 2% regression in resident median frame time or traversal p99, or a new
-  first-use hitch above the agreed frame budget. Set that budget before running.
-  Require D to beat B by another 5% in scatter to fund general code generation.
-  Treat uncertain regressions as unresolved. Keep wins scoped to tested devices.
-
-Publish one row per workload, arm and device with run count, active variant,
-coverage, candidates, accepted, scatter ns/candidate, activation p95, frame
-median/p99, first-use ms, registers, scratch bytes, pipeline count, artifact
-size and verdict. Link raw results and parity logs. Include unsuccessful cases.
-
-## Delivery roadmap
-
-| PR | Deliverable | Exit decision |
-| --- | --- | --- |
-| 0 | CPU-only replay package, numeric specification, complete domain and output coverage, canonical bytes and golden CI | Require exact CPU replication first. Qualify generic GPU paths separately. No feature ships without a CPU implementation. |
-| 1 | Baseline counters, reproducible activation fixture, deterministic comparison and override | Demonstrate a measurable scatter bottleneck and reproduce A against itself within noise. Otherwise redirect effort. |
-| 2 | Validated dependency analysis and deferred height/normal scheduling behind a switch | Compare A/B and pass parity, edit, overflow and lifetime tests. |
-| 3 | One prebuilt mask shader, with independent scheduling toggle | Complete A/B/C/D. Ship only the smallest qualifying change. |
-| 4 | Bounded cook-time emitter, shape manifest, target reports and fallback diagnostics | Admit frequent Bistro or meadow shapes only with incremental wins and budget evidence. |
-| 5 | Typed field ports and second device profile, then versioned noise and multi-output experiments | Require reference support, stable assets, per-profile evidence and visual review per feature. |
-| 6 | Optional wider prototype table and shared fields | Proceed only with a real content case, end-to-end capacity audit and explicit migration tests. |
+| 7 | Typed constant and runtime buffers, slices and stable filters | Ship CPU replay and range validation first. Verify revision pinning across delayed consumers. |
+| 8 | Fixed repeat, then bounded variable amplification | Qualify count, scan, emit and lineage on CPU and GPU before enabling indirect consumption. |
 
 Before changing defaults, attach the benchmark matrix, device allowlist, rollback
 exercise and remaining unsupported cases to the implementation PR. Keep the
