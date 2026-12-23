@@ -6,6 +6,7 @@
 #include "editor_isolate_visibility.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
+#include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/Scene/atmosphere_settings.h>
 // GltfEditor: inspect + cook glTF scenes with a .tour overlay.
 //
@@ -1816,6 +1817,7 @@ class EditorApp : public tour::App {
     // Session-ONLY by design: never persisted, never scene/tour
     // content (see WorldRenderer.h's RenderQualityConfig).
     tour::RenderQualityConfig m_renderQuality{};
+    tour::RenderScaleEdit m_renderScaleEdit;
     // The covered rect (screen px, captured same-frame by
     // DrawLiveViewStage in DrawUI — the ACTIVE Lit viewport's rect; the
     // compose pass writes exactly it and the drive renders at its

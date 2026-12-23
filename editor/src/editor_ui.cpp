@@ -571,6 +571,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         }
         ImGui::End();
     }
+    m_renderScaleEdit.finishFrame(ImGui::GetTime(), m_renderQuality.renderScale);
     // Tool topbar: tabbed toolbar directly under the menu bar (hidden
     // with the panels via m_uiMode). Everything below keys off the
     // combined menu+toolbar offset (m_menuH), so panels, splitters and

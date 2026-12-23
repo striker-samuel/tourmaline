@@ -633,13 +633,15 @@ void EditorApp::DrawRenderSettingsPanel() {
             // the LOOK halves (SSR enable/intensity, the enables) stay
             // in the scene-authored block below.
             ImGui::SeparatorText("Display");
-            attr::Slider("Render scale",
-                         &q.renderScale,
-                         0.25f,
-                         2.0f,
-                         "%.2fx",
-                         "The internal resolution scale (1 = the "
-                         "viewport's native extent)");
+            const bool scaleEdited = attr::Slider(
+                "Render scale",
+                m_renderScaleEdit.sliderValue(q.renderScale),
+                0.25f,
+                2.0f,
+                "%.2fx",
+                "The internal resolution scale (1 = the "
+                "viewport's native extent)");
+            m_renderScaleEdit.track(scaleEdited, ImGui::IsItemActive());
             {
                 // Conventional order; indices remap to the sl enum.
                 const char* dlssNames[] = {"Off",

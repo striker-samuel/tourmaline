@@ -89,11 +89,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     int modeIdx = static_cast<int>(m_host.GetPresentMode());
                     if (ImGui::Combo("Present mode", &modeIdx, modeNames, 4))
                         SetPresentMode(static_cast<smvk::PresentMode>(modeIdx));
-                    ImGui::SliderFloat("Render scale",
-                                       &m_renderScale,
-                                       RENDER_SCALE_MIN,
-                                       RENDER_SCALE_MAX,
-                                       "%.2fx");
+                    const bool scaleEdited = ImGui::SliderFloat(
+                        "Render scale",
+                        m_renderScaleEdit.sliderValue(m_renderScale),
+                        RENDER_SCALE_MIN,
+                        RENDER_SCALE_MAX,
+                        "%.2fx");
+                    m_renderScaleEdit.track(scaleEdited, ImGui::IsItemActive());
                     ImGui::SliderFloat(
                         "UI res scale", &m_uiScale, UI_SCALE_MIN, UI_SCALE_MAX, "%.2fx");
                     ImGui::SliderFloat(
@@ -2162,6 +2164,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
         }
         ImGui::End();
     } // !m_debugPanelOpen (the TAB toggle / close X above)
+    m_renderScaleEdit.finishFrame(ImGui::GetTime(), m_renderScale);
 }
 } // namespace tour
 
