@@ -12824,6 +12824,13 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                         const smvk::FrameContext& fc,
                                         const smvk::PassData& pd) {
     auto* self = const_cast<WorldRenderer*>(static_cast<const WorldRenderer*>(pd.config));
+    // The terrain budget can exhaust the draw cap before the mesh loop.
+    // Close the timestamp pair on that path as well.
+    struct CaptureTimer {
+        smvk::CommandBuffer& cmd;
+        ~CaptureTimer() { cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, false); }
+    } timer{cmd};
+    cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, true);
     const auto& f = fc.rg->FrameData().Get<PlanarCaptureFrame>(pd.frameSlot);
     if (!self->m_world)
         return;
@@ -12857,7 +12864,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             smvk::BlendSettings::Opaque(),
             smvk::MSAASettings::Count1(),
             waterMirror ? self->m_terrainHfShadow : 0,
-            std::min(self->m_terrainHfSteps, 16),
+            std::min(self->m_terrainHfSteps, waterMirror ? 4 : 16),
             &planar.terrainNearProgram,
             &planar.terrainFarProgram);
     }
@@ -15748,6 +15755,9 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
         //   pcf: cascade+spot raster | evsm: casters + resolve + blur stream
         if (m_stageGpuTimingsSupported && s_benchStageFrames > 0) {
             const double sn = (double)s_benchStageFrames;
+            if (s_benchStageMs[smvk::kGpuStagePlanarCapture] > 0.0)
+                std::printf("[perf] planar capture GPU %.4f ms per benchmark frame\n",
+                            s_benchStageMs[smvk::kGpuStagePlanarCapture] / sn);
             std::printf(
                 "[perf] shadow GPU pcf raster %s | evsm casters %s resolve %s blur %s (avg ms over "
                 "%llu frames)\n",
@@ -20068,7 +20078,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         waterSettings.receiverPlane.w = -level;
         waterSettings.receiverCenter.y = level;
         waterSettings.maxDistance = 4500.0f;
-        waterSettings.resolutionDivisor = 2;
+        // Match the swell/chop weighting in terrain_water.frag.hlsl. The
+        // selected lake can share a scene with an independently rough sea.
+        const auto& waves = m_terrain.waves;
+        const float motion = !lakeMirror && m_terrainGeometry.ocean
+                                 ? 0.60f * waves.y + 0.40f * waves.z
+                                 : 0.f;
+        auto& rough = m_viewportResources.planarReflections.roughWater;
+        rough = smvk::RoughWaterMirror(rough, motion, frameData.clouds.rain);
     }
     const auto* planarSettings = waterMirror                  ? &waterSettings
                                  : m_planarReflectionSettings ? &*m_planarReflectionSettings
@@ -20097,7 +20114,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                     frameData.view, captureProjection, frameData.cameraPos, plane, camera) &&
                 smvk::MakePlanarObliqueProjection(
                     camera.view, captureProjection, keepPlane, clipped)) {
-                planarExtent = smvk::PlanarCaptureExtent(renderExtent, cfg.resolutionDivisor);
+                const bool rough = m_viewportResources.planarReflections.roughWater;
+                planarExtent = waterMirror
+                                   ? smvk::WaterMirrorExtent(renderExtent, rough)
+                                   : smvk::PlanarCaptureExtent(renderExtent, cfg.resolutionDivisor);
                 smvk::PlanarReceiverCrop crop{};
                 const bool cropVisible = smvk::MakePlanarReceiverCrop(camera.viewProjection,
                                                                       plane,
