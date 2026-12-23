@@ -405,21 +405,9 @@ reusable core parser/decoder over multiple inconsistent pipelines.
 python -m unittest discover -s tests -p 'test_tourinfo.py' -v
 python -m unittest discover -s tests -p 'test_tourdiff.py' -v
 python -m unittest discover -s tests -p 'test_tourcapture.py' -v
-# Native API (after configuring the CMake build):
+# Native API (configure this build with -DBUILD_TESTING=ON first)
 cmake --build out/build/linux-Release --target ToolingApiTests
-ctest --test-dir out/build/linux-Release -R '^tooling_api_tests
-python -m unittest discover -s tests -p 'test_project_init.py' -v
-python -m unittest discover -s tests -p 'test_pak_browser.py' -v
-python -m unittest discover -s tests -p 'test_pixel_compare.py' -v
-python -m unittest discover -s tests -p 'test_input_emulator.py' -v
-python -m unittest discover -s tools/tests -v
-```
-
-The first three are CPU-only, with image tests requiring Pillow; the
-existing perf harness unit tests do not require a GPU. A production
-rendering regression gate additionally needs a valid graphical
-environment, matching scene and driver, and a fresh capture.
- --output-on-failure
+ctest --test-dir out/build/linux-Release -R '^tooling_api_tests$' --output-on-failure
 python -m unittest discover -s tests -p 'test_project_init.py' -v
 python -m unittest discover -s tests -p 'test_pak_browser.py' -v
 python -m unittest discover -s tests -p 'test_pixel_compare.py' -v
@@ -439,11 +427,11 @@ documents all commands, machine-readable JSON, exit statuses, BYOC
 boundaries, capture provenance, input replay and failure diagnosis.
 
 ```sh
-# GPU only for record; provide a cooked .tapp/.pak and a built App.
-python tools/toursnapshot.py record --app out/build/x64-Release/App \
+# Add --dry-run to preview the command without writing frames.
+python tools/toursnapshot.py record --app out/build/x64-Release/App.exe \
   --project out/build/x64-Release/content/game.tapp \
   --output out/agent-a/frames --frames 123 --keyframe-interval 60 \
-  --seed 42 --code-id my-game-build --dry-run --json
+  --seed 42 --code-id my-game-build --json
 
 # CPU-only operations on self-describing PNGs.
 python tools/toursnapshot.py verify out/agent-a/frames --json

@@ -1,42 +1,24 @@
 # ProjectScenes — the runtime scene-instance layer
 
-`app/src/ProjectScenes.h` is the reviewer-note layer over
-[`ProjectRuntime`](../app/src/ProjectRuntime.h) (the apphost's project
-façade): **numeric-ID-only scene addressing**, the
-`LoadScene` / `LoadSceneAdditive` / `RemoveScene` instance lifecycle,
-and **ownership-aware prefetch**. Game code passes
-`project::scenes::*` constants; no pak filenames, cooked scene names,
-or VFS paths enter from the outside.
+[`ProjectScenes`](../app/src/ProjectScenes.h) uses [`ProjectRuntime`](../app/src/ProjectRuntime.h) to load, remove, and prefetch scenes by numeric asset ID. Game code can pass generated `project::scenes` keys without knowing pak filenames or cooked scene names.
 
-## The id→scene join
+## How the runtime resolves scene IDs
 
-Scene content ids resolved to their pak, but nothing joined an id to
-the COOKED SCENE inside that pak — the appmanifest's `[ids]` scene
-rows carried the source `.tour` path while the runtime loads scenes by
-their cooked NAME (`ListPakScenes`). The join is now recorded data:
+The [v2 manifest](../engine/include/Engine/Asset/appmanifest.h) selects the entry scene and lists the paks in mount order. Each pak stores its asset identities in `#ids`. The runtime combines those records into a registry.
 
-- `[ids]` scene rows take an optional **5th token** — the cooked
-  scene's name (`AppManifestAsset::name`, `appmanifest.h`). The build
-  executor records it when it publishes the manifest (the same
-  `ListPakScenes` result the entry-scene identity uses; one reopen per
-  pak, `scene[0]` with a loud multi-scene warning — the ownership model
-  keeps one tour scene per pak).
-- `ProjectScenes::ResolveSceneTarget(id)` resolves
-  id → pak → (name, pak scene index), cached. A recorded name that is
-  missing from the pak fails loudly (build/runtime version skew —
-  recook). Rows without a name (pre-token manifests) infer from a
-  SINGLE-scene pak; a multi-scene pak without a recorded name refuses
-  (`recook`), never "whatever sits at index 0".
+[`ResolveSceneTarget`](../app/src/ProjectScenes.cpp) looks up the scene ID and caches the pak, cooked name, and scene index. If the recorded name is absent from the pak, resolution fails. If the record omits the name, the pak must contain exactly one scene. Recook ambiguous or mismatched content.
 
 ## Scene instances
 
-```
-app::ProjectRuntime rt = *app::ProjectRuntime::Load(tapp, err);
-app::ProjectScenes scenes(rt, renderer.ContentVfs());
+This example assumes an existing `app::ProjectScenes` instance named `scenes`, a project with `Church` and `Crypt` scene keys and a function that returns `bool`.
 
-auto church = scenes.LoadScene(world, ctx, streamer, project::scenes::Church);
-auto crypt  = scenes.LoadSceneAdditive(world, ctx, streamer, project::scenes::Crypt);
-scenes.RemoveScene(church, world, err);
+```cpp
+std::string err;
+auto church = scenes.LoadScene(world, ctx, streamer, project::scenes::Church, err);
+if (!church) return false;
+auto crypt = scenes.LoadSceneAdditive(world, ctx, streamer, project::scenes::Crypt, err);
+if (!crypt) return false;
+return scenes.RemoveScene(church, world, err);
 ```
 
 - **`SceneHandle`** — 64-bit generational (generation `<<32 | index`,

@@ -127,13 +127,13 @@ The raymarched fog's sun-occlusion feed has three modes:
   marked casters exist the leg falls back (mode 2 → fully lit) rather
   than sampling a stale tile.
 
-The headless A/B rig (no authored content needed):
+Run this A/B test from the build directory after fetching `demo_content`. The test marks opaque surfaces automatically, so you can use the Sponza demo without editing its materials.
 
 ```powershell
 $env:TOURMALINE_VOLUMETRIC='1'; $env:TOURMALINE_VOLUMETRIC_DENSITY='0.6'
 $env:TOURMALINE_FOG_CSM='2'; $env:TOURMALINE_VOLUMETRIC_SUN='1'
 $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every opaque surface becomes a marked caster
-& .\App.exe --pak content/paks/sponza.pak --disable_control --bench 64
+& .\App.exe --project content/paks/sponza_10.tapp --disable_control --bench 64
 ```
 
 - `TOURMALINE_FOG_SHADOW_MARK_ALL=1` marks EVERY opaque surface as a
