@@ -832,6 +832,11 @@ add_custom_target(HeaderSmokeCheck
 add_test(NAME header_smoke
     COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target HeaderSmoke --config $<CONFIG>)
 
+add_executable(PlacementFieldPlanTests test_placement_field_plan.cpp)
+target_include_directories(PlacementFieldPlanTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../engine/include)
+target_compile_features(PlacementFieldPlanTests PRIVATE cxx_std_20)
+add_test(NAME placement_field_plan_tests COMMAND PlacementFieldPlanTests)
+
 add_executable(PlacementTests test_placement.cpp)
 
 target_link_libraries(PlacementTests
