@@ -1489,6 +1489,17 @@ void TestLightVerbs() {
     tour::Doc parseBad;
     Check(!tour::LoadTourFromString("setLightAttr -n 0 -at frobnicate -v 1;\n", parseBad, err),
           "light parser rejects bad attr");
+    const std::string sourcePrefix = "source -n 0 -p \"x.geometry\" -name \"x\" -t ";
+    for (const char* bad : {"1 x 3", "1 2 -resident", "1 2 nan", "1 2 3 4 5", "1 2 3 0 inf 0"}) {
+        tour::Doc invalid;
+        Check(!tour::LoadTourFromString(sourcePrefix + bad + ";\n", invalid, err) &&
+                  err.find("bad source") != std::string::npos,
+              "source rejects malformed transform");
+    }
+    tour::Doc validSource;
+    Check(tour::LoadTourFromString(sourcePrefix + "1 -2 3 -resident;\n", validSource, err) &&
+              validSource.references.size() == 1 && validSource.references[0].resident,
+          "source translation leaves flags intact");
 }
 
 // Unified createNode form: new files write `createNode -at <type>`;
