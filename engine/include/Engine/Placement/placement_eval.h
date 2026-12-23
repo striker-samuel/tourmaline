@@ -25,6 +25,13 @@ std::vector<float> EvaluateProgram(const PlacementProgram& prog,
                                    const DomainSample& s,
                                    const EcotopeMaskData* eco = nullptr);
 
+class PlacementFieldPlan;
+// Caller owns scratch. Reuse it across candidates, one vector per worker.
+float EvaluatePlannedField(const PlacementFieldPlan& plan,
+                           const DomainSample& sample,
+                           const EcotopeMaskData* eco,
+                           std::vector<float>& scratch);
+
 // Quantize density to 8 bit BEFORE threshold comparison so CPU/GPU float
 // differences cannot flip accept/reject (strong determinism, §35).
 inline float QuantizeDensity(float d) {

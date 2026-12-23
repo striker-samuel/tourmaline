@@ -6,6 +6,7 @@
 // Covers: stable-ID determinism, channel independence, prototype selection,
 // SoA point storage, ::tour::RenderInstance ABI vs HLSL mirror.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,7 @@
 #include <Engine/Placement/placement_point.h>
 #include <Engine/Placement/placement_prototype.h>
 #include <Engine/Placement/placement_terrain.h>
+#include <Engine/Placement/placement_replay.h>
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/placement_pass.h>
@@ -3551,7 +3553,86 @@ void TestTerrainTracks() {
     Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
 }
 
+static void TestPlacementReplay() {
+    using namespace tour;
+    HeightfieldData field;
+    field.width = field.height = 2;
+    field.spacing = {8.f, 8.f};
+    field.heights = {1, 3, 5, 9};
+    HeightfieldDomain hf{&field, {0, 0}, {8, 8}};
+    EcotopeMaskData mask;
+    mask.width = mask.height = 2;
+    mask.channels = 1;
+    mask.spacing = field.spacing;
+    mask.weights = {1.f, .75f, .5f, .25f};
+    PlacementSystem::LayerBinding layer;
+    layer.domainKind = DomainKind::Heightfield;
+    layer.heightfield = &hf;
+    layer.ecotope = &mask;
+    layer.program.graphSeed = 0x1122334455667788ull;
+    layer.program.nodeId = 19;
+    layer.program.instrs = {{FieldOp::EcotopeMask}, {FieldOp::NormalY}, {FieldOp::PosY}};
+    layer.config.candidatesPerTile = 257;
+    layer.config.minSpacing = .5f;
+    layer.config.slopeToRock = true;
+    layer.prototypes.add(Prototype{});
+    layer.prototypes.add(Prototype{});
+    const TileID tile{-2, 0, 7};
+    auto snapshot = PlacementReplay::Capture(layer, tile);
+    Check(snapshot.has_value(), "replay.capture");
+    if (!snapshot)
+        return;
+    auto reference = snapshot->Run();
+    Check(!reference.instances.empty() &&
+              reference.bytes.size() == 20 + 64 * reference.instances.size() &&
+              reference.bytes[4] == 254 && reference.bytes[7] == 255,
+          "replay.little-endian-layout");
+    Check(!snapshot->Plan().NeedsHeight() && !snapshot->Plan().NeedsNormal(),
+          "replay.dead-terrain-inputs");
+    auto copy = *snapshot;
+    snapshot.reset();
+    field.heights.clear();
+    mask.weights.clear();
+    layer.program.instrs.clear();
+    Check(copy.Run().bytes == reference.bytes &&
+              copy.Run(PlacementReplay::Backend::Scheduled).bytes == reference.bytes,
+          "replay.frozen-scheduled-exact");
+    Check(!PlacementReplay::Capture(layer, tile), "replay.reject-invalid");
+    auto rows = reference.instances;
+    std::reverse(rows.begin(), rows.end());
+    Check(copy.EncodeReadback(rows, 0) == reference.bytes, "replay.permutation");
+    Check(!copy.EncodeReadback(rows, 1), "replay.refuse-overflow");
+    if (rows.empty())
+        return;
+    rows.front().padRotAlign = 99;
+    Check(copy.EncodeReadback(rows, 0) == reference.bytes, "replay.ignore-padding");
+    rows.front().scale.x = std::nextafter(rows.front().scale.x, 100.f);
+    Check(copy.EncodeReadback(rows, 0) != reference.bytes, "replay.detect-one-ulp");
+    rows.push_back(rows.front());
+    Check(!copy.EncodeReadback(rows, 0), "replay.duplicate");
+    rows.pop_back();
+    rows.front().stableLow ^= 1u;
+    Check(!copy.EncodeReadback(rows, 0), "replay.wrong-id");
+
+    mask.weights = {1, 0, 0, 1};
+    DomainSample s;
+    s.p = {1.5f, .3f, -2.f};
+    s.n.y = .875f;
+    std::vector<float> scratch;
+    for (uint32_t i = 0; i <= uint32_t(FieldOp::EcotopeMask); ++i) {
+        FieldInstr op{FieldOp(i), 0, 1, {0, 1, 2, 3}};
+        layer.program.instrs = {OpConst(.75f), OpConst(.25f), op, OpConst(9)};
+        layer.program.acceptIndex = 2;
+        PlacementFieldPlan plan;
+        Check(plan.Compile(layer.program, 1) == PlacementFieldPlan::Error::None &&
+                  EvaluatePlannedField(plan, s, &mask, scratch) ==
+                      EvaluateProgram(layer.program, s, &mask)[2],
+              "replay.field-op");
+    }
+}
+
 int main() {
+    TestPlacementReplay();
     TestTerrainTracks();
     TestSplineProducer();
     TestPaintedPointCloud();

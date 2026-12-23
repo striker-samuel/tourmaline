@@ -3,6 +3,7 @@
 
 #include <Engine/Placement/placement_eval.h>
 
+#include <Engine/Placement/placement_field_plan.h>
 #include <algorithm>
 #include <cmath>
 
@@ -40,89 +41,99 @@ static float Smoothstep(float e0, float e1, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// The reference SSA loop and the register schedule share primitive math only.
+static float EvaluateOp(const FieldInstr& in,
+                        float a,
+                        float b,
+                        uint64_t seed,
+                        const DomainSample& s,
+                        const EcotopeMaskData* eco) {
+    switch (in.op) {
+    case FieldOp::Const:
+        return in.params[0];
+    case FieldOp::PosX:
+        return s.p.x;
+    case FieldOp::PosY:
+        return s.p.y;
+    case FieldOp::PosZ:
+        return s.p.z;
+    case FieldOp::NormalY:
+        return s.n.y;
+    case FieldOp::Noise2:
+        return ValueNoise2D(s.p.x * in.params[0] + in.params[1],
+                            s.p.z * in.params[0] + in.params[2],
+                            seed);
+    case FieldOp::Add:
+        return a + b;
+    case FieldOp::Mul:
+        return a * b;
+    case FieldOp::Min:
+        return std::min(a, b);
+    case FieldOp::Max:
+        return std::max(a, b);
+    case FieldOp::Clamp01:
+        return std::clamp(a, 0.0f, 1.0f);
+    case FieldOp::Remap: {
+        float denom = in.params[1] - in.params[0];
+        float t = (denom != 0.0f) ? (a - in.params[0]) / denom : 0.0f;
+        return in.params[2] + t * (in.params[3] - in.params[2]);
+    }
+    case FieldOp::Smoothstep:
+        return Smoothstep(in.params[0], in.params[1], a);
+    case FieldOp::Power:
+        return std::pow(std::max(a, 0.0f), in.params[0]);
+    case FieldOp::Invert:
+        return 1.0f - a;
+    case FieldOp::SlopeMask: {
+        const float slopeDeg = (s.n.y >= 1.0f) ? 0.0f
+                               : (s.n.y <= 0.0f) ? 90.0f
+                               : std::acos(std::clamp(s.n.y, -1.0f, 1.0f)) * 57.29578f;
+        return 1.0f - Smoothstep(in.params[0], in.params[1], slopeDeg);
+    }
+    case FieldOp::AltitudeMask: {
+        float lo = Smoothstep(in.params[0], in.params[1], s.p.y);
+        float hi = 1.0f - Smoothstep(in.params[2], in.params[3], s.p.y);
+        return lo * hi;
+    }
+    case FieldOp::EcotopeMask: {
+        // params[0] = the paint channel. Out-of-range channels (a
+        // malformed program — the GPU gate refuses them) read 0
+        // defensively, mirroring the HLSL evaluator.
+        if (!(in.params[0] >= 0.0f && in.params[0] < 4294967296.0f))
+            return 0.0f;
+        const uint32_t ch = uint32_t(in.params[0]);
+        return eco ? eco->Sample(ch, s.p.x, s.p.z) : 0.0f;
+    }
+    }
+    return 0.0f;
+}
+
 std::vector<float> EvaluateProgram(const PlacementProgram& prog,
                                    const DomainSample& s,
                                    const EcotopeMaskData* eco) {
     std::vector<float> v(prog.instrs.size(), 0.0f);
-    const float slopeDeg = (s.n.y >= 1.0f) ? 0.0f
-                           : (s.n.y <= 0.0f)
-                               ? 90.0f
-                               : std::acos(std::clamp(s.n.y, -1.0f, 1.0f)) * 57.29578f;
     for (size_t i = 0; i < prog.instrs.size(); ++i) {
         const FieldInstr& in = prog.instrs[i];
         const float a = (in.a < v.size()) ? v[in.a] : 0.0f;
         const float b = (in.b < v.size()) ? v[in.b] : 0.0f;
-        switch (in.op) {
-        case FieldOp::Const:
-            v[i] = in.params[0];
-            break;
-        case FieldOp::PosX:
-            v[i] = s.p.x;
-            break;
-        case FieldOp::PosY:
-            v[i] = s.p.y;
-            break;
-        case FieldOp::PosZ:
-            v[i] = s.p.z;
-            break;
-        case FieldOp::NormalY:
-            v[i] = s.n.y;
-            break;
-        case FieldOp::Noise2:
-            v[i] = ValueNoise2D(s.p.x * in.params[0] + in.params[1],
-                                s.p.z * in.params[0] + in.params[2],
-                                prog.graphSeed);
-            break;
-        case FieldOp::Add:
-            v[i] = a + b;
-            break;
-        case FieldOp::Mul:
-            v[i] = a * b;
-            break;
-        case FieldOp::Min:
-            v[i] = std::min(a, b);
-            break;
-        case FieldOp::Max:
-            v[i] = std::max(a, b);
-            break;
-        case FieldOp::Clamp01:
-            v[i] = std::clamp(a, 0.0f, 1.0f);
-            break;
-        case FieldOp::Remap: {
-            float denom = in.params[1] - in.params[0];
-            float t = (denom != 0.0f) ? (a - in.params[0]) / denom : 0.0f;
-            v[i] = in.params[2] + t * (in.params[3] - in.params[2]);
-            break;
-        }
-        case FieldOp::Smoothstep:
-            v[i] = Smoothstep(in.params[0], in.params[1], a);
-            break;
-        case FieldOp::Power:
-            v[i] = std::pow(std::max(a, 0.0f), in.params[0]);
-            break;
-        case FieldOp::Invert:
-            v[i] = 1.0f - a;
-            break;
-        case FieldOp::SlopeMask:
-            v[i] = 1.0f - Smoothstep(in.params[0], in.params[1], slopeDeg);
-            break;
-        case FieldOp::AltitudeMask: {
-            float lo = Smoothstep(in.params[0], in.params[1], s.p.y);
-            float hi = 1.0f - Smoothstep(in.params[2], in.params[3], s.p.y);
-            v[i] = lo * hi;
-            break;
-        }
-        case FieldOp::EcotopeMask: {
-            // params[0] = the paint channel. Out-of-range channels (a
-            // malformed program — the GPU gate refuses them) read 0
-            // defensively, mirroring the HLSL evaluator.
-            const uint32_t ch = in.params[0] >= 0.0f ? (uint32_t)in.params[0] : 0u;
-            v[i] = eco ? eco->Sample(ch, s.p.x, s.p.z) : 0.0f;
-            break;
-        }
-        }
+        v[i] = EvaluateOp(in, a, b, prog.graphSeed, s, eco);
     }
     return v;
+}
+
+float EvaluatePlannedField(const PlacementFieldPlan& plan,
+                           const DomainSample& sample,
+                           const EcotopeMaskData* eco,
+                           std::vector<float>& scratch) {
+    if (plan.Steps().empty())
+        return 0.0f;
+    scratch.resize(plan.ScalarCount());
+    for (const auto& step : plan.Steps()) {
+        const auto& op = step.op;
+        const float a = scratch[op.a], b = scratch[op.b];
+        scratch[step.dst] = EvaluateOp(op, a, b, plan.Seed(), sample, eco);
+    }
+    return scratch[plan.Steps().back().dst];
 }
 
 } // namespace tour
