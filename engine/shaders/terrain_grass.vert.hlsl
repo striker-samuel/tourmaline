@@ -652,10 +652,14 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
     if (descent)
         height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation) * fade;
-    float width = (0.012f + 0.011f * Random01(k + 7u))
-                * (1.0f + 2.7f * smoothstep(4.0f, 32.0f, dist)) * fade;
+    // TODO(dither fade): the distance fade currently SHRINKS the blades to
+    // zero (a scaling/pop) and the old width ramp scaled them back up with
+    // distance. Keep the width stable for now; replace the shrink-to-zero
+    // with a screen-space dither dissolve (pack `fade` to the fragment and
+    // discard stochastically) instead of scaling the geometry.
+    float width = (0.012f + 0.011f * Random01(k + 7u)) * fade;
     if (descent)
-        width = height * (.075f + .06f * smoothstep(8.f, 85.f, dist));
+        width = height * .075f;
     height *= layer.shape.x * vergeHeight;
     width *= layer.shape.x * layer.shape.y;
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
