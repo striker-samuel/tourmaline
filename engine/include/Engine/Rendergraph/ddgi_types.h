@@ -40,6 +40,20 @@ inline constexpr float kDdgiCoarseMaxScale = 4.0f;
 // spacing must cover the estimated far depth (m_ddgiFar).
 inline constexpr float kDdgiCoarseReachCells = 7.5f;
 
+// Keep sub-step changes in the history. Rounding each frame can erase the
+// entire 1% contraction when moving from an open view into a room.
+inline float UpdateFarDistance(float previous, float desired) {
+    return std::max(desired, previous - (previous - desired) * 0.01f);
+}
+
+// Only the grid spacing is quantized, since changing it resets coarse history.
+inline float CoarseSpacing(float farDistance, float fineSpacing) {
+    const float minimum = fineSpacing * kDdgiCoarseMinScale;
+    const float maximum = fineSpacing * kDdgiCoarseMaxScale;
+    const float target = std::clamp(farDistance / kDdgiCoarseReachCells, minimum, maximum);
+    return std::clamp(std::ceil(target / 0.5f) * 0.5f, minimum, maximum);
+}
+
 // GPU descriptor of one probe volume (mirrored in ddgi_common.hlsli as
 // DdgiVolumeDesc; 64 bytes, 16-aligned). Carries BOTH history-slot BDAs —
 // the lit shader picks the published slot via DdgiParams::slot. The two
