@@ -92,7 +92,7 @@ bool ParseFails(std::vector<const char*> argv, int& exitCode) {
 void TestBistroValley() {
     using namespace tour::worldpartition;
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-                      "benchmarks/bistro_valley.json";
+                      "benchmarks/bistro_valley.msgpack";
     tour::TransformHierarchy scene;
     app::bistro::InstallValley(scene, path.string());
     scene.environment = scene.defaultEnvironment;

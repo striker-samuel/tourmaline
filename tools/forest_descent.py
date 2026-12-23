@@ -10,6 +10,7 @@ import subprocess
 import cv2
 import numpy as np
 
+from level_zones import read_zones, write_zones
 from nvforest_scene import mosaic_rules, png, read, write
 
 
@@ -205,7 +206,7 @@ def cook(out, tools, lines, bake):
         # are transient and must never be embedded in the static reflection.
         static_scene = [s for s in lines if s.startswith("reference ") or
                         (s.startswith("source ") and '-name "Trees"' in s)]
-        manifest = capture_probes(out, tools, terrain, read(out / "zones.json"), run, static_scene)
+        manifest = capture_probes(out, tools, terrain, read_zones(out / "zones.msgpack"), run, static_scene)
         lines = [*lines, f'giAsset -kind captures -source "{manifest}";']
         flags = ["--cubemap", "on", "--cubemap-size", "128", "--cubemap-png", "off",
                  "--cubemap-solar", "on"]
@@ -307,7 +308,7 @@ def stage_effects(base, terrain, zone, weather=None):
 def build(base, forest, out, tools, bake=True, weather=None):
     if out.exists():
         raise ValueError("Choose a fresh destination for ForestDescent")
-    zone = read(base / "zones.json")
+    zone = read_zones(base / "zones.msgpack")
     if len(zone["descent"]["balls"]) < 2:
         raise ValueError("Expected the mountain descent with rolling bodies")
     terrain = out / "terrain"
@@ -315,7 +316,7 @@ def build(base, forest, out, tools, bake=True, weather=None):
     shutil.copytree(base / "terrain", terrain)
     shutil.copytree(base / "content/models", content / "models")
     light_descent(zone)
-    write(out / "zones.json", json.dumps(zone, indent=2) + "\n")
+    write_zones(out / "zones.msgpack", zone)
     stage_effects(base, terrain, zone, weather)
     for path in base.glob("*.statemachine"):
         shutil.copyfile(path, out / path.name)

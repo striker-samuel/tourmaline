@@ -8,12 +8,12 @@ The terrain occlusion cooker uses a 4096-square source. Keep that layout,
 and derive the independent paint grid from the quantized height samples.
 """
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 
 from gen_terrain_tiles import write_png_rgba
+from level_zones import read_zones
 
 WORLD = 40_000
 ORIGIN = -WORLD // 2
@@ -97,7 +97,7 @@ def landscape(x, z, *, river_bed=False):
 
 def load_zones(path):
     """Same world-space boxes the viewer installs as environment volumes."""
-    zones = json.loads(path.read_text(encoding="utf-8"))["zones"]
+    zones = read_zones(path)["zones"]
     if not 1 <= len(zones) <= 63:
         raise ValueError("expected 1..63 environment zones")
     for zone in zones:

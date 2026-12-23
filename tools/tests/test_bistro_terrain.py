@@ -20,7 +20,7 @@ if np is not None:
 class TerrainTests(unittest.TestCase):
     def test_valley_mask_layout(self):
         zones = terrain.load_zones(Path(__file__).resolve().parents[2] /
-                                   "benchmarks/bistro_valley.json")
+                                   "benchmarks/bistro_valley.msgpack")
         for tx, tz in [(19, 18), (20, 19), (20, 17), (30, 25)]:
             original = terrain.sample_tile(tx, tz, False, river_bed=True)
             mask = terrain.sample_tile(tx, tz, False, river_bed=True, zones=zones)
