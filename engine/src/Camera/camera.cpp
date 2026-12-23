@@ -183,7 +183,7 @@ void tour::CameraPositioner_FirstPerson::resetMousePosition(const glm::vec2& p) 
 void tour::CameraPositioner_FirstPerson::setUpVector(const glm::vec3& up) {
     const glm::mat4 view = getViewMatrix();
     const glm::vec3 dir = -glm::vec3(view[0][2], view[1][2], view[2][2]);
-    cameraOrientation_ = glm::lookAt(cameraPosition_, cameraPosition_ + dir, up);
+    cameraOrientation_ = glm::lookAt(glm::vec3(0.0f), dir, up);
 }
 void tour::CameraPositioner_FirstPerson::lookAt(const glm::vec3& pos,
                                                 const glm::vec3& target,
