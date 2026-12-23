@@ -73,9 +73,9 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
     float dist = length(root - eye);
     bool descent = pcT.reliefSettings.y != 0;
-    float tuftDist = dist;
-    float fade = descent ? 1.f - smoothstep(64.f, 118.f, tuftDist)
-                         : 1.f - smoothstep(25.f, 44.f, tuftDist);
+    // AppendGrass stops submitting cells at 44 m in both modes.
+    // Fade pixel coverage only, keeping each tuft's geometry fixed.
+    float fade = 1.f - smoothstep(25.f, 44.f, dist);
     bool custom = layer.tint.w > 0.f;
     float ceiling = layer.shape.w;
     float cover = smoothstep(0.70f, 0.92f, normal.y)
@@ -120,10 +120,10 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         float3 axisZ = f*c - u*s;
         v.xz *= layer.shape.y;
         n.xz /= layer.shape.y;
-        float scale = layer.shape.x * fade * lerp(.75f,1.25f,Random01(seed+3u));
+        float scale = layer.shape.x * lerp(.75f,1.25f,Random01(seed+3u));
         o.worldPos = root + scale*(axisX*v.x+normal*v.y+axisZ*v.z);
         o.normal = normalize(axisX*n.x+normal*n.y+axisZ*n.z);
-        o.color = float4(layer.tint.rgb,1);
+        o.color = float4(layer.tint.rgb, fade);
         o.pos = mul(vp,float4(o.worldPos,1));
         return o;
     }
@@ -138,13 +138,10 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
                        + marsh * float3(0.053f, 0.285f, 0.121f);
     float4 grass = WorldPaletteSample(pcT.frameUniforms, PALETTE_GRASS, PaletteWeights(paint.rb),
         float4(defaultTint,0.36f * meadow + 0.245f * heath + 0.57f * marsh));
-    float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
+    float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation);
     if (descent)
-        height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation) * fade;
-    float width = (0.012f + 0.011f * Random01(k + 7u))
-                * (1.0f + 2.7f * smoothstep(4.0f, 32.0f, dist)) * fade;
-    if (descent)
-        width = height * (.075f + .06f * smoothstep(8.f, 85.f, dist));
+        height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation);
+    float width = descent ? height * .075f : 0.012f + 0.011f * Random01(k + 7u);
     height *= layer.shape.x;
     width *= layer.shape.x * layer.shape.y;
     float2 lean = lateral * (0.16f + 0.49f * Random01(k + 8u)) + float2(0.13f, -0.035f);
@@ -163,13 +160,13 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         height *= 1.f - .42f * flatten;
     }
     float2 offset = tip ? lean * height : tangent * (corner == 0 ? -width : width);
-    offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u)) * fade;
+    offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u));
     o.worldPos = root + float3(offset.x, tip ? height : -0.045f, offset.y);
     o.pos = mul(vp, float4(o.worldPos, 1));
     float3 tint = grass.rgb * layer.tint.rgb;
     tint *= descent ? .88f + .16f * Random01(seed + 5u) + .25f * variation
                     : .75f + .39f * Random01(k + 5u) + .12f * variation;
-    o.color = float4(tint * (tip ? 1.32f : (descent ? .47f : .31f)), 1.0f);
+    o.color = float4(tint * (tip ? 1.32f : (descent ? .47f : .31f)), fade);
     o.normal = normalize(normal + float3(lateral.x, 0, lateral.y) * (descent ? .24f : .52f));
     o.reliefSlope = 0;
     return o;

@@ -37,6 +37,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
     if (pcT.surfaceMode == 1u)
     {
+        ClipGrass(IN.color, IN.pos.xy);
         TerrainSurface blade;
         blade.normal = normalize(IN.normal);
         blade.shadowNormal = blade.normal;
