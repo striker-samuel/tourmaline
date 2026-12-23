@@ -64,7 +64,8 @@ inline TerrainFogPush MakeTerrainFogPush(uint32_t slot,
                                          float sunX,
                                          float sunY,
                                          float sunZ,
-                                         float crownTileSize = 0.f) {
+                                         float crownTileSize = 0.f,
+                                         float maxReach = 4096.f) {
     TerrainFogPush p{};
     const float horizontal = std::hypot(sunX, sunZ);
     if (slot == UINT32_MAX || steps <= 0 || !atlasRes || !(worldSize > 0) || !(heightRange > 0) ||
@@ -93,7 +94,7 @@ inline TerrainFogPush MakeTerrainFogPush(uint32_t slot,
     p.dirX = sunX / horizontal;
     p.dirZ = sunZ / horizontal;
     p.risePerMetre = sunY / (horizontal * heightRange);
-    p.reach = std::min(4096.0f, 1.0f / p.risePerMetre);
+    p.reach = std::min(maxReach, 1.0f / p.risePerMetre);
     if (p.reach > p.pitch && eyeX + distance >= originX && eyeZ + distance >= originZ &&
         eyeX - distance <= originX + worldSize && eyeZ - distance <= originZ + worldSize)
         p.heightSlot = slot;

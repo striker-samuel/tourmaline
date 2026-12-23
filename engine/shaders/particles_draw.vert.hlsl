@@ -66,7 +66,9 @@ float ParticleSunVisibility(float3 center, float4 clip, float radius)
     {
         // The small pool of live centers can skip the terrain pyramid.
         HeightfieldSunData field = { pcDraw.shadowHeightSlot, 0xffffffffu, pcDraw.hfSteps,
-            pcDraw.invWorldSize, pcDraw.baseY, pcDraw.range, pcDraw.invAtlasRes };
+            pcDraw.invWorldSize, pcDraw.baseY, pcDraw.range, pcDraw.invAtlasRes,
+            pcDraw.frameUniforms.Get().terrainShadowReach,
+            pcDraw.frameUniforms.Get().terrainShadowViewDistance };
         float2 uv = (center.xz - float2(pcDraw.originX, pcDraw.originZ)) * field.invWorldSize;
         float dist = length(center - pcDraw.frameUniforms.Get().cameraPos);
         visibility = min(visibility, HeightfieldSunVisibility(field, uv, center.y, sun, dist));

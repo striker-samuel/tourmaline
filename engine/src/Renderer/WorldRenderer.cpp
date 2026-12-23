@@ -603,7 +603,7 @@ bool WorldRenderer::RefreshTerrainSource() {
     m_host.WaitForDeviceIdle();
     m_terrain.ReleasePatchBindings(*m_rendergraph);
     m_terrainGeometry = {};
-    if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource))
+    if (!m_terrain.BuildFromSource(*m_context, m_world->terrainSource, m_terrain.desc))
         return false;
     m_context->FlushUploads();
     InvalidateGpuPlacementTerrain();
@@ -7474,8 +7474,16 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.lmLayerKind = 0u;
         data.lmEnabled = 0u;
     }
-    data.lmPad_[0] = 0;
-    data.lmPad_[1] = 0;
+    const auto& terrainQuality = m_terrain.desc;
+    data.terrainLocalShadowDistance = terrainQuality.localShadowDistance;
+    data.terrainGlintDistance = terrainQuality.glintDistance;
+    data.terrainRidgeDistance = terrainQuality.ridgeDistance;
+    data.terrainGroveDistance = terrainQuality.groveDistance;
+    data.terrainShadowReach = terrainQuality.shadowReach;
+    data.terrainShadowViewDistance = terrainQuality.shadowViewDistance;
+    data.terrainScatterRadius = terrainQuality.scatterRadius;
+    data.terrainReliefScale = terrainQuality.reliefDistanceScale;
+    data.terrainParallaxScale = terrainQuality.parallaxDistanceScale;
     // SG regular 3D probe volumes (dynamic draws inside artist OBBs).
     if (RegActive()) {
         data.regObbs = m_regObbsAddress;
@@ -12857,7 +12865,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
             smvk::BlendSettings::Opaque(),
             smvk::MSAASettings::Count1(),
             waterMirror ? self->m_terrainHfShadow : 0,
-            std::min(self->m_terrainHfSteps, 16),
+            std::min(self->m_terrainHfSteps, self->m_terrain.desc.mirrorShadowSteps),
             &planar.terrainNearProgram,
             &planar.terrainFarProgram);
     }
@@ -27162,7 +27170,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 }
                 terrainFog = tour::MakeTerrainFogPush(m_terrain.shadowHeightSlot,
                                                       linearSampler,
-                                                      m_terrainHfSteps,
+                                                      std::min(m_terrainHfSteps, m_terrain.desc.fogShadowSteps),
                                                       hf.originX,
                                                       hf.originZ,
                                                       hf.worldSize,
@@ -27174,7 +27182,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                                       sun.x,
                                                       sun.y,
                                                       sun.z,
-                                                      canopy ? canopy->tileSize : 0.f);
+                                                      canopy ? canopy->tileSize : 0.f,
+                                                      m_terrain.desc.shadowReach);
                 smvk::LogicalBufferHandle crowns{};
                 if (canopy && terrainFog.heightSlot != UINT32_MAX) {
                     bool any = false;

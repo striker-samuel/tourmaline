@@ -199,21 +199,26 @@ float ApplyTerrainRelief(inout TerrainSurface surface, float3 world, float2 pain
                         float footprint, float fadeWidth, float elevation, float2 highHeath)
 {
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz - world;
+    // Scale only the fade coordinates. Keep the physical distance for V.
+    float scale = pcT.frameUniforms.Get().terrainReliefScale;
     float distance2 = dot(eye, eye);
+    float fadeDistance2 = distance2 / (scale * scale);
     uint mode = pcT.reliefSettings.x & 255u;
     [branch] if (pcT.reliefSettings.z != 0xffffffffu && mode != 0u)
-        DistantSurface(surface, world, paint, footprint, distance2);
-    [branch] if (mode == 0u || distance2 >= 120.0f * 120.0f || fadeWidth >= 0.35f)
+        DistantSurface(surface, world, paint, footprint, fadeDistance2);
+    [branch] if (mode == 0u || fadeDistance2 >= 120.0f * 120.0f || fadeWidth >= 0.35f)
         return 0.f;
 
     float dist = sqrt(max(distance2, 1e-6f));
     float3 N = surface.normal;
     float3 V = eye / dist;
+    float parallaxDist = dist / pcT.frameUniforms.Get().terrainParallaxScale;
+    dist /= scale;
     float facing = dot(N, V);
     float fade = (1.0f - smoothstep(48.0f, 120.0f, dist)) *
                  (1.0f - smoothstep(0.08f, 0.35f, fadeWidth));
     float parallax = mode >= 2u ?
-        (1.0f - smoothstep(6.0f, 18.0f, dist)) * smoothstep(0.08f, 0.32f, facing) : 0.0f;
+        (1.0f - smoothstep(6.0f, 18.0f, parallaxDist)) * smoothstep(0.08f, 0.32f, facing) : 0.0f;
     float3 slope = (V - facing * N) / max(0.26f, facing);
     // Alpine sets have their own painted lowlands. Keep the rock layer
     // on walls and above the tree line instead of burying the meadow.
@@ -409,7 +414,7 @@ void PowderRelief(inout TerrainSurface surface, float3 world, float footprint)
         return;
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz - world;
     float d = length(eye);
-    float weight = surface.snow * (1.f - smoothstep(70.f, 185.f, d))
+    float weight = surface.snow * (1.f - smoothstep(70.f, 185.f, d / pcT.frameUniforms.Get().terrainReliefScale))
                  * smoothstep(.23f, .62f, surface.normal.y);
     [branch] if (weight > .001f)
     {
@@ -424,7 +429,7 @@ void PowderRelief(inout TerrainSurface surface, float3 world, float footprint)
         float footprintLod = log2(max(footprint * 256.f, 1.e-5f));
         float lod = max(0.f, footprintLod + TerrainLayerBias(4u));
         float2 ray = (V - facing*N).xz * (.008f / max(.27f, facing));
-        float amount = mode >= 2u ? (1.f - smoothstep(4.f, 13.f, d))
+        float amount = mode >= 2u ? (1.f - smoothstep(4.f, 13.f, d / pcT.frameUniforms.Get().terrainParallaxScale))
                      * (1.f - smoothstep(.5f, 2.8f, footprintLod)) * smoothstep(.08f,.32f,facing) : 0.f;
         float4 t = ReliefTrace(pair & 65535u, uv, lod, ray, amount);
         float4 snow = ReliefSample(pair >> 16u, uv, lod);

@@ -187,9 +187,9 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
     float dist = length(root - eye);
     bool descent = pcT.reliefSettings.y != 0;
-    // AppendGrass drops cells beyond 44 m. Shrink the remaining roots
-    // inside that radius even when the terrain has descent tracks.
-    float fade = 1.f - smoothstep(25.f, 44.f, dist);
+    // Match AppendGrass, including the shorter ground-card fade.
+    float scatterDist = dist * (44.f / pcT.frameUniforms.Get().terrainScatterRadius);
+    float fade = 1.f - smoothstep(25.f, 44.f, scatterDist);
     float ceiling = layer.shape.w;
     float cover = smoothstep(0.70f, 0.92f, normal.y)
                 * smoothstep(0.04f, 0.45f, root.y - pcT.waterLevel)
@@ -217,7 +217,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
               * smoothstep(.72f,.96f,normal.y) * smoothstep(.15f,.45f,root.y-pcT.waterLevel);
         float drift = TerrainGrain(root.xz,0.f,.67f,float2(.8f,.6f)).x;
         cover *= lerp(1.f,smoothstep(-.05f,.24f,drift+.67f*variation),patch.x);
-        fade = 1.f-smoothstep(10.f,18.f,dist);
+        fade = 1.f-smoothstep(10.f,18.f,scatterDist);
     }
     if (custom)
         cover = smoothstep(.52f,.82f,normal.y) * smoothstep(.01f,.3f,root.y-pcT.waterLevel)

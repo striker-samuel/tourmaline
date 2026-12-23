@@ -104,7 +104,11 @@ float TerrainLocalBed(float2 uv)
 float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceToEye)
 {
     float horizontal = length(L.xz);
-    if (!pcT.tracks || pcT.surfaceMode == 1u || distanceToEye >= 112.f ||
+    float limit = pcT.frameUniforms.Get().terrainLocalShadowDistance;
+    float viewLimit = pcT.frameUniforms.Get().terrainShadowViewDistance;
+    if (viewLimit > 0.f)
+        limit = min(limit, viewLimit);
+    if (!pcT.tracks || pcT.surfaceMode == 1u || distanceToEye >= limit ||
         horizontal < 1e-4f || L.y <= 0.f)
         return 1.f;
     float amount = vk::RawBufferLoad<float>(pcT.tracks + 8u);
@@ -132,7 +136,7 @@ float TerrainLocalSun(float2 uv, float2 xz, float rut, float3 L, float distanceT
         if (visibility <= 0.f)
             break;
     }
-    return lerp(visibility, 1.f, smoothstep(75.f, 112.f, distanceToEye));
+    return lerp(visibility, 1.f, smoothstep(limit * (75.f / 112.f), limit, distanceToEye));
 }
 
 // Schlick with ice F0. The macro normal controls the grazing envelope,
@@ -210,12 +214,13 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Resolve subpixel groves into their mean diffuse colour at vista
     // distances. The same density and projected crown area drive placement
     // and light transmission. Leave bare scree and open snow alone.
-    if (pcT.surfaceMode > 1u && IN.color.g > 0.f && viewDepth > 650.f)
+    if (pcT.surfaceMode > 1u && IN.color.g > 0.f && frame.terrainGroveDistance > 0.f &&
+        viewDepth > frame.terrainGroveDistance * (650.f / 2150.f))
     {
         float cover = 1.f - exp(-crownArea.x * IN.color.g);
         float3 needles = lerp(float3(.060f,.094f,.026f), float3(.021f,.046f,.038f),
                               smoothstep(350.f, 1270.f, IN.worldPos.y));
-        albedo = lerp(albedo, needles, cover * smoothstep(650.f, 2150.f, viewDepth)
+        albedo = lerp(albedo, needles, cover * smoothstep(650.f / 2150.f, 1.f, viewDepth / frame.terrainGroveDistance)
                      * (1.f - .75f * ground.snow));
     }
 
@@ -327,7 +332,8 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Estimate sky access beyond the range of contact shadows. Opposite
     // taps cancel the slope of a plane, leaving open ridges and sheltered
     // gullies. Use the same height source at every mesh LOD.
-    [branch] if (pcT.surfaceMode != 1u && viewDepth > 180.f)
+    [branch] if (pcT.surfaceMode != 1u && frame.terrainRidgeDistance > 0.f &&
+        viewDepth > frame.terrainRidgeDistance * (180.f / 600.f))
     {
         float radius = max(135.f, 4.f * pcT.invAtlasRes / pcT.invWorldSize);
         float2 offset = float2(radius * pcT.invWorldSize, 0.f);
@@ -337,7 +343,7 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
                     + TerrainHeight01(pcT.atlasSlot, saturate(uv - offset.yx))) * .25f;
         float relief = (TerrainHeight01(pcT.atlasSlot, uv) - mean) * pcT.range / radius;
         float ridge = clamp(relief * 2.4f, -1.f, 1.f);
-        float fade = smoothstep(180.f, 600.f, viewDepth);
+        float fade = smoothstep(180.f / 600.f, 1.f, viewDepth / frame.terrainRidgeDistance);
         skyE *= 1.f + fade * (.34f * ridge - .22f * abs(ridge));
     }
     float3 diffuse = sunE;
@@ -381,13 +387,13 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         ambient = ambient * (1.f - amount) + envSpec.rgb;
     }
     float2 dxSnow = ddx(IN.worldPos.xz), dySnow = ddy(IN.worldPos.xz);
-    [branch] if (ground.snow > 0.0f && viewDepth < 240.0f && shadow > 0.0f)
+    [branch] if (ground.snow > 0.0f && viewDepth < frame.terrainGlintDistance && shadow > 0.0f)
     {
         float3 V = (frame.cameraPos.xyz - IN.worldPos) / max(viewDepth,1e-4f);
         float3 H = normalize(L+V+1e-6f);
         float glitter = SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.18f)
                       + SnowGlints(IN.worldPos.xz,dxSnow,dySnow,H,.52f);
-        float fade = 1.f - smoothstep(145.f,240.f,viewDepth);
+        float fade = 1.f - smoothstep(145.f / 240.f, 1.f, viewDepth / frame.terrainGlintDistance);
         float gain = SnowGlintGain(dot(N, V));
         color += sunE * float3(.89f,.96f,1.f) * (gain * glitter * fade * ground.snow);
     }

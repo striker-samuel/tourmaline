@@ -13,6 +13,8 @@ struct HeightfieldSunData
     float baseY;
     float range;
     float invAtlasRes;
+    float reach;
+    float viewLimit;
 };
 
 // Conservative upper bound over a segment, including the neighbours used
@@ -47,11 +49,11 @@ float TerrainRayDistance(float i, float invCount, float start, float stride, flo
     return start + stride * i + extra * f * f * f;
 }
 
-float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float groundY,
+float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
                                float3 toSun, float viewDepth,
-                               uint bedSlot = 0xffffffffu, float proxy = 1.f)
+                               uint bedSlot, float proxy)
 {
-    const float reach = 4096.0f;
+    float reach = field.reach;
     float horizontal = length(toSun.xz);
     if (toSun.y <= 0.0f || horizontal < 1e-4f || field.hfSteps <= 0 ||
         any(uv < 0.0f) || any(uv > 1.0f))
@@ -122,4 +124,18 @@ float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float ground
         }
     }
     return visibility;
+}
+
+// Camera range and ray length are independent. Fade the receiver over
+// the last 15% of its range, then skip the entire march.
+float HeightfieldSunVisibility(HeightfieldSunData field, float2 uv, float groundY,
+                               float3 toSun, float viewDepth,
+                               uint bedSlot = 0xffffffffu, float proxy = 1.f)
+{
+    if (field.viewLimit > 0.f && viewDepth >= field.viewLimit)
+        return 1.f;
+    float visibility = TraceHeightfieldSun(field, uv, groundY, toSun, viewDepth, bedSlot, proxy);
+    if (field.viewLimit <= 0.f)
+        return visibility;
+    return lerp(visibility, 1.f, smoothstep(.85f * field.viewLimit, field.viewLimit, viewDepth));
 }
