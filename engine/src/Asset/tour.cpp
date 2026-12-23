@@ -1756,7 +1756,7 @@ bool LoadTourFromString(const std::string& text,
             //   -n) — the doc's own source scene. (-p is a PATH here,
             //   not a parent id, so parse manually, not via ParseFlags.)
             //   PER-NODE ASSET: `source -n <parent> -p "<blob>" [-guid
-            //   <g>] [-name "<n>"] [-resident] [-t x y z] [-enabled off]` — a sourced
+            //   <g>] -name "<n>" [-resident] [-t x y z] [-enabled off]` — a sourced
             //   MESH ASSET (.geometry/.mesh) placed under the parent:
             //   the asset-bind semantic. Meshes never ride `reference`
             //   (that verb references another .tour scene).
@@ -1829,36 +1829,40 @@ bool LoadTourFromString(const std::string& text,
                         }
                         r.hasScale = true;
                     } else if (tok == "-t") {
-                        double x = 0, y = 0, z = 0;
-                        std::string v;
-                        if (next(v))
-                            ParseDouble(v, x);
-                        if (next(v))
-                            ParseDouble(v, y);
-                        if (next(v))
-                            ParseDouble(v, z);
-                        r.translate = glm::vec3(float(x), float(y), float(z));
+                        auto component = [&](float& value) {
+                            std::string token;
+                            double number;
+                            if (!next(token) || !ParseDouble(token, number) ||
+                                !std::isfinite(number) ||
+                                std::abs(number) > std::numeric_limits<float>::max())
+                                return false;
+                            value = float(number);
+                            return true;
+                        };
+                        if (!component(r.translate.x) || !component(r.translate.y) ||
+                            !component(r.translate.z)) {
+                            err = "line " + std::to_string(lineNo) + ": bad source translation";
+                            return false;
+                        }
                         r.hasTranslate = true;
                         // Optional rotation: the 6-value -t form (x y z rx
                         // ry rz) the `reference` verb accepts. Consume three
                         // more numeric tokens when present; a following flag
                         // (-s/-enabled/...) is never a rotation value.
-                        auto peekNumeric = [&](size_t off, double& out) -> bool {
-                            if (i + 1 + off >= toks.size())
-                                return false;
-                            std::string tk = toks[i + 1 + off];
-                            if (!tk.empty() && tk.back() == ';')
-                                tk.pop_back();
-                            return ParseDouble(tk, out);
-                        };
-                        double rx = 0, ry = 0, rz = 0;
-                        if (peekNumeric(0, rx) && peekNumeric(1, ry) && peekNumeric(2, rz)) {
-                            r.rotate = glm::vec3(float(rx), float(ry), float(rz));
-                            r.hasRotate = true;
-                            std::string dummy;
-                            next(dummy);
-                            next(dummy);
-                            next(dummy);
+                        if (i + 1 < toks.size()) {
+                            const auto& first = toks[i + 1];
+                            const bool flag = first == "-s" || first == "-enabled" ||
+                                              first == "-resident" || first == "-instance" ||
+                                              first == "-guid" || first == "-name" ||
+                                              first == "-p" || first == "-n" || first == "-t";
+                            if (!flag && first != ";") {
+                                if (!component(r.rotate.x) || !component(r.rotate.y) ||
+                                    !component(r.rotate.z)) {
+                                    err = "line " + std::to_string(lineNo) + ": bad source rotation";
+                                    return false;
+                                }
+                                r.hasRotate = true;
+                            }
                         }
                     }
                 }
