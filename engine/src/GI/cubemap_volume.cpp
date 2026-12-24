@@ -733,8 +733,9 @@ bool GiVolume::WriteFile(const std::string& path, std::string& err) const {
     return true;
 }
 
-bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
-    GiVolumeFileHeader hdr{};
+static bool ReadGiVolumeHeader(std::span<const uint8_t> bytes,
+                               GiVolumeFileHeader& hdr,
+                               std::string& err) {
     if (bytes.size() < sizeof(hdr)) {
         err = "givolume: file too small";
         return false;
@@ -762,7 +763,22 @@ bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) 
         err = "givolume: bad spacing";
         return false;
     }
+    return true;
+}
 
+uint64_t GiVolume::ProbeSites(std::span<const uint8_t> bytes) {
+    GiVolumeFileHeader hdr{};
+    std::string err;
+    if (bytes.size() <= sizeof(hdr) || !ReadGiVolumeHeader(bytes, hdr, err))
+        return 0;
+    return uint64_t(hdr.dims[0]) * hdr.dims[1] * hdr.dims[2];
+}
+
+bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
+    GiVolumeFileHeader hdr{};
+    if (!ReadGiVolumeHeader(bytes, hdr, err))
+        return false;
+    const bool gv6h = std::memcmp(hdr.magic, "GV6H", 4) == 0;
     std::vector<uint8_t> payload;
     const std::span<const uint8_t> stored(bytes.data() + sizeof(hdr), bytes.size() - sizeof(hdr));
     if (hdr.compressed) {

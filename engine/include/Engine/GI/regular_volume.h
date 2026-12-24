@@ -85,6 +85,8 @@ class SgRegularVolume {
     size_t GpuBytes() const; // 56 B/voxel resident (7 RGBA16F texels)
 
     bool WriteFile(const std::string& path, std::string& err) const;
+    // Header only. Zero means absent or invalid. Does not decode lighting payloads.
+    static uint64_t ProbeSites(std::span<const uint8_t> bytes);
     bool ReadFromMemory(std::span<const uint8_t> bytes, std::string& err);
     static bool ReadFile(const std::string& path, SgRegularVolume& out, std::string& err);
 };
