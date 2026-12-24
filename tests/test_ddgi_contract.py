@@ -515,9 +515,15 @@ class DdgiContractTests(unittest.TestCase):
             self.assertNotIn("DistantTerrainDiffuse(", shader)
             self.assertNotIn("ProbeDiffuseOrSky(", shader)
 
-    def test_full_trace_blends_all_probes(self):
-        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
-        self.assertIn("sameOrigin && sp.traceAll == 0u", blend)
+    def test_trace_and_blend_share_world_phase_mask(self):
+        volume = (SHADERS.parent / "include/Engine/Rendergraph/ddgi.h").read_text(encoding="utf-8")
+        self.assertIn("TracePhaseMask(updateIndex, scroll, grid.dims, grid.traceAll != 0)", volume)
+        self.assertEqual(volume.count("tracePhaseMask,"), 2)
+        for name in ("ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
+            shader = (SHADERS / name).read_text(encoding="utf-8")
+            self.assertIn("!DdgiProbeTraced(probe, sp.tracePhaseMask)", shader)
+        common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
+        self.assertIn("tracePhaseMask & (1u << (probe % DDGI_TRACE_SUBSET))", common)
 
     def test_reset_and_scroll_contract(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

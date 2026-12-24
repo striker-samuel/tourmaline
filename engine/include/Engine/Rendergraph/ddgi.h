@@ -275,6 +275,10 @@ struct Volume {
             scroll[1] - scrollPrev[1],
             scroll[2] - scrollPrev[2],
         };
+        // Trace and blend must agree on which scratch entries are fresh.
+        // Leave updateIndex untouched for ray direction and random seeds.
+        const uint32_t tracePhaseMask =
+            TracePhaseMask(updateIndex, scroll, grid.dims, grid.traceAll != 0);
         // TLAS probe relocation: push buried probes into free space so
         // the surfaces they serve stop reading black. Runs once per
         // volume, before the trace (six axis rays).
@@ -325,7 +329,7 @@ struct Volume {
                                  indices,
                                  grid.indirectScale,
                                  grid.sunScale,
-                                 grid.traceAll,
+                                 tracePhaseMask,
                                  grid.bounces};
             auto& f = rg.PassFrameData<Frame<TracePush>>(pass);
             f.program = const_cast<ShaderProgram*>(&traceProgram);
@@ -363,7 +367,7 @@ struct Volume {
                       grid.dims[2],
                       updateIndex,
                       relocation.address,
-                      grid.traceAll,
+                      tracePhaseMask,
                       atlas.indexPlusOne};
             f.groupsX = (kDistanceBins + 63) / 64;
             f.groupsY = sizes.probes;
