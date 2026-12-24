@@ -67,6 +67,8 @@ void fixture(const fs::path& dir) {
 void panelGesture(const fs::path& dir) {
     auto doc = std::make_unique<Document>();
     doc->load(dir);
+    doc->ecotopes.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    doc->ecotopes.foundation = {0, 1, 2};
     Brush initial;
     initial.channels.meadow = 0;
     initial.channels.heath = 1;
@@ -200,6 +202,11 @@ void test(const fs::path& dir) {
     fixture(dir);
     Document d;
     d.load(dir);
+    // New terrain starts with an empty biome table. Author the three
+    // source rows and bind base/red/blue so the legacy meadow/heath/
+    // wetland channels resolve to the same rows the old default did.
+    d.ecotopes.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    d.ecotopes.foundation = {0, 1, 2};
     check(d.elevation({0, 0}) == 511.5f, "bilinear height");
     Brush b;
     b.channels.meadow = 0;

@@ -572,9 +572,16 @@ void Document::dab(glm::vec2 center, const Brush& b) {
                     if (c.second >= 0)
                         goal.w[c.second] += 255.f * second;
                 } else {
-                    goal.w[0] = 255.f * c.meadow;
-                    goal.w[1] = 255.f * c.heath;
-                    goal.w[2] = 255.f * c.wetland;
+                    // Legacy source-channel paint (meadow/heath/wetland are
+                    // the base/red/blue source masks). Route through the
+                    // world's foundation bindings; an unbound source paints
+                    // no biome (never invent a row index).
+                    if (ecotopes.foundation[0] != EcotopeTable::Unbound)
+                        goal.w[ecotopes.foundation[0]] = 255.f * c.meadow;
+                    if (ecotopes.foundation[1] != EcotopeTable::Unbound)
+                        goal.w[ecotopes.foundation[1]] = 255.f * c.heath;
+                    if (ecotopes.foundation[2] != EcotopeTable::Unbound)
+                        goal.w[ecotopes.foundation[2]] = 255.f * c.wetland;
                 }
             }
             const float falloff =

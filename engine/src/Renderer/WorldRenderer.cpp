@@ -3212,9 +3212,9 @@ bool WorldRenderer::onAttach() {
         }
         if (!m_terrain.waterLevel)
             m_terrain.waterLevel = fx->water;
-        if (fx->ecotopes.snowLine > 0 && !m_terrain.tracks) {
+        if (fx->ecotopes.altitudeLine > 0 && !m_terrain.tracks) {
             m_terrain.tracks = std::make_shared<TerrainTracks>();
-            m_terrain.tracks->snowLine = fx->ecotopes.snowLine;
+            m_terrain.tracks->snowLine = fx->ecotopes.altitudeLine;
             m_terrain.tracks->bumpHeight = fx->bumps;
         }
         // Surface graphs belong to the world. Free flight, probe capture and
@@ -19925,7 +19925,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const auto& map = m_world->terrainSource.effects->ecotopes;
         m_terrain.alpineWater = {map.alpineWater.value_or(0),
                                  map.alpineShallows.value_or(0),
-                                 glm::floatBitsToUint(map.snowLine),
+                                 glm::floatBitsToUint(map.altitudeLine),
                                  (map.alpineWater ? 1u : 0u) | (map.alpineShallows ? 2u : 0u)};
     }
     m_terrain.spatialWater = frameData.worldPalette.Varies(worldchannels::PaletteBank::Water) ||
@@ -20005,7 +20005,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 emit.ground = m_terrainGeometry.surfaceLookup;
             if (weather.terrainDrift && useGround) {
                 emit.waterLevel = m_terrain.waterLevel.value_or(-3.4e38f);
-                emit.snowLine = m_world->terrainSource.effects->ecotopes.snowLine;
+                emit.snowLine = m_world->terrainSource.effects->ecotopes.altitudeLine;
                 emit.bumpHeight = m_terrain.tracks ? m_terrain.tracks->bumpHeight : 0.f;
                 emit.riverAtlas = m_terrainGeometry.driftRiverAtlas;
             }
