@@ -12,8 +12,7 @@ for terrain with unpainted areas. Worlds without `terrain/ecotopes` show
 only the source inputs. Hover the World Map with Ecotopes enabled to see
 the nearest painted IDs, names and coverage separately from mask weights.
 
-Use `base`, `red` and `blue` in `terrain.meta`. Older files can still use
-`meadow`, `heath` and `wetland` respectively. Base is the remainder. Each table row
+Use `base`, `red` and `blue` in `terrain.meta`. Base is the remainder. Each table row
 stores its own UTF-8 name of up to 255 bytes, excluding the terminator.
 
 In the editor open **C → Ecotopes**, load a terrain source folder and
@@ -69,7 +68,7 @@ palette.simulation.blue=1,0.7,0.38,0.6
 
 In a version 2 effects map, habitat names are authored keys. Bind each to
 `base`, `red`, `blue` or the height overlay `altitude` with `altitudeLine`.
-The legacy `snow` and `snowLine` spellings remain readable. Multiple names
+Multiple names
 can share one mask. A shared asset palette loads once per mask. Use the
 same settings for shared material banks, effect palettes and weather
 profiles, or the loader will report a conflict.

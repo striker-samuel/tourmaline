@@ -41,8 +41,7 @@ Bindings have no effect on painted IDs or material blending.
 order. Its little-endian header holds the four magic bytes, tile count per
 axis and tile side as uint32, then the row count as a byte. Three more
 bytes give the Base, Red and Blue row IDs in order, with 255 for unbound.
-ECO1 omits these bytes and implicitly binds rows 0, 1 and 2. Readers accept
-both versions. Update older tools before saving ECO2. Each row has a
+Each row has a
 byte-length UTF-8 name (1 to 255 bytes) followed by Red and Blue.
 Every tile starts with a uint32 texel count. Zero skips the tile.
 Nonempty tiles hold runs with uint32 length, four byte indices and four

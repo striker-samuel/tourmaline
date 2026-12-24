@@ -309,10 +309,10 @@ int main() {
             TerrainMeta painted, loaded;
             const std::string doc = std::string(good) +
                                     "resolution.surface.ecotope=half\n"
-                                    "palette.water.meadow=0000FF,0.5\n"
-                                    "palette.water.heath=FF0000,1.5\n"
-                                    "palette.water.wetland=00FF00,2\n"
-                                    "palette.simulation.wetland=0.9,0.1,0.5,0.75\n";
+                                    "palette.water.base=0000FF,0.5\n"
+                                    "palette.water.red=FF0000,1.5\n"
+                                    "palette.water.blue=00FF00,2\n"
+                                    "palette.simulation.blue=0.9,0.1,0.5,0.75\n";
             Check(ParseTerrainMetaText(doc, painted, err) && !m.palette.Active() &&
                       painted.palette.Varies(B::Water) && !painted.palette.Enabled(B::Grass) &&
                       painted.palette.words[0] == 0x20ff0000u && painted.palette.words[15] == 17u,
@@ -347,15 +347,20 @@ int main() {
             Check(ParseTerrainMetaBlob(blob, loaded, mm) && !loaded.palette.Active() &&
                       blob[3] == '3',
                   "palette.legacy-clears-overrides");
-            for (const auto* bad : {"water.meadow=123456,1",
-                                    "water.heath=0000GG,1",
-                                    "soil.meadow=123456,1",
+            for (const auto* oldKey : {"water.meadow", "water.heath", "water.wetland"}) {
+                WorldPalette empty;
+                uint32_t seen = 0;
+                Check(!ParsePaletteRow(empty, seen, oldKey, "123456,1"), "palette.reject-alias");
+            }
+            for (const auto* bad : {"water.base=123456,1",
+                                    "water.red=0000GG,1",
+                                    "soil.base=123456,1",
                                     "water.other=232323,1",
-                                    "grass.heath=778899,nan",
-                                    "ground.heath=AABBCC,1.1",
-                                    "simulation.heath=0.1,0.2,0.3",
-                                    "simulation.heath=1,0,0,1,2",
-                                    "grass.meadow=123456,0.5x"})
+                                    "grass.red=778899,nan",
+                                    "ground.red=AABBCC,1.1",
+                                    "simulation.red=0.1,0.2,0.3",
+                                    "simulation.red=1,0,0,1,2",
+                                    "grass.base=123456,0.5x"})
                 Check(!ParseTerrainMetaText(doc + "palette." + bad + "\n", loaded, err),
                       "palette.reject-invalid");
             tour::TerrainSource source;
@@ -591,8 +596,8 @@ int main() {
                             {"center":[20,2,-10],"radii":[40,20,60],"fogScale":0.2,"aerialScale":0.3},
                             {"center":[20,2,-10],"radii":[20,10,30],"fogScale":0.6,"aerialScale":0.4}],
                        "heatPixels":4,"lapseRate":10,"nightCooling":8},
-            "ecotopes":{"dunes":{"assets":"sand","mask":"heath"},"cliff":{"assets":"powder","mask":"snow"}},
-            "assetPalettes":{"powder":{"snowLine":1650,
+            "ecotopes":{"dunes":{"assets":"sand","mask":"red"},"cliff":{"assets":"powder","mask":"altitude"}},
+            "assetPalettes":{"powder":{"altitudeLine":1650,
                 "materials":{"water":"38a1b5,1.0","shallows":"95dab5,0.5"}},
                 "sand":{"materials":{"water":"247582,1.0"}}},
             "clouds":{"coverage":[[0,128],[255,128]],"convection":[[255,0],[128,0]]},
@@ -829,7 +834,7 @@ int main() {
         Check(fx.cloud && fx.cloud->coverage == std::vector<uint8_t>{0, 128, 255, 128} &&
                   fx.cloud->convection == std::vector<uint8_t>{255, 0, 128, 0},
               "effects.cloud-coverage-and-convection-roundtrip");
-        Check(fx.wind && fx.water == 29 && fx.ecotopes.snowLine == 1650 && fx.daySeconds == 312,
+        Check(fx.wind && fx.water == 29 && fx.ecotopes.altitudeLine == 1650 && fx.daySeconds == 312,
               "effects.weather-roundtrip");
         Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Altitude] == 1.f,
               "effects.alpine-weight");
@@ -840,11 +845,22 @@ int main() {
               "effects.independent-alpine-and-heath-water");
         Check(fx.weather.has_value(), "effects.weather-present");
         {
+            auto invalid = [](const auto& input) {
+                try {
+                    tour::MapEcotopes::Read(input, {}, false);
+                } catch (const std::runtime_error&) {
+                    return true;
+                }
+                return false;
+            };
+            auto obsolete = definition;
+            obsolete["ecotopes"]["cliff"]["mask"] = "snow";
+            Check(invalid(obsolete), "effects.reject-snow-mask");
+            obsolete = definition;
+            obsolete["assetPalettes"]["powder"]["snowLine"] = 1650;
+            Check(invalid(obsolete), "effects.reject-snow-line-alias");
             auto shared = definition;
             shared["ecotopes"]["ridge"] = {{"mask", "red"}, {"assets", "sand"}};
-            shared["ecotopes"]["cliff"]["mask"] = "altitude";
-            shared["assetPalettes"]["powder"].erase("snowLine");
-            shared["assetPalettes"]["powder"]["altitudeLine"] = 1650;
             const auto map = tour::MapEcotopes::Read(shared, {}, false);
             Check(map.names.at("ridge") == map.names.at("dunes") &&
                       map.habitats.at("ridge").atmosphere == "ridge" &&
@@ -853,13 +869,7 @@ int main() {
                   "effects.shared-mask-distinct-habitats");
             shared["assetPalettes"]["other"] = {{"materials", {{"water", "aaaaaa,2"}}}};
             shared["ecotopes"]["ridge"]["assets"] = "other";
-            bool rejected = false;
-            try {
-                tour::MapEcotopes::Read(shared, {}, false);
-            } catch (const std::runtime_error&) {
-                rejected = true;
-            }
-            Check(rejected, "effects.reject-conflicting-shared-material");
+            Check(invalid(shared), "effects.reject-conflicting-shared-material");
         }
         tour::worldchannels::WeatherChannel weather(1, 100, 256, fx.weather.value());
         auto air = fx.atmosphere;

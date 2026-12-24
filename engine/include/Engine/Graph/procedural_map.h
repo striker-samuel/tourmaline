@@ -37,7 +37,7 @@ struct MapEcotopes {
     };
     std::map<std::string, Habitat> habitats;
     std::map<std::string, Slot> names;
-    float snowLine = 0;
+    float altitudeLine = 0;
     // Height-derived overlay, separate from the three painted lowland rows.
     std::optional<uint32_t> alpineWater, alpineShallows;
     Palette materials{};
@@ -94,7 +94,7 @@ struct MapEcotopes {
                 throw std::runtime_error("expected ecotope mask and asset palette");
             const auto mask = def["mask"].get<std::string>();
             const auto assets = def["assets"].get<std::string>();
-            const bool altitude = mask == "altitude" || mask == "snow"; // legacy map
+            const bool altitude = mask == "altitude";
             const Slot slot = altitude ? Altitude : Palette::Channel(mask);
             if ((!altitude && slot == Altitude) || !palettes.contains(assets) ||
                 !palettes[assets].is_object())
@@ -113,11 +113,11 @@ struct MapEcotopes {
             if (!compiled[slot].insert(assets).second)
                 continue;
             for (const auto& [field, value] : palettes[assets].items()) {
-                if ((field == "altitudeLine" || field == "snowLine") && altitude) {
+                if (field == "altitudeLine" && altitude) {
                     const float line = number(value, 1.f, 1e5f);
-                    if (result.snowLine && result.snowLine != line)
+                    if (result.altitudeLine && result.altitudeLine != line)
                         throw std::runtime_error("conflicting altitude thresholds");
-                    result.snowLine = line;
+                    result.altitudeLine = line;
                 } else if (field == "materials" && altitude && value.is_object()) {
                     using namespace tour::worldchannels;
                     for (const auto& [bank, row] : value.items()) {
@@ -156,7 +156,7 @@ struct MapEcotopes {
                     throw std::runtime_error("invalid asset palette entry " + field);
             }
         }
-        if (!compiled[Altitude].empty() && !result.snowLine)
+        if (!compiled[Altitude].empty() && !result.altitudeLine)
             throw std::runtime_error("altitude mask needs an altitudeLine");
         return result;
     }
@@ -175,7 +175,7 @@ struct MapEcotopes {
     }
 
     std::array<float, Count> Weights(glm::vec4 paint, float groundY) const {
-        const float alpine = snow::AlpineWeight(snowLine, groundY);
+        const float alpine = snow::AlpineWeight(altitudeLine, groundY);
         const auto w = Palette::Weights(paint.r, paint.b) * (1.f - alpine);
         const float valid = glm::clamp(paint.a, 0.f, 1.f);
         return {valid * w.x, valid * w.y, valid * w.z, valid * alpine};

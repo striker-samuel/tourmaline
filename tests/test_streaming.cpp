@@ -59,13 +59,17 @@ void TestBiomePalette() {
         restored = tile == paint;
     });
     Check(restored && decoded == island, "full decode retains biome paint");
-    // ECO1 did not store the three source bindings.
-    auto legacy = bytes;
-    legacy[3] = '1';
-    legacy.erase(legacy.begin() + 13, legacy.begin() + 16);
+    auto obsolete = bytes;
+    obsolete[3] = '1';
+    obsolete.erase(obsolete.begin() + 13, obsolete.begin() + 16);
     EcotopePaint index;
-    Check(index.Load(legacy, 1, 1) == island && index.Sample(0, 0).index[0] == 6,
-          "ECO1 retains implicit foundation and painted identity");
+    bool oldFormat = false;
+    try {
+        index.Load(obsolete, 1, 1);
+    } catch (const std::runtime_error&) {
+        oldFormat = true;
+    }
+    Check(oldFormat, "reject ECO1 without explicit source bindings");
     EcotopeTable custom;
     Check(custom.Valid() && custom.rows.empty(), "no engine-owned biome names");
     custom.rows.emplace_back("Ash", 0, 255);

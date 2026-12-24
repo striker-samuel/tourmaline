@@ -142,12 +142,11 @@ class ForestTests(unittest.TestCase):
             (root / "override.procedural.meta").write_text(meta)
             override = (library / "alpine.procedural").read_text().replace("2150", "2440")
             (root / "override.procedural").write_text(override)
-            zone = {"version": 2, "ecotopes": {"summit": {"mask": "snow", "assets": "a"}},
-                    "assetPalettes": {"a": {"snowLine": 1650, "procedurals": [guid]}}}
+            zone = {"version": 2, "ecotopes": {"summit": {"mask": "altitude", "assets": "a"}},
+                    "assetPalettes": {"a": {"altitudeLine": 1650, "procedurals": [guid]}}}
             forest_descent.stage_effects(root, terrain, zone)
             definition = json.loads((terrain / "world.effects").read_text())
             self.assertEqual(definition["ecotopes"]["summit"]["mask"], "altitude")
-            self.assertEqual(zone["ecotopes"]["summit"]["mask"], "snow")
             self.assertEqual(definition["exposureHighlightKey"], .725)
             zone["exposureHighlightKey"] = 0.
             spray, debris, rain = definition["procedurals"]
@@ -185,8 +184,8 @@ class ForestTests(unittest.TestCase):
         import json
 
         zone = {"version": 2,
-                "ecotopes": {k: {"mask": k, "assets": k} for k in ("snow", "heath", "meadow")},
-                "assetPalettes": {"snow": {"snowLine": 1650}, "heath": {}, "meadow": {}}}
+                "ecotopes": {k: {"mask": k, "assets": k} for k in ("altitude", "red", "base")},
+                "assetPalettes": {"altitude": {"altitudeLine": 1650}, "red": {}, "base": {}}}
         forest_descent.island_effect_palettes(zone, scanned_trees=True)
         self.assertEqual([x["prototype"] for x in zone["canopyPalette"]], [1, 7])
         zone["canopyPalette"] = []
@@ -198,7 +197,7 @@ class ForestTests(unittest.TestCase):
         zone["effectPalette"] = "day"
         library["day"] = [{"guid": library["copper"][0], "priority": 2}]
         zone["effectTiles"]["tiles"] = zone["effectTiles"]["tiles"][:1]
-        zone["assetPalettes"]["meadow"]["effectPalette"] = "day"
+        zone["assetPalettes"]["base"]["effectPalette"] = "day"
         # Changing the island defaults must never reset an authored tile or binding.
         before = json.dumps(zone)
         forest_descent.island_effect_palettes(zone, scanned_trees=True)
@@ -220,8 +219,8 @@ class ForestTests(unittest.TestCase):
             forest_descent.effect_assets(zone)
 
     def test_descent_light_reaches_the_coast_and_keeps_fog_in_woods(self):
-        zone = {"ecotopes": {"ridge": {"mask": "snow"}, "woods": {"mask": "meadow"},
-                             "beach": {"mask": "heath"}, "water": {"mask": "wetland"}}}
+        zone = {"ecotopes": {"ridge": {"mask": "altitude"}, "woods": {"mask": "base"},
+                             "beach": {"mask": "red"}, "water": {"mask": "blue"}}}
         forest_descent.light_descent(zone)
         self.assertGreater(zone["startHour"], 16)
         self.assertLess(zone["startHour"] + 150 * 24 / zone["daySeconds"], 18)
@@ -246,8 +245,8 @@ class ForestTests(unittest.TestCase):
         self.assertEqual(forest_descent.descent_weather(zone)["ecotopes"]["woods"]["daylightIblScale"], .75)
 
     def test_island_mist_follows_canopy_without_fogging_open_coast(self):
-        zone = {"ecotopes": {"fen": {"mask": "wetland"}, "grove": {"mask": "meadow"},
-                             "dune": {"mask": "heath"}, "peak": {"mask": "snow"}}}
+        zone = {"ecotopes": {"fen": {"mask": "blue"}, "grove": {"mask": "base"},
+                             "dune": {"mask": "red"}, "peak": {"mask": "altitude"}}}
         rows = forest_descent.descent_weather(zone)["ecotopes"]
         wet, grass = rows["fen"], rows["grove"]
         self.assertEqual(wet["openFogDensityScale"], .28)
@@ -266,13 +265,13 @@ class ForestTests(unittest.TestCase):
         self.assertEqual(cooked["openFogDensityScale"], .11)
 
     def test_water_colors_follow_ecotope_assets(self):
-        names = ["snow", "heath", "meadow", "wetland"]
+        names = ["altitude", "red", "base", "blue"]
         palettes = {key: {} for key in names}
-        palettes["snow"] = {"materials": {"water": "66aabb,1.22"}}
+        palettes["altitude"] = {"materials": {"water": "66aabb,1.22"}}
         zone = {"ecotopes": {str(i): {"mask": k, "assets": k} for i, k in enumerate(names)},
                 "assetPalettes": palettes}
         forest_descent.water_materials(zone)
-        self.assertEqual(palettes["snow"]["materials"]["water"], "66aabb,1.22")
+        self.assertEqual(palettes["altitude"]["materials"]["water"], "66aabb,1.22")
         for bank in ("water", "shallows"):
             self.assertEqual(len({p["materials"][bank] for p in palettes.values()}), len(names))
 
@@ -458,7 +457,7 @@ class ForestTests(unittest.TestCase):
 
         with TemporaryDirectory() as folder:
             path = Path(folder) / "ecotopes.bin"
-            data = struct.pack("<4sIIB", b"ECO1", 1, 2, 4)
+            data = struct.pack("<4sIIB3B", b"ECO2", 1, 2, 4, 0, 1, 2)
             for i, (h, w) in enumerate(((0, 0), (255, 0), (0, 255), (0, 100))):
                 data += bytes((1, ord("A") + i, h, w))
             data += struct.pack("<II8B", 4, 4, 3, 1, 0, 0, 191, 64, 0, 0)
@@ -466,6 +465,9 @@ class ForestTests(unittest.TestCase):
             attr = np.full((2, 2, 3), 77, "u1")
             forest.apply_ecotope_paint(path, attr, side=2)
             np.testing.assert_array_equal(attr[0, 0], [75, 77, 64])
+            path.write_bytes(b"ECO1" + data[4:13] + data[16:])
+            with self.assertRaisesRegex(ValueError, "table"):
+                forest.apply_ecotope_paint(path, attr, side=2)
             path.write_bytes(data[:-1])
             with self.assertRaises(ValueError):
                 forest.apply_ecotope_paint(path, attr, side=2)

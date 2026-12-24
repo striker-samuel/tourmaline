@@ -363,7 +363,7 @@ class ForestDescent final : public tour::IAppElement {
             throw std::runtime_error("ForestDescent requires a cooked world.effects definition");
         tracks_->bumpHeight = fx->bumps;
         run_.bumps.heightCm = uint8_t(std::lround(100.f * fx->bumps));
-        tracks_->snowLine = fx->ecotopes.snowLine;
+        tracks_->snowLine = fx->ecotopes.altitudeLine;
         run_.snowLine = tracks_->snowLine;
         renderer_.SetTerrainTracks(tracks_);
         auto& scene = world.m_hierarchy;

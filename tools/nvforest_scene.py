@@ -237,11 +237,10 @@ def apply_ecotope_paint(path, attr, side=256):
             return data
 
         magic, blocks, width, count = struct.unpack("<4sIIB", take(13))
-        if (magic not in (b"ECO1", b"ECO2") or count > 32 or
-                (magic == b"ECO1" and count < 3) or width != side or
+        if (magic != b"ECO2" or count > 32 or width != side or
                 attr.shape[:2] != (blocks * side, blocks * side)):
             raise ValueError(f"Ecotope table does not match terrain in {path}")
-        if magic == b"ECO2" and any(i != 255 and i >= count for i in take(3)):
+        if any(i != 255 and i >= count for i in take(3)):
             raise ValueError("Invalid source mask binding")
         palette = np.zeros((count, 2), "i")
         for i in range(count):

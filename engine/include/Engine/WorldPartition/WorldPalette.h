@@ -27,11 +27,9 @@ struct WorldPalette {
                                                            "grass",
                                                            "simulation"};
     static constexpr std::array<std::string_view, 3> keys{"base", "red", "blue"};
-    // Import aliases only. Never expose the old sample's biome names as IDs.
     static constexpr unsigned Channel(std::string_view token) {
-        constexpr std::array<std::string_view, 3> legacy{"meadow", "heath", "wetland"};
         for (unsigned i = 0; i < keys.size(); ++i)
-            if (token == keys[i] || token == legacy[i])
+            if (token == keys[i])
                 return i;
         return unsigned(keys.size());
     }

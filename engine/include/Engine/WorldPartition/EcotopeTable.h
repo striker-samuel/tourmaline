@@ -22,7 +22,7 @@ namespace tour::worldchannels {
 // Palette indices are stable append-only ordinals, independent of display names.
 // Surface weights address the three existing ground/grass/water/simulation keys.
 struct EcotopeRow {
-    static constexpr size_t MaxNameBytes = 255; // ECO1 stores a one-byte length.
+    static constexpr size_t MaxNameBytes = 255;
     uint8_t heath = 0, wetland = 0;
 
     EcotopeRow() = default;
@@ -222,19 +222,12 @@ struct EcotopeTable {
                 v |= uint32_t(byte()) << (8 * i);
             return v;
         };
-        const auto magic = u32();
-        const bool legacy = magic == 0x314f4345u;
-        check((legacy || magic == 0x324f4345u) && u32() == blocks && u32() == side);
+        check(u32() == 0x324f4345u && u32() == blocks && u32() == side);
         const auto count = byte();
         check(count <= Capacity);
         EcotopeTable table;
-        if (legacy) {
-            check(count >= 3);
-            table.foundation = {0, 1, 2}; // ECO1 defined the first three ordinals.
-        } else {
-            for (auto& id : table.foundation)
-                id = byte();
-        }
+        for (auto& id : table.foundation)
+            id = byte();
         for (unsigned i = 0; i < count; ++i) {
             const unsigned length = byte();
             check(src.size() >= length);
