@@ -831,7 +831,7 @@ int main() {
               "effects.cloud-coverage-and-convection-roundtrip");
         Check(fx.wind && fx.water == 29 && fx.ecotopes.snowLine == 1650 && fx.daySeconds == 312,
               "effects.weather-roundtrip");
-        Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Alpine] == 1.f,
+        Check(fx.ecotopes.Weights({0, 0, 0, 1}, 2400)[tour::MapEcotopes::Altitude] == 1.f,
               "effects.alpine-weight");
         tour::worldchannels::WorldPalette palette;
         fx.ecotopes.ApplyMaterials(palette);
@@ -839,6 +839,28 @@ int main() {
                   palette.words[4] == 0x40827524u,
               "effects.independent-alpine-and-heath-water");
         Check(fx.weather.has_value(), "effects.weather-present");
+        {
+            auto shared = definition;
+            shared["ecotopes"]["ridge"] = {{"mask", "red"}, {"assets", "sand"}};
+            shared["ecotopes"]["cliff"]["mask"] = "altitude";
+            shared["assetPalettes"]["powder"].erase("snowLine");
+            shared["assetPalettes"]["powder"]["altitudeLine"] = 1650;
+            const auto map = tour::MapEcotopes::Read(shared, {}, false);
+            Check(map.names.at("ridge") == map.names.at("dunes") &&
+                      map.habitats.at("ridge").atmosphere == "ridge" &&
+                      map.habitats.at("dunes").atmosphere == "dunes" &&
+                      map.names.at("cliff") == tour::MapEcotopes::Altitude,
+                  "effects.shared-mask-distinct-habitats");
+            shared["assetPalettes"]["other"] = {{"materials", {{"water", "aaaaaa,2"}}}};
+            shared["ecotopes"]["ridge"]["assets"] = "other";
+            bool rejected = false;
+            try {
+                tour::MapEcotopes::Read(shared, {}, false);
+            } catch (const std::runtime_error&) {
+                rejected = true;
+            }
+            Check(rejected, "effects.reject-conflicting-shared-material");
+        }
         tour::worldchannels::WeatherChannel weather(1, 100, 256, fx.weather.value());
         auto air = fx.atmosphere;
         Check(air.distanceScale == 1.5f && air.referenceY == 100 && air.heightScale == 2,
@@ -1200,7 +1222,7 @@ int main() {
             tour::ProceduralFrame lifted;
             auto emit = [&] {
                 lifted.Clear();
-                Check(lifted.Append(drift, dune, {}, {}, tour::MapEcotopes::Heath) &&
+                Check(lifted.Append(drift, dune, {}, {}, unsigned(tour::worldchannels::PaletteKey::Red)) &&
                           lifted.spriteCount == 1,
                       "effects.drift-stable-row");
                 return lifted.sprites[0];
@@ -1210,7 +1232,7 @@ int main() {
                       dry.fade.w == 0 && dry.position.y == .18f && dry.position.w == 14 &&
                       dry.direction.x > 0 && dry.direction.y > 0 && dry.direction.z < 0 &&
                       dry.tail.y == smvk::kParticleRender_Powder && lifted.terrainDrift &&
-                      (uint32_t(dry.size.w) & 7u) == tour::MapEcotopes::Heath,
+                      (uint32_t(dry.size.w) & 7u) == unsigned(tour::worldchannels::PaletteKey::Red),
                   "effects.drift-wind-height-powder-weight-once");
             dune.inputs.rain = .5f;
             Check(emit().life.z == 0, "effects.drift-no-rain");

@@ -13,9 +13,9 @@ another row if a preset refers to a missing entry.
 
 ## What the table controls
 
-Up to 32 rows resolve into the existing meadow, heath and wetland surface
-responses. Heath and wetland are bytes with a combined maximum of 255.
-Meadow takes the remainder. The ground, grass, simulation, water and
+A new table starts empty. Add up to 32 rows. Each row assigns Red and
+Blue weights in bytes with a combined maximum of 255. Base takes the
+remainder. The ground, grass, simulation, water and
 shallow-water banks in World palette define responses for those three
 components. Two named rows can share their surface response and still have
 distinct painted identities. A change to a row's surface mix invalidates
@@ -33,10 +33,17 @@ persist with **Save source**. They are independent of stroke undo.
 
 ## Storage and cooking
 
-`ecotopes.bin` contains the ECO1 table and painted tiles in row-major
+Use **Source mask bindings** to assign a row to each imported component
+for placement. Leave a component unbound to omit its placement dependencies.
+Bindings have no effect on painted IDs or material blending.
+
+`ecotopes.bin` contains the ECO2 table and painted tiles in row-major
 order. Its little-endian header holds the four magic bytes, tile count per
-axis and tile side as uint32, then the row count as a byte. A row is a
-byte-length UTF-8 name (1 to 255 bytes) followed by heath and wetland.
+axis and tile side as uint32, then the row count as a byte. Three more
+bytes give the Base, Red and Blue row IDs in order, with 255 for unbound.
+ECO1 omits these bytes and implicitly binds rows 0, 1 and 2. Readers accept
+both versions. Update older tools before saving ECO2. Each row has a
+byte-length UTF-8 name (1 to 255 bytes) followed by Red and Blue.
 Every tile starts with a uint32 texel count. Zero skips the tile.
 Nonempty tiles hold runs with uint32 length, four byte indices and four
 byte weights. The editor verifies the file before replacing it and refuses

@@ -130,6 +130,9 @@ void indexedPaint(const fs::path& dir) {
     fixture(dir);
     Document d;
     d.load(dir);
+    check(d.ecotopes.rows.empty(), "unpainted world has no invented biomes");
+    d.ecotopes.rows = {{"One", 0, 0}, {"Two", 255, 0}, {"Three", 0, 255}};
+    d.ecotopes.foundation = {2, 0, 1};
     d.ecotopes.rows.push_back({"Marsh", 0, 255});
     d.ecotopes.rows.push_back({"Dry ridge", 255, 0});
     const glm::vec2 p(-65.5f, -20.5f);

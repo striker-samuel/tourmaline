@@ -146,6 +146,8 @@ class ForestTests(unittest.TestCase):
                     "assetPalettes": {"a": {"snowLine": 1650, "procedurals": [guid]}}}
             forest_descent.stage_effects(root, terrain, zone)
             definition = json.loads((terrain / "world.effects").read_text())
+            self.assertEqual(definition["ecotopes"]["summit"]["mask"], "altitude")
+            self.assertEqual(zone["ecotopes"]["summit"]["mask"], "snow")
             self.assertEqual(definition["exposureHighlightKey"], .725)
             zone["exposureHighlightKey"] = 0.
             spray, debris, rain = definition["procedurals"]
@@ -434,6 +436,22 @@ class ForestTests(unittest.TestCase):
         self.assertIn('rule "Layered branches" 3 4 5', text)
         self.assertIn('rule "Detailed trees" 5', text)
         self.assertIn('placed "content/a.geometry#mesh.1/prim.0"', text)
+
+    def test_single_authored_biome(self):
+        import struct
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "ecotopes.bin"
+            header = struct.pack("<4sIIB", b"ECO2", 1, 1, 1)
+            row = bytes([255]) + b"x" * 255 + bytes([37, 89])
+            tile = struct.pack("<II8B", 1, 1, 0, 0, 0, 0, 255, 0, 0, 0)
+            attr = np.full((1, 1, 3), 77, "u1")
+            path.write_bytes(header + bytes([255, 0, 255]) + row + tile)
+            forest.apply_ecotope_paint(path, attr, side=1)
+            np.testing.assert_array_equal(attr[0, 0], [89, 77, 37])
+            path.write_bytes(header + bytes([255, 1, 255]) + row + tile)
+            with self.assertRaisesRegex(ValueError, "binding"):
+                forest.apply_ecotope_paint(path, attr, side=1)
 
     def test_indexed_habitat_reconversion(self):
         import struct

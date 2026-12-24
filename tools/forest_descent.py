@@ -125,7 +125,8 @@ def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=N
         strand = np.empty_like(canopy)
         heath_rows = np.asarray([row[1] for row in rows], dtype=np.int32)
     with (folder / "ecotopes.bin").open("wb") as stream:
-        stream.write(struct.pack("<4sIIB", b"ECO1", 40, 256, len(rows)))
+        # The island chooses Meadow, Heath and Snow for unpainted source masks.
+        stream.write(struct.pack("<4sIIB3B", b"ECO2", 40, 256, len(rows), 0, 1, 2))
         for name, heath, wet in rows:
             stream.write(bytes([len(name)]) + name.encode("ascii") + bytes([heath, wet]))
         for j in range(40):
@@ -552,6 +553,10 @@ def stage_effects(base, terrain, zone, weather=None, *, waterways=False):
     effects["procedurals"] = list(dict.fromkeys(graphs))
     effects["waterLevel"] = 29
     effects.update({key: zone.get(key, value) for key, value in DESCENT_CLOCK.items()})
+    # Translate island terms at the content boundary. Map keys remain authored names.
+    masks = {"meadow": "base", "heath": "red", "wetland": "blue", "snow": "altitude"}
+    effects["ecotopes"] = {name: {**row, "mask": masks.get(row["mask"], row["mask"])}
+                            for name, row in effects["ecotopes"].items()}
     keys = effect_assets(effects)
     for guid in sorted(keys):
         meta = table[guid]

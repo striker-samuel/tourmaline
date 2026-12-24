@@ -104,10 +104,15 @@ struct WeatherProfile {
             } else if (key != "ecotopes")
                 throw std::runtime_error("unknown weather property " + key);
         }
+        std::array<const nlohmann::json*, MapEcotopes::Count> assigned{};
         for (const auto& [name, profile] : j.at("ecotopes").items()) {
             if (!map.names.contains(name) || !profile.is_object())
                 throw std::runtime_error("invalid weather ecotope " + name);
-            auto& row = p.climate[map.names.at(name)];
+            const auto slot = map.names.at(name);
+            if (assigned[slot] && *assigned[slot] != profile)
+                throw std::runtime_error("conflicting weather profiles on shared mask");
+            assigned[slot] = &profile;
+            auto& row = p.climate[slot];
             for (const auto& [field, value] : profile.items()) {
                 if (field == "profile")
                     row.state = State(value.get<std::string>());

@@ -19,7 +19,14 @@ using tour::worldchannels::EcotopeTable;
 
 // Take the union before resolving row identities to the three surface channels.
 // Partially painted texels also contribute their uncovered base rows.
-inline uint32_t ContributingRows(std::span<const uint8_t> rgba, const EcotopeTable::Tile& paint) {
+inline uint32_t ContributingRows(std::span<const uint8_t> rgba,
+                                 const EcotopeTable::Tile& paint,
+                                 const EcotopeTable& table) {
+    auto bit = [&](unsigned channel) {
+        const auto id = table.foundation[channel];
+        return id < table.rows.size() ? 1u << id : 0u;
+    };
+    const auto base = bit(0), red = bit(1), blue = bit(2);
     uint32_t rows = 0;
     for (size_t i = 0; i < rgba.size() / 4; ++i) {
         if (!paint.empty()) {
@@ -31,7 +38,7 @@ inline uint32_t ContributingRows(std::span<const uint8_t> rgba, const EcotopeTab
                 continue;
         }
         const unsigned h = rgba[4 * i], w = std::min(255u - h, unsigned(rgba[4 * i + 2]));
-        rows |= (h + w < 255 ? 1u : 0u) | (h ? 2u : 0u) | (w ? 4u : 0u);
+        rows |= (h + w < 255 ? base : 0u) | (h ? red : 0u) | (w ? blue : 0u);
     }
     return rows;
 }

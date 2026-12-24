@@ -2899,7 +2899,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         hasH && m_terrain.ecotopes && !layers.empty() ? layers.front().runtime->masks : nullptr;
     tour::WorldMaskGrid worldGrid{};
     const auto* palette = hasH && m_world ? &m_world->terrainSource.hfield.meta.palette : nullptr;
-    if (!paint && palette && palette->Active()) {
+    if (!paint && palette && (palette->Active() || !m_world->terrainSource.ecotopes.rows.empty())) {
         const auto& src = m_world->terrainSource;
         const auto& meta = src.hfield.meta;
         worldGrid = {&src.masks,
@@ -2911,7 +2911,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     }
     if (paint && !paint->Valid())
         paint = nullptr;
-    // Sample the painted S texel. R = heath, B = wetland, G = placement.
+    // The material mask contains blend weights. Categorical paint is sampled separately.
     const auto maskAt = [&](glm::vec2 p) {
         const auto n = paint->tilesPerAxis, res = paint->tileRes;
         const auto uv = glm::clamp((p - bounds.lo) / (bounds.hi - bounds.lo), 0.f, 1.f);
@@ -2930,7 +2930,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                 ImGui::Checkbox("Water", &m_map.water);
             if (paint) {
                 ImGui::Checkbox("Ecotopes", &m_map.ecotopes);
-                wm::hint("Heath in ochre, wetland in teal, meadow in green");
+                wm::hint("Red in ochre, blue in teal, base in green. Hover to inspect painted biomes.");
             }
             if (!layers.empty())
                 ImGui::Checkbox("Published placement tiles", &m_map.tiles);
@@ -3503,7 +3503,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         const auto w = maskAt(sample);
         std::snprintf(info,
                       sizeof(info),
-                      "Heath %.0f%%   Wetland %.0f%%   Meadow %.0f%%   Site %.0f%%",
+                      "Red %.0f%%   Blue %.0f%%   Base %.0f%%   Site %.0f%%",
                       w.r * 100,
                       w.b * 100,
                       std::max(0.f, 1.f - w.r - w.b) * 100,
@@ -3514,14 +3514,26 @@ void WorldRenderer::DrawWorldMapWindow() {
         else if (interval > 0)
             std::snprintf(info, sizeof(info), "Contours %g m", interval);
     }
-    if (canvas.hovered && m_world && hasH && m_map.ecotopes) {
-        if (auto v = m_world->terrainSource.SamplePalette(
-                tour::worldchannels::PaletteBank::Simulation, sample.x, sample.y)) {
-            ImGui::SetTooltip("Moisture %.2f   Fertility %.2f   Traction %.2f   Warmth %.2f",
-                              v->x,
-                              v->y,
-                              v->z,
-                              v->w);
+    if (canvas.hovered && m_world && hasH && m_map.ecotopes && bounds.contains(sample)) {
+        const auto& src = m_world->terrainSource;
+        const auto& meta = src.hfield.meta;
+        const auto mix = src.ecotopePaint.Sample((sample.x - meta.originX) / meta.worldSize,
+                                                (sample.y - meta.originZ) / meta.worldSize);
+        const auto fields = src.SamplePalette(
+            tour::worldchannels::PaletteBank::Simulation, sample.x, sample.y);
+        if ((mix.Total() || fields) && ImGui::BeginTooltip()) {
+            for (unsigned i = 0; i < mix.weight.size(); ++i) {
+                const auto id = mix.index[i];
+                if (mix.weight[i] && id < src.ecotopes.rows.size())
+                    ImGui::Text("%u  %s  %.1f%%", unsigned(id), src.ecotopes.rows[id].Name(),
+                                mix.weight[i] * (100.f / 255.f));
+            }
+            if (mix.Total() && mix.Total() < 255)
+                ImGui::Text("Source mask  %.1f%%", (255 - mix.Total()) * (100.f / 255.f));
+            if (fields)
+                ImGui::Text("Moisture %.2f   Fertility %.2f   Traction %.2f   Warmth %.2f",
+                            fields->x, fields->y, fields->z, fields->w);
+            ImGui::EndTooltip();
         }
     }
     canvas.finish(wm::xz(mapEye), height, info);

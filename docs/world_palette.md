@@ -8,12 +8,12 @@ For example, editing Snow's blue input also changes Frost pine on the
 island. Expand a simulation row to see its four blended values.
 
 An input unused by any biome remains available under **Source mask only**
-for terrain with unpainted areas. Worlds without `terrain/ecotopes` use
-the three default rows.
+for terrain with unpainted areas. Worlds without `terrain/ecotopes` show
+only the source inputs. Hover the World Map with Ecotopes enabled to see
+the nearest painted IDs, names and coverage separately from mask weights.
 
-The meadow, heath and wetland keys in `terrain.meta` stay fixed when
-biomes are renamed or added in the editor. They correspond to the Base
-(remainder), Red and Blue mask components in that order. Each table row
+Use `base`, `red` and `blue` in `terrain.meta`. Older files can still use
+`meadow`, `heath` and `wetland` respectively. Base is the remainder. Each table row
 stores its own UTF-8 name of up to 255 bytes, excluding the terminator.
 
 In the editor open **C → Ecotopes**, load a terrain source folder and
@@ -34,7 +34,7 @@ untouched.
 
 ## Values
 
-Each group uses the existing meadow, heath and wetland weights from
+Each group uses the Base, Red and Blue weights from
 `surface.ecotope`. Painting changes those weights for all groups together.
 A uniform group ignores this spatial variation. The underlying terrain
 mask determines whether an entire body of water has one color. Paint its
@@ -55,15 +55,24 @@ movement, weather or plant growth rules. The runtime map shows these
 values on hover with the ecotope overlay enabled.
 
 A partial group uses default entries for omitted keys. The following
-example changes deep water, wetland shallows and simulation data.
+example changes deep water, blue-input shallows and simulation data.
 
 ```ini
-palette.water.meadow=102B5D,0.65
-palette.water.heath=0C6574,1.3
-palette.water.wetland=364E31,2.4
-palette.shallows.wetland=958547,0.28
-palette.simulation.wetland=1,0.7,0.38,0.6
+palette.water.base=102B5D,0.65
+palette.water.red=0C6574,1.3
+palette.water.blue=364E31,2.4
+palette.shallows.blue=958547,0.28
+palette.simulation.blue=1,0.7,0.38,0.6
 ```
+
+## Procedural habitats
+
+In a version 2 effects map, habitat names are authored keys. Bind each to
+`base`, `red`, `blue` or the height overlay `altitude` with `altitudeLine`.
+The legacy `snow` and `snowLine` spellings remain readable. Multiple names
+can share one mask. A shared asset palette loads once per mask. Use the
+same settings for shared material banks, effect palettes and weather
+profiles, or the loader will report a conflict.
 
 ## Access from game code and shaders
 
