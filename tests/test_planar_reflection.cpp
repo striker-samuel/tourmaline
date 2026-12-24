@@ -102,6 +102,27 @@ void TestCaptureBudget() {
     Check(settings.maxDraws == 512 && settings.resolutionDivisor == 2 && !settings.includeMasked,
           "cheap defaults");
 }
+void TestWaterMirrorBudget() {
+    const auto calm = smvk::WaterMirrorExtent({1920, 1080}, false);
+    const auto scaled = smvk::WaterMirrorExtent({2880, 1620}, false);
+    const auto rough = smvk::WaterMirrorExtent({2880, 1620}, true);
+    const auto portrait = smvk::WaterMirrorExtent({1440, 2560}, false);
+    const auto huge = smvk::WaterMirrorExtent({7680, 4320}, false);
+    const auto thin = smvk::WaterMirrorExtent({2500, 1}, false);
+    Check(calm.width == 960 && calm.height == 540, "calm 1080p stays half resolution");
+    Check(scaled.width == 960 && scaled.height == 540, "calm capture limits the long edge");
+    Check(rough.width == 720 && rough.height == 405, "rough water uses quarter resolution");
+    Check(portrait.width == 540 && portrait.height == 960, "portrait aspect preserved");
+    Check(huge.width == 1920 && huge.height == 1080, "quarter resolution floor");
+    Check(thin.height == 1, "thin mirror stays nonempty");
+    Check(smvk::RoughWaterMirror(false, .8f, 0.f), "rough sea enters reduced mode");
+    Check(smvk::RoughWaterMirror(false, 0.f, .9f), "heavy rain enters reduced mode");
+    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) &&
+              smvk::RoughWaterMirror(true, .7f, 0.f),
+          "weather hysteresis");
+    Check(!smvk::RoughWaterMirror(true, .5f, .5f), "calm weather restores detail");
+}
+
 void TestReceiverCrop() {
     // Identity clip space: a small front-facing receiver must shrink both axes.
     smvk::PlanarReceiverCrop crop{};
@@ -148,6 +169,7 @@ int main() {
     TestObliqueProjection();
     TestOceanMirrorMargin();
     TestCaptureBudget();
+    TestWaterMirrorBudget();
     TestReceiverCrop();
     std::cout << "checks=" << checks << " failures=" << failures << "\n";
     return failures ? 1 : 0;
