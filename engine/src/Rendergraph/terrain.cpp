@@ -33,8 +33,7 @@ struct Patch {
     glm::vec4 region; // world x,z, size, parent morph weight
     uint64_t address;
     uint32_t first;
-    uint32_t
-        grid; // stride | step << 8 | edges << 16 | refined << 28 | root paint << 29
+    uint32_t grid; // stride | step << 8 | edges << 16 | refined << 28 | root paint << 29
     glm::vec4 sphere;
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
@@ -1031,11 +1030,12 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 
 void TerrainField::Destroy() {
     if (detail && valid)
-        std::fprintf(stderr,
-                     "[terrain] detail uploads %llu, replacements %llu, peak candidate subcells %u\n",
-                     static_cast<unsigned long long>(detail->uploads),
-                     static_cast<unsigned long long>(detail->replacements),
-                     detail->peakSubcells);
+        std::fprintf(
+            stderr,
+            "[terrain] detail uploads %llu, replacements %llu, peak candidate subcells %u\n",
+            static_cast<unsigned long long>(detail->uploads),
+            static_cast<unsigned long long>(detail->replacements),
+            detail->peakSubcells);
     detail.reset();
     indexBuffer = {};
     heightAtlas = {};
@@ -1146,17 +1146,16 @@ const tour::ProceduralSurfaces& DefaultSurfaces() {
     }();
     return defaults;
 }
-// terrain_grass.vert fades both cutouts and solid scatter before this radius.
-constexpr float ScatterRadius = 44.f;
+// The same radius drives the vertex fade and CPU batch rejection.
 void AppendGrass(std::vector<GrassBatch>& out,
                  uint32_t patch,
                  float ceiling,
+                 float radius,
                  const glm::vec3& lo,
                  const glm::vec3& hi,
                  const glm::vec3& eye,
                  const glm::vec4 planes[6]) {
     const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
-    constexpr float radius = ScatterRadius;
     if (glm::dot(delta, delta) > radius * radius || lo.y >= ceiling)
         return;
     const float step = (hi.x - lo.x) / tour::terrain_lod::Quads;
@@ -1357,6 +1356,10 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
                                 WaterBehindRidge(*this, eye, *waterLevel, planes);
 }
 
+bool TerrainField::ReliefReady() const {
+    return detail && detail->reliefReady;
+}
+
 void TerrainField::ReleasePatchBindings(RenderGraph& graph) {
     if (!detail)
         return;
@@ -1415,8 +1418,14 @@ void TerrainField::CullPatches(ResourceManager& ctx,
     pass.AddBufferHint(dst.output, write);
     auto& frame = graph.PassFrameData<lod::CullFrame>(pass);
     frame = {&cullProgram,
-             {vp, eye, info, geometry.address, address, output,
-              geometry.refinements.Instances(geometry.count), lod::PatchIndices,
+             {vp,
+              eye,
+              info,
+              geometry.address,
+              address,
+              output,
+              geometry.refinements.Instances(geometry.count),
+              lod::PatchIndices,
               geometry.refinements.parents}};
     pass.SetRecordFn(&lod::RecordCull);
 }
@@ -1535,7 +1544,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     const auto& coarse = dst.edits ? dst.edits->patches : rt.coarse;
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
-    const float radius = reliefMode >= 3 && rt.reliefReady ? lod::RefinementRadius(unit) : 0.f;
+    const float radius =
+        reliefMode >= 3 && ReliefReady() ? lod::RefinementRadius(unit, desc.refinementRadius) : 0.f;
     glm::vec4 planes[6];
     ExtractFrustumPlanes(vp, planes);
     std::vector<lod::Tree> trees;
@@ -1562,15 +1572,14 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     for (uint32_t bi : wanted)
         rt.lookup[bi] = requested;
     const float reach = lod::AtlasPatchReach(unit, radius);
-    const bool atlasMatches =
-        blocksPerAxis > 64 ||
-        hfield.meta.hRes * hfield.meta.worldSize <= atlasRes * hfield.meta.hTileSize;
-    for (const auto& group : geometry.lodBlocks) {
-        for (uint32_t bi : group) {
+    const bool atlasMatches = blocksPerAxis > 64 || hfield.meta.hRes * hfield.meta.worldSize <=
+                                                        atlasRes * hfield.meta.hTileSize;
+    for (size_t band = 0; band < geometry.lodBlocks.size(); ++band) {
+        for (uint32_t bi : geometry.lodBlocks[band]) {
             const auto& b = blocks[bi];
             auto it = rt.slots.end();
             bool bridge = false;
-            if (rt.lookup[bi] == requested) {
+            if (band < desc.pixelBudget.size() && rt.lookup[bi] == requested) {
                 it = std::find_if(rt.slots.begin(), rt.slots.end(), [&](auto& s) {
                     return s.block == bi && !s.upload;
                 });
@@ -1612,7 +1621,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 // This feeds the usual morph and 2:1 balancing, even on flat ground.
                 const auto offset = glm::clamp(eye, lo, hi) - eye;
                 const float horizontal = glm::length(glm::vec2(offset.x, offset.z));
-                return std::max(pixels,
+                return std::max(lod::BudgetedError(pixels, desc.pixelBudget[band]),
                                 lod::RefinementPixels(unit, span, radius, distance, horizontal));
             });
         }
@@ -1671,9 +1680,12 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             }
             if (needGround)
                 surface.Set(t.block, x, z, span, first);
-            // Grounding and grass keep one stable index per original leaf.
-            if (grass && ecotopes && !grassVs.empty() && (!waterLevel || hi.y > *waterLevel))
-                AppendGrass(grassBatches, first, scatterCeiling, lo, hi, eye, planes);
+            // Grass addresses the original leaf, even when the first visible
+            // subcell is not (0,0). Never multiply blade batches by subdivision.
+            if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
+                (!waterLevel || hi.y > *waterLevel))
+                AppendGrass(
+                    grassBatches, first, scatterCeiling, desc.scatterRadius, lo, hi, eye, planes);
         });
     }
     rt.peakSubcells = std::max(rt.peakSubcells, refinements.count * lod::Refinements::Children);
@@ -1782,7 +1794,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             const auto& a = segment.start;
             const auto& b = segment.end;
             const float margin =
-                ScatterRadius + hfield.meta.worldSize / tour::terrain_surfaces::RiverAtlas;
+                desc.scatterRadius + hfield.meta.worldSize / tour::terrain_surfaces::RiverAtlas;
             const float dx = std::max(std::abs(a.acrossX), std::abs(b.acrossX)) + margin;
             const float dz = std::max(std::abs(a.acrossZ), std::abs(b.acrossZ)) + margin;
             return eye.x >= std::min(a.x, b.x) - dx && eye.x <= std::max(a.x, b.x) + dx &&
@@ -1797,14 +1809,15 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             // The tidal band ends 4.4 m above the ocean. Outside the
             // scatter radius its extra strata would all be rejected.
             if (mesh.geometry &&
-                (!geometry.ocean || std::abs(eye.y - *waterLevel) > ScatterRadius + 5.f))
+                (!geometry.ocean || std::abs(eye.y - *waterLevel) > desc.scatterRadius + 5.f))
                 layerData.ClearShoreBoost();
             const auto count = layerData.CandidatesPerBatch();
             if (!count)
                 continue;
             const bool folded = layerData.GroundCards();
-            if (folded && (rt.groundCardSlot == UINT32_MAX || eye.y < mesh.floor - ScatterRadius ||
-                           eye.y > layerData.shape.w + ScatterRadius))
+            if (folded &&
+                (rt.groundCardSlot == UINT32_MAX || eye.y < mesh.floor - desc.scatterRadius ||
+                 eye.y > layerData.shape.w + desc.scatterRadius))
                 continue;
             const auto address = upload(&layerData, sizeof(layerData));
             if (folded) {

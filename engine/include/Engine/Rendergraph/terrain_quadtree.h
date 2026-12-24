@@ -103,8 +103,14 @@ inline constexpr unsigned Refined = 1u << 28;
 // An ordinary 17-wide leaf may have a nonzero step too.
 inline constexpr unsigned RootPaint = 1u << 29;
 inline constexpr float ReliefBound = 0.14f;
-constexpr float RefinementRadius(float leafWidth) {
-    return std::min(42.0f, leafWidth * 0.4f);
+constexpr float RefinementRadius(float leafWidth, float requested = 42.f) {
+    return std::clamp(requested, 0.f, leafWidth * 0.4f);
+}
+// Normalize geometric error to the tree's four-pixel split threshold.
+// Keep the displacement support rings and cold-page bridge independent.
+inline constexpr float SplitPixels = 4.f;
+constexpr float BudgetedError(float pixels, float budget) {
+    return pixels * (SplitPixels / std::clamp(budget, .5f, 16.f));
 }
 // A finest leaf touching the camera radius needs a ring of neighbours
 // at span <= 2, which in turn needs span <= 4. Reserve these rings in XZ
@@ -199,7 +205,7 @@ struct Tree {
                 unsigned span = Cells,
                 float blend = 0) {
         const float px = span == 1 ? 0.0f : projected(x, z, span);
-        constexpr float threshold = 4;
+        constexpr float threshold = SplitPixels;
         if (px <= threshold) {
             Leaf(x, z, span, blend);
             return;

@@ -7,6 +7,7 @@
 #include <Engine/App/world.h>
 #include <Engine/Asset/bake_asset.h>
 #include <Engine/ImGui/atmosphere_controls.h>
+#include <Engine/ImGui/lod_strip.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <Engine/RHI/resource_manager.h>
@@ -18,6 +19,7 @@
 #include <Engine/Rendergraph/volumetric.h>
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -172,17 +174,21 @@ void WorldRenderer::DrawProbeCensus() {
                        "Each time row counts the corresponding lighting samples.");
     auto ratio = [](uint64_t resident, uint64_t present) {
         ImGui::TableNextColumn();
-        ImGui::Text("%llu / %llu", static_cast<unsigned long long>(resident),
+        ImGui::Text("%llu / %llu",
+                    static_cast<unsigned long long>(resident),
                     static_cast<unsigned long long>(present));
     };
     const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                       ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
-    if (ImGui::BeginTable("##census", 4, flags,
+                       ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX |
+                       ImGuiTableFlags_ScrollY;
+    if (ImGui::BeginTable("##census",
+                          4,
+                          flags,
                           ImVec2(0, 16.f * ImGui::GetTextLineHeightWithSpacing()),
                           48.f * ImGui::GetFontSize())) {
         ImGui::TableSetupScrollFreeze(1, 1);
-        ImGui::TableSetupColumn("Lighting", ImGuiTableColumnFlags_WidthFixed,
-                                12.f * ImGui::GetFontSize());
+        ImGui::TableSetupColumn(
+            "Lighting", ImGuiTableColumnFlags_WidthFixed, 12.f * ImGui::GetFontSize());
         ImGui::TableSetupColumn("Diffuse SH9", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("DDGI sites", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Reflections", ImGuiTableColumnFlags_WidthStretch);
@@ -202,21 +208,28 @@ void WorldRenderer::DrawProbeCensus() {
         for (uint8_t k = 0; k < gi::SolarKeyCount; ++k) {
             char label[64];
             const auto sun = gi::BakeSun(k).sun;
-            const char* phase = k == 1 ? "Night" : k == 2 ? "Horizon"
-                               : k == gi::RisingKeys.back() ? "Noon"
-                               : sun.azimuth > 180.f ? "Setting" : "Rising";
+            const char* phase = k == 1                       ? "Night"
+                                : k == 2                     ? "Horizon"
+                                : k == gi::RisingKeys.back() ? "Noon"
+                                : sun.azimuth > 180.f        ? "Setting"
+                                                             : "Rising";
             const char* mark = k == pair.a || k == pair.b ? "* " : "";
             if (k == 0)
                 std::snprintf(label, sizeof(label), "%sK0 Authored", mark);
             else
-                std::snprintf(label, sizeof(label), "%sK%u %s %.0f deg", mark, unsigned(k),
-                              phase, sun.elevation);
+                std::snprintf(label,
+                              sizeof(label),
+                              "%sK%u %s %.0f deg",
+                              mark,
+                              unsigned(k),
+                              phase,
+                              sun.elevation);
             row(label, loaded.solar[k], level.solar[k]);
         }
         ImGui::EndTable();
     }
-    ImGui::Text("* Solar K%u to K%u (%.1f%%)", unsigned(pair.a), unsigned(pair.b),
-                pair.weight * 100.f);
+    ImGui::Text(
+        "* Solar K%u to K%u (%.1f%%)", unsigned(pair.a), unsigned(pair.b), pair.weight * 100.f);
     ImGui::TextDisabled("Day/night captures use %.1f%% night", CubemapNightWeight() * 100.f);
     if (ImGui::BeginTable("##volumeCensus", 2, ImGuiTableFlags_RowBg)) {
         auto volume = [&](const char* name, uint64_t n, uint64_t total) {
@@ -232,7 +245,8 @@ void WorldRenderer::DrawProbeCensus() {
     }
     if (loaded.sites.ddgi && !BakedDdgiAvailable())
         ImGui::TextWrapped("DDGI pages are resident but unavailable for the current lighting.");
-    if (level.invalidPages || level.invalidVolumes || level.missingTextures || m_cubemapFailureCount)
+    if (level.invalidPages || level.invalidVolumes || level.missingTextures ||
+        m_cubemapFailureCount)
         ImGui::TextWrapped("Invalid or missing pages %llu, volumes %llu, textures %llu. "
                            "Failed reflection rows %zu.",
                            static_cast<unsigned long long>(level.invalidPages),
@@ -242,6 +256,122 @@ void WorldRenderer::DrawProbeCensus() {
     ImGui::TextWrapped("SH9 is loaded with the manifest. Reflection textures stream by view. "
                        "Refresh after replacing bakes in place.");
     ImGui::TreePop();
+}
+
+static void DrawTerrainQuality(smvk::terrain::TerrainField& terrain,
+                               int& shadowMode,
+                               int& steps,
+                               const RunConfig& startup) {
+    auto& q = terrain.desc;
+    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+    const auto metres = [](const char* label, float& value, float low, float high) {
+        ImGui::SliderFloat(label, &value, low, high, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+    };
+    ImGui::SeparatorText("Terrain LOD");
+    bool limited = std::isfinite(q.maxDrawDistance);
+    if (ImGui::Checkbox("Limit terrain and water distance", &limited))
+        q.maxDrawDistance = limited ? q.lodFar : std::numeric_limits<float>::infinity();
+    if (limited)
+        metres("Draw distance", q.maxDrawDistance, 1.f, 50000.f);
+    static constexpr ui::LodRegion bands[] = {
+        {"LOD 0", IM_COL32(23, 121, 92, 255)},
+        {"LOD 1", IM_COL32(36, 101, 178, 255)},
+        {"LOD 2", IM_COL32(150, 88, 22, 255)},
+        {"LOD 3", IM_COL32(114, 75, 156, 255)},
+    };
+    float ends[] = {q.lodNearFull, q.lodMid, q.lodFar};
+    constexpr float maxRange = 20000.f;
+    ui::LodStrip("Block distances", ends, bands, maxRange);
+    ImGui::TextDisabled("Drag dividers or Ctrl+click a value to type.");
+    if (ImGui::BeginTable("Terrain ranges", 3, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableSetupColumn("Region");
+        ImGui::TableSetupColumn("Ends at");
+        ImGui::TableSetupColumn("Patch error");
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < 4; ++i) {
+            ImGui::PushID(i);
+            ImGui::TableNextColumn();
+            ImGui::ColorButton("##band",
+                               ImGui::ColorConvertU32ToFloat4(bands[i].color),
+                               ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
+                               ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
+            ImGui::SameLine();
+            ImGui::TextUnformatted(bands[i].label);
+            ImGui::TableNextColumn();
+            if (i < 3) {
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::DragFloat("##end",
+                                 &ends[i],
+                                 1.f,
+                                 i ? ends[i - 1] + 1.f : 1.f,
+                                 i < 2 ? ends[i + 1] - 1.f : maxRange,
+                                 "%.1f m",
+                                 clamp);
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::DragFloat("##error", &q.pixelBudget[i], .05f, .5f, 16.f, "%.2f px", clamp);
+            } else {
+                ImGui::TextDisabled("View limit");
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("Root only");
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    q.lodNearFull = ends[0];
+    q.lodMid = ends[1];
+    q.lodFar = ends[2];
+    ImGui::TextWrapped("Lower error adds detail on resident pages. LOD 3 uses the height atlas.");
+    if (limited && q.maxDrawDistance < q.lodFar)
+        ImGui::TextDisabled("Draw distance clips the detail bands.");
+
+    ImGui::SeparatorText("Heightfield shadows");
+    ImGui::Combo("Sun shadows", &shadowMode, "Off\0Receive only\0Receive + raymarch\0");
+    if (shadowMode == 2) {
+        ImGui::SliderInt("Ray steps", &steps, 4, 64, "%d", clamp);
+        metres("Ray length", q.shadowReach, 16.f, 16384.f);
+        metres("Receiver distance", q.shadowViewDistance, 0.f, 20000.f);
+        ImGui::TextDisabled("0 keeps surface and particle shadows to the view limit.");
+        ImGui::SliderInt("Water mirror step cap", &q.mirrorShadowSteps, 4, 64, "%d", clamp);
+        ImGui::SliderInt("Fog step cap", &q.fogShadowSteps, 4, 32, "%d", clamp);
+    }
+
+    ImGui::SeparatorText("Terrain shading");
+    metres("Local track shadows", q.localShadowDistance, 0.f, 448.f);
+    metres("Snow glints", q.glintDistance, 0.f, 960.f);
+    metres("Ridge shading fade end", q.ridgeDistance, 0.f, 2400.f);
+    metres("Distant forest fade end", q.groveDistance, 0.f, 8600.f);
+    ImGui::TextDisabled("Set a shading distance to 0 to disable the effect.");
+    if (terrain.ReliefReady()) {
+        ImGui::SeparatorText("Terrain relief");
+        int mode = int(terrain.reliefMode);
+        if (ImGui::Combo("Surface detail", &mode, "Off\0Normals\0Parallax\0Displacement\0"))
+            terrain.reliefMode = uint32_t(mode);
+        if (mode >= 1)
+            ImGui::SliderFloat(
+                "Relief distance", &q.reliefDistanceScale, .25f, 4.f, "%.2fx", clamp);
+        if (mode >= 2)
+            ImGui::SliderFloat(
+                "Parallax distance", &q.parallaxDistanceScale, .25f, 4.f, "%.2fx", clamp);
+        if (mode >= 3) {
+            metres("Subdivision radius", q.refinementRadius, 0.f, 42.f);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Capped at 40%% of a leaf width to bound extra geometry.");
+        }
+    }
+    if (terrain.ecotopes && !terrain.grassVs.empty()) {
+        ImGui::Checkbox("Grass and ground scatter", &terrain.grass);
+        if (terrain.grass)
+            metres("Scatter distance", q.scatterRadius, 1.f, 88.f);
+    }
+    if (ImGui::Button("Reset terrain quality")) {
+        q = {};
+        shadowMode = startup.terrainHfShadow < 0 ? 2 : startup.terrainHfShadow;
+        steps = startup.terrainHfShadowSteps.value_or(32);
+        terrain.reliefMode = uint32_t(startup.terrainRelief);
+        terrain.grass = startup.terrainGrass;
+    }
 }
 
 void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
@@ -614,6 +744,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Cubemap intensity", &m_cubemapIntensity, 0.0f, 4.0f, "%.2f");
                     ImGui::SliderFloat("Cubemap LOD bias", &m_cubemapLodBias, -2.0f, 4.0f, "%.2f");
                     if (m_cubemapField) {
+                        ImGui::SliderFloat("Cubemap eviction margin (m)",
+                                           &m_cubemapStreamEvictRangeMargin,
+                                           0.f,
+                                           100.f,
+                                           "%.1f",
+                                           ImGuiSliderFlags_AlwaysClamp);
                         int streamBudget = int(m_cubemapStreamBudget);
                         if (ImGui::SliderInt("Stream budget (nearest rows)", &streamBudget, 0, 64))
                             m_cubemapStreamBudget = uint32_t(std::clamp(streamBudget, 0, 64));
@@ -905,6 +1041,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                           "full meshes) — same as the U key.");
                     ImGui::Checkbox("Enable LODs (L)", &m_lodEnabled);
                     ImGui::SliderFloat("Pixel budget (px)", &m_lodPixelBudget, 0.25f, 8.0f, "%.2f");
+                    ImGui::SliderFloat("Shadow LOD budget (px)",
+                                       &m_shadowLodPixelBudget,
+                                       .25f,
+                                       16.f,
+                                       "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
                     ImGui::Checkbox("Full-rate LOD updates", &m_lodFullRate);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("On: every node re-evaluates every frame.\n"
@@ -917,6 +1059,13 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             "no shadows/point lights/specular/textures). F5 shows it.");
                     ImGui::Checkbox("Texture streaming (applies to next scene load)",
                                     &m_textureStreamingEnabled);
+                }
+                if (m_terrain.valid) {
+                    ImGui::PushID("TerrainQuality");
+                    ImGui::Checkbox("Terrain and water (T)", &m_terrainEnabled);
+                    DrawTerrainQuality(
+                        m_terrain, m_terrainHfShadow, m_terrainHfSteps, m_headlessPins);
+                    ImGui::PopID();
                 }
                 ImGui::EndTabItem();
             }
@@ -2930,7 +3079,8 @@ void WorldRenderer::DrawWorldMapWindow() {
                 ImGui::Checkbox("Water", &m_map.water);
             if (paint) {
                 ImGui::Checkbox("Ecotopes", &m_map.ecotopes);
-                wm::hint("Red in ochre, blue in teal, base in green. Hover to inspect painted biomes.");
+                wm::hint(
+                    "Red in ochre, blue in teal, base in green. Hover to inspect painted biomes.");
             }
             if (!layers.empty())
                 ImGui::Checkbox("Published placement tiles", &m_map.tiles);
@@ -3518,21 +3668,26 @@ void WorldRenderer::DrawWorldMapWindow() {
         const auto& src = m_world->terrainSource;
         const auto& meta = src.hfield.meta;
         const auto mix = src.ecotopePaint.Sample((sample.x - meta.originX) / meta.worldSize,
-                                                (sample.y - meta.originZ) / meta.worldSize);
-        const auto fields = src.SamplePalette(
-            tour::worldchannels::PaletteBank::Simulation, sample.x, sample.y);
+                                                 (sample.y - meta.originZ) / meta.worldSize);
+        const auto fields =
+            src.SamplePalette(tour::worldchannels::PaletteBank::Simulation, sample.x, sample.y);
         if ((mix.Total() || fields) && ImGui::BeginTooltip()) {
             for (unsigned i = 0; i < mix.weight.size(); ++i) {
                 const auto id = mix.index[i];
                 if (mix.weight[i] && id < src.ecotopes.rows.size())
-                    ImGui::Text("%u  %s  %.1f%%", unsigned(id), src.ecotopes.rows[id].Name(),
+                    ImGui::Text("%u  %s  %.1f%%",
+                                unsigned(id),
+                                src.ecotopes.rows[id].Name(),
                                 mix.weight[i] * (100.f / 255.f));
             }
             if (mix.Total() && mix.Total() < 255)
                 ImGui::Text("Source mask  %.1f%%", (255 - mix.Total()) * (100.f / 255.f));
             if (fields)
                 ImGui::Text("Moisture %.2f   Fertility %.2f   Traction %.2f   Warmth %.2f",
-                            fields->x, fields->y, fields->z, fields->w);
+                            fields->x,
+                            fields->y,
+                            fields->z,
+                            fields->w);
             ImGui::EndTooltip();
         }
     }

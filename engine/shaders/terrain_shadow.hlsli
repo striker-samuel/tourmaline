@@ -41,7 +41,8 @@ float TerrainProxyWeight(float3 P)
 float TerrainRaymarchShadow(float2 uv, float groundY, float3 toSun, float viewDepth, float proxy = 1.f)
 {
     HeightfieldSunData field = { pcT.shadowHeightSlot, pcT.occlusionSlot, pcT.hfSteps,
-        pcT.invWorldSize, pcT.baseY, pcT.range, pcT.invAtlasRes };
+        pcT.invWorldSize, pcT.baseY, pcT.range, pcT.invAtlasRes,
+        pcT.frameUniforms.Get().terrainShadowReach, pcT.frameUniforms.Get().terrainShadowViewDistance };
     return HeightfieldSunVisibility(field, uv, groundY, toSun, viewDepth, pcT.atlasSlot,
                                     pcT.atlasSlot == pcT.shadowHeightSlot ? 1.f : proxy);
 }

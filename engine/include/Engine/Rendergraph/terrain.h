@@ -129,6 +129,20 @@ struct TerrainDesc {
     // Resident roots and water run to the view's clip planes. Only an
     // explicit distance budget adds a spherical cutoff inside the frustum.
     float maxDrawDistance = std::numeric_limits<float>::infinity();
+    // LOD 0..2 can use resident pages. LOD 3 always draws the root.
+    std::array<float, 3> pixelBudget{4.f, 4.f, 4.f};
+    float refinementRadius = 42.f;
+    float scatterRadius = 44.f;
+    float reliefDistanceScale = 1.f;
+    float parallaxDistanceScale = 1.f;
+    float localShadowDistance = 112.f;
+    float glintDistance = 240.f;
+    float ridgeDistance = 600.f;
+    float groveDistance = 2150.f;
+    float shadowReach = 4096.f;
+    float shadowViewDistance = 0.f; // zero keeps the ray at every camera distance
+    int mirrorShadowSteps = 16;
+    int fogShadowSteps = 32;
 };
 
 // Per-block baked constants (16 x 16 grid, row-major: idx = gz * 16 + gx).
@@ -246,6 +260,7 @@ struct TerrainField {
     ShaderProgram waterProgram{};
     Holder<ShaderModuleHandle> shorelineModule;
     ShaderProgram shorelineProgram{};
+    [[nodiscard]] bool ReliefReady() const;
     bool EnsureWaterShaders(ResourceManager& ctx);
     [[nodiscard]] bool GbufferReady() const {
         return DepthReady() && gbufferProgram.shaderCount == 2 &&

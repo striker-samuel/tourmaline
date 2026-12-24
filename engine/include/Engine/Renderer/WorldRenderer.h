@@ -1012,11 +1012,10 @@ struct FrameUniforms {
     // Must match HLSL FrameUniforms in common.hlsli — offsets asserted below.
     uint32_t aoTextureIndex = UINT32_MAX; // dormant (was: full-res composed AO bindless)
     float aoIntensity = 0.0f;             // dormant (was: ambient composite strength)
-    // Explicit pad so env lands at offset 512 (16-byte aligned), matching
-    // HLSL FrameUniforms::aoPad. Without this the HLSL compiler packs env
-    // at offset 500, which is both a spirv-val Block-layout violation for
-    // PhysicalStorageBuffer and a CPU/GPU desync (garbage sun/IBL/fog).
-    float aoPad_[3] = {};
+    // Three scalar lanes in the old padding keep env aligned at 512.
+    float terrainShadowReach = 4096.f;
+    float terrainShadowViewDistance = 0.f;
+    float terrainScatterRadius = 44.f;
     // Configurable skydome IBL + fog (matches HLSL FrameUniforms.env).
     smvk::EnvironmentFrameData env;
 
@@ -1090,11 +1089,11 @@ struct FrameUniforms {
     uint32_t regLayers[56] = {}; // 792 8 volumes x 7 layer slots
     uint32_t regCount = 0;       // 1016 active OBB count
     uint32_t regEnabled = 0;     // 1020 1 = OBB branch active
-    // 12 bytes: pads giVolumes to 1040, matching HLSL regPad (uint4,
-    // 16 bytes at 1024). A single 4-byte pad here drifted the GI-volume
-    // fields 8 bytes against the HLSL layout (latent GI-volume/reg
-    // corruption; fixed 10/2, under the historical cvol name).
-    uint32_t regPad_[3] = {}; // 1024 (16-align to giVolumes@1040)
+    // Four scalar lanes replace regPad without moving giVolumes at 1040.
+    float terrainLocalShadowDistance = 112.f;
+    float terrainGlintDistance = 240.f;
+    float terrainRidgeDistance = 600.f;
+    float terrainGroveDistance = 2150.f;
     // ---- Convolution volumes (dynamic geometry, Engine/GI/lightmap.h):
     // giVolumes points at one GiVolumesBuffer BDA (8 volume headers +
     // the shared packed plane pool, sg_lightmap_types.hlsli). giVolumeCount
@@ -1190,10 +1189,11 @@ struct FrameUniforms {
     // one-texture-per-lobe (12 slots, texture l = lobe l; slots past
     // the scene's lobe count stay UINT32_MAX). APPEND-ONLY tail (after
     // envZoneReserved): every pinned offset above stays put. ----
-    uint32_t lmLayers[12] = {}; // 1888 atlas bindless slots
-    uint32_t lmEnabled = 0;     // 1936 1 = lightmap branch active
-    uint32_t lmLayerKind = 0;   // 1940 0 = RGBA16F stream, 1 = BC6H
-    uint32_t lmPad_[2] = {};    // 1944 (16-align tail; struct was 1952)
+    uint32_t lmLayers[12] = {};       // 1888 atlas bindless slots
+    uint32_t lmEnabled = 0;           // 1936 1 = lightmap branch active
+    uint32_t lmLayerKind = 0;         // 1940 0 = RGBA16F stream, 1 = BC6H
+    float terrainReliefScale = 1.f;   // 1944
+    float terrainParallaxScale = 1.f; // 1948
     // ---- GPU probe pre-mix (the Remember Me
     // architecture, GPU-only selection). probePremixIndex = the BLENDED
     // cubemap's bindless index (UINT32_MAX = off: the per-pixel walk owns
@@ -1205,7 +1205,7 @@ struct FrameUniforms {
     // reads off the light tail) straight from it: no CPU readback, no
     // staging, no classification anywhere. The selection is GPU-owned
     // (written by the weights pass each frame it runs). APPEND-ONLY tail
-    // (after lmPad_): every pinned offset above stays put when this
+    // (after terrainParallaxScale): every pinned offset above stays put when this
     // grows. ----
     uint32_t probePremixIndex = UINT32_MAX; // 1952 blended cubemap (off = max)
     uint32_t probePremixMips = 0;           // 1956 blended chain mip count
@@ -1349,6 +1349,15 @@ struct FrameUniforms {
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
 // dsVizParams must directly follow frameHot (no config-dependent tail).
+static_assert(offsetof(FrameUniforms, terrainLocalShadowDistance) == 1024);
+static_assert(offsetof(FrameUniforms, terrainGlintDistance) == 1028);
+static_assert(offsetof(FrameUniforms, terrainRidgeDistance) == 1032);
+static_assert(offsetof(FrameUniforms, terrainGroveDistance) == 1036);
+static_assert(offsetof(FrameUniforms, terrainShadowReach) == 500);
+static_assert(offsetof(FrameUniforms, terrainShadowViewDistance) == 504);
+static_assert(offsetof(FrameUniforms, terrainScatterRadius) == 508);
+static_assert(offsetof(FrameUniforms, terrainReliefScale) == 1944);
+static_assert(offsetof(FrameUniforms, terrainParallaxScale) == 1948);
 static_assert(offsetof(FrameUniforms, snowLine) == 668, "snowLine offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, frameHot) == 1296, "frameHot offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, dsVizParams) == 1304, "dsVizParams offset: HLSL mirror");

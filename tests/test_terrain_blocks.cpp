@@ -384,6 +384,18 @@ int main() {
             }
         }
         Check(valid, "relief.direct-instance-order-and-cell-ids");
+        Check(RefinementRadius(width, 0.f) == 0.f && RefinementRadius(width, 12.f) == 12.f &&
+                  Near(RefinementRadius(10.f, 42.f), 4.f),
+              "relief.live-radius-respects-leaf-bound");
+        const auto rootSpan = [](float budget) {
+            Tree root;
+            root.Select([&](unsigned, unsigned, unsigned span) {
+                return BudgetedError(float(span), budget);
+            });
+            return root.sizes[0];
+        };
+        Check(rootSpan(2.f) == 2 && rootSpan(4.f) == 4 && rootSpan(8.f) == 8,
+              "lod.pixel-budget-controls-subdivision");
 
         // A camera at a quadrant edge with a culled neighbour. The coarse
         // heightfield alone has zero projected error. Balance must preserve
@@ -502,6 +514,10 @@ int main() {
             return tour::MakeTerrainFogPush(
                 5, 2, steps, -20000, -20000, 40000, 800, 4096, eye, 0, 2050, x, y, z);
         };
+        const auto limited = tour::MakeTerrainFogPush(
+            5, 2, 8, -20000, -20000, 40000, 800, 4096, 0, 0, 2050, 3, 5, 4, 0, 256);
+        Check(limited.heightSlot == 5 && limited.steps == 8 && Near(limited.reach, 256.f),
+              "fog.live-ray-budget");
         auto crowns = tour::MakeTerrainFogPush(
             5, 2, 32, -20000, -20000, 40000, 5120, 4096, -0.5f, -1000, 1450, 3, 5, 4, 1000);
         Check(crowns.firstX == -5 && crowns.firstZ == -5 && crowns.cellSize < crowns.pitch &&

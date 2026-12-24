@@ -784,16 +784,10 @@ struct FrameUniforms
     // asserted vs the C++ mirror); always 0xffffffff / 0.
     uint aoTextureIndex; // dormant (was: full-res composed AO bindless)
     float aoIntensity;   // dormant (was: ambient composite strength)
-    // Explicit pad: env must start at offset 512 (16-byte aligned).
-    // Without this HLSL packs env at 500, which violates Block layout
-    // rules for PhysicalStorageBuffer (spirv-val: member not aligned
-    // to 16) and desyncs from the C++ struct, where the compiler pads
-    // env to 512. Mirrors C++ FrameUniforms::aoPad_. NOTE: this must be
-    // a scalar ARRAY (float[3]), not a float3 vector — DXC gives vec3
-    // 16-byte alignment in Block layout, so a float3 here lands at 500
-    // (offset % 16 != 0) and spirv-val rejects the struct (and DXC emits
-    // a malformed SPIR-V that SPIRV-Reflect then fails to parse).
-    float aoPad[3];
+    // Scalar lanes keep env aligned at 512. A float3 would require 16-byte alignment.
+    float terrainShadowReach;        // 500
+    float terrainShadowViewDistance; // 504
+    float terrainScatterRadius;      // 508
 
     // Configurable environment (skydome IBL + fog).
     // Must match C++ smvk::EnvironmentFrameData (8 x float4, 128 bytes).
@@ -866,7 +860,10 @@ uint decalCount;                                         // 776 0 = decals off
     uint regLayers[56];                                       // 792 8 volumes x 7 layer slots
     uint regCount;                                             // 1016 active volumes
     uint regEnabled;                                           // 1020 1 = grid branch active
-    uint4 regPad;                                              // 1024 (16-align tail)
+    float terrainLocalShadowDistance; // 1024
+    float terrainGlintDistance; // 1028
+    float terrainRidgeDistance; // 1032
+    float terrainGroveDistance; // 1036
     // ---- GI volumes (Engine/GI/cubemap_volume.h; BO3-style
     // cubemap-reprojection bake, TPP/HZD-style stacked volumes). Up to
     // SG_GI_VOLUME_MAX volumes from gi/<scene>.givolumemanifest, each a
@@ -965,7 +962,8 @@ uint decalCount;                                         // 776 0 = decals off
     uint lmLayers[12];                                            // 1888 atlas bindless slots
     uint lmEnabled;                                               // 1936 1 = lightmap branch active
     uint lmLayerKind;                                             // 1940 0 = RGBA16F stream, 1 = BC6H
-    uint2 lmPad_;                                                 // 1944 (16-align; struct was 1952)
+    float terrainReliefScale;   // 1944
+    float terrainParallaxScale; // 1948
     // ---- GPU probe pre-mix (the Remember Me
     // architecture, GPU-only selection - mirror of the C++ append-only
     // tail). probePremixIndex = the BLENDED cubemap's bindless index
