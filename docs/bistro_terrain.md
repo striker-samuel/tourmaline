@@ -423,14 +423,13 @@ surface simulates fluids, underwater effects or gameplay collision.
 ## Valley fog and ecotopes
 
 The optional `bistro-terrain-40km-zones` flight uses the same river and
-route. It reads five synthetic regions from [the valley map](../benchmarks/bistro_valley.msgpack).
-Keep the map alongside the test setup. The pak contains the terrain paint,
-and the host reads the MessagePack map at startup for the 3D fog volumes.
+route. [Five scene nodes](../benchmarks/bistro_valley.tour) drive both the
+paint masks and the cooked environment volumes. See the [migration guide](map_nodes.md).
 
 ```powershell
-python -m pip install msgpack
-python tools/bistro_terrain.py --river --zones benchmarks/bistro_valley.msgpack --out "$root/terrain-zones"
-& "$build/Pak.exe" "$root/content" $geometry --terrain "$root/terrain-zones" --out-pak "$root/BistroTerrain40Zones.pak"
+$scene = "benchmarks/bistro_valley.tour"
+python tools/bistro_terrain.py --river --zones $scene --out "$root/terrain-zones"
+& "$build/Pak.exe" "$root/content" --tour $scene --schema benchmarks/maps.nodeschema --terrain "$root/terrain-zones" --verify on --out-pak "$root/BistroTerrain40Zones.pak"
 python tools/perf_harness.py bench --scenario bistro-terrain-40km-zones --exe "$build/Benchmark.exe" --repeat 5 --output out/perf/valley-flight
 ```
 
@@ -439,16 +438,16 @@ In the interactive river setup, add the following settings and open
 only with the matching pak. Unset it for the original river and dry scenes.
 
 ```powershell
-$env:TOURMALINE_BISTRO_TERRAIN_ZONES = "../../../benchmarks/bistro_valley.msgpack"
+$env:TOURMALINE_BISTRO_TERRAIN_ZONES = "1"
 $env:TOURMALINE_VOLUMETRIC = "1"
 ```
 
 The valley preset enables a 48-step march out to 2,050 m. Density falls
 exponentially above Y = 32 m. Set `TOURMALINE_VOLUMETRIC=0` for the
 analytic fallback while keeping the same ground, placement and water.
-For a comparison with uniform volumetric haze, use `read_zones` and `write_zones`
-from `tools/level_zones.py` to make a copy with every zone’s
-`density` set to 0.000115. The main view includes fog up to the water surface.
+For a uniform haze comparison, change the third value of each
+`setEnvVolume` command to 0.000115 in a copy and repack it.
+The main view includes fog up to the water surface.
 The planar capture shares the ground palette and does not march a second
 fog ray along the reflection.
 

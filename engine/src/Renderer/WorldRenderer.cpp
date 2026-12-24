@@ -795,8 +795,7 @@ void WorldRenderer::ApplyRunConfig(const RunConfig& run) {
     m_terrain.solid = std::getenv("TOURMALINE_TERRAIN_SOLID") != nullptr;
     m_terrain.grass = run.terrainGrass;
     m_terrain.grassAlphaSize = run.terrainGrassAlphaSize;
-    m_terrain.ecotopes =
-        (run.bistroTerrain && !run.bistroTerrainZones.empty()) || !run.forestDescent.empty();
+    m_terrain.ecotopes = (run.bistroTerrain && run.bistroTerrainZones) || run.forestDescent;
     // The terrain demo already raymarches the heightfield for distant
     // occluders. Keep the four local mesh projections fixed as the view
     // moves across a roof. Startup pins and live controls can override these.

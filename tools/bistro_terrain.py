@@ -8,12 +8,12 @@ The terrain occlusion cooker uses a 4096-square source. Keep that layout,
 and derive the independent paint grid from the quantized height samples.
 """
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 
 from gen_terrain_tiles import write_png_rgba
+from map_nodes import read_valley
 
 WORLD = 40_000
 ORIGIN = -WORLD // 2
@@ -160,15 +160,12 @@ def _encoding(island):
 
 def load_zones(path):
     """Same world-space boxes the viewer installs as environment volumes."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    profiles = data.get("atmospheres", {})
+    data = read_valley(path)
     zones = data["zones"]
     if not 1 <= len(zones) <= 63:
         raise ValueError("expected 1..63 environment zones")
     for zone in zones:
         center, half = zone["center"], zone["halfExtent"]
-        if "density" not in zone:
-            zone["density"] = profiles.get(zone["ecotope"], {}).get("density", np.nan)
         if (len(center) != 3 or len(half) != 3 or min(half) <= 0 or
                 not np.isfinite([*center, *half, zone["yaw"], zone["feather"],
                                  zone["density"], zone["priority"]]).all() or
@@ -429,15 +426,19 @@ if __name__ == "__main__":
     if args.wm_height and not args.island:
         parser.error("--wm-height requires --island")
     if args.island and not args.zones:
-        args.zones = Path(__file__).resolve().parents[1] / "benchmarks/cinder_sound.json"
+        args.zones = Path(__file__).resolve().parents[1] / "benchmarks/cinder_sound.tour"
     if args.zones and not (args.river or args.island):
         parser.error("--zones requires --river or --island")
     sites = ()
     if args.bistro_tour:
-        sites = json.loads(args.zones.read_text(encoding="utf-8"))["bistros"]
+        sites = read_valley(args.zones)["bistros"]
         if sorted(s["ecotope"] for s in sites) != ["heath", "meadow", "wetland"]:
             parser.error("expected a Bistro in each ecotope")
     generate(args.out, river_bed=args.river, island=args.island, world_machine=args.wm_height,
              zones=load_zones(args.zones) if args.zones else None, sites=sites)
     if args.bistro_tour:
-        args.bistro_tour.write_text(bistro_tour(sites), encoding="utf-8")
+        # Keep the original transform order. The detailed geometry adds only sources and lights.
+        components = [line for line in args.zones.read_text(encoding="utf-8").splitlines()
+                      if not line.startswith("reference ")]
+        args.bistro_tour.write_text(bistro_tour(sites).rstrip() + "\n" +
+                                    "\n".join(components) + "\n", encoding="utf-8")

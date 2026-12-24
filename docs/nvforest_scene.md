@@ -254,6 +254,7 @@ still supplies river stones. Both participate in depth, main, directional
 shadow and planar reflection rendering. Runtime trees have no individual
 ray-tracing instances. See [placement collections](ecotope_palette.md).
 
+The [map migration guide](map_nodes.md) covers recooking older projects.
 To create a separate island, point the converter at a local rolling-ball
 SnowDescent source project with its original 40 km terrain, 31 rolling
 bodies, zones and Descent.statemachine. Choose an unused destination.
@@ -273,7 +274,7 @@ $island = (Resolve-Path out/perf/ForestDescent).Path
 if (!$env:TOURMALINE_PIPELINE_CACHE_DIR) {
     $env:TOURMALINE_PIPELINE_CACHE_DIR = "$island/.pipeline-cache"
 }
-$env:TOURMALINE_FOREST_DESCENT = "$island/zones.json"
+$env:TOURMALINE_FOREST_DESCENT = "1"
 $env:TOURMALINE_TERRAIN_WATER = "29"
 $env:TOURMALINE_TERRAIN_HFSHADOW = "full"
 $env:TOURMALINE_STREAMING = "1"

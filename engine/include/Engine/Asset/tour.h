@@ -383,6 +383,8 @@ enum class Verb : uint8_t {
                           // edits on created rooms lower to position/rotation/
                           // size (the givolume lane).
     SetHlodRecipe,        // node target; text = versioned HLOD recipe value
+    SetSchema,            // transform ref, stable schema id, f32 fields and optional terminal str
+    SetEnvVolume,         // transform ref, priority, blend radius and extinction
 };
 
 // Node-type table for createNode -at (Maya node types): whether the
@@ -532,6 +534,7 @@ struct Command {
                                       // "exportSettings", "material", "file",
                                       // "image")
     brush::Tip terrainTip;
+    std::vector<float> schemaFields;
 };
 
 // SetLightAttr addressing for lights created by an earlier CreateLight

@@ -2165,7 +2165,7 @@ def dry_roots(sites, height, ribbons, bumps, sea):
     return [s for s in sites if s[0] not in FOLIAGE or next(above) >= .12]
 
 
-def populate(out, library, tools, lines, masks, waterways=True, *, roads=None,
+def populate(out, library, tools, lines, masks, waterways=True, *, route, roads=None,
              grass_coverage_min=4, landmarks=None):
     from itertools import chain
     from island_dunes import (WINDWARD_HEADLANDS, beach_scans, beach_variants,
@@ -2174,7 +2174,6 @@ def populate(out, library, tools, lines, masks, waterways=True, *, roads=None,
     terrain = out / "terrain"
     folder = out / "content/models/Island"
     folder.mkdir(parents=True, exist_ok=True)
-    route = read(out / "zones.json")["descent"]
     height = load_height(terrain)
     density, sand = masks
     effects = read(terrain / "world.effects")

@@ -1,5 +1,4 @@
 """Height, mask and flight contracts for the tiled Bistro scene."""
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -28,7 +27,7 @@ class TerrainTests(unittest.TestCase):
         self.assertGreater(y.min(), terrain.ISLAND_BASE)
         self.assertLess(y.max(), terrain.ISLAND_BASE + terrain.ISLAND_RANGE)
         zones = terrain.load_zones(Path(__file__).resolve().parents[2] /
-                                   "benchmarks/cinder_sound.json")
+                                   "benchmarks/cinder_sound.tour")
         self.assertEqual({zone["ecotope"] for zone in zones}, {"meadow", "heath", "wetland"})
         water = terrain.sample_tile(0, 0, False, island=True, zones=zones)
         self.assertFalse(water[..., 1].any())
@@ -36,8 +35,8 @@ class TerrainTests(unittest.TestCase):
         self.assertTrue(np.all(water[..., 0].astype(int) + water[..., 2] <= 255))
 
     def test_cinder_bistros(self):
-        path = Path(__file__).resolve().parents[2] / "benchmarks/cinder_sound.json"
-        sites = json.loads(path.read_text(encoding="utf-8"))["bistros"]
+        path = Path(__file__).resolve().parents[2] / "benchmarks/cinder_sound.tour"
+        sites = terrain.read_valley(path)["bistros"]
         self.assertEqual(sorted(s["ecotope"] for s in sites), ["heath", "meadow", "wetland"])
         tour = terrain.bistro_tour(sites)
         self.assertEqual(tour.count(" -resident "), 3)
@@ -61,8 +60,8 @@ class TerrainTests(unittest.TestCase):
             tz, v = divmod(z - terrain.ORIGIN, terrain.BLOCK)
             mask = terrain._mask(tx, tz, atlas, False, zones, True, terrain.WM_BASE,
                                  terrain.ISLAND_RANGE, sites)
-            r, g, b, a = map(int, mask[v * terrain.MASK_RES // terrain.BLOCK,
-                                      u * terrain.MASK_RES // terrain.BLOCK])
+            r, g, b, a = map(int, mask[int(v * terrain.MASK_RES // terrain.BLOCK),
+                                      int(u * terrain.MASK_RES // terrain.BLOCK)])
             self.assertEqual((g, a), (0, 255))
             weights = {"meadow": 255 - r - b, "heath": r, "wetland": b}
             self.assertEqual(max(weights, key=weights.get), site["ecotope"])
@@ -115,7 +114,7 @@ class TerrainTests(unittest.TestCase):
 
     def test_valley_mask_layout(self):
         zones = terrain.load_zones(Path(__file__).resolve().parents[2] /
-                                   "benchmarks/bistro_valley.msgpack")
+                                   "benchmarks/bistro_valley.tour")
         for tx, tz in [(19, 18), (20, 19), (20, 17), (30, 25)]:
             original = terrain.sample_tile(tx, tz, False, river_bed=True)
             mask = terrain.sample_tile(tx, tz, False, river_bed=True, zones=zones)

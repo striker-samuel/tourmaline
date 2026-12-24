@@ -23,7 +23,6 @@ jobs:
           python-version: '3.11'
       - name: Validate the agent CLI and scenario catalog without a GPU
         run: |
-          python -m pip install msgpack
           python -m compileall -q tools/perf_harness.py tools/tests
           python -m unittest discover -s tools/tests -v
           python tools/perf_harness.py list

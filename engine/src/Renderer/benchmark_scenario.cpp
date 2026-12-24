@@ -316,8 +316,8 @@ void WorldRenderer::ExportBenchmarkScenario() {
     if (m_headlessPins.bistroTerrain) {
         pin("TOURMALINE_BISTRO_TERRAIN", true);
         pin("TOURMALINE_BISTRO_TERRAIN_SHADOWS", m_headlessPins.bistroTerrainShadows);
-        if (!m_headlessPins.bistroTerrainZones.empty()) {
-            s.environment["TOURMALINE_BISTRO_TERRAIN_ZONES"] = m_headlessPins.bistroTerrainZones;
+        if (m_headlessPins.bistroTerrainZones) {
+            pin("TOURMALINE_BISTRO_TERRAIN_ZONES", true);
             pin("TOURMALINE_TERRAIN_GRASS", m_terrain.grass);
         }
     }

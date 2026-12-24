@@ -25,7 +25,7 @@ struct TerrainPlacement {
                 tour::WorldRenderer& renderer,
                 bool shadows,
                 std::optional<float> waterLevel,
-                const std::string& zoneMap) {
+                bool zones) {
         const auto& src = world.terrainSource;
         const auto& meta = src.hfield.meta;
         if (!src.hasTerrain || !src.hfield.valid() || meta.worldSize != 40000 ||
@@ -74,7 +74,7 @@ struct TerrainPlacement {
             layer.program.instrs.push_back({.op = tour::FieldOp::Mul, .a = 0, .b = 2});
             layer.program.acceptIndex = 3;
         }
-        if (!zoneMap.empty()) {
+        if (zones) {
             // Wetland B suppresses new sites before the spacing pass.
             // Keep the pre-existing footprint and water-level tests.
             auto& ops = layer.program.instrs;
@@ -120,12 +120,14 @@ struct TerrainPlacement {
         // Raking light across the valley makes distant ridge shadows visible.
         // Scope this look to the dedicated stress scene.
         auto& env = scene.defaultEnvironment;
-        env.sunAzimuth = 72.0f;
-        env.sunElevation = 14.0f;
-        env.fogQuality = 1;
-        env.fogDensity = 0.000115f;
-        if (!zoneMap.empty()) {
-            const auto map = InstallValley(scene, zoneMap);
+        if (!zones) {
+            env.sunAzimuth = 72.0f;
+            env.sunElevation = 14.0f;
+            env.fogQuality = 1;
+            env.fogDensity = 0.000115f;
+        }
+        if (zones) {
+            const auto map = ReadValley(scene);
             world.terrainSource.basalt = map.basalt;
             renderer.SeedAtmosphere(map.air);
             if (map.navigation)

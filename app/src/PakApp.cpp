@@ -252,7 +252,7 @@ void ApplyPassCsv(tour::WorldRendererConfig& passCfg,
 } // namespace
 
 int RunPakApp(PakAppConfig cfg) {
-    if (cfg.cli.descent500 && (cfg.run.forestDescent.empty() || !cfg.run.probeSweep.empty())) {
+    if (cfg.cli.descent500 && (!cfg.run.forestDescent || !cfg.run.probeSweep.empty())) {
         std::cerr << "--descent-500 requires TOURMALINE_FOREST_DESCENT without a probe sweep.\n";
         return EXIT_FAILURE;
     }
@@ -692,11 +692,10 @@ int RunPakApp(PakAppConfig cfg) {
         // down).
         auto worldHandle = std::make_shared<tour::World*>();
         std::shared_ptr<bistro::ForestDescent> descent;
-        if (!cfg.run.forestDescent.empty() && cfg.run.probeSweep.empty())
+        if (cfg.run.forestDescent && cfg.run.probeSweep.empty())
             descent = std::make_shared<bistro::ForestDescent>(
                 renderer,
                 worldHandle,
-                cfg.run.forestDescent,
                 cfg.run.descentStart,
                 cfg.cli.benchFrames > 0 || cfg.cli.benchMoveSpeed > 0 || cfg.cli.benchTurnRate != 0,
                 cfg.cli.descent500);
@@ -712,7 +711,7 @@ int RunPakApp(PakAppConfig cfg) {
                                  rendererRaw,
                                  placement = terrainPlacement.get(),
                                  placementShadows = cfg.run.bistroTerrainShadows,
-                                 zoneMap = cfg.run.bistroTerrainZones,
+                                 zones = cfg.run.bistroTerrainZones,
                                  waterLevel = cfg.run.terrainWaterLevel,
                                  worldHandle,
                                  session](smvk::ResourceManager& ctx, smvk::OverlayVfs& contentVfs)
@@ -832,9 +831,7 @@ int RunPakApp(PakAppConfig cfg) {
             // renderer owns GPU residency. The reader is held alive by
             // the worker callback, and every page is CRC-checked on its
             // first independently seekable fetch.
-            // An explicit valley map supplies live zones after load. A baked
-            // prototype table would prevent their env grid from rebuilding.
-            if (world && envPageBackend && !envSceneName.empty() && zoneMap.empty()) {
+            if (world && envPageBackend && !envSceneName.empty()) {
                 const auto envWorld = tour::SceneWorldId(envSceneName);
                 const tour::PakReader& metadataReader = envPageBackend->Reader();
                 if (metadataReader.Find(tour::PakAssetKind::EnvTile,
@@ -921,10 +918,10 @@ int RunPakApp(PakAppConfig cfg) {
                 world->OwnGameAssets(std::move(assets));
             }
             if (world && descent)
-                descent->PrepareStress(*world);
+                descent->Prepare(*world);
             if (world && placement) {
                 try {
-                    placement->Attach(*world, *rendererRaw, placementShadows, waterLevel, zoneMap);
+                    placement->Attach(*world, *rendererRaw, placementShadows, waterLevel, zones);
                 } catch (const std::exception& e) {
                     std::cerr << "[BistroTerrain] " << e.what() << "\n";
                     return nullptr;
@@ -938,7 +935,7 @@ int RunPakApp(PakAppConfig cfg) {
             passCfg = tour::WorldRendererConfig::FilterOnly();
         else if (cfg.cli.minimal)
             passCfg = tour::WorldRendererConfig::Minimal();
-        if (!cfg.run.forestDescent.empty())
+        if (cfg.run.forestDescent)
             passCfg.motionBlur = false;
         if (cfg.run.bistroTerrain)
             passCfg.terrain = true;

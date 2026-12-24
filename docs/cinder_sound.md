@@ -29,15 +29,15 @@ If you move the project, point File Input at the new seed path.
 ```powershell
 $height = "$root/CinderSound Height Output-4096.png"
 python tools/bistro_terrain.py --island --wm-height $height --out "$root/terrain"
-& "$build/Pak.exe" out/perf/BistroTerrain40/content models/BistroShell/BistroShell.geometry --terrain "$root/terrain" --out-pak "$root/CinderSound.pak"
+& "$build/Pak.exe" out/perf/BistroTerrain40/content --tour benchmarks/cinder_sound.tour --schema benchmarks/maps.nodeschema --terrain "$root/terrain" --out-pak "$root/CinderSound.pak"
 ```
 
 In this shell-only variant, every sample goes directly into one of 16 RG tiles.
 The floor is -783 m and the sea is at Y = 29 m. A 40 × 40 grid of 1 km
 paint tiles uses the same decoded elevations for grass, shoreline and
-building suitability. The generator reads [the zone map](../benchmarks/cinder_sound.json)
+building suitability. The generator reads [the zone map](../benchmarks/cinder_sound.tour)
 at cook time. Rebuild the tiles and pak after changing ecotope boundaries.
-Atmosphere, navigation preview and basalt settings are read at launch.
+Atmosphere, navigation preview and basalt settings are cooked with the [scene nodes](map_nodes.md).
 
 Omitting `--wm-height` generates the original uneroded island at its
 own -512 m floor. The ground cameras below target the eroded export.
@@ -45,12 +45,12 @@ Check ground clearance again if you change the erosion settings.
 
 ## Sun shafts and the three Bistros
 
-The `daylight` block in [cinder_sound.json](../benchmarks/cinder_sound.json)
+The `env.default` block in [cinder_sound.tour](../benchmarks/cinder_sound.tour)
 sets a warm 48,000 lux sun at azimuth 108° and elevation 11.5°. Its light
 grazes the ridge above Reed Inlet. The sun color is linear RGB. The
-`sunScattering` multiplier controls how much sunlight the fog scatters.
-`anisotropy` controls how strongly the glow concentrates toward the sun.
-All habitats inherit this light. Reopen the scene after changing these
+`volSun` multiplier controls how much sunlight the fog scatters.
+`volAnisotropy` controls how strongly the glow concentrates toward the sun.
+All habitats inherit this light. Repack the scene after changing these
 values. Fixed exposure and reduced bloom keep the ridge visible.
 
 For detailed streets, place the cooked `bistro_static.geometry` and its
@@ -62,7 +62,7 @@ using the variables from the previous section.
 ```powershell
 $content = "out/perf/BistroTerrain40/content"
 python tools/bistro_terrain.py --island --wm-height $height --out "$root/district" --bistro-tour "$root/CinderSound.tour"
-& "$build/Pak.exe" $content --tour "$root/CinderSound.tour" --terrain "$root/district" --out-pak "$root/CinderBistros.pak"
+& "$build/Pak.exe" $content --tour "$root/CinderSound.tour" --schema benchmarks/maps.nodeschema --terrain "$root/district" --out-pak "$root/CinderBistros.pak"
 ```
 
 This variant grades three terraces in a copy of the heightfield. Each has a
@@ -99,11 +99,9 @@ for the two comparisons. Both use the detailed pak.
 
 ## Ecotope atmospheres
 
-Edit `atmospheres` in [cinder_sound.json](../benchmarks/cinder_sound.json)
-and relaunch. Profiles are keyed by the ecotope of each authored 3D zone.
-Paint outside those zones still uses the global atmosphere. A zone's
-`density` wins over its profile, so Crater Mist and Reed Inlet can share a
-sky and differ in visibility. Existing density-only maps still work.
+Edit `setEnvVolume` in [cinder_sound.tour](../benchmarks/cinder_sound.tour)
+and repack. Each region inherits the global look and supplies its own
+density and local sky and fog fields. See the [field order](map_nodes.md#authoring-and-validation).
 
 | Profile fields | Meaning |
 | --- | --- |
@@ -120,7 +118,7 @@ The sun direction and the integration budget stay global.
 
 ## Navigation preview
 
-Set `navigation.debug` to true and use position `-2445,72,6315` facing
+Set the last numeric field of the TerrainSettings node to 1 and use position `-2445,72,6315` facing
 `0,-0.82,-0.57`. The cyan triangles show the dry walkable shore. Gold
 lines mark the route and white cylinders mark its endpoints. The orange
 rings show the bottom of the ground probes. Set `TOURMALINE_TERRAIN_GRASS=0`
@@ -140,7 +138,7 @@ From the repository root in a fresh PowerShell session, run
 ```powershell
 $env:TOURMALINE_BISTRO_TERRAIN = "1"
 $env:TOURMALINE_BISTRO_TERRAIN_SHADOWS = "1"
-$env:TOURMALINE_BISTRO_TERRAIN_ZONES = (Resolve-Path benchmarks/cinder_sound.json).Path
+$env:TOURMALINE_BISTRO_TERRAIN_ZONES = "1"
 $env:TOURMALINE_TERRAIN_WATER = "29"
 $env:TOURMALINE_TERRAIN_HFSHADOW = "full"
 $env:TOURMALINE_AUTO_EXPOSURE = "1"
