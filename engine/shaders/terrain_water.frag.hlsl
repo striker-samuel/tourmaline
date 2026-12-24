@@ -868,6 +868,22 @@ float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec 
     float3 fogHdr;
     float fogDensity;
     float3 indirect = EnvSurfaceLighting(P, up, frame, fogHdr, fogDensity);
+    // Open ocean fades into the same horizon haze the sky dome converges
+    // to (AtmosphereHorizonHaze), not the raw authored fog color — this
+    // unifies the horizon seam and keeps sunrise/sunset coherent. The
+    // physical haze dominates in daylight; the authored fog keeps the
+    // night/baseline haze. Inland lakes and rivers keep the authored fog.
+    // The small 0.97 keeps the water naturally a touch darker than the sky.
+    [branch] if (seaMix > 0.0f)
+    {
+        float4 zenith = env.skyZenith;
+        zenith.rgb *= input.skyScale;
+        float3 physicalHaze = AtmosphereHorizonHaze(
+            zenith, env.sunDirection, env.sunColor, frame.atmosphere, frame.airScale.zw);
+        float daylight = smoothstep(-0.035f, 0.14f, env.sunDirection.y);
+        float3 oceanHaze = lerp(fogHdr, physicalHaze, daylight) * 0.97f;
+        fogHdr = lerp(fogHdr, oceanHaze, seaMix);
+    }
 
     float incoming = saturate(dot(surfaceN, L));
     float extinction = deep.a * (pcT.waterModel == WATER_LAKE ? 0.56f : lerp(1.f,.62f,lake));
