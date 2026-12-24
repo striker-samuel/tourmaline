@@ -25227,6 +25227,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 f.reflectPlacement = true;
             }
         f.pc = pc;
+        // Mirrored placements cannot use the main camera's deferred-shadow lists.
+        f.pc.fpLightCount = 0;
         f.pc.mainRenderView = planarView;
         f.pc.renderViewIndex = planarView;
         f.cullView = m_renderViews.Get(planarView);

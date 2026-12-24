@@ -16,6 +16,7 @@
 #include "placement_ground.hlsli"
 #include "cloud_layers.hlsli"
 #include "canopy_lighting.hlsli"
+#include "local_lighting.hlsli"
 
 // Material fetch override (mesh-shader path): the mesh FS twin feeds
 // per-draw material through a flat varying (one dispatch covers many
@@ -250,78 +251,18 @@ void EvaluateForwardPlusLight(ForwardPlusLight pl, float3 worldPos,
     float3 baseColor, float metallic, float translucency, float NdotV, bool useInlineShadow,
     float vis, float2 pix, float time, inout float3 direct)
 {
-    // Cheapest reject first: squared distance vs squared range.
-    // No sqrt / division until the light survives this test.
-    float3 toLight = pl.position - worldPos;
-    float dist2 = dot(toLight, toLight);
-    if (pl.range > 0.0f && dist2 > pl.range * pl.range)
+    float3 Lp, radiance;
+    float facing;
+    if (!SamplePunctualLight(pl, worldPos, N, translucency, time, Lp, facing, radiance))
         return;
-    float dist = sqrt(dist2);
-    float3 Lp = toLight / max(dist, 1e-6f);
-
-    // Regular materials still reject rear-facing lights immediately.
-    float facing = dot(N, Lp);
     float NdotLp = max(facing, 0.0f);
-    if (NdotLp <= 0.0f && translucency <= 0.0f)
-        return;
-
-    // Angular falloff for spots.
-    float angular = 1.0f;
-    float2 spotUV = float2(0.5f, 0.5f);
-    if (pl.type == 1)
-    {
-        float3 axis = normalize(pl.direction);
-        float cosA = dot(-Lp, axis);
-        float cosInner = cos(pl.innerAngle);
-        float cosOuter = cos(pl.outerAngle);
-        if (cosA < cosOuter)
-            return;
-        angular = smoothstep(cosOuter, cosInner, cosA);
-        // Cone UV for the cookie / spatial light functions (same
-        // projection as the spot-shadow tiles). LAZY: only the cookie
-        // and the spatial band function (type 3) consume it — the
-        // projection basis (normalize/cross/tan/divide) is per-pixel
-        // per-light ALU the plain cone falloff never needs, so compute
-        // it only when a consumer actually exists.
-        if (pl.cookieIndex >= 0 || pl.functionType == 3)
-            spotUV = SpotConeUV(axis, -Lp, pl.outerAngle);
-    }
-
-    // Frostbite-style windowed falloff, candela convention:
-    // radiance = color * intensity * window / (4 * PI * r^2).
-    float window_ = 1.0f;
-    if (pl.range > 0.0f)
-    {
-        float x = dist / max(pl.range, 1e-6f);
-        window_ = pow(saturate(1.0f - x * x * x * x), 2.0f);
-    }
-    float atten = window_ / max(4.0f * PI * dist * dist, 1e-2f);
-    float3 plColor = pl.color.rgb * pl.intensity;
-
-    // Light cookie (spot): gobo texture projected through the
-    // cone; modulates the light color (diffuse + specular).
-    if (pl.type == 1 && pl.cookieIndex >= 0)
-    {
-        uint cookieIdx = NonUniformResourceIndex((uint) pl.cookieIndex);
-        plColor *= textures[cookieIdx].Sample(samplers[0], spotUV).rgb;
-    }
-
-    // Light function: procedural per-light intensity curve
-    // (flicker / pulse / cone bands).
-    // Uses the frame clock (passed in — FramePSHot::time via mainPS's hot).
-    if (pl.functionType > 0)
-    {
-plColor *= EvaluateLightFunction(
-            pl.functionType, pl.functionSpeed, pl.functionScale,
-            g_time(time), spotUV, pl.type == 1);
-    }
 
     // Keep existing unshadowed thin transmission. Wrapped diffuse is
     // evaluated separately with the ordinary light visibility.
     if (NdotLp <= 0.0f)
     {
-        direct += (baseColor * (1.0f - metallic) / PI) * plColor
-            * (translucency * saturate(-facing) * atten * angular);
+        direct += (baseColor * (1.0f - metallic) / PI) * radiance
+            * (translucency * saturate(-facing));
         if (facing <= -0.6f * translucency || metallic >= 1.0f)
             return;
     }
@@ -395,7 +336,7 @@ plColor *= EvaluateLightFunction(
     if (translucency > 0.0f && metallic < 1.0f)
         diffuseCos = EvaluateSubsurfaceDiffuse(facing, translucency);
     direct += (diffuseP * diffuseCos + specP * NdotLp)
-        * plColor * (atten * angular * shadowFactor);
+        * radiance * shadowFactor;
 }
 
 // -------------------------------------------------------------------------
