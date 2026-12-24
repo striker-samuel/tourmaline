@@ -612,10 +612,15 @@ void WorldRendererElement::SetUIMode(bool ui) {
     // SDL3: relative mode captures the mouse for FPS; normal mode frees it
     // for ImGui interaction (replaces glfwSetInputMode CURSOR_DISABLED/NORMAL).
     m_host.SetRelativeMouseMode(!ui);
-    if (ui) {
-        // Center cursor for UI interaction; let ImGui take over.
-        // Don't reset camera mouse pos on mode switch to avoid jump when returning to FPS.
-    } else {
+    // SDL relative mode still forwards mouse events to the overlay.
+    if (m_imgui && ImGui::GetCurrentContext()) {
+        auto& io = ImGui::GetIO();
+        if (ui)
+            io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        else
+            io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    }
+    if (!ui) {
         // When returning to FPS, sync positioner to the virtual cursor so
         // the first relative delta doesn't yank the camera.
         m_renderer.CameraPositioner().resetMousePosition(m_virtualMouse);
