@@ -311,8 +311,8 @@ void test(const fs::path& dir) {
     check(!d.profileChanged() && reopened.resolution == d.resolution && reopened.meta.hRes == 512 &&
               reopened.sample({1, -1}) == d.sample({1, -1}) && reopened.elevation({0, 0}) == 511.5f,
           "resolution roundtrip preserves full resolution source");
-    check(d.palette.Set(PaletteBank::Water, PaletteKey::Wetland, {.2f, .32f, .11f, 1.7f}) &&
-              d.palette.Set(PaletteBank::Simulation, PaletteKey::Wetland, {.94f, .7f, .4f, .55f}) &&
+    check(d.palette.Set(PaletteBank::Water, PaletteKey::Blue, {.2f, .32f, .11f, 1.7f}) &&
+              d.palette.Set(PaletteBank::Simulation, PaletteKey::Blue, {.94f, .7f, .4f, .55f}) &&
               d.profileChanged() && !d.dirtyCount(),
           "palette-only change");
     d.save();

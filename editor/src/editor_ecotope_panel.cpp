@@ -261,10 +261,10 @@ void Panel::channelControls(glm::vec2 p) {
         for (unsigned i = 0; i < 4 && mix.weight[i]; ++i)
             ImGui::Text("%u  %s  %.0f%%",
                         unsigned(mix.index[i]),
-                        doc->ecotopes.rows[mix.index[i]].name.c_str(),
+                        doc->ecotopes.rows[mix.index[i]].Name(),
                         mix.weight[i] * (100.f / 255.f));
         const float values[] = {float(meadow), float(sample.r), float(sample.b)};
-        const char* legend[] = {"Meadow", "Heath", "Wetland"};
+        const char* legend[] = {"Base", "Red", "Blue"};
         const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
         for (int i = 0; i < 3; i++) {
             if (i)
@@ -337,7 +337,7 @@ void Panel::ecotopeControls() {
     auto label = [&](int i) {
         if (i < 0)
             return std::string("Foundation mix");
-        return std::to_string(i) + "  " + (i < int(rows.size()) ? rows[i].name : "Missing row");
+        return std::to_string(i) + "  " + (i < int(rows.size()) ? rows[i].Name() : "Missing row");
     };
     auto choose = [&](const char* title, int& id) {
         if (ImGui::BeginCombo(title, label(id).c_str())) {
@@ -381,7 +381,7 @@ void Panel::ecotopeControls() {
             ImGui::TableNextColumn();
             ImGui::Text("%d", i);
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(rows[i].name.c_str(), i == c.first)) {
+            if (ImGui::Selectable(rows[i].Name(), i == c.first)) {
                 c.first = i;
                 brush.mode = Mode::Paint;
                 map.tool = wm::Tool::Sculpt;
@@ -402,19 +402,19 @@ void Panel::ecotopeControls() {
     if (c.first >= 0 && c.first < int(rows.size())) {
         auto& row = rows[c.first];
         ImGui::PushID(c.first);
-        char name[64]{};
-        std::snprintf(name, sizeof(name), "%s", row.name.c_str());
+        char name[tour::worldchannels::EcotopeRow::MaxNameBytes + 1]{};
+        std::snprintf(name, sizeof(name), "%s", row.Name());
         if (ImGui::InputText("Name", name, sizeof(name)) && name[0])
-            row.name = name;
+            row.SetName(name);
         ImGui::TextDisabled("Surface weights for row %d", c.first);
         int h = row.heath, w = row.wetland;
-        if (ImGui::SliderInt("Heath", &h, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGui::SliderInt("Red", &h, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
             w = std::min(w, 255 - h);
-        if (ImGui::SliderInt("Wetland", &w, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGui::SliderInt("Blue", &w, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp))
             h = std::min(h, 255 - w);
         row.heath = uint8_t(h);
         row.wetland = uint8_t(w);
-        ImGui::Text("Meadow   %d", 255 - h - w);
+        ImGui::Text("Base   %d", 255 - h - w);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
@@ -469,7 +469,7 @@ void Panel::presets() {
             c.blend = 0;
         }
         glm::vec3 w(c.meadow, c.heath, c.wetland);
-        const char* labels[] = {"Meadow", "Heath", "Wetland"};
+        const char* labels[] = {"Base", "Red", "Blue"};
         for (int i = 0; i < 3; ++i) {
             float amount = w[i];
             if (ImGui::SliderFloat(
@@ -853,7 +853,7 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         const auto px = d.sample(p);
         std::snprintf(info,
                       sizeof(info),
-                      "Meadow %.0f%%  Heath %.0f%%  Wetland %.0f%%  Density %.0f%%  Solid %.0f%%%s",
+                      "Base %.0f%%  Red %.0f%%  Blue %.0f%%  Density %.0f%%  Solid %.0f%%%s",
                       std::max(0, 255 - px.r - px.b) / 2.55,
                       px.r / 2.55,
                       px.b / 2.55,

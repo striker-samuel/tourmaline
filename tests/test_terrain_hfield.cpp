@@ -326,11 +326,11 @@ int main() {
             Check(Near(normalized.r, .5f) && Near(normalized.g, .5f) && Near(normalized.b, 0.f),
                   "palette.oversubscribed-weights");
             WorldPalette uniform;
-            for (auto k : {K::Meadow, K::Heath, K::Wetland})
+            for (auto k : {K::Base, K::Red, K::Blue})
                 uniform.Set(B::Water, k, {.5f, .5f, .5f, 1.f});
             Check(!uniform.Varies(B::Water) &&
                       Near(uniform.Blend(B::Water, {1, 0, 0}).r, .21586f) &&
-                      !uniform.Set(B::Grass, K::Heath, {0, 0, 1, 3}),
+                      !uniform.Set(B::Grass, K::Red, {0, 0, 1, 3}),
                   "palette.uniform-srgb-decode");
             std::vector<uint8_t> blob;
             std::vector<float> mm(32);

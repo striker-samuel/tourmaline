@@ -8,7 +8,9 @@ can share a blend, as Snow and Frost pine do on the island. Worlds without
 
 **Shared paint channels** edits the common inputs to these blends.
 The meadow, heath and wetland keys in `terrain.meta` stay fixed when
-biomes are renamed or added in the editor.
+biomes are renamed or added in the editor. They correspond to the Base
+(remainder), Red and Blue mask components in that order. Each table row
+stores its own UTF-8 name of up to 255 bytes, excluding the terminator.
 
 In the editor open **C → Ecotopes**, load a terrain source folder and
 expand **World palette**. Enable the groups you want, edit the three
@@ -64,7 +66,7 @@ palette.simulation.wetland=1,0.7,0.38,0.6
 using namespace tour::worldchannels;
 auto& terrain = context.world()->terrainSource;
 auto& palette = terrain.hfield.meta.palette;
-palette.Set(PaletteBank::Water, PaletteKey::Wetland, {.21f, .31f, .19f, 2.4f});
+palette.Set(PaletteBank::Water, PaletteKey::Blue, {.21f, .31f, .19f, 2.4f});
 if (auto fields = terrain.SamplePalette(PaletteBank::Simulation, x, z)) {
     const float traction = fields->z;
     // Feed the local traction into the game's movement model.
