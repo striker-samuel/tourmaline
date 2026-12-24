@@ -35,39 +35,13 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
     constexpr const char* scalar[] = {
         "Absorption", "Ripple strength", "Dry roughness", "Blade height (m)"};
     constexpr const char* sim[] = {"Moisture", "Fertility", "Traction", "Warmth"};
-    ImGui::SeparatorText("Biomes");
-    ImGui::TextWrapped("Expand a biome to see its blend at full coverage. "
-                       "Enable groups below to preview their values.");
-    for (unsigned i = 0; i < ecotopes.rows.size(); ++i) {
-        const auto& row = ecotopes.rows[i];
-        const auto weights = WorldPalette::Weights(row.heath / 255.f, row.wetland / 255.f);
-        ImGui::PushID(int(i));
-        if (ImGui::TreeNode("biome", "%s", row.Name())) {
-            ImGui::Text("Base %.1f%%   Red %.1f%%   Blue %.1f%%",
-                        weights.x * 100.f, weights.y * 100.f, weights.z * 100.f);
-            for (unsigned b = 0; b < palette.banks.size(); ++b) {
-                const auto bank = PaletteBank(b);
-                if (!palette.Enabled(bank))
-                    continue;
-                const auto v = palette.Blend(bank, weights);
-                if (bank == PaletteBank::Simulation) {
-                    ImGui::TextUnformatted(names[b]);
-                    for (int j = 0; j < 4; ++j)
-                        ImGui::Text("  %s %.3f", sim[j], v[j]);
-                } else {
-                    const auto rgb = glm::convertLinearToSRGB(glm::vec3(v));
-                    ImGui::ColorButton(names[b], ImVec4(rgb.r, rgb.g, rgb.b, 1.f),
-                                       ImGuiColorEditFlags_NoDragDrop);
-                    ImGui::SameLine();
-                    ImGui::Text("%s  %s %.3f", names[b], scalar[b], v.w);
-                }
-            }
-            ImGui::TreePop();
-        }
-        ImGui::PopID();
-    }
-    ImGui::SeparatorText("Shared paint channels");
-    ImGui::TextWrapped("Edits affect every biome using that channel. Colors use sRGB.");
+    ImGui::TextWrapped("Enable a group to see each biome at full coverage. "
+                       "Expand a biome to edit its shared inputs. Colors use sRGB.");
+    // Use byte counts for membership so rounding cannot introduce a phantom input.
+    const auto contribution = [](const EcotopeRow& row, unsigned k) {
+        const int counts[] = {255 - row.heath - row.wetland, row.heath, row.wetland};
+        return counts[k];
+    };
     for (unsigned b = 0; b < palette.banks.size(); ++b) {
         auto bank = PaletteBank(b);
         ImGui::PushID(int(b));
@@ -82,13 +56,11 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
             ImGui::SetTooltip("Clear to restore the built-in values for this group.");
         if (on) {
             ImGui::Indent();
-            for (unsigned k = 0; k < palette.keys.size(); ++k) {
+            auto editInput = [&](unsigned k) {
                 const auto key = PaletteKey(k);
                 auto v = palette.Get(bank, key);
                 ImGui::PushID(int(k));
-                ImGui::TextUnformatted(channels[k]);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Apply to all")) {
+                if (ImGui::SmallButton("Apply to all biomes")) {
                     for (unsigned i = 0; i < palette.keys.size(); ++i)
                         palette.Set(bank, PaletteKey(i), v);
                 }
@@ -109,6 +81,61 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
                 if (changed)
                     palette.Set(bank, key, v);
                 ImGui::PopID();
+            };
+            std::array<bool, WorldPalette::keys.size()> used{};
+            for (unsigned i = 0; i < ecotopes.rows.size(); ++i) {
+                const auto& row = ecotopes.rows[i];
+                const auto weights = WorldPalette::Weights(row.heath / 255.f, row.wetland / 255.f);
+                const auto value = palette.Blend(bank, weights);
+                ImGui::PushID(int(i));
+                if (bank != PaletteBank::Simulation) {
+                    const auto rgb = glm::convertLinearToSRGB(glm::vec3(value));
+                    ImGui::ColorButton("##blend", ImVec4(rgb.r, rgb.g, rgb.b, 1.f),
+                                       ImGuiColorEditFlags_NoDragDrop);
+                    ImGui::SameLine();
+                }
+                const bool open = ImGui::TreeNode("biome", "%s", row.Name());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", row.Name());
+                if (bank == PaletteBank::Simulation) {
+                    if (open)
+                        for (int j = 0; j < 4; ++j)
+                            ImGui::Text("%s %.3f", sim[j], value[j]);
+                } else {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s %.3f", scalar[b], value.w);
+                }
+                for (unsigned k = 0; k < used.size(); ++k) {
+                    const int amount = contribution(row, k);
+                    if (!amount)
+                        continue;
+                    used[k] = true;
+                    if (!open)
+                        continue;
+                    ImGui::Text("%s input (%.1f%%)", channels[k], amount * (100.f / 255.f));
+                    std::string others;
+                    for (unsigned j = 0; j < ecotopes.rows.size(); ++j) {
+                        if (j == i || !contribution(ecotopes.rows[j], k))
+                            continue;
+                        if (!others.empty())
+                            others += ", ";
+                        others += ecotopes.rows[j].Name();
+                    }
+                    if (!others.empty())
+                        ImGui::TextWrapped("Also affects %s", others.c_str());
+                    editInput(k);
+                }
+                if (open)
+                    ImGui::TreePop();
+                ImGui::PopID();
+            }
+            // Unpainted source masks can still use inputs absent from all named rows.
+            for (unsigned k = 0; k < used.size(); ++k) {
+                if (!used[k] &&
+                    ImGui::TreeNode(channels[k], "Source mask only (%s)", channels[k])) {
+                    editInput(k);
+                    ImGui::TreePop();
+                }
             }
             ImGui::Unindent();
         }
