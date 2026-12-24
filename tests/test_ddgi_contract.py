@@ -370,6 +370,15 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("!wantSpecular || result.specular.valid > 0.0f", sample)
         self.assertIn("DdgiCombineSamples(result.specular, samplePair.specular, t)", sample)
 
+    def test_live_cascade_uses_continuous_far_history(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        fit = renderer.split("void WorldRenderer::UpdateDdgiCascades(", 1)[1].split(
+            "const float spacings[", 1)[0]
+        # The numerical tests in ddgi_bake_page_tests.cpp only exercise the helpers.
+        self.assertIn("smvk::ddgi::UpdateFarDistance(m_ddgiFar, wantFar)", fit)
+        self.assertIn("smvk::ddgi::CoarseSpacing(m_ddgiFar, m_ddgiFineSpacing)", fit)
+        self.assertNotIn("std::ceil", fit)
+
     def test_scroll_keeps_the_blend_inside_shared_probe_planes(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
