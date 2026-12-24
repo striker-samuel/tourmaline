@@ -3488,7 +3488,18 @@ bool WorldRenderer::onAttach() {
                         // interior pose below assumes a floor at bounds.mn.y
                         // and parks the camera underground in open terrain;
                         // an open world parks ABOVE the terrain instead.
-                        const bool openWorld = extent.y > 0.0f && horiz > extent.y * 3.0f;
+                        bool openWorld = extent.y > 0.0f && horiz > extent.y * 3.0f;
+                        // A terrain world is open by definition, but its MESH
+                        // bounds can be dragged far below the surface by the
+                        // parked placement-source prototypes (the `-resident`
+                        // tree stash at (0,-5000,0)), inflating extent.y past
+                        // the ratio test and parking the camera underground
+                        // beside the stash. Trust the heightfield's own
+                        // worldSize vs range ratio instead.
+                        if (m_world && m_world->terrainSource.hasTerrain) {
+                            const auto& meta = m_world->terrainSource.hfield.meta;
+                            openWorld = meta.worldSize > meta.range * 3.0f;
+                        }
                         if (openWorld) {
                             // Park CLOSE to the surface (not the old 2 km orbit
                             // cap): a modest altitude scales gently with the
@@ -26955,12 +26966,12 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // gfxfilteredmotion.vert.hlsl), so the gather bleeds the readout
         // along wrong vectors: a dimmed ghost copy of the moving mesh
         // next to the sharp one.
-        const bool blurOn =
-            m_passes.motionBlur && m_motionBlurEnabled && m_viewportResources.motionBlur.Valid() &&
-            m_viewportResources.motionVectors.Valid() &&
-            !m_viewportResources.renderDepth.logicalView.empty() &&
-            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
-            !DebugVisualizationActive();
+        const bool blurOn = m_passes.motionBlur && m_motionBlurEnabled &&
+                            m_viewportResources.motionBlur.Valid() &&
+                            m_viewportResources.motionVectors.Valid() &&
+                            !m_viewportResources.renderDepth.logicalView.empty() &&
+                            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
+                            !DebugVisualizationActive();
         if (blurOn) {
             m_viewportResources.motionBlur.AddMotionBlurPass(
                 *m_rendergraph,
