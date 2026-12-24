@@ -179,7 +179,7 @@ bool DdgiProbeCarried(int3 coord, int3 delta, uint3 dims, out uint oldProbe)
 
 // Rotating-subset trace decision: a carried probe is re-traced only when its
 // residue matches the current phase (new/scrolled-in probes always trace).
-bool DdgiProbeTraced(uint probe, uint updateIndex)
+bool DdgiProbeTraced(uint probe, uint tracePhaseMask)
 {
-    return (probe % DDGI_TRACE_SUBSET) == (updateIndex % DDGI_TRACE_SUBSET);
+    return (tracePhaseMask & (1u << (probe % DDGI_TRACE_SUBSET))) != 0u;
 }

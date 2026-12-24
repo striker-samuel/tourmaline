@@ -167,6 +167,18 @@ inline bool CalculateSizes(const Grid& g, size_t byteBudget, Sizes& out) {
     return true;
 }
 
+// The same world cell must keep its phase as the grid scrolls. Subtract the
+// flattened origin from the desired world phase to obtain a local phase.
+// Unsigned wrap preserves the low two bits even at negative coordinates.
+inline constexpr uint32_t TracePhaseMask(uint32_t updateIndex,
+                                         const int32_t* scroll,
+                                         const uint32_t* dims,
+                                         bool traceAll) {
+    const uint32_t origin = uint32_t(scroll[0]) +
+                            dims[0] * (uint32_t(scroll[1]) + dims[1] * uint32_t(scroll[2]));
+    return traceAll ? 0xfu : 1u << ((updateIndex - origin) & 3u);
+}
+
 // Push mirrors use scalar members to avoid vector alignment surprises.
 struct TracePush {
     uint64_t frameUniforms = 0, scratch = 0;
@@ -190,10 +202,10 @@ struct TracePush {
     // Static vertex-position + triangle-index monoblock BDAs for the hardware
     // RT hit-normal fetch (the same buffers the BLAS references).
     uint64_t positions = 0, indices = 0;
-    // Tuning knobs: secondary path scale, direct-sun scale, trace-all.
+    // Tuning knobs: secondary path scale, direct-sun scale, local trace phases.
     float indirectScale = 1.0f;
     float sunScale = 1.0f;
-    uint32_t traceAll = 0;
+    uint32_t tracePhaseMask = 0;
     uint32_t bounces = 3;
 };
 // Fixed choice per volume/dispatch, not a per-ray switch. Hardware RT is the
@@ -213,9 +225,9 @@ struct BlendPush {
     // shifted old history, the rest (scrolled-in territory) reset to 0.
     int32_t deltaX = 0, deltaY = 0, deltaZ = 0;
     uint32_t dimX = 0, dimY = 0, dimZ = 0;
-    uint32_t updateIndex = 0; // rotating-subset phase (incremental trace match)
+    uint32_t updateIndex = 0; // retained for push layout compatibility
     uint64_t relocation = 0;
-    uint32_t traceAll = 0; // 1 = re-trace every probe (skip the copy-history path)
+    uint32_t tracePhaseMask = 0; // same local phases as TracePush
     uint32_t atlasPlusOne = 0;
 };
 static_assert(offsetof(BlendPush, atlasPlusOne) == 100);

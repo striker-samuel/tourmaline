@@ -21,7 +21,7 @@ struct DdgiTracePush {
     GPU_PTR_READ(GpuIndices) indices;     // static triangle indices (hit normal)
     float indirectScale; // secondary path scale (0 = off)
     float sunScale;      // direct-sun scale (0 = off)
-    uint traceAll;       // 1 = re-trace every probe each frame (no 1/4 subset)
+    uint tracePhaseMask; // Local phases selected by the CPU
     uint bounces; // diffuse continuations after the primary ray
 };
 GPU_PUSH(DdgiTracePush, sp);
@@ -39,11 +39,11 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
     // probes and the reset frame trace everything. Skipped probes leave the
     // scratch stale — the blend copies the carried history instead.
     const float3 offset = sp.relocation.Get().values[probe].xyz;
-    if (sp.reset == 0u && sp.traceAll == 0u) {
+    if (sp.reset == 0u && !DdgiProbeTraced(probe, sp.tracePhaseMask)) {
         uint oldProbe;
         const bool carry = DdgiProbeCarried(int3(DdgiGridCoord(probe, dims)),
                                             int3(sp.deltaX, sp.deltaY, sp.deltaZ), dims, oldProbe);
-        if (carry && !DdgiProbeTraced(probe, sp.updateIndex)) {
+        if (carry) {
             if (DdgiSameOrigin(offset, DdgiHistoryOffset(sp.oldIrr, oldProbe)))
                 return;
         }
