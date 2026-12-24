@@ -5,6 +5,7 @@
 #include <Engine/App/app.h>
 #include <Engine/App/scene_page_streamer.h> // ScenePageStreamer (WorldMap tile viz + reset)
 #include <Engine/App/world.h>
+#include <Engine/Asset/bake_asset.h>
 #include <Engine/ImGui/atmosphere_controls.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
@@ -25,6 +26,7 @@
 #include <filesystem>
 #include <imgui.h>
 #include <limits>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +46,204 @@ static constexpr uint32_t FP_MAX_LIGHTS = tour::renderer::limits::MaxSimultaneou
 static constexpr uint32_t FP_MAX_DECALS = 256;
 static constexpr uint32_t FP_MAX_DECALS_PER_TILE = 16;
 static constexpr uint32_t PARTICLE_MAX_EMITTERS = 16;
+// Read only the mounted world's payloads. A missing or stale page must not
+// disappear from the diagnostics just because the renderer could not use it.
+void WorldRenderer::RefreshProbeInventory() {
+    auto& out = m_probeInventory;
+    out = {};
+    m_inventoryWorld = m_world;
+    m_inventoryField = m_cubemapField;
+    m_inventoryPageCount = m_ddgiBakedPages.size();
+    if (m_cubemapField) {
+        for (const auto& row : m_cubemapField->Rows())
+            out.Capture(row, [&](uint8_t k) { return !ReadBakeBytes(row.KeyPath(k)).empty(); });
+    } else if (!m_giCubemapName.empty()) {
+        // Legacy unpositioned captures supply a single global reflection.
+        if (!ReadBakeBytes(smvk::CubemapVfsPath(m_giCubemapName)).empty() ||
+            !ReadBakeBytes(smvk::CubemapVfsPath(m_giCubemapName + "_0")).empty())
+            out.sites.reflections = out.fixed.reflections = 1;
+    }
+
+    auto manifest = [&](const std::string& path, auto visit) {
+        const auto bytes = ReadBakeBytes(path);
+        if (bytes.empty())
+            return;
+        std::string_view lines(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        std::set<std::string> seen;
+        while (!lines.empty()) {
+            const size_t end = lines.find_first_of("\r\n");
+            auto item = smvk::bake::SplitManifestRow(lines.substr(0, end));
+            if (!item.empty() && seen.insert(item).second)
+                visit(item);
+            if (end == lines.npos)
+                break;
+            lines.remove_prefix(end + 1);
+        }
+    };
+    std::set<std::array<int32_t, 3>> cells;
+    manifest("gi/" + m_sceneId + ".ddgimanifest", [&](const std::string& path) {
+        const auto bytes = ReadBakeBytes(path);
+        smvk::ddgi::BakePageHeader h{};
+        const uint8_t *irr = nullptr, *dist = nullptr, *off = nullptr;
+        if (!smvk::ddgi::UnpackBakePage(bytes.data(), bytes.size(), h, irr, dist, off) ||
+            !gi::DdgiPageLayoutMatches(h)) {
+            ++out.invalidPages;
+        } else if (cells.insert({h.keyX, h.keyY, h.keyZ}).second) {
+            out.Page(h.Solar(), h.probeCount);
+        }
+    });
+    auto count = [&](const std::string& path, uint64_t& total, auto inspect) {
+        const auto sites = inspect(ReadBakeBytes(path));
+        total += sites;
+        out.invalidVolumes += sites == 0;
+    };
+    const auto& regular = m_giRegName.empty() ? m_sceneId : m_giRegName;
+    manifest("gi/" + regular + ".regmanifest", [&](const std::string& path) {
+        count(path, out.regular, SgRegularVolume::ProbeSites);
+    });
+    auto setA = [&](const std::string& path) { count(path, out.convexA, GiVolume::ProbeSites); };
+    if (!m_giSetPathsA.empty() || !m_giVolumePaths.empty()) {
+        if (m_giSetPathsA.empty()) {
+            // The renderer caps its binding list. Include all distinct level bindings here.
+            std::set<std::string> paths;
+            for (const auto& page : m_world->pages)
+                if (page)
+                    for (const auto& b : page->giBindings)
+                        if (b.kind == tour::GiBinding::Kind::GiVolume && !b.name.empty())
+                            paths.insert(b.name);
+            for (const auto& path : paths)
+                setA(path);
+        } else {
+            for (const auto& path : m_giSetPathsA)
+                setA(path);
+        }
+    } else if (!m_giVolumeManifestName.empty()) {
+        const auto& name = m_giVolumeManifestName;
+        manifest(name.find('/') == name.npos ? "gi/" + name + ".cvmanifest" : name, setA);
+    }
+    for (const auto& path : m_giSetPathsB)
+        count(path, out.convexB, GiVolume::ProbeSites);
+}
+
+void WorldRenderer::DrawProbeCensus() {
+    if (!ImGui::TreeNode("Baked probe census"))
+        return;
+    if (!m_world) {
+        ImGui::TextDisabled("No level loaded");
+        ImGui::TreePop();
+        return;
+    }
+    const bool opened = ImGui::IsItemToggledOpen();
+    if (ImGui::SmallButton("Refresh level inventory") || opened || m_inventoryWorld != m_world ||
+        m_inventoryField.lock() != m_cubemapField || m_frameCounter - m_inventoryFrame > 1 ||
+        m_inventoryPageCount != m_ddgiBakedPages.size())
+        RefreshProbeInventory();
+    m_inventoryFrame = m_frameCounter;
+    const auto& level = m_probeInventory;
+    gi::ProbeCensus loaded;
+    // SH9 coefficients live in the manifest itself. Only the reflection
+    // textures stream. Count published keys, excluding staged and retiring data.
+    if (m_cubemapField) {
+        const auto rows = m_cubemapField->Rows();
+        for (const auto& r : m_cubemapResidents) {
+            if (r.row >= rows.size())
+                continue;
+            const auto& row = rows[r.row];
+            loaded.Resident(row.solar, row.hasNight, r.keys, r.day.baked, r.night.baked);
+        }
+    } else if (!m_cubemapProbes.empty()) {
+        for (const auto& item : m_cubemaps.entries)
+            if (item.second.baked && !item.second.texture.empty())
+                loaded.sites.reflections = loaded.fixed.reflections = 1;
+    }
+    for (const auto& page : m_ddgiBakedPages)
+        loaded.Page(page.header.Solar(), page.header.probeCount);
+    for (const auto& v : m_giVolumes)
+        loaded.convexA += v.volume.VoxelCount();
+    for (const auto& v : m_giVolumesB)
+        loaded.convexB += v.volume.VoxelCount();
+    if (m_regLoaded)
+        for (const auto& v : m_regVolumes)
+            loaded.regular += v.volume.VoxelCount();
+
+    const auto pair = CurrentSolarPair();
+    ImGui::Text("Level %s", m_sceneId.empty() ? "(unnamed)" : m_sceneId.c_str());
+    ImGui::TextWrapped("Loaded / present in this level. Totals count sites once per type. "
+                       "Each time row counts the corresponding lighting samples.");
+    auto ratio = [](uint64_t resident, uint64_t present) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%llu / %llu", static_cast<unsigned long long>(resident),
+                    static_cast<unsigned long long>(present));
+    };
+    const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                       ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+    if (ImGui::BeginTable("##census", 4, flags,
+                          ImVec2(0, 16.f * ImGui::GetTextLineHeightWithSpacing()),
+                          48.f * ImGui::GetFontSize())) {
+        ImGui::TableSetupScrollFreeze(1, 1);
+        ImGui::TableSetupColumn("Lighting", ImGuiTableColumnFlags_WidthFixed,
+                                12.f * ImGui::GetFontSize());
+        ImGui::TableSetupColumn("Diffuse SH9", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("DDGI sites", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Reflections", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        auto row = [&](const char* title, const auto& live, const auto& all) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(title);
+            ratio(all.diffuse, all.diffuse);
+            ratio(live.ddgi, all.ddgi);
+            ratio(live.reflections, all.reflections);
+        };
+        row("All sites", loaded.sites, level.sites);
+        row("Fixed", loaded.fixed, level.fixed);
+        row("Day", loaded.day, level.day);
+        row("Night", loaded.night, level.night);
+        for (uint8_t k = 0; k < gi::SolarKeyCount; ++k) {
+            char label[64];
+            const auto sun = gi::BakeSun(k).sun;
+            const char* phase = k == 1 ? "Night" : k == 2 ? "Horizon"
+                               : k == gi::RisingKeys.back() ? "Noon"
+                               : sun.azimuth > 180.f ? "Setting" : "Rising";
+            const char* mark = k == pair.a || k == pair.b ? "* " : "";
+            if (k == 0)
+                std::snprintf(label, sizeof(label), "%sK0 Authored", mark);
+            else
+                std::snprintf(label, sizeof(label), "%sK%u %s %.0f deg", mark, unsigned(k),
+                              phase, sun.elevation);
+            row(label, loaded.solar[k], level.solar[k]);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Text("* Solar K%u to K%u (%.1f%%)", unsigned(pair.a), unsigned(pair.b),
+                pair.weight * 100.f);
+    ImGui::TextDisabled("Day/night captures use %.1f%% night", CubemapNightWeight() * 100.f);
+    if (ImGui::BeginTable("##volumeCensus", 2, ImGuiTableFlags_RowBg)) {
+        auto volume = [&](const char* name, uint64_t n, uint64_t total) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(name);
+            ratio(n, total);
+        };
+        volume("Regular grid sites", loaded.regular, level.regular);
+        volume(m_giBlendActive ? "Convex A (day)" : "Convex A", loaded.convexA, level.convexA);
+        volume(m_giBlendActive ? "Convex B (night)" : "Convex B", loaded.convexB, level.convexB);
+        ImGui::EndTable();
+    }
+    if (loaded.sites.ddgi && !BakedDdgiAvailable())
+        ImGui::TextWrapped("DDGI pages are resident but unavailable for the current lighting.");
+    if (level.invalidPages || level.invalidVolumes || level.missingTextures || m_cubemapFailureCount)
+        ImGui::TextWrapped("Invalid or missing pages %llu, volumes %llu, textures %llu. "
+                           "Failed reflection rows %zu.",
+                           static_cast<unsigned long long>(level.invalidPages),
+                           static_cast<unsigned long long>(level.invalidVolumes),
+                           static_cast<unsigned long long>(level.missingTextures),
+                           m_cubemapFailureCount);
+    ImGui::TextWrapped("SH9 is loaded with the manifest. Reflection textures stream by view. "
+                       "Refresh after replacing bakes in place.");
+    ImGui::TreePop();
+}
+
 void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
     if (!frame.fb || !frame.env)
         return;
@@ -742,6 +942,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         if (!water.Rivers().empty())
                             ImGui::Checkbox("River ribbons", &water.riversEnabled);
                     }
+                    DrawProbeCensus();
                     auto& clock = m_settings.TimeOfDay();
                     ImGui::Checkbox("Time of day", &clock.enabled);
                     if (clock.enabled) {

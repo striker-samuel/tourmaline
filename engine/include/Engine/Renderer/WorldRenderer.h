@@ -43,6 +43,7 @@
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
 #include <Engine/GI/lightmap.h>
+#include <Engine/GI/probe_census.h>
 #include <Engine/GI/regular_volume.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/Memory/arena_flat_array.h>
@@ -4231,6 +4232,14 @@ class WorldRenderer : public IRenderer {
         gi::ProbePair keys{};
         bool failed = false;
     };
+    // Snapshot of the mounted level, refreshed only while inspecting the census.
+    gi::ProbeCensus m_probeInventory{};
+    void RefreshProbeInventory();
+    void DrawProbeCensus();
+    const tour::World* m_inventoryWorld = nullptr;
+    std::weak_ptr<const worldchannels::CubemapField> m_inventoryField;
+    uint64_t m_inventoryFrame = 0;
+    size_t m_inventoryPageCount = 0;
     std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
     std::unique_ptr<worldchannels::DiffuseProbeGrid> m_diffuseGrid;
     bool m_hasDiffuseCaptures = false;

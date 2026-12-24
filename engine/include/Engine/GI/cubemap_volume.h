@@ -298,6 +298,8 @@ class GiVolume {
     // legacy GVOL (fp32 coeffs; PackGpuLayers at upload) — the legacy
     // read is the BC6H-3D-incapable device fallback's shape and costs
     // nothing to keep.
+    // Header only. Zero means absent or invalid. Does not decode lighting payloads.
+    static uint64_t ProbeSites(std::span<const uint8_t> bytes);
     bool ReadFromMemory(std::span<const uint8_t> bytes, std::string& err);
     static bool ReadFile(const std::string& path, GiVolume& out, std::string& err);
 };

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <iostream>
 
+#include <Engine/GI/probe_census.h>
 #include <Engine/GI/triangle_bvh.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_face_demand.h>
@@ -38,6 +39,41 @@ void Check(bool cond, const char* name) {
         ++g_failures;
         std::cout << "FAIL " << name << "\n";
     }
+}
+
+void TestProbeCensus() {
+    using namespace tour::gi;
+    ProbeCensus level, live;
+    smvk::CubemapManifestEntry row{};
+    row.solar = true;
+    row.diffuse.resize(SolarKeyCount);
+    level.Capture(row, [](uint8_t key) { return key != 8; });
+    Check(level.sites.diffuse == 1 && level.sites.reflections == 1 &&
+              level.solar[8].diffuse == 1 && level.solar[8].reflections == 0 &&
+              level.missingTextures == 1,
+          "census.one-site-multiple-keys");
+    row.diffuseOnly = true;
+    level.Capture(row, [](uint8_t) { return true; });
+    Check(level.sites.diffuse == 2 && level.sites.reflections == 1 &&
+              level.solar[4].diffuse == 2 && level.solar[4].reflections == 1,
+          "census.diffuse-only");
+    live.Resident(true, false, {7, 8, .25f}, true, true);
+    live.Resident(true, false, {4, 4, 0}, true, false);
+    Check(live.sites.reflections == 2 && live.solar[7].reflections == 1 &&
+              live.solar[8].reflections == 1 && live.solar[4].reflections == 1 &&
+              live.solar[0].reflections == 0,
+          "census.actual-resident-keys");
+    live.Resident(false, true, {0, 1, .2f}, true, true);
+    live.Resident(false, false, {}, true, false);
+    Check(live.fixed.reflections == 1 && live.day.reflections == 1 &&
+              live.night.reflections == 1 && live.solar[1].reflections == 0,
+          "census.separate-legacy-pairs");
+    level.Page(true, 512);
+    level.Page(false, 512);
+    Check(level.sites.ddgi == 1024 && level.fixed.ddgi == 512 &&
+              std::all_of(level.solar.begin(), level.solar.end(),
+                          [](const auto& k) { return k.ddgi == 512; }),
+          "census.ddgi-counts-sites-once");
 }
 
 void TestSolarDiffuseProbes() {
@@ -823,6 +859,7 @@ void TestProbePremixNdfWeights() {
 } // namespace
 
 int main() {
+    TestProbeCensus();
     TestSolarDiffuseProbes();
     TestFaceCenters();
     TestFaceDominance();
