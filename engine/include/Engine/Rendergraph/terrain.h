@@ -30,6 +30,7 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
 #include <Engine/WorldPartition/WindVolumes.h>
@@ -104,6 +105,7 @@ struct TerrainGeometry {
     uint64_t drawAddress = 0;
     uint64_t address = 0;
     uint32_t count = 0;
+    terrain_lod::Refinements refinements;
     [[nodiscard]] bool HasGround() const {
         return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
                !lodBlocks[3].empty();

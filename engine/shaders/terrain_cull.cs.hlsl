@@ -16,8 +16,50 @@ struct TerrainCullPush
     GPU_PTR_WRITE(TerrainDraws) output;
     uint count;
     uint indexCount;
+    uint4 parents;
 };
 GPU_PUSH(TerrainCullPush, pc);
+
+// Invert DrawRanges on the expanded instance stream. Parents are sorted
+// by upload index and unused slots contain UINT_MAX.
+uint TerrainInstance(uint i, uint4 parents)
+{
+    [unroll] for (uint k = 0; k < 4; ++k)
+    {
+        uint parent = parents[k];
+        if (i < parent)
+            break;
+        if (i - parent < 256u)
+            return TERRAIN_CELL_TAG | (parent << 8u) | (i - parent);
+        i -= 255u;
+    }
+    return i;
+}
+
+bool TerrainOutsidePlane(float4 plane, float3 center, float3 extent)
+{
+    return dot(plane, float4(center, 1)) + dot(abs(plane.xyz), extent) < 0;
+}
+
+// Reconstruct the old subcell AABB including the negative-side apron
+// for collapsed odd edge vertices. Vulkan clip depth is [0,w].
+bool TerrainCellBound(TerrainPatch leaf, uint id, out float4 sphere)
+{
+    float spacing = leaf.region.z / 16.0f;
+    float apron = (leaf.grid & 0xf0000u) ? spacing : 0.0f;
+    float2 cell = float2(id & 15u, (id >> 4u) & 15u);
+    float2 xz = leaf.region.xy + (cell + 0.5f) * spacing - 0.5f * apron;
+    float3 center = float3(xz.x, leaf.sphere.y, xz.y);
+    float halfWidth = 0.5f * (spacing + apron);
+    float3 extent = float3(halfWidth, leaf.sphere.w, halfWidth);
+    sphere = float4(center, length(extent));
+    return !(TerrainOutsidePlane(pc.vp[3] + pc.vp[0], center, extent) ||
+             TerrainOutsidePlane(pc.vp[3] - pc.vp[0], center, extent) ||
+             TerrainOutsidePlane(pc.vp[3] + pc.vp[1], center, extent) ||
+             TerrainOutsidePlane(pc.vp[3] - pc.vp[1], center, extent) ||
+             TerrainOutsidePlane(pc.vp[3] - pc.vp[2], center, extent) ||
+             TerrainOutsidePlane(pc.vp[2], center, extent));
+}
 
 groupshared uint survivors;
 
@@ -40,16 +82,24 @@ void mainCS(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
         ctx.mips = pc.info >> 28u;
         ctx.hzb = pc.hiz;
         const float4x4 identity = float4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);
-        BoundProjection p = ProjectBound(pc.patches.Get().items[i].sphere, identity, ctx);
+        uint id = TerrainInstance(i, pc.parents);
+        TerrainPatch leaf = pc.patches.Get().items[TerrainParentIndex(id)];
+        float4 sphere = leaf.sphere;
         bool visible = true;
-        if (p.testable && p.onTarget)
-            visible = !BoundHzbOccluded(p, ctx);
+        [branch] if (id & TERRAIN_CELL_TAG)
+            visible = TerrainCellBound(leaf, id, sphere);
+        if (visible)
+        {
+            BoundProjection p = ProjectBound(sphere, identity, ctx);
+            if (p.testable && p.onTarget)
+                visible = !BoundHzbOccluded(p, ctx);
+        }
         if (visible)
         {
             uint slot;
             InterlockedAdd(survivors, 1u, slot);
             uint first = 5u * ((pc.count + 63u) / 64u);
-            pc.output.Get().words[first + group.x * 64u + slot] = i;
+            pc.output.Get().words[first + group.x * 64u + slot] = id;
         }
     }
     GroupMemoryBarrierWithGroupSync();

@@ -290,14 +290,14 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     uint id = instance;
     if (pcT.firstVisible != 0u)
         id = pcT.draws.Get().words[pcT.firstVisible + instance];
-    TerrainPatch leaf = pcT.patches.Get().items[id];
+    TerrainPatch leaf = pcT.patches.Get().items[TerrainParentIndex(id)];
     bool skirt;
     uint2 grid = GridPoint(vertex, skirt);
     float2 extraSlope = 0;
     TerrainPoint p;
     [branch] if (leaf.grid & TERRAIN_REFINED)
     {
-        uint2 cell = (leaf.grid >> uint2(20u, 24u)) & 15u;
+        uint2 cell = uint2(id & 15u, (id >> 4u) & 15u);
         p = SubcellPoint(leaf, cell, grid, extraSlope);
         // Keep only the outer skirt of the parent. Internal walls would
         // otherwise write depth below every cell boundary.

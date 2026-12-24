@@ -34,7 +34,7 @@ struct Patch {
     uint64_t address;
     uint32_t first;
     uint32_t
-        grid; // stride | step << 8 | edges << 16 | subcell << 20 | refined << 28 | root paint << 29
+        grid; // stride | step << 8 | edges << 16 | refined << 28 | root paint << 29
     glm::vec4 sphere;
 };
 static_assert(sizeof(Patch) == 48 && offsetof(Patch, address) == 16 &&
@@ -378,9 +378,10 @@ struct CullPush {
     uint32_t info;
     uint64_t patches, hiz, output;
     uint32_t count, indexCount;
+    std::array<uint32_t, 4> parents;
 };
-static_assert(sizeof(CullPush) == 112 && offsetof(CullPush, info) == 76 &&
-              offsetof(CullPush, output) == 96);
+static_assert(sizeof(CullPush) == 128 && offsetof(CullPush, parents) == 112 &&
+              offsetof(CullPush, info) == 76 && offsetof(CullPush, output) == 96);
 struct CullFrame {
     smvk::ShaderProgram* shader;
     CullPush push;
@@ -1031,7 +1032,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
 void TerrainField::Destroy() {
     if (detail && valid)
         std::fprintf(stderr,
-                     "[terrain] detail uploads %llu, replacements %llu, peak refined patches %u\n",
+                     "[terrain] detail uploads %llu, replacements %llu, peak candidate subcells %u\n",
                      static_cast<unsigned long long>(detail->uploads),
                      static_cast<unsigned long long>(detail->replacements),
                      detail->peakSubcells);
@@ -1287,6 +1288,7 @@ void TerrainField::SelectBlocks(tour::TerrainGeometry& geometry,
     auto& lodBlocks = geometry.lodBlocks;
     auto& wetBlocks = geometry.wetBlocks;
     geometry.count = 0;
+    geometry.refinements = {};
     geometry.address = 0;
     geometry.surfaceLookup = 0;
     geometry.driftRiverAtlas = UINT32_MAX;
@@ -1387,7 +1389,9 @@ void TerrainField::CullPatches(ResourceManager& ctx,
         return;
     auto& dst = detail->flights[flight];
     if (dst.commands.empty()) {
-        const size_t groups = (dst.capacity + 63) / 64;
+        // Reserve the worst case even if this flight first sees no refinement.
+        const size_t extra = geometry.refinements.parents.size() * (lod::Refinements::Children - 1);
+        const size_t groups = (dst.capacity + extra + 63) / 64;
         dst.commands = ctx.CreateBuffer(
             sizeof(uint32_t) * groups * (5 + 64), BufferType_Indirect, "terrain visible patches");
         if (dst.commands.empty())
@@ -1411,7 +1415,9 @@ void TerrainField::CullPatches(ResourceManager& ctx,
     pass.AddBufferHint(dst.output, write);
     auto& frame = graph.PassFrameData<lod::CullFrame>(pass);
     frame = {&cullProgram,
-             {vp, eye, info, geometry.address, address, output, geometry.count, lod::PatchIndices}};
+             {vp, eye, info, geometry.address, address, output,
+              geometry.refinements.Instances(geometry.count), lod::PatchIndices,
+              geometry.refinements.parents}};
     pass.SetRecordFn(&lod::RecordCull);
 }
 
@@ -1546,7 +1552,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                          sizeof(uint32_t) * lod::SurfaceLookup::Capacity(blocks.size())
                    : 0;
     std::vector<GrassBatch> grassBatches;
-    uint32_t subcells = 0;
+    auto& refinements = geometry.refinements;
+    refinements = {};
     // Mark demand in the existing block lookup before replacing it with tree indices.
     // Only the requested pages (at most PageCount) need a resident slot search.
     constexpr int requested = -3;
@@ -1655,35 +1662,21 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                   glm::vec4((lo + hi) * 0.5f, glm::length(hi - lo) * 0.5f)};
             const auto first = uint32_t(patches.size());
             const glm::vec3 delta = glm::clamp(eye, lo, hi) - eye;
-            if (span == 1 && glm::dot(delta, delta) < radius * radius) {
-                const float step = size / lod::Quads;
-                for (unsigned j = 0; j < lod::Quads; ++j) {
-                    for (unsigned i = 0; i < lod::Quads; ++i) {
-                        // A collapsed odd boundary vertex can move one cell.
-                        const float apron = edges ? step : 0.f;
-                        const glm::vec3 a(lo.x + i * step - apron, lo.y, lo.z + j * step - apron);
-                        const glm::vec3 bnd(lo.x + (i + 1) * step, hi.y, lo.z + (j + 1) * step);
-                        if (!AabbInFrustum(a, bnd, planes))
-                            continue;
-                        ++subcells;
-                        auto& child = patches.emplace_back(leaf);
-                        child.grid = lod::RefinedGrid(leaf.grid, i, j);
-                        child.sphere = glm::vec4((a + bnd) * 0.5f, glm::length(bnd - a) * 0.5f);
-                    }
-                }
-            } else {
-                patches.push_back(leaf);
+            patches.push_back(leaf);
+            if (span == 1 && glm::dot(delta, delta) < radius * radius && refinements.Add(first)) {
+                // Refined records carry the vertical half extent in w. Compute
+                // reconstructs the stitched child bounds from the parent region.
+                patches.back().grid |= lod::Refined;
+                patches.back().sphere.w = (hi.y - lo.y) * 0.5f;
             }
-            if (needGround && first < patches.size())
+            if (needGround)
                 surface.Set(t.block, x, z, span, first);
-            // Grass addresses the original leaf, even when the first visible
-            // subcell is not (0,0). Never multiply blade batches by subdivision.
-            if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
-                (!waterLevel || hi.y > *waterLevel))
+            // Grounding and grass keep one stable index per original leaf.
+            if (grass && ecotopes && !grassVs.empty() && (!waterLevel || hi.y > *waterLevel))
                 AppendGrass(grassBatches, first, scatterCeiling, lo, hi, eye, planes);
         });
     }
-    rt.peakSubcells = std::max(rt.peakSubcells, subcells);
+    rt.peakSubcells = std::max(rt.peakSubcells, refinements.count * lod::Refinements::Children);
     const auto rivers = water.riversEnabled && waterProgram.shaderCount == 2
                             ? water.Rivers()
                             : std::span<const tour::RiverSegment>{};
@@ -2176,7 +2169,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
         pushPcTail(false);
         const uint64_t address = geometry.address ? geometry.address : detail->rootAddress;
         const bool indirect = pass == tour::TerrainPass::Main && geometry.drawAddress != 0;
-        const uint32_t groups = (geometry.count + 63u) / 64u;
+        const uint32_t groups = (geometry.refinements.Instances(geometry.count) + 63u) / 64u;
         struct Header {
             uint64_t patches, draws;
             uint32_t firstVisible, surfaceMode;
@@ -2205,11 +2198,15 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
             pass == tour::TerrainPass::Main ? geometry.screenVisibility : UINT32_MAX};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
-            if (indirect)
+            if (indirect) {
                 cmd.DrawIndexedIndirect(geometry.draws, 0, groups, 5 * sizeof(uint32_t));
-            else
-                cmd.DrawIndexed(tour::terrain_lod::PatchIndices, geometry.count, 0, 0, 0);
-            ++drawn;
+                ++drawn;
+            } else {
+                geometry.refinements.DrawRanges(geometry.count, [&](uint32_t base, uint32_t count) {
+                    cmd.DrawIndexed(tour::terrain_lod::PatchIndices, count, 0, 0, base);
+                    ++drawn;
+                });
+            }
         } else {
             for (const auto& group : lodBlocks)
                 forEachRun(group, [&](uint32_t base, uint32_t count) {

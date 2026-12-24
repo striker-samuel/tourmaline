@@ -67,6 +67,37 @@ inline void MarkMaskEdit(std::span<uint64_t> revisions,
 // One extra 16x16 grid per cell, only within a fraction of a leaf width.
 // Diameter < one leaf bounds the extra draws to four leaves per camera.
 // Keep the bit packing in sync with terrain_grid.hlsli.
+// Only parent records are uploaded. The indirect compute pass and direct
+// draws both replace each selected parent by 256 consecutive instance IDs.
+// Bit 30 distinguishes these from ordinary patch indices (including roots).
+struct Refinements {
+    static constexpr uint32_t Children = Quads * Quads;
+    static constexpr uint32_t Tag = 1u << 30;
+    std::array<uint32_t, 4> parents{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    uint32_t count = 0;
+
+    bool Add(uint32_t parent) {
+        if (count == parents.size())
+            return false;
+        parents[count++] = parent;
+        return true;
+    }
+    uint32_t Instances(uint32_t patches) const {
+        return patches + count * (Children - 1);
+    }
+    template <class Draw> void DrawRanges(uint32_t patches, Draw draw) const {
+        uint32_t start = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t parent = parents[i];
+            if (start < parent)
+                draw(start, parent - start);
+            draw(Tag | (parent << 8), Children);
+            start = parent + 1;
+        }
+        if (start < patches)
+            draw(start, patches - start);
+    }
+};
 inline constexpr unsigned Refined = 1u << 28;
 // Paint comes from the coarse root while height uses the resident atlas.
 // An ordinary 17-wide leaf may have a nonzero step too.
@@ -98,9 +129,6 @@ constexpr float AtlasPatchReach(float unit, float radius) {
 }
 inline float AtlasPatchPixels(float unit, unsigned span, float horizontal) {
     return 8.f * span * unit / std::max(horizontal, 1.f);
-}
-constexpr unsigned RefinedGrid(unsigned grid, unsigned x, unsigned z) {
-    return grid | Refined | (x << 20u) | (z << 24u);
 }
 static_assert(Quads == 16);
 struct Sample {
