@@ -36,9 +36,11 @@ PSOut mainPS(PSIn IN) {
     const int2 px = int2(IN.pos.xy);
     const float occlusion =
         textures[NonUniformResourceIndex(cp.occlusionIndex)].Load(int3(px, 0)).r;
-    const float aoEff = lerp(1.0f, saturate(occlusion), saturate(cp.intensity));
-    const float3 aoTerm =
-        textures[NonUniformResourceIndex(cp.aoTermIndex)].Load(int3(px, 0)).rgb;
+    const float4 ambient = textures[NonUniformResourceIndex(cp.aoTermIndex)].Load(int3(px, 0));
+    // Only terrain writes negative alpha. Apply the same weight to all lighting slices.
+    const float exclusion = saturate(-ambient.a);
+    const float aoEff = lerp(1.0f, saturate(occlusion), saturate(cp.intensity) * (1.0f - exclusion));
+    const float3 aoTerm = ambient.rgb;
     const float3 hdr = textures[NonUniformResourceIndex(cp.hdrIndex)].Load(int3(px, 0)).rgb;
     // Sky: aoTerm holds Main's black clear (the lit FS never ran there), so
     // the reconstruction is identity (hdr - 0) regardless of the occlusion.
