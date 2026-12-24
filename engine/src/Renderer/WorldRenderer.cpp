@@ -26957,7 +26957,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // next to the sharp one.
         const bool blurOn =
             m_passes.motionBlur && m_motionBlurEnabled && m_viewportResources.motionBlur.Valid() &&
-            m_viewportResources.motionVectors.Valid() && !DebugVisualizationActive();
+            m_viewportResources.motionVectors.Valid() &&
+            !m_viewportResources.renderDepth.logicalView.empty() &&
+            m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
+            !DebugVisualizationActive();
         if (blurOn) {
             m_viewportResources.motionBlur.AddMotionBlurPass(
                 *m_rendergraph,
@@ -26965,6 +26968,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 sceneHdrBindless,
                 m_viewportResources.motionVectors.target.logicalView,
                 m_viewportResources.motionVectors.target.bindlessIndex,
+                m_viewportResources.renderDepth.logicalView,
+                m_viewportResources.renderDepth.bindlessIndex,
                 linearSampler,
                 renderExtent,
                 blurDesc,

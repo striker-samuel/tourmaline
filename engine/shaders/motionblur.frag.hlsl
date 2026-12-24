@@ -15,7 +15,7 @@ struct PSOut
     float4 outColor : SV_Target0;
 };
 
-// Must match Engine/Rendergraph/motionblur.h MotionBlurPush (52 bytes).
+// Must match Engine/Rendergraph/motionblur.h MotionBlurPush (56 bytes).
 struct MotionBlurPush
 {
     uint hdrTextureIndex;
@@ -31,6 +31,7 @@ struct MotionBlurPush
                         // produces NO blur (the raw vectors must keep the
                         // jitter for SMAA T2x / DLSS reprojection)
     float2 tileScale; // tile-map texel count (xy): pixel -> tile point lookup
+    uint depthTextureIndex;
 };
 
 GPU_PUSH(MotionBlurPush, mp);
@@ -54,9 +55,19 @@ PSOut mainPS(PSIn IN)
     Texture2D motionTex = textures[NonUniformResourceIndex(mp.motionTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(mp.samplerIndex)];
 
+    // Reversed Z clears to zero. Never let a dilated terrain velocity
+    // pull dark foreground colors into the sky.
+    Texture2D depthTex = textures[NonUniformResourceIndex(mp.depthTextureIndex)];
+    int2 pixel = int2(IN.uv / mp.texelSize);
+    if (depthTex.Load(int3(pixel, 0)).r == 0.0f)
+    {
+        OUT.outColor = float4(SanitizeHdr(hdr.Load(int3(pixel, 0)).rgb), 1.0f);
+        return OUT;
+    }
+
     // TRUE velocity in UV (prevUV - currUV minus the temporal-jitter
     // component), scaled by the shutter strength.
-    float2 vUv = (motionTex.Sample(smp, IN.uv).rg - mp.jitterDelta)
+    float2 vUv = (motionTex.Load(int3(pixel, 0)).rg - mp.jitterDelta)
         * mp.velocityScale;
 
     // Guard: first frame / camera reset clamps huge reprojects in the
@@ -94,7 +105,7 @@ PSOut mainPS(PSIn IN)
     uint n = clamp(mp.sampleCount, 1, 32);
     if (lenPx < 0.5 || n == 1 || mp.maxRadiusPx <= 0.0f)
     {
-        OUT.outColor = float4(SanitizeHdr(hdr.Sample(smp, IN.uv).rgb), 1.0f);
+        OUT.outColor = float4(SanitizeHdr(hdr.Load(int3(pixel, 0)).rgb), 1.0f);
         return OUT;
     }
 
@@ -105,18 +116,26 @@ PSOut mainPS(PSIn IN)
     // Centered box gather, taps at (i + ign)/n - 0.5: the span stays
     // [-0.5, +0.5) around the pixel but the phase rotates per pixel, so
     // fast edges grain instead of banding at low tap counts.
-    float2 pix = floor(IN.uv / max(mp.texelSize, float2(1e-6, 1e-6)));
-    float ign = InterleavedGradientNoise(pix);
+    float ign = InterleavedGradientNoise(float2(pixel));
+    uint accepted = 0;
     float3 acc = float3(0.0, 0.0, 0.0);
     for (uint i = 0; i < 32; ++i)
     {
         if (i >= n)
             break;
         float t = (float(i) + ign) / float(n) - 0.5;
+        float2 tapUv = IN.uv + vClampedUv * t;
+        // Check all four texels that can contribute to the linear HDR tap.
+        // A point depth test alone still leaks sky at subpixel offsets.
+        if (any(depthTex.GatherRed(smp, tapUv) == 0.0f))
+            continue;
+        ++accepted;
         // Per-tap sanitize (bloom_down discipline): one +inf HDR texel
         // would poison the average written back into the RGBA16F chain.
-        acc += SanitizeHdr(hdr.Sample(smp, IN.uv + vClampedUv * t).rgb);
+        acc += SanitizeHdr(hdr.SampleLevel(smp, tapUv, 0).rgb);
     }
-    OUT.outColor = float4(acc / float(n), 1.0f);
+    if (accepted == 0)
+        acc = SanitizeHdr(hdr.Load(int3(pixel, 0)).rgb);
+    OUT.outColor = float4(acc / float(max(accepted, 1u)), 1.0f);
     return OUT;
 }
