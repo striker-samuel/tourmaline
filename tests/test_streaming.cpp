@@ -49,6 +49,7 @@ void TestBiomePalette() {
     island.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Snow", 0, 255},
                    {"Coastal lime", 68, 0}, {"Copper foothills", 240, 0},
                    {"Cedar belt", 0, 185}, {"Frost pine", 0, 255}};
+    island.foundation = {0, 1, 2};
     const EcotopeTable::Tile paint{{{6}, {255}}};
     auto bytes = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
     Check(EcotopeTable::DecodeRows(bytes, 1, 1) == island,
@@ -58,6 +59,40 @@ void TestBiomePalette() {
         restored = tile == paint;
     });
     Check(restored && decoded == island, "full decode retains biome paint");
+    auto obsolete = bytes;
+    obsolete[3] = '1';
+    obsolete.erase(obsolete.begin() + 13, obsolete.begin() + 16);
+    EcotopePaint index;
+    bool oldFormat = false;
+    try {
+        index.Load(obsolete, 1, 1);
+    } catch (const std::runtime_error&) {
+        oldFormat = true;
+    }
+    Check(oldFormat, "reject ECO1 without explicit source bindings");
+    EcotopeTable custom;
+    Check(custom.Valid() && custom.rows.empty(), "no engine-owned biome names");
+    custom.rows.emplace_back("Ash", 0, 255);
+    custom.foundation[2] = 0;
+    Check(custom.Valid(), "one biome can own a source component");
+    custom.rows.emplace_back("Ice", 0, 255);
+    EcotopeTable::Tile split{{{0}, {255}}, {{1}, {255}}, {{1}, {255}}, {{0}, {77}}};
+    const EcotopeTable::Tile empty;
+    auto packed = custom.Encode(2, 2, [&](unsigned i) -> const auto& {
+        return i == 3 ? split : empty;
+    });
+    Check(index.Load(packed, 2, 2) == custom && index.Sample(.1f, .1f).Total() == 0 &&
+              index.Sample(.5f, .5f) == split[0] && index.Sample(.8f, .5f) == split[1] &&
+              index.Sample(1, 1) == split[3] && index.Sample(-1, 0).Total() == 0,
+          "same blend retains distinct IDs and partial coverage across tile boundaries");
+    packed[15] = 2;
+    bool badBinding = false;
+    try {
+        index.Load(packed, 2, 2);
+    } catch (const std::runtime_error&) {
+        badBinding = true;
+    }
+    Check(badBinding, "reject a missing foundation row");
     const std::string longest(255, 'x');
     auto& row = island.rows.back();
     Check(row.SetName(longest) && !row.SetName(longest + "x") && row.Name() == longest,
@@ -68,7 +103,7 @@ void TestBiomePalette() {
     Check(!row.SetName("") && !row.SetName("bad\nname") &&
               !row.SetName(std::string_view("a\0b", 3)),
           "reject empty names, newlines and embedded nulls");
-    bytes.resize(14);
+    bytes.resize(18);
     bool rejected = false;
     try {
         EcotopeTable::DecodeRows(bytes, 1, 1);
@@ -90,12 +125,16 @@ void TestEcotopeCollections() {
     Check(spare.opacity >= 600 && spare.tail * 8 + 700 <= 1000, "reuse surplus tail budget");
     using namespace tour::worldchannels;
     using Kind = EcotopeCollections::Kind;
+    EcotopeTable table;
+    table.rows = {{"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0},
+                  {"Ash", 0, 0}, {"Ice", 0, 255}};
+    table.foundation = {1, 2, 0};
     const uint8_t mask[] = {0, 0, 255, 255};
     EcotopeTable::Tile paint{{{3, 4, 0, 0}, {128, 127, 0, 0}}};
-    Check(terraincook::ContributingRows(mask, paint) == 24, "both painted IDs, no base");
+    Check(terraincook::ContributingRows(mask, paint, table) == 24, "both painted IDs, no base");
     --paint[0].weight[0];
-    Check(terraincook::ContributingRows(mask, paint) == 28, "partial paint keeps base ID");
-    Check(terraincook::ContributingRows(mask, {}) == 4, "unpainted wetland");
+    Check(terraincook::ContributingRows(mask, paint, table) == 25, "partial paint keeps mapped row");
+    Check(terraincook::ContributingRows(mask, {}, table) == 1, "unpainted blue uses row zero");
 
     EcotopeCollections c;
     c.tiles.resize(64);

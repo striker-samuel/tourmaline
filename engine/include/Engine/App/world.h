@@ -69,7 +69,8 @@ struct TerrainSource {
     std::shared_ptr<WorldEffects> effects;
     std::shared_ptr<const SplinePlacementAsset> splinePlacement;
     std::shared_ptr<const worldchannels::EcotopeCollections> ecotopeCollections;
-    worldchannels::EcotopeTable ecotopes{}; // Default rows for legacy worlds without ECO1.
+    worldchannels::EcotopeTable ecotopes{};
+    worldchannels::EcotopePaint ecotopePaint{};
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::

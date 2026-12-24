@@ -10,6 +10,7 @@
 #include <bitset>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -105,11 +106,18 @@ struct EffectPalettes {
 
         if (map.contains("effectPalette"))
             result.global.push_back({readPalette(map.at("effectPalette")), MapEcotopes::Count});
+        std::array<std::optional<uint32_t>, MapEcotopes::Count> byMask{};
         for (const auto& [name, slot] : ecotopes.names) {
             const auto& key = map.at("ecotopes").at(name).at("assets");
             const auto& palette = map.at("assetPalettes").at(key.get<std::string>());
-            if (palette.contains("effectPalette"))
-                result.global.push_back({readPalette(palette.at("effectPalette")), slot});
+            if (palette.contains("effectPalette")) {
+                const auto id = readPalette(palette.at("effectPalette"));
+                if (byMask[slot] && *byMask[slot] != id)
+                    throw std::runtime_error("conflicting effect palettes on shared mask");
+                if (!byMask[slot])
+                    result.global.push_back({id, slot});
+                byMask[slot] = id;
+            }
         }
         if (!map.contains("effectTiles"))
             return result;

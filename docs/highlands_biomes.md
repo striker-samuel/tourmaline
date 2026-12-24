@@ -248,7 +248,7 @@ of wild plant ranges.
    and substrate masks to decide whether to plant anything. The four water
    palettes set deep colour and extinction separately from shallow colour and
    wave strength.
-2. The ECO1 rows are Meadow (0), Heath (1), Snow (2), Coastal lime (3),
+2. The ECO2 rows are Meadow (0), Heath (1), Snow (2), Coastal lime (3),
    Copper foothills (4), Cedar belt (5) and Frost pine (6). The last four
    crossfade in eighths at effective elevations of 180, 640, 1150 and
    2050 m. The cook perturbs Y by 85 times a multiscale noise field, so the

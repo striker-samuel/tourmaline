@@ -262,7 +262,10 @@ Each course widens into a level lake before dropping to the ocean.
 The tool sculpts the height tiles, excludes trees from the channels and
 paints meadow on the banks. Pass `--dry-valleys` to retain the original
 heightfield. Set [ecotope water colors](world_effects.md) on the source
-asset palettes to override the island defaults.
+asset palettes to override the island defaults. In the source `zones.json`,
+use `base`, `red`, `blue` or `altitude` for each ecotope's `mask`. Set
+`altitudeLine` on the altitude asset palette. Regenerate the paint and
+recook the terrain after updating the source.
 
 ```powershell
 python tools/forest_descent.py --base out/perf/SnowDescent --forest $project --out out/perf/ForestDescent --bin $bin
@@ -509,7 +512,7 @@ changes the last corrected ground-card mip. The alpha test stays at 0.38.
 
 For the scanned trees, place optional `canopyMix` lines in
 `terrain/ecotopes.placement` after the last `canopy` line. The first
-two values are an ECO1 row and a tint byte. Supply one integer weight
+two values are an ECO2 row and a tint byte. Supply one integer weight
 from 0 to 7 for each tree in declaration order. The reduced and
 octahedral meshes share the weight of the full tree. Each row must
 appear at most once, have a positive sum and only select trees whose

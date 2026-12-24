@@ -172,7 +172,7 @@ def mosaic_paint(path, blocks=32, side=256):
     rows = (("Meadow", 0, 0), ("Heath", 255, 0), ("Wetland", 0, 255),
             ("Copper ridge", 238, 0), ("Lime glade", 60, 16), ("Cedar hollow", 0, 241))
     with path.open("wb") as stream:
-        stream.write(struct.pack("<4sIIB", b"ECO1", blocks, side, len(rows)))
+        stream.write(struct.pack("<4sIIB3B", b"ECO2", blocks, side, len(rows), 0, 1, 2))
         for name, heath, wet in rows:
             stream.write(bytes([len(name)]) + name.encode("ascii") + bytes([heath, wet]))
         # Sample at mask resolution. Quantize the mix, not the coordinates.
@@ -226,7 +226,7 @@ def mosaic_rules(meshes, uri, *, canopy_rows="3 4 5"):
 
 
 def apply_ecotope_paint(path, attr, side=256):
-    """Apply ECO1 to the forest's BGR habitat map before sampling tree roots."""
+    """Apply indexed paint to the forest's BGR habitat map before sampling tree roots."""
     if not path.exists():
         return
     with path.open("rb") as stream:
@@ -237,13 +237,15 @@ def apply_ecotope_paint(path, attr, side=256):
             return data
 
         magic, blocks, width, count = struct.unpack("<4sIIB", take(13))
-        if (magic != b"ECO1" or not 3 <= count <= 32 or width != side or
+        if (magic != b"ECO2" or count > 32 or width != side or
                 attr.shape[:2] != (blocks * side, blocks * side)):
             raise ValueError(f"Ecotope table does not match terrain in {path}")
+        if any(i != 255 and i >= count for i in take(3)):
+            raise ValueError("Invalid source mask binding")
         palette = np.zeros((count, 2), "i")
         for i in range(count):
             length = take(1)[0]
-            if not 1 <= length <= 63:
+            if not length:
                 raise ValueError("Invalid ecotope row name")
             take(length).decode("utf-8")
             palette[i] = tuple(take(2))
@@ -305,15 +307,15 @@ hTileSize=625
 hRes=1024
 gBlock=156.25
 packing=rg16
-palette.ground.meadow=68733f,0.93
-palette.ground.heath=8b7854,0.84
-palette.ground.wetland=3d4c32,0.62
-palette.water.meadow=304442,0.86
-palette.water.heath=394540,0.8
-palette.water.wetland=263e40,0.95
-palette.shallows.meadow=827958,0.58
-palette.shallows.heath=907258,0.58
-palette.shallows.wetland=75634f,0.52
+palette.ground.base=68733f,0.93
+palette.ground.red=8b7854,0.84
+palette.ground.blue=3d4c32,0.62
+palette.water.base=304442,0.86
+palette.water.red=394540,0.8
+palette.water.blue=263e40,0.95
+palette.shallows.base=827958,0.58
+palette.shallows.red=907258,0.58
+palette.shallows.blue=75634f,0.52
 """,
     )
     # OpenCV writes BGRA. Height bytes occupy R and G in the source.

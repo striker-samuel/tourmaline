@@ -194,8 +194,9 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     const auto* palette = reader.Find(PakAssetKind::Terrain, worldchannels::EcotopeTable::Blob);
     if (palette) {
         try {
-            terrainSource.ecotopes = worldchannels::EcotopeTable::DecodeRows(
-                reader.Payload(*palette), nS, terrain::kMaskTileRes);
+            terrainSource.ecotopes = terrainSource.ecotopePaint.Load(
+                reader.Payload(*palette), nS, terrain::kMaskTileRes,
+                imagePin && imagePin->data() == reader.ImageData() ? imagePin : nullptr);
         } catch (const std::exception& e) {
             err = std::string("terrain/ecotopes: ") + e.what();
             return false;

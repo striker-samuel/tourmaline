@@ -40,15 +40,15 @@ the alpine flake graph.
     "stormExtinction": 0.00072, "windGain": 1.1, "heatPixels": 4.5
   },
   "ecotopes": {
-    "dune": { "mask": "heath", "assets": "sand" },
-    "summit": { "mask": "snow", "assets": "powder" }
+    "dune": { "mask": "red", "assets": "sand" },
+    "summit": { "mask": "altitude", "assets": "powder" }
   },
   "assetPalettes": {
     "sand": {
       "materials": {"water": "365f70,1.14", "shallows": "c0ad7b,1.05"}
     },
     "powder": {
-      "snowLine": 1650,
+      "altitudeLine": 1650,
       "materials": {"water": "3799b7,0.64", "shallows": "9bd5d3,0.92"},
       "procedurals": ["2f97f795ad0444cfaed093c4f3c38f89"]
     }
@@ -60,7 +60,7 @@ Each ecotope chooses an asset palette. Its optional `materials.water` row
 sets the deep color and extinction multiplier (0 to 4). The
 `materials.shallows` row sets bed color and wave amplitude (0 to 2).
 Colors use six hexadecimal sRGB digits. The shader blends in linear space
-using the painted meadow, heath and wetland weights at the water surface.
+using the painted base, red and blue weights at the water surface.
 The snow ecotope overlays either row by elevation using the same altitude
 band as terrain snow. An omitted snow row preserves the underlying blend.
 
@@ -242,7 +242,7 @@ The alpine graph fades falling snow from full at freezing to zero at
 graph increases flake size and rate and narrows the emitter around the
 camera. At full storm it stays below the 5000 flakes per second graph limit.
 
-The alpine weight fades in from 590 metres below the authored `snowLine`
+The alpine weight fades in from 590 metres below the authored `altitudeLine`
 to 45 metres above it. The terrain shader and rolling contacts share
 `terrain_snow.hlsli`. They allow powder on steeper sheltered slopes and
 leave sheer rock exposed. The terrain is the top of the snowpack. At full
@@ -318,8 +318,8 @@ meadow tile. Positions are signed world X and Z in metres. A camera at
 {
   "version": 2,
   "ecotopes": {
-    "field": { "mask": "meadow", "assets": "pasture" },
-    "dune": { "mask": "heath", "assets": "strand" }
+    "field": { "mask": "base", "assets": "pasture" },
+    "dune": { "mask": "red", "assets": "strand" }
   },
   "assetPalettes": {
     "pasture": {},

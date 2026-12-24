@@ -2178,7 +2178,7 @@ def populate(out, library, tools, lines, masks, waterways=True, *, roads=None,
     height = load_height(terrain)
     density, sand = masks
     effects = read(terrain / "world.effects")
-    snow_line = effects["assetPalettes"]["powder"]["snowLine"]
+    snow_line = effects["assetPalettes"]["powder"]["altitudeLine"]
     levels = build_surfaces(terrain, library / "sources", height, roads=roads,
                             grass_coverage_min=grass_coverage_min)
     from island_skirts import RockSkirts, placed_section

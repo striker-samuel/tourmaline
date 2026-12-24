@@ -76,7 +76,7 @@ def stage(out, tools, records, lines):
     from nvforest_scene import read
     terrain = out/"terrain"
     effects = read(terrain/"world.effects")
-    snow = effects.get("assetPalettes", {}).get("powder", {}).get("snowLine", 0.)
+    snow = effects.get("assetPalettes", {}).get("powder", {}).get("altitudeLine", 0.)
     bumps = .01*effects.get("snowBumpsCm", 0.) if snow > 0 else 0.
     height = load_height(terrain)
     poses = placements(records, lambda p: near_ground(height, p, bumps, effects.get("waterLevel", 29.)))

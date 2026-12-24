@@ -700,7 +700,7 @@ def stage(out, library, tools, roads, lines):
     terrain = out/"terrain"
     height = load_height(terrain)
     effects = read(terrain/"world.effects")
-    snow_line = effects.get("assetPalettes", {}).get("powder", {}).get("snowLine", 0.)
+    snow_line = effects.get("assetPalettes", {}).get("powder", {}).get("altitudeLine", 0.)
     bumps = .01*effects.get("snowBumpsCm", 0.) if snow_line > 0 else 0.
     sea = effects.get("waterLevel", 29.)
     folder = out/"content/models/Camp"

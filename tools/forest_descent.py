@@ -125,7 +125,8 @@ def paint(folder, route, *, waterways=True, scanned=False, roads=None, erosion=N
         strand = np.empty_like(canopy)
         heath_rows = np.asarray([row[1] for row in rows], dtype=np.int32)
     with (folder / "ecotopes.bin").open("wb") as stream:
-        stream.write(struct.pack("<4sIIB", b"ECO1", 40, 256, len(rows)))
+        # The island chooses Meadow, Heath and Snow for unpainted source masks.
+        stream.write(struct.pack("<4sIIB3B", b"ECO2", 40, 256, len(rows), 0, 1, 2))
         for name, heath, wet in rows:
             stream.write(bytes([len(name)]) + name.encode("ascii") + bytes([heath, wet]))
         for j in range(40):
@@ -383,10 +384,10 @@ def water_materials(zone):
     colours are sRGB and get decoded before the renderer blends habitats.
     """
     defaults = {
-        "snow": ("3799b7,0.64", "9bd5d3,0.92"),
-        "meadow": ("2c8085,0.84", "75aba0,0.91"),
-        "heath": ("365f70,1.14", "c0ad7b,1.05"),
-        "wetland": ("285561,1.28", "819770,0.83"),
+        "altitude": ("3799b7,0.64", "9bd5d3,0.92"),
+        "base": ("2c8085,0.84", "75aba0,0.91"),
+        "red": ("365f70,1.14", "c0ad7b,1.05"),
+        "blue": ("285561,1.28", "819770,0.83"),
     }
     for habitat in zone["ecotopes"].values():
         deep, shallows = defaults[habitat["mask"]]
@@ -416,10 +417,10 @@ def descent_weather(zone):
     # The forest catches shafts between trunks. Keep the sky visible
     # above the storm bank and preserve the horizon over open water.
     climate = {
-        "snow": (7, "heavyStorm", .18, .34),
-        "meadow": (20, "clear", 3.05, 1.10),
-        "heath": (37, "clear", .18, .47),
-        "wetland": (17, "clear", 1.25, .57),
+        "altitude": (7, "heavyStorm", .18, .34),
+        "base": (20, "clear", 3.05, 1.10),
+        "red": (37, "clear", .18, .47),
+        "blue": (17, "clear", 1.25, .57),
     }
     weather = dict(zone.get("weather", {}))
     weather.setdefault("stormExtinction", .00072)
@@ -438,9 +439,9 @@ def descent_weather(zone):
         # Wetland blue also paints the sea. Let mist build where the
         # green canopy channel closes over damp ground, leaving the
         # original coastal visibility intact on open water.
-        if row["mask"] == "wetland":
+        if row["mask"] == "blue":
             values.setdefault("openFogDensityScale", min(.28, values["fogDensityScale"]))
-        if row["mask"] == "meadow":
+        if row["mask"] == "base":
             # Thin the veil in clearings. Keep the direct sun component
             # as the canopy opens so shafts still read along the edge.
             values.setdefault("openFogDensityScale", min(.94, values["fogDensityScale"]))
@@ -476,11 +477,11 @@ def island_effect_palettes(zone, *, scanned_trees):
     for name, row in zone["ecotopes"].items():
         mask = row["mask"]
         assets = zone["assetPalettes"][row["assets"]]
-        if mask in ("snow", "meadow") and not authored_tiles:
+        if mask in ("altitude", "base") and not authored_tiles:
             tiles = zone.setdefault("effectTiles", {"size": 256, "blend": 16, "tiles": []})["tiles"]
             # Exposed ridge shoulders. Adjacent sheltered hollows retain
             # their ordinary flakes and streamers without surface spray.
-            if mask == "snow":
+            if mask == "altitude":
                 local = palette("ridge", "ridge_spindrift")
                 bands = (-27, -19)
             else:
@@ -489,9 +490,9 @@ def island_effect_palettes(zone, *, scanned_trees):
             tiles.extend({"x": -2, "z": z, "palette": local, "ecotope": name} for z in bands)
         if "effectPalette" in assets:
             continue
-        if mask == "meadow" and scanned_trees:
+        if mask == "base" and scanned_trees:
             assets["effectPalette"] = palette("copper", "autumn_leaves")
-        elif mask == "heath":
+        elif mask == "red":
             assets["effectPalette"] = palette("dune", "dune_drift")
 
 

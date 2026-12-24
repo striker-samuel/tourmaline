@@ -71,7 +71,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     map.tiles = false;
     map.tool = wm::Tool::Sculpt;
     brush = {};
-    brush.channels.first = 0;
+    brush.channels.first = doc->ecotopes.rows.empty() ? -1 : 0;
     picking = false;
     suppress = false;
     overlayChannel = previewMode = 0;
@@ -355,7 +355,7 @@ void Panel::ecotopeControls() {
         }
     };
     choose("Ecotope", c.first);
-    if (c.first >= 0) {
+    if (c.first >= 0 && c.first < int(rows.size()) && rows.size() > 1) {
         bool blending = c.second >= 0;
         if (ImGui::Checkbox("Blend rows", &blending)) {
             c.second = blending ? (c.first + 1) % int(rows.size()) : -1;
@@ -390,6 +390,28 @@ void Panel::ecotopeControls() {
             ImGui::PopID();
         }
         ImGui::EndTable();
+    }
+    if (!rows.empty() && ImGui::TreeNode("Source mask bindings")) {
+        ImGui::TextWrapped("Choose which biome contributes placement dependencies for "
+                           "each unpainted source component.");
+        const char* components[] = {"Base", "Red", "Blue"};
+        auto& bindings = doc->ecotopes.foundation;
+        for (unsigned k = 0; k < bindings.size(); ++k) {
+            auto& id = bindings[k];
+            const char* current = id == EcotopeTable::Unbound ? "None" : rows[id].Name();
+            if (ImGui::BeginCombo(components[k], current)) {
+                if (ImGui::Selectable("None", id == EcotopeTable::Unbound))
+                    id = EcotopeTable::Unbound;
+                for (unsigned j = 0; j < rows.size(); ++j) {
+                    ImGui::PushID(int(j));
+                    if (ImGui::Selectable(label(int(j)).c_str(), id == j))
+                        id = uint8_t(j);
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::TreePop();
     }
     ImGui::BeginDisabled(rows.size() >= EcotopeTable::Capacity);
     if (ImGui::Button("Add ecotope")) {
@@ -562,8 +584,8 @@ void Panel::resolutions() {
         const char* type = t.format == TextureFormat::RGBA8_UNorm ? "RGBA8"
                            : t.format == TextureFormat::RG8_UNorm ? "RG8"
                                                                   : "R8";
-        const char* lanes = textures.count == 1   ? "heath / density / wetland / coverage"
-                            : i == 0              ? "heath / wetland"
+        const char* lanes = textures.count == 1   ? "red / density / blue / coverage"
+                            : i == 0              ? "red / blue"
                             : textures.count == 2 ? "density / coverage"
                             : i == 1              ? "density"
                                                   : "coverage";

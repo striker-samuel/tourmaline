@@ -26,8 +26,13 @@ struct WorldPalette {
                                                            "ground",
                                                            "grass",
                                                            "simulation"};
-    // Legacy terrain.meta and graph tokens in Base, Red, Blue order.
-    static constexpr std::array<std::string_view, 3> keys{"meadow", "heath", "wetland"};
+    static constexpr std::array<std::string_view, 3> keys{"base", "red", "blue"};
+    static constexpr unsigned Channel(std::string_view token) {
+        for (unsigned i = 0; i < keys.size(); ++i)
+            if (token == keys[i])
+                return i;
+        return unsigned(keys.size());
+    }
     // Extinction and ripple multipliers, dry roughness, blade height (m).
     static constexpr std::array<float, 5> range{4.f, 2.f, 1.f, 2.f, 1.f};
     std::array<uint32_t, 16> words{0x405f561eu,
@@ -176,11 +181,11 @@ inline bool ParsePaletteRow(WorldPalette& out,
     if (dot == std::string_view::npos)
         return false;
     const auto b = std::find(P::banks.begin(), P::banks.end(), name.substr(0, dot));
-    const auto k = std::find(P::keys.begin(), P::keys.end(), name.substr(dot + 1));
-    if (b == P::banks.end() || k == P::keys.end())
+    const auto k = P::Channel(name.substr(dot + 1));
+    if (b == P::banks.end() || k == P::keys.size())
         return false;
     const auto bank = PaletteBank(b - P::banks.begin());
-    const auto key = PaletteKey(k - P::keys.begin());
+    const auto key = PaletteKey(k);
     const auto bit = 1u << P::Index(bank, key);
     if (seen & bit)
         return false;
