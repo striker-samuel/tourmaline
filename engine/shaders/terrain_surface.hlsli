@@ -104,6 +104,12 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
 {
     if (pcT.surfaceMode == 1u)
     {
+        // Dither dissolve replaces geometry scaling for the distance fade:
+        // the vertex shader packs the fade weight into crownArea.x, and the
+        // depth/gbuffer/lit passes discard the same pixels (GrassDither over
+        // the screen position) so a fading site dissolves without popping.
+        if (IN.crownArea.x < 1.f && GrassDither(IN.pos.xy) > IN.crownArea.x)
+            discard;
         TerrainSurface blade;
         blade.normal = normalize(IN.normal);
         blade.shadowNormal = blade.normal;

@@ -483,6 +483,10 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     fade *= growth*growth*(3.f-2.f*growth);
     if (paint.a < .5f || fade <= 0.f)
         return o;
+    // Carry the dissolve weight to the fragment shaders through crownArea
+    // (unused by the grass surface) so the depth, gbuffer and lit passes
+    // dither the site out identically instead of scaling its geometry.
+    o.crownArea.x = fade;
     float ticket = float(lane) + Random01(seed + 4u);
     bool sheltered = ticket >= sites * cover;
     // Reuse rejected sites without changing the existing plant, its
@@ -527,7 +531,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         sincos(6.2831853f*Random01(seed+2u),s,c);
         float3 across = normalize(cross(normal,float3(s,0,c)));
         float3 along = cross(across,normal);
-        float span = layer.shape.x * fade * lerp(.59f,1.19f,Random01(seed+12u));
+        float span = layer.shape.x * lerp(.59f,1.19f,Random01(seed+12u));
         float bend = layer.shape.z * lerp(.31f,1.14f,Random01(seed+32u+halfId));
         float longitudinal = end ? .5f : -.5f;
         float cant = .034f*(Random01(seed+16u)-.5f);
@@ -574,7 +578,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         }
         v.xz *= layer.shape.y;
         n.xz /= layer.shape.y;
-        float scale = layer.shape.x * fade * lerp(.75f,1.25f,Random01(seed+3u));
+        float scale = layer.shape.x * lerp(.75f,1.25f,Random01(seed+3u));
         scale *= (1.f-.34f*roadChip) * (1.f-.24f*rapid*deposit);
         // The large stones stand separately. These small sorted chips
         // anchor directly on the displaced triangles, including footprints.
@@ -649,15 +653,12 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
                        + marsh * float3(0.053f, 0.285f, 0.121f);
     float4 grass = WorldPaletteSample(pcT.frameUniforms, PALETTE_GRASS, PaletteWeights(paint.rb),
         float4(defaultTint,0.36f * meadow + 0.245f * heath + 0.57f * marsh));
-    float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation) * fade;
+    float height = grass.a * (0.56f + 0.83f * Random01(k + 3u) + 0.17f * variation);
     if (descent)
-        height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation) * fade;
-    // TODO(dither fade): the distance fade currently SHRINKS the blades to
-    // zero (a scaling/pop) and the old width ramp scaled them back up with
-    // distance. Keep the width stable for now; replace the shrink-to-zero
-    // with a screen-space dither dissolve (pack `fade` to the fragment and
-    // discard stochastically) instead of scaling the geometry.
-    float width = (0.012f + 0.011f * Random01(k + 7u)) * fade;
+        height = grass.a * (.86f + .34f * Random01(k + 3u) + .38f * variation);
+    // The distance fade no longer scales geometry: blades keep their full
+    // size and the fragment shaders dither them out via o.crownArea.x.
+    float width = (0.012f + 0.011f * Random01(k + 7u));
     if (descent)
         width = height * .075f;
     height *= layer.shape.x * vergeHeight;
@@ -735,7 +736,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             // Keep the basal fan legible against exposed soil. The stems
             // retain the same anchors and fade as the normal meadow cards.
             height = lerp(height, min(height * (seedHead ? 1.f : 1.54f),
-                                      (seedHead ? .39f : .25f) * fade), fescue);
+                                      (seedHead ? .39f : .25f)), fescue);
         }
         width = height * layer.shape.y * (group == 1u ? 1.28f : group == 3u ? .56f : .90f);
         // Preserve the scanned stem proportions. The short cell already
@@ -747,7 +748,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             // A short, narrow fan with the two sets of tips opening
             // in slightly different directions around the buried crown.
             variant = 1u;
-            height = grass.a * layer.shape.x * fade
+            height = grass.a * layer.shape.x
                    * (.132f+.074f*Random01(k+3u)+.038f*raised);
             width = height * layer.shape.y * (.64f+.25f*Random01(k+8u));
             lean += tangent * (.83f*(Random01(k+9u)-.5f));
@@ -772,7 +773,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             width *= lerp(1.f,.77f+.37f*ripeness+.13f*Random01(k+8u),rim);
             bool spray = blade == 1u && float(seed >> 24u) < rim*(13.3f+28.f*ripeness);
             variant = spray ? 3u*(seed & 1u) : variant;
-            height = spray ? min(1.32f*height,.40f*fade) : height;
+            height = spray ? min(1.32f*height,.40f) : height;
             width *= spray ? .83f : 1.f;
         }
         else
@@ -810,7 +811,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         height *= 1.f - .42f * flatten;
     }
     float2 offset = tip ? lean * height : tangent * (corner == 0 ? -width : width);
-    offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u)) * fade;
+    offset += lateral * (descent ? .18f : .025f + .051f * Random01(k + 9u));
     float3 local = float3(offset.x, tip ? height : -0.045f, offset.y);
     float cardHeight = tip ? 1.f : 0.f;
     float beachTuft = 0.f;

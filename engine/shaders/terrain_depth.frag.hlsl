@@ -7,7 +7,15 @@
 #include "terrain_coverage.hlsli"
 
 // The same VS and interpolated hole mask as Main, without any lighting.
-void mainPS([[vk::location(2)]] float2 detail : TEXCOORD2, [[vk::location(3)]] float4 color : COLOR1) {
+void mainPS(float4 pos : SV_Position,
+            [[vk::location(2)]] float2 detail : TEXCOORD2,
+            [[vk::location(3)]] float4 color : COLOR1,
+            [[vk::location(4)]] float2 crownArea : TEXCOORD3) {
+    // Dither dissolve (matches TerrainGroundSurface): the depth pass must
+    // discard the same pixels as the gbuffer/lit passes so a fading site's
+    // depth and colour disappear together.
+    if (pcT.surfaceMode == 1u && crownArea.x < 1.f && GrassDither(pos.xy) > crownArea.x)
+        discard;
     if (pcT.surfaceMode == 1u && color.a < 1.5f)
         ClipGrass(detail, true);
     else
