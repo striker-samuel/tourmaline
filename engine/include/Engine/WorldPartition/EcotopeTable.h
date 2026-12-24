@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -20,9 +21,29 @@ namespace tour::worldchannels {
 // Palette indices are stable append-only ordinals, independent of display names.
 // Surface weights address the three existing ground/grass/water/simulation keys.
 struct EcotopeRow {
-    std::string name;
+    static constexpr size_t MaxNameBytes = 255; // ECO1 stores a one-byte length.
     uint8_t heath = 0, wetland = 0;
+
+    EcotopeRow() = default;
+    EcotopeRow(std::string_view name, uint8_t h, uint8_t w) : heath(h), wetland(w) {
+        if (!SetName(name))
+            throw std::runtime_error("Invalid ecotope name");
+    }
+    const char* Name() const {
+        return name_;
+    }
+    bool SetName(std::string_view name) {
+        if (name.empty() || name.size() > MaxNameBytes ||
+            name.find_first_of("\0\r\n", 0, 3) != std::string_view::npos)
+            return false;
+        std::char_traits<char>::move(name_, name.data(), name.size());
+        std::fill(name_ + name.size(), name_ + sizeof(name_), '\0');
+        return true;
+    }
     bool operator==(const EcotopeRow&) const = default;
+
+  private:
+    char name_[MaxNameBytes + 1]{}; // The terminator is never serialized.
 };
 
 struct EcotopeMix {
@@ -114,8 +135,7 @@ struct EcotopeTable {
         if (rows.size() < 3 || rows.size() > Capacity)
             return false;
         for (const auto& r : rows)
-            if (r.name.empty() || r.name.size() > 63 || r.name.find('\0') != std::string::npos ||
-                r.name.find_first_of("\r\n") != std::string::npos || r.heath + r.wetland > 255)
+            if (!r.Name()[0] || r.heath + r.wetland > 255)
                 return false;
         return true;
     }
@@ -135,8 +155,9 @@ struct EcotopeTable {
         u32(side);
         out.push_back(uint8_t(rows.size()));
         for (const auto& row : rows) {
-            out.push_back(uint8_t(row.name.size()));
-            out.insert(out.end(), row.name.begin(), row.name.end());
+            const std::string_view name(row.Name());
+            out.push_back(uint8_t(name.size()));
+            out.insert(out.end(), name.begin(), name.end());
             out.push_back(row.heath);
             out.push_back(row.wetland);
         }
@@ -196,7 +217,7 @@ struct EcotopeTable {
         for (unsigned i = 0; i < count; ++i) {
             const unsigned length = byte();
             check(src.size() >= length);
-            std::string name(reinterpret_cast<const char*>(src.data()), length);
+            std::string_view name(reinterpret_cast<const char*>(src.data()), length);
             src = src.subspan(length);
             table.rows.push_back({name, byte(), byte()});
         }

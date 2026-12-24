@@ -30,6 +30,7 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
     using namespace worldchannels;
     if (!ImGui::TreeNode("World palette"))
         return;
+    constexpr const char* channels[] = {"Base", "Red", "Blue"};
     constexpr const char* names[] = {"Deep water", "Shallows", "Soil", "Grass", "Simulation"};
     constexpr const char* scalar[] = {
         "Absorption", "Ripple strength", "Dry roughness", "Blade height (m)"};
@@ -41,8 +42,8 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
         const auto& row = ecotopes.rows[i];
         const auto weights = WorldPalette::Weights(row.heath / 255.f, row.wetland / 255.f);
         ImGui::PushID(int(i));
-        if (ImGui::TreeNode("biome", "%s", row.name.c_str())) {
-            ImGui::Text("Meadow %.1f%%   Heath %.1f%%   Wetland %.1f%%",
+        if (ImGui::TreeNode("biome", "%s", row.Name())) {
+            ImGui::Text("Base %.1f%%   Red %.1f%%   Blue %.1f%%",
                         weights.x * 100.f, weights.y * 100.f, weights.z * 100.f);
             for (unsigned b = 0; b < palette.banks.size(); ++b) {
                 const auto bank = PaletteBank(b);
@@ -85,7 +86,7 @@ inline void DrawWorldPalette(worldchannels::WorldPalette& palette,
                 const auto key = PaletteKey(k);
                 auto v = palette.Get(bank, key);
                 ImGui::PushID(int(k));
-                ImGui::TextUnformatted(palette.keys[k].data());
+                ImGui::TextUnformatted(channels[k]);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Apply to all")) {
                     for (unsigned i = 0; i < palette.keys.size(); ++i)

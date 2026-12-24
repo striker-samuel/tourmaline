@@ -58,6 +58,16 @@ void TestBiomePalette() {
         restored = tile == paint;
     });
     Check(restored && decoded == island, "full decode retains biome paint");
+    const std::string longest(255, 'x');
+    auto& row = island.rows.back();
+    Check(row.SetName(longest) && !row.SetName(longest + "x") && row.Name() == longest,
+          "accept 255 name bytes and reject overflow without truncation");
+    const auto renamed = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
+    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island,
+          "round-trip a full-length biome name");
+    Check(!row.SetName("") && !row.SetName("bad\nname") &&
+              !row.SetName(std::string_view("a\0b", 3)),
+          "reject empty names, newlines and embedded nulls");
     bytes.resize(14);
     bool rejected = false;
     try {

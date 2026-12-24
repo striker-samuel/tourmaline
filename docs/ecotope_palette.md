@@ -36,7 +36,7 @@ persist with **Save source**. They are independent of stroke undo.
 `ecotopes.bin` contains the ECO1 table and painted tiles in row-major
 order. Its little-endian header holds the four magic bytes, tile count per
 axis and tile side as uint32, then the row count as a byte. A row is a
-byte-length UTF-8 name (1 to 63 bytes) followed by heath and wetland.
+byte-length UTF-8 name (1 to 255 bytes) followed by heath and wetland.
 Every tile starts with a uint32 texel count. Zero skips the tile.
 Nonempty tiles hold runs with uint32 length, four byte indices and four
 byte weights. The editor verifies the file before replacing it and refuses

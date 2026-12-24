@@ -13,11 +13,12 @@
 
 namespace tour::worldchannels {
 enum class PaletteBank : uint32_t { Water, Shallows, Ground, Grass, Simulation };
-enum class PaletteKey : uint32_t { Meadow, Heath, Wetland };
+// Shared mask components only. Biome names belong to EcotopeTable rows.
+enum class PaletteKey : uint32_t { Base, Red, Blue };
 
 // The RGB banks store sRGB bytes with a linear scalar in A. Simulation
 // stores four independent linear UNORM8 fields. No extra per-texel lanes.
-// The first three uint4 rows are keyed by ecotope. The last contains
+// The first three uint4 rows are keyed by mask component. The last contains
 // three simulation words and a mask of the banks the world overrides.
 struct WorldPalette {
     static constexpr std::array<std::string_view, 5> banks{"water",
@@ -25,6 +26,7 @@ struct WorldPalette {
                                                            "ground",
                                                            "grass",
                                                            "simulation"};
+    // Legacy terrain.meta and graph tokens in Base, Red, Blue order.
     static constexpr std::array<std::string_view, 3> keys{"meadow", "heath", "wetland"};
     // Extinction and ripple multipliers, dry roughness, blade height (m).
     static constexpr std::array<float, 5> range{4.f, 2.f, 1.f, 2.f, 1.f};
@@ -72,8 +74,8 @@ struct WorldPalette {
     }
     bool Varies(PaletteBank bank) const {
         return Enabled(bank) &&
-               (words[Index(bank, PaletteKey::Meadow)] != words[Index(bank, PaletteKey::Heath)] ||
-                words[Index(bank, PaletteKey::Meadow)] != words[Index(bank, PaletteKey::Wetland)]);
+               (words[Index(bank, PaletteKey::Base)] != words[Index(bank, PaletteKey::Red)] ||
+                words[Index(bank, PaletteKey::Base)] != words[Index(bank, PaletteKey::Blue)]);
     }
     // Values here are display RGB in [0,1] and a scalar in authored units.
     // The simulation bank uses [moisture, fertility, traction, warmth].
