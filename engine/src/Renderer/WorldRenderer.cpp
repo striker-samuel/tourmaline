@@ -9232,58 +9232,25 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, bool meterGate) {
             // distant object must not dictate the whole split range).
             float mn = 1e30f, mx = 0.0f;
             uint32_t bins[kSdsmBins] = {};
-            uint64_t total = 0;
             const auto* groups = reinterpret_cast<const SdsmGroupStats*>(m_pendingSdsmStats.data());
             for (uint32_t g = 0; g < kSdsmGroups; ++g) {
                 mn = std::min(mn, groups[g].minV);
                 mx = std::max(mx, groups[g].maxV);
                 for (uint32_t b = 0; b < kSdsmBins; ++b) {
                     bins[b] += groups[g].bins[b];
-                    total += groups[g].bins[b];
                 }
             }
-            if (total > 0 && mx > mn) {
-                // Percentile walk from both ends over the merged histogram.
-                // Bin edges mirror the shader: log2(viewZ) over
-                // [log2(zNear), log2(zFar)] -> 64 bins; the depth at the
-                // bin that crosses the tail threshold is the bound.
-                const float zNear = default_near_clip;
-                const float zFar = std::max(CascadeFar(), zNear * 2.0f);
-                const float logLo = std::log2(zNear);
-                const float logHi = std::log2(zFar);
-                const uint64_t tail = std::max<uint64_t>(1, total / 100);
-                auto depthAtBin = [&](uint32_t b) {
-                    return std::pow(2.0f,
-                                    logLo + (float(b) + 0.5f) / float(kSdsmBins) * (logHi - logLo));
-                };
-                uint64_t acc = 0;
-                float pctMin = mn;
-                for (uint32_t b = 0; b < kSdsmBins; ++b) {
-                    acc += bins[b];
-                    if (acc >= tail) {
-                        pctMin = depthAtBin(b);
-                        break;
-                    }
-                }
-                acc = 0;
-                float pctMax = mx;
-                for (uint32_t b = kSdsmBins; b-- > 0;) {
-                    acc += bins[b];
-                    if (acc >= tail) {
-                        pctMax = depthAtBin(b);
-                        break;
-                    }
-                }
-                if (pctMax > pctMin) {
-                    m_sdsmMin = mn;
-                    m_sdsmMax = mx;
-                    m_sdsmPctMin = pctMin;
-                    m_sdsmPctMax = pctMax;
-                    m_sdsmStatsValid = true;
-                    // The stats measured the frame that ran the stats
-                    // pass - one frame back at this cadence.
-                    m_sdsmMeasureFrame = m_frameCounter - 1;
-                }
+            const auto [pctMin, pctMax] = smvk::SdsmPercentileRange(
+                bins, default_near_clip, std::max(CascadeFar(), default_near_clip * 2.0f));
+            // Replace even a previous valid result on sky-only frames so
+            // shadow culling cannot keep using a stale foreground depth.
+            m_sdsmStatsValid = pctMax > pctMin;
+            if (m_sdsmStatsValid) {
+                m_sdsmMin = mn;
+                m_sdsmMax = mx;
+                m_sdsmPctMin = pctMin;
+                m_sdsmPctMax = pctMax;
+                m_sdsmMeasureFrame = m_frameCounter - 1;
             }
         }
     }

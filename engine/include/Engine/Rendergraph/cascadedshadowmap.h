@@ -75,6 +75,37 @@ inline Extent2D CascadedShadowAtlasExtent(uint32_t cascadeRes, uint32_t count) {
     return {cascadeRes * cols, cascadeRes * rows};
 }
 
+// Match sdsm_stats.cs.hlsl. Use the outer edges of the percentile bins:
+// flat ground can occupy one bin and distant terrain saturates the last one.
+// An empty histogram has no usable receiver range.
+template <size_t N>
+inline std::pair<float, float> SdsmPercentileRange(const uint32_t (&bins)[N],
+                                                   float nearClip,
+                                                   float farClip) {
+    uint64_t total = 0;
+    for (uint32_t count : bins)
+        total += count;
+    if (!total)
+        return {0.0f, 0.0f};
+
+    const uint64_t tail = (std::max)(uint64_t{1}, total / 100);
+    size_t lo = 0, hi = N;
+    uint64_t left = tail, right = tail;
+    while (left > bins[lo])
+        left -= bins[lo++];
+    while (right > bins[hi - 1])
+        right -= bins[--hi];
+
+    auto edge = [&](size_t i) {
+        if (i == 0)
+            return nearClip;
+        if (i == N)
+            return farClip;
+        return nearClip * std::pow(farClip / nearClip, float(i) / float(N));
+    };
+    return {edge(lo), edge(hi)};
+}
+
 // Practical split scheme (lambda blend of log & linear), splits[0] = near,
 // splits[count] = far.
 inline std::vector<float> ComputeCascadeSplits(float nearClip,

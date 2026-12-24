@@ -65,5 +65,24 @@ int main() {
                 Near(fallback[i], fixed[i], "fixed CSM unchanged");
         }
     }
+    uint32_t bins[64] = {};
+    auto range = [&] { return smvk::SdsmPercentileRange(bins, 0.01f, 240.0f); };
+    bins[63] = 1000;
+    const auto distant = range();
+    Near(distant.second, 240.0f, "saturated terrain reaches shadow cap");
+    Near(float(distant.first < distant.second), 1.0f, "saturated range usable");
+
+    bins[63] = 0;
+    Near(range().second, 0.0f, "sky invalidates previous terrain depth");
+    bins[32] = 1000;
+    const auto flat = range();
+    Near(flat.first, std::sqrt(2.4f), "flat ground lower edge");
+    Near(flat.second, flat.first * std::pow(24000.0f, 1.0f / 64), "flat ground upper edge");
+    bins[0] = bins[63] = 1;
+    Near(range().first, flat.first, "ignore sparse near samples");
+    Near(range().second, flat.second, "ignore sparse distant samples");
+    bins[0] = bins[63] = 10;
+    Near(range().first, 0.01f, "near percentile at threshold");
+    Near(range().second, 240.0f, "far percentile at threshold");
     return failures ? 1 : 0;
 }
