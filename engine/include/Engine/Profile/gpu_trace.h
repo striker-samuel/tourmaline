@@ -23,7 +23,7 @@ class GpuTrace {
     enum Lane { Frame, Main, Shadows, Reflections, Volumetrics, Depth, Culling, GI, Post, Other, LaneCount };
     struct Pass {
         std::string name;
-        float ms;
+        double ms;
         Lane lane;
     };
     using Sample = std::array<float, LaneCount>;
@@ -42,8 +42,10 @@ class GpuTrace {
 
     std::span<const Pass> SelectedPasses() const;
 
+    std::vector<Pass> GroupedPasses(bool slowestFirst) const;
+
     // Called between NewFrame and AddPass on the host's ImGui context.
-    void Draw(bool interactive, bool sidebarOpen);
+    void Draw(bool interactive);
 
   private:
     struct Ring {

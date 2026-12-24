@@ -114,6 +114,25 @@ void TestGpuTraceDetails() {
           "trace.clear-reused-slot");
 }
 
+void TestGroupedPasses() {
+    Trace trace;
+    const smvk::GpuPassTiming passes[] = {{"SSR", .006, true},
+                                          {"SSRBlur", .01, true},
+                                          {"SSR", .006, true},
+                                          {"Main", .02, true},
+                                          {"SSR", 1, false}};
+    trace.Push({1, passes});
+    const auto rows = trace.GroupedPasses(false);
+    Check(rows.size() == 3 && rows[0].name == "SSR" && rows[0].lane == Trace::Reflections &&
+              std::abs(rows[0].ms - .012) < 1e-9 && rows[1].name == "SSRBlur" &&
+              rows[2].name == "Main",
+          "trace.group-before-rounding-in-first-seen-order");
+    const auto sorted = trace.GroupedPasses(true);
+    Check(sorted.size() == 3 && sorted[0].name == "Main" && sorted[1].name == "SSR" &&
+              sorted[2].name == "SSRBlur",
+          "trace.sort-by-unrounded-total");
+}
+
 void TestGpuTraceFreeze() {
     Trace trace;
     trace.Push({18, {}});
@@ -146,7 +165,7 @@ void TestGpuTraceUi() {
     trace.Push({8, passes});
     const auto draw = [&](bool interactive) {
         ImGui::NewFrame();
-        trace.Draw(interactive, false);
+        trace.Draw(interactive);
         ImGui::Render();
     };
     draw(false);
@@ -160,15 +179,15 @@ void TestGpuTraceUi() {
         io.AddMouseButtonEvent(0, false);
         draw(true);
     };
-    // At default DPI the panel ends 10 px from the bottom right corner.
-    click(936, 574);
+    // At default DPI the panel ends 10 px from the bottom left corner.
+    click(272, 574);
     Check(trace.Held() && trace.Index() == Newest - 1, "trace.peak-button");
-    click(985, 574);
+    click(321, 574);
     Check(!trace.Held(), "trace.live-button");
-    click(910, 500);
+    click(246, 500);
     Check(trace.Held() && trace.Index() == Newest - 1, "trace.scrub");
     const int compactVertices = ImGui::GetDrawData()->TotalVtxCount;
-    click(880, 574);
+    click(216, 574);
     draw(true);
     Check(ImGui::GetDrawData()->TotalVtxCount > compactVertices, "trace.draw-pass-list");
     ImGui::DestroyContext();
@@ -266,6 +285,7 @@ int main() {
     TestReEnableResets();
     TestGpuTracePasses();
     TestGpuTraceDetails();
+    TestGroupedPasses();
     TestGpuTraceFreeze();
     TestGpuTraceUi();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
