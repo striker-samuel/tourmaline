@@ -191,6 +191,9 @@ $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every op
   beds — d'Eon transmission SSS, Kajiya-Kay hair, Fresnel+wave water;
   sun/sky shaded like the POM view, deliberately first-cut, owner
   develops further).
+- `TOURMALINE_DEBUGVIEW=depth` shows logarithmic reverse-Z depth in grayscale.
+  Near surfaces appear bright and clear pixels are black. MSAA uses the
+  single-sample prepass, so objects drawn only in Main can be absent.
 - Image clipping: `clipping|clipdark|clipbright` — IMAGE-LEVEL
   diagnostics in the tonemap pass (the FINAL mapped+graded image is
   annotated after exposure/bloom/tonemap/LUT; BLUE = display-encoded

@@ -624,6 +624,7 @@ enum class ViewMode : int {
     // scene-side gates treat them as Lit (IsPlacementIdView).
     Ecotopes = 40, // placement_ecotope_debug (prototype palette)
     RandomId = 41, // placement_randid_debug (stableLow hash)
+    Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
 };
 
 // The diffuse SSGI debug views (see the ViewMode block): rendered by
@@ -654,7 +655,7 @@ enum class ViewMode : int {
 }
 
 // The tonemap pass's debugView push value for a view (0 = the normal
-// composite; 1 = motion vectors — see tonemap.frag.hlsl's branches).
+// composite, 5 reserved for linear capture in tonemap.frag.hlsl).
 [[nodiscard]] inline uint32_t TonemapDebugViewId(ViewMode v) {
     switch (v) {
     case ViewMode::MotionVectors:
@@ -665,6 +666,8 @@ enum class ViewMode : int {
         return 3u;
     case ViewMode::ClippingHighlights:
         return 4u;
+    case ViewMode::Depth:
+        return 6u;
     default:
         return 0u;
     }

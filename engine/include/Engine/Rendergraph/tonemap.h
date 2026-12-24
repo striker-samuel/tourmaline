@@ -49,8 +49,8 @@ struct TonemapPush {
     uint32_t tonemapMode = 1;                // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint32_t bloomTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
     float bloomIntensity = 0.0f;
-    uint32_t debugView = 0;                   // 0=scene, 1=motion vectors (motionTextureIndex)
-    uint32_t motionTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
+    uint32_t debugView = 0;                   // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth
+    uint32_t debugTextureIndex = UINT32_MAX; // UINT32_MAX = disabled
     float motionDebugScale = 16.0f;           // velocity amplification for debugView 1
     uint32_t gammaEncode =
         0; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
@@ -90,7 +90,7 @@ struct TonemapPush {
     float displayBlueGain = 1.0f;
     float displayBrightness = 1.0f;
     uint32_t displayTestPattern = 0; // 0=scene, 1=calibration bars
-    // debugView 1 only: the nearest/clamp sampler for the motion texture
+    // Nearest/clamp sampler for motion and depth debug views
     // (a velocity buffer must be point-sampled, not linearly filtered) and
     // the motion image's size in texels (to scale UV-delta vectors to
     // screen pixels for a readable magnitude ramp).
@@ -248,13 +248,12 @@ struct Tonemapper {
     // Emits the HDR -> swapchain pass with recording. Captures only copyable
     // handles/indices, so the pass is safe once this call returns.
     // bloomView may be empty (or bloomBindless UINT32_MAX) to disable bloom.
-    // debugView 1 samples motionView/motionBindless instead of compositing
-    // the scene (motion vector debug visualization). debugView 2..4 are the
+    // Modes 1 (motion) and 6 (depth) replace the scene with the supplied
+    // debug texture. Modes 2..4 are the
     // CLIPPING views: the scene composites NORMALLY (exposure/bloom/
     // tonemap/LUT all live) and the final mapped color is annotated —
     // 2 = combined (blue shadows + red highlights), 3 = shadows only,
-    // 4 = highlights only; the thresholds ride the desc. Modes 2..4 need
-    // NO motion texture (only mode 1 validates against it).
+    // 4 = highlights only; the thresholds ride the desc.
     // gammaEncodeOutput: set when the color targets are NOT hardware-sRGB
     // (the SMAA ldr intermediate, or a non-sRGB surface fallback) - the
     // shader then writes sRGB-encoded bytes itself.
@@ -290,8 +289,8 @@ struct Tonemapper {
                                Extent2D swapExtent,
                                const TonemapDesc& overrideDesc,
                                const char* name = nullptr,
-                               LogicalImageViewHandle motionView = {},
-                               uint32_t motionBindlessIndex = UINT32_MAX,
+                               LogicalImageViewHandle debugTextureView = {},
+                               uint32_t debugBindlessIndex = UINT32_MAX,
                                uint32_t debugView = 0,
                                float motionDebugScale = 16.0f,
                                LogicalImageViewHandle aoView = {},
@@ -315,12 +314,10 @@ struct Tonemapper {
 
         const bool bloomOn =
             !bloomView.empty() && bloomBindlessIndex != UINT32_MAX && bloomIntensity > 0.0f;
-        // Mode-specific validation: ONLY the motion view (1) needs a motion
-        // texture. The clipping views (2..4) annotate the normal composite
-        // and must stay armed without one (the old any-nonzero-mode check
-        // silently disabled them whenever motion vectors were absent).
-        const bool motionDebugOn =
-            debugView == 1 && !motionView.empty() && motionBindlessIndex != UINT32_MAX;
+        // Motion and depth share one slot. Clipping and linear capture need no extra image.
+        const bool needsDebugTexture = debugView == 1u || debugView == 6u;
+        const bool hasDebugTexture =
+            needsDebugTexture && !debugTextureView.empty() && debugBindlessIndex != UINT32_MAX;
         const bool aoOn = !aoView.empty() && aoBindlessIndex != UINT32_MAX && aoIntensity > 0.0f;
         TonemapPush push{};
         push.hdrTextureIndex = hdrBindlessIndex;
@@ -339,11 +336,8 @@ struct Tonemapper {
         push.sunUv = overrideDesc.sunUv;
         push.lensFlareTextureIndex = flareOn ? lensFlareTextureIndex : UINT32_MAX;
         push.lensFlareIntensity = flareOn ? overrideDesc.lensFlareIntensity : 0.0f;
-        // Mode 1 without a valid motion texture falls back to the scene
-        // (the old any-mode safety, narrowed to the mode that needs it);
-        // the clipping views (2..4) pass through unconditionally.
-        push.debugView = (debugView == 1u && !motionDebugOn) ? 0u : debugView;
-        push.motionTextureIndex = motionDebugOn ? motionBindlessIndex : UINT32_MAX;
+        push.debugView = needsDebugTexture && !hasDebugTexture ? 0u : debugView;
+        push.debugTextureIndex = hasDebugTexture ? debugBindlessIndex : UINT32_MAX;
         push.motionDebugScale = motionDebugScale;
         push.gammaEncode = gammaEncodeOutput ? 1u : 0u;
         push.aoTextureIndex = aoOn ? aoBindlessIndex : UINT32_MAX;
@@ -366,12 +360,12 @@ struct Tonemapper {
         push.displayTestPattern = overrideDesc.displayTestPattern ? 1u : 0u;
 
         std::vector<LogicalImageViewHandle> inputs;
-        inputs.reserve((bloomOn ? 1 : 0) + (motionDebugOn ? 1 : 0) + (aoOn ? 1 : 0) + 1);
+        inputs.reserve((bloomOn ? 1 : 0) + (hasDebugTexture ? 1 : 0) + (aoOn ? 1 : 0) + 1);
         inputs.push_back(hdrView);
         if (bloomOn)
             inputs.push_back(bloomView);
-        if (motionDebugOn)
-            inputs.push_back(motionView);
+        if (hasDebugTexture)
+            inputs.push_back(debugTextureView);
         if (aoOn)
             inputs.push_back(aoView);
 
@@ -401,8 +395,8 @@ struct Tonemapper {
                                std::span<const LogicalImageViewHandle> swapViews,
                                Extent2D swapExtent,
                                const char* name = nullptr,
-                               LogicalImageViewHandle motionView = {},
-                               uint32_t motionBindlessIndex = UINT32_MAX,
+                               LogicalImageViewHandle debugTextureView = {},
+                               uint32_t debugBindlessIndex = UINT32_MAX,
                                uint32_t debugView = 0,
                                float motionDebugScale = 16.0f,
                                LogicalImageViewHandle aoView = {},
@@ -427,8 +421,8 @@ struct Tonemapper {
                               swapExtent,
                               desc,
                               name,
-                              motionView,
-                              motionBindlessIndex,
+                              debugTextureView,
+                              debugBindlessIndex,
                               debugView,
                               motionDebugScale,
                               aoView,

@@ -1729,6 +1729,8 @@ bool WorldRenderer::onAttach() {
         // twin for headless runs).
         else if (dv == "motion" || dv == "motionvectors" || dv == "motion_vectors")
             m_debugView = ViewMode::MotionVectors;
+        else if (dv == "depth")
+            m_debugView = ViewMode::Depth;
         // Diffuse SSGI views (the compose's debugView push — the
         // chain must be enabled, TOURMALINE_SSGI=1, or the view
         // silently shows Lit).
@@ -8982,13 +8984,9 @@ bool WorldRenderer::ExposureMeteringActive() const {
     // lit HDR the same way, so any active mode freezes adaptation at
     // the pre-switch value too; turning the view/mode off resumes
     // adapting from the held exposure.
-    // The clipping views are EXCLUDED: they annotate the real scene
-    // image (the tonemap's debug branch), so adaptation must keep
-    // running — freezing it would change the image being inspected.
-    // The motion view likewise renders through the tonemap's debug branch
-    // and must not change the scene being inspected.
-    if (m_debugView != ViewMode::Lit && !IsClippingDebugView(m_debugView) &&
-        m_debugView != ViewMode::MotionVectors && !IsPlacementIdView(m_debugView))
+    // Tonemap diagnostics leave Main's lit output intact.
+    if (m_debugView != ViewMode::Lit && TonemapDebugViewId(m_debugView) == 0u &&
+        !IsPlacementIdView(m_debugView))
         return false;
 #if defined(DS_DEBUG_VIZ)
     if (m_dsDebugMode != DsDebugViz::Off)
@@ -9013,14 +9011,9 @@ bool WorldRenderer::DebugVisualizationActive() const {
     // effects must stay off their readout exactly like the flat
     // views'); their LIT-PATH inputs stay live via
     // FlatDebugViewActive (see its header note).
-    // The clipping views AND the motion-vector view are EXCLUDED: they
-    // inspect the FINAL image in the tonemap pass — SSR, volumetric fog,
-    // bloom and friends must stay live or the view would inspect a
-    // different image than the player sees (the IsSsgiDiffuseDebugView
-    // precedent). The motion view replaces the tonemap's pixels rather
-    // than Main's lit fragment path, so the lit path must stay live too.
-    if (m_debugView != ViewMode::Lit && !IsClippingDebugView(m_debugView) &&
-        m_debugView != ViewMode::MotionVectors && !IsPlacementIdView(m_debugView))
+    // Tonemap diagnostics leave Main's lit output intact.
+    if (m_debugView != ViewMode::Lit && TonemapDebugViewId(m_debugView) == 0u &&
+        !IsPlacementIdView(m_debugView))
         return true;
     if (m_giDebug != 0)
         return true;
@@ -20240,7 +20233,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          m_debugView == ViewMode::DdgiBakedOnly ||
          m_debugView == ViewMode::ScreenSpaceProbesIrradiance ||
          m_debugView == ViewMode::ScreenSpaceProbesProbes ||
-         m_debugView == ViewMode::MotionVectors || DebugFsForView(m_debugView).has_value() ||
+         m_debugView == ViewMode::MotionVectors || m_debugView == ViewMode::Depth ||
+         DebugFsForView(m_debugView).has_value() ||
          IsSsgiDiffuseDebugView(m_debugView) || IsPlacementIdView(m_debugView)) &&
         gpuSceneGiReady;
     // KD diagnostic: the full raster-mode breakdown (the temporal gate
@@ -27897,11 +27891,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             bloomBindless = m_viewportResources.bloom.MipBindless(0);
             bloomIntensity = m_viewportResources.bloom.desc.intensity;
         }
-        smvk::LogicalImageViewHandle motionView{};
-        uint32_t motionBindless = UINT32_MAX;
-        if (m_passes.motionVectors && m_viewportResources.motionVectors.Valid()) {
-            motionView = m_viewportResources.motionVectors.target.logicalView;
-            motionBindless = m_viewportResources.motionVectors.target.bindlessIndex;
+        smvk::LogicalImageViewHandle debugTextureView{};
+        uint32_t debugBindless = UINT32_MAX;
+        if (m_debugView == ViewMode::Depth) {
+            debugTextureView = m_viewportResources.renderDepth.logicalView;
+            debugBindless = m_viewportResources.renderDepth.bindlessIndex;
+        } else if (m_passes.motionVectors && m_viewportResources.motionVectors.Valid()) {
+            debugTextureView = m_viewportResources.motionVectors.target.logicalView;
+            debugBindless = m_viewportResources.motionVectors.target.bindlessIndex;
         }
         const std::array<smvk::LogicalImageViewHandle, 1> smaaTargets{
             {m_viewportResources.smaa.ldr.logicalView}};
@@ -27971,9 +27968,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // harmless zeros for every other mode).
         tonemapDesc.shadowClipThreshold = m_shadowClipThreshold;
         tonemapDesc.highlightClipThreshold = m_highlightClipThreshold;
-        // The tonemap's debug branch id: 1 = motion vectors (the old
-        // overlay, reclassified), 2..4 = the clipping views (both ride
-        // the same push word; see TonemapDebugViewId).
         const uint32_t tonemapDebugView = TonemapDebugViewId(m_debugView);
         // Layer write: confined to the element's rect (Load preserves
         // sibling layers for sub-rects; full-swap keeps Clear).
@@ -27992,13 +27986,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             outExtent,
             tonemapDesc,
             "Tonemap",
-            motionView,
-            motionBindless,
-            // The tonemap's DEBUG VIEW id (1 = the motion vectors —
-            // the old m_showMotionDebug overlay, reclassified — which
-            // replaces the scene composite; 2..4 = the clipping views,
-            // which annotate the normal composite; see
-            // TonemapDebugViewId).
+            debugTextureView,
+            debugBindless,
             tonemapDebugView,
             m_motionDebugScale,
             {},
@@ -28030,8 +28019,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 outExtent,
                 tonemapDesc,
                 "TonemapCapture",
-                motionView,
-                motionBindless,
+                debugTextureView,
+                debugBindless,
                 // Mode 5 copies linear scene radiance into the float target.
                 m_captureLinear ? 5u : tonemapDebugView,
                 m_motionDebugScale,
