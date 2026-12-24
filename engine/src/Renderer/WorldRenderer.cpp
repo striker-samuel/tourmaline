@@ -575,10 +575,10 @@ bool WorldRenderer::ReloadBuilderShaders() {
         // A builder VS swap (placement_instanced in particular) can leave the
         // procedural debug twins caching the retired module. Rebuild lazily
         // next frame (the twins are only armed when a debug view is active).
-        m_placementDebugPrograms.fill({});
-        m_meshParticleDebugPrograms.fill({});
-        m_placementWireProgram = {};
-        m_meshParticleWireProgram = {};
+        m_placementDebugPrograms.fill(smvk::ShaderProgram());
+        m_meshParticleDebugPrograms.fill(smvk::ShaderProgram());
+        m_placementWireProgram = smvk::ShaderProgram();
+        m_meshParticleWireProgram = smvk::ShaderProgram();
     }
     if (moved == 0) {
         // Every builder read failed (a broken tree): all of them kept

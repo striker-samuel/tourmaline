@@ -2748,7 +2748,7 @@ struct PlacementWorldRuntime {
                 rg.FreeBuffer(f.heightsL);
         }
         ground.clear();
-        groundProgram = {};
+        groundProgram = smvk::ShaderProgram();
         groundModule = {};
         shadowBatches.clear();
         shadowProgram = smvk::ShaderProgram();
