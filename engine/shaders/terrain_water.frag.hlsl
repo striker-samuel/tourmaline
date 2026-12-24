@@ -6,6 +6,7 @@
 #define TERRAIN_WATER_PIXEL
 #include "light.hlsli"
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "environment.hlsli"
 #include "shadows.hlsli"
 #include "terrain_push.hlsli"
@@ -211,6 +212,14 @@ float4 WaterMirror(uint slot, float2 uv, float2 stride, float2 across)
     return sum * (1.0f / 16.0f);
 }
 
+// Use the displaced triangle for geometry and the wave slope for shading.
+float3 WaterGeometryNormal(float3 p, float3 toEye)
+{
+    float3 n = cross(ddx(p), ddy(p));
+    n *= rsqrt(max(dot(n, n), 1.e-20f));
+    return dot(n, toEye) < 0.f ? -n : n;
+}
+
 [earlydepthstencil]
 float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_Target2) : SV_Target0
 {
@@ -347,6 +356,10 @@ float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec 
         // A translucent face shows through breaks in the thin white cap.
         float3 tint = (input.flow.rgb * float3(.55f,.59f,.61f) * rim +
                        float3(.021f,.081f,.098f) * (.73f+.41f*crest+.67f*froth.bubbles+.25f*froth.fine) * green) / max(.001f, rim + green);
+        float3 debugColor;
+        if (DebugSurfaceColor(frame.surfaceDebugView, tint, WaterGeometryNormal(P, V),
+                              normal, frame.exposure, debugColor))
+            return float4(debugColor, saturate(alpha));
         return float4(SanitizeHdr(lerp(tint * light, fogHdr, fog)), saturate(alpha));
     }
     // Ribbon corners can lie hundreds of metres inland. Sample at the
@@ -673,6 +686,10 @@ float4 mainPS(WaterIn input, out float4 aoTerm : SV_Target1, out float4 envSpec 
         float back = max(0.f,.086f - dot(N,V));
         N = normalize(N + fall * min(back,.95f) * V);
     }
+    float3 debugColor;
+    if (DebugSurfaceColor(frame.surfaceDebugView, deep.rgb, WaterGeometryNormal(P, V),
+                          N, frame.exposure, debugColor))
+        return float4(debugColor, 1.f);
     float3 R = reflect(-V, N);
 
     // The projected wave variance goes into the microfacet lobe as detail

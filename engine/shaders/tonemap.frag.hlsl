@@ -378,7 +378,8 @@ PSOut mainPS(PSIn IN)
 
     // Optical artifacts belong in linear HDR, not on the graded SDR/UI.
     // The same bloom input/barrier is reused; no extra render target or pass.
-    if (tp.debugView == 0u && tp.displayTestPattern == 0u &&
+    if ((tp.debugView == 0u || (tp.debugView >= 2u && tp.debugView <= 4u)) &&
+        tp.displayTestPattern == 0u &&
         hdrIdx < 100000u && tp.bloomTextureIndex < 100000u && tp.lensFlareTextureIndex < 100000u &&
         tp.lensFlareIntensity > 0.0f)
     {

@@ -33,7 +33,6 @@
 #include <glm/glm.hpp>
 
 #include <Engine/App/RunConfig.h>
-#include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/App/app.h>
 #include <Engine/App/keybindings.h>
 #include <Engine/App/snapshot_sequence.h>
@@ -45,6 +44,7 @@
 #include <Engine/GI/cubemap_volume.h>
 #include <Engine/GI/lightmap.h>
 #include <Engine/GI/regular_volume.h>
+#include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/Memory/arena_flat_array.h>
 #include <Engine/Memory/linear_vector.h>
 #include <Engine/Placement/placement_gpu.h>
@@ -52,6 +52,7 @@
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/DebugDraw.h>
 #include <Engine/Renderer/DebugDrawChannel.h>
+#include <Engine/Renderer/ExposureHistory.h>
 #include <Engine/Renderer/ShapeScene.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Renderer/WorldRendererSettings.h>
@@ -627,10 +628,16 @@ enum class ViewMode : int {
     Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
 };
 
-// The diffuse SSGI debug views (see the ViewMode block): rendered by
-// the SSGI compose's debugView push, not a fragment swap — these views
-// need the post-fx chain LIVE, so DebugVisualizationActive excludes
-// them (the flat-FS views replace the scene; these annotate it).
+// GPU Scene palette IDs shared by task/mesh and indexed raster.
+[[nodiscard]] inline uint32_t ScenePaletteMode(ViewMode v, int meshletMode) {
+    if (v == ViewMode::Lods)
+        return 2u;
+    if (v != ViewMode::Meshlets)
+        return 0u;
+    return meshletMode == 1 ? 3u : (meshletMode == 2 ? 4u : 1u);
+}
+
+// SSGI needs lit inputs, but suppresses composites over its readout.
 [[nodiscard]] inline bool IsSsgiDiffuseDebugView(ViewMode v) {
     switch (v) {
     case ViewMode::SsgiConfidence:
@@ -702,11 +709,8 @@ enum class ViewMode : int {
 }
 
 // ---------------------------------------------------------------------------
-// Flat shading debug-view FS slots (one FS per view; ViewMode above): the
-// program PAIRS key on this — the direct twin (default.vert + FS) rides the
-// direct fallback leg (unfilterable / shader-LOD-far instances; the whole leg
-// only when the pass config kills the filter or setup latched it off), the filtered twin
-// (gfxfiltered.vert + FS, built via GfxRenderer::FilteredProgramWith) rides the GPU-driven leg
+// Flat shading views share a fragment module across direct, GPU Scene
+// indexed, task/mesh and procedural draws. Each keeps its native vertex path
 // exactly like Lit: same cull chain, same LOD selection, same skinned fetch. SsrContribution is NOT
 // here on purpose: its FS declares its own 64B push layout (not the scene pc the FS family shares),
 // so it keeps its legacy no-opaque-leg behavior until a shader-side rework.
@@ -795,6 +799,28 @@ enum class DebugFs : int {
 // program via PlacementIdModeForView.
 [[nodiscard]] inline bool IsPlacementIdView(ViewMode v) {
     return v == ViewMode::Ecotopes || v == ViewMode::RandomId;
+}
+
+// Only tonemap diagnostics leave the metered HDR image untouched. The
+// logarithmic depth readout (ViewMode::Depth) is a tonemap diagnostic too,
+// so it stays meterable like motion vectors and the clipping views.
+[[nodiscard]] inline bool CanMeterView(ViewMode v) {
+    return v == ViewMode::Lit || IsClippingDebugView(v) || v == ViewMode::MotionVectors ||
+           v == ViewMode::Depth;
+}
+
+// Placement IDs preserve scene shading but put false colors into HDR.
+[[nodiscard]] inline bool UsesLitScene(ViewMode v) {
+    return CanMeterView(v) || IsPlacementIdView(v);
+}
+
+// Real radiance uses the camera exposure, held while the meter is paused.
+// Unitless palettes use a reproducible reference and inverse gain.
+[[nodiscard]] inline bool UsesSceneExposure(ViewMode v) {
+    return UsesLitScene(v) || IsSsgiHdrDebugView(v) || v == ViewMode::Cubemap ||
+           v == ViewMode::Pom || v == ViewMode::Clay || v == ViewMode::SssPreview ||
+           v == ViewMode::HairPreview || v == ViewMode::WaterPreview ||
+           v == ViewMode::DdgiBakedOnly || v == ViewMode::ScreenSpaceProbesIrradiance;
 }
 
 // Maps a placement-only identity view onto its placement draw-FS selector.
@@ -1193,16 +1219,16 @@ struct FrameUniforms {
     // the system's lifetime, the CONTENT re-publishes on residency moves.
     // worldFieldCount = live fields (ids are registration order, fog
     // first). APPEND-ONLY tail: every pinned offset above stays put. ----
-    uint64_t worldFields = 0;     // 1976 field/page-table BDA (0 = off)
-    uint32_t worldFieldCount = 0; // 1984 live GPU fields
-    uint32_t worldFieldsPad_ = 0; // 1988 (16-align tail; struct was 1992)
+    uint64_t worldFields = 0;      // 1976 field/page-table BDA (0 = off)
+    uint32_t worldFieldCount = 0;  // 1984 live GPU fields
+    uint32_t surfaceDebugView = 0; // 1988 ViewMode for dedicated surface shaders
     // ---- GI-volume VISIBILITY layers (the through-wall rejection —
     // SgGiVolumeSample in sg_gi_volume.hlsli): 2 RGBA8_UNORM 3D
     // textures per volume (visA = +x,-x,+y,-y obstacle distances; visB
     // = +z,-z, the forward-cell clean flag, spare — unorm8 over [0,15]
     // spacing units). UINT32_MAX = absent (the pre-visibility behavior:
     // the plain hardware trilerp). APPEND-ONLY tail (after
-    // worldFieldsPad_): every pinned offset above stays put. ----
+    // surfaceDebugView): every pinned offset above stays put. ----
     uint32_t giVolumeVisLayers[16] = {}; // 1992 8 volumes x 2 vis slots
     // ---- The coarse VOLUMETRIC shadow atlas (the fog god-ray pass - the
     // dedicated half-res D32 image, see the fog sun-shadow block +
@@ -1432,6 +1458,8 @@ static_assert(offsetof(FrameUniforms, lmLayerKind) == 1940, "lmLayerKind offset:
 // World-fields tail (the append-only block): the table BDA + live count
 // the shared sampler reads.
 static_assert(offsetof(FrameUniforms, worldFields) == 1976, "worldFields offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, surfaceDebugView) == 1988,
+              "surfaceDebugView offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, worldFieldCount) == 1984,
               "worldFieldCount offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, giVolumeVisLayers) == 1992,
@@ -1604,21 +1632,12 @@ struct AppResources {
     smvk::ShaderProgram mainProjectProgramStd;
     smvk::Holder<smvk::ShaderModuleHandle> fragProjectLitGiStdModules[4];
     smvk::ShaderProgram mainProjectProgramGiStd[4];
-    // Shading debug-view program PAIRS (F2/F4/F6/F9/F10/F11 + SsrMask):
-    // one entry per DebugFs slot — direct (default.vert + FS) for the
-    // direct fallback leg, filtered (gfxfiltered.vert + FS, via
-    // GfxRenderer::FilteredProgramWith) for the GPU-driven leg (see
-    // DebugFs above). Missing modules leave the pair's shaderCount 0 and
-    // the view falls back to Lit at record time.
+    // The indexed twin is populated once the GPU Scene raster VS is available.
     struct DebugProgramPair {
         smvk::ShaderProgram direct;
-        smvk::ShaderProgram filtered;
+        smvk::ShaderProgram indexed;
     };
     DebugProgramPair debugPrograms[size_t(DebugFs::Count)]{};
-    // The shading debug FS modules by DebugFs slot (the same modules the
-    // direct/filtered pairs above share). RenderFrame builds the task/mesh
-    // debug twins from these; a missing module keeps the slot's program
-    // shaderCount 0 (mirrors the empty-pair fallback at record time).
     // Raw handles (copyable): the named Holder members own the modules.
     std::array<smvk::ShaderModuleHandle, size_t(DebugFs::Count)> debugFsModules{};
     smvk::Holder<smvk::ShaderModuleHandle> fragUnlitShader;       // default_unlit (F2)
@@ -2849,6 +2868,7 @@ class WorldRenderer : public IRenderer {
     // survivors instead of bypassing the chain.
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneTaskDebugFsModule{};
     smvk::ShaderProgram m_gpuSceneTaskDebugProgram{};
+    smvk::ShaderProgram m_gpuSceneIndexedPaletteProgram{};
     // Per-view shading-debug twins of the task/mesh Main program: same AS +
     // MS, but the view's REAL debug FS (default_unlit/cascade/vertexcolor/
     // uv/pom/normals/PBR/...) instead of the lit body — so F2/F4/F6/F9/F10/
@@ -4636,6 +4656,7 @@ class WorldRenderer : public IRenderer {
         uint32_t mainRenderView = 0;
         uint32_t selectionLineVerts = 0;
         glm::mat4 frameViewProj{1.0f};
+        float debugGain = 1.f; // Inverse of the exposure captured for tonemapping.
         std::span<const DebugDrawRange> debugDrawRanges;
         uint32_t debugDrawFlight = 0;
         smvk::RenderView transparentCullView{};
@@ -6159,13 +6180,7 @@ class WorldRenderer : public IRenderer {
     RunConfig m_headlessPins{};
     float m_manualExposure = 0.001f;  // used when auto is off (== TONEMAP_EXPOSURE)
     float m_exposureAdapted = 0.001f; // smoothed exposure (seeded to manual)
-    // Seconds accumulated since the last Adapt step. The adapt only runs
-    // when an async histogram poll COMPLETES (every ~4-8 frames at the
-    // every-4th-frame submit cadence), so passing a single frame's
-    // delta_time_s made the effective convergence ~4-8x slower than the
-    // "/s" the UI labels promise. Accumulate per frame, clamp at use, and
-    // reset on every adapt — the labeled rates are now the real rates.
-    float m_exposureAdaptDt = 0.0f;
+    ExposureHistory<smvk::limits::MaxFramesInFlight> m_exposureHistory;
     float m_exposureTarget = 0.001f;      // last computed target (debug readout)
     float m_exposureEvBias = 0.0f;        // user EV trim (-4..+4)
     float m_exposureSpeedToDark = 1.0f;   // adapt rate when exposure rises (/s)
@@ -6179,14 +6194,14 @@ class WorldRenderer : public IRenderer {
     // Flight slice this frame's histogram lives in (recorded in
     // RenderFrame; the download after Execute reads the same slice).
     uint32_t m_exposureFrame = 0;
-    // Effective tonemap exposure: adapted when auto is on, the pass is in
-    // the set and the meter is live; manual otherwise.
+    bool AutoExposureAvailable() const {
+        return m_autoExposureEnabled && m_passes.exposure && !m_physicalCamera.enabled &&
+               m_viewportResources.exposure.Valid() && m_viewportResources.exposure.ShadersValid();
+    }
     float EffectiveExposure() const {
         if (m_physicalCamera.enabled)
             return m_physicalCamera.exposure();
-        const bool active =
-            m_autoExposureEnabled && m_passes.exposure && m_viewportResources.exposure.Valid();
-        return active ? m_exposureAdapted : m_manualExposure;
+        return AutoExposureAvailable() ? m_exposureAdapted : m_manualExposure;
     }
     // Fixed reference exposure for the debug views (F2..F6). Debug colors
     // are authored in display space (the flat palette pre-scales below and
@@ -6198,11 +6213,11 @@ class WorldRenderer : public IRenderer {
     // TONEMAP_EXPOSURE (world_renderer.cpp) — keep in sync.
     static constexpr float kDebugViewExposure = 0.001f;
     // Exposure actually applied this frame: the adapted/manual value in
-    // the Lit view, the fixed debug reference otherwise. Shading
+    // views that preserve scene shading, the fixed reference otherwise. Shading
     // (FrameUniforms.exposure), the flat debug gains AND the tonemap pass
     // all read this, so the 1/exposure pre-scale cancels end-to-end.
     float FrameExposure() const {
-        return (m_debugView == ViewMode::Lit) ? EffectiveExposure() : kDebugViewExposure;
+        return UsesSceneExposure(m_debugView) ? EffectiveExposure() : kDebugViewExposure;
     }
     // True when a debug visualization REPLACES the scene pixels this
     // record: any non-Lit ViewMode (F2..F11 flat programs), the GI
@@ -6558,7 +6573,7 @@ class WorldRenderer : public IRenderer {
     // stall per frame — was replaced by UpdateReadbacks and removed).
     void AdaptExposureFromBins(const std::array<uint32_t, smvk::kExposureBinCount>& bins);
     // Exposure, LOD demand and culling counters share a non-blocking ticket.
-    void UpdateReadbacks(uint32_t frameSlot);
+    void UpdateReadbacks(uint32_t frameSlot, bool meterGate);
 };
 
 } // namespace tour

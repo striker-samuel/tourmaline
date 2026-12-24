@@ -21,6 +21,7 @@
 #define PARTICLES_DRAW_TYPES
 #define PARTICLES_PASS // keep the scene-wide pc push out of scope
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "particles.hlsli"
 #include "gpu_platform.hlsli"
 
@@ -117,13 +118,15 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
 
     float alpha = falloff * saturate(fade);
     float fold = 1.f;
+    bool unshaded = false;
     if (em.tail.y < -1.f || em.tail.y == PARTICLE_STRANDS)
     {
         float y = IN.quad.y + .16f * sin(IN.quad.x * 5.f + 4.f * t);
         alpha *= .25f + .75f * exp2(-9.f * y * y);
         if (em.tail.y < -1.f)
-            return float4(SanitizeHdr(IN.color.rgb * (em.color.w * alpha)), alpha);
-        alpha *= .34f;
+            unshaded = true;
+        else
+            alpha *= .34f;
     }
     else if (em.tail.y == PARTICLE_LEAF)
     {
@@ -140,11 +143,18 @@ float4 mainPS(ParticleVsOut IN) : SV_Target
                 + 0.35 * DustNoise(uv * 9.0 - float2(0.0, t * 0.25));
         alpha *= saturate((n - 0.2) * 1.7) * .25;
         if (em.tail.y == PARTICLE_DUST)
-            return float4(SanitizeHdr(IN.color.rgb * alpha), alpha);
+            unshaded = true;
     }
 
     FrameUniforms frame = pcDraw.frameUniforms.Get();
     float3 N = normalize(frame.cameraPos - IN.worldPos);
+    float3 debugColor;
+    uint view = frame.surfaceDebugView;
+    if (DebugSurfaceColor(view == VIEW_VERTEX_COLORS ? VIEW_UNLIT : view,
+                          IN.color.rgb, N, N, frame.exposure, debugColor))
+        return float4(debugColor * alpha, alpha);
+    if (unshaded)
+        return float4(SanitizeHdr(IN.color.rgb * (em.tail.y < -1.f ? em.color.w * alpha : alpha)), alpha);
 
     // ---- Forward+ tiled lights (or brute-force fallback) ----
     float3 lit = float3(0.0, 0.0, 0.0);
