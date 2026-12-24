@@ -6682,29 +6682,14 @@ void WorldRenderer::UpdateDdgiCascades(const glm::vec3& camPos) {
     } else {
         const float measuredFar = m_sdsmStatsValid ? m_sdsmPctMax : 40.0f;
         const float wantFar = std::clamp(measuredFar * 1.1f, 8.0f, 160.0f);
-        if (!m_ddgiFarValid) {
-            m_ddgiFar = wantFar;
-            m_ddgiFarValid = true;
-        } else if (wantFar > m_ddgiFar) {
-            m_ddgiFar = wantFar; // instant expand — never leave the scene uncovered
-        } else {
-            // slow contract (~1%/frame) so the cascade reach doesn't swim.
-            m_ddgiFar = std::max(wantFar, m_ddgiFar - (m_ddgiFar - wantFar) * 0.01f);
-        }
-        m_ddgiFar = std::ceil(m_ddgiFar / 0.5f) * 0.5f; // quantize 0.5 m
+        // Keep sub-step contraction in the history. Rounding 43.66 back to 44
+        // every frame would strand the outdoor grid inside a room.
+        m_ddgiFar = m_ddgiFarValid ? smvk::ddgi::UpdateFarDistance(m_ddgiFar, wantFar) : wantFar;
+        m_ddgiFarValid = true;
     }
 
-    // ---- Coarse spacing: distance-fitted but CLAMPED to [2x, 4x] the fine
-    // spacing so the coarse cascade stays dense enough to contribute (it must
-    // never stretch to a useless 12 m). Quantized to 0.5 m so it only re-fits
-    // (and resets the coarse cascade) when the reach actually moves.
-    const float minCoarse = m_ddgiFineSpacing * smvk::ddgi::kDdgiCoarseMinScale;
-    const float maxCoarse = m_ddgiFineSpacing * smvk::ddgi::kDdgiCoarseMaxScale;
-    const float target = m_ddgiFar / smvk::ddgi::kDdgiCoarseReachCells;
-    float snapped = std::clamp(target, minCoarse, maxCoarse);
-    snapped = std::ceil(snapped / 0.5f) * 0.5f;
-    snapped = std::clamp(snapped, minCoarse, maxCoarse);
-    m_ddgiCoarseSpacing = snapped;
+    // Only quantize the spacing, since a spacing change resets coarse history.
+    m_ddgiCoarseSpacing = smvk::ddgi::CoarseSpacing(m_ddgiFar, m_ddgiFineSpacing);
 
     // ---- Scroll each cascade: snap its grid to the camera, compute the
     // per-axis delta vs last frame (the blend's toroidal carry), update the
