@@ -5,6 +5,7 @@
 #include "common.hlsli"
 #include "dof.hlsli"
 #include "atmosphere.hlsli"
+#include "environment.hlsli"
 #include "cloud_layers.hlsli"
 #include "gpu_platform.hlsli"
 
@@ -140,7 +141,23 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
                     ? normalize(mul((float3x3)frame.invView, float3(0., 0., -1.))) : ray;
                 sunDisc = AtmosphereSunDisc(skyRay, frame.env.sunDirection, frame.env.sunColor,
                                             frame.atmosphere, frame.airScale.zw);
-                diffuseSky = AtmosphereSky(skyRay, frame.env.skyZenith, frame.env.ground.rgb,
+                // Match the sky pass's environment-zone tint (EnvCameraSky) so
+                // the recomputed diffuse sky agrees with the stored dome.
+                float3 zoneScale = 1.0;
+                {
+                    EnvZoneLook zoneLook;
+                    float zoneWeight;
+                    if (frame.envZoneCount > 1u &&
+                        EnvZoneAt(frame.cameraPos.xyz, frame, zoneWeight, zoneLook)) {
+                        const float baseIntensity = frame.env.skyZenith.w;
+                        const float tintRatio = baseIntensity > 0.0
+                            ? max(zoneLook.ambientI, 0.0) / baseIntensity : 1.0;
+                        zoneScale = lerp(1.0.xxx, zoneLook.skyTint * tintRatio, zoneWeight);
+                    }
+                }
+                float4 zoneZenith = frame.env.skyZenith;
+                zoneZenith.rgb *= zoneScale;
+                diffuseSky = AtmosphereSky(skyRay, zoneZenith, frame.env.ground.rgb * zoneScale,
                                            frame.env.sunDirection, frame.env.sunColor,
                                            frame.atmosphere, frame.airScale.zw) - sunDisc;
                 if (frame.env.fogEndAndFlags.z > .5)
