@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string_view>
+#include <unordered_map>
 
 namespace tour::profiler {
 namespace {
@@ -74,7 +75,7 @@ void GpuTrace::Push(const smvk::RetiredGpuTimings& timing) {
             rows.emplace_back();
         auto& row = rows[count++];
         row.name = pass.name;
-        row.ms = ms;
+        row.ms = pass.milliseconds;
         row.lane = lane;
     }
     rows.resize(count);
@@ -94,6 +95,26 @@ std::span<const GpuTrace::Pass> GpuTrace::SelectedPasses() const {
     if (!ring.count)
         return {};
     return ring.passes[(ring.next + Index()) % Capacity];
+}
+
+std::vector<GpuTrace::Pass> GpuTrace::GroupedPasses(bool slowestFirst) const {
+    const auto passes = SelectedPasses();
+    std::vector<Pass> rows;
+    rows.reserve(passes.size());
+    std::unordered_map<std::string_view, size_t> indices;
+    indices.reserve(passes.size());
+    for (const auto& pass : passes) {
+        const auto [it, inserted] = indices.try_emplace(pass.name, rows.size());
+        if (inserted)
+            rows.push_back(pass);
+        else
+            rows[it->second].ms += pass.ms;
+    }
+    if (slowestFirst)
+        std::stable_sort(rows.begin(), rows.end(), [](const Pass& a, const Pass& b) {
+            return a.ms > b.ms;
+        });
+    return rows;
 }
 
 void GpuTrace::Select(int column) {

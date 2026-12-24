@@ -61,7 +61,7 @@ bool WorldRendererElement::onAttach() {
                     m_imgui->NewFrame(frame.uiExtent);
                     renderer.DrawSettingsUi(frame);
                     if (m_gpuTrace)
-                        m_gpuTrace->Draw(m_uiMode, renderer.DebugPanelOpen());
+                        m_gpuTrace->Draw(m_uiMode);
                     m_imgui->AddPass(*frame.graph,
                                      frame.uiTarget,
                                      frame.uiExtent,

@@ -17,7 +17,7 @@ bool Valid(float value) {
 }
 } // namespace
 
-void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
+void GpuTrace::Draw(bool interactive) {
     constexpr ImU32 white = IM_COL32(249, 249, 249, 255);
     constexpr ImU32 gray = IM_COL32(195, 195, 195, 255);
     constexpr ImU32 dim = IM_COL32(133, 133, 133, 255);
@@ -38,17 +38,15 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
     const float body = graphH + (LaneCount - 1) * row;
     const float extra = interactive ? px(25) : (Held() ? px(19) : 0.f);
     const float compactHeight = body + 2 * pad + extra;
-    // Stay clear of the right-hand settings panel and the optional histogram.
+    // Anchor opposite the settings panel, above the optional histogram.
     const ImVec2 display = ImGui::GetIO().DisplaySize;
-    const float side = sidebarOpen && display.x >= width + 508.f ? 488.f : 0.f;
     const float bottom = FrameHistogramEnabled() ? 76.f : 0.f;
     const float available = display.y - bottom - compactHeight - 20.f;
     const float details = interactive && showPasses_ && available >= px(72)
                               ? (std::min)(available, px(220))
                               : 0.f;
     const ImVec2 size(width, compactHeight + details);
-    ImGui::SetNextWindowPos(
-        {display.x - side - 10.f, display.y - bottom - 10.f}, ImGuiCond_Always, {1, 1});
+    ImGui::SetNextWindowPos({10.f, display.y - bottom - 10.f}, ImGuiCond_Always, {0, 1});
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
@@ -192,16 +190,8 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
             else
                 std::snprintf(text, sizeof(text), "Live");
             dl->AddText({left, ty}, white, text);
-            if (Valid(now[Frame])) {
-                std::snprintf(text,
-                              sizeof(text),
-                              "%.2f ms %s",
-                              std::abs(now[Frame] - budget),
-                              now[Frame] > budget ? "over" : "under");
-                dl->AddText({left + px(88), ty}, color(now[Frame]), text);
-            } else {
+            if (!Valid(now[Frame]))
                 dl->AddText({left + px(88), ty}, dim, "No timestamp");
-            }
         }
         if (details > 0) {
             ImGui::SetCursorScreenPos({left, pos.y + compactHeight});
@@ -211,25 +201,17 @@ void GpuTrace::Draw(bool interactive, bool sidebarOpen) {
             ImGui::TextDisabled("GPU passes can overlap");
             ImGui::SetCursorPosX(pad);
             if (ImGui::BeginChild("PassList", {width - 2 * pad, -pad})) {
-                const auto passes = SelectedPasses();
-                std::vector<const Pass*> rows;
-                rows.reserve(passes.size());
-                for (const auto& pass : passes)
-                    rows.push_back(&pass);
-                if (slowestFirst_)
-                    std::stable_sort(rows.begin(), rows.end(), [](const Pass* a, const Pass* b) {
-                        return a->ms > b->ms;
-                    });
+                const auto rows = GroupedPasses(slowestFirst_);
                 if (rows.empty())
                     ImGui::TextDisabled("No pass timestamps");
-                for (const auto* pass : rows) {
-                    ImGui::Text("%6.2f ms", pass->ms);
+                for (const auto& pass : rows) {
+                    ImGui::Text("%6.2f ms", pass.ms);
                     ImGui::SameLine(px(82));
-                    ImGui::TextDisabled("%s", labels[pass->lane]);
+                    ImGui::TextDisabled("%s", labels[pass.lane]);
                     ImGui::SameLine(px(172));
-                    ImGui::TextUnformatted(pass->name.c_str());
+                    ImGui::TextUnformatted(pass.name.c_str());
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", pass->name.c_str());
+                        ImGui::SetTooltip("%s", pass.name.c_str());
                 }
             }
             ImGui::EndChild();
