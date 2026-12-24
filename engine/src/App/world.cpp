@@ -189,10 +189,18 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         err = "terrain/spline malformed";
         return false;
     }
-    // The paint is for editors/recooks. The runtime samples resolved masks and
-    // only needs the compact dependency table, even on a large painted world.
+    // Keep biome identities for inspection. Sampling still uses the resolved masks.
     using Collections = worldchannels::EcotopeCollections;
     const auto* palette = reader.Find(PakAssetKind::Terrain, worldchannels::EcotopeTable::Blob);
+    if (palette) {
+        try {
+            terrainSource.ecotopes = worldchannels::EcotopeTable::DecodeRows(
+                reader.Payload(*palette), nS, terrain::kMaskTileRes);
+        } catch (const std::exception& e) {
+            err = std::string("terrain/ecotopes: ") + e.what();
+            return false;
+        }
+    }
     const auto* collections = reader.Find(PakAssetKind::Terrain, Collections::Blob);
     if (collections) {
         try {

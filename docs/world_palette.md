@@ -1,6 +1,15 @@
 # World palettes
 
-Use **Atmosphere → World palette** in the viewer to preview changes.
+Open **World → World palette** in the viewer. **Biomes** lists the world's
+ecotope rows in paint order. Expand a name to inspect its channel weights
+and the blended values of enabled groups at full coverage. Different rows
+can share a blend, as Snow and Frost pine do on the island. Worlds without
+`terrain/ecotopes` use the three default rows.
+
+**Shared paint channels** edits the common inputs to these blends.
+The meadow, heath and wetland keys in `terrain.meta` stay fixed when
+biomes are renamed or added in the editor.
+
 In the editor open **C → Ecotopes**, load a terrain source folder and
 expand **World palette**. Enable the groups you want, edit the three
 swatches and choose an overlay channel to see where their values blend.

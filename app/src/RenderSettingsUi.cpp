@@ -731,6 +731,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                                      m_cameraPositioner.cameraPosition_.y);
                     if (m_world && m_world->terrainSource.hasTerrain)
                         tour::ui::DrawWorldPalette(m_world->terrainSource.hfield.meta.palette,
+                                                   m_world->terrainSource.ecotopes,
                                                    true);
                     if (m_terrain.valid && m_terrain.waterProgram.shaderCount == 2) {
                         auto& water = m_settings.Water();
