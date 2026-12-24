@@ -128,7 +128,7 @@ void WorldRenderer::RefreshProbeInventory() {
 }
 
 void WorldRenderer::DrawProbeCensus() {
-    if (!ImGui::TreeNode("Baked probe census"))
+    if (!ImGui::TreeNode("Baked probe counts"))
         return;
     if (!m_world) {
         ImGui::TextDisabled("No level loaded");
@@ -170,8 +170,8 @@ void WorldRenderer::DrawProbeCensus() {
 
     const auto pair = CurrentSolarPair();
     ImGui::Text("Level %s", m_sceneId.empty() ? "(unnamed)" : m_sceneId.c_str());
-    ImGui::TextWrapped("Loaded / present in this level. Totals count sites once per type. "
-                       "Each time row counts the corresponding lighting samples.");
+    ImGui::TextWrapped("Loaded / total in this level. Each probe position counts once per type. "
+                       "Rows below the total count lighting samples for each bake.");
     auto ratio = [](uint64_t resident, uint64_t present) {
         ImGui::TableNextColumn();
         ImGui::Text("%llu / %llu",
@@ -230,7 +230,7 @@ void WorldRenderer::DrawProbeCensus() {
     }
     ImGui::Text(
         "* Solar K%u to K%u (%.1f%%)", unsigned(pair.a), unsigned(pair.b), pair.weight * 100.f);
-    ImGui::TextDisabled("Day/night captures use %.1f%% night", CubemapNightWeight() * 100.f);
+    ImGui::TextDisabled("Reflection probes: %.1f%% night", CubemapNightWeight() * 100.f);
     if (ImGui::BeginTable("##volumeCensus", 2, ImGuiTableFlags_RowBg)) {
         auto volume = [&](const char* name, uint64_t n, uint64_t total) {
             ImGui::TableNextRow();
@@ -238,13 +238,17 @@ void WorldRenderer::DrawProbeCensus() {
             ImGui::TextUnformatted(name);
             ratio(n, total);
         };
-        volume("Regular grid sites", loaded.regular, level.regular);
-        volume(m_giBlendActive ? "Convex A (day)" : "Convex A", loaded.convexA, level.convexA);
-        volume(m_giBlendActive ? "Convex B (night)" : "Convex B", loaded.convexB, level.convexB);
+        volume("Regular GI grid sites", loaded.regular, level.regular);
+        volume(m_giBlendActive ? "Convex GI sites A (day)" : "Convex GI sites A",
+               loaded.convexA,
+               level.convexA);
+        volume(m_giBlendActive ? "Convex GI sites B (night)" : "Convex GI sites B",
+               loaded.convexB,
+               level.convexB);
         ImGui::EndTable();
     }
     if (loaded.sites.ddgi && !BakedDdgiAvailable())
-        ImGui::TextWrapped("DDGI pages are resident but unavailable for the current lighting.");
+        ImGui::TextWrapped("Loaded DDGI bakes do not match the current lighting.");
     if (level.invalidPages || level.invalidVolumes || level.missingTextures ||
         m_cubemapFailureCount)
         ImGui::TextWrapped("Invalid or missing pages %llu, volumes %llu, textures %llu. "
@@ -575,7 +579,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 }
 
                 // ---- Lighting: ambient/GI, AO, specular IBL, SSR.
-                ImGui::SeparatorText("Global Illumination");
+                ImGui::SeparatorText("Global illumination (GI)");
                 {
                     // ONE mutually-exclusive GI source (N cycles): baked /
                     // dynamic (DDGI / screen-space probes) / analytic sky IBL
@@ -584,10 +588,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     static const char* const kGiSourceNames[8] = {
                         "Off (direct only)",
                         "Automatic GI",
-                        "Baked (no fallback)",
-                        "Lightmaps only",
-                        "Probes only",
-                        "Sky IBL only",
+                        "Baked GI (no sky fallback)",
+                        "Baked lightmaps only",
+                        "Baked probes only",
+                        "Sky lighting only (IBL)",
                         "DDGI (default)",
                         "Screen-space probes",
                     };
@@ -607,30 +611,44 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             giSrc = i;
                     if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, 8))
                         m_ambientMode = kGiSourceModes[giSrc];
+                    // Keep the descriptions in menu order, independent of the enum values.
+                    static const char* const kGiSourceHelp[] = {
+                        "Direct light only. Diffuse indirect lighting is off.",
+                        "Combine available GI sources and use sky lighting where needed.",
+                        "Use baked lighting. Areas without a bake receive direct light only.",
+                        "Use lightmaps baked for static geometry.",
+                        "Use baked world-space probes in regular grids and convex GI volumes.",
+                        "Use the sky for indirect lighting.",
+                        "Use live or baked DDGI grids in world space.",
+                        "Sample indirect lighting in tiles across the camera view.",
+                    };
+                    static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
+                    ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
                     if (m_ambientMode == AmbientMode::All && HasNearGiSource() &&
                         !m_headlessPins.ddgi.has_value() && !m_headlessPins.ddgiBakedOnly) {
                         bool nearEnabled = m_settings.NearDdgiEnabled();
-                        if (ImGui::Checkbox("Near DDGI", &nearEnabled))
+                        if (ImGui::Checkbox("Live DDGI near camera", &nearEnabled))
                             m_settings.SetNearDdgiEnabled(nearEnabled);
                     }
                     if (DdgiRequested()) {
                         if (!LiveDdgiRequested() || !(m_context && m_context->SupportsRayQueries()))
-                            ImGui::TextDisabled(BakedDdgiAvailable() ? "Baked DDGI pages"
-                                                                     : "No matching DDGI pages");
+                            ImGui::TextDisabled(BakedDdgiAvailable()
+                                                    ? "Using baked DDGI probes"
+                                                    : "No matching DDGI bake");
                         else if (NearDdgiRequested())
                             ImGui::TextDisabled(BakedDdgiAvailable()
                                                     ? "Live DDGI blends into baked DDGI"
-                                                    : "Near DDGI blends into baked GI or sky");
+                                                    : "Live DDGI blends into baked GI or sky");
                         else
-                            ImGui::TextDisabled("Live DDGI fades to sky IBL");
+                            ImGui::TextDisabled("Live DDGI fades to sky lighting");
                         if (ProbesWanted() && m_giVolumesLoaded)
-                            ImGui::Checkbox("Baked far volumes", &m_giVolumesEnabled);
+                            ImGui::Checkbox("Distant GI volumes (convex)", &m_giVolumesEnabled);
                         if (ProbesWanted() && m_regLoaded)
-                            ImGui::Checkbox("Baked far regular grids", &m_regEnabled);
+                            ImGui::Checkbox("Distant GI grids (regular)", &m_regEnabled);
                         ImGui::SliderFloat("DDGI strength", &m_ddgiStrength, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "Blend toward the DDGI diffuse ambient (0 = baked/sky fallback, "
+                                "Set the DDGI contribution (0 = fallback lighting, "
                                 "1 = full DDGI).");
                         float lift = m_settings.DdgiShadowLift();
                         if (ImGui::SliderFloat("DDGI shadow lift", &lift, 0.0f, 1.0f))
@@ -640,40 +658,40 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                               "linear irradiance.");
                         ImGui::BeginDisabled(!LiveDdgiRequested() ||
                                              !(m_context && m_context->SupportsRayQueries()));
-                        ImGui::SliderFloat("DDGI indirect", &m_ddgiIndirectScale, 0.0f, 1.0f);
+                        ImGui::SliderFloat("DDGI bounce scale", &m_ddgiIndirectScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
                                 "Secondary diffuse paths (0 = primary hits and sky only).");
-                        ImGui::SliderFloat("DDGI sun", &m_ddgiSunScale, 0.0f, 1.0f);
+                        ImGui::SliderFloat("DDGI sunlight strength", &m_ddgiSunScale, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip("Direct-sun contribution (0 = off).");
-                        ImGui::Checkbox("DDGI trace all", &m_ddgiTraceAll);
+                        ImGui::Checkbox("Update all DDGI probes", &m_ddgiTraceAll);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "Re-trace every probe each frame (off = rotating 1/4 subset).");
-                        ImGui::SliderFloat("DDGI hysteresis", &m_ddgiHysteresis, 0.0f, 1.0f);
+                                "Update all probes each frame, or a quarter when off.");
+                        ImGui::SliderFloat("DDGI history weight", &m_ddgiHysteresis, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Temporal blend (lower = faster response).");
-                        ImGui::Checkbox("DDGI relocate", &m_ddgiRelocate);
+                            ImGui::SetTooltip("Lower values respond faster to lighting changes.");
+                        ImGui::Checkbox("Relocate DDGI probes", &m_ddgiRelocate);
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Run the TLAS probe relocation pass (off = probes "
-                                              "stay at grid positions).");
-                        ImGui::Checkbox("DDGI freeze cascade", &m_ddgiFreeze);
+                            ImGui::SetTooltip("Move probes away from geometry. When off, probes "
+                                              "stay on the grid.");
+                        ImGui::Checkbox("Freeze DDGI grid position", &m_ddgiFreeze);
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip("Freeze the camera-following grid (diagnostic).");
+                            ImGui::SetTooltip("Keep the grid in place as the camera moves.");
                         ImGui::EndDisabled();
                         if (DdgiActive()) {
                             uint64_t total = 0;
                             for (const auto& vol : m_ddgiVolumes)
                                 total += uint64_t(vol.grid.dims[0]) * vol.grid.dims[1] *
                                          vol.grid.dims[2];
-                            ImGui::Text("DDGI %u subcell volume(s), %llu probes",
+                            ImGui::Text("DDGI volumes: %u   Probes: %llu",
                                         (unsigned)m_ddgiVolumes.size(),
                                         (unsigned long long)total);
                         }
                     } else if (m_ambientMode == AmbientMode::SsProbes) {
                         ImGui::TextDisabled(m_context && m_context->SupportsRayQueries()
-                                                ? "Hardware ray queries"
+                                                ? "Screen-space probes use hardware ray queries"
                                                 : "Screen-space probes require ray queries");
                         static const char* const kTileNames[5] = {"Ultra (8px)",
                                                                   "High (16px)",
@@ -697,20 +715,26 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         for (int i = 0; i < 5; ++i)
                             if (m_ssProbesUpdateDivisor == kUpdateValues[i])
                                 updIdx = i;
-                        if (ImGui::Combo("Per-frame update", &updIdx, kUpdateNames, 5))
+                        if (ImGui::Combo("Tiles updated per frame", &updIdx, kUpdateNames, 5))
                             m_ssProbesUpdateDivisor = kUpdateValues[updIdx];
                         ImGui::Text(
-                            "Probe grid: %ux%u tiles", m_ssProbesTileCountX, m_ssProbesTileCountY);
+                            "Tile grid: %u x %u", m_ssProbesTileCountX, m_ssProbesTileCountY);
                     } else {
                         // Baked / IBL / off modes: the baked-GI source
                         // toggles + the ambient scale.
-                        ImGui::SliderFloat("GI intensity", &m_giIntensity, 0.0f, 2.0f, "%.2f");
+                        ImGui::SliderFloat(
+                            "Baked GI and sky intensity", &m_giIntensity, 0.0f, 2.0f, "%.2f");
                         if (m_lmLoaded)
-                            ImGui::Checkbox("Lightmaps", &m_lmEnabled);
-                        if (m_giVolumesLoaded)
-                            ImGui::Checkbox("Convex GI volumes", &m_giVolumesEnabled);
+                            ImGui::Checkbox("Baked lightmaps", &m_lmEnabled);
+                        if (m_giVolumesLoaded) {
+                            ImGui::Checkbox("Baked GI volumes (convex)", &m_giVolumesEnabled);
+                            if (ImGui::IsItemHovered())
+                                ImGui::SetTooltip(
+                                    "A volume defines a region in the world. The probes inside "
+                                    "it store baked lighting samples.");
+                        }
                         if (m_regLoaded)
-                            ImGui::Checkbox("Regular probe grids", &m_regEnabled);
+                            ImGui::Checkbox("Baked GI grids (regular)", &m_regEnabled);
                     }
                 }
                 ImGui::SeparatorText("Lighting");
@@ -739,7 +763,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // into the CORTAO configuration).
                         ImGui::SliderFloat("AO intensity", &m_ssaoIntensity, 0.0f, 2.0f);
                     }
-                    ImGui::Checkbox("Cubemap specular IBL", &m_cubemapEnabled);
+                    ImGui::Checkbox("Cubemap reflections", &m_cubemapEnabled);
                     ImGui::SliderFloat(
                         "Cubemap intensity", &m_cubemapIntensity, 0.0f, 4.0f, "%.2f");
                     ImGui::SliderFloat("Cubemap LOD bias", &m_cubemapLodBias, -2.0f, 4.0f, "%.2f");
@@ -897,36 +921,37 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // ambient slice (never an additive stack over the
                     // baked GI). Independent of SSR/AO; off under MSAA.
                     // Default OFF (experimental v1).
-                    // Labels are "SSGI diffuse"-prefixed on purpose: the
-                    // bare "GI intensity" collided with the baked-GI
-                    // slider above (same Lighting section -> one ImGui
-                    // ID hash, the second widget misbehaves).
+                    // Keep the SSGI prefix so these controls have unique ImGui IDs.
                     ImGui::BeginDisabled(m_ambientMode == AmbientMode::Ddgi);
                     ImGui::Checkbox("Diffuse screen-space GI (SSGI)", &m_ssgiDiffuseEnabled);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(
+                            "Replace diffuse ambient lighting with one screen-space bounce.\n"
+                            "Unavailable with DDGI mode or MSAA.");
                     if (m_ssgiDiffuseEnabled) {
                         ImGui::SliderFloat(
-                            "SSGI diffuse intensity", &m_ssgiDiffuseIntensity, 0.0f, 4.0f);
-                        ImGui::SliderFloat("SSGI diffuse max distance (m)",
+                            "SSGI intensity", &m_ssgiDiffuseIntensity, 0.0f, 4.0f);
+                        ImGui::SliderFloat("SSGI max distance (m)",
                                            &m_ssgiDiffuseMaxDistance,
                                            0.5f,
                                            50.0f);
                         ImGui::SliderFloat(
-                            "SSGI diffuse thickness (m)", &m_ssgiDiffuseThickness, 0.01f, 2.0f);
-                        ImGui::SliderFloat("SSGI diffuse bilateral sharpness",
+                            "SSGI thickness (m)", &m_ssgiDiffuseThickness, 0.01f, 2.0f);
+                        ImGui::SliderFloat("SSGI bilateral sharpness",
                                            &m_ssgiDiffuseBlurSharpness,
                                            0.0f,
                                            32.0f);
                         ImGui::SliderInt(
-                            "SSGI diffuse traversal steps", &m_ssgiDiffuseMaxIntersections, 4, 128);
-                        ImGui::SliderFloat("SSGI diffuse temporal blend",
+                            "SSGI traversal steps", &m_ssgiDiffuseMaxIntersections, 4, 128);
+                        ImGui::SliderFloat("SSGI temporal blend",
                                            &m_ssgiDiffuseTemporalBlend,
                                            0.0f,
                                            0.98f);
-                        ImGui::Checkbox("SSGI diffuse temporal filter", &m_ssgiDiffuseTaaEnabled);
+                        ImGui::Checkbox("SSGI temporal filter", &m_ssgiDiffuseTaaEnabled);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "Motion-reprojected accumulation with depth + normal rejection; "
-                                "falls back to the spatial-only path without motion vectors.");
+                                "Reuse previous frames where depth and surface normals match. "
+                                "Without motion vectors, only the current frame is filtered.");
                     }
                     ImGui::EndDisabled();
                 }
@@ -1109,13 +1134,25 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                          86400.f,
                                          "%.1f",
                                          ImGuiSliderFlags_AlwaysClamp);
-                        ImGui::Checkbox("Blend day/night probes", &clock.blendProbes);
-                        if (m_giBlendActive && m_giVolumesEnabled)
-                            ImGui::Text("Night GI %.1f%%",
-                                        daynight::Evaluate(clock, m_giBlendAlpha).probeAlpha *
-                                            100.f);
-                        else
-                            ImGui::TextDisabled("No active day/night GI pair");
+                        ImGui::Checkbox("Blend day/night GI volumes", &clock.blendProbes);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "Blend baked convex GI volumes as the sun moves.\n"
+                                "Live DDGI follows the sun without a pair. Reflection probes "
+                                "use separate captures.");
+                        if (!m_giBlendActive) {
+                            if (clock.blendProbes)
+                                ImGui::TextWrapped(
+                                    "Load both day and night bakes for convex GI volumes.");
+                        } else if (!m_giVolumesEnabled) {
+                            ImGui::TextDisabled("Pair loaded. Convex GI volumes are off.");
+                        } else {
+                            const float night =
+                                daynight::Evaluate(clock, m_giBlendAlpha).probeAlpha;
+                            ImGui::Text("Night GI share%s: %.1f%%",
+                                        clock.blendProbes ? "" : " (manual)",
+                                        night * 100.f);
+                        }
                     }
                     if (m_world) {
                         tour::SceneEnv& se = m_world->m_hierarchy.environment;
@@ -1136,7 +1173,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         // Fog: the combo is the single source of truth for the
                         // active path (tier 2 = the raymarched volumetrics).
                         const char* tiers[3] = {
-                            "Off", "Analytic (exp2, fallback)", "Volumetric (raymarched GI-lit)"};
+                            "Off", "Analytic (exp2, fallback)", "Volumetric (ray marching)"};
                         // The scene's resolved env is the all-infinite tile
                         // base zone. A mode edit updates that zone's authored
                         // values; UpdateEnvTiles rebakes on the next frame.
@@ -1206,10 +1243,15 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 m_volumetricEnabled = se.volumetrics > 0.0f;
                         }
                         ImGui::SliderFloat("Anisotropy g", &m_volumetricAnisotropy, -0.9f, 0.9f);
-                        ImGui::SliderFloat("Sun strength", &m_volumetricSun, 0.0f, 4.0f);
-                        ImGui::SliderFloat("GI strength", &m_volumetricGi, 0.0f, 4.0f);
-                        ImGui::Checkbox("Sun single-scatter", &m_volumetricUseSun);
-                        ImGui::Checkbox("Convex volumes in fog GI", &m_volumetricUseGiVolumes);
+                        ImGui::SliderFloat("Fog sunlight strength", &m_volumetricSun, 0.0f, 4.0f);
+                        ImGui::SliderFloat(
+                            "Fog indirect light strength", &m_volumetricGi, 0.0f, 4.0f);
+                        ImGui::Checkbox("Scatter sunlight in fog", &m_volumetricUseSun);
+                        ImGui::Checkbox("Use baked GI volumes in fog", &m_volumetricUseGiVolumes);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "Sample baked probes inside enabled convex GI volumes.\n"
+                                "This setting affects fog only and does not control DDGI.");
                         ImGui::SliderFloat(
                             "Dither (banding guard)", &m_volumetricJitter, 0.0f, 1.0f);
                         ImGui::SliderFloat(
@@ -1218,12 +1260,12 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::SliderFloat(
                                 "Height base (m)", &m_volumetricHeightBase, -10.0f, 30.0f);
                         ImGui::SliderFloat(
-                            "GI refresh (m)", &m_volumetricGiRefresh, 0.1f, 4.0f, "%.2f");
+                            "Fog GI spacing (m)", &m_volumetricGiRefresh, 0.1f, 4.0f, "%.2f");
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
-                                "The baked-GI base refresh interval along the march (was hardcoded "
-                                "0.75). Ambient radiance is low-frequency - coarser is safe; the "
-                                "GI-volume blend weights stay exact per segment.");
+                                "Distance between baked lighting samples along each fog ray. "
+                                "Larger values reduce sampling cost. Volume weights are "
+                                "still evaluated at every step.");
                         ImGui::SliderFloat("Field density cadence (m)",
                                            &m_volumetricFieldCadence,
                                            0.25f,
@@ -1485,10 +1527,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Clipping (highlights only)",
                         "DDGI irradiance (raw probe field)",
                         "DDGI cascades",
-                        "DDGI baked irradiance (raw probe field)",
-                        "DDGI baked only (lit)",
-                        "Screen-space probes irradiance",
-                        "Screen-space probes (lattice + age)",
+                        "Baked DDGI irradiance (raw)",
+                        "Baked DDGI only (lit)",
+                        "Screen-space probe irradiance",
+                        "Screen-space probe grid and age",
                         "Placement ecotopes (prototype palette)",
                         "Placement random id (stableLow)",
                     };
@@ -1617,9 +1659,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             "Overlay point size (px)", &m_lightPointSize, 2.0f, 16.0f);
                         ImGui::SliderInt("Overlay max labels", &m_maxLightLabels, 0, 1024);
                     }
-                    ImGui::Checkbox("Probe points", &m_giShowProbes);
+                    ImGui::Checkbox("Baked GI probe positions", &m_giShowProbes);
                     if (m_giShowProbes) {
-                        ImGui::SliderFloat("Probe overlay distance (m)",
+                        ImGui::SliderFloat("GI probe display range (m)",
                                            &m_giProbePointMaxDist,
                                            5.0f,
                                            300.0f,
@@ -1627,20 +1669,21 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         const char* probeColorModes[] = {
                             "Baked GI (irradiance)",
                             "Visibility (blocked/near/open)",
-                            "Lattice (pre-bake)",
+                            "Grid before baking",
                         };
                         int pcm = m_giProbeColorMode;
-                        if (ImGui::Combo("Probe color mode", &pcm, probeColorModes, 3))
+                        if (ImGui::Combo("GI probe colors", &pcm, probeColorModes, 3))
                             m_giProbeColorMode = pcm;
                     }
-                    ImGui::Checkbox("GI volume bounds (wireframe)", &m_giShowVolumeBounds);
+                    ImGui::Checkbox("Baked GI bounds (wireframe)", &m_giShowVolumeBounds);
                     ImGui::Checkbox("DDGI probe grid", &m_ddgiShowProbes);
                     if (m_ddgiShowProbes && m_ddgiVolumes.empty())
-                        ImGui::TextDisabled("DDGI not active - select the DDGI GI source first");
+                        ImGui::TextWrapped(
+                            "No live DDGI grid. Check the GI source and ray query support.");
                     if (m_ddgiShowProbes && !m_ddgiVolumes.empty()) {
                         // Cascade legend (the marker tints set in the probe
                         // draw): cyan = fine, orange = coarse.
-                        ImGui::TextDisabled("cascade legend:");
+                        ImGui::TextDisabled("DDGI cascades:");
                         ImGui::SameLine();
                         ImGui::TextColored(ImVec4(0.20f, 0.90f, 0.90f, 1.0f), "fine");
                         ImGui::SameLine();
@@ -1653,19 +1696,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // probes); coarse reach re-fits the coarse cascade's
                     // spacing through the ladder (auto = the SDSM far fit).
                     if (ImGui::SliderFloat(
-                            "Fine cascade spacing (m)", &m_ddgiFineSpacing, 0.5f, 4.0f, "%.2f")) {
+                            "Fine DDGI grid spacing (m)", &m_ddgiFineSpacing, 0.5f, 4.0f, "%.2f")) {
                         // Rebuild is picked up by the update loop's compare
                         // against m_ddgiBuiltFineSpacing.
                     }
                     if (!NearDdgiRequested()) {
                         bool autoReach = m_ddgiFarOverride < 0.0f;
-                        if (ImGui::Checkbox("Auto coarse reach (SDSM)", &autoReach))
+                        if (ImGui::Checkbox("Automatic coarse DDGI range", &autoReach))
                             m_ddgiFarOverride = autoReach ? -1.0f : 40.0f;
                         if (!autoReach)
                             ImGui::SliderFloat(
-                                "Coarse reach (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
+                                "Coarse DDGI range (m)", &m_ddgiFarOverride, 5.0f, 160.0f, "%.0f");
                     }
-                    ImGui::SliderFloat("Cascade cross-fade", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
+                    ImGui::SliderFloat("DDGI cascade blend", &m_ddgiCrossFade, 0.15f, 0.8f, "%.2f");
                     if (m_regLoaded || m_giVolumesLoaded) {
                         // All R / F8 stops (including off).
                         // Select Lit so the debug shader is visible.
@@ -1684,16 +1727,16 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 m_debugView = ViewMode::Lit;
                         }
                     }
-                    ImGui::Checkbox("Capture locations overlay", &m_cubemapShowProbes);
+                    ImGui::Checkbox("Reflection probe locations", &m_cubemapShowProbes);
                     if (m_cubemapShowProbes)
                         ImGui::SliderFloat(
-                            "Overlay max dist (m)", &m_cubemapOverlayMaxDist, 5.0f, 300.0f, "%.0f");
-                    ImGui::Checkbox("Probe preview (mirror spheres)", &m_cubemapShowBalls);
+                            "Marker range (m)", &m_cubemapOverlayMaxDist, 5.0f, 300.0f, "%.0f");
+                    ImGui::Checkbox("Preview reflections on spheres", &m_cubemapShowBalls);
                     {
                         static const char* const kCubeDbgNames[3] = {
                             "Off",
                             "Cubemap only (no Fresnel)",
-                            "Probe weight heat",
+                            "Reflection probe weights",
                         };
                         int dbgIdx = std::clamp(m_cubemapDebug, 0, 2);
                         if (ImGui::Combo("Cubemap debug", &dbgIdx, kCubeDbgNames, 3))
@@ -2176,19 +2219,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                             m_volumetricIntensity);
                 }
 
-                ImGui::SeparatorText("GI + environment");
+                ImGui::SeparatorText("GI and environment");
                 {
-                    ImGui::Text("Ambient source: %s (N cycles)", AmbientModeName(m_ambientMode));
-                    ImGui::Text("Convex GI volumes: %u  regular grids: %u",
+                    ImGui::Text("GI source: %s (N to cycle)", AmbientModeName(m_ambientMode));
+                    ImGui::Text("Convex GI volumes: %u   Regular grids: %u",
                                 (unsigned)m_giVolumes.size(),
                                 (unsigned)m_regVolumes.size());
                     const auto& ssgi = m_viewportResources.ssgi;
                     if (m_aoMode == AoMode::Ssao || m_aoMode == AoMode::Sao) {
                         if (!ssgi.Valid())
-                            ImGui::TextDisabled("SSGI targets/shaders missing - no AO");
+                            ImGui::TextDisabled("AO unavailable. Missing SSGI buffers or shaders.");
                         else if (!ssgi.hzb.Valid())
                             ImGui::TextDisabled(
-                                "SSGI AO: targets up but the shared HZB is missing - chain skips");
+                                "AO skipped. The depth pyramid is unavailable.");
                         else {
                             ImGui::Text("SSGI AO: half %ux%u (full %ux%u) hzb %ux%u (%u mips)",
                                         ssgi.halfExtent.width,
@@ -2229,7 +2272,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                 unsigned(procCount),
                                 unsigned(ProbeEntryCount()));
                     if (timed)
-                        ImGui::Text("Day/night pairs: %u   Night weight: %.3f",
+                        ImGui::Text("Reflection pairs: %u   Night weight: %.3f",
                                     unsigned(timed),
                                     CubemapNightWeight());
                     if (streamFailed > 0)
@@ -2237,7 +2280,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                             (unsigned)streamFailed);
                     {
                         const bool tiled = ProbeTileListsWanted();
-                        ImGui::Text("Tiled probes: %s (stride %u shared, tiles %ux%u)",
+                        ImGui::Text("Tiled reflection probes: %s (stride %u shared, tiles %ux%u)",
                                     tiled ? "fresh" : "stale (global cubemap)",
                                     m_viewportResources.forwardPlus.desc.maxLightsPerTile,
                                     m_viewportResources.forwardPlus.tileCountX,
@@ -2246,7 +2289,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // The pre-mix selection readout (the plan's Phase 3
                     // observability item; recomputed on the CPU via the SAME
                     // math the weights pass runs).
-                    ImGui::Text("Pre-mix: %s (NDF weights, K=4)",
+                    ImGui::Text("Reflection pre-blend: %s (NDF weights, K=4)",
                                 m_probePremixEnabled ? "on" : "off (per-pixel walk)");
                     if (m_probePremixEnabled) {
                         constexpr uint32_t kTailCap = smvk::kForwardPlusMaxProbes;
@@ -2378,10 +2421,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                     "sky  H shadows  T terrain");
                 ImGui::TextDisabled("      J blood splat at crosshair  TOURMALINE_DECALS=0/1");
                 ImGui::TextDisabled(
-                    "Keys (views): N ambient  R/F8 GI view  F1 lit  F2 unlit  F3 meshlets");
+                    "Keys (views): N GI source  R/F8 GI view  F1 lit  F2 unlit  F3 meshlets");
                 ImGui::TextDisabled("      F4 cascades  F5 LOD colors  F6 vertex colors  F9 UV0  "
                                     "F10 cubemap  F11 POM");
-                ImGui::TextDisabled("      [5] mirror probes  [6] GI probe points  [7] DDGI grid");
+                ImGui::TextDisabled("      [5] reflections  [6] baked GI probes  [7] DDGI grid");
                 ImGui::TextDisabled("      [8] GPU trace  [9] freeze/resume trace");
 #if defined(DS_DEBUG_VIZ)
                 ImGui::TextDisabled("      Y DS visualizer (%s)",
@@ -2481,13 +2524,13 @@ void WorldRenderer::DrawDebugViewHint() {
         switch (m_giDebug) {
         case 1:
             title = "GI debug: baked irradiance (R/F8)";
-            lines[0] = "flat irradiance of the active ambient source (N isolates it);";
+            lines[0] = "Indirect light from the selected GI source. Press N to cycle.";
             lines[1] = "magenta = no source at this pixel.";
             break;
         case 2:
             title = "GI debug: source palette (R/F8)";
-            lines[0] = "red = lightmap (deprecated), green = regular grid (legacy),";
-            lines[1] = "blue = octree world field, cyan = convex volume,";
+            lines[0] = "Red = lightmap, green = regular GI grid,";
+            lines[1] = "blue = world field, cyan = convex GI volume,";
             lines[2] = "magenta = none.";
             break;
         case 3:
@@ -2496,7 +2539,7 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[1] = "yellow = near (< 1 m), green = open.";
             break;
         case 4:
-            title = "GI debug: visibility wSum (R/F8)";
+            title = "GI debug: total visibility weight (R/F8)";
             lines[0] = "pre-normalization probe weight total: red = 0 (blocked),";
             lines[1] = "yellow = 0.5, green = 1 (clean / no rejection).";
             lines[2] = "magenta = no GI volume at this pixel.";
@@ -2637,25 +2680,24 @@ void WorldRenderer::DrawDebugViewHint() {
             title = "DDGI irradiance (raw probe field)";
             lines[0] = "the sampled probe irradiance E (HDR, no albedo);";
             lines[1] = "MAGENTA = outside every volume / no valid probe.";
-            lines[2] = "Needs the DDGI GI source active (GI source = DDGI).";
+            lines[2] = "Select DDGI under GI source to inspect this view.";
             break;
         case ViewMode::DdgiCascades:
             title = "DDGI cascade coverage";
-            lines[0] = "GREEN = fine cascade, BLUE = coarse cascade,";
-            lines[1] = "RED = baked far cascade; the blend edges mix the";
-            lines[2] = "adjacent colors. MAGENTA = no cascade covers.";
+            lines[0] = "Green = fine grid, blue = coarse grid,";
+            lines[1] = "red = distant baked grid. Mixed colors show transitions.";
+            lines[2] = "Magenta = outside all grids.";
             break;
         case ViewMode::DdgiBakedIrradiance:
-            title = "DDGI baked-page field (raw)";
-            lines[0] = "the baked-page irradiance E alone (HDR, no albedo);";
-            lines[1] = "A/B against the live field to check the far cascade";
-            lines[2] = "carries the same sun + indirect energy.";
+            title = "Baked DDGI irradiance (raw)";
+            lines[0] = "Indirect light from baked DDGI probes before surface color.";
+            lines[1] = "Compare with live DDGI to check that sunlight and";
+            lines[2] = "bounce lighting match at a distance.";
             break;
         case ViewMode::DdgiBakedOnly:
-            title = "DDGI baked-only (lit)";
-            lines[0] = "normal lit shading, but the dynamic DDGI field is";
-            lines[1] = "suppressed - only the baked pages own the ambient,";
-            lines[2] = "so the image shows exactly what the bake adds.";
+            title = "Baked DDGI only (lit)";
+            lines[0] = "Shows the scene with baked DDGI lighting only.";
+            lines[1] = "Live DDGI is disabled in this view.";
             break;
         case ViewMode::PbrHealth:
             title = "PBR material health";
@@ -2961,8 +3003,10 @@ void WorldRenderer::DrawWorldMapWindow() {
             if (!layers.empty())
                 ImGui::Checkbox("Published placement tiles", &m_map.tiles);
             ImGui::SeparatorText("Lighting");
-            ImGui::Checkbox("GI volumes", &m_worldMapGiVolumes);
-            ImGui::Checkbox("Probes", &m_worldMapProbes);
+            ImGui::Checkbox("GI volume outlines", &m_worldMapGiVolumes);
+            wm::hint("Show authored regions and loaded convex GI volume bounds.");
+            ImGui::Checkbox("GI and reflection probes", &m_worldMapProbes);
+            wm::hint("Dots show convex GI grid sites. Yellow rings show reflection probe ranges.");
             ImGui::Checkbox("Lights and decals", &m_worldMapLights);
             ImGui::SeparatorText("Streaming");
             ImGui::Checkbox("Fields", &m_worldMapFields);
@@ -3305,6 +3349,7 @@ void WorldRenderer::DrawWorldMapWindow() {
                         1.0f);
         }
     }
+    uint32_t nReflections = 0;
     uint32_t nGiVolumes = 0, nProbes = 0, nLights = 0, nDecals = 0;
     const auto zones = m_world ? wm::zones(canvas, m_world->m_hierarchy, visible) : wm::Zones{};
     // ---- GI volumes -----------------------------------------------
@@ -3480,7 +3525,7 @@ void WorldRenderer::DrawWorldMapWindow() {
         }
         for (const auto& pr : m_cubemapProbes) {
             const glm::vec3 pp(pr.posInfluence.x, pr.posInfluence.y, pr.posInfluence.z);
-            ++nProbes;
+            ++nReflections;
             dl->AddCircleFilled(ImVec2(WX(pp.x), WZ(pp.z)), 3.0f, IM_COL32(240, 220, 80, 230));
             const float r = pr.posInfluence.w * s;
             if (r > 4.0f && r < 4000.0f)
@@ -3570,7 +3615,7 @@ void WorldRenderer::DrawWorldMapWindow() {
     canvas.finish(wm::xz(mapEye), height, info);
     ImGui::SetNextWindowSizeConstraints(ImVec2(200, 100), ImVec2(510, 600));
     if (ImGui::BeginPopup("##map_stats")) {
-        ImGui::TextWrapped("Zones %u (%u off)   GI volumes %u   Lights %u   Decals %u",
+        ImGui::TextWrapped("Zones %u (%u off)   GI outlines %u   Lights %u   Decals %u",
                            zones.count,
                            zones.disabled,
                            nGiVolumes,
@@ -3579,9 +3624,11 @@ void WorldRenderer::DrawWorldMapWindow() {
         if (!layers.empty())
             ImGui::Text(
                 "Placement %u / %u tiles    %zu layers", published, capacity, layers.size());
-        ImGui::TextWrapped("GI lattice %u sites (convex %u + regular %u loaded)  "
-                           "XZ cols in view %u  map dots %u  1px = %.1fm  drag / wheel",
+        ImGui::TextWrapped("Convex GI sites: %u   Reflection probes: %u\n"
+                           "Loaded convex volumes: %u   Regular grids: %u\n"
+                           "GI columns in view: %u   Map dots: %u   %.1f m/pixel",
                            nProbes,
+                           nReflections,
                            uint32_t(m_giVolumes.size()),
                            uint32_t(m_regVolumes.size()),
                            giOnScreen,
@@ -4908,7 +4955,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
             }
         }
         char bcap[96];
-        snprintf(bcap, sizeof(bcap), "GI volumes: %u bounds", boxesDrawn);
+        snprintf(bcap, sizeof(bcap), "Baked GI bounds: %u", boxesDrawn);
         bdl->AddText(ImVec2(8.0f + 1.0f, 36.0f + 1.0f), IM_COL32(0, 0, 0, 200), bcap);
         bdl->AddText(ImVec2(8.0f, 36.0f), IM_COL32_WHITE, bcap);
     }
@@ -4978,7 +5025,7 @@ void WorldRenderer::DrawAppDebugUi(const DebugUiFrame& frame) {
         char ccap[160];
         snprintf(ccap,
                  sizeof(ccap),
-                 "Cubemap probes: %u drawn (<= %.0fm, %s)",
+                 "Reflection probes: %u drawn (<= %.0fm, %s)",
                  cdrawn,
                  cmaxDist,
                  ProbeTileListsWanted() ? "light-tail tiling fresh"
