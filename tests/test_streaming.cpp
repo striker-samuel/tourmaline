@@ -43,6 +43,31 @@ void Check(bool cond, const char* name) {
     }
 }
 
+void TestBiomePalette() {
+    using namespace tour::worldchannels;
+    EcotopeTable island;
+    island.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Snow", 0, 255},
+                   {"Coastal lime", 68, 0}, {"Copper foothills", 240, 0},
+                   {"Cedar belt", 0, 185}, {"Frost pine", 0, 255}};
+    const EcotopeTable::Tile paint{{{6}, {255}}};
+    auto bytes = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
+    Check(EcotopeTable::DecodeRows(bytes, 1, 1) == island,
+          "biome order and names survive identical channel weights");
+    bool restored = false;
+    auto decoded = EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) {
+        restored = tile == paint;
+    });
+    Check(restored && decoded == island, "full decode retains biome paint");
+    bytes.resize(14);
+    bool rejected = false;
+    try {
+        EcotopeTable::DecodeRows(bytes, 1, 1);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "reject truncated biome names");
+}
+
 void TestEcotopeCollections() {
     using tour::TextureStreamer;
     const auto shares = TextureStreamer::InitialShares(1000, 10, {220, 10, 30, 240});
@@ -503,6 +528,7 @@ void TestResolveFullMip() {
 } // namespace
 
 int main() {
+    TestBiomePalette();
     TestEcotopeCollections();
     TestStreamingCopyBudget();
     TestResidentBytes();

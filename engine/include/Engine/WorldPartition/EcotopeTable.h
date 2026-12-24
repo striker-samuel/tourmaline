@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace tour::worldchannels {
@@ -160,6 +162,11 @@ struct EcotopeTable {
         return out;
     }
 
+    // Runtime masks are already resolved. Read only the ECO1 header and rows.
+    static EcotopeTable DecodeRows(std::span<const uint8_t> src, unsigned blocks, unsigned side) {
+        return Decode(src, blocks, side, nullptr);
+    }
+
     template <class PutTile>
     static EcotopeTable Decode(std::span<const uint8_t> src,
                                unsigned blocks,
@@ -194,6 +201,8 @@ struct EcotopeTable {
             table.rows.push_back({name, byte(), byte()});
         }
         check(table.Valid());
+        if constexpr (std::is_same_v<PutTile, std::nullptr_t>)
+            return table;
         for (unsigned i = 0; i < blocks * blocks; ++i) {
             const unsigned n = u32();
             if (!n)
@@ -214,7 +223,8 @@ struct EcotopeTable {
                 check(m.Total() <= 255);
                 t.insert(t.end(), length, m);
             }
-            put(i, std::move(t));
+            if constexpr (!std::is_same_v<PutTile, std::nullptr_t>)
+                put(i, std::move(t));
         }
         check(src.empty());
         return table;

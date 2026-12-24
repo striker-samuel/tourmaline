@@ -616,7 +616,7 @@ void Panel::controls() {
 
     resolutions();
     ecotopeControls();
-    tour::ui::DrawWorldPalette(d.palette, false);
+    tour::ui::DrawWorldPalette(d.palette, d.ecotopes, false);
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;
     presets();

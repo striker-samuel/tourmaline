@@ -27,6 +27,7 @@
 #include <Engine/Scene/water_settings.h>
 #include <Engine/Scene/world_scene_instances.h>
 #include <Engine/Utils/bvh.h>
+#include <Engine/WorldPartition/EcotopeTable.h>
 #include <Engine/WorldPartition/WorldChannels.h>
 
 namespace app {
@@ -68,6 +69,7 @@ struct TerrainSource {
     std::shared_ptr<WorldEffects> effects;
     std::shared_ptr<const SplinePlacementAsset> splinePlacement;
     std::shared_ptr<const worldchannels::EcotopeCollections> ecotopeCollections;
+    worldchannels::EcotopeTable ecotopes{}; // Default rows for legacy worlds without ECO1.
 };
 
 // Per-frame inputs for error-driven LOD selection (see World::
