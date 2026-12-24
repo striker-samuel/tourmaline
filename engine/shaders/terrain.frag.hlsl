@@ -423,7 +423,11 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     }
     float fog = ComputeFogFactorDensity(viewDepth, IN.worldPos.y, env,
         fogDensity);
-    aoTerm.rgb = ambient * (1.f - fog);
+    // Reserve negative RGBA16F alpha for terrain. Other Main exports use
+    // nonnegative alpha, including water coverage. Keep the ambient RGB intact.
+    float exclusion = lerp(ground.cortaoExclusion, .80f, ground.wet);
+    exclusion = lerp(exclusion, .85f, ground.snow);
+    aoTerm = float4(ambient * (1.f - fog), -saturate(exclusion));
     envSpec.rgb *= 1.f - fog;
     color = lerp(color, fogHdr, fog);
 

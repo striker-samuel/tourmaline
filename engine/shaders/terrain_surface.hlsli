@@ -33,6 +33,7 @@ struct TerrainSurface
     float film; // thin sheet left on sand by a retreating wave
     float moss; // illuminated tips on raised turf
     float sandShadow;
+    float cortaoExclusion; // Fraction of CORTAO removed at this receiver only.
 };
 
 #include "terrain_relief.hlsli"
@@ -144,6 +145,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             blade.normal = normalize(n + .76f*(slope - n*dot(n, slope)));
             blade.ambientVisibility = dot(w, float3(side.a,top.a,end.a));
         }
+        blade.cortaoExclusion = IN.color.a < 1.5f ? .60f : 0.f;
         blade.moss = 0.f;
         blade.sandShadow = 0.f;
         blade.snow = 0;
@@ -206,6 +208,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
     surface.shadowNormal = N;
     surface.albedo = albedo;
     surface.ambientVisibility = 1.0f;
+    surface.cortaoExclusion = 0.f;
     surface.moss = 0.f;
     surface.sandShadow = 0.f;
     surface.snow = 0;
@@ -418,8 +421,12 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                         surface.ambientVisibility *= 1.f - .18f*rippled*saturate(-s);
                     }
                     surface.roughness = lerp(surface.roughness, .26f, swashWet);
+                    // Scanned ground keeps its pigment but still carries turf and sand relief.
+                    surface.cortaoExclusion = lerp(.60f * meadowTurf, .90f, cover.y);
                     cover = 0.f;
                 }
+                else
+                    surface.cortaoExclusion = dot(cover, float2(.60f, .90f));
                 surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
                                + grass * cover.x + sand * cover.y;
                 surface.roughness = lerp(surface.roughness,soil.a,cover.x);
@@ -557,6 +564,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
         float shade = clamp(.87f+.53f*facet.x+.39f*bars.x+.4f*pockets.x-.23f*seam,.24f,1.56f);
         float3 basalt = .009f + float3(.68f,.78f,.89f)*surface.albedo;
         surface.albedo = lerp(surface.albedo, basalt*shade, rock);
+        surface.cortaoExclusion *= 1.f - rock;
         surface.ambientVisibility *= 1.f - .39f*seam*rock;
     }
     // Share the existing road sample with the alluvial bed. Its outer
@@ -661,6 +669,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                     }
                 }
                 surface.albedo *= lerp(1.f.xxx,lerp(iron,fines,wet),beach);
+                surface.cortaoExclusion = lerp(surface.cortaoExclusion, .90f, beach);
                 surface.roughness = lerp(surface.roughness,.24f,wet*beach);
             }
             // Thorny turf alternates with narrow runs of exposed shingle.
@@ -716,6 +725,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float3 substrate = lerp(surface.albedo*turf, silt, drift);
             basalt = lerp(basalt, substrate*contrast, keep);
             surface.albedo = lerp(surface.albedo, basalt, skerry);
+            surface.cortaoExclusion *= 1.f - skerry;
             float2 rootSlope = .16f*grain.yz + fineRoots*keep*(.31f*shoot.yz + .19f*pockets.yz);
             surface.normal = normalize(surface.normal - skerry * float3(rootSlope.x, 0, rootSlope.y));
             surface.roughness = lerp(surface.roughness,.53f+.34f*high,skerry);
@@ -843,6 +853,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float3 gravelN = normalize(N + gradient - N * dot(N, gradient));
             surface.albedo = lerp(surface.albedo, stone.rgb * tint * (1.f + .51f * grain.x), gravel);
             surface.film *= 1.f - gravel;
+            surface.cortaoExclusion = lerp(surface.cortaoExclusion, .40f, gravel);
             surface.roughness = lerp(surface.roughness, stone.a, gravel);
             surface.ambientVisibility = lerp(surface.ambientVisibility, detail.a, gravel);
             surface.sandShadow *= 1.f - gravel;
@@ -947,6 +958,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
             float3 roadN = normalize(N+slope-N*dot(N,slope));
             surface.normal = normalize(lerp(surface.normal,roadN,cover));
             surface.albedo = lerp(surface.albedo,color,cover);
+            surface.cortaoExclusion *= 1.f - cover;
             surface.roughness = lerp(surface.roughness,clamp(lerp(dirt.a,stones.a,fleck)-.11f*rut+.07f*skin,.45f,.96f),cover);
             float cavity = saturate(.31f+1.08f*dirt.b+.29f*clod.x+.1f*cap);
             surface.ambientVisibility = lerp(surface.ambientVisibility,lerp(cavity,detail.a,fleck)*contact,cover);
