@@ -359,19 +359,31 @@ int main() {
         Check(Near(width / (Quads * Quads), 0.48828125f), "relief.near-spacing");
         Check(RefinementRadius(width) == 42.f && RefinementRadius(2.f) < 1.f,
               "relief.bounded-subdivision");
-        constexpr unsigned parent = 129u | (1u << 8u) | (15u << 16u);
-        bool valid = true;
-        for (unsigned j = 0; j < Quads; ++j)
-            for (unsigned i = 0; i < Quads; ++i) {
-                const auto grid = RefinedGrid(parent, i, j);
-                valid &= (grid & 0xfffffu) == parent && (grid & Refined) != 0 &&
-                         ((grid >> 20) & 15u) == i && ((grid >> 24) & 15u) == j;
+        Refinements refined;
+        Check(refined.Instances(65) == 65 && refined.parents[0] == UINT32_MAX,
+              "relief.no-refinement");
+        Check(refined.Add(0) && refined.Add(1) && refined.Add(63) && refined.Add(64) &&
+                  !refined.Add(65),
+              "relief.four-parent-limit");
+        std::vector<uint32_t> ids;
+        refined.DrawRanges(65, [&](uint32_t base, uint32_t count) {
+            for (uint32_t i = 0; i < count; ++i)
+                ids.push_back(base + i);
+        });
+        bool valid = ids.size() == refined.Instances(65) && ids.size() == 1085;
+        size_t cursor = 0;
+        for (unsigned parent = 0; valid && parent < 65; ++parent) {
+            if (parent >= 2 && parent < 63) {
+                valid &= ids[cursor++] == parent;
+                continue;
             }
-        Check(valid, "relief.parent-grid-and-stitches");
-        constexpr unsigned resident = 17u | (1u << 8u) | (1u << 16u);
-        Check((RefinedGrid(resident, 15, 15) & RootPaint) == 0 &&
-                  (RefinedGrid(resident | RootPaint, 15, 15) & RootPaint) != 0,
-              "relief.root-paint-independent-of-row-and-step");
+            for (unsigned cell = 0; cell < 256; ++cell) {
+                const auto id = ids[cursor++];
+                valid &= (id & Refinements::Tag) && ((id ^ Refinements::Tag) >> 8) == parent &&
+                         (id & 255u) == cell;
+            }
+        }
+        Check(valid, "relief.direct-instance-order-and-cell-ids");
 
         // A camera at a quadrant edge with a culled neighbour. The coarse
         // heightfield alone has zero projected error. Balance must preserve
