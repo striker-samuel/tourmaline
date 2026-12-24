@@ -129,6 +129,10 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
             float3 ray = toHit / dist;
             float hit = surface ? dist : 1e8;
             float3 sunDisc = 0.;
+            // Surface pixels keep the sampled color as the haze feed. Sky
+            // pixels recompute the disc-excluded sky at full precision so the
+            // cloud haze does not lose red to the disc's RGBA16F clip.
+            float3 diffuseSky = hdr;
             [branch] if (!surface && frame.env.fogEndAndFlags.y >= .5 && cp.aerialPerspective > 0.)
             {
                 // Match the dome's parallel rays and horizon fog in sky.vert/frag.
@@ -136,10 +140,13 @@ PSOut mainPS(float4 pos : SV_Position, PSIn IN)
                     ? normalize(mul((float3x3)frame.invView, float3(0., 0., -1.))) : ray;
                 sunDisc = AtmosphereSunDisc(skyRay, frame.env.sunDirection, frame.env.sunColor,
                                             frame.atmosphere, frame.airScale.zw);
+                diffuseSky = AtmosphereSky(skyRay, frame.env.skyZenith, frame.env.ground.rgb,
+                                           frame.env.sunDirection, frame.env.sunColor,
+                                           frame.atmosphere, frame.airScale.zw) - sunDisc;
                 if (frame.env.fogEndAndFlags.z > .5)
                     sunDisc *= 1. - .5 * saturate(1. - abs(skyRay.y) * 4.);
             }
-            hdr = CloudLayers(hdr, sunDisc, frame.cameraPos, ray, hit, frame.time,
+            hdr = CloudLayers(hdr, diffuseSky, sunDisc, frame.cameraPos, ray, hit, frame.time,
                               frame.airScale.x * cp.aerialPerspective, frame.env, frame.clouds);
         }
     }

@@ -126,7 +126,7 @@ float CloudPhase(float mu, float asymmetry)
     return (1. - asymmetry * asymmetry) * inv * inv * inv;
 }
 
-float3 CloudBank(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
+float3 CloudBank(float3 hdr, float3 diffuseSky, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
                  EnvironmentFrameData env, CloudLayerParams w)
 {
     // Clip to the actual hit, including inside the layer. The highest
@@ -161,8 +161,11 @@ float3 CloudBank(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, 
     float3 direct = env.sunColor.rgb * env.sunColor.w * smoothstep(-.06, .16, sun.y);
     float3 ambient = env.skyZenith.rgb * env.skyZenith.w * float3(.86, .98, 1.15);
     // Haze can pick up diffuse sky, but the direct disc must travel only
-    // through the transmitted background. Clamp for HDR target rounding.
-    float3 hazeColor = max(hdr - sunDisc, 0.);
+    // through the transmitted background. Use the full-precision diffuse
+    // sky: recovering it as max(hdr - sunDisc, 0) clips the red channel to
+    // zero when the disc alone saturates the RGBA16F store (the sunset
+    // disc's red exceeds 65504), tinting the haze green.
+    float3 hazeColor = diffuseSky;
     float3 light = 0.;
     float through = 1.;
     float front = begin;
@@ -263,8 +266,8 @@ float3 CloudBank(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, 
     return light + hdr * through;
 }
 
-float3 CloudLayers(float3 hdr, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
+float3 CloudLayers(float3 hdr, float3 diffuseSky, float3 sunDisc, float3 eye, float3 ray, float hit, float time, float airDistance,
                    EnvironmentFrameData env, CloudLayerParams w)
 {
-    return CloudBank(hdr, sunDisc, eye, ray, hit, time, airDistance, env, w);
+    return CloudBank(hdr, diffuseSky, sunDisc, eye, ray, hit, time, airDistance, env, w);
 }
