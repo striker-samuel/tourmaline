@@ -9,6 +9,7 @@
 #include "shadows.hlsli"
 #include "placement_canopy.hlsli"
 #include "canopy_lighting.hlsli"
+#include "local_lighting.hlsli"
 
 struct PSIn {
     float4 pos : SV_Position;
@@ -129,7 +130,9 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         sky += min(indirect, dot(sky, float3(.3f, .6f, .1f)) * 8.f) * env.fogEndAndFlags.w;
     }
     float wet = frame.clouds.rain * saturate(.32f + .68f * n.y);
-    float3 color = albedo * (1.f - .26f * wet) * (sun * 0.318309886f + sky * occlusion);
+    float3 localE = LocalDiffuseIrradiance(frame, pc.fpLights, pc.fpLightCount,
+        (uint2)input.pos.xy, input.worldPos, n, transmission);
+    float3 color = albedo * (1.f - .26f * wet) * ((sun + localE) * 0.318309886f + sky * occlusion);
     if (wet > 0.f) {
         float3 V = normalize(frame.cameraPos.xyz - input.worldPos);
         float spec = pow(saturate(dot(n, normalize(l + V + 1.e-6f))), 38.f);

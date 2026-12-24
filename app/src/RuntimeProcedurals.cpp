@@ -352,6 +352,14 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
     const int request = std::exchange(m_runtimeSpotRequest, 0);
     tour::WorldPage& dyn = World()->EnsureDynamicPage(m_host.GetResourceManager());
 
+    auto removeSpot = [&]() {
+        RemoveLight(dyn.m_hierarchy, m_runtimeSpotNode);
+        ::tour::RetireNodeSlot(dyn.m_hierarchy, m_runtimeSpotNode);
+        dyn.lights.destroy(m_runtimeSpotLight);
+        m_runtimeSpotNode = UINT32_MAX;
+        m_runtimeSpotLight = {};
+    };
+
     if (request == 1) {
         const auto& cam = m_renderer.CameraPositioner();
         // Spot aim = node local -Z (GltfPunctualAimAxis == (0,0,-1));
@@ -381,16 +389,15 @@ void RuntimeProcedurals::ApplyRuntimeSpotRequest() {
         dyn.m_hierarchy.localTransform[size_t(node)] = frame;
         dyn.m_hierarchy.globalTransform[size_t(node)] = frame;
         SetLight(dyn.m_hierarchy, uint32_t(node), handle.index());
+        // Keep the current light until the replacement is linked.
+        if (m_runtimeSpotNode != UINT32_MAX)
+            removeSpot();
         m_runtimeSpotNode = uint32_t(node);
         m_runtimeSpotLight = handle;
     } else if (request == 2) {
         if (m_runtimeSpotNode == UINT32_MAX)
             return;
-        RemoveLight(dyn.m_hierarchy, m_runtimeSpotNode);
-        ::tour::RetireNodeSlot(dyn.m_hierarchy, m_runtimeSpotNode);
-        dyn.lights.destroy(m_runtimeSpotLight);
-        m_runtimeSpotNode = UINT32_MAX;
-        m_runtimeSpotLight = {};
+        removeSpot();
     }
     World()->MarkPageDirty(dyn);
 }

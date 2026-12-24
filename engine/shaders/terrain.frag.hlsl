@@ -3,7 +3,7 @@
 
 // Tiled terrain fragment shader (near tiles + far L3).
 //
-// Lambert sun + EvaluateIrradiance sky ambient + env fog — the SAME env
+// Lambert sun and local lights + EvaluateIrradiance sky ambient + env fog — the SAME env
 // block the scene reads (FrameUniforms.env), so the terrain composites
 // with the world's lighting/exposure.
 //
@@ -20,6 +20,7 @@
 #include "cloud_layers.hlsli"
 #include "environment.hlsli"
 #include "canopy_lighting.hlsli"
+#include "local_lighting.hlsli"
 
 // Must be defined after common.hlsli symbols.
 #include "shadows.hlsli"
@@ -382,6 +383,10 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
     // Export only the ambient share for the screen-space AO composite.
     // The solar disc, shadowed sunlight and snow glints remain direct.
     float3 ambient = albedo * skyE * ground.ambientVisibility;
+    // Add after solar extinction and snow redistribution, before wet film and fog.
+    float transmission = (pcT.surfaceMode == 1u && IN.color.a < 1.5f) ? .35f : 0.f;
+    diffuse += LocalDiffuseIrradiance(frame, pcT.fpLights, pcT.fpLightCount,
+        (uint2)IN.pos.xy, IN.worldPos, N, transmission);
     float3 color = albedo * diffuse / PI + ambient;
     [branch] if (ground.wet > 0.f)
     {
