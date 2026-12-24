@@ -232,12 +232,12 @@ struct RasterVsPush {
     // Skinned-instance tail (mirrors gpu_scene_raster.vert.hlsl): the frame's
     // deformed heap (5 words/vertex) + the skinned span's global base. A
     // skinned instance fetches (vertexID - skinDeformedBase) * 5 instead of
-    // the bind-pose POSITION. skinValid = 1 only when the frame ran the
+    // the bind-pose POSITION. skinValid bit 0 is set only after the
     // skinning pass (a null BDA/unknown base must fall back to bind pose,
     // never fault).
     uint64_t skinDeformed = 0;
     uint32_t skinDeformedBase = 0;
-    uint32_t skinValid = 0;
+    uint32_t skinValid = 0; // Main packs ScenePaletteMode in bits 1..3.
 };
 static_assert(sizeof(RasterViewData) == 96);
 static_assert(sizeof(RasterVsPush) == 48);

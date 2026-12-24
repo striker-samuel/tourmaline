@@ -1836,6 +1836,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     } else {
                         ImGui::TextDisabled("Bloom: OFF");
                     }
+                    if (!ExposureMeteringActive())
+                        ImGui::TextDisabled("Meter paused - last scene histogram");
                     float histPeak = 1.0f;
                     for (float v : m_exposureBinsUi)
                         histPeak = std::max(histPeak, v);
@@ -2212,11 +2214,8 @@ void WorldRenderer::SelectTexDebugTexture(const smvk::TextureInfo& t) {
 // views imply m_debugView == Lit (SetDebugView's take-over + the
 // cycle snaps), so exactly one layer is named at a time.
 void WorldRenderer::DrawDebugViewHint() {
-    // The Ssgi* diffuse views are EXCLUDED from
-    // DebugVisualizationActive (their chain must stay live to have
-    // something to visualize), so they pass the gate below too.
-    if (!DebugVisualizationActive() && !IsSsgiDiffuseDebugView(m_debugView) &&
-        !IsClippingDebugView(m_debugView))
+    // Tonemap and placement views also need hints while scene effects stay live.
+    if (m_debugView == ViewMode::Lit && !DebugVisualizationActive())
         return;
     // Resolve the title + the legend lines for the active layer.
     const char* title = nullptr;
@@ -2280,16 +2279,17 @@ void WorldRenderer::DrawDebugViewHint() {
         switch (m_debugView) {
         case ViewMode::Unlit:
             title = "F2 Unlit";
-            lines[0] = "base color only (albedo x vertex tint) - no lighting.";
+            lines[0] = "base color plus emissive, without lighting.";
             break;
         case ViewMode::Meshlets:
             if (m_debugMeshletMode == 0) {
                 title = "F3 Meshlets (random)";
-                lines[0] = "random hue per meshlet; culled clusters stay visible";
-                lines[1] = "(every registered cluster is colored).";
+                lines[0] = "random hue per meshlet.";
+                lines[1] = "Gray = indexed draw without meshlet IDs.";
             } else if (m_debugMeshletMode == 1) {
                 title = "F3 Meshlets (cone heat)";
                 lines[0] = "red = degenerate cone (never culls), green = tight cone.";
+                lines[1] = "Gray = indexed draw without cone data.";
             } else {
                 title = "F3 Meshlets (PSO bin)";
                 lines[0] = "red/orange = masked alpha-test (plants/vegetation),";
@@ -2422,6 +2422,64 @@ void WorldRenderer::DrawDebugViewHint() {
             lines[0] = "normal lit shading, but the dynamic DDGI field is";
             lines[1] = "suppressed - only the baked pages own the ambient,";
             lines[2] = "so the image shows exactly what the bake adds.";
+            break;
+        case ViewMode::PbrHealth:
+            title = "PBR material health";
+            lines[0] = "Green passes, yellow flags a warning, red flags invalid inputs.";
+            lines[1] = "Magenta marks non-finite values.";
+            break;
+        case ViewMode::PbrBaseColor:
+            title = "PBR base color";
+            lines[0] = "Linear color before lighting, including textures and tint.";
+            break;
+        case ViewMode::PbrDiffuse:
+            title = "PBR diffuse reflectance";
+            lines[0] = "Base color times (1 - metallic). Pure metals appear black.";
+            break;
+        case ViewMode::PbrRoughness:
+            title = "PBR roughness";
+            lines[0] = "Dark surfaces are smooth. Bright surfaces are rough.";
+            break;
+        case ViewMode::PbrMetallic:
+            title = "PBR metallic";
+            lines[0] = "Black = dielectric, white = metal, blue = transition.";
+            break;
+        case ViewMode::PbrF0:
+            title = "PBR specular reflectance (F0)";
+            lines[0] = "Reflectance at normal incidence. Metals inherit the base tint.";
+            break;
+        case ViewMode::SssPreview:
+            title = "Subsurface scattering preview";
+            lines[0] = "Inspect light transmitted through backlit surfaces.";
+            break;
+        case ViewMode::HairPreview:
+            title = "Hair preview";
+            lines[0] = "Inspect directional highlights along the strand tangent.";
+            break;
+        case ViewMode::WaterPreview:
+            title = "Water preview";
+            lines[0] = "Inspect wave normals and reflections at grazing angles.";
+            break;
+        case ViewMode::Clay:
+            title = "Clay";
+            lines[0] = "Gray diffuse shading isolates shape under the sun and sky.";
+            break;
+        case ViewMode::ScreenSpaceProbesIrradiance:
+            title = "Screen-space probe irradiance";
+            lines[0] = "Raw indirect light from the screen-space probe field.";
+            break;
+        case ViewMode::ScreenSpaceProbesProbes:
+            title = "Screen-space probe age";
+            lines[0] = "Green to red = newer to older. Dark blue = invalid.";
+            lines[1] = "Blue outlines tiles. Cyan centers mark a second depth layer.";
+            break;
+        case ViewMode::Ecotopes:
+            title = "Placement ecotopes";
+            lines[0] = "Color identifies the placement prototype. Other geometry stays lit.";
+            break;
+        case ViewMode::RandomId:
+            title = "Placement random ID";
+            lines[0] = "Color identifies the stable per-instance random ID.";
             break;
         default:
             return; // Lit with no overlays - nothing to hint
@@ -2575,8 +2633,16 @@ void WorldRenderer::DrawHudOverlay(const DebugUiFrame& frame) {
         if (!PlacementLayers().empty() || m_bakedPlacementReady)
             triangles("Placement", PlacementQuerySlot);
     }
-    // Exposure (applied + target).
-    ImGui::Text("exp %.5f (tgt %.5f)", (double)FrameExposure(), (double)m_exposureTarget);
+    if (!UsesSceneExposure(m_debugView))
+        ImGui::Text("exp %.6g (debug reference)", (double)FrameExposure());
+    else if (m_physicalCamera.enabled)
+        ImGui::Text("exp %.6g (physical camera)", (double)FrameExposure());
+    else if (!AutoExposureAvailable())
+        ImGui::Text("exp %.6g (manual)", (double)FrameExposure());
+    else if (!ExposureMeteringActive())
+        ImGui::Text("exp %.6g (held)", (double)FrameExposure());
+    else
+        ImGui::Text("exp %.6g (target %.6g)", (double)FrameExposure(), (double)m_exposureTarget);
     // Texture streaming residency.
     if (m_textureStreamer) {
         const tour::TextureStreamingStats tstats = m_textureStreamer->GetStats();

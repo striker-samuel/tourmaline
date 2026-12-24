@@ -2851,15 +2851,7 @@ bool WorldRenderer::onAttach() {
     } catch (...) {
         std::cerr << "[WorldRenderer] default_clay unavailable - Clay view falls back to Lit\n";
     }
-    // Shading debug-view program pairs: ONE pairing rule for every
-    // flat FS — the direct twin (default.vert + FS) rides the direct
-    // fallback leg, the filtered twin (gfxfiltered.vert + FS, via
-    // GfxRenderer::FilteredProgramWith) rides the GPU-driven leg
-    // exactly like Lit (the views used to bypass the filter with
-    // direct-only draws, which rendered skinned meshes in the bind
-    // pose; gfxfiltered.vert declares default.vert's IDENTICAL VSOut,
-    // so the FSs bind unchanged). Missing modules leave the pair's
-    // shaderCount 0 and the view falls back to Lit at record time.
+    // Direct twins use default.vert. GPU Scene builds its twins with its own modules.
     {
         auto pairVsFs = [](const smvk::Holder<smvk::ShaderModuleHandle>& vs,
                            const smvk::Holder<smvk::ShaderModuleHandle>& frag) {
@@ -2900,7 +2892,6 @@ bool WorldRenderer::onAttach() {
         for (const auto& [slot, frag] : slots) {
             auto& pair = m_resources.debugPrograms[size_t(slot)];
             pair.direct = pairVsFs(m_resources.vertShader, frag);
-            pair.filtered = m_gfxRenderer.FilteredProgramWith(*m_context, frag);
             // Keep the module by slot so RenderFrame can build the task/mesh
             // debug twin without re-loading it (the raw handle aliases the
             // named member's module — the Holder keeps ownership).
@@ -4140,6 +4131,7 @@ void WorldRenderer::onDetach() {
     m_shapeScene.Clear();
     m_selectedNode = UINT32_MAX;
     m_viewportResources.forwardPlus.Destroy(*m_rendergraph);
+    m_exposureHistory = {};
     m_viewportResources.exposure.Destroy(*m_rendergraph);
     m_viewportResources.exposure.DestroyShaders();
     m_viewportResources.bloom.Destroy(*m_rendergraph);
@@ -7251,6 +7243,7 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
     // exposure (auto-adapted or manual) - dropping it would break the
     // debug-view gain.
     data.exposure = FrameExposure();
+    data.surfaceDebugView = static_cast<uint32_t>(m_debugView);
     // AO (DORMANT since the SSGI rework): the lighting pass no longer
     // samples AO - Main exports the AO-sensitive lighting through the
     // aoTerm MRT target and the SSGI compose pass applies it (see
@@ -7677,7 +7670,6 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         const worldfields::WorldFieldGpuBinding wfBinding = m_worldFields.GpuBinding();
         data.worldFields = wfBinding.tableBda;
         data.worldFieldCount = wfBinding.fieldCount;
-        data.worldFieldsPad_ = 0;
     }
 
     // This view's FramePSHot slab BDA (the FS reaches the hot struct
@@ -8970,25 +8962,11 @@ static constexpr bool kHistogramReadbackEnabled = true;
 // Metering gates shared by the histogram download and the batched
 // feedback pairing (debug views hold the last scene exposure).
 bool WorldRenderer::ExposureMeteringActive() const {
-    if (!m_autoExposureEnabled || !m_passes.exposure)
+    if (!AutoExposureAvailable())
         return false;
-    // Debug views fill HDR with exposure-compensated flat colors (see
-    // the dbgGain pre-scale in Main and the /exposure in the unlit +
-    // cascade + vertex-color shaders): metering them would drive the
-    // to minimum and feed back into ever larger gains. Hold the last
-    // scene exposure while any debug view overwrites HDR (the held
-    // value also keeps the debug gain itself stable). The DS
-    // visualizers (debug builds, overlay or flat) tint/replace the
-    // lit HDR the same way, so any active mode freezes adaptation at
-    // the pre-switch value too; turning the view/mode off resumes
-    // adapting from the held exposure.
-    // The clipping views are EXCLUDED: they annotate the real scene
-    // image (the tonemap's debug branch), so adaptation must keep
-    // running — freezing it would change the image being inspected.
-    // The motion view likewise renders through the tonemap's debug branch
-    // and must not change the scene being inspected.
-    if (m_debugView != ViewMode::Lit && !IsClippingDebugView(m_debugView) &&
-        m_debugView != ViewMode::MotionVectors && !IsPlacementIdView(m_debugView))
+    // Some tools draw into HDR while the app combo still reads Lit.
+    if (!CanMeterView(m_debugView) || m_giDebug != 0 || m_normalFixDebug || m_wireframe ||
+        m_cubemapDebug != 0 || m_terrain.solid || static_cast<int>(m_terrain.channelView) != 0)
         return false;
 #if defined(DS_DEBUG_VIZ)
     if (m_dsDebugMode != DsDebugViz::Off)
@@ -9019,10 +8997,9 @@ bool WorldRenderer::DebugVisualizationActive() const {
     // different image than the player sees (the IsSsgiDiffuseDebugView
     // precedent). The motion view replaces the tonemap's pixels rather
     // than Main's lit fragment path, so the lit path must stay live too.
-    if (m_debugView != ViewMode::Lit && !IsClippingDebugView(m_debugView) &&
-        m_debugView != ViewMode::MotionVectors && !IsPlacementIdView(m_debugView))
+    if (!UsesLitScene(m_debugView))
         return true;
-    if (m_giDebug != 0)
+    if (m_giDebug != 0 || m_normalFixDebug || m_cubemapDebug != 0)
         return true;
 #if defined(DS_DEBUG_VIZ)
     if (m_dsDebugMode != DsDebugViz::Off)
@@ -9087,15 +9064,7 @@ void WorldRenderer::AdaptExposureFromBins(
         target = std::clamp(target, m_exposureMin, m_exposureMax);
         m_exposureTarget = target;
     }
-    // Adapt on the ELAPSED time since the last completed adapt, not one
-    // frame's delta: polls complete every ~4-8 frames (every-4th submit +
-    // 1-2 frame poll latency), so a single-frame dt made the effective
-    // convergence ~4-8x slower than the "/s" the UI labels promise. The
-    // clamp keeps a stall (load hitch, debug-view freeze) from slamming
-    // the exposure to its target in one step - the classic post-hitch
-    // brightness pop.
-    const float adaptDt = std::min(m_exposureAdaptDt, 0.25f);
-    m_exposureAdaptDt = 0.0f;
+    const float adaptDt = m_exposureHistory.TakeElapsed();
     m_exposureAdapted = meter.Adapt(m_exposureAdapted,
                                     bias,
                                     m_exposureSpeedToDark,
@@ -9117,15 +9086,9 @@ void WorldRenderer::AdaptExposureFromBins(
 // the staging memcpy. One ticket in flight: a tick while the
 // previous is pending skips its submit (results land 1-2 frames
 // later; adaptation is time-damped anyway).
-void WorldRenderer::UpdateReadbacks(uint32_t frameSlot) {
+void WorldRenderer::UpdateReadbacks(uint32_t frameSlot, bool meterGate) {
     auto& meter = m_viewportResources.exposure;
-    const bool meterValid =
-        meter.Valid() && frameSlot < static_cast<uint32_t>(smvk::limits::MaxFramesInFlight);
-    // Adaptation clock: accumulate the elapsed time BETWEEN adapt steps
-    // (the steps only run when a poll completes, every ~4-8 frames) so
-    // AdaptExposureFromBins can damp with the true elapsed seconds -
-    // see the note on m_exposureAdaptDt.
-    m_exposureAdaptDt += m_renderTiming.presentationDeltaSeconds;
+    m_exposureHistory.BeginFrame(meterGate, m_renderTiming.presentationDeltaSeconds);
     // ComputeFilter has no dispatch yet. Keep texture demand on the CPU
     // until a GPU publisher actually writes the feedback ring.
     tour::State& gfx = m_gfxRenderer.State();
@@ -9187,7 +9150,7 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot) {
                     m_world->RecordGpuLodFeedback(d.mesh, d.lods >> 8, d.lods & 0xFFu);
                 }
             }
-            if (m_pendingReadbackHasExposure && ExposureMeteringActive()) {
+            if (m_pendingReadbackHasExposure && m_exposureHistory.pendingValid) {
                 m_exposureFrame = m_pendingReadbackSlot;
                 AdaptExposureFromBins(m_pendingExposureBins);
             }
@@ -9326,15 +9289,10 @@ void WorldRenderer::UpdateReadbacks(uint32_t frameSlot) {
     const bool tick = (m_frameCounter & 3u) == 2u;
     if (tick && m_asyncReadbackTicket == 0) {
         m_pendingReadbackSlot = frameSlot;
-        // ExposureMeteringActive gates the SUBMIT too, not just the
-        // adapt: with auto off from boot the histogram zero-fill +
-        // compute never ran, so the retired slices are uninitialized
-        // device memory - submitting their downloads anyway (the old
-        // gate) meant the first 1-2 polls after pressing X adapted
-        // once from garbage bins. Same while any debug view holds the
-        // meter frozen (stale pre-view bins). No submit, no stale read.
+        // A live meter this frame does not guarantee that the retired slot
+        // was written since the last pause, resource rebuild or scene seed.
         m_pendingReadbackHasExposure =
-            kHistogramReadbackEnabled && meterValid && ExposureMeteringActive();
+            kHistogramReadbackEnabled && meterGate && m_exposureHistory.BeginDownload(frameSlot);
         // GPU-cull kept counter (4 B) rides the same batch (no extra
         // submit): see the member block - the CPU stats cannot see the
         // GPU-mode cull, so the counter word is the kept number. The word
@@ -9810,7 +9768,7 @@ void WorldRenderer::ResolveSceneLights() {
         // starting point; adaptation takes over from the next poll.
         m_exposureAdapted = std::clamp(m_manualExposure, m_exposureMin, m_exposureMax);
         m_exposureTarget = m_exposureAdapted;
-        m_exposureAdaptDt = 0.0f;
+        m_exposureHistory = {};
         std::cerr << "[Scene] postfx: bloom=" << (m_bloomEnabled ? "on" : "off")
                   << " int=" << m_bloomIntensity << " thr=" << m_bloomThreshold
                   << " tonemap=" << m_tonemapMode
@@ -13332,8 +13290,10 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const bool sceneTaskDbgValid =
             sceneTaskDbg &&
             self->m_gpuSceneTaskDebugPrograms[size_t(*sceneTaskDbg)].shaderCount == 3;
+        const bool taskPalette =
+            self->m_debugView == ViewMode::Meshlets || self->m_debugView == ViewMode::Lods;
         auto& sceneTaskLit =
-            (self->m_debugView == ViewMode::Meshlets || self->m_debugView == ViewMode::Lods)
+            taskPalette
                 ? self->m_gpuSceneTaskDebugProgram
                 : (sceneTaskDbgValid ? self->m_gpuSceneTaskDebugPrograms[size_t(*sceneTaskDbg)]
                                      : (f.sceneGiVariant == 0u
@@ -13343,7 +13303,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         if (f.sceneRasterTwoSided)
             drawTaskBin(1u, sceneTaskLit, smvk::CullMode::None, msaaSettings);
         const bool taskA2c =
-            !sceneTaskDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
+            !taskPalette && !sceneTaskDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
             (f.sceneGiVariant == 0u
                  ? self->m_gpuSceneTaskMaskedA2cProgram.shaderCount == 3
                  : self->m_gpuSceneTaskGiA2cPrograms[f.sceneGiVariant].shaderCount == 3);
@@ -13369,9 +13329,12 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const std::optional<DebugFs> sceneRasterDbg = DebugFsForView(self->m_debugView);
         const bool sceneRasterDbgValid =
             sceneRasterDbg &&
-            self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].filtered.shaderCount == 2;
+            self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].indexed.shaderCount == 2;
+        const bool indexedPalette =
+            self->m_debugView == ViewMode::Meshlets || self->m_debugView == ViewMode::Lods;
         auto& sceneIndexedLit =
-            sceneRasterDbgValid ? self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].filtered
+            indexedPalette ? self->m_gpuSceneIndexedPaletteProgram
+            : sceneRasterDbgValid ? self->m_resources.debugPrograms[size_t(*sceneRasterDbg)].indexed
             : f.sceneGiVariant != 0u ? self->m_gpuSceneRasterGiPrograms[f.sceneGiVariant]
             : !self->m_materialTableMayLayer && self->m_gpuSceneRasterStdProgram.shaderCount == 2
                 ? self->m_gpuSceneRasterStdProgram
@@ -13414,7 +13377,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             drawBin(1u);
         }
         const bool sceneMaskedA2c =
-            !sceneRasterDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
+            !indexedPalette && !sceneRasterDbgValid && f.useMsaa && self->m_msaaAlphaToCoverage &&
             (f.sceneGiVariant == 0u
                  ? self->m_gpuSceneRasterMaskedA2cProgram.shaderCount == 2
                  : self->m_gpuSceneRasterGiA2cPrograms[f.sceneGiVariant].shaderCount == 2);
@@ -13446,7 +13409,10 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             drawBin(3u);
         }
         if (f.sceneRasterProjectLit) {
-            cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
+            auto& projectProgram = (indexedPalette || sceneRasterDbgValid)
+                                       ? sceneIndexedLit
+                                       : self->m_gpuSceneRasterProjectLitProgram;
+            cmd.BindRenderPipeline(projectProgram,
                                    ::tour::Static,
                                    opaqueDepth,
                                    noStencil,
@@ -13455,7 +13421,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                    smvk::RasterSettings{.cullMode = smvk::CullMode::Back});
             drawBin(4u);
             if (f.sceneRasterTwoSided) {
-                cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
+                cmd.BindRenderPipeline(projectProgram,
                                        ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
@@ -13465,7 +13431,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 drawBin(5u);
             }
             if (f.sceneRasterMasked) {
-                cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
+                cmd.BindRenderPipeline(projectProgram,
                                        ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
@@ -13475,7 +13441,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 drawBin(6u);
             }
             if (f.sceneRasterMaskedTwoSided) {
-                cmd.BindRenderPipeline(self->m_gpuSceneRasterProjectLitProgram,
+                cmd.BindRenderPipeline(projectProgram,
                                        ::tour::Static,
                                        opaqueDepth,
                                        noStencil,
@@ -13520,8 +13486,6 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         {1.00f, 0.20f, 1.00f},
         {1.00f, 0.20f, 1.00f},
     };
-    const float flatExposure = self->FrameExposure();
-    const float flatGain = (flatExposure > 1e-9f) ? 1.0f / flatExposure : 1.0f;
     auto pushMeshDebugSkinTail = [&](uint32_t meshId, ::tour::NodeId node) {
         MeshDebugSkinTail tail{};
         static const bool noskin = [] {
@@ -13539,8 +13503,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         }
         cmd.PushConstants(kMeshDebugSkinTailOffset, sizeof(tail), &tail, smvk::ShaderStage::All);
     };
-    if (meshletDbg && (self->m_gpuSceneTaskDebugProgram.shaderCount != 3 ||
-                       self->m_gpuSceneRasterLegacyCount != 0)) {
+    if (meshletDbg && (!f.sceneRasterActive || self->m_gpuSceneRasterLegacyCount != 0)) {
         cmd.BindRenderPipeline(
             self->m_gfxRenderer.MeshDebugProgram(),
             ::tour::Static,
@@ -13553,8 +13516,6 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         const tour::State& dbgState = self->m_gfxRenderer.State();
         MeshDebugPush dp{};
         std::copy_n(glm::value_ptr(f.frameViewProj), 16, dp.viewProj);
-        const float dbgExposure = self->FrameExposure();
-        const float dbgGain = (dbgExposure > 1e-9f) ? 1.0f / dbgExposure : 1.0f;
         self->m_world->forEachRenderItem(
             tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                 tour::IteratorFlagBit_StaticVertexFmt,
@@ -13578,7 +13539,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                         worldMesh,
                                         self->LodIndexForNode(item.node, worldMesh));
                 if (gfxMesh == UINT32_MAX || gfxMesh >= dbgState.meshes.size()) {
-                    dp.color[0] = dp.color[1] = dp.color[2] = 0.9f * dbgGain;
+                    dp.color[0] = dp.color[1] = dp.color[2] = 0.9f * f.debugGain;
                     dp.color[3] = 1.0f;
                     cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
                     if (tour::StaticMesh* meshDesc = self->LodMeshForNode(item.node, worldMesh)) {
@@ -13602,9 +13563,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                         coneCutoff = -2.0f;
                     float rgba[4];
                     GfxRenderer::DebugClusterColor(gc, coneCutoff, self->m_debugMeshletMode, rgba);
-                    dp.color[0] = rgba[0] * dbgGain;
-                    dp.color[1] = rgba[1] * dbgGain;
-                    dp.color[2] = rgba[2] * dbgGain;
+                    dp.color[0] = rgba[0] * f.debugGain;
+                    dp.color[1] = rgba[1] * f.debugGain;
+                    dp.color[2] = rgba[2] * f.debugGain;
                     dp.color[3] = rgba[3];
                     cmd.PushConstants(0, sizeof(dp), &dp, smvk::ShaderStage::All);
                     const uint32_t firstIndex = tour::ClusterIndexBase(dbgState) + cl.indexOffset;
@@ -13612,8 +13573,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                 }
             });
     }
-    if (lodDbg && (self->m_gpuSceneTaskDebugProgram.shaderCount != 3 ||
-                   self->m_gpuSceneRasterLegacyCount != 0)) {
+    if (lodDbg && (!f.sceneRasterActive || self->m_gpuSceneRasterLegacyCount != 0)) {
         cmd.BindRenderPipeline(
             self->m_gfxRenderer.MeshDebugProgram(),
             ::tour::Static,
@@ -13646,9 +13606,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     self->ShaderLodActive() && self->m_world &&
                     !self->m_world->FarShadingAt(item.mesh, lod, item.material).isDefault();
                 const float* pal = vlitLevel ? kLodVertexLit : kLodPalette[lod < 8 ? lod : 4];
-                lp2.color[0] = pal[0] * flatGain;
-                lp2.color[1] = pal[1] * flatGain;
-                lp2.color[2] = pal[2] * flatGain;
+                lp2.color[0] = pal[0] * f.debugGain;
+                lp2.color[1] = pal[1] * f.debugGain;
+                lp2.color[2] = pal[2] * f.debugGain;
                 lp2.color[3] = 1.0f;
                 cmd.PushConstants(0, sizeof(lp2), &lp2, smvk::ShaderStage::All);
                 for (auto& draw_set : meshDesc->geometry.surfaces) {
@@ -13841,7 +13801,7 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         auto litTransProg = [&](uint32_t materialId) -> smvk::ShaderProgram& {
             return shadingDbg ? *transProg : self->MainLitProgramFor(materialId);
         };
-        const bool transShaderLodOn = self->ShaderLodActive() && effView == ViewMode::Lit;
+        const bool transShaderLodOn = self->ShaderLodActive() && UsesLitScene(effView);
         MeshDebugPush transLp{};
         if (lodDbg)
             std::copy_n(glm::value_ptr(f.frameViewProj), 16, transLp.viewProj);
@@ -13880,9 +13840,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                     !self->m_world->FarShadingAt(d.meshId, lod, d.materialId).isDefault();
                 const float* pal =
                     vlitLevelTrans ? kLodVertexLitTrans : kLodPalette[lod < 8 ? lod : 4];
-                transLp.color[0] = pal[0] * flatGain;
-                transLp.color[1] = pal[1] * flatGain;
-                transLp.color[2] = pal[2] * flatGain;
+                transLp.color[0] = pal[0] * f.debugGain;
+                transLp.color[1] = pal[1] * f.debugGain;
+                transLp.color[2] = pal[2] * f.debugGain;
                 transLp.color[3] = 1.0f;
                 cmd.PushConstants(0, sizeof(transLp), &transLp, smvk::ShaderStage::All);
                 pushMeshDebugSkinTail(d.meshId, d.node);
@@ -14021,8 +13981,6 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
     if (!f.debugDrawRanges.empty() && f.debugDrawFlight < self->m_debugDrawGpuLines.size() &&
         !self->m_debugDrawGpuLines[f.debugDrawFlight].empty()) {
         cmd.BindVertexBuffer(self->m_debugDrawGpuLines[f.debugDrawFlight], 0, 0);
-        const float exposure = self->FrameExposure();
-        const float gain = exposure > 1e-9f ? 1.0f / exposure : 1.0f;
         for (const auto& r : f.debugDrawRanges) {
             const bool tested = r.depth == tour::DebugDepthMode::Tested;
             cmd.BindRenderPipeline(self->m_gfxRenderer.LineProgram(),
@@ -14039,9 +13997,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
                                    r.topology);
             LineDebugPush lp{};
             std::copy_n(glm::value_ptr(f.frameViewProj), 16, lp.viewProj);
-            lp.color[0] = r.color.x * gain;
-            lp.color[1] = r.color.y * gain;
-            lp.color[2] = r.color.z * gain;
+            lp.color[0] = r.color.x * f.debugGain;
+            lp.color[1] = r.color.y * f.debugGain;
+            lp.color[2] = r.color.z * f.debugGain;
             lp.color[3] = 1.0f;
             cmd.PushConstants(0, sizeof(lp), &lp, smvk::ShaderStage::All);
             cmd.Draw(r.count, 1, r.first, 0);
@@ -14061,11 +14019,9 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
         cmd.BindVertexBuffer(self->m_selectionLineBuffer, 0, 0);
         LineDebugPush lp{};
         std::copy_n(glm::value_ptr(f.frameViewProj), 16, lp.viewProj);
-        const float exposure = self->FrameExposure();
-        const float gain = exposure > 1e-9f ? 1.0f / exposure : 1.0f;
-        lp.color[0] = gain;
-        lp.color[1] = 0.9f * gain;
-        lp.color[2] = 0.2f * gain;
+        lp.color[0] = f.debugGain;
+        lp.color[1] = 0.9f * f.debugGain;
+        lp.color[2] = 0.2f * f.debugGain;
         lp.color[3] = 1.0f;
         cmd.PushConstants(0, sizeof(lp), &lp, smvk::ShaderStage::All);
         cmd.Draw(f.selectionLineVerts, 1, 0, 0);
@@ -16048,7 +16004,7 @@ bool WorldRenderer::PrepareGpuBlendOrder(uint32_t flight,
     if (!count || count > MaxPassedInstanceCandidates || count > smvk::CountedIndirectLimit() ||
         count != m_gpuSceneTransparentSourceCount + m_sortedOnlyBlendCount || m_hideTransparent ||
         m_transparentMode != tour::TransparentMode::Blended ||
-        (m_debugView != ViewMode::Lit && !IsPlacementIdView(m_debugView)) || m_wireframe ||
+        !UsesLitScene(m_debugView) || m_wireframe ||
         !m_world || m_hierarchyRenderActive || !m_gpuSceneRasterOwnership.GpuActive() ||
         !m_gpuSceneDatabaseReady || m_gpuSceneRasterLegacyCount || program.shaderCount != 2 ||
         !m_gpuSceneUploader.DeviceAddresses(*m_context, flight).instances ||
@@ -16308,7 +16264,7 @@ bool WorldRenderer::PrepareSortedBlends(uint32_t flight, smvk::RenderPass& pass,
     frame.sortedBlendLimit = smvk::IndirectFirstInstanceLimit();
     if (!frame.sortedBlendLimit || m_hideTransparent ||
         m_transparentMode != tour::TransparentMode::Blended ||
-        (m_debugView != ViewMode::Lit && !IsPlacementIdView(m_debugView)) || m_wireframe ||
+        !UsesLitScene(m_debugView) || m_wireframe ||
         !m_world || m_hierarchyRenderActive || !m_gpuSceneRasterOwnership.GpuActive() ||
         !m_gpuSceneDatabaseReady || m_gpuSceneRasterLegacyCount ||
         !m_gpuSceneTransparentCompatibleCount ||
@@ -18101,8 +18057,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_dlssPhase = 0;
         m_dlssReset = true; // next activation warms up
     }
-    // Exposure applied this frame (debug views: fixed reference - see
-    // FrameExposure; 1-frame adaptation lag in the Lit view).
+    // Snapshot before polling. Adaptation changes apply on the next frame.
     const float frameExposure = FrameExposure();
     // Exposure-aware bloom: the threshold/knee are authored for the
     // reference (manual) exposure; scale them so the bloom trigger
@@ -19038,24 +18993,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                         .stage = smvk::ShaderStage::Fragment};
                         m_gpuSceneTaskMainProgram = {.shaders = {as, ms, fs}, .shaderCount = 3};
                     }
-                    if (m_gpuSceneTaskDebugProgram.shaderCount != 3) {
-                        try {
-                            if (m_gpuSceneTaskDebugFsModule.empty())
-                                m_gpuSceneTaskDebugFsModule = m_context->CreateShaderModule(
-                                    tour::Read("content/shaders/gfxmesh_debug.frag.hlsl.spv"),
-                                    "GpuSceneTaskDebugFS");
-                            if (!m_gpuSceneTaskDebugFsModule.empty()) {
-                                smvk::Shader fs{.module = m_gpuSceneTaskDebugFsModule,
-                                                .entryPoint = "mainPS",
-                                                .stage = smvk::ShaderStage::Fragment};
-                                m_gpuSceneTaskDebugProgram = {.shaders = {as, ms, fs},
-                                                              .shaderCount = 3};
-                            }
-                        } catch (...) {
-                            // Missing debug FS: the compute-cull indexed raster
-                            // is the only admissible fallback (no Lit downgrade).
-                        }
-                    }
                     if (!m_gpuSceneRasterGbufferFsModule.empty()) {
                         smvk::Shader fs{.module = m_gpuSceneRasterGbufferFsModule,
                                         .entryPoint = "mainPS",
@@ -19143,6 +19080,39 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 smvk::Shader fs{
                     .module = fsMod, .entryPoint = "mainPS", .stage = smvk::ShaderStage::Fragment};
                 prog = {.shaders = {as, ms, fs}, .shaderCount = 3};
+            }
+        }
+    }
+    const uint32_t paletteMode = ScenePaletteMode(m_debugView, m_debugMeshletMode);
+    if (paletteMode != 0u && m_gpuSceneRasterProgram.shaderCount == 2) {
+        if (m_gpuSceneTaskDebugFsModule.empty()) {
+            try {
+                m_gpuSceneTaskDebugFsModule = m_context->CreateShaderModule(
+                    tour::Read("content/shaders/gfxmesh_debug.frag.hlsl.spv"), "GpuSceneDebugFS");
+            } catch (...) {
+                // Leave GPU raster disabled for this view. Direct draws own the fallback.
+            }
+        }
+        if (!m_gpuSceneTaskDebugFsModule.empty()) {
+            smvk::Shader fs{.module = m_gpuSceneTaskDebugFsModule,
+                            .entryPoint = "mainPS",
+                            .stage = smvk::ShaderStage::Fragment};
+            m_gpuSceneIndexedPaletteProgram = m_gpuSceneRasterProgram;
+            m_gpuSceneIndexedPaletteProgram.shaders[1] = fs;
+            if (m_gpuSceneTaskMainProgram.shaderCount == 3) {
+                m_gpuSceneTaskDebugProgram = m_gpuSceneTaskMainProgram;
+                m_gpuSceneTaskDebugProgram.shaders[2] = fs;
+            }
+        }
+    }
+    // Indexed draws push RasterVsPush and address work by firstInstance.
+    // Keep that VS for debug views too, including skinned and wind-deformed draws.
+    if (m_gpuSceneRasterProgram.shaderCount == 2) {
+        if (const auto slot = DebugFsForView(m_debugView)) {
+            auto& pair = m_resources.debugPrograms[size_t(*slot)];
+            if (pair.direct.shaderCount == 2) {
+                pair.indexed = m_gpuSceneRasterProgram;
+                pair.indexed.shaders[1] = pair.direct.shaders[1];
             }
         }
     }
@@ -20234,14 +20204,14 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          (m_gpuSceneRasterMaskedDepthProgram.shaderCount == 2 &&
           m_gpuSceneRasterMaskedGbufferProgram.shaderCount == 2)) &&
         !ShaderLodActive() && !m_wireframe &&
-        (m_debugView == ViewMode::Lit || m_debugView == ViewMode::Meshlets ||
-         m_debugView == ViewMode::Lods || m_debugView == ViewMode::DdgiIrradiance ||
+        (UsesLitScene(m_debugView) || m_debugView == ViewMode::Cubemap ||
+         (paletteMode != 0u && m_gpuSceneIndexedPaletteProgram.shaderCount == 2) ||
+         m_debugView == ViewMode::DdgiIrradiance ||
          m_debugView == ViewMode::DdgiCascades || m_debugView == ViewMode::DdgiBakedIrradiance ||
          m_debugView == ViewMode::DdgiBakedOnly ||
          m_debugView == ViewMode::ScreenSpaceProbesIrradiance ||
          m_debugView == ViewMode::ScreenSpaceProbesProbes ||
-         m_debugView == ViewMode::MotionVectors || DebugFsForView(m_debugView).has_value() ||
-         IsSsgiDiffuseDebugView(m_debugView) || IsPlacementIdView(m_debugView)) &&
+         DebugFsForView(m_debugView).has_value() || IsSsgiDiffuseDebugView(m_debugView)) &&
         gpuSceneGiReady;
     // KD diagnostic: the full raster-mode breakdown (the temporal gate
     // downstream only names its own conditions - this names every reason
@@ -21654,20 +21624,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     }
                                     inputs.totalGroups = m_gpuSceneTaskTotalGroups;
                                 }
-                                // Flat debug views (Meshlets F3) render the
-                                // real GPU Scene cull survivors through the
-                                // meshlet debug color (mesh shader), not the
-                                // legacy direct bypass.
-                                // Flat debug views render the real GPU Scene
-                                // cull survivors through the meshlet debug
-                                // color: 1 meshlet hash (F3), 2 LOD palette
-                                // (F5), 3 cone heat (F3 heat mode), 4 PSO-bin
-                                // (F3 PSO mode — masked plants vs opaque arch).
-                                inputs.debugMode = (m_debugView == ViewMode::Meshlets)
-                                                       ? (m_debugMeshletMode == 1
-                                                              ? 3u
-                                                              : (m_debugMeshletMode == 2 ? 4u : 1u))
-                                                       : (m_debugView == ViewMode::Lods ? 2u : 0u);
+                                inputs.debugMode = paletteMode;
                                 // One-shot: confirm the flat-debug mode is
                                 // actually reaching the task/mesh params (the
                                 // F3 "no random colors" diagnosis).
@@ -25706,13 +25663,15 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_gpuSceneRasterDrawCapacity,
         mainSkinValid ? mainSkinBda : 0,
         mainSkinValid ? mainSkinBase : 0u,
-        mainSkinValid ? 1u : 0u};
+        (mainSkinValid ? 1u : 0u) | (paletteMode << 1u)};
 
     // Stage-B transparent GPU chain (gpu_bucket): run every frame — the depth
     // buckets/ordering are camera-dependent even though the source stream is
     // revision-scoped. Produces the drawbuild command buffer + far-to-near
     // count that RecordMain submits via DrawIndexedIndirect.
+    // The bucket PSO is lit only. Other views need the per-draw debug selection.
     bool sceneTransparentActive =
+        UsesLitScene(m_debugView) && !m_wireframe &&
         m_transparentSubmitMode == tour::TransparentSubmitMode::GpuBucket &&
         m_gpuSceneTransparentSourceCount <= smvk::CountedIndirectLimit() &&
         m_transparentMode == tour::TransparentMode::Blended && !m_hideTransparent &&
@@ -25781,7 +25740,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.maskedDepthReplay = taskDepth.CanMatchMaskedDepth(
         fc.ssrGbufferWanted,
         mainFrame.useMsaa,
-        (m_debugView == ViewMode::Lit || IsPlacementIdView(m_debugView)) && !m_wireframe);
+        UsesLitScene(m_debugView) && !m_wireframe);
     mainFrame.sceneTaskPlan = sceneTaskPlan;
     mainFrame.sceneRasterTwoSided = sceneRasterTwoSided;
     mainFrame.sceneRasterMasked = sceneRasterMasked;
@@ -25800,6 +25759,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     mainFrame.mainRenderView = mainRenderView;
     mainFrame.selectionLineVerts = selectionLineVerts;
     mainFrame.frameViewProj = frameViewProj;
+    mainFrame.debugGain = frameExposure > 1e-9f ? 1.f / frameExposure : 1.f;
     mainFrame.debugDrawRanges = std::span<const WorldRenderer::DebugDrawRange>(
         debugDrawRanges.data(), debugDrawRanges.size());
     mainFrame.debugDrawFlight = debugDrawFlight;
@@ -27660,10 +27620,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // view adapted against those bins, causing a visible dip toward
         // minimum exposure.
         //
-        // Freezing the entire metering pass instead preserves the last
-        // real scene accumulation in the histogram ring.
-        const bool meterGate = m_passes.exposure && m_autoExposureEnabled && meter.Valid() &&
-                               meter.ShadersValid() && !sceneHdrView.empty() &&
+        // Keep the adapted exposure, then wait for fresh bins after resuming.
+        const bool meterGate = !sceneHdrView.empty() &&
                                sceneHdrBindless != UINT32_MAX && renderExtent.width != 0 &&
                                renderExtent.height != 0 && ExposureMeteringActive();
         // One-run diagnostic (throttled): WHY the meter is quiet.
@@ -27687,7 +27645,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // Poll and submit the shared readback even with metering disabled.
         // The histogram download must precede the zero-fill below.
         rfT2 = bench_clk::now();
-        UpdateReadbacks(fb.frameIndex);
+        UpdateReadbacks(fb.frameIndex, meterGate);
+        m_exposureHistory.recorded[fb.frameIndex] = false;
         rfT3 = bench_clk::now();
         if (meterGate) {
             // Reset the slice's bins (transfer write; the compute hint
@@ -27743,6 +27702,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 histFrame.dx = dx;
                 histFrame.dy = dy;
                 histPass.SetRecordFn(&RecordExposureHist);
+                m_exposureHistory.recorded[fb.frameIndex] = true;
             }
         }
     }

@@ -16,6 +16,7 @@
 #define TERRAIN_NOPC
 #include "light.hlsli"
 #include "common.hlsli"
+#include "surface_debug.hlsli"
 #include "cloud_layers.hlsli"
 #include "environment.hlsli"
 #include "canopy_lighting.hlsli"
@@ -221,6 +222,29 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
 
     // Direct sun (Lambert 1/PI, the scene convention).
     float3 L = normalize(env.sunDirection.xyz + 1e-9);
+    const uint view = frame.surfaceDebugView;
+    if (view != 0u)
+    {
+        float3 debugColor;
+        float3 geometric = normalize(IN.normal);
+        if (DebugSurfaceColor(view, albedo, geometric, N, frame.exposure, debugColor))
+            return float4(debugColor, 1.f);
+        if (view == VIEW_CLAY)
+        {
+            float3 sun = env.sunColor.rgb * max(env.sunColor.w, 0.f) * saturate(dot(geometric, L));
+            return float4(float3(.72f,.71f,.70f) * (sun + EvaluateIrradiance(geometric, env)), 1.f);
+        }
+        // TerrainGroundSurface is dielectric. Use the actual G-buffer roughness.
+        float gain = 1.f / max(frame.exposure, 1.e-6f);
+        if (view == VIEW_VERTEX_COLORS)
+            return float4(SanitizeHdr(IN.color.rgb * gain), 1.f);
+        if (view == VIEW_PBR_ROUGHNESS)
+            return float4(SanitizeHdr(ground.roughness.xxx * gain), 1.f);
+        if (view == VIEW_PBR_METALLIC)
+            return float4(0.f, 0.f, 0.f, 1.f);
+        if (view == VIEW_PBR_F0)
+            return float4(SanitizeHdr(float3(.04f, .04f, .04f) * gain), 1.f);
+    }
     float NdotL = saturate(dot(N, L));
     // Approximate short-range subsurface transport with a normalized
     // wrap around the smoother snow bed. Only the diffuse lobe spreads.
