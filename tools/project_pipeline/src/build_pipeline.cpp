@@ -19,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -312,6 +313,11 @@ class SubprocessStageAdapter final : public StageAdapter {
         if (!a.tour.empty()) {
             args.push_back("--tour");
             args.push_back(a.tour);
+        }
+        for (const auto& world : a.worlds) {
+            args.insert(args.end(), {"--world", world.name, world.scene});
+            if (!world.ddgiPages.empty())
+                args.insert(args.end(), {"--world-ddgi", world.ddgiPages});
         }
         if (!a.mapFile.empty()) {
             args.push_back("--map");
@@ -685,30 +691,60 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                 return false;
             }
         }
-        if (pak.scene.empty())
-            continue;
-        if (!options.sceneSnapshot.empty()) {
-            // The editor owns and reads back its explicit writable snapshot.
-            stageTours[pak.id] = options.sceneSnapshot;
-            continue;
-        }
-        const auto source = projectRoot / pak.scene;
-        if (!remember(source))
-            return false;
-        // Cook and GiBaker stamp GI bindings into the supplied tour. Give
-        // all three stages the same private copy, retaining its bake stem.
-        const auto dir = stagingDir / "scenes" / std::to_string(stageTours.size());
-        const auto copy = dir / source.filename();
-        fs::create_directories(dir, ec);
-        if (!ec)
-            fs::copy_file(source, copy, ec);
-        if (!ec)
-            fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add, ec);
-        if (ec) {
-            err = "cannot stage scene '" + pak.scene + "': " + ec.message();
+        if (!pak.worlds.empty() && !options.sceneSnapshot.empty()) {
+            err = "A single editor snapshot cannot replace independent world tours";
             return false;
         }
-        stageTours[pak.id] = copy;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            if (!world.ddgiPages.empty()) {
+                const auto dir = projectRoot / world.ddgiPages;
+                if (!remember(dir / "ddgimanifest"))
+                    return false;
+                std::ifstream pages(dir / "ddgimanifest");
+                std::string name;
+                while (std::getline(pages, name)) {
+                    if (!name.empty() && name.back() == '\r')
+                        name.pop_back();
+                    constexpr std::string_view suffix = ".ddgipage";
+                    std::string_view cell(name);
+                    if (cell.starts_with("c1_"))
+                        cell.remove_prefix(3);
+                    if (!cell.ends_with(suffix) || cell.size() > 35 + suffix.size() ||
+                        cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size()) {
+                        err = "Invalid DDGI page in " + world.ddgiPages;
+                        return false;
+                    }
+                    if (!remember(dir / name))
+                        return false;
+                }
+                if (!pages.eof() || pages.bad()) {
+                    err = "Unreadable DDGI manifest in " + world.ddgiPages;
+                    return false;
+                }
+            }
+            if (!options.sceneSnapshot.empty()) {
+                // The editor owns and reads back its explicit writable snapshot.
+                stageTours[world.scene] = options.sceneSnapshot;
+                continue;
+            }
+            const auto source = projectRoot / world.scene;
+            if (!remember(source))
+                return false;
+            // Cook and GiBaker stamp GI bindings into the supplied tour. Give
+            // all three stages the same private copy, retaining its bake stem.
+            const auto dir = stagingDir / "scenes" / std::to_string(stageTours.size());
+            const auto copy = dir / source.filename();
+            fs::create_directories(dir, ec);
+            if (!ec)
+                fs::copy_file(source, copy, ec);
+            if (!ec)
+                fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add, ec);
+            if (ec) {
+                err = "cannot stage scene '" + world.scene + "': " + ec.message();
+                return false;
+            }
+            stageTours[world.scene] = copy;
+        }
     }
 
     // ---- 2) per scene pak: Cook + GiBaker (plan order) ------------------
@@ -720,36 +756,36 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
     // fully baked demo pak). 'bake gi off' skips the GiBaker stage
     // outright; 'bake cubemaps off' passes --cubemap off to Cook.
     for (const PlanPak& pak : plan.paks) {
-        if (pak.scene.empty())
-            continue; // asset-only pak: no scene bakes
-        const auto& tourAbs = stageTours.at(pak.id);
-        if (!fs::is_regular_file(tourAbs, ec)) {
-            err =
-                "[Cook] the scene tour is missing: " + tourAbs.lexically_normal().generic_string();
-            return false;
-        }
-        {
-            CookStageArgs stage;
-            stage.contentDir = project.root;
-            stage.tour = tourAbs.lexically_normal().generic_string();
-            stage.cubemap = pak.bakeCubemaps;
-            stage.lightmap = false; // the deprecated path stays off
-            stage.lods = plan.importLods;
-            stage.registryDir = options.registryDir;
-            const int rc = adapter.Cook(stage, err);
-            if (rc != 0) {
-                err = StageFail("Cook", rc, err);
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            const auto& tourAbs = stageTours.at(world.scene);
+            if (!fs::is_regular_file(tourAbs, ec)) {
+                err =
+                    "[Cook] the scene tour is missing: " + tourAbs.lexically_normal().generic_string();
                 return false;
             }
-        }
-        if (pak.bakeGi) {
-            GiBakerStageArgs stage;
-            stage.contentDir = project.root;
-            stage.tour = tourAbs.lexically_normal().generic_string();
-            const int rc = adapter.GiBaker(stage, err);
-            if (rc != 0) {
-                err = StageFail("GiBaker", rc, err);
-                return false;
+            {
+                CookStageArgs stage;
+                stage.contentDir = project.root;
+                stage.tour = tourAbs.lexically_normal().generic_string();
+                stage.cubemap = pak.bakeCubemaps;
+                stage.lightmap = false; // the deprecated path stays off
+                stage.lods = plan.importLods;
+                stage.registryDir = options.registryDir;
+                const int rc = adapter.Cook(stage, err);
+                if (rc != 0) {
+                    err = StageFail("Cook", rc, err);
+                    return false;
+                }
+            }
+            if (pak.bakeGi) {
+                GiBakerStageArgs stage;
+                stage.contentDir = project.root;
+                stage.tour = tourAbs.lexically_normal().generic_string();
+                const int rc = adapter.GiBaker(stage, err);
+                if (rc != 0) {
+                    err = StageFail("GiBaker", rc, err);
+                    return false;
+                }
             }
         }
     }
@@ -848,13 +884,17 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     err = "[Pak " + pak.id + "] the artifact is missing: " + artifact;
                     return false;
                 }
-            stage.inVfs = pak.sceneArtifacts[0];
-            // Non-root references are INLINED by the tour replay (the
-            // packer's tour mode builds ONE cluster from the whole
-            // reference walk) — positionals are identity only, so the
-            // root artifact is the whole story (legacy parity: BakeStems
-            // keys bake discovery on these stems).
-            stage.tour = stageTours.at(pak.id).lexically_normal().generic_string();
+            if (pak.worlds.empty()) {
+                stage.inVfs = pak.sceneArtifacts[0];
+                stage.tour = stageTours.at(pak.scene).lexically_normal().generic_string();
+            } else {
+                stage.worlds = pak.worlds;
+                for (auto& world : stage.worlds) {
+                    world.scene = stageTours.at(world.scene).generic_string();
+                    if (!world.ddgiPages.empty())
+                        world.ddgiPages = (projectRoot / world.ddgiPages).generic_string();
+                }
+            }
             stage.levelName = options.levelName;
             stage.registryDir = options.registryDir;
             // The sound-id table (the pre-stage catalog ensure above):
@@ -943,12 +983,27 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                                       ex.what();
                                 return false;
                             }
-                            if (scenes.size() != 1 || scenes.front().name.empty()) {
-                                err = "[Pak " + pak.id + "] expected one cooked scene for " +
-                                      e.path + ": " + perr;
-                                return false;
+                            if (pak.worlds.empty()) {
+                                if (scenes.size() != 1 || scenes.front().name.empty()) {
+                                    err = "[Pak " + pak.id + "] expected one cooked scene for " +
+                                          e.path + ": " + perr;
+                                    return false;
+                                }
+                                row.sceneName = scenes.front().name;
+                            } else {
+                                const auto it = std::find_if(
+                                    pak.worlds.begin(), pak.worlds.end(),
+                                    [&](const auto& world) { return world.scene == e.path; });
+                                if (it == pak.worlds.end() || !tour::HasIndependentWorlds(*reader) ||
+                                    scenes.size() != pak.worlds.size() ||
+                                    std::count_if(scenes.begin(), scenes.end(), [&](const auto& s) {
+                                        return s.name == it->name;
+                                    }) != 1) {
+                                    err = "[Pak " + pak.id + "] missing or ambiguous world " + e.path;
+                                    return false;
+                                }
+                                row.sceneName = it->name;
                             }
-                            row.sceneName = scenes.front().name;
                         } else if (row.kind != smvk::kCatalogKindMesh) {
                             tour::PakAssetKind kind;
                             const auto* page =
@@ -1195,7 +1250,12 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             // bytes. Stable content IDs remain in each pak's #ids table;
             // this ledger records the recipe edge that produced the pak.
             for (const PlanPak& pak : plan.paks) {
-                receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene) << "\n";
+                if (pak.worlds.empty())
+                    receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene) << "\n";
+                for (const auto& world : pak.worlds)
+                    receipt << "world " << std::quoted(pak.id) << ' ' << std::quoted(world.name)
+                            << ' ' << std::quoted(world.scene) << ' ' << std::quoted(world.ddgiPages)
+                            << "\n";
                 for (const std::string& artifact : pak.sceneArtifacts)
                     receipt << "scene-artifact " << std::quoted(pak.id) << ' '
                             << std::quoted(artifact) << "\n";

@@ -4075,6 +4075,7 @@ void WorldRenderer::onDetach() {
     m_ddgiSolarBake.reset();
     m_ddgiPagePools.clear();
     m_ddgiBakedPages.clear();
+    m_ddgiPageDescriptors.clear();
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPageDescBuf = {};
     m_ddgiBakedPageDescBda = 0;
@@ -5064,7 +5065,7 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
     const glm::vec3 hi = lo + glm::vec3(h.dims[0] - 1, h.dims[1] - 1, h.dims[2] - 1) * h.spacing;
     const float influence = smvk::ddgi::BakeInfluenceRadius(
         m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, h.spacing);
-    std::string region = m_sceneId;
+    std::string region = DdgiStem();
     for (const auto& mesh : cache->meshes) {
         const glm::vec3 delta = mesh.center - glm::clamp(mesh.center, lo, hi);
         const float reach = mesh.radius + influence;
@@ -5111,13 +5112,14 @@ void WorldRenderer::LoadBakedDdgiPages() {
     m_ddgiLoggedKeys = UINT32_MAX;
     m_ddgiBakedPagesLoaded = false;
     m_ddgiBakedPages.clear();
+    m_ddgiPageDescriptors.clear();
     m_ddgiPagePools.clear();
     m_ddgiBakedPageDescBuf = {};
     m_ddgiBakedPageDescBda = 0;
     if (!m_world || m_ddgiBakeAuto)
         return;
 
-    const std::string manifestPath = std::string("gi/") + m_sceneId + ".ddgimanifest";
+    const std::string manifestPath = std::string("gi/") + DdgiStem() + ".ddgimanifest";
     const std::span<const uint8_t> manifestBytes = ReadBakeBytes(manifestPath);
     if (manifestBytes.empty()) {
         std::cerr << "[DDGI] no baked-page manifest '" << manifestPath
@@ -5184,7 +5186,7 @@ void WorldRenderer::LoadBakedDdgiPages() {
             std::cerr << "[DDGI] failed to allocate baked page '" << line << "'\n";
             break;
         }
-        m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ});
+        m_ddgiBakeQueue.Reserve({hdr.keyX, hdr.keyY, hdr.keyZ, gi::DdgiPageCascade(hdr)});
     }
     if (m_ddgiBakedPagesLoaded && m_ddgiBakedPages.front().header.Solar()) {
         const auto& page = m_ddgiBakedPages.front().header;
@@ -5195,8 +5197,8 @@ void WorldRenderer::LoadBakedDdgiPages() {
               << manifestPath << "'\n";
 }
 
-void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z) {
-    if (!m_ddgiBakeQueue.Register({x, y, z}))
+void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z, uint32_t cascade) {
+    if (!m_ddgiBakeQueue.Register({x, y, z, cascade}))
         std::cerr << "[DDGI] bake page limit reached (" << smvk::ddgi::kDdgiMaxBakedPages << ")\n";
 }
 
@@ -5208,7 +5210,7 @@ void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]
     m_ddgiBakeQueue.InvalidateRegion({low[0], low[1], low[2]},
                                      {high[0], high[1], high[2]},
                                      pageSize,
-                                     influence);
+                                     influence, m_ddgiBakeSpacing);
 }
 
 void WorldRenderer::InvalidateBakeAll() {
@@ -5216,8 +5218,10 @@ void WorldRenderer::InvalidateBakeAll() {
     m_ddgiBakeQueue.InvalidateAll();
 }
 
-void WorldRenderer::SetupBakePages(const float low[3], const float high[3]) {
-    const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+void WorldRenderer::SetupBakePages(const float low[3], const float high[3], uint32_t cascade) {
+    if (cascade > 1)
+        return;
+    const float pageSize = (m_ddgiBakeDims[0] - 1) * gi::DdgiPageSpacing(cascade);
     if (pageSize <= 0.0f)
         return;
     int64_t first[3], last[3];
@@ -5232,7 +5236,7 @@ void WorldRenderer::SetupBakePages(const float low[3], const float high[3]) {
     for (int64_t z = first[2]; z <= last[2]; ++z)
         for (int64_t y = first[1]; y <= last[1]; ++y)
             for (int64_t x = first[0]; x <= last[0]; ++x)
-                if (!m_ddgiBakeQueue.Register({int32_t(x), int32_t(y), int32_t(z)})) {
+                if (!m_ddgiBakeQueue.Register({int32_t(x), int32_t(y), int32_t(z), cascade})) {
                     std::cerr << "[DDGI] bake page limit reached ("
                               << smvk::ddgi::kDdgiMaxBakedPages << ") - partial coverage\n";
                     return;
@@ -5249,7 +5253,8 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     size_t index = 0;
     for (; index < m_ddgiBakedPages.size(); ++index) {
         const auto& h = m_ddgiBakedPages[index].header;
-        if (h.keyX == hdr.keyX && h.keyY == hdr.keyY && h.keyZ == hdr.keyZ)
+        if (h.keyX == hdr.keyX && h.keyY == hdr.keyY && h.keyZ == hdr.keyZ &&
+            h.spacing == hdr.spacing)
             break;
     }
     if (index >= limit)
@@ -5318,8 +5323,16 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     }
     if (index == m_ddgiBakedPages.size()) {
         m_ddgiBakedPages.emplace_back();
-        m_context->UploadDataToBuffer(
-            m_ddgiBakedPageDescBuf, &desc, sizeof(desc), stage, access, 0, index * sizeof(desc));
+        // The shader takes the first valid hit. Keep equal-resolution order
+        // stable and move only descriptors, never the underlying pool slots.
+        auto& table = m_ddgiPageDescriptors;
+        auto at = std::upper_bound(table.begin(), table.end(), desc.spacing,
+                                   [](float spacing, const auto& d) { return spacing < d.spacing; });
+        const size_t first = size_t(at - table.begin());
+        table.insert(at, desc);
+        m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf, table.data() + first,
+                                       (table.size() - first) * sizeof(desc), stage, access, 0,
+                                       first * sizeof(desc));
     }
     m_ddgiBakedPages[index].header = hdr;
     m_ddgiPageSun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
@@ -5342,13 +5355,13 @@ void WorldRenderer::WriteBakedPage(const smvk::ddgi::BakePageHeader& hdr,
     if (!smvk::ddgi::PackBakePage(hdr, irr, dist, nullptr, blob))
         return;
     const std::string name = gi::DdgiPageName(hdr);
-    const std::string pageVfs = "gi/" + m_sceneId + "." + name;
-    const std::string manifestVfs = "gi/" + m_sceneId + ".ddgimanifest";
+    const std::string pageVfs = "gi/" + DdgiStem() + "." + name;
+    const std::string manifestVfs = "gi/" + DdgiStem() + ".ddgimanifest";
     if (m_world) {
         m_world->InjectBakePayload(pageVfs, blob);
         std::string manifest;
         for (const auto& p : m_ddgiBakedPages) {
-            manifest += "gi/" + m_sceneId + "." + gi::DdgiPageName(p.header) + "\n";
+            manifest += "gi/" + DdgiStem() + "." + gi::DdgiPageName(p.header) + "\n";
         }
         m_world->InjectBakePayload(manifestVfs,
                                    std::vector<uint8_t>(manifest.begin(), manifest.end()));
@@ -5429,7 +5442,8 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
             std::cerr << "[DDGI] bake page download failed\n";
             return;
         }
-        const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+        const float spacing = gi::DdgiPageSpacing(m_ddgiBakeKey.cascade);
+        const float pageSize = (m_ddgiBakeDims[0] - 1) * spacing;
         smvk::ddgi::BakePageHeader hdr{};
         hdr.keyX = m_ddgiBakeKey.x;
         hdr.keyY = m_ddgiBakeKey.y;
@@ -5437,7 +5451,7 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         hdr.origin[0] = m_ddgiBakeKey.x * pageSize;
         hdr.origin[1] = m_ddgiBakeKey.y * pageSize;
         hdr.origin[2] = m_ddgiBakeKey.z * pageSize;
-        hdr.spacing = m_ddgiBakeSpacing;
+        hdr.spacing = spacing;
         hdr.dims[0] = m_ddgiBakeDims[0];
         hdr.dims[1] = m_ddgiBakeDims[1];
         hdr.dims[2] = m_ddgiBakeDims[2];
@@ -5509,12 +5523,13 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
     }
     // Build the fixed grid for this page (origin differs per page; the rest
     // is the shared bake config).
-    const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+    const float spacing = gi::DdgiPageSpacing(job->key.cascade);
+    const float pageSize = (m_ddgiBakeDims[0] - 1) * spacing;
     smvk::ddgi::Grid grid{};
     grid.origin[0] = job->key.x * pageSize;
     grid.origin[1] = job->key.y * pageSize;
     grid.origin[2] = job->key.z * pageSize;
-    grid.spacing = m_ddgiBakeSpacing;
+    grid.spacing = spacing;
     grid.dims[0] = m_ddgiBakeDims[0];
     grid.dims[1] = m_ddgiBakeDims[1];
     grid.dims[2] = m_ddgiBakeDims[2];
@@ -25000,6 +25015,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 if (b.mn.x <= b.mx.x && b.mn.y <= b.mx.y && b.mn.z <= b.mx.z) {
                     const float low[3] = {b.mn.x, b.mn.y, b.mn.z};
                     const float high[3] = {b.mx.x, b.mx.y, b.mx.z};
+                    // Reserve broad coverage first when the page budget is tight.
+                    if (m_headlessPins.ddgiPageCascades == 2)
+                        SetupBakePages(low, high, 1);
                     SetupBakePages(low, high);
                     SetBakeEnabled(true);
                     std::cerr << "[DDGI] auto-bake: registered pages over the scene, baking "

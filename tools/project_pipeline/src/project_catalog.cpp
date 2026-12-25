@@ -499,10 +499,12 @@ bool GenerateProjectCatalog(const Project& project,
     for (const PlanPak& pak : plan.paks) {
         if (pak.scene.empty())
             continue;
-        if (!ensureAsset(pak.scene, "scene", pak.id, {}, out.scenes))
-            return false;
-        if (pak.id == plan.entryPak)
-            out.entryScene = out.scenes.back().id;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            if (!ensureAsset(world.scene, "scene", pak.id, {}, out.scenes))
+                return false;
+            if (pak.id == plan.entryPak && (pak.worlds.empty() || world.scene == plan.entryScene))
+                out.entryScene = out.scenes.back().id;
+        }
         // The scene's geometry families: the manifest's DERIVED
         // .geometry entry GUID is the MESH's canonical identity — the
         // SAME GUID the asset directory registers the derived blob

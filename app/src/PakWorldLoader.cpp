@@ -402,7 +402,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     // streamer owns a SHARED reference to the backend so its reader stays
     // alive for the session (a bare reader reference dangles once this
     // function returns).
-    if (manifest.sceneCount > 1) {
+    if (manifest.sceneCount > 1 && !tour::HasIndependentWorlds(reader)) {
         auto streamer = std::make_shared<tour::ScenePageStreamer>(*world,
                                                                   pre.backend,
                                                                   ctx,
@@ -605,7 +605,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // Arm the camera-driven page streamer (manifest-carrying paks only).
     // The streamer owns a SHARED reference to the backend so its reader
     // (and the manifest view's borrowed payload span) stay alive.
-    if (manifest.sceneCount > 1) {
+    if (manifest.sceneCount > 1 && !tour::HasIndependentWorlds(reader)) {
         auto streamer = std::make_shared<tour::ScenePageStreamer>(*world,
                                                                   entry.backend,
                                                                   ctx,

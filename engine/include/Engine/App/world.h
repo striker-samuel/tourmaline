@@ -1324,6 +1324,7 @@ struct World {
     // DYNAMIC cluster first — runtime injections (editor quick-bake)
     // override cooked pak payloads — then pak pages in registration
     // order. Empty span = nothing carries it.
+    const std::string& DdgiStem(const std::string& fallback) const;
     [[nodiscard]] std::span<const uint8_t> ReadBakeBytes(const std::string& vfsPath) const;
     // Inject a bake payload into the runtime dynamic cluster (the editor
     // quick-bake channel ReadBakeBytes reads FIRST). Replaces any same-path

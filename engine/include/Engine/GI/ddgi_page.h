@@ -16,18 +16,28 @@ namespace tour::gi {
 inline constexpr uint32_t kDdgiPageDim = 8;
 inline constexpr float kDdgiPageSpacing = 2.f;
 
+// The existing header already stores exact spacing. Preserve base filenames
+// and wire versions, including solar pages, while disambiguating equal XYZ.
+inline constexpr float DdgiPageSpacing(uint32_t cascade) {
+    return kDdgiPageSpacing * (cascade == 1 ? 2.f : 1.f);
+}
+inline uint32_t DdgiPageCascade(const smvk::ddgi::BakePageHeader& h) {
+    return h.spacing == DdgiPageSpacing(1) ? 1u : 0u;
+}
+
 inline std::string DdgiPageName(const smvk::ddgi::BakePageHeader& h) {
-    return std::to_string(h.keyX) + "_" + std::to_string(h.keyY) + "_" + std::to_string(h.keyZ) +
+    return (DdgiPageCascade(h) ? "c1_" : "") +
+           std::to_string(h.keyX) + "_" + std::to_string(h.keyY) + "_" + std::to_string(h.keyZ) +
            ".ddgipage";
 }
 
 inline bool DdgiPageLayoutMatches(const smvk::ddgi::BakePageHeader& h) {
-    constexpr float side = (kDdgiPageDim - 1) * kDdgiPageSpacing;
+    const float side = (kDdgiPageDim - 1) * h.spacing;
     constexpr uint64_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
     if (h.version != smvk::ddgi::BakePageHeader::kVersion && !h.Solar())
         return false;
     return h.dims[0] == kDdgiPageDim && h.dims[1] == kDdgiPageDim && h.dims[2] == kDdgiPageDim &&
-           h.spacing == kDdgiPageSpacing && h.probeCount == probes &&
+           h.spacing == DdgiPageSpacing(DdgiPageCascade(h)) && h.probeCount == probes &&
            h.origin[0] == h.keyX * side && h.origin[1] == h.keyY * side &&
            h.origin[2] == h.keyZ * side &&
            h.irradianceBytes == (h.Solar() ? SolarKeyCount : 1u) * probes * smvk::ddgi::kIrrStride *

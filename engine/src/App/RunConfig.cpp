@@ -351,6 +351,13 @@ RunConfig RunConfig::Parse() {
         else
             std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_BOUNCES (want 0..6): %s\n", v);
     }
+    if ((v = Get("TOURMALINE_DDGI_PAGE_CASCADES")) != nullptr) {
+        const auto count = Trimmed(v);
+        if (count == "1" || count == "2")
+            c.ddgiPageCascades = uint32_t(count[0] - '0');
+        else
+            std::fprintf(stderr, "[RunConfig] bad TOURMALINE_DDGI_PAGE_CASCADES (want 1 or 2)\n");
+    }
     if ((v = Get("TOURMALINE_DDGI_BAKE_SOLAR")) != nullptr)
         c.ddgiSolarBakeDir = Trimmed(v);
     if ((v = Get("TOURMALINE_DDGI")) != nullptr) {
@@ -1199,6 +1206,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DDGI_RELOCATE",
         "TOURMALINE_DDGI_FREEZE",
         "TOURMALINE_DDGI_BAKE",
+        "TOURMALINE_DDGI_PAGE_CASCADES",
         "TOURMALINE_DDGI_BAKE_SOLAR",
         "TOURMALINE_BLOOM_THRESHOLD",
         "TOURMALINE_BLOOM_INTENSITY",

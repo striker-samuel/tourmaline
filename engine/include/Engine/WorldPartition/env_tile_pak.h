@@ -87,6 +87,12 @@ inline WorldId SceneWorldId(std::string_view sceneName) {
     }
     return hash | (uint64_t(1) << 63);
 }
+inline std::string SceneBakeStem(std::string_view name) {
+    return "world-" + std::to_string(SceneWorldId(name));
+}
+inline std::string ScenePlacementPath(std::string_view name) {
+    return "#shapeplacements/" + std::to_string(SceneWorldId(name));
+}
 inline std::string EnvManifestPath(WorldId world) {
     return "worlds/" + std::to_string(world) + "/env/manifest.evm";
 }

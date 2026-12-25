@@ -82,6 +82,11 @@ int main() {
         SetVar("TOURMALINE_DDGI_BOUNCES", "7");
         Check(tour::RunConfig::Parse().ddgiBounces == 3, "settings.ddgi-bad-bounce-count");
         UnsetVar("TOURMALINE_DDGI_BOUNCES");
+        SetVar("TOURMALINE_DDGI_PAGE_CASCADES", "2");
+        Check(tour::RunConfig::Parse().ddgiPageCascades == 2, "settings.ddgi-coarse-pages");
+        SetVar("TOURMALINE_DDGI_PAGE_CASCADES", "3");
+        Check(tour::RunConfig::Parse().ddgiPageCascades == 1, "settings.ddgi-invalid-cascades");
+        UnsetVar("TOURMALINE_DDGI_PAGE_CASCADES");
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");

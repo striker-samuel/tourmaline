@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Asset/cluster_serializer.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
 #include <Engine/Scene/static_export.h>
 
@@ -1148,6 +1149,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             std::string uri = cluster.GetLightUri(h).Str();
             if (uri.empty())
                 uri = "<cluster-local>#light." + std::to_string(h.index());
+            if (!cluster.independentWorldStem.empty())
+                uri = cluster.independentWorldStem + "/" + uri;
             auto idIt = lightIdByUri.find(uri);
             if (idIt != lightIdByUri.end()) {
                 local.light[h.index()] = idIt->second;
@@ -1200,6 +1203,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             std::string uri = cluster.GetCameraUri(h).Str();
             if (uri.empty())
                 uri = "<cluster-local>#camera." + std::to_string(h.index());
+            if (!cluster.independentWorldStem.empty())
+                uri = cluster.independentWorldStem + "/" + uri;
             auto idIt = camIdByUri.find(uri);
             if (idIt != camIdByUri.end()) {
                 local.camera[h.index()] = idIt->second;
@@ -1245,6 +1250,8 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
                 std::string uri = cluster.GetDecalUri(h).Str();
                 if (uri.empty())
                     uri = "<cluster-local>#decal." + std::to_string(h.index());
+                if (!cluster.independentWorldStem.empty())
+                    uri = cluster.independentWorldStem + "/" + uri;
                 auto idIt = decalIdByUri.find(uri);
                 if (idIt != decalIdByUri.end()) {
                     local.decal[h.index()] = idIt->second;
@@ -3092,9 +3099,21 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     // CubemapLibrary decodes the cubemap KTX2s itself, so the old
     // double-decode dies too).
     const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
+    if (::tour::HasIndependentWorlds(reader)) {
+        const auto scenes = ListPakScenes(reader, err);
+        if (sceneIndex >= scenes.size() || scenes[sceneIndex].name.empty())
+            return fail("invalid independent world index or name");
+        cluster->independentWorldStem = ::tour::SceneBakeStem(scenes[sceneIndex].name);
+    }
+    const std::string worldPrefix = "gi/" + cluster->independentWorldStem + ".";
     bool bakeBorrowedAny = false;
     for (const ::tour::PakTocEntry* e : texEntries) {
         if (!isBakePath(e->path))
+            continue;
+        // Skip foreign pages before decompressing potentially large solar grids.
+        if (!cluster->independentWorldStem.empty() &&
+            (e->path.ends_with(".ddgipage") || e->path.ends_with(".ddgimanifest")) &&
+            !e->path.starts_with(worldPrefix))
             continue;
         ::tour::PakTexturePayload p;
         const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
