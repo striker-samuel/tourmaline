@@ -444,15 +444,14 @@ DdgiCascadeDebug DdgiSampleCascades(DdgiParams params, float3 cameraPos, float3 
 }
 
 // Color-coded cascade visualization: fine = green, coarse = blue, baked = red.
-// A blend edge mixes the two adjacent colors by their weights; a pixel no
-// cascade covers reads magenta.
-float3 DdgiCascadeDebugColor(DdgiCascadeDebug d)
+// Include the ambient remainder so a lone cascade visibly fades at its edge.
+float3 DdgiCascadeDebugColor(DdgiCascadeDebug d, float strength)
 {
     const float3 fineC = float3(0.1f, 0.9f, 0.1f);
     const float3 coarseC = float3(0.2f, 0.4f, 1.0f);
     const float3 bakedC = float3(1.0f, 0.3f, 0.2f);
-    const float wSum = d.fineW + d.coarseW + d.bakedW;
-    if (wSum <= 1e-5f)
-        return float3(0.8f, 0.0f, 0.8f); // magenta: no cascade covers
-    return (d.fineW * fineC + d.coarseW * coarseC + d.bakedW * bakedC) / wSum;
+    const float3 fallback = float3(0.8f, 0.0f, 0.8f);
+    const float coverage = saturate(strength * (d.fineW + d.coarseW + d.bakedW));
+    const float3 probes = d.fineW * fineC + d.coarseW * coarseC + d.bakedW * bakedC;
+    return strength * probes + (1.0f - coverage) * fallback;
 }

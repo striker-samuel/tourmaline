@@ -1848,7 +1848,7 @@ float envVis = 1.0f;
             // the adjacent colors by their weights.
             const DdgiCascadeDebug cascades =
                 DdgiSampleCascades(ddgiParams, frame.cameraPos, IN.worldPos, geomN, N);
-            OUT.outColor = float4(SanitizeHdr(DdgiCascadeDebugColor(cascades) * 1000.0f), 1.0f);
+            OUT.outColor = float4(SanitizeHdr(DdgiCascadeDebugColor(cascades, strength) * 1000.0f), 1.0f);
             return OUT;
         }
         if (ddgiParams.debug == 3u)

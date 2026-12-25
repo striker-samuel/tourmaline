@@ -19,9 +19,11 @@ Without a baked manifest the live cascades still work on ray-query devices.
 The outer blend falls back to the existing ambient lighting where there
 is no baked coverage. To isolate a seam, compare fixed-exposure views a
 millimeter either side of a cell boundary with the same seed and warmup.
-Use `ddgi_cascades` for the relative weights and check the lit view too.
-The debug colors normalize by the total valid weight, which hides a
-coarse-to-ambient fade when the coarse field is the only contributor.
+Use `ddgi_cascades` to check coverage before shadow lift. Green, blue
+and red show the fine, coarse and baked DDGI weights. Magenta shows the
+remaining ambient contribution (sky in live DDGI mode). At full strength,
+walk beyond the coarse grid without pages and check for a continuous
+blue-to-magenta fade. At zero strength the view should be magenta.
 
 ## Live probe filtering
 
