@@ -169,17 +169,11 @@ inline void BakeGBlockVerts(const TerrainHField& hf,
     out.bmax = glm::vec3(x0 + blockSize, maxY, z0 + blockSize);
 }
 
-// Shared per-LOD topology: surface quads (up-facing, legacy winding) +
-// skirt quads wound to face outward (verified per quad from the given
-// surface positions, so border height variation can't flip them; an empty
-// span skips the check and emits the default pattern).
-inline void BuildBlockIndices(uint32_t quads,
-                              std::vector<uint32_t>& out,
-                              std::span<const glm::vec3> positions = {}) {
-    (void)positions; // Skirt facing does not depend on sampled heights.
+// Runtime RQT patches and water share this up-facing surface topology.
+inline void BuildSurfaceIndices(uint32_t quads, std::vector<uint32_t>& out) {
     out.clear();
     const uint32_t row = quads + 1;
-    out.reserve(size_t(quads) * size_t(quads) * 6 + size_t(4) * size_t(quads) * 6);
+    out.reserve(size_t(quads) * size_t(quads) * 6);
     for (uint32_t j = 0; j < quads; ++j) {
         for (uint32_t i = 0; i < quads; ++i) {
             const uint32_t a = j * row + i;
@@ -194,6 +188,16 @@ inline void BuildBlockIndices(uint32_t quads,
             out.push_back(e);
         }
     }
+}
+
+// Baked G-block meshes still carry four outward-facing skirt rings.
+inline void BuildBlockIndices(uint32_t quads,
+                              std::vector<uint32_t>& out,
+                              std::span<const glm::vec3> positions = {}) {
+    (void)positions; // Skirt facing does not depend on sampled heights.
+    out.reserve(size_t(quads) * (quads + 4) * 6);
+    BuildSurfaceIndices(quads, out);
+    const uint32_t row = quads + 1;
     // Skirt quads: ring r (0=bottom,1=top,2=left,3=right), segment i.
     // Ring base offsets in the appended region.
     const uint32_t ringSize = row;

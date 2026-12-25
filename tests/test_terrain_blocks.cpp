@@ -848,10 +848,26 @@ int main() {
     {
         using namespace tour::terrain_lod;
         std::vector<uint32_t> indices;
-        BuildBlockIndices(Quads, indices);
-        Check(indices.size() == PatchIndices &&
-                  *std::max_element(indices.begin(), indices.end()) == 356,
-              "lod.patch-vertex-id");
+        BuildSurfaceIndices(Quads, indices);
+        Check(indices.size() == PatchIndices && PatchIndices == 1536 &&
+                  *std::max_element(indices.begin(), indices.end()) == 288,
+              "lod.surface-only-patch");
+        // Surround a resident root with coarse streaming fallbacks. Each
+        // quadrant should stitch exactly its two exterior edges after balance.
+        Tree center{};
+        center.block = 4;
+        center.Select([](auto, auto, auto) { return 12.f; });
+        int lookup[9]{-1, -1, -1, -1, 0, -1, -1, -1, -1};
+        Forest forest{3, std::span<Tree>{&center, 1}, lookup};
+        forest.Balance();
+        unsigned leaves = 0;
+        center.Leaves([&](unsigned x, unsigned z, unsigned span) {
+            ++leaves;
+            const unsigned expected = (x ? 2u : 1u) | (z ? 8u : 4u);
+            Check(span * 2 == Cells && forest.Edges(center, x, z, span) == expected,
+                  "lod.stitch-coarse-root-corner");
+        });
+        Check(leaves == 4, "lod.balanced-center-quadrants");
         Check((1600ull * 290 + PageCount * Side * Side) * sizeof(Sample) < 12ull * 1024 * 1024,
               "lod.40km-resident-samples");
     }
