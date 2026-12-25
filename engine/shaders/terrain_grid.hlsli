@@ -274,36 +274,19 @@ TerrainPoint SubcellPoint(TerrainPatch leaf, uint2 cell, uint2 sub, out float2 e
 }
 
 #ifndef TERRAIN_GRASS
-// BuildBlockIndices(16) appends bottom, top, left and right skirt rings.
-uint2 GridPoint(uint vertex, out bool skirt)
-{
-    uint i = vertex % 17u;
-    uint j = vertex / 17u;
-    skirt = j >= 17u;
-    if (!skirt)
-        return uint2(i, j);
-    return j < 19u ? uint2(i, (j - 17u) * 16u) : uint2((j - 19u) * 16u, i);
-}
-
 VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
 {
     uint id = instance;
     if (pcT.firstVisible != 0u)
         id = pcT.draws.Get().words[pcT.firstVisible + instance];
     TerrainPatch leaf = pcT.patches.Get().items[TerrainParentIndex(id)];
-    bool skirt;
-    uint2 grid = GridPoint(vertex, skirt);
+    uint2 grid = uint2(vertex % 17u, vertex / 17u);
     float2 extraSlope = 0;
     TerrainPoint p;
     [branch] if (leaf.grid & TERRAIN_REFINED)
     {
         uint2 cell = uint2(id & 15u, (id >> 4u) & 15u);
         p = SubcellPoint(leaf, cell, grid, extraSlope);
-        // Keep only the outer skirt of the parent. Internal walls would
-        // otherwise write depth below every cell boundary.
-        uint ring = vertex / 17u;
-        skirt = skirt && ((ring == 17u && cell.y == 0u) || (ring == 18u && cell.y == 15u)
-                       || (ring == 19u && cell.x == 0u) || (ring == 20u && cell.x == 15u));
     }
     else
         p = PatchPoint(leaf, grid);
@@ -322,8 +305,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
         // The fragment stage samples the full-resolution groove slope.
         extraSlope += bumps.yz;
     }
-    if (skirt)
-        world.y -= 3.0f;
     VSOut OUT;
     OUT.pos = TerrainClipPosition(world, 0);
     OUT.worldPos = world;

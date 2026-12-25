@@ -629,15 +629,14 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     const unsigned stride = (row * row + 1) & ~1u;
     std::vector<lod::Sample> samples(blocks.size() * stride);
     std::vector<uint32_t> indices;
-    BuildBlockIndices(lod::Quads, indices);
+    BuildSurfaceIndices(lod::Quads, indices);
     // Spatial water shares the resident root samples and index buffer.
-    // The usual 16x16 root needs only the skirt-free prefix of the ground IB.
     rt.waterCells = cells;
     if (cells != lod::Quads) {
         rt.waterFirst = uint32_t(indices.size());
         std::vector<uint32_t> reduced;
-        BuildBlockIndices(cells, reduced);
-        indices.insert(indices.end(), reduced.begin(), reduced.begin() + 6 * cells * cells);
+        BuildSurfaceIndices(cells, reduced);
+        indices.insert(indices.end(), reduced.begin(), reduced.end());
     }
     // Reuse the terrain index buffer for the near river surface.
     rt.rapidFirst = uint32_t(indices.size());
