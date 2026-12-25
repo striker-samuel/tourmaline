@@ -282,7 +282,7 @@ If you already have a suitable KTX 4.4.2 installation, omit its clone/build step
 
 **Source and third-party license:** The demo is derived from [Khronos's Sponza glTF](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). The maintainer performed the KTX texture conversion. The upstream model is marked **CRYENGINE Limited License Agreement**, and its redistribution rights are under [unresolved discussion](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172). **Attribution does not establish redistribution permission**. Read [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing or recooking the demo.
 
-The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filename changes with each recook, so launch Sponza through the stable manifest.
+The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, the two grid stress paks (`sponza_grid-*.pak` + `sponza_grid32-*.pak`), `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filenames change with each recook, so launch Sponza through the stable manifest.
 
 ```text
 # From inside your configured build directory, after building App:
@@ -294,7 +294,7 @@ The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.
 ./App --project content/paks/sponza_10.tapp
 ```
 
-The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale `sponza_10-*.pak` files. For a manual Sponza install, download the manifest and matching pak into `<build-dir>/content/paks/` and verify both against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
+The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale content-addressed `sponza_10-*.pak` / `sponza_grid-*.pak` / `sponza_grid32-*.pak` files. For a manual Sponza install, download the manifest and its matching paks into `<build-dir>/content/paks/` and verify them against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
 
 #### Runtime GPU trace
 
