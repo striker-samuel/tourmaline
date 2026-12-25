@@ -428,8 +428,13 @@ class DdgiContractTests(unittest.TestCase):
             "m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked",
             renderer,
         )
-        self.assertIn("ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi", renderer)
-        self.assertIn("case AmbientMode::DdgiBaked: m_ambientMode = AmbientMode::All;", header)
+        # The SSGI diffuse gbuffer leg stays off in both DDGI modes (live and
+        # baked). Extract the declaration so the check survives clang-format
+        # line-wrapping.
+        ssgi = renderer.split("const bool ssgiDiffuseWantsGbuffer", 1)[1].split(";", 1)[0]
+        self.assertIn("AmbientMode::Ddgi", ssgi)
+        self.assertIn("AmbientMode::DdgiBaked", ssgi)
+        self.assertIn("case AmbientMode::DdgiBaked:", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
