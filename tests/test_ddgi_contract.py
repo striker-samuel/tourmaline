@@ -436,6 +436,15 @@ class DdgiContractTests(unittest.TestCase):
         self.assertNotIn("AmbientMode::Ddgi", gate)
         self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
 
+    def test_cascade_debug_retains_ambient_weight(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertIn("DdgiCascadeDebugColor(cascades, strength)", lit)
+        color = sample.split("float3 DdgiCascadeDebugColor(", 1)[1].split("}", 1)[0]
+        self.assertIn("strength * (d.fineW + d.coarseW + d.bakedW)", color)
+        self.assertIn("strength * probes + (1.0f - coverage) * fallback", color)
+        self.assertNotIn("/ wSum", color)
+
     def test_baked_far_cascade_contract(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
         lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
