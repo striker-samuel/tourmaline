@@ -5072,10 +5072,12 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
     }
     const glm::vec3 lo(h.origin[0], h.origin[1], h.origin[2]);
     const glm::vec3 hi = lo + glm::vec3(h.dims[0] - 1, h.dims[1] - 1, h.dims[2] - 1) * h.spacing;
+    const float influence = smvk::ddgi::BakeInfluenceRadius(
+        m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, h.spacing);
     std::string region = m_sceneId;
     for (const auto& mesh : cache->meshes) {
         const glm::vec3 delta = mesh.center - glm::clamp(mesh.center, lo, hi);
-        const float reach = mesh.radius + m_ddgiBakeMaxDistance + h.spacing;
+        const float reach = mesh.radius + influence;
         if (glm::dot(delta, delta) <= reach * reach)
             region += mesh.hash;
     }
@@ -5211,10 +5213,12 @@ void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z) {
 void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]) {
     m_ddgiBakeFingerprintCache.reset();
     const float pageSize = (m_ddgiBakeDims[0] - 1) * m_ddgiBakeSpacing;
+    const float influence = smvk::ddgi::BakeInfluenceRadius(
+        m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, m_ddgiBakeSpacing);
     m_ddgiBakeQueue.InvalidateRegion({low[0], low[1], low[2]},
                                      {high[0], high[1], high[2]},
                                      pageSize,
-                                     m_ddgiBakeMaxDistance + m_ddgiBakeSpacing);
+                                     influence);
 }
 
 void WorldRenderer::InvalidateBakeAll() {

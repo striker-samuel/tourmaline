@@ -15,6 +15,12 @@
 
 namespace smvk::ddgi {
 
+// A path can reach a blocker on the sun ray from its last diffuse hit.
+// One cell covers probe relocation and the small per-hit ray offsets.
+inline constexpr float BakeInfluenceRadius(float maxDistance, uint32_t bounces, float spacing) {
+    return (2.0f + float(bounces)) * maxDistance + spacing;
+}
+
 // CPU-side scheduling only. World-space keys remain stable as the camera
 // moves. The GPU owner retains the published page until a replacement is
 // complete and retired; this queue never owns or overwrites GPU memory.
