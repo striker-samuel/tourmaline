@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 
 #include <functional>
+#include <span>
 
 namespace tour {
 
@@ -20,6 +21,11 @@ struct AppFrameContext : public smvk::FrameContext {
     // Full scene push (value-copied into recording lambdas). Owned by
     // the renderer interface — see IRenderer::PushConstants.
     IRenderer::PushConstants pc{};
+    // Main-camera depth and occluder passes share one immutable mask
+    // owned by this frame's render graph arena.
+    std::span<const uint8_t> staticVisibility;
+    glm::vec4 staticVisibilityPlanes[6]{};
+    const World* staticVisibilityWorld = nullptr;
     // Forward+:
     smvk::LogicalImageViewHandle depthView{}; // 1x prepass depth target
     smvk::ImageViewHandle depthViewHandle{};  // physical view (bindless)

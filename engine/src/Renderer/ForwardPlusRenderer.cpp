@@ -11,10 +11,14 @@
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Renderer/renderview.h>
+#include <Engine/Utils/static_visibility.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <thread>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -591,8 +595,45 @@ bool ForwardPlusRenderer::Ensure(smvk::ResourceManager& ctx, smvk::RenderGraph& 
 }
 
 void ForwardPlusRenderer::Destroy(smvk::RenderGraph& rg) {
-    // Builder storage is owned by ViewportResources; nothing to free here.
+    cullWorkers.reset();
+    triedCullWorkers = false;
     (void)rg;
+}
+
+smvk::ThreadPool* ForwardPlusRenderer::CullWorkers(size_t primitives) {
+    if (primitives < kStaticCullParallelThreshold)
+        return nullptr;
+    if (!triedCullWorkers) {
+        triedCullWorkers = true;
+        const size_t cores = std::thread::hardware_concurrency();
+        if (cores > 1) {
+            try {
+                cullWorkers = std::make_unique<smvk::ThreadPool>(
+                    std::min(cores - 1, kStaticCullMaxWorkers));
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[ForwardPlus] serial visibility fallback: %s\n", e.what());
+            }
+        }
+    }
+    return cullWorkers.get();
+}
+
+static std::span<const uint8_t> MainStaticVisibility(ForwardPlusRenderer& renderer,
+                                                     AppFrameContext& fc,
+                                                     const smvk::RenderView& view) {
+    auto* world = fc.world;
+    if (!world)
+        return {};
+    if (fc.staticVisibilityWorld != world ||
+        std::memcmp(fc.staticVisibilityPlanes, view.m_viewPlanes, sizeof(view.m_viewPlanes))) {
+        auto* workers = renderer.CullWorkers(world->EnsureStaticBvh().primIndices.size());
+        auto mask = world->StaticVisibilityMask(view.m_viewPlanes, 6, workers);
+        fc.staticVisibility = mask.empty() ? std::span<const uint8_t>{}
+                                           : fc.rg->FrameData().CopyArray<uint8_t>(mask);
+        fc.staticVisibilityWorld = world;
+        std::memcpy(fc.staticVisibilityPlanes, view.m_viewPlanes, sizeof(view.m_viewPlanes));
+    }
+    return fc.staticVisibility;
 }
 
 void ForwardPlusRenderer::AppendPasses(smvk::FrameContext& base) {
@@ -639,7 +680,6 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
     // behavior (transparent tests against opaque depth, writes none) and
     // is what SSAO correctness requires.
 
-    tour::World* world = fc.world;
     const smvk::LogicalImageViewHandle depthView = fc.depthView;
     // A terrain or GPU Scene prepass may already own the current frame's
     // receiver data. Load both layers so only nearer mesh fragments replace it.
@@ -652,7 +692,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
                                                    : smvk::AttachmentLoadOp::Clear;
 
     // ---- CPU frustum culling for the prepass ----
-    // Static nodes: single ::tour::frustumCullBVH walk over the World's cached
+    // Static nodes: cooperative traversal over the World's cached
     // static tree (built once in ResolveAndFixup_pages from frozen
     // static-subtree globals, LOD-union bounds). Dynamic nodes: per-item
     // sphere test below (they never enter the static tree).
@@ -667,12 +707,8 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
         mainView = fc.views->Get(fc.mainViewIndex);
         hasMainView = true;
     }
-    std::shared_ptr<std::vector<uint8_t>> staticMask;
-    if (hasMainView && world) {
-        auto mask = world->StaticVisibilityMask(mainView.m_viewPlanes, 6);
-        if (!mask.empty())
-            staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
-    }
+    const auto staticMask = hasMainView ? MainStaticVisibility(*this, fc, mainView)
+                                        : std::span<const uint8_t>{};
 
     using NodeId = ::tour::NodeId;
 
@@ -695,8 +731,7 @@ void ForwardPlusRenderer::AppendPrepass(smvk::FrameContext& base, bool fallbackO
             gbufferOn ? fc.gbuffer2View : smvk::LogicalImageViewHandle{},
             gbufferLoad);
         PrepassFrame& frame = rg.PassFrameData<PrepassFrame>(prepass);
-        frame.staticMask = staticMask ? rg.FrameData().CopyArray<uint8_t>(*staticMask)
-                                      : std::span<const uint8_t>{};
+        frame.staticMask = staticMask;
         frame.mainView = mainView;
         frame.hasMainView = hasMainView;
         frame.fallbackOnly = fallbackOnly;
@@ -982,7 +1017,6 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
 
     // Snapshots for the recording lambda (recorded now, executed later at
     // Execute(); nothing here may reference the frame-local fc).
-    tour::World* world = fc.world;
     const float viewportHeight =
         fc.lodInputs.viewportHeight > 0.0f ? fc.lodInputs.viewportHeight : (float)fc.extent.height;
     const float tanHalfFov = std::tan(std::max(fc.lodInputs.fovY, 1e-3f) * 0.5f);
@@ -997,12 +1031,8 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
         mainView = fc.views->Get(fc.mainViewIndex);
         hasMainView = true;
     }
-    std::shared_ptr<std::vector<uint8_t>> staticMask;
-    if (hasMainView && world) {
-        auto mask = world->StaticVisibilityMask(mainView.m_viewPlanes, 6);
-        if (!mask.empty())
-            staticMask = std::make_shared<std::vector<uint8_t>>(std::move(mask));
-    }
+    const auto staticMask = hasMainView ? MainStaticVisibility(*this, fc, mainView)
+                                        : std::span<const uint8_t>{};
 
     using NodeId = ::tour::NodeId;
 
@@ -1017,8 +1047,7 @@ void ForwardPlusRenderer::AppendOccluderPrepass(smvk::FrameContext& base) {
                                              "OccluderDepth",
                                              smvk::AttachmentLoadOp::Clear);
         OccluderFrame& frame = rg.PassFrameData<OccluderFrame>(occluder);
-        frame.staticMask = staticMask ? rg.FrameData().CopyArray<uint8_t>(*staticMask)
-                                      : std::span<const uint8_t>{};
+        frame.staticMask = staticMask;
         frame.mainView = mainView;
         frame.hasMainView = hasMainView;
         frame.viewportHeight = viewportHeight;

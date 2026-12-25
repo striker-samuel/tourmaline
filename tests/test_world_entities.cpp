@@ -1585,6 +1585,28 @@ void TestStaticBvhAdoptionGuard() {
         Check(w.HasStaticBvh(), "bvhguard.append-still-culls");
     }
 
+    // Stream another baked page into an adopted primary. Both leaf-size-1
+    // topologies survive and the second page addresses merged world slots.
+    {
+        ::tour::World w;
+        ::tour::WorldPage *first = nullptr, *second = nullptr;
+        w.RegisterPage(mkBaked(first));
+        w.ResolveAndFixup_pages();
+        const size_t original = w.EnsureStaticBvh().nodes.size();
+        w.RegisterPage(mkBaked(second));
+        w.MergePage(*second, 1, false);
+        w.RebuildDerivedCaches();
+        const auto& tree = w.EnsureStaticBvh();
+        Check(tree.nodes.size() == original * 2 && original > 8 &&
+                  w.staticBvhPageRoots_.size() == 2 && w.staticBvhPageRoots_[1] == original,
+              "bvhguard.streamed-topology");
+        const glm::vec4 all(0, 0, 0, 1);
+        auto mask = w.StaticVisibilityMask(&all, 1);
+        for (const auto& row : w.m_hierarchy.tables.meshes)
+            Check(row.node < mask.size() && mask[row.node], "bvhguard.streamed-world-node");
+        Check(second->cookedStaticBvh.nodes.empty(), "bvhguard.streamed-consumed");
+    }
+
     // (b) Edited local transform BEFORE the first resolve: stale tree
     // rejected (the rebuild shape lands, the seed consumed).
     {

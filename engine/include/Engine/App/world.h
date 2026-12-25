@@ -34,6 +34,10 @@ namespace app {
 class AssetManager;
 }
 
+namespace smvk {
+class ThreadPool;
+}
+
 namespace tour {
 // (namespace/RHI boundary audit) this block's RHI dependencies are
 // FULLY QUALIFIED (smvk::) - no broad using-directive (R6-gated).
@@ -1352,7 +1356,7 @@ struct World {
     // LodIndexForNode selection stays inside the cached AABB.
     // Dynamic nodes are NOT in this tree: callers brute-force a sphere
     // test per dynamic item (few, moving) while static items do one
-    // O(1) mask lookup after a single ::tour::frustumCullBVH walk.
+    // O(1) mask lookup after the shared forest traversal.
     mutable ::tour::BvhTree staticBvh_;
     mutable bool staticBvhValid_ = false;
     // Cached world-space scene AABB (ComputeSceneBounds). Invalidated by the
@@ -1364,19 +1368,8 @@ struct World {
     mutable ::tour::Aabb sceneBoundsCache_{};
     mutable bool sceneBoundsCacheValid_ = false;
     mutable uint64_t sceneBoundsRevision_ = 0;
-    // Set when the single-page COOKED tree was adopted (AdoptCookedStaticBvh)
-    // instead of an incrementally built per-page forest. The cooked tree is
-    // terminal for a single-page world: the first MergePage that makes the
-    // world multi-page must discard it and rebuild every page's subtree.
-    mutable bool staticBvhAdopted_ = false;
-    // INCREMENTAL STATIC-CULL BVH (the streaming path): pages never share
-    // hierarchy, so each page's static meshes fold into an independent
-    // subtree. staticBvhPrims_ is the append-only primitive list (indexed
-    // by primitive id == the tree's primIndices slot); staticBvhPageRoots_
-    // is parallel to `pages` (dense ordinal -> subtree root node index,
-    // UINT32_MAX = not yet built). Page add/remove appends/orphans a
-    // subtree instead of rebuilding the whole tree.
-    mutable std::vector<::tour::Partition> staticBvhPrims_;
+    // One root per page ordinal. Streamed pages append subtrees and
+    // retired pages orphan them. UINT32_MAX denotes an absent subtree.
     mutable std::vector<uint32_t> staticBvhPageRoots_;
     // Builds (appends) one page's static-cull subtree and returns its root
     // node index. Requires the LOD chains + global transforms to be fresh.
@@ -1441,7 +1434,9 @@ struct World {
     // non-static node (pass-through; caller sphere-tests dynamic),
     // 0 = static node culled. Empty vector = nothing cached / no
     // culling (caller must draw everything).
-    std::vector<uint8_t> StaticVisibilityMask(const glm::vec4* planes, int planeCount) const;
+    std::vector<uint8_t> StaticVisibilityMask(const glm::vec4* planes,
+                                              int planeCount,
+                                              smvk::ThreadPool* workers = nullptr) const;
 
     template <typename Func> void forEachNode(IteratorFlags requiredFlags, Func&& func) {
         for (uint32_t i = 0; i < m_hierarchy.hierarchy.size(); ++i) {
