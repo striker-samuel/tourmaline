@@ -609,8 +609,18 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     for (int i = 0; i < sourceCount; ++i)
                         if (m_ambientMode == kGiSourceModes[i])
                             giSrc = i;
-                    if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, sourceCount))
+                    if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, sourceCount)) {
                         m_ambientMode = kGiSourceModes[giSrc];
+                        m_ddgiPolicy = DdgiPolicy::Default;
+                    }
+                    const auto policy = ActiveDdgiPolicy();
+                    if (policy != DdgiPolicy::Default) {
+                        ImGui::TextDisabled("%s", policy == DdgiPolicy::Hybrid
+                                                     ? "Hybrid DDGI"
+                                                     : "Baked DDGI pages");
+                        if (ImGui::Button("Reset DDGI policy"))
+                            m_ddgiPolicy = DdgiPolicy::Default;
+                    }
                     // Keep the descriptions in menu order, independent of the enum values.
                     static const char* const kGiSourceHelp[] = {
                         "Direct light only. Diffuse indirect lighting is off.",
@@ -623,7 +633,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     };
                     static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
                     ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
-                    if (m_ambientMode == AmbientMode::All && HasNearGiSource() &&
+                    if (m_ambientMode == AmbientMode::All && policy != DdgiPolicy::Pages &&
+                        (HasNearGiSource() || policy == DdgiPolicy::Hybrid) &&
                         !m_headlessPins.ddgi.has_value() && !m_headlessPins.ddgiBakedOnly) {
                         bool nearEnabled = m_settings.NearDdgiEnabled();
                         if (ImGui::Checkbox("Live DDGI near camera", &nearEnabled))

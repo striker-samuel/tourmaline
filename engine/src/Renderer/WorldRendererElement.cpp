@@ -20,9 +20,55 @@ namespace tour {
 WorldRendererElement::WorldRendererElement(tour::App& host)
     : m_host(host), m_input(host.m_input), m_renderer(host) {}
 
+void WorldRendererElement::SelectPreset(const std::string& name, bool giOnly) {
+    RenderQualityConfig q;
+    if (giOnly) {
+        ApplyGiPreset(q, m_registry.gi.at(name));
+        m_giPreset = name;
+    } else {
+        ApplyQualityPreset(q, m_registry, name);
+        m_qualityPreset = name;
+        m_giPreset = m_registry.quality.at(name).gi;
+        // Only touch registered fields. Hosts can configure unrelated settings
+        // (e.g. DLSS, filtering and EVSM) independently before attachment.
+        m_renderer.m_cascadeResolution = q.cascadeResolution;
+        m_renderer.m_cascadeMaxDistance = q.cascadeMaxDistance;
+        m_renderer.m_contactShadowsEnabled = q.contactShadowsEnabled;
+        m_renderer.m_rayTracedSunShadowsEnabled = q.rayTracedSunShadowsEnabled;
+        m_renderer.m_renderScale = q.renderScale;
+        m_renderer.m_ssrSteps = q.ssrSteps;
+        m_renderer.m_ssrRefineSteps = q.ssrRefineSteps;
+    }
+    m_renderer.PushGiPreset(q);
+    std::fprintf(stderr,
+                 "[Settings] quality=%s gi=%s\n",
+                 m_qualityPreset.c_str(),
+                 m_giPreset.c_str());
+}
+
 bool WorldRendererElement::onAttach() {
+    m_registry = SettingsRegistry::Load();
+    m_qualityPreset.clear();
+    m_giPreset.clear();
+    if (!m_registry.active.empty())
+        SelectPreset(m_registry.active, false);
     if (!m_renderer.onAttach())
         return false;
+    // Loading baked assets turns their sampling switches on, and scene
+    // effects can seed Automatic. Restore preset choices after the loaders,
+    // respecting explicit startup selections and the solar bake path.
+    if (!m_giPreset.empty()) {
+        const auto& g = m_registry.gi.at(m_giPreset);
+        const auto& pins = m_renderer.m_headlessPins;
+        m_renderer.m_regEnabled = g.probes;
+        m_renderer.m_giVolumesEnabled = g.volumes && !pins.giVolumesKilled;
+        if (!pins.ambient && !pins.gi && !pins.ddgi && !pins.ddgiBakedOnly && !pins.iblKilled &&
+            pins.ddgiSolarBakeDir.empty()) {
+            RenderQualityConfig q;
+            ApplyGiPreset(q, g);
+            m_renderer.m_ambientMode = AmbientModeFromQuality(q.giMode);
+        }
+    }
     // Only the standalone host creates an ImGui context. Embedded renderers
     // disable the UI pass to avoid replacing the editor's event hook.
     if (m_renderer.m_passes.ui) {
@@ -400,12 +446,16 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::VRAM_VIEWER_TOGGLE)) {
         m_renderer.m_vramWindow = !m_renderer.m_vramWindow;
     }
-    // Ambient / GI source: N cycles All -> Lightmaps -> Probes ->
-    // SkyIbl -> Off -> Baked (see AmbientMode — isolation for
-    // bisection, All is the production state, Baked = All minus
-    // the sky fallback).
+    // Shift+N selects a complete profile. N changes only the GI group.
     if (m_input.isKeyPressed(keybind::AMBIENT_CYCLE)) {
-        m_renderer.CycleAmbientMode();
+        const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+        if (shift && !m_registry.qualityCycle.empty())
+            SelectPreset(SettingsRegistry::Next(m_registry.qualityCycle, m_qualityPreset), false);
+        else if (!m_registry.giCycle.empty())
+            SelectPreset(SettingsRegistry::Next(m_registry.giCycle, m_giPreset), true);
+        else
+            m_renderer.CycleAmbientMode();
     }
     // R / F8 cycle the GI debug views of the SELECTED GI source (baked flat
     // views / DDGI probe field / screen-space probe views).

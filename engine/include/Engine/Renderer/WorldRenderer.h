@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/App/SettingsRegistry.h>
 #include <Engine/Camera/physical_camera.h>
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
@@ -341,6 +342,8 @@ static_assert(CappedEvsmTileResolution(256, 512) == 256);
 // the engine's unauthored state FIELD FOR FIELD (a session that never
 // touches the panel must render the unauthored default).
 // ---------------------------------------------------------------------------
+enum class DdgiPolicy { Default, Hybrid, Pages };
+
 struct RenderQualityConfig {
     int giMode = static_cast<int>(AmbientMode::Ddgi);
     float giIntensity = 1.0f;       // 0..2 baked-GI + sky-IBL ambient scale
@@ -438,7 +441,57 @@ struct RenderQualityConfig {
     float dofBokehMaxRadius = 24.0f;
     float dofHighlightBoost = 1.5f;
     float dofHighlightThreshold = 1.0f;
+    DdgiPolicy ddgiPolicy = DdgiPolicy::Default;
 };
+
+inline void ApplyGiPreset(RenderQualityConfig& q, const SettingsRegistry::Gi& g) {
+    using Source = SettingsRegistry::GiSource;
+    q.ddgiPolicy = DdgiPolicy::Default;
+    auto mode = AmbientMode::All;
+    switch (g.source) {
+    case Source::Automatic:
+        break;
+    case Source::Hybrid:
+        q.ddgiPolicy = DdgiPolicy::Hybrid;
+        break;
+    case Source::Pages:
+        q.ddgiPolicy = DdgiPolicy::Pages;
+        break;
+    case Source::Live:
+        mode = AmbientMode::Ddgi;
+        break;
+    case Source::Baked:
+        mode = AmbientMode::Baked;
+        break;
+    case Source::Sky:
+        mode = AmbientMode::SkyIbl;
+        break;
+    case Source::Off:
+        mode = AmbientMode::Off;
+        break;
+    }
+    q.giMode = int(mode);
+    q.giIntensity = g.intensity;
+    q.lightmapsEnabled = g.lightmaps;
+    q.regProbesEnabled = g.probes;
+    q.giVolumesEnabled = g.volumes;
+}
+
+inline void ApplyQualityPreset(RenderQualityConfig& q,
+                               const SettingsRegistry& registry,
+                               const std::string& name) {
+    const auto& preset = registry.quality.at(name);
+    ApplyGiPreset(q, registry.gi.at(preset.gi));
+    const auto& shadows = registry.shadows.at(preset.shadows);
+    q.cascadeResolution = shadows.resolution;
+    q.cascadeMaxDistance = shadows.distance;
+    q.contactShadowsEnabled = shadows.contacts;
+    q.rayTracedSunShadowsEnabled = shadows.rayTracedSun;
+    q.renderScale = registry.display.at(preset.display).scale;
+    const auto& reflections = registry.reflections.at(preset.reflections);
+    q.ssrSteps = reflections.steps;
+    q.ssrRefineSteps = reflections.refine;
+}
 
 // GI permutation variants (matches SPEC_GI_VARIANT in common.hlsli):
 // 0 = GI_NONE (sky IBL only), [1 = RESERVED — GI_OCTREE, deleted with
@@ -2413,12 +2466,16 @@ class WorldRenderer : public IRenderer {
     // prefs win) and live per panel edit. Idempotent per frame by
     // construction (plain member writes + the early-out setters), so
     // the per-panel-frame call is free.
-    void PushRenderQuality(const RenderQualityConfig& q) {
+    void PushGiPreset(const RenderQualityConfig& q) {
+        m_ddgiPolicy = q.ddgiPolicy;
         m_ambientMode = AmbientModeFromQuality(q.giMode);
         m_giIntensity = std::clamp(q.giIntensity, 0.0f, 2.0f);
         m_lmEnabled = q.lightmapsEnabled;
         m_regEnabled = q.regProbesEnabled;
         m_giVolumesEnabled = q.giVolumesEnabled;
+    }
+    void PushRenderQuality(const RenderQualityConfig& q) {
+        PushGiPreset(q);
         m_probePremixEnabled = q.probePremixEnabled;
         m_evsmEnabled = q.evsmEnabled;
         m_evsmSoftness = std::max(q.evsmSoftness, 0.0f);
@@ -4761,15 +4818,29 @@ class WorldRenderer : public IRenderer {
         return m_hasDiffuseCaptures || m_ddgiBakedPagesLoaded;
     }
     bool BakedDdgiAvailable() const;
+    // Keep baked page publication independent of live capability. Explicit
+    // headless source selections retain their legacy behavior.
+    DdgiPolicy ActiveDdgiPolicy() const {
+        if (m_ambientMode != AmbientMode::All || m_headlessPins.ambient || m_headlessPins.gi ||
+            m_headlessPins.ddgi || m_headlessPins.ddgiBakedOnly || m_headlessPins.iblKilled)
+            return DdgiPolicy::Default;
+        return m_ddgiPolicy;
+    }
     bool NearDdgiRequested() const {
+        const auto policy = ActiveDdgiPolicy();
+        if (policy != DdgiPolicy::Default)
+            return policy == DdgiPolicy::Hybrid && m_settings.NearDdgiEnabled();
         return m_ambientMode == AmbientMode::All && HasNearGiSource() &&
                m_settings.NearDdgiEnabled() && m_headlessPins.ddgi != OnOffPin::Off;
     }
     bool DdgiRequested() const {
-        return m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
+        return ActiveDdgiPolicy() != DdgiPolicy::Default ||
+               m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
                (m_ambientMode == AmbientMode::All && m_headlessPins.ddgiBakedOnly);
     }
     bool LiveDdgiRequested() const {
+        if (ActiveDdgiPolicy() != DdgiPolicy::Default)
+            return NearDdgiRequested();
         return DdgiRequested() && !m_headlessPins.ddgiBakedOnly;
     }
     bool DdgiActive() const {
@@ -5045,6 +5116,7 @@ class WorldRenderer : public IRenderer {
     // ---- Deferred shadows (tiled/zBin pipeline; H toggles) ----
     bool m_dsEnabled = true;
     // N cycles ambient sources. R / F8 inspect the selected source.
+    DdgiPolicy m_ddgiPolicy = DdgiPolicy::Default;
     AmbientMode m_ambientMode = AmbientMode::Ddgi;
     // R / F8 GI debug view: 0 off, 1 flat irradiance, 2 source, 3 probe
     // distance, 4 visibility wSum, 5 raw SG, 6 redistribution D, 7 dilated
@@ -5149,6 +5221,7 @@ class WorldRenderer : public IRenderer {
         return m_world ? m_world->ReadBakeBytes(vfsPath) : std::span<const uint8_t>{};
     }
     void CycleAmbientMode() {
+        m_ddgiPolicy = DdgiPolicy::Default;
         constexpr int count = int(AmbientMode::Ddgi) + 1;
         m_ambientMode = static_cast<AmbientMode>((int(m_ambientMode) + 1) % count);
     }
