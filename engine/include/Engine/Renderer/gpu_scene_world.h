@@ -810,7 +810,15 @@ class WorldSynchronizer {
     [[nodiscard]] const HierarchySpatialIndex& HierarchyIndex() const {
         return hierarchyIndex_;
     }
+    // The RT pass runs before Synchronize. Never resolve a previous page's
+    // transform indices against a different topology.
+    [[nodiscard]] std::span<const uint32_t> HierarchySources(const World& world) const {
+        if (world_ != &world || revision_ != world.gpuSceneTopologyRevision)
+            return {};
+        return hierarchySources_;
+    }
     void Reset(RenderDatabase& db) {
+        hierarchySources_.clear();
         hierarchyIndex_.Rebuild({});
         blockNodes_.clear();
         db.hierarchyInstances = {};
@@ -906,6 +914,7 @@ class WorldSynchronizer {
     }
 
     void EmitHierarchyInstances(const World& world, RenderDatabase& db) {
+        hierarchySources_.clear();
         // Both dense tables are topology snapshots. Rebuild them together so
         // repeated syncs and page retirement cannot leave stale placements.
         db.hierarchyInstances = {};
@@ -945,6 +954,7 @@ class WorldSynchronizer {
                             }
                         }
                         (void)db.hierarchyTransforms.Insert(t);
+                        hierarchySources_.push_back(node);
                         const auto center =
                             glm::vec3(t.local * glm::vec4(glm::vec3(t.localSphere), 1.0f));
                         // Frobenius norm also bounds a sheared basis.
@@ -1068,6 +1078,7 @@ class WorldSynchronizer {
 
     LeafRegistry leafRegistry_;
     HierarchySpatialIndex hierarchyIndex_;
+    std::vector<uint32_t> hierarchySources_;
     struct BlockNode {
         Handle<Instance> id{};
         uint32_t chunk = 0, order = InvalidIndex;

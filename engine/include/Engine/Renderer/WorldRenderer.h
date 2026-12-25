@@ -62,6 +62,7 @@
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/gpu_scene_blend_order.h>
 #include <Engine/Renderer/gpu_scene_fused_expand.h>
+#include <Engine/GI/ddgi_prototype_plan.h>
 #include <Engine/Renderer/gpu_scene_hierarchy.h>
 #include <Engine/Renderer/gpu_scene_raster_geometry.h>
 #include <Engine/Renderer/gpu_scene_raster_ownership.h>
@@ -6034,6 +6035,7 @@ class WorldRenderer : public IRenderer {
         uint64_t materials = 0, materialTopology = 0, registry = 0, textures = 0;
         bool micromaps = false;
         uint64_t acceleration = 0;
+        tour::gi::DdgiRegion region{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};

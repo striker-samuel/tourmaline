@@ -6600,6 +6600,8 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
 
 // Both camera-following cascades use inline TLAS queries for relocation and
 // tracing. Missing resources leave the baked/sky fallback in charge.
+static constexpr float kLiveRayLength = 60.0f;
+
 void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
     m_ddgiBuiltCascadeCount = count;
     m_ddgiBuiltFineSpacing = m_ddgiFineSpacing;
@@ -6625,8 +6627,8 @@ void WorldRenderer::RebuildDdgiVolumes(uint32_t count) {
         float maxDistance;
     };
     const CascadeDef cascades[smvk::ddgi::kDdgiCascadeCount] = {
-        {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, 60.0f},
-        {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, 60.0f},
+        {smvk::ddgi::kDdgiFineDims, m_ddgiFineSpacing, kLiveRayLength},
+        {smvk::ddgi::kDdgiCoarseDims, m_ddgiCoarseSpacing, kLiveRayLength},
     };
 
     for (uint32_t c = 0; c < count; ++c) {
@@ -18472,6 +18474,27 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
         return e && std::strcmp(e, "1") == 0;
     }();
+    static const bool s_ddgiHierarchy = [] {
+        const char* value = std::getenv("TOURMALINE_DDGI_HIERARCHY");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    // Never restrict the sun's shared scene or an offline page bake to a
+    // camera-local window. Impostor selection uses the original model.
+    const auto sources = needRayScene && s_ddgiHierarchy && !s_impostorEnabled &&
+                                 !m_rayTracedSunShadowsEnabled && !m_ddgiBakeEnabled &&
+                                 !m_ddgiBakePendingDownload && !m_ddgiSolarBake &&
+                                 m_gpuSceneRasterEnabled && m_gpuSceneDatabaseReady
+                             ? m_gpuSceneSync.HierarchySources(*m_world)
+                             : std::span<const uint32_t>{};
+    tour::gi::DdgiRegion region{};
+    if (!sources.empty() && sources.size() == m_gpuSceneDatabase.hierarchyTransforms.Size()) {
+        const auto eye = m_cameraPositioner.cameraPosition_;
+        const double spacing = m_ddgiFineSpacing *
+            (NearDdgiRequested() ? 1.0 : smvk::ddgi::kDdgiCoarseMaxScale);
+        region = tour::gi::ProbeRegion(eye.x, eye.y, eye.z, spacing,
+                                       smvk::ddgi::kDdgiCoarseDims[0],
+                                       kLiveRayLength * (2.0 + m_headlessPins.ddgiBounces));
+    }
     // Test the inputs BEFORE walking casters or allocating instance records.
     // The global transform and material journals have other consumers, so
     // observing their lengths here would miss edits after a drain.
@@ -18485,7 +18508,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                       m_world->materialTextureRegistryRevision,
                                       m_context->RayTracingTextureRevision(),
                                       m_opacityMicromapsEnabled,
-                                      m_context->RayTracingWorldRevision()}
+                                      m_context->RayTracingWorldRevision(),
+                                      region}
                      : RaySceneInputs{};
     const bool raySceneHit =
         m_rayTracingCacheValid && m_rayTracingInputs == rayInputs && !s_impostorEnabled &&
@@ -18512,6 +18536,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         uint32_t impostorSwapCount = 0;
         tour::FrameVector<smvk::RayTracingInstance> rtInstances{
             tour::LinearAllocatorSTL<smvk::RayTracingInstance>{&tour::FrameAllocator()}};
+        std::unordered_map<uint32_t, std::vector<smvk::RayTracingInstance>> templates;
+        if (region.extent > 0)
+            for (const auto node : sources)
+                templates.try_emplace(node);
         // ::tour::MaterialValues.tex stores pool IDs, NOT sampled descriptor
         // indices. Resolve before building micromaps so the alpha
         // compute bake accesses the same base-color texture as raster.
@@ -18629,9 +18657,78 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                         for (int col = 0; col < 4; ++col)
                             inst.transform[row * 4 + col] = model[col][row];
                     packMaterial(inst, mat);
-                    rtInstances.push_back(inst);
+                    const auto proto = templates.find(item.node);
+                    if (proto != templates.end())
+                        proto->second.push_back(inst);
+                    else
+                        rtInstances.push_back(inst);
                 }
             });
+        if (region.extent > 0) {
+            // Six inward planes around every possible live probe, independent
+            // of camera orientation. Query the placement BVH, not raster runs.
+            tour::gpu_scene::RelativeFrustum box{};
+            box.originWorld = glm::dvec3(region.x, region.y, region.z);
+            for (int i = 0; i < 6; ++i) {
+                box.planes[i] = glm::dvec4(0.0);
+                box.planes[i][i / 2] = i % 2 ? -1.0 : 1.0;
+                box.planes[i].w = region.extent;
+            }
+            constexpr uint32_t limit = 65536;
+            const auto rows = m_gpuSceneDatabase.hierarchyInstances.Rows();
+            const auto locals = m_gpuSceneDatabase.hierarchyTransforms.Rows();
+            tour::gpu_scene::HierarchySelection selection;
+            (void)selection.Select(rows, std::span(&box, 1), 0, limit,
+                                   &m_gpuSceneSync.HierarchyIndex());
+            tour::gi::DdgiPrototypePlan<smvk::RayTracingInstance> plan;
+            for (const auto& range : selection.ranges) {
+                const auto& p = rows[range.slot].value;
+                if (p.transformStart > sources.size() ||
+                    p.hierarchyCount > sources.size() - p.transformStart)
+                    continue;
+                plan.Admit(range.slot, p.transformStart, limit, [&](auto& surfaces) {
+                    for (uint32_t k = 0; k < p.hierarchyCount; ++k) {
+                        const auto index = p.transformStart + k;
+                        const auto& local = locals[index].value;
+                        if (local.refs.x == UINT32_MAX)
+                            continue;
+                        const auto found = templates.find(sources[index]);
+                        if (found == templates.end())
+                            continue;
+                        for (auto inst : found->second) {
+                            for (int r = 0; r < 3; ++r)
+                                for (int c = 0; c < 4; ++c)
+                                    inst.transform[r * 4 + c] = local.local[c][r];
+                            surfaces.push_back(inst);
+                        }
+                    }
+                });
+            }
+            // Portable two-level fallback. Match GpuSceneHierarchyPlacementVector.
+            for (const auto& placement : plan.placements) {
+                const auto& p = rows[placement.slot].value;
+                glm::mat4 root = glm::translate(glm::mat4(1.f), glm::vec3(p.translate));
+                root = glm::rotate(root, glm::radians(p.rotate.x), glm::vec3(1, 0, 0));
+                root = glm::rotate(root, glm::radians(p.rotate.y), glm::vec3(0, 1, 0));
+                root = glm::rotate(root, glm::radians(p.rotate.z), glm::vec3(0, 0, 1));
+                root = glm::scale(root, glm::vec3(p.scale));
+                for (auto inst : plan.prototypes.at(placement.prototype)) {
+                    glm::mat4 local(1.f);
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            local[c][r] = inst.transform[r * 4 + c];
+                    const auto model = root * local;
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            inst.transform[r * 4 + c] = model[c][r];
+                    rtInstances.push_back(inst);
+                }
+            }
+            SMVK_TRACE_LOG("[DDGIHierarchy] tested=%u prototypes=%zu placements=%zu "
+                           "surfaces=%u dropped=%u\n",
+                           selection.testedPlacements, plan.prototypes.size(),
+                           plan.placements.size(), plan.emitted, selection.overflow + plan.dropped);
+        }
         static uint32_t s_impostorSwapLogged = 0;
         if (s_impostorEnabled && impostorSwapCount != 0 &&
             impostorSwapCount != s_impostorSwapLogged) {

@@ -3,6 +3,7 @@
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
+#include <Engine/GI/ddgi_prototype_plan.h>
 #include <Engine/Rendergraph/ddgi_types.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <cassert>
@@ -13,7 +14,34 @@
 
 using namespace smvk::ddgi;
 
+static void TestDdgiHierarchy() {
+    using tour::gi::ProbeRegion;
+    const auto region = ProbeRegion(-0.1, 0, 15.9, 6, 16, 120);
+    assert(region.x == -8 && region.y == 8 && region.z == 8);
+    assert(region.extent == 182);
+    assert(region == ProbeRegion(-16, 15, 0, 6, 16, 120));
+    assert(region != ProbeRegion(0, 0, 15.9, 6, 16, 120));
+    assert(region != ProbeRegion(-0.1, 0, 15.9, 6, 16, 180));
+    assert(ProbeRegion(NAN, 0, 0, 6, 16, 120).extent == 0);
+
+    tour::gi::DdgiPrototypePlan<unsigned> plan;
+    int builds = 0;
+    const auto pair = [&](auto& out) {
+        ++builds;
+        out = {10, 11};
+    };
+    plan.Admit(8, 0, 5, pair);
+    plan.Admit(9, 0, 5, pair);
+    plan.Admit(10, 0, 5, pair); // Skip both surfaces, leaving room for a smaller placement.
+    plan.Admit(11, 2, 5, [](auto& out) { out.push_back(20); });
+    plan.Admit(12, 3, 5, [](auto&) {});
+    assert(builds == 1 && plan.emitted == 5 && plan.dropped == 1);
+    assert(plan.placements.size() == 3 && plan.placements.back().slot == 11);
+    assert(plan.prototypes.at(plan.placements[1].prototype)[1] == 11);
+}
+
 int main() {
+    TestDdgiHierarchy();
     // A carried cell must be refreshed once every four updates even if the
     // camera moves exactly one probe per frame in either direction.
     for (int step : {-1, 0, 1}) {
