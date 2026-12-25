@@ -70,6 +70,8 @@ bool HasWildcard(const std::string& s) {
 PlanAssetKind ClassifyAsset(const std::string& path, bool& known) {
     known = true;
     const std::string ext = LowerExt(path);
+    if (fs::path(path).filename() == "settings.ini")
+        return PlanAssetKind::Settings;
     if (ext == ".geometry")
         return PlanAssetKind::Geometry;
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" ||

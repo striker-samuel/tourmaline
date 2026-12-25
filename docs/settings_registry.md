@@ -65,3 +65,41 @@ GI stays Hybrid. Press N through Live, Sky and Static and check the tile stays 2
 In Static check that live DDGI tracing stops. In Hybrid disable near DDGI and verify
 valid pages still light the scene. Repeat with no valid pages and check authored/sky
 coverage. Inspect a changing sun to confirm stale static pages stay excluded.
+
+## Shipping settings in a pak
+
+Place the file under the project root, for example at `content/settings.ini`.
+Add the following line inside the desired `[pak ...]` section of the project's
+`.tourrecipe` and rebuild.
+
+```text
+include content/settings.ini
+```
+
+For direct cooking, add `--content-set content/settings.ini` to an existing
+scene cook with the project root as the VFS root. A separate defaults pak
+also works. From the repository root, using the example configuration:
+
+```sh
+pak.exe . --content-set config/settings.ini --out-pak defaults.pak --verify on
+```
+
+Launch the app with the scene pak and add `--pak defaults.pak` if you cooked
+the settings separately. The cooker validates the registry before writing
+it and checks the stored page again with `--verify on`. The source filename
+must be exactly `settings.ini`. Only one is allowed per pak. It becomes a
+Settings metadata page at `settings.ini` (kind 144) with no gameplay asset ID.
+Ship the updated reader alongside these paks. Older readers reject unknown kinds.
+
+The standalone app picks one complete registry before renderer attachment.
+
+1. Unless `--no-vfs` is set, try `TOURMALINE_SETTINGS` if specified, otherwise
+   try the working directory's `settings.ini`.
+2. If the loose file is absent or invalid, try enabled pak providers in registry
+   precedence order. The first valid settings page wins. Read and parse failures
+   are logged. No extraction to disk is required.
+3. With no valid source, keep engine defaults and the original ambient cycle.
+
+Files replace one another as a whole. Use `--no-vfs` to test the packaged
+defaults even when an environment override is set. The authoring editor
+continues to read loose settings.

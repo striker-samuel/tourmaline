@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -190,21 +193,36 @@ struct SettingsRegistry {
         return result;
     }
 
+    static SettingsRegistry ParseBytes(std::span<const uint8_t> bytes) {
+        if (bytes.empty() || std::find(bytes.begin(), bytes.end(), 0) != bytes.end())
+            throw std::runtime_error("empty or invalid settings payload");
+        std::istringstream input(std::string(bytes.begin(), bytes.end()));
+        return Parse(input);
+    }
+
     static SettingsRegistry Load() {
+        SettingsRegistry result;
+        TryLoadLoose(result);
+        return result;
+    }
+
+    static bool TryLoadLoose(SettingsRegistry& result) {
         const char* path = std::getenv("TOURMALINE_SETTINGS");
         const bool custom = path && *path;
         if (!custom)
             path = "settings.ini";
         try {
             std::ifstream input(path);
-            if (input)
-                return Parse(input);
+            if (input) {
+                result = Parse(input);
+                return true;
+            }
             if (custom || std::filesystem::exists(path))
                 throw std::runtime_error("cannot open file");
         } catch (const std::exception& e) {
             std::fprintf(stderr, "[Settings] %s: %s\n", path, e.what());
         }
-        return {};
+        return false;
     }
 
   private:

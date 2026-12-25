@@ -77,6 +77,7 @@ enum class PlanAssetKind : uint8_t {
     // content ids and referenced by scenes/worlds via
     // SceneEnv::skyboxUri.
     Skybox,
+    Settings, // package metadata, no gameplay asset ID
 };
 
 struct PlanAsset {

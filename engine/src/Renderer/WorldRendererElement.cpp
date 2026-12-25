@@ -47,7 +47,8 @@ void WorldRendererElement::SelectPreset(const std::string& name, bool giOnly) {
 }
 
 bool WorldRendererElement::onAttach() {
-    m_registry = SettingsRegistry::Load();
+    if (!m_registryProvided)
+        m_registry = SettingsRegistry::Load();
     m_qualityPreset.clear();
     m_giPreset.clear();
     if (!m_registry.active.empty())

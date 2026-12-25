@@ -15,6 +15,7 @@
 #include "DeployCheck.h"
 #include "ForestDescent.h"
 #include "Host.h"
+#include "PackagedSettings.h"
 #include "PakPreload.h"
 #include "PakWorldLoader.h"
 #include "ProbeSweep.h"
@@ -613,6 +614,7 @@ int RunPakApp(PakAppConfig cfg) {
         // the element's Renderer() directly; control (disable_control /
         // bench_move) goes through the element.
         auto element = std::make_shared<tour::WorldRendererElement>(app);
+        element->SetSettingsRegistry(LoadSessionSettings(session->Registry(), cfg.cli.noVfs));
         tour::WorldRenderer& renderer = element->Renderer();
         renderer.SetSceneId(sceneId);
         renderer.SetSettingsUi(

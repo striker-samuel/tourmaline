@@ -40,6 +40,7 @@
 
 #include <chrono>
 #include <optional>
+#include <utility>
 
 namespace tour {
 
@@ -51,6 +52,11 @@ class WorldRendererElement : public IAppElement {
     }
 
     // IAppElement lifecycle: the renderer pair + the control pass.
+    // A package-aware host resolves its own providers before attachment.
+    void SetSettingsRegistry(SettingsRegistry registry) {
+        m_registry = std::move(registry);
+        m_registryProvided = true;
+    }
     bool onAttach() override;
     void onDetach() override;
     void onResize(smvk::Extent2D swapExtent) override;
@@ -121,6 +127,7 @@ class WorldRendererElement : public IAppElement {
     Input& m_input;
     WorldRenderer m_renderer;
     SettingsRegistry m_registry;
+    bool m_registryProvided = false;
     std::string m_qualityPreset, m_giPreset;
     void SelectPreset(const std::string& name, bool giOnly);
     bool m_automaticWorldTiming = true;
