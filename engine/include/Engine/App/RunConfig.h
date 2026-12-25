@@ -93,6 +93,7 @@ struct RunConfig {
     // Baked forces page sampling without building a TLAS for DDGI.
     std::optional<OnOffPin> ddgi;
     bool ddgiBakedOnly = false;
+    uint32_t ddgiPageCascades = 1; // auto-bake: base only, or base + 2x spacing
     std::optional<float> ddgiShadowLift;
     uint32_t ddgiBounces = 3;     // cosine-weighted rays after the primary hit
     std::string ddgiSolarBakeDir; // render all adaptive solar keys in one bake

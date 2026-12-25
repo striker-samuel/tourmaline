@@ -7446,6 +7446,61 @@ int Run(const CookArgs& c) {
 // output, same exit codes). The lib build (COOK_LIB_BUILD, linked
 // into the editor) excludes main.
 #ifndef COOK_LIB_BUILD
+#include <project_pipeline/build_pipeline.h>
+#include <project_pipeline/recipe_resolver.h>
+
+// Recipe mode is CLI-only. The shared executor invokes Cook again with
+// explicit stage flags, so ordinary artifact cooks never recurse.
+static int CookRecipe(const std::filesystem::path& input) {
+    namespace fs = std::filesystem;
+    namespace project = smvk::project;
+    std::error_code ec;
+    const auto path = fs::absolute(input, ec).lexically_normal();
+    auto root = path.parent_path();
+    while (!root.empty() && !fs::is_regular_file(root / project::kProjectMarker, ec)) {
+        if (root == root.parent_path()) {
+            std::cerr << "No project.tourproj above " << path << "\n";
+            return 1;
+        }
+        root = root.parent_path();
+    }
+    std::string err;
+    auto p = project::Project::Open(root.generic_string(), err);
+    if (!p.Valid()) {
+        std::cerr << err << "\n";
+        return 1;
+    }
+    project::ProjectRecipe recipe;
+    project::RecipeDiagnostic diagnostic;
+    if (!project::ParseProjectRecipe(path.generic_string(), recipe, diagnostic)) {
+        std::cerr << diagnostic.Format(path.generic_string()) << "\n";
+        return 1;
+    }
+    // Child tools resolve project-relative host references against their cwd.
+    // Recipe mode exits immediately after this build.
+    fs::current_path(p.root, ec);
+    if (ec) {
+        std::cerr << "Cannot enter project directory: " << ec.message() << "\n";
+        return 1;
+    }
+    project::ProjectBuildSession session;
+    project::BuildPlan plan;
+    project::BuildPlanOptions opts;
+    opts.recipePath = path.generic_string();
+    opts.manifestName = path.stem().generic_string();
+    auto adapter = project::MakeSubprocessStageAdapter();
+    project::BuildPlanReport report;
+    if (!session.Acquire(p, err) || !project::PrepareRecipePlan(p, recipe, plan, err) ||
+        !session.Execute(plan, *adapter, opts, report, err)) {
+        std::cerr << "Recipe build failed: " << err << "\n";
+        return 1;
+    }
+    for (const auto& pak : report.paks)
+        std::cout << "Built " << pak.output << "\n";
+    std::cout << "App manifest " << report.manifest << "\n";
+    return 0;
+}
+
 int main(int argc, char** argv) {
     // Unbuffered pipe output: hosts tailing this process through a
     // pipe stream each line live. Without this, stdout stays
@@ -7453,6 +7508,16 @@ int main(int argc, char** argv) {
     // cook finishes (looks stuck).
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
+    if (argc == 2 && argv[1][0] != '-') {
+        std::filesystem::path input(argv[1]);
+        std::error_code ec;
+        if (!input.has_extension() && !std::filesystem::exists(input, ec) &&
+            std::filesystem::is_regular_file(input.string() + ".tourrecipe", ec))
+            input += ".tourrecipe";
+        if (input.extension() == ".tourrecipe" ||
+            (!input.has_extension() && std::filesystem::is_regular_file(input, ec)))
+            return CookRecipe(input);
+    }
     cooktool::Args args;
     if (!cooktool::ParseArgs(argc, argv, args)) {
         cooktool::Usage();

@@ -5745,6 +5745,11 @@ class WorldRenderer : public IRenderer {
         smvk::ddgi::BakePageHeader header;
     };
     std::vector<BakedDdgiPage> m_ddgiBakedPages;
+    // Shader order is fine to coarse, independent of physical pool slots.
+    std::vector<smvk::ddgi::VolumeDesc> m_ddgiPageDescriptors;
+    const std::string& DdgiStem() const {
+        return m_world ? m_world->DdgiStem(m_sceneId) : m_sceneId;
+    }
     // Append pools in bounded chunks so existing device addresses stay valid
     // when the editor registers additional pages.
     struct DdgiPagePool {
@@ -5805,13 +5810,13 @@ class WorldRenderer : public IRenderer {
     // Editor-facing bake API (public): page registration + invalidation +
     // enable/progress, called from the editor's edit hooks and GI panel.
   public:
-    void RegisterBakePage(int32_t x, int32_t y, int32_t z);
+    void RegisterBakePage(int32_t x, int32_t y, int32_t z, uint32_t cascade = 0);
     void InvalidateBakeRegion(const float low[3], const float high[3]);
     void InvalidateBakeAll();
     // Register every page key overlapping [low, high] (world space). The
     // editor passes a bounded region (the scene AABB or a selected box); the
     // queue never auto-allocates an unbounded world.
-    void SetupBakePages(const float low[3], const float high[3]);
+    void SetupBakePages(const float low[3], const float high[3], uint32_t cascade = 0);
     void SetBakeEnabled(bool enabled) {
         m_ddgiBakeEnabled = enabled;
     }

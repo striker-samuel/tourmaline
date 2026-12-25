@@ -279,6 +279,7 @@ enum class PakAssetKind : uint32_t {
     // read, no manifest, no whole-image load). WorldPage-internal,
     // invisible to the VFS backends.
     Identity = 142,
+    IndependentWorlds = 143, // #independent-worlds: scenes are alternatives, never stream siblings
 };
 
 // A real wire kind must be assigned explicitly (not Nil or a reserved gap).
@@ -287,6 +288,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Scene:
     case PakAssetKind::Level:
     case PakAssetKind::WorldManifest:
+    case PakAssetKind::IndependentWorlds:
     case PakAssetKind::Mesh:
     case PakAssetKind::Shape:
     case PakAssetKind::Sdf:
@@ -889,5 +891,10 @@ class PakBackend final : public smvk::IVfsBackend {
     std::optional<PakReader> reader_;
     std::string name_;
 };
+
+inline constexpr const char* kIndependentWorldsPath = "#independent-worlds";
+inline bool HasIndependentWorlds(const PakReader& reader) {
+    return reader.Find(PakAssetKind::IndependentWorlds, kIndependentWorldsPath) != nullptr;
+}
 
 } // namespace tour

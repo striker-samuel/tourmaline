@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Samuel Martin
 # SPDX-License-Identifier: MIT
 
-project(Cook)  # cook.exe: the COOK - artifacts + tour in, cooked artifacts out (GI/cubemaps/LODs/meshlets/de-instance). No pak write; pak.exe assembles.
+project(Cook)  # Artifact stage, or full project publication for a recipe input.
 # Cook as a library (the editor links it and calls cooktool::Run
 # directly; the CLI stays a thin user interface over the same code).
 # The lib build excludes main() via COOK_LIB_BUILD.
@@ -29,6 +29,7 @@ target_compile_definitions(Cook PRIVATE ENGINE_VULKAN)
 target_include_directories(Cook PRIVATE ${TOURMALINE_SOURCE_DIR}/external/stb ${TOURMALINE_SOURCE_DIR}/tools/common)
 target_link_libraries(Cook
 PRIVATE
+project_pipeline
 engine
 source_import
 artifact_cache

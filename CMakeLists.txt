@@ -536,6 +536,8 @@ if(TOURMALINE_IS_TOP_LEVEL OR TOURMALINE_ENABLE_GAME_HOST)
   # (EngineScene_shaderpak over the declared compiled-output list), and
   # HostSetup's deploy branch needs the target to exist at host setup.
   add_subdirectory(tools/pak_cooker)
+  # Cook <recipe> runs the canonical subprocess stages beside the CLI.
+  add_dependencies(Cook Pak GiBaker)
   add_subdirectory(app)
   add_subdirectory(material_lab) # isolated toon material capture host
 endif()

@@ -732,8 +732,11 @@ int RunPakApp(PakAppConfig cfg) {
             auto captureShapePlacements = [&](const PakPreload& preload) {
                 if (!preload.backend)
                     return true; // loader reports this failure
-                const auto* e = preload.backend->Reader().Find(tour::PakAssetKind::ShapePlacements,
-                                                               tour::kShapePlacementsPakPath);
+                const auto& reader = preload.backend->Reader();
+                const auto path = tour::HasIndependentWorlds(reader)
+                                      ? tour::ScenePlacementPath(envSceneName)
+                                      : std::string(tour::kShapePlacementsPakPath);
+                const auto* e = reader.Find(tour::PakAssetKind::ShapePlacements, path);
                 if (!e)
                     return true; // legacy scene without shape instances
                 try {
@@ -793,13 +796,14 @@ int RunPakApp(PakAppConfig cfg) {
                         return nullptr;
                     }
                 }
+                envSceneName = entryName;
                 if (entryIdx >= preloads.size() || !captureShapePlacements(preloads[entryIdx]))
                     return nullptr;
                 // Retain the selected pak pager independently of the
                 // preload vector, for asynchronous env subcell reads.
                 envPageBackend = preloads[entryIdx].backend;
                 envPakPath = preloads[entryIdx].openPath;
-                envSceneName = entryName;
+
                 world = LoadProjectWorld(std::move(preloads),
                                          entryIdx,
                                          entryName,
@@ -810,8 +814,7 @@ int RunPakApp(PakAppConfig cfg) {
                                          nodeBudget);
             } else {
                 PakPreload entryPreload = preloadFuture->get();
-                if (!captureShapePlacements(entryPreload))
-                    return nullptr;
+
                 envPageBackend = entryPreload.backend;
                 envPakPath = entryPreload.openPath;
                 if (envPageBackend) {
@@ -819,6 +822,8 @@ int RunPakApp(PakAppConfig cfg) {
                     if (sceneIndex >= 0 && size_t(sceneIndex) < scenes.size())
                         envSceneName = scenes[size_t(sceneIndex)].name;
                 }
+                if (!captureShapePlacements(entryPreload))
+                    return nullptr;
                 world = LoadPakWorld(std::move(entryPreload),
                                      sceneIndex,
                                      ctx,

@@ -705,6 +705,31 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
             if (!ValidatePath(value, true, normalized, why))
                 return Fail(lineNo, directive, why, err);
             current.includes.push_back(normalized);
+        } else if (directive == "world") {
+            if (!inPak || (!current.scene.empty() && current.worlds.empty()))
+                return Fail(lineNo, directive, "use world inside a pak without scene", err);
+            RecipeWorld world;
+            std::string path, value, why;
+            if (!SplitFirst(rest, world.name, path) || !ValidPakId(world.name, why) || path.empty())
+                return Fail(lineNo, directive, "expected world <name> <scene.tour>", err);
+            if (!Unquote(path, lineNo, directive, value, err))
+                return false;
+            if (!ValidatePath(value, false, world.scene, why) || !HasTourExtension(world.scene))
+                return Fail(lineNo, directive, "invalid world tour: " + value, err);
+            for (const auto& other : current.worlds)
+                if (other.name == world.name)
+                    return Fail(lineNo, directive, "duplicate world " + world.name, err);
+            if (current.worlds.empty())
+                current.scene = world.scene;
+            current.worlds.push_back(world);
+        } else if (directive == "ddgi-pages") {
+            if (!inPak || current.worlds.empty() || !current.worlds.back().ddgiPages.empty())
+                return Fail(lineNo, directive, "expected one ddgi-pages after a world", err);
+            std::string value, why;
+            if (!Unquote(rest, lineNo, directive, value, err))
+                return false;
+            if (!ValidatePath(value, false, current.worlds.back().ddgiPages, why))
+                return Fail(lineNo, directive, why, err);
         } else if (directive == "scene") {
             if (!inPak)
                 return Fail(lineNo, "scene", "'scene' only exists inside a [pak] section", err);
@@ -829,16 +854,18 @@ bool ParseText(const std::string& text, ProjectRecipe& out, RecipeDiagnostic& er
     {
         std::map<std::string, std::string> sceneOwner;
         for (const RecipePak& p : out.paks) {
-            if (p.scene.empty())
-                continue;
-            auto it = sceneOwner.find(p.scene);
-            if (it != sceneOwner.end())
-                return Fail(p.line,
-                            "scene",
-                            "scene '" + p.scene + "' is owned by both '" + it->second + "' and '" +
-                                p.id + "' (a scene ships once)",
-                            err);
-            sceneOwner[p.scene] = p.id;
+            if (!p.worlds.empty() && !p.map.empty())
+                return Fail(p.line, "map", "independent worlds cannot share a map", err);
+            for (const auto& world : SceneInputs(p.scene, p.worlds)) {
+                auto it = sceneOwner.find(world.scene);
+                if (it != sceneOwner.end())
+                    return Fail(p.line,
+                                "scene",
+                                "scene '" + world.scene + "' is owned by both '" + it->second + "' and '" +
+                                    p.id + "' (a scene ships once)",
+                                err);
+                sceneOwner[world.scene] = p.id;
+            }
         }
         if (sceneOwner.find(out.entry) == sceneOwner.end())
             return Fail(0,

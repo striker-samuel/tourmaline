@@ -723,6 +723,22 @@ const char* kValidRecipe = "# Tourmaline Project Recipe v1\n"
 // PAR-01: the valid three-package recipe parses, with every field
 // landing in the typed structures exactly as authored.
 void TestRecipeParsing() {
+    {
+        smvk::project::ProjectRecipe multi;
+        smvk::project::RecipeDiagnostic error;
+        const std::string spec =
+            "recipe 1\nproject Demo\nentry B.tour\n[pak game]\noutput game.pak\n"
+            "world Forest A.tour\nddgi-pages gi/forest\nworld Castle B.tour\n";
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) &&
+                  multi.paks.size() == 1 && multi.paks[0].worlds.size() == 2 &&
+                  multi.paks[0].worlds[0].ddgiPages == "gi/forest" &&
+                  multi.paks[0].worlds[1].ddgiPages.empty() && multi.entry == "B.tour",
+              "recipe.independent-worlds");
+        for (const auto* invalid : {"world Forest C.tour", "world C A.tour",
+                                    "ddgi-pages ../escape", "scene C.tour"})
+            Check(!smvk::project::ParseProjectRecipeText(spec + invalid, multi, error),
+                  "recipe.invalid-world");
+    }
     smvk::project::ProjectRecipe r;
     smvk::project::RecipeDiagnostic diag;
     Check(smvk::project::ParseProjectRecipeText(kValidRecipe, r, diag) && diag.message.empty(),
@@ -1378,6 +1394,23 @@ void TestRecipeResolution() {
     fs::create_directories(scenes, ec);
     writeTour(scenes / "world.tour", "content/models/world/world.geometry");
     writeTour(scenes / "props.tour", "content/models/props/props.geometry");
+    {
+        smvk::project::ProjectRecipe multi;
+        smvk::project::RecipeDiagnostic diagnostic;
+        smvk::project::BuildPlan resolved;
+        std::string error;
+        const std::string spec =
+            "recipe 1\nentry content/scenes/props.tour\n[pak both]\noutput both.pak\n"
+            "world Outside content/scenes/world.tour\nworld Inside content/scenes/props.tour\n"
+            "ddgi-pages bakes/inside\n";
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, diagnostic) &&
+                  smvk::project::ResolveRecipe(project, multi, resolved, error) &&
+                  resolved.entryPak == "both" && resolved.entryScene == "content/scenes/props.tour" &&
+                  resolved.paks.size() == 1 && resolved.paks[0].worlds.size() == 2 &&
+                  resolved.paks[0].worlds[1].ddgiPages == "bakes/inside" &&
+                  resolved.paks[0].sceneArtifacts.size() == 2,
+              "resolve.two-worlds-second-entry");
+    }
 
     const std::string recipeText = "recipe 1\n"
                                    "project ResolveTest\n"

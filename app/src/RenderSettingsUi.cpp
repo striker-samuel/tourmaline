@@ -82,15 +82,15 @@ void WorldRenderer::RefreshProbeInventory() {
             lines.remove_prefix(end + 1);
         }
     };
-    std::set<std::array<int32_t, 3>> cells;
-    manifest("gi/" + m_sceneId + ".ddgimanifest", [&](const std::string& path) {
+    std::set<std::array<int32_t, 4>> cells;
+    manifest("gi/" + DdgiStem() + ".ddgimanifest", [&](const std::string& path) {
         const auto bytes = ReadBakeBytes(path);
         smvk::ddgi::BakePageHeader h{};
         const uint8_t *irr = nullptr, *dist = nullptr, *off = nullptr;
         if (!smvk::ddgi::UnpackBakePage(bytes.data(), bytes.size(), h, irr, dist, off) ||
             !gi::DdgiPageLayoutMatches(h)) {
             ++out.invalidPages;
-        } else if (cells.insert({h.keyX, h.keyY, h.keyZ}).second) {
+        } else if (cells.insert({h.keyX, h.keyY, h.keyZ, int32_t(gi::DdgiPageCascade(h))}).second) {
             out.Page(h.Solar(), h.probeCount);
         }
     });

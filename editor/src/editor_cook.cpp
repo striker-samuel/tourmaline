@@ -78,6 +78,8 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         args.inVfs = a.inVfs;
         args.inVfsList = a.extraArtifacts;
         args.tour = a.tour;
+        for (const auto& world : a.worlds)
+            args.worlds.push_back({world.name, world.scene, world.ddgiPages});
         args.outPak = a.outPak;
         args.verify = a.verify;
         args.levelName = a.levelName;

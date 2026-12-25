@@ -4,6 +4,7 @@
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -161,6 +162,28 @@ int main() {
     h.distanceBytes = 512 * kDistanceBins * sizeof(DistanceMoments);
     h.offsetBytes = 0;
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    {
+        auto coarse = h;
+        coarse.spacing = 4.f;
+        for (auto& axis : coarse.origin)
+            axis *= 2;
+        assert(tour::gi::DdgiPageLayoutMatches(coarse));
+        assert(tour::gi::DdgiPageName(coarse) == "c1_2_-1_5.ddgipage");
+        coarse.spacing = 3.f;
+        assert(!tour::gi::DdgiPageLayoutMatches(coarse));
+        BakePageQueue queue;
+        assert(queue.Register({1, 0, 0}));
+        assert(queue.Register({1, 0, 0, 1}));
+        assert(!queue.Register({1, 0, 0, 2}));
+        assert(queue.Size() == 2);
+        for (int i = 0; i < 2; ++i) {
+            auto job = queue.Acquire({}, 1);
+            assert(job && queue.Complete(*job, true));
+        }
+        queue.InvalidateRegion({57, 0, 0}, {57, 0, 0}, 14, 0, 2);
+        auto dirty = queue.Acquire({}, 1);
+        assert(dirty && dirty->key.cascade == 1 && queue.DirtyCount(1) == 1);
+    }
     bad = h;
     bad.origin[1] = 0;
     assert(!tour::gi::DdgiPageLayoutMatches(bad));

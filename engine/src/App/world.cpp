@@ -1098,6 +1098,15 @@ void World::AdvanceAnimations(float dt) {
     }
 }
 
+// The first resident scene owns the renderer's single baked field. Additive
+// scenes keep their own payloads, but never override the entry world's field.
+const std::string& World::DdgiStem(const std::string& fallback) const {
+    for (const auto& page : pages)
+        if (page && !page->isDynamic)
+            return page->independentWorldStem.empty() ? fallback : page->independentWorldStem;
+    return fallback;
+}
+
 std::span<const uint8_t> World::ReadBakeBytes(const std::string& vfsPath) const {
     // Dynamic cluster FIRST: runtime injections (the editor's
     // quick-bake) override cooked pak payloads, mirroring the loose-

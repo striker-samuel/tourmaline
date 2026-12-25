@@ -436,6 +436,8 @@ struct WorldPage {
     // semantic otherwise: resolve folds it into the merged scene like
     // any other cluster.
     bool isDynamic = false;
+    // Empty for legacy paks and partitioned pages sharing one lighting field.
+    std::string independentWorldStem;
     // STABLE FOLD ID (assigned once by World::RegisterPage, monotonic,
     // never reused, never shifted by page add/remove): the incremental
     // merge's stable discriminator for the material-dedup key + the

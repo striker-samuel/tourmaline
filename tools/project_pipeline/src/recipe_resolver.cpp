@@ -324,8 +324,9 @@ bool PrepareRecipePlan(const Project& project,
         if (pak.scene.empty())
             continue;
         std::vector<std::string> artifacts;
-        if (!CollectSceneArtifacts(project, pak.scene, artifacts, err, true))
-            return false;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds))
+            if (!CollectSceneArtifacts(project, world.scene, artifacts, err, true))
+                return false;
         PlanPak pending;
         for (const auto& artifact : artifacts) {
             std::error_code ec;
@@ -363,7 +364,9 @@ bool ResolveRecipe(const Project& project,
     // scene is always wrong: a scene ships once)
     const RecipePak* entryPak = nullptr;
     for (const RecipePak& pak : recipe.paks) {
-        if (pak.scene.empty() || pak.scene != recipe.entry)
+        const auto inputs = SceneInputs(pak.scene, pak.worlds);
+        if (std::none_of(inputs.begin(), inputs.end(),
+                         [&](const auto& w) { return w.scene == recipe.entry; }))
             continue;
         if (entryPak) {
             err = "the entry scene is claimed by both [pak " + entryPak->id + "] and [pak " +
@@ -397,8 +400,9 @@ bool ResolveRecipe(const Project& project,
         if (pak.scene.empty())
             continue;
         std::vector<std::string> artifacts;
-        if (!CollectSceneArtifacts(project, pak.scene, artifacts, err))
-            return false;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds))
+            if (!CollectSceneArtifacts(project, world.scene, artifacts, err))
+                return false;
         // order-preserving dedupe (a flat scene may reference the same
         // model artifact many times — 1,024 Sponza duplicates own ONE
         // geometry)
@@ -562,6 +566,7 @@ bool ResolveRecipe(const Project& project,
         pp.id = rp.id;
         pp.output = rp.output;
         pp.scene = rp.scene;
+        pp.worlds = rp.worlds;
         pp.map = rp.map;
         pp.transitive = rp.dependenciesTransitive;
         pp.depends = rp.depends;

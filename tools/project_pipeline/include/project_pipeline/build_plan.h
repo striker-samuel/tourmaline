@@ -119,11 +119,12 @@ struct PlanPak {
     std::vector<PlanAsset> assets;
     size_t line = 0; // the recipe's [pak] line (diagnostics only)
 
+    std::vector<RecipeWorld> worlds;
     bool operator==(const PlanPak& o) const {
         return id == o.id && output == o.output && scene == o.scene && map == o.map &&
                transitive == o.transitive && depends == o.depends && bakeGi == o.bakeGi &&
                bakeCubemaps == o.bakeCubemaps && sceneArtifacts == o.sceneArtifacts &&
-               assets == o.assets;
+               assets == o.assets && worlds == o.worlds;
     }
 };
 

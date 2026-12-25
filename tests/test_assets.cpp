@@ -36,6 +36,7 @@
 #include <Engine/Asset/mesh_preparation_policy.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Asset/pak_pager.h>
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/tour.h>
@@ -270,6 +271,26 @@ void TestShapePakBlobs() {
     Check(reader.has_value(), "shape.pak.open");
     if (!reader)
         return;
+    Check(!::tour::HasIndependentWorlds(*reader), "world.legacy-partition-default");
+    {
+        ::tour::PakWriter multi;
+        using Kind = ::tour::PakAssetKind;
+        Check(multi.AddBlob(Kind::IndependentWorlds, ::tour::kIndependentWorldsPath,
+                            std::vector<uint8_t>{1}), "world.marker");
+        for (const char* name : {"Forest", "Castle"})
+            Check(multi.AddBlob(Kind::ShapePlacements, ::tour::ScenePlacementPath(name),
+                                std::vector<uint8_t>{uint8_t(name[0])}), "world.placement");
+        const auto data = multi.Finalize();
+        auto worlds = ::tour::PakReader::Open(std::span<const uint8_t>(data), error);
+        Check(worlds && ::tour::HasIndependentWorlds(*worlds) &&
+                  ::tour::SceneBakeStem("Forest") != ::tour::SceneBakeStem("Castle"),
+              "world.namespaces");
+        if (worlds)
+            for (const char* name : {"Forest", "Castle"}) {
+                auto* row = worlds->Find(Kind::ShapePlacements, ::tour::ScenePlacementPath(name));
+                Check(row && worlds->Payload(*row)[0] == uint8_t(name[0]), "world.placement-owner");
+            }
+    }
     const auto* shapeRow = reader->Find(::tour::PakAssetKind::Shape, "content/shapes/cloud.shape");
     Check(shapeRow != nullptr, "shape.pak.source-blob-kind");
     if (shapeRow) {
