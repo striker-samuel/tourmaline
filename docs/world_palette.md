@@ -1,21 +1,26 @@
 # World palettes
 
-Open **World → World palette** in the viewer. **Biomes** lists the world's
-ecotope rows in paint order. Expand a name to inspect its channel weights
-and the blended values of enabled groups at full coverage. Different rows
-can share a blend, as Snow and Frost pine do on the island. Worlds without
-`terrain/ecotopes` use the three default rows.
+Open **World → World palette** in the viewer. Enable a group such as
+**Soil** to list the world's biomes in paint order. Each swatch shows the
+blended result at full coverage. Expand a biome to edit the inputs that
+contribute to its blend and see which other biomes share each input.
+For example, editing Snow's blue input also changes Frost pine on the
+island. Expand a simulation row to see its four blended values.
 
-**Shared paint channels** edits the common inputs to these blends.
+An input unused by any biome remains available under **Source mask only**
+for terrain with unpainted areas. Worlds without `terrain/ecotopes` use
+the three default rows.
+
 The meadow, heath and wetland keys in `terrain.meta` stay fixed when
 biomes are renamed or added in the editor. They correspond to the Base
 (remainder), Red and Blue mask components in that order. Each table row
 stores its own UTF-8 name of up to 255 bytes, excluding the terminator.
 
 In the editor open **C → Ecotopes**, load a terrain source folder and
-expand **World palette**. Enable the groups you want, edit the three
-swatches and choose an overlay channel to see where their values blend.
-**Apply to all** copies one swatch and its scalar across the whole world.
+expand **World palette**. Enable the groups you want, expand a biome to
+edit its inputs and choose an overlay channel to see where their values blend.
+**Apply to all biomes** copies the selected input across the entire group,
+including all four fields for simulation.
 Clearing a group restores its built-in values. For an overhead preview,
 enable **Water preview** and set the sea level. The preview mixes bed and
 deep colors at the local depth. Turn off water preview to inspect the
