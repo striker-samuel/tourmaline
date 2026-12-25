@@ -19,7 +19,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <string_view>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -27,6 +26,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -284,17 +284,24 @@ std::string StageExe(const char* base) {
 class SubprocessStageAdapter final : public StageAdapter {
   public:
     int Cook(const CookStageArgs& a, std::string& err) override {
-        return RunStage(StageExe("Cook").c_str(),
-                        {a.contentDir,
-                         "--tour",
-                         a.tour,
-                         "--cubemap",
-                         a.cubemap ? "on" : "off",
-                         "--lightmap",
-                         a.lightmap ? "on" : "off",
-                         "--lods",
-                         a.lods ? "on" : "off"},
-                        err);
+        std::vector<std::string> args = {
+            a.contentDir, "--tour", a.tour, "--cubemap", a.cubemap ? "on" : "off"};
+        if (a.cubemap) {
+            // Sparse adaptive octree placement instead of the dense uniform
+            // grid: reflection probes stay in the tens (open cells stay
+            // coarse, near-surface cells refine) rather than the O(scene /
+            // 8 m)^3 lattice, and the budget keeps them within the
+            // renderer's kForwardPlusMaxProbes residency.
+            args.push_back("--cubemap-octree");
+            args.push_back("on");
+            args.push_back("--cubemap-octree-budget");
+            args.push_back("64");
+        }
+        args.push_back("--lightmap");
+        args.push_back(a.lightmap ? "on" : "off");
+        args.push_back("--lods");
+        args.push_back(a.lods ? "on" : "off");
+        return RunStage(StageExe("Cook").c_str(), args, err);
     }
     int GiBaker(const GiBakerStageArgs& a, std::string& err) override {
         return RunStage(
@@ -759,8 +766,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
         for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
             const auto& tourAbs = stageTours.at(world.scene);
             if (!fs::is_regular_file(tourAbs, ec)) {
-                err =
-                    "[Cook] the scene tour is missing: " + tourAbs.lexically_normal().generic_string();
+                err = "[Cook] the scene tour is missing: " +
+                      tourAbs.lexically_normal().generic_string();
                 return false;
             }
             {
@@ -992,14 +999,17 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                                 row.sceneName = scenes.front().name;
                             } else {
                                 const auto it = std::find_if(
-                                    pak.worlds.begin(), pak.worlds.end(),
-                                    [&](const auto& world) { return world.scene == e.path; });
-                                if (it == pak.worlds.end() || !tour::HasIndependentWorlds(*reader) ||
+                                    pak.worlds.begin(), pak.worlds.end(), [&](const auto& world) {
+                                        return world.scene == e.path;
+                                    });
+                                if (it == pak.worlds.end() ||
+                                    !tour::HasIndependentWorlds(*reader) ||
                                     scenes.size() != pak.worlds.size() ||
                                     std::count_if(scenes.begin(), scenes.end(), [&](const auto& s) {
                                         return s.name == it->name;
                                     }) != 1) {
-                                    err = "[Pak " + pak.id + "] missing or ambiguous world " + e.path;
+                                    err =
+                                        "[Pak " + pak.id + "] missing or ambiguous world " + e.path;
                                     return false;
                                 }
                                 row.sceneName = it->name;
@@ -1251,11 +1261,12 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             // this ledger records the recipe edge that produced the pak.
             for (const PlanPak& pak : plan.paks) {
                 if (pak.worlds.empty())
-                    receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene) << "\n";
+                    receipt << "scene " << std::quoted(pak.id) << ' ' << std::quoted(pak.scene)
+                            << "\n";
                 for (const auto& world : pak.worlds)
                     receipt << "world " << std::quoted(pak.id) << ' ' << std::quoted(world.name)
-                            << ' ' << std::quoted(world.scene) << ' ' << std::quoted(world.ddgiPages)
-                            << "\n";
+                            << ' ' << std::quoted(world.scene) << ' '
+                            << std::quoted(world.ddgiPages) << "\n";
                 for (const std::string& artifact : pak.sceneArtifacts)
                     receipt << "scene-artifact " << std::quoted(pak.id) << ' '
                             << std::quoted(artifact) << "\n";
