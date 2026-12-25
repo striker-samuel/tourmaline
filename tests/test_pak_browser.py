@@ -45,6 +45,15 @@ def ids_blob(scene="main"):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_settings_metadata(self):
+        ini = b"[gi.Static]\nsource=pages\n"
+        pak = browser.parse_pak("defaults.pak", pak_bytes([(144, "settings.ini", ini)]))
+        self.assertTrue(pak.valid, pak.error)
+        entry, = pak.entries
+        self.assertEqual(entry.kind_name, "Settings")
+        self.assertFalse(entry.vfs_visible)
+        self.assertEqual(pak.stored_payload(entry), ini)
+
     def test_pack_content(self):
         spec = importlib.util.spec_from_file_location(
             "pack_content", Path(browser.__file__).with_name("pack_content.py"))

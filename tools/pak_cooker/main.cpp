@@ -83,6 +83,7 @@
 
 #include "pak_tool.h"
 #include "terrain_cook.h"
+#include <Engine/App/SettingsRegistry.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/audiograph.h>
@@ -3304,6 +3305,7 @@ int Run(const PakArgs& c) {
     for (const auto& entry : writer.Entries())
         if (entry.kind == tour::PakAssetKind::Texture)
             embeddedTextures.insert(entry.path);
+    bool settingsPacked = false;
     std::set<std::string> explicitSounds;
     for (const std::string& vfsPath : args.contentSet) {
         if (embeddedTextures.contains(smvk::vfs::Normalize(vfsPath)))
@@ -3316,6 +3318,27 @@ int Run(const PakArgs& c) {
         if (!bytes || bytes->empty()) {
             tool::err() << "Content-set path unreadable: " << vfsPath << std::endl;
             return 1;
+        }
+        // Settings are package metadata. Only this exact filename opts in.
+        if (std::filesystem::path(vfsPath).filename() == tour::kPakSettingsPath) {
+            if (settingsPacked) {
+                tool::err() << "Multiple settings.ini files in one pak: " << vfsPath << std::endl;
+                return 1;
+            }
+            try {
+                (void)tour::SettingsRegistry::ParseBytes(*bytes);
+            } catch (const std::exception& e) {
+                tool::err() << "Invalid " << vfsPath << ": " << e.what() << std::endl;
+                return 1;
+            }
+            if (!writer.AddBlob(tour::PakAssetKind::Settings,
+                                tour::kPakSettingsPath,
+                                std::move(*bytes))) {
+                tool::err() << "Cannot pack " << vfsPath << std::endl;
+                return 1;
+            }
+            settingsPacked = true;
+            continue;
         }
         std::string ext = vfsPath.substr(vfsPath.rfind('.'));
         for (char& ch : ext)
@@ -3717,6 +3740,19 @@ int Run(const PakArgs& c) {
     if (args.verify && verifyReader) {
         const auto& reader = *verifyReader;
         size_t badPayloads = 0;
+        if (settingsPacked) {
+            const auto* entry = reader.Find(tour::PakAssetKind::Settings, tour::kPakSettingsPath);
+            if (!entry) {
+                tool::err() << "Verify: missing settings.ini" << std::endl;
+                return 1;
+            }
+            try {
+                (void)tour::SettingsRegistry::ParseBytes(reader.Payload(*entry));
+            } catch (const std::exception& e) {
+                tool::err() << "Verify: settings.ini: " << e.what() << std::endl;
+                return 1;
+            }
+        }
         size_t digested = 0;
         for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
             tour::PakTexturePayload p;

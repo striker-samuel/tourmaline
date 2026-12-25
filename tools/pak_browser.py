@@ -62,6 +62,8 @@ KINDS = {
     140: "Plan",
     141: "Schema",
     142: "Identity",
+    143: "IndependentWorlds",
+    144: "Settings",
 }
 KIND_BY_NAME = {name: kind for kind, name in KINDS.items()}
 # The kinds PakServeVfsBytes serves by VFS path (keep in lockstep with

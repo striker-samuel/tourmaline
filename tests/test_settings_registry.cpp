@@ -41,6 +41,17 @@ int main(int argc, char** argv) {
     assert(Registry::Next(single.giCycle, "Only") == "Only");
     assert(!single.gi.at("Only").probes && single.gi.at("Only").intensity == 0.25f);
 
+    const std::string ini = "[gi.Packed]\nsource=hybrid\n";
+    std::vector<uint8_t> bytes(ini.begin(), ini.end());
+    assert(Registry::ParseBytes(bytes).gi.at("Packed").source == Registry::GiSource::Hybrid);
+    for (auto corrupt : {std::vector<uint8_t>{}, std::vector<uint8_t>{0}, std::vector<uint8_t>{'X'}}) {
+        try {
+            (void)Registry::ParseBytes(corrupt);
+            assert(false && "bad settings page accepted");
+        } catch (const std::runtime_error&) {
+        }
+    }
+
     Reject("[settings]\nactive=Unknown");
     Reject("[settings]\ngi_cycle=A,A\n[gi.A]\nsource=sky");
     Reject("[settings]\ngi_cycle=A,\n[gi.A]\nsource=sky");

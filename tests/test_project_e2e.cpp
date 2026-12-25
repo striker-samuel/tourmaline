@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "DeployCheck.h"
+#include "PackagedSettings.h"
 #include "ProjectRuntime.h"
 #include "ProjectScenes.h"
 
@@ -304,6 +305,9 @@ int main(int argc, char** argv) {
     const fs::path proj = tmp / "project";
     fs::copy(sample, proj, fs::copy_options::recursive, ec);
     Check(!ec, "e2e.sample-copied");
+    std::ofstream(proj / "content/settings.ini")
+        << "[settings]\ngi_cycle=Packed\n[gi.Packed]\nsource=pages\n";
+    std::ofstream(proj / "game.tourrecipe", std::ios::app) << "\ninclude content/settings.ini\n";
     const fs::path publish = tmp / "publish";
 
     // A clean checkout contains raw glTF. Follow the same import and
@@ -439,6 +443,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     app::ProjectRuntime& rt = *rtOpt;
+    fs::rename(proj / "content/settings.ini", tmp / "saved.ini", ec);
+    Check(!ec, "e2e.hide-loose-settings");
+    const auto settings = app::LoadSessionSettings(rt.Registry(), true);
+    Check(settings.giCycle == std::vector<std::string>{"Packed"} &&
+              settings.gi.contains("Packed") &&
+              settings.gi.at("Packed").source == tour::SettingsRegistry::GiSource::Pages,
+          "e2e.pak-only-settings");
     Check(!rt.Registry().Records().empty() && !rt.Manifest().paks.empty(),
           "e2e.release-pointer-loads-records");
 
@@ -504,6 +515,8 @@ int main(int argc, char** argv) {
             }
         }
         Check(allDiscovered, "e2e.paks-discover-without-manifest");
+        Check(app::LoadSessionSettings(disc, true).giCycle == std::vector<std::string>{"Packed"},
+              "e2e.discovered-settings");
         {
             // Row-for-row identity parity with the SESSION's records
             // (both sides discovery over the same paks — the
@@ -617,6 +630,8 @@ int main(int argc, char** argv) {
         Check(!scenes.IsLoaded(h), "e2e.scene-handle-stale-after-remove");
     }
 
+    fs::rename(tmp / "saved.ini", proj / "content/settings.ini", ec);
+    Check(!ec, "e2e.restore-loose-settings");
     rtOpt.reset();
     // Refreshing ids is a prerequisite of cooking. Adding a package must
     // invalidate old slots without making the next cook impossible.
