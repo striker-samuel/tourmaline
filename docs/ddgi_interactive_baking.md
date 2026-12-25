@@ -75,8 +75,11 @@ for incremental updates only.
   One working volume stays on the same page until convergence. Its grid
   has 8 × 8 × 8 probes at 2 m spacing, with 64 rays per probe per iteration.
 - `EditorApp::InvalidateBakeForEdit` approximates transform edits with a
-  buffered world-space sphere. The renderer expands the region for probe
-  reach. Other edits and unknown bounds invalidate the queue. Exact old
+  buffered world-space sphere. The edit region and page fingerprint use
+  the same reach for the primary ray, diffuse continuations and final sun
+  ray, plus one cell for relocation and offsets. Three continuations at
+  60 m with 2 m spacing give 302 m. Pages with newly included meshes
+  require rebaking. Other edits and unknown bounds invalidate the queue. Exact old
   and new bounds for long moves remain open.
 - After the last iteration, `DownloadDataFromBuffers` blocks until the copy
   completes. An intervening edit discards that result. Recording, download
