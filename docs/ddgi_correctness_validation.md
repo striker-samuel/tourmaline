@@ -53,8 +53,11 @@ before comparing live and baked lighting. The page format is unchanged.
 
 ## Screen-space probes with a sparse world-space surface cache
 
-Select **Dynamic (screen-space probes)** in the ambient menu or set
-`TOURMALINE_AMBIENT=ssprobes`. The depth prepass activates world-space
+This prototype is disabled. It cannot be selected as a GI source or
+fallback. Saved mode 7 now selects DDGI. The following notes describe
+the dormant implementation and its historical validation settings.
+
+The depth prepass activates world-space
 surface probes. The tile grid controls activation density. Rays intersect
 the same triangle acceleration structure as DDGI, including geometry
 outside the view. Baked volume dimensions have no effect on cache size.
@@ -128,13 +131,13 @@ Diffuse and specular occlusion fade smoothly to the sky fallback as
 coverage drops. Thin features can still fall between probes. Use a
 smaller tile size to improve coverage.
 
-Check `TOURMALINE_DEBUGVIEW=ssprobes_grid` while moving past textured
+The retired `ssprobes_grid` debug view tracked movement past textured
 columns. The lattice marks screen requests. Green shows recent
 updates, red shows older samples and dark blue marks background tiles.
 A cyan centre marks a tile with a confirmed second surface. Check the sides of columns
 and the cloth folds for coverage. A continuous flat wall should have few
 or no cyan centres.
-Use `TOURMALINE_DEBUGVIEW=ssprobes` for raw irradiance before shadow lift,
+The retired `ssprobes` view showed raw irradiance before shadow lift,
 GI intensity and surface color. Compare the lit view to `TOURMALINE_AMBIENT=ddgi`
 from the same camera with identical exposure and sun settings.
 

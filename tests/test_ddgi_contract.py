@@ -343,7 +343,10 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot]", renderer)
         self.assertNotIn("if (frameData.ssProbesDebug == 2u)", renderer)
         header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(encoding="utf-8")
-        self.assertIn("AmbientMode::SsProbes", header.split("bool IblWanted()", 1)[1].split("}", 1)[0])
+        self.assertNotIn("SsProbes", header.split("enum class AmbientMode", 1)[1].split("}", 1)[0])
+        self.assertNotIn("AmbientMode::SsProbes", renderer)
+        self.assertNotIn("PrepareScreenSpaceProbes(frameData", renderer)
+        self.assertIn("frameData.ssProbesEnabled = 0u;", renderer)
 
     def test_history_offset_contract(self):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
@@ -423,7 +426,7 @@ class DdgiContractTests(unittest.TestCase):
             self.assertIn("ProbesWanted()", body)
         self.assertIn("m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid", renderer)
         self.assertIn("ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi", renderer)
-        self.assertIn("m_ambientMode != AmbientMode::SsProbes", renderer)
+        self.assertIn("constexpr int count = int(AmbientMode::Ddgi) + 1;", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")

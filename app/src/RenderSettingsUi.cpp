@@ -582,10 +582,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                 ImGui::SeparatorText("Global illumination (GI)");
                 {
                     // ONE mutually-exclusive GI source (N cycles): baked /
-                    // dynamic (DDGI / screen-space probes) / analytic sky IBL
+                    // dynamic (DDGI) / analytic sky IBL
                     // / off. Selecting a source turns the others off — at most
                     // one diffuse-ambient owner at a time.
-                    static const char* const kGiSourceNames[8] = {
+                    static const char* const kGiSourceNames[] = {
                         "Off (direct only)",
                         "Automatic GI",
                         "Baked GI (no sky fallback)",
@@ -593,9 +593,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Baked probes only",
                         "Sky lighting only (IBL)",
                         "DDGI (default)",
-                        "Screen-space probes",
                     };
-                    static const AmbientMode kGiSourceModes[8] = {
+                    static const AmbientMode kGiSourceModes[] = {
                         AmbientMode::Off,
                         AmbientMode::All,
                         AmbientMode::Baked,
@@ -603,13 +602,14 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         AmbientMode::Probes,
                         AmbientMode::SkyIbl,
                         AmbientMode::Ddgi,
-                        AmbientMode::SsProbes,
                     };
                     int giSrc = 0;
-                    for (int i = 0; i < 8; ++i)
+                    static_assert(std::size(kGiSourceNames) == std::size(kGiSourceModes));
+                    constexpr int sourceCount = int(std::size(kGiSourceModes));
+                    for (int i = 0; i < sourceCount; ++i)
                         if (m_ambientMode == kGiSourceModes[i])
                             giSrc = i;
-                    if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, 8))
+                    if (ImGui::Combo("GI source (N)", &giSrc, kGiSourceNames, sourceCount))
                         m_ambientMode = kGiSourceModes[giSrc];
                     // Keep the descriptions in menu order, independent of the enum values.
                     static const char* const kGiSourceHelp[] = {
@@ -620,7 +620,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Use baked world-space probes in regular grids and convex GI volumes.",
                         "Use the sky for indirect lighting.",
                         "Use live or baked DDGI grids in world space.",
-                        "Sample indirect lighting in tiles across the camera view.",
                     };
                     static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
                     ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
@@ -689,36 +688,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                                         (unsigned)m_ddgiVolumes.size(),
                                         (unsigned long long)total);
                         }
-                    } else if (m_ambientMode == AmbientMode::SsProbes) {
-                        ImGui::TextDisabled(m_context && m_context->SupportsRayQueries()
-                                                ? "Screen-space probes use hardware ray queries"
-                                                : "Screen-space probes require ray queries");
-                        static const char* const kTileNames[5] = {"Ultra (8px)",
-                                                                  "High (16px)",
-                                                                  "Medium (32px)",
-                                                                  "Low (64px)",
-                                                                  "Very low (128px)"};
-                        static const uint32_t kTileValues[5] = {8, 16, 32, 64, 128};
-                        int tileIdx = 0;
-                        for (int i = 0; i < 5; ++i)
-                            if (m_ssProbesTilePx == kTileValues[i])
-                                tileIdx = i;
-                        if (ImGui::Combo("Probe tile size", &tileIdx, kTileNames, 5))
-                            m_ssProbesTilePx = kTileValues[tileIdx];
-                        static const char* const kUpdateNames[5] = {"Full (every frame)",
-                                                                    "Half (1/2)",
-                                                                    "Quarter (1/4)",
-                                                                    "Eighth (1/8)",
-                                                                    "Sixteenth (1/16)"};
-                        static const uint32_t kUpdateValues[5] = {1, 2, 4, 8, 16};
-                        int updIdx = 0;
-                        for (int i = 0; i < 5; ++i)
-                            if (m_ssProbesUpdateDivisor == kUpdateValues[i])
-                                updIdx = i;
-                        if (ImGui::Combo("Tiles updated per frame", &updIdx, kUpdateNames, 5))
-                            m_ssProbesUpdateDivisor = kUpdateValues[updIdx];
-                        ImGui::Text(
-                            "Tile grid: %u x %u", m_ssProbesTileCountX, m_ssProbesTileCountY);
                     } else {
                         // Baked / IBL / off modes: the baked-GI source
                         // toggles + the ambient scale.
@@ -1529,8 +1498,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "DDGI cascades",
                         "Baked DDGI irradiance (raw)",
                         "Baked DDGI only (lit)",
-                        "Screen-space probe irradiance",
-                        "Screen-space probe grid and age",
                         "Placement ecotopes (prototype palette)",
                         "Placement random id (stableLow)",
                     };
@@ -1581,8 +1548,6 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         ViewMode::DdgiCascades,
                         ViewMode::DdgiBakedIrradiance,
                         ViewMode::DdgiBakedOnly,
-                        ViewMode::ScreenSpaceProbesIrradiance,
-                        ViewMode::ScreenSpaceProbesProbes,
                         ViewMode::Ecotopes,
                         ViewMode::RandomId,
                     };
@@ -2739,15 +2704,6 @@ void WorldRenderer::DrawDebugViewHint() {
         case ViewMode::Clay:
             title = "Clay";
             lines[0] = "Gray diffuse shading isolates shape under the sun and sky.";
-            break;
-        case ViewMode::ScreenSpaceProbesIrradiance:
-            title = "Screen-space probe irradiance";
-            lines[0] = "Raw indirect light from the screen-space probe field.";
-            break;
-        case ViewMode::ScreenSpaceProbesProbes:
-            title = "Screen-space probe age";
-            lines[0] = "Green to red = newer to older. Dark blue = invalid.";
-            lines[1] = "Blue outlines tiles. Cyan centers mark a second depth layer.";
             break;
         case ViewMode::Ecotopes:
             title = "Placement ecotopes";

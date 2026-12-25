@@ -592,16 +592,15 @@ void EditorApp::DrawRenderSettingsPanel() {
         tour::RenderQualityConfig& q = m_renderQuality;
         ImGui::PushID("render_quality");
         ImGui::SeparatorText("Global illumination (GI)");
-        int gi = std::clamp(q.giMode, 0, int(tour::AmbientMode::SsProbes));
+        int gi = int(tour::AmbientModeFromQuality(q.giMode));
         if (attr::Enum("GI source",
                        &gi,
                        "Automatic GI\0Baked lightmaps only\0"
                        "Baked probes only\0Sky lighting only (IBL)\0"
                        "Off (direct only)\0Baked GI (no sky fallback)\0"
-                       "DDGI (default)\0Screen-space probes\0",
+                       "DDGI (default)\0",
                        "Choose the source of diffuse indirect light. Baked probes use regular "
                        "grids and convex GI volumes. DDGI uses its own world-space grids. "
-                       "Screen-space probes sample tiles in the camera view. "
                        "Baked GI leaves uncovered areas with direct light only."))
             q.giMode = gi;
         attr::Slider("Baked GI and sky intensity",
