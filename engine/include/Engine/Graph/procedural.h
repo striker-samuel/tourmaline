@@ -365,7 +365,7 @@ struct ProceduralGraph {
                     data.size() != (data.contains("terrainMaterial") ? 3u : 2u) ||
                     !data.at("indices").is_array() || !data.at("positions").is_array())
                     throw std::runtime_error("expected mesh positions and indices");
-                auto& mesh = a.mesh.emplace();
+                auto& mesh = a.mesh.emplace(MeshData{});
                 if (data.contains("terrainMaterial")) {
                     const auto& layer = data.at("terrainMaterial");
                     if (!layer.is_number_integer() || layer < 0 || layer > 3)
