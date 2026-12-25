@@ -288,9 +288,11 @@ enum class AmbientMode : int {
     Off = 4,       // direct light only
     Baked = 5,     // All minus the sky fallback (baked GI isolation)
     Ddgi = 6,      // live only, or baked DDGI on non-RT devices
-    SsProbes = 7,  // screen-space probes (#410): a screen-tile surface irradiance
-                   // cache with temporal accumulation — the diffuse ambient owner
 };
+// Preserve existing IDs. Legacy screen-space probe settings (7) use DDGI.
+inline constexpr AmbientMode AmbientModeFromQuality(int value) {
+    return static_cast<AmbientMode>(std::clamp(value, 0, int(AmbientMode::Ddgi)));
+}
 inline const char* AmbientModeName(AmbientMode m) {
     switch (m) {
     case AmbientMode::All:
@@ -307,8 +309,6 @@ inline const char* AmbientModeName(AmbientMode m) {
         return "Baked (no sky fallback)";
     case AmbientMode::Ddgi:
         return "DDGI";
-    case AmbientMode::SsProbes:
-        return "Dynamic (screen-space probes)";
     }
     return "?";
 }
@@ -592,16 +592,6 @@ enum class ViewMode : int {
     // coarse = blue, baked = red; the cross-fade blend edges mix the adjacent
     // colors. Needs the DDGI GI source active.
     DdgiCascades = 34,
-    // Screen-adaptive screen-space probes irradiance (combo/env only): the raw screen-space probes
-    // surface-cache irradiance E at each lit pixel (HDR, no albedo) —
-    // rendered through the LIT path with the SsProbes debug flag set. Needs the
-    // SsProbes ambient source active, else it falls back to plain Lit.
-    ScreenSpaceProbesIrradiance = 35,
-    // Screen-space probes lattice + age (combo/env only): the tile grid that
-    // is the probe layout, flat-coloured by probe age (frames since last
-    // trace) — the probe locations and their affected-tile footprint, with
-    // sky/background tiles left dark. Needs the SsProbes ambient source.
-    ScreenSpaceProbesProbes = 36,
     // Baked-page DDGI field only (combo/env only): the raw immutable far-cascade
     // irradiance E at each lit pixel (HDR, no albedo), same normalization as
     // DdgiIrradiance. A/B against the live field to see whether the baked pages
@@ -821,7 +811,7 @@ enum class DebugFs : int {
     return UsesLitScene(v) || IsSsgiHdrDebugView(v) || v == ViewMode::Cubemap ||
            v == ViewMode::Pom || v == ViewMode::Clay || v == ViewMode::SssPreview ||
            v == ViewMode::HairPreview || v == ViewMode::WaterPreview ||
-           v == ViewMode::DdgiBakedOnly || v == ViewMode::ScreenSpaceProbesIrradiance;
+           v == ViewMode::DdgiBakedOnly;
 }
 
 // Maps a placement-only identity view onto its placement draw-FS selector.
@@ -1335,7 +1325,7 @@ struct FrameUniforms {
     glm::vec4 cameraOriginHigh{}; // 3488
     glm::vec4 cameraOriginLow{};  // 3504
     // Screen-adaptive screen-space probes (#410): a screen-space diffuse irradiance image
-    // the lit body samples when AmbientMode::SsProbes is active.
+    // reserved for the inactive surface cache. Keep the shader ABI stable.
     uint32_t ssProbesEnabled = 0;    // 3520 1 = sample the screen-space probes irradiance
     uint32_t ssProbesImageIndex = 0; // 3524 bindless sampled-image index
     uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid at the selected quality
@@ -2263,8 +2253,7 @@ class WorldRenderer : public IRenderer {
     }
     // F8/R: cycle the GI debug views of the SELECTED GI source. Baked-family
     // modes cycle the baked flat views (m_giDebug 1..7, back to off); DDGI
-    // toggles the raw probe field; screen-space probes cycle irradiance ->
-    // lattice/age -> off. Sky IBL / off have no GI debug views.
+    // cycles its probe views. Sky IBL and Off have no GI debug views.
     void CycleGiDebugView() {
         // Keep the baked-source debug cycle accessible in automatic mode.
         const bool nearDebug = m_ambientMode == AmbientMode::All && DdgiRequested() &&
@@ -2287,15 +2276,6 @@ class WorldRenderer : public IRenderer {
                 m_debugView = ViewMode::Lit;
             else
                 m_debugView = ViewMode::DdgiIrradiance;
-            m_giDebug = 0;
-            break;
-        case AmbientMode::SsProbes:
-            if (m_debugView == ViewMode::ScreenSpaceProbesIrradiance)
-                m_debugView = ViewMode::ScreenSpaceProbesProbes;
-            else if (m_debugView == ViewMode::ScreenSpaceProbesProbes)
-                m_debugView = ViewMode::Lit;
-            else
-                m_debugView = ViewMode::ScreenSpaceProbesIrradiance;
             m_giDebug = 0;
             break;
         case AmbientMode::All:
@@ -2342,7 +2322,7 @@ class WorldRenderer : public IRenderer {
 #endif
 
     void SetAmbientMode(AmbientMode m) {
-        m_ambientMode = m;
+        m_ambientMode = AmbientModeFromQuality(int(m));
     }
     void SetAaMode(AaMode m) {
         m_aaMode = m;
@@ -2434,8 +2414,7 @@ class WorldRenderer : public IRenderer {
     // construction (plain member writes + the early-out setters), so
     // the per-panel-frame call is free.
     void PushRenderQuality(const RenderQualityConfig& q) {
-        m_ambientMode =
-            static_cast<AmbientMode>(std::clamp(q.giMode, 0, int(AmbientMode::SsProbes)));
+        m_ambientMode = AmbientModeFromQuality(q.giMode);
         m_giIntensity = std::clamp(q.giIntensity, 0.0f, 2.0f);
         m_lmEnabled = q.lightmapsEnabled;
         m_regEnabled = q.regProbesEnabled;
@@ -5134,7 +5113,7 @@ class WorldRenderer : public IRenderer {
     // base in the lit shader).
     bool IblWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
-               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::SsProbes;
+               m_ambientMode == AmbientMode::Ddgi;
     }
     // Regular grids and convex SG volumes belong to the baked and mixed modes.
     bool ProbesWanted() const {
@@ -5170,7 +5149,7 @@ class WorldRenderer : public IRenderer {
         return m_world ? m_world->ReadBakeBytes(vfsPath) : std::span<const uint8_t>{};
     }
     void CycleAmbientMode() {
-        constexpr int count = int(AmbientMode::SsProbes) + 1;
+        constexpr int count = int(AmbientMode::Ddgi) + 1;
         m_ambientMode = static_cast<AmbientMode>((int(m_ambientMode) + 1) % count);
     }
     // (LoadGiOctree — the legacy .sggi loader — is DELETED; see the

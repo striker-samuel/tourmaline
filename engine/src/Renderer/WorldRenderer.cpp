@@ -1305,8 +1305,6 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
         return AmbientMode::Off;
     if (v == "ddgi" || v == "dynamic")
         return AmbientMode::Ddgi;
-    if (v == "ssprobes" || v == "screenprobes")
-        return AmbientMode::SsProbes;
     return std::nullopt;
 }
 
@@ -1500,7 +1498,7 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << *pins.ambient
-                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes)\n";
+                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi)\n";
     }
     // Legacy TOURMALINE_GI overlap (1/on -> All; 0/off demotes the
     // baked modes to SkyIbl).
@@ -1790,13 +1788,6 @@ bool WorldRenderer::onAttach() {
             m_debugView = ViewMode::DdgiBakedIrradiance;
         else if (dv == "ddgi_baked_only" || dv == "ddgibakedonly")
             m_debugView = ViewMode::DdgiBakedOnly;
-        // screen-space probes irradiance debug view (the raw screen-adaptive surface-cache
-        // irradiance; the SsProbes ambient source must be active, else Lit).
-        else if (dv == "ssprobes" || dv == "ssprobes_irradiance")
-            m_debugView = ViewMode::ScreenSpaceProbesIrradiance;
-        // screen-space probes lattice + age (probe location + affected tiles).
-        else if (dv == "ssprobes_probes" || dv == "ssprobes_lattice" || dv == "ssprobes_grid")
-            m_debugView = ViewMode::ScreenSpaceProbesProbes;
         // GPU placement identity views (combo/env only): the procedural
         // placement instances colored by prototype/species (the ecotope
         // canopy palette) or their per-instance random id. The scene stays Lit.
@@ -2080,7 +2071,7 @@ bool WorldRenderer::onAttach() {
     }
     // Ambient / GI source override for headless runs (same states the
     // N key cycles; the runtime cycle stays live after):
-    //   TOURMALINE_AMBIENT=all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes
+    //   TOURMALINE_AMBIENT=all|baked|lightmaps|probes|skyibl|off|ddgi
     // (Spellings shared with ApplyHeadlessPostfxOverrides via
     // AmbientModeFromPin — the pin re-applies after every scene seed
     // now that the render config seeds m_ambientMode.)
@@ -2090,7 +2081,7 @@ bool WorldRenderer::onAttach() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << a
-                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi|ssprobes)\n";
+                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi)\n";
         std::cerr << "[WorldRenderer] ambient source: " << AmbientModeName(m_ambientMode) << "\n";
     }
     // Screen-space probes quality: power-of-two tile size, via a named preset
@@ -3143,8 +3134,7 @@ bool WorldRenderer::onAttach() {
         streamCfg.evictCooldownFrames = 60;
         streamCfg.preferFullCutouts = m_opacityMicromapsEnabled &&
                                       m_context->SupportsOpacityMicromaps() &&
-                                      (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
-                                       m_ambientMode == AmbientMode::SsProbes);
+                                      (m_rayTracedSunShadowsEnabled || LiveDdgiRequested());
         // RunConfig::texstreamMipBias (ApplyRunConfig ran before
         // attach): the scaling study's asset-quality pin.
         streamCfg.mipBias = m_texstreamMipBias;
@@ -6932,7 +6922,7 @@ void WorldRenderer::ReleaseScreenSpaceProbeImages() {
 // Build the images and indices before publishing this flight's uniforms.
 // Only the hardware ray-query backend is available.
 void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent) {
-    if (m_ambientMode != AmbientMode::SsProbes || !m_world || !m_passes.forwardPlusPrepass ||
+    if (!m_world || !m_passes.forwardPlusPrepass ||
         !m_context->SupportsRayQueries() || !m_context->RayTracingWorldReady() ||
         !m_context->RayTracingMaterialAddress() ||
         !m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer) ||
@@ -7108,9 +7098,6 @@ void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D
     data.ssProbesImageIndex = m_ssProbesBlurIndex;
     data.ssProbesTileGrid = tileGridX | (tileGridY << 16);
     data.ssProbesWorldPosIndex = m_ssProbesWorldPosIndex[m_ssProbesWriteSlot];
-    data.ssProbesDebug = m_debugView == ViewMode::ScreenSpaceProbesIrradiance ? 1u
-                         : m_debugView == ViewMode::ScreenSpaceProbesProbes   ? 2u
-                                                                              : 0u;
 }
 
 FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
@@ -18454,8 +18441,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
     const bool needRayScene =
-        (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() ||
-         (m_ambientMode == AmbientMode::SsProbes && m_passes.forwardPlusPrepass)) &&
+        (m_rayTracedSunShadowsEnabled || LiveDdgiRequested()) &&
         m_context->SupportsRayQueries() && m_world;
     static const bool s_impostorEnabled = [] {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
@@ -18707,7 +18693,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                        ? m_viewportResources.contactShadows.OutputIndex()
                                        : UINT32_MAX;
 
-    PrepareScreenSpaceProbes(frameData, renderExtent);
+    // Screen-space probes are dormant. Never publish them as fallback lighting.
+    frameData.ssProbesEnabled = 0u;
     // Diagnostic parity readback ONLY after this flight's acquire fence:
     // verdict buffers are never overwritten while GPU work can read them.
     static const bool s_gpuSceneValidate = [] {
@@ -20204,8 +20191,6 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
          (paletteMode != 0u && m_gpuSceneIndexedPaletteProgram.shaderCount == 2) ||
          m_debugView == ViewMode::DdgiIrradiance || m_debugView == ViewMode::DdgiCascades ||
          m_debugView == ViewMode::DdgiBakedIrradiance || m_debugView == ViewMode::DdgiBakedOnly ||
-         m_debugView == ViewMode::ScreenSpaceProbesIrradiance ||
-         m_debugView == ViewMode::ScreenSpaceProbesProbes ||
          DebugFsForView(m_debugView).has_value() || IsSsgiDiffuseDebugView(m_debugView)) &&
         gpuSceneGiReady;
     // KD diagnostic: the full raster-mode breakdown (the temporal gate
