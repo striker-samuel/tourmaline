@@ -120,6 +120,9 @@ class WorldRendererElement : public IAppElement {
     tour::App& m_host;
     Input& m_input;
     WorldRenderer m_renderer;
+    SettingsRegistry m_registry;
+    std::string m_qualityPreset, m_giPreset;
+    void SelectPreset(const std::string& name, bool giOnly);
     bool m_automaticWorldTiming = true;
     float m_defaultShaderTime = 0.0f;
     uint32_t m_defaultParticleTick = 0;

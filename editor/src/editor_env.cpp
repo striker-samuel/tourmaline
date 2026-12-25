@@ -591,7 +591,21 @@ void EditorApp::DrawRenderSettingsPanel() {
     {
         tour::RenderQualityConfig& q = m_renderQuality;
         ImGui::PushID("render_quality");
+        if (!m_qualityRegistry.quality.empty() && ImGui::BeginCombo("Quality preset", "Apply...")) {
+            for (const auto& [name, preset] : m_qualityRegistry.quality) {
+                if (ImGui::Selectable(name.c_str()))
+                    tour::ApplyQualityPreset(q, m_qualityRegistry, name);
+            }
+            ImGui::EndCombo();
+        }
         ImGui::SeparatorText("Global illumination (GI)");
+        if (!m_qualityRegistry.gi.empty() && ImGui::BeginCombo("GI preset", "Apply...")) {
+            for (const auto& [name, preset] : m_qualityRegistry.gi) {
+                if (ImGui::Selectable(name.c_str()))
+                    tour::ApplyGiPreset(q, preset);
+            }
+            ImGui::EndCombo();
+        }
         int gi = int(tour::AmbientModeFromQuality(q.giMode));
         if (attr::Enum("GI source",
                        &gi,
@@ -601,8 +615,17 @@ void EditorApp::DrawRenderSettingsPanel() {
                        "DDGI (default)\0",
                        "Choose the source of diffuse indirect light. Baked probes use regular "
                        "grids and convex GI volumes. DDGI uses its own world-space grids. "
-                       "Baked GI leaves uncovered areas with direct light only."))
+                       "Baked GI leaves uncovered areas with direct light only.")) {
             q.giMode = gi;
+            q.ddgiPolicy = tour::DdgiPolicy::Default;
+        }
+        if (q.ddgiPolicy != tour::DdgiPolicy::Default) {
+            ImGui::TextDisabled("%s", q.ddgiPolicy == tour::DdgiPolicy::Hybrid
+                                         ? "Near live DDGI with baked page fallback"
+                                         : "Baked DDGI pages without live tracing");
+            if (ImGui::Button("Reset DDGI policy"))
+                q.ddgiPolicy = tour::DdgiPolicy::Default;
+        }
         attr::Slider("Baked GI and sky intensity",
                      &q.giIntensity,
                      0.0f,
