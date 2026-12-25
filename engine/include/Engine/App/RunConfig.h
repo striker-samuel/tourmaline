@@ -206,7 +206,7 @@ struct RunConfig {
     int decalAutosplat = -1;
 
     // ---- GI / ambient ----
-    // ambient: ddgi|dynamic|all|baked|lightmaps|lm|probes|skyibl|ibl|off|none
+    // ambient: ddgi|dynamic|all|baked|ddgibaked|probes|skyibl|ibl|off|none
     std::optional<std::string> ambient;
     // giLegacy: 1|on|0|off overlap with ambient
     std::optional<std::string> gi;

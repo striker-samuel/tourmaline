@@ -606,23 +606,36 @@ void EditorApp::DrawRenderSettingsPanel() {
             }
             ImGui::EndCombo();
         }
-        int gi = int(tour::AmbientModeFromQuality(q.giMode));
+        static const tour::AmbientMode kGiModes[] = {
+            tour::AmbientMode::All,
+            tour::AmbientMode::Probes,
+            tour::AmbientMode::SkyIbl,
+            tour::AmbientMode::Off,
+            tour::AmbientMode::Baked,
+            tour::AmbientMode::Ddgi,
+        };
+        int gi = 0;
+        for (int i = 0; i < int(sizeof(kGiModes) / sizeof(kGiModes[0])); ++i)
+            if (q.giMode == int(kGiModes[i])) {
+                gi = i;
+                break;
+            }
         if (attr::Enum("GI source",
                        &gi,
-                       "Automatic GI\0Baked lightmaps only\0"
-                       "Baked probes only\0Sky lighting only (IBL)\0"
+                       "Automatic GI\0Baked probes only\0Sky lighting only (IBL)\0"
                        "Off (direct only)\0Baked GI (no sky fallback)\0"
-                       "DDGI (default)\0",
+                       "DDGI (live)\0",
                        "Choose the source of diffuse indirect light. Baked probes use regular "
                        "grids and convex GI volumes. DDGI uses its own world-space grids. "
                        "Baked GI leaves uncovered areas with direct light only.")) {
-            q.giMode = gi;
+            q.giMode = int(kGiModes[gi]);
             q.ddgiPolicy = tour::DdgiPolicy::Default;
         }
         if (q.ddgiPolicy != tour::DdgiPolicy::Default) {
-            ImGui::TextDisabled("%s", q.ddgiPolicy == tour::DdgiPolicy::Hybrid
-                                         ? "Near live DDGI with baked page fallback"
-                                         : "Baked DDGI pages without live tracing");
+            ImGui::TextDisabled("%s",
+                                q.ddgiPolicy == tour::DdgiPolicy::Hybrid
+                                    ? "Near live DDGI with baked page fallback"
+                                    : "Baked DDGI pages without live tracing");
             if (ImGui::Button("Reset DDGI policy"))
                 q.ddgiPolicy = tour::DdgiPolicy::Default;
         }
@@ -632,9 +645,8 @@ void EditorApp::DrawRenderSettingsPanel() {
                      2.0f,
                      "%.2f",
                      "Scale baked GI and sky lighting. Use 1 for the original brightness.");
-        attr::Check("Baked lightmaps",
-                    &q.lightmapsEnabled,
-                    "Use lightmaps baked for static geometry.");
+        attr::Check(
+            "Baked lightmaps", &q.lightmapsEnabled, "Use lightmaps baked for static geometry.");
         attr::Check("Baked GI grids (regular)",
                     &q.regProbesEnabled,
                     "Sample evenly spaced world-space probes to light moving objects.");
@@ -659,14 +671,13 @@ void EditorApp::DrawRenderSettingsPanel() {
             // the LOOK halves (SSR enable/intensity, the enables) stay
             // in the scene-authored block below.
             ImGui::SeparatorText("Display");
-            const bool scaleEdited = attr::Slider(
-                "Render scale",
-                m_renderScaleEdit.sliderValue(q.renderScale),
-                0.25f,
-                2.0f,
-                "%.2fx",
-                "The internal resolution scale (1 = the "
-                "viewport's native extent)");
+            const bool scaleEdited = attr::Slider("Render scale",
+                                                  m_renderScaleEdit.sliderValue(q.renderScale),
+                                                  0.25f,
+                                                  2.0f,
+                                                  "%.2fx",
+                                                  "The internal resolution scale (1 = the "
+                                                  "viewport's native extent)");
             m_renderScaleEdit.track(scaleEdited, ImGui::IsItemActive());
             {
                 // Conventional order; indices remap to the sl enum.

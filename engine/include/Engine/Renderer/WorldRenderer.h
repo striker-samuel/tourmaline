@@ -270,7 +270,8 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //   Ddgi:       two live cascades fading to sky IBL (default).
 //   All:        baked lighting and sky for uncovered pixels.
 //               Probe scenes use near DDGI. SH9 is for distant terrain.
-//   Lightmaps:  baked 2D SG lightmaps ONLY (static draws)
+//   Lightmaps:  baked 2D SG lightmaps ONLY (static draws) — RETIRED
+//               (lightmaps are deprecated; the mode is commented out below)
 //   Probes:     baked 3D probes ONLY (regular grids + convex volumes —
 //               the palette view splits grid vs volume per pixel)
 //   SkyIbl:     analytic sky IBL only (all baked sources disabled)
@@ -280,17 +281,25 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //               direct only (baked-field isolation: what the bakes
 //               contribute alone, no analytic sky anywhere in the
 //               ambient)
+//   Ddgi:       live DDGI tracing only (baked pages only on non-RT).
+//   DdgiBaked:  baked DDGI pages only (no live tracing); uncovered
+//               pixels fall back to sky IBL.
 // ---------------------------------------------------------------------------
 enum class AmbientMode : int {
-    All = 0,       // automatic near DDGI, baked GI, SH9 and sky fallback
-    Lightmaps = 1, // baked lightmaps only
+    All = 0, // automatic near DDGI, baked GI, SH9 and sky fallback
+    // Lightmaps = 1, // baked lightmaps only (RETIRED: lightmaps are
+    //                 // deprecated; the value stays reserved so Probes keeps
+    //                 // its stable ID — see "Preserve existing IDs" below)
     Probes = 2,    // baked probe systems only (grids + volume)
     SkyIbl = 3,    // analytic sky IBL only
     Off = 4,       // direct light only
     Baked = 5,     // All minus the sky fallback (baked GI isolation)
     Ddgi = 6,      // live only, or baked DDGI on non-RT devices
+    DdgiBaked = 7, // baked DDGI pages ONLY (no live tracing)
 };
-// Preserve existing IDs. Legacy screen-space probe settings (7) use DDGI.
+// Preserve existing IDs. Legacy screen-space probe settings (7) use DDGI,
+// so AmbientModeFromQuality clamps at Ddgi — DdgiBaked is UI-only and never
+// a legacy quality value.
 inline constexpr AmbientMode AmbientModeFromQuality(int value) {
     return static_cast<AmbientMode>(std::clamp(value, 0, int(AmbientMode::Ddgi)));
 }
@@ -298,8 +307,8 @@ inline const char* AmbientModeName(AmbientMode m) {
     switch (m) {
     case AmbientMode::All:
         return "Automatic GI";
-    case AmbientMode::Lightmaps:
-        return "Lightmaps only";
+    // case AmbientMode::Lightmaps:
+    //     return "Lightmaps only";
     case AmbientMode::Probes:
         return "Probes only (grids + volume)";
     case AmbientMode::SkyIbl:
@@ -310,6 +319,8 @@ inline const char* AmbientModeName(AmbientMode m) {
         return "Baked (no sky fallback)";
     case AmbientMode::Ddgi:
         return "DDGI";
+    case AmbientMode::DdgiBaked:
+        return "DDGI (baked)";
     }
     return "?";
 }
@@ -2331,9 +2342,18 @@ class WorldRenderer : public IRenderer {
                 m_debugView = ViewMode::DdgiIrradiance;
             m_giDebug = 0;
             break;
+        case AmbientMode::DdgiBaked:
+            // Baked-only: cycle the baked-page views (no live cascades).
+            if (m_debugView == ViewMode::DdgiBakedIrradiance)
+                m_debugView = ViewMode::DdgiBakedOnly;
+            else if (m_debugView == ViewMode::DdgiBakedOnly)
+                m_debugView = ViewMode::Lit;
+            else
+                m_debugView = ViewMode::DdgiBakedIrradiance;
+            m_giDebug = 0;
+            break;
         case AmbientMode::All:
         case AmbientMode::Baked:
-        case AmbientMode::Lightmaps:
         case AmbientMode::Probes:
             m_giDebug = (m_giDebug + 1) % 8;
             if (m_giDebug != 0)
@@ -4834,14 +4854,15 @@ class WorldRenderer : public IRenderer {
                m_settings.NearDdgiEnabled() && m_headlessPins.ddgi != OnOffPin::Off;
     }
     bool DdgiRequested() const {
-        return ActiveDdgiPolicy() != DdgiPolicy::Default ||
-               m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
+        return ActiveDdgiPolicy() != DdgiPolicy::Default || m_ambientMode == AmbientMode::Ddgi ||
+               m_ambientMode == AmbientMode::DdgiBaked || NearDdgiRequested() ||
                (m_ambientMode == AmbientMode::All && m_headlessPins.ddgiBakedOnly);
     }
     bool LiveDdgiRequested() const {
         if (ActiveDdgiPolicy() != DdgiPolicy::Default)
             return NearDdgiRequested();
-        return DdgiRequested() && !m_headlessPins.ddgiBakedOnly;
+        return DdgiRequested() && m_ambientMode != AmbientMode::DdgiBaked &&
+               !m_headlessPins.ddgiBakedOnly;
     }
     bool DdgiActive() const {
         return LiveDdgiRequested() && m_context && m_context->SupportsRayQueries() &&
@@ -5185,7 +5206,7 @@ class WorldRenderer : public IRenderer {
     // base in the lit shader).
     bool IblWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
-               m_ambientMode == AmbientMode::Ddgi;
+               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked;
     }
     // Regular grids and convex SG volumes belong to the baked and mixed modes.
     bool ProbesWanted() const {
@@ -5193,8 +5214,7 @@ class WorldRenderer : public IRenderer {
                m_ambientMode == AmbientMode::Probes;
     }
     bool LmWanted() const {
-        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
-               m_ambientMode == AmbientMode::Lightmaps;
+        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked;
     }
     // GiActive() — the legacy .sggi octree gate — is DELETED with the
     // loader (stage 3 of the octree retirement): frame.giEnabled is
@@ -5222,8 +5242,32 @@ class WorldRenderer : public IRenderer {
     }
     void CycleAmbientMode() {
         m_ddgiPolicy = DdgiPolicy::Default;
-        constexpr int count = int(AmbientMode::Ddgi) + 1;
-        m_ambientMode = static_cast<AmbientMode>((int(m_ambientMode) + 1) % count);
+        // N cycles All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
+        // -> All. (Lightmaps retired: the mode is gone from the cycle, so the
+        // modulo-based walk is an explicit switch that skips the gap.)
+        switch (m_ambientMode) {
+        case AmbientMode::All:
+            m_ambientMode = AmbientMode::Probes;
+            break;
+        case AmbientMode::Probes:
+            m_ambientMode = AmbientMode::SkyIbl;
+            break;
+        case AmbientMode::SkyIbl:
+            m_ambientMode = AmbientMode::Off;
+            break;
+        case AmbientMode::Off:
+            m_ambientMode = AmbientMode::Baked;
+            break;
+        case AmbientMode::Baked:
+            m_ambientMode = AmbientMode::Ddgi;
+            break;
+        case AmbientMode::Ddgi:
+            m_ambientMode = AmbientMode::DdgiBaked;
+            break;
+        case AmbientMode::DdgiBaked:
+            m_ambientMode = AmbientMode::All;
+            break;
+        }
     }
     // (LoadGiOctree — the legacy .sggi loader — is DELETED; see the
     // members' retirement note above the ambient gating.)

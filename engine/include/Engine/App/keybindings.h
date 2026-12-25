@@ -66,7 +66,7 @@ constexpr KeyChord TERRAIN_TOGGLE{Key::T};
 constexpr KeyChord CULLING_FREEZE_TOGGLE{Key::F, ModifierCtrl};
 
 // ---- Ambient / GI ----
-constexpr int AMBIENT_CYCLE = ::tour::TOUR_KEY_N; // All -> Lightmaps -> Probes -> SkyIbl -> Off
+constexpr int AMBIENT_CYCLE = ::tour::TOUR_KEY_N; // All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi
 constexpr int GI_DEBUG_CYCLE =
     ::tour::TOUR_KEY_R; // baked-GI debug views (alias GI_DEBUG_CYCLE_ALT)
 constexpr int GI_DEBUG_CYCLE_ALT = ::tour::TOUR_KEY_F8;

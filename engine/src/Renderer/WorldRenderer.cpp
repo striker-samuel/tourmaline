@@ -1295,8 +1295,8 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
         return AmbientMode::All;
     if (v == "baked" || v == "bakedonly")
         return AmbientMode::Baked;
-    if (v == "lightmaps" || v == "lm")
-        return AmbientMode::Lightmaps;
+    // if (v == "lightmaps" || v == "lm")
+    //     return AmbientMode::Lightmaps; // RETIRED (lightmaps deprecated)
     if (v == "probes")
         return AmbientMode::Probes;
     if (v == "skyibl" || v == "ibl")
@@ -1305,6 +1305,8 @@ static std::optional<AmbientMode> AmbientModeFromPin(std::string_view v) {
         return AmbientMode::Off;
     if (v == "ddgi" || v == "dynamic")
         return AmbientMode::Ddgi;
+    if (v == "ddgibaked" || v == "ddgi-baked")
+        return AmbientMode::DdgiBaked;
     return std::nullopt;
 }
 
@@ -1381,7 +1383,7 @@ static std::optional<AmbientMode> LegacyGiAmbientPin(std::string_view v, Ambient
         return AmbientMode::All;
     if (v == "0" || v == "off") {
         if (cur == AmbientMode::All || cur == AmbientMode::Probes || cur == AmbientMode::Baked ||
-            cur == AmbientMode::Ddgi)
+            cur == AmbientMode::Ddgi || cur == AmbientMode::DdgiBaked)
             return AmbientMode::SkyIbl;
         return cur; // already non-baked: keep (a VALID no-op, not unknown)
     }
@@ -1436,7 +1438,8 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
         m_settings.SetDdgiShadowLift(*pins.ddgiShadowLift);
     if (pins.ddgi == OnOffPin::On || pins.ddgiBakedOnly)
         m_ambientMode = AmbientMode::Ddgi;
-    else if (pins.ddgi == OnOffPin::Off && m_ambientMode == AmbientMode::Ddgi)
+    else if (pins.ddgi == OnOffPin::Off &&
+             (m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked))
         m_ambientMode = AmbientMode::All;
     // Bloom tuning pins (threshold is pre-exposure HDR, same units as
     // the ImGui sliders; intensity is the tonemap add scale). The
@@ -1498,7 +1501,7 @@ void WorldRenderer::ApplyHeadlessPostfxOverrides() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << *pins.ambient
-                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi)\n";
+                      << " (all|baked|ddgibaked|probes|skyibl|off|ddgi)\n";
     }
     // Legacy TOURMALINE_GI overlap (1/on -> All; 0/off demotes the
     // baked modes to SkyIbl).
@@ -2081,7 +2084,7 @@ bool WorldRenderer::onAttach() {
             m_ambientMode = *m;
         else
             std::cerr << "[WorldRenderer] unknown TOURMALINE_AMBIENT value: " << a
-                      << " (all|baked|lightmaps|probes|skyibl|off|ddgi)\n";
+                      << " (all|baked|ddgibaked|probes|skyibl|off|ddgi)\n";
         std::cerr << "[WorldRenderer] ambient source: " << AmbientModeName(m_ambientMode) << "\n";
     }
     // Screen-space probes quality: power-of-two tile size, via a named preset
@@ -5210,7 +5213,8 @@ void WorldRenderer::InvalidateBakeRegion(const float low[3], const float high[3]
     m_ddgiBakeQueue.InvalidateRegion({low[0], low[1], low[2]},
                                      {high[0], high[1], high[2]},
                                      pageSize,
-                                     influence, m_ddgiBakeSpacing);
+                                     influence,
+                                     m_ddgiBakeSpacing);
 }
 
 void WorldRenderer::InvalidateBakeAll() {
@@ -5326,13 +5330,19 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
         // The shader takes the first valid hit. Keep equal-resolution order
         // stable and move only descriptors, never the underlying pool slots.
         auto& table = m_ddgiPageDescriptors;
-        auto at = std::upper_bound(table.begin(), table.end(), desc.spacing,
-                                   [](float spacing, const auto& d) { return spacing < d.spacing; });
+        auto at = std::upper_bound(
+            table.begin(), table.end(), desc.spacing, [](float spacing, const auto& d) {
+                return spacing < d.spacing;
+            });
         const size_t first = size_t(at - table.begin());
         table.insert(at, desc);
-        m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf, table.data() + first,
-                                       (table.size() - first) * sizeof(desc), stage, access, 0,
-                                       first * sizeof(desc));
+        m_context->UploadDataToBuffer(m_ddgiBakedPageDescBuf,
+                                      table.data() + first,
+                                      (table.size() - first) * sizeof(desc),
+                                      stage,
+                                      access,
+                                      0,
+                                      first * sizeof(desc));
     }
     m_ddgiBakedPages[index].header = hdr;
     m_ddgiPageSun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
@@ -6489,13 +6499,8 @@ void WorldRenderer::DegradeAmbientForMissingSources() {
     // the multi-source isolation (every baked source stays live, the
     // sky is off ON PURPOSE), so it renders direct-only where nothing
     // is baked rather than degrading into the sky it excluded.
-    if (m_ambientMode == AmbientMode::Lightmaps && !m_lmLoaded) {
-        m_ambientMode =
-            (m_regLoaded || m_giVolumesLoaded) ? AmbientMode::Probes : AmbientMode::SkyIbl;
-        std::cerr << "[Scene] no lightmaps - ambient degraded to " << AmbientModeName(m_ambientMode)
-                  << "\n";
-    } else if (m_ambientMode == AmbientMode::Probes && !m_regLoaded && !m_giVolumesLoaded) {
-        m_ambientMode = m_lmLoaded ? AmbientMode::Lightmaps : AmbientMode::SkyIbl;
+    if (m_ambientMode == AmbientMode::Probes && !m_regLoaded && !m_giVolumesLoaded) {
+        m_ambientMode = AmbientMode::SkyIbl;
         std::cerr << "[Scene] no probes - ambient degraded to " << AmbientModeName(m_ambientMode)
                   << "\n";
     } else if (m_ambientMode == AmbientMode::Baked && !m_lmLoaded && !m_regLoaded &&
@@ -6518,6 +6523,13 @@ void WorldRenderer::DegradeAmbientForMissingSources() {
             std::cerr << "[Scene] DDGI needs ray queries - ambient degraded to "
                       << AmbientModeName(m_ambientMode) << "\n";
         }
+    } else if (m_ambientMode == AmbientMode::DdgiBaked && !BakedDdgiAvailable()) {
+        // Baked-only DDGI needs a matching page set (fingerprint + sun).
+        // Without one, the mode would silently fall to sky IBL; degrade
+        // loudly instead so the missing bake is obvious.
+        m_ambientMode = AmbientMode::SkyIbl;
+        std::cerr << "[Scene] no matching baked DDGI pages - ambient degraded to "
+                  << AmbientModeName(m_ambientMode) << "\n";
     }
 }
 
@@ -6543,10 +6555,10 @@ void WorldRenderer::UploadDdgiParams(uint32_t flight, bool dynamicReady) {
     // Live DDGI fades to sky even on a frame with no valid probes. Never switch
     // owners on a transient TLAS miss. Only Automatic, explicit page requests,
     // baked inspection and non-RT devices need the page table.
-    const bool usePages = m_ambientMode == AmbientMode::All || m_headlessPins.ddgiBakedOnly ||
-                          m_debugView == ViewMode::DdgiBakedIrradiance ||
-                          m_debugView == ViewMode::DdgiBakedOnly ||
-                          !m_context->SupportsRayQueries();
+    const bool usePages =
+        m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::DdgiBaked ||
+        m_headlessPins.ddgiBakedOnly || m_debugView == ViewMode::DdgiBakedIrradiance ||
+        m_debugView == ViewMode::DdgiBakedOnly || !m_context->SupportsRayQueries();
     if (usePages && DdgiRequested() && BakedDdgiAvailable()) {
         if (m_ddgiBakedPages.front().header.Solar()) {
             const auto pair = CurrentSolarPair();
@@ -6937,9 +6949,8 @@ void WorldRenderer::ReleaseScreenSpaceProbeImages() {
 // Build the images and indices before publishing this flight's uniforms.
 // Only the hardware ray-query backend is available.
 void WorldRenderer::PrepareScreenSpaceProbes(FrameUniforms& data, smvk::Extent2D renderExtent) {
-    if (!m_world || !m_passes.forwardPlusPrepass ||
-        !m_context->SupportsRayQueries() || !m_context->RayTracingWorldReady() ||
-        !m_context->RayTracingMaterialAddress() ||
+    if (!m_world || !m_passes.forwardPlusPrepass || !m_context->SupportsRayQueries() ||
+        !m_context->RayTracingWorldReady() || !m_context->RayTracingMaterialAddress() ||
         !m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer) ||
         !m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer) ||
         m_viewportResources.renderDepth.bindlessIndex == UINT32_MAX || !renderExtent.width ||
@@ -18455,9 +18466,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // (dynamic diffuse GI) shares the SAME TLAS for its probe ray
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
-    const bool needRayScene =
-        (m_rayTracedSunShadowsEnabled || LiveDdgiRequested()) &&
-        m_context->SupportsRayQueries() && m_world;
+    const bool needRayScene = (m_rayTracedSunShadowsEnabled || LiveDdgiRequested()) &&
+                              m_context->SupportsRayQueries() && m_world;
     static const bool s_impostorEnabled = [] {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
         return e && std::strcmp(e, "1") == 0;
@@ -18680,8 +18690,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     }
     // Keep the SH9 block in the same graph-declared per-flight allocation as the
     // uniforms. The frame pointer stays null outside coverage, even with no reflections.
-    if (m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid && m_settings.DiffuseProbesEnabled() &&
-        m_passes.terrain && m_terrainEnabled && m_terrain.valid) {
+    if (m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked &&
+        m_diffuseGrid && m_settings.DiffuseProbesEnabled() && m_passes.terrain &&
+        m_terrainEnabled && m_terrain.valid) {
         SMVK_PROFILE_STREAM("DiffuseProbeGrid");
         if (m_diffuseGrid->Update(*m_cubemapField,
                                   m_cameraPositioner.cameraPosition_,
@@ -23803,9 +23814,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // diffuse SSGI chain gates off entirely - no receiver data).
     const bool ssrWantsGbuffer = m_passes.ssr && m_ssrEnabled && m_ssrIntensity > 0.0f;
     const bool aoWantsNormal = m_passes.ssao && m_aoMode != AoMode::None && m_ssaoIntensity > 0.0f;
-    const bool ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi &&
-                                         m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled &&
-                                         m_ssgiDiffuseIntensity > 0.0f;
+    const bool ssgiDiffuseWantsGbuffer =
+        m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked &&
+        m_passes.ssgiDiffuse && m_ssgiDiffuseEnabled && m_ssgiDiffuseIntensity > 0.0f;
     // FlatDebugViewActive (not DebugVisualizationActive): the Ssgi*
     // views keep the lit path + this leg live — the diffuse chain
     // reads the G-buffer under them (see FlatDebugViewActive's

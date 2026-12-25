@@ -45,11 +45,8 @@ static void CheckSecondaryQuality() {
         CHECK(scene.giMode == int(mode) && scene.rayTracedSunShadowsEnabled &&
               scene.opacityMicromapsEnabled);
     }
-    for (auto mode : {AmbientMode::Off,
-                      AmbientMode::SkyIbl,
-                      AmbientMode::Lightmaps,
-                      AmbientMode::Probes,
-                      AmbientMode::Baked}) {
+    for (auto mode :
+         {AmbientMode::Off, AmbientMode::SkyIbl, AmbientMode::Probes, AmbientMode::Baked}) {
         scene.giMode = int(mode);
         const auto preview = editor::SecondaryQuality(scene);
         CHECK(preview.giMode == int(mode));

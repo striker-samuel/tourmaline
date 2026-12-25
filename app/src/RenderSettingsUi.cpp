@@ -589,19 +589,19 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Off (direct only)",
                         "Automatic GI",
                         "Baked GI (no sky fallback)",
-                        "Baked lightmaps only",
                         "Baked probes only",
                         "Sky lighting only (IBL)",
-                        "DDGI (default)",
+                        "DDGI (live)",
+                        "DDGI (baked)",
                     };
                     static const AmbientMode kGiSourceModes[] = {
                         AmbientMode::Off,
                         AmbientMode::All,
                         AmbientMode::Baked,
-                        AmbientMode::Lightmaps,
                         AmbientMode::Probes,
                         AmbientMode::SkyIbl,
                         AmbientMode::Ddgi,
+                        AmbientMode::DdgiBaked,
                     };
                     int giSrc = 0;
                     static_assert(std::size(kGiSourceNames) == std::size(kGiSourceModes));
@@ -615,9 +615,9 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     }
                     const auto policy = ActiveDdgiPolicy();
                     if (policy != DdgiPolicy::Default) {
-                        ImGui::TextDisabled("%s", policy == DdgiPolicy::Hybrid
-                                                     ? "Hybrid DDGI"
-                                                     : "Baked DDGI pages");
+                        ImGui::TextDisabled("%s",
+                                            policy == DdgiPolicy::Hybrid ? "Hybrid DDGI"
+                                                                         : "Baked DDGI pages");
                         if (ImGui::Button("Reset DDGI policy"))
                             m_ddgiPolicy = DdgiPolicy::Default;
                     }
@@ -626,10 +626,16 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         "Direct light only. Diffuse indirect lighting is off.",
                         "Combine available GI sources and use sky lighting where needed.",
                         "Use baked lighting. Areas without a bake receive direct light only.",
-                        "Use lightmaps baked for static geometry.",
                         "Use baked world-space probes in regular grids and convex GI volumes.",
                         "Use the sky for indirect lighting.",
-                        "Use live or baked DDGI grids in world space.",
+                        "Trace live DDGI grids in world space (fades to baked DDGI or sky beyond "
+                        "them).",
+                        "Use the baked DDGI pages only (no live tracing).\n"
+                        "Unlike 'Baked probes' — the regular-grid / convex SG volumes — this "
+                        "samples "
+                        "the same world-space DDGI field live tracing would produce, baked ahead "
+                        "of "
+                        "time. Uncovered areas fall back to sky IBL.",
                     };
                     static_assert(sizeof(kGiSourceHelp) == sizeof(kGiSourceNames));
                     ImGui::TextWrapped("%s", kGiSourceHelp[giSrc]);
@@ -642,9 +648,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     }
                     if (DdgiRequested()) {
                         if (!LiveDdgiRequested() || !(m_context && m_context->SupportsRayQueries()))
-                            ImGui::TextDisabled(BakedDdgiAvailable()
-                                                    ? "Using baked DDGI probes"
-                                                    : "No matching DDGI bake");
+                            ImGui::TextDisabled(BakedDdgiAvailable() ? "Using baked DDGI probes"
+                                                                     : "No matching DDGI bake");
                         else if (NearDdgiRequested())
                             ImGui::TextDisabled(BakedDdgiAvailable()
                                                     ? "Live DDGI blends into baked DDGI"
@@ -657,9 +662,8 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                             ImGui::Checkbox("Distant GI grids (regular)", &m_regEnabled);
                         ImGui::SliderFloat("DDGI strength", &m_ddgiStrength, 0.0f, 1.0f);
                         if (ImGui::IsItemHovered())
-                            ImGui::SetTooltip(
-                                "Set the DDGI contribution (0 = fallback lighting, "
-                                "1 = full DDGI).");
+                            ImGui::SetTooltip("Set the DDGI contribution (0 = fallback lighting, "
+                                              "1 = full DDGI).");
                         float lift = m_settings.DdgiShadowLift();
                         if (ImGui::SliderFloat("DDGI shadow lift", &lift, 0.0f, 1.0f))
                             m_settings.SetDdgiShadowLift(lift);
@@ -902,31 +906,25 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     // baked GI). Independent of SSR/AO; off under MSAA.
                     // Default OFF (experimental v1).
                     // Keep the SSGI prefix so these controls have unique ImGui IDs.
-                    ImGui::BeginDisabled(m_ambientMode == AmbientMode::Ddgi);
+                    ImGui::BeginDisabled(m_ambientMode == AmbientMode::Ddgi ||
+                                         m_ambientMode == AmbientMode::DdgiBaked);
                     ImGui::Checkbox("Diffuse screen-space GI (SSGI)", &m_ssgiDiffuseEnabled);
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                         ImGui::SetTooltip(
                             "Replace diffuse ambient lighting with one screen-space bounce.\n"
                             "Unavailable with DDGI mode or MSAA.");
                     if (m_ssgiDiffuseEnabled) {
+                        ImGui::SliderFloat("SSGI intensity", &m_ssgiDiffuseIntensity, 0.0f, 4.0f);
                         ImGui::SliderFloat(
-                            "SSGI intensity", &m_ssgiDiffuseIntensity, 0.0f, 4.0f);
-                        ImGui::SliderFloat("SSGI max distance (m)",
-                                           &m_ssgiDiffuseMaxDistance,
-                                           0.5f,
-                                           50.0f);
+                            "SSGI max distance (m)", &m_ssgiDiffuseMaxDistance, 0.5f, 50.0f);
                         ImGui::SliderFloat(
                             "SSGI thickness (m)", &m_ssgiDiffuseThickness, 0.01f, 2.0f);
-                        ImGui::SliderFloat("SSGI bilateral sharpness",
-                                           &m_ssgiDiffuseBlurSharpness,
-                                           0.0f,
-                                           32.0f);
+                        ImGui::SliderFloat(
+                            "SSGI bilateral sharpness", &m_ssgiDiffuseBlurSharpness, 0.0f, 32.0f);
                         ImGui::SliderInt(
                             "SSGI traversal steps", &m_ssgiDiffuseMaxIntersections, 4, 128);
-                        ImGui::SliderFloat("SSGI temporal blend",
-                                           &m_ssgiDiffuseTemporalBlend,
-                                           0.0f,
-                                           0.98f);
+                        ImGui::SliderFloat(
+                            "SSGI temporal blend", &m_ssgiDiffuseTemporalBlend, 0.0f, 0.98f);
                         ImGui::Checkbox("SSGI temporal filter", &m_ssgiDiffuseTaaEnabled);
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
@@ -2206,8 +2204,7 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                         if (!ssgi.Valid())
                             ImGui::TextDisabled("AO unavailable. Missing SSGI buffers or shaders.");
                         else if (!ssgi.hzb.Valid())
-                            ImGui::TextDisabled(
-                                "AO skipped. The depth pyramid is unavailable.");
+                            ImGui::TextDisabled("AO skipped. The depth pyramid is unavailable.");
                         else {
                             ImGui::Text("SSGI AO: half %ux%u (full %ux%u) hzb %ux%u (%u mips)",
                                         ssgi.halfExtent.width,

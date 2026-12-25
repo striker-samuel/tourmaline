@@ -40,10 +40,8 @@ void WorldRendererElement::SelectPreset(const std::string& name, bool giOnly) {
         m_renderer.m_ssrRefineSteps = q.ssrRefineSteps;
     }
     m_renderer.PushGiPreset(q);
-    std::fprintf(stderr,
-                 "[Settings] quality=%s gi=%s\n",
-                 m_qualityPreset.c_str(),
-                 m_giPreset.c_str());
+    std::fprintf(
+        stderr, "[Settings] quality=%s gi=%s\n", m_qualityPreset.c_str(), m_giPreset.c_str());
 }
 
 bool WorldRendererElement::onAttach() {
@@ -348,9 +346,16 @@ void WorldRendererElement::HandleShortcuts() {
         if (m_gpuTrace->Held()) {
             const auto& sample = m_gpuTrace->At(m_gpuTrace->Index());
             std::fprintf(stderr, "[ui] GPU trace frozen (ms)");
-            constexpr const char* names[] = {
-                "frame", "main", "shadows", "reflections", "volumetrics",
-                "depth", "culling", "gi_ao", "post", "other"};
+            constexpr const char* names[] = {"frame",
+                                             "main",
+                                             "shadows",
+                                             "reflections",
+                                             "volumetrics",
+                                             "depth",
+                                             "culling",
+                                             "gi_ao",
+                                             "post",
+                                             "other"};
             static_assert(std::size(names) == tour::profiler::GpuTrace::LaneCount);
             for (size_t i = 0; i < sample.size(); ++i)
                 if (sample[i] >= 0)
@@ -447,7 +452,10 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::VRAM_VIEWER_TOGGLE)) {
         m_renderer.m_vramWindow = !m_renderer.m_vramWindow;
     }
-    // Shift+N selects a complete profile. N changes only the GI group.
+    // Shift+N selects a complete profile. N changes only the GI group
+    // (the registry's gi_cycle), else falls back to cycling the ambient
+    // modes: All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
+    // (Lightmaps is retired and removed from the cycle).
     if (m_input.isKeyPressed(keybind::AMBIENT_CYCLE)) {
         const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
                            m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);

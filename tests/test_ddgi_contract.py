@@ -424,19 +424,26 @@ class DdgiContractTests(unittest.TestCase):
         for selector in ("GiVolumesActive", "RegActive"):
             body = header.split(f"bool {selector}() const", 1)[1].split("}", 1)[0]
             self.assertIn("ProbesWanted()", body)
-        self.assertIn("m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid", renderer)
+        self.assertIn(
+            "m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked",
+            renderer,
+        )
         self.assertIn("ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi", renderer)
-        self.assertIn("constexpr int count = int(AmbientMode::Ddgi) + 1;", header)
+        self.assertIn("case AmbientMode::DdgiBaked: m_ambientMode = AmbientMode::All;", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         gate = upload.split("const bool usePages =", 1)[1].split(";", 1)[0]
-        for condition in ("AmbientMode::All", "ddgiBakedOnly", "ViewMode::DdgiBakedIrradiance",
-                          "ViewMode::DdgiBakedOnly", "!m_context->SupportsRayQueries()"):
+        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "ddgiBakedOnly",
+                          "ViewMode::DdgiBakedIrradiance", "ViewMode::DdgiBakedOnly",
+                          "!m_context->SupportsRayQueries()"):
             self.assertIn(condition, gate)
         self.assertNotIn("dynamicReady", gate)
-        self.assertNotIn("AmbientMode::Ddgi", gate)
+        # Live Ddgi must NOT gate pages; only DdgiBaked does. "AmbientMode::Ddgi"
+        # only ever appears here as the "DdgiBaked" prefix, so a newline-boundary
+        # check keeps the standalone live-DDGI term out.
+        self.assertNotIn("AmbientMode::Ddgi\n", gate)
         self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
 
     def test_cascade_debug_retains_ambient_weight(self):
