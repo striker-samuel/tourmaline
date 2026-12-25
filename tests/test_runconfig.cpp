@@ -64,6 +64,9 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        Check(settings.DdgiShadowLift() == 0.f, "settings.ddgi-linear-default");
+        Check(settings.SetDdgiShadowLift(0.65f) && settings.DdgiShadowLift() == 0.65f,
+              "settings.ddgi-lift-opt-in");
         Check(settings.SetDdgiShadowLift(0.f) && !settings.SetDdgiShadowLift(NAN) &&
                   !settings.SetDdgiShadowLift(1.1f) && settings.DdgiShadowLift() == 0.f,
               "settings.ddgi-linear");

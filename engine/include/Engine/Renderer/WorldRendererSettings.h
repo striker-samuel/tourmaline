@@ -114,7 +114,7 @@ class WorldRendererSettings {
     float diffuseProbeSpacing_ = 0;
     bool diffuseProbes_ = true;
     bool nearDdgi_ = true;
-    float ddgiShadowLift_ = 0.65f;
+    float ddgiShadowLift_ = 0.0f;
     float detailRadius_ = 100.0f;
 };
 
