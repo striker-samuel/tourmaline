@@ -1071,7 +1071,7 @@ struct FrameUniforms {
     // Three scalar lanes in the old padding keep env aligned at 512.
     float terrainShadowReach = 4096.f;
     float terrainShadowViewDistance = 0.f;
-    float terrainScatterRadius = 44.f;
+    float terrainScatterRadius = smvk::terrain::TerrainDesc{}.scatterRadius;
     // Configurable skydome IBL + fog (matches HLSL FrameUniforms.env).
     smvk::EnvironmentFrameData env;
 

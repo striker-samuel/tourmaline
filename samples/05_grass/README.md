@@ -33,8 +33,9 @@ per-tile bound.
 - `GRASS_DENSITY`: integer from 1 to 16 (default 16). For example,
   `GRASS_DENSITY=4` yields 262,144 candidates.
 - `GRASS_DISTANCE`: max species draw distance in metres, 32–512
-  (default 190). The GPU culler applies this before generating
-  per-tile visible-index lists.
+  (default 190). The GPU progressively thins the stand over the last
+  20% of this range before building the visible-index lists. A blade's
+  stable ID gives it the same threshold on approach and retreat.
 
 The demo does **not** read back per-blade buffers. Do not use the
 raw candidate count as a measured visible-blade count.

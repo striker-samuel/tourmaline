@@ -1117,7 +1117,7 @@ struct GrassBatch {
     uint32_t patch, cell, first, seed;
 };
 static_assert(sizeof(GrassBatch) == 16);
-constexpr size_t GrassCapacity = 1024;
+constexpr size_t GrassCapacity = tour::terrain_surfaces::GrassCapacity;
 // Match TerrainGrassBatches. Reuse the same surface displacement as the
 // ground vertex stage, including the track address of the current flight.
 struct GrassGround {
@@ -1147,7 +1147,8 @@ const tour::ProceduralSurfaces& DefaultSurfaces() {
     return defaults;
 }
 // The same radius drives the vertex fade and CPU batch rejection.
-void AppendGrass(std::vector<GrassBatch>& out,
+void AppendGrass(std::vector<GrassBatch>& nearBatches,
+                 std::vector<GrassBatch>& farBatches,
                  uint32_t patch,
                  float ceiling,
                  float radius,
@@ -1160,6 +1161,7 @@ void AppendGrass(std::vector<GrassBatch>& out,
         return;
     const float step = (hi.x - lo.x) / tour::terrain_lod::Quads;
     const float dy = delta.y * delta.y;
+    const float groundRadius = tour::terrain_surfaces::GroundCardRadius(radius);
     for (unsigned z = 0; z < 16; ++z)
         for (unsigned x = 0; x < 16; ++x) {
             const glm::vec3 a(lo.x + step * x, lo.y, lo.z + step * z);
@@ -1177,6 +1179,9 @@ void AppendGrass(std::vector<GrassBatch>& out,
             const uint32_t batches = uint32_t(std::ceil(demand));
             const uint32_t seed = std::bit_cast<uint32_t>(a.x) * 0x9e3779b9u ^
                                   std::bit_cast<uint32_t>(a.z) * 0x85ebca6bu;
+            // Partition on the conservative cell distance, never the center.
+            // Neither stream changes the cell seed or the site ordinal.
+            auto& out = d2 <= groundRadius * groundRadius ? nearBatches : farBatches;
             for (uint32_t i = 0; i < batches && out.size() < GrassCapacity; ++i)
                 out.push_back(
                     {patch, tour::terrain_surfaces::ScatterCell(x, z, i, demand), i * 64, seed});
@@ -1561,7 +1566,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         needGround ? sizeof(lod::Grounding) +
                          sizeof(uint32_t) * lod::SurfaceLookup::Capacity(blocks.size())
                    : 0;
-    std::vector<GrassBatch> grassBatches;
+    std::vector<GrassBatch> grassBatches, farBatches;
     auto& refinements = geometry.refinements;
     refinements = {};
     // Mark demand in the existing block lookup before replacing it with tree indices.
@@ -1684,11 +1689,21 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             // subcell is not (0,0). Never multiply blade batches by subdivision.
             if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
                 (!waterLevel || hi.y > *waterLevel))
-                AppendGrass(
-                    grassBatches, first, scatterCeiling, desc.scatterRadius, lo, hi, eye, planes);
+                AppendGrass(grassBatches,
+                            farBatches,
+                            first,
+                            scatterCeiling,
+                            desc.scatterRadius,
+                            lo,
+                            hi,
+                            eye,
+                            planes);
         });
     }
     rt.peakSubcells = std::max(rt.peakSubcells, refinements.count * lod::Refinements::Children);
+    const auto groundBatches = uint32_t(grassBatches.size());
+    const auto tail = std::min(farBatches.size(), GrassCapacity - grassBatches.size());
+    grassBatches.insert(grassBatches.end(), farBatches.begin(), farBatches.begin() + tail);
     const auto rivers = water.riversEnabled && waterProgram.shaderCount == 2
                             ? water.Rivers()
                             : std::span<const tour::RiverSegment>{};
@@ -1815,9 +1830,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
             if (!count)
                 continue;
             const bool folded = layerData.GroundCards();
-            if (folded &&
-                (rt.groundCardSlot == UINT32_MAX || eye.y < mesh.floor - desc.scatterRadius ||
-                 eye.y > layerData.shape.w + desc.scatterRadius))
+            if (folded && (!groundBatches || rt.groundCardSlot == UINT32_MAX ||
+                           eye.y < mesh.floor - desc.scatterRadius ||
+                           eye.y > layerData.shape.w + desc.scatterRadius))
                 continue;
             const auto address = upload(&layerData, sizeof(layerData));
             if (folded) {
@@ -1848,7 +1863,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 : cards ? (count + 5u) / 6u
                         : count,
                 surfaceTexture,
-                mesh.siteSeed};
+                mesh.siteSeed,
+                folded ? groundBatches : uint32_t(grassBatches.size())};
         }
     if (needGround && !patches.empty()) {
         const auto& meta = hfield.meta;
@@ -2248,7 +2264,7 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                                   ShaderStage::All);
                 // At most 64 lanes. The upper 24 bits hold the graph seed.
                 pushLayer(mesh.address, mesh.candidates | (mesh.siteSeed << 8u));
-                cmd.Draw(mesh.vertices, (geometry.grassCount / 64) * mesh.candidates, 0, 0);
+                cmd.Draw(mesh.vertices, mesh.batches * mesh.candidates, 0, 0);
                 ++drawn;
             }
         }

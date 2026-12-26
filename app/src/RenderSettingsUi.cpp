@@ -367,7 +367,7 @@ static void DrawTerrainQuality(smvk::terrain::TerrainField& terrain,
     if (terrain.ecotopes && !terrain.grassVs.empty()) {
         ImGui::Checkbox("Grass and ground scatter", &terrain.grass);
         if (terrain.grass)
-            metres("Scatter distance", q.scatterRadius, 1.f, 88.f);
+            metres("Scatter distance", q.scatterRadius, 1.f, 256.f);
     }
     if (ImGui::Button("Reset terrain quality")) {
         q = {};

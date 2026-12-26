@@ -2342,6 +2342,11 @@ struct PlacementWorldRuntime {
     uint64_t fieldDispatches = 0, fieldFallbacks = 0;
     uint32_t fieldFlagsSeen = 0;
     uint32_t octahedralMaterial = UINT32_MAX;
+    // The canopy already has complementary pixel coverage for LODs and
+    // a separate projected-height cutoff. Keep both policies independent.
+    uint32_t DistanceFadeFlag() const {
+        return canopy ? 0u : kPlacementCullDistanceFade;
+    }
     uint32_t CanopyLodFlag() const {
         return canopy && octahedralMaterial != UINT32_MAX ? kPlacementCullCanopyLods : 0u;
     }
@@ -3197,7 +3202,7 @@ struct PlacementWorldRuntime {
                          cascades,
                          eye,
                          mirrorView,
-                         kPlacementCullFrustum | kPlacementCullDistance,
+                         kPlacementCullFrustum | kPlacementCullDistance | DistanceFadeFlag(),
                          false,
                          diagnosticFrame,
                          mirrorHz,
@@ -4340,7 +4345,7 @@ struct PlacementWorldRuntime {
                          ctx.GetBufferDeviceAddress(protoTableBuffer),
                          protoTableCount,
                          camPos,
-                         cullFlags | aliveFlag | CanopyLodFlag(),
+                         cullFlags | aliveFlag | CanopyLodFlag() | DistanceFadeFlag(),
                          cullPush);
             PlacementScatterVisPush scPush{};
             scPush.instances = pass.TileInstancesAddress(ctx, uint32_t(s));

@@ -39,6 +39,14 @@ inline constexpr unsigned WoodlandAtlas = 2048;
 inline constexpr unsigned Overview = 2048;
 inline constexpr unsigned Tile = 1024;
 inline constexpr unsigned Layers = 4;
+// The island's finest cells are 7.8125 m across. At 176 m even a full
+// circle needs over 1,500 cells before adding the dense close batches.
+// Keep the upload bounded. Folded cards only consume the near prefix.
+inline constexpr unsigned GrassCapacity = 4096; // terrain_push.hlsli
+constexpr float GroundCardRadius(float scatterRadius) {
+    return scatterRadius * (18.f / 44.f);
+}
+
 // A 16x16 scatter grid leaves the upper bits of GrassBatch.cell free.
 // Fade the fractional last batch before the CPU retires it. Keep the
 // nearest complete layer intact even at the edge of the scatter radius.

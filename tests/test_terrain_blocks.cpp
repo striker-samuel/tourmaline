@@ -960,6 +960,24 @@ int main() {
         const auto fit = ts::FitPlantCards(atlas, 4);
         Check(fit[6] == (40u | (60u << 8) | (30u << 16)), "grass.opacity-margins");
         Check(fit[5] == 96u && fit[7] == 0, "grass.minimum-width-and-empty-cell");
+        Check(ts::GroundCardRadius(176.f) == 72.f && ts::GroundCardRadius(44.f) == 18.f,
+              "scatter.ground-card-dissolve-range");
+        // Even a full circle of the island's finest cells fits at the
+        // new range, including all 64-site near-density batches.
+        for (float dx : {0.f, .25f, .5f, .75f}) {
+            unsigned batches = 0;
+            constexpr float pitch = 1000.f / 128.f;
+            for (int z = -24; z <= 24; ++z)
+                for (int x = -24; x <= 24; ++x) {
+                    const auto edge = [](float q) { return std::max(0.f, std::abs(q) - .5f); };
+                    const float u = edge(float(x) - dx), v = edge(float(z) - dx);
+                    const float d2 = (u * u + v * v) * pitch * pitch;
+                    if (d2 < 176.f * 176.f)
+                        batches +=
+                            unsigned(std::ceil(pitch * pitch * 28.f / (1.f + d2 / 55.f) / 64.f));
+                }
+            Check(batches > 1024 && batches <= ts::GrassCapacity, "scatter.full-circle-capacity");
+        }
         for (uint32_t cell = 0; cell < 256; ++cell) {
             const auto code = [&](unsigned i, float n) {
                 return ts::ScatterCell(cell % 16, cell / 16, i, n);

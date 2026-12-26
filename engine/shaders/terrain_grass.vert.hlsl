@@ -182,6 +182,21 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float3 ac = c.world - a.world;
     float3 root = a.world + ab * uv.x + ac * uv.y;
     float4 paint = a.paint + (b.paint - a.paint) * uv.x + (c.paint - a.paint) * uv.y;
+    // A site gets the same dissolve on approach and retreat. Stagger the
+    // endpoints per seed so neighboring clumps do not vanish in rings.
+    // The full-size geometry and wind stay independent of distance.
+    VSOut o = (VSOut)0;
+    o.pos = float4(0, 0, -1, 1);
+    float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
+    float radius = pcT.frameUniforms.Get().terrainScatterRadius;
+    if (folded)
+        radius *= 18.f / 44.f; // terrain_surfaces::GroundCardRadius
+    float fadeEnd = radius * (1.f - .10f * Random01(seed + 83u));
+    float fade = 1.f - smoothstep(.65f * fadeEnd, fadeEnd, length(root - eye));
+    fade *= growth*growth*(3.f-2.f*growth);
+    [branch] if (paint.a < .5f || fade <= 0.f)
+        return o;
+    o.crownArea.x = fade;
     float3 normal = cross(ac, ab);
     normal *= rsqrt(max(dot(normal, normal), 1e-10f));
     // The displaced terrain surface is not the flat triangle the corners
@@ -199,12 +214,7 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     float heath = saturate(paint.r);
     float marsh = saturate(paint.b);
     float meadow = saturate(1.0f - heath - marsh);
-    float3 eye = pcT.frameUniforms.Get().cameraPos.xyz;
-    float dist = length(root - eye);
     bool descent = pcT.reliefSettings.y != 0;
-    // Match AppendGrass, including the shorter ground-card fade.
-    float scatterDist = dist * (44.f / pcT.frameUniforms.Get().terrainScatterRadius);
-    float fade = 1.f - smoothstep(25.f, 44.f, scatterDist);
     float ceiling = layer.shape.w;
     float cover = smoothstep(0.70f, 0.92f, normal.y)
                 * smoothstep(0.04f, 0.45f, root.y - pcT.waterLevel)
@@ -232,7 +242,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
               * smoothstep(.72f,.96f,normal.y) * smoothstep(.15f,.45f,root.y-pcT.waterLevel);
         float drift = TerrainGrain(root.xz,0.f,.67f,float2(.8f,.6f)).x;
         cover *= lerp(1.f,smoothstep(-.05f,.24f,drift+.67f*variation),patch.x);
-        fade = 1.f-smoothstep(10.f,18.f,scatterDist);
     }
     if (custom)
         cover = smoothstep(.52f,.82f,normal.y) * smoothstep(.01f,.3f,root.y-pcT.waterLevel)
@@ -252,8 +261,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
             tidalGrass = 1.f-smoothstep(1.05f,1.9f,abs((root.y-pcT.waterLevel)-clearance));
         cover *= smoothstep(.8f, 3.8f, clearance + .75f * variation) * (1.f - RapidShelf(riverUV, clearance));
     }
-    VSOut o = (VSOut)0;
-    o.pos = float4(0, 0, -1, 1);
     if (custom && pcT.firstVisible != 0xffffffffu)
     {
         float seam = TerrainGrain(root.xz,0.f,3.8f,float2(.8f,.6f)).x;
@@ -478,15 +485,6 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     cover *= 1.f + 2.f*glade;
     cover *= lerp(1.f, .40f+.74f*crownSize, dryRim);
     float sites = folded ? 32.f : (cards ? 64.f/6.f : 64.f);
-    // A group that will disappear at the next distance threshold
-    // recedes into the ground while all retained sites stay fixed.
-    fade *= growth*growth*(3.f-2.f*growth);
-    if (paint.a < .5f || fade <= 0.f)
-        return o;
-    // Carry the dissolve weight to the fragment shaders through crownArea
-    // (unused by the grass surface) so the depth, gbuffer and lit passes
-    // dither the site out identically instead of scaling its geometry.
-    o.crownArea.x = fade;
     float ticket = float(lane) + Random01(seed + 4u);
     bool sheltered = ticket >= sites * cover;
     // Reuse rejected sites without changing the existing plant, its

@@ -25,6 +25,7 @@
 #define PLACEMENT_CULL_DISTANCE 4
 #define PLACEMENT_CULL_DIAGNOSTIC 8
 #define PLACEMENT_CULL_CANOPY_LODS 16
+#define PLACEMENT_CULL_DISTANCE_FADE 32
 
 // Identical integer decisions in count and scatter, before any render-only
 // ground correction. Quantize to 1/8 m, clamp before squaring to avoid overflow.
@@ -210,7 +211,15 @@ bool PlacementInstanceVisible(GPU_PTR(RenderViewBuffer) views, uint view, uint f
                               PlacementProtoRow row, float3 eye, PlacementRenderInstance inst)
 {
     float4 bounds = float4(mul(PlacementQuatMatrix(inst.rotation), row.bounds.xyz), row.bounds.w);
-    return PlacementSphereVisible(views, view, flags, bounds, row.drawDistance,
+    // Dither thin procedural stands by stable site, before compaction.
+    // Camera, depth, reflection and shadow draws use the same threshold.
+    // Preserve the near edge of the rotated sphere as the distance metric.
+    float limit = row.drawDistance;
+    if ((flags & PLACEMENT_CULL_DISTANCE_FADE) && limit > 0.f) {
+        float ticket = float(PlacementSplitMix32(inst.stableLow) >> 8u) * (1.f / 16777216.f);
+        limit *= .8f + .2f * ticket;
+    }
+    return PlacementSphereVisible(views, view, flags, bounds, limit,
                                   eye, inst.position, inst.scale);
 }
 

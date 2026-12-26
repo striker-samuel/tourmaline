@@ -8,15 +8,16 @@ void ClipTerrain(float4 attributes) {
     clip(attributes.a - 0.5f);
 }
 
-// Screen-space dissolve dither in 0..1, deterministic per pixel. Shared by
-// the depth, gbuffer and lit passes so a fading grass site dissolves the
-// same everywhere. Callers discard when the threshold exceeds `fade`.
-float GrassDither(float2 screenPos)
+// One deterministic threshold per pixel, shared by depth, G-buffer and
+// color. Interleaved gradient noise avoids the 16 simultaneous steps of
+// a 4x4 Bayer tile. No frame number, so stationary plants do not flicker.
+void ClipScatter(float2 pixel, float coverage)
 {
-    uint2 p = uint2(screenPos) & 3u;
-    const float bayer[16] = { 0.f,  8.f,  2.f,  10.f, 12.f, 4.f,  14.f, 6.f,
-                              3.f,  11.f, 1.f,  9.f,  15.f, 7.f,  13.f, 5.f };
-    return (bayer[p.y * 4u + p.x] + 0.5f) / 16.f;
+    if (coverage < 1.f) {
+        float noise = frac(52.982f * frac(dot(floor(pixel), float2(.06711056f, .00583715f))));
+        if (noise >= coverage)
+            discard;
+    }
 }
 
 // Grass reuses reliefSlope for UV because it has no terrain normal delta.

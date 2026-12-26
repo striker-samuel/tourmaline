@@ -2025,7 +2025,7 @@ int main(int argc, char** argv) {
     //    SV_InstanceID).
     // =====================================================================
     std::fprintf(stderr, "[place-gpu] stage: visible chain\n");
-    {
+    for (bool fade : {false, true}) {
         ::tour::PlacementCullPrograms cullProgs;
         ok = cullProgs.Ensure(rm);
         Check(ok && cullProgs.Valid(), "gpu.vis-programs");
@@ -2059,7 +2059,9 @@ int main(int argc, char** argv) {
         pb.weight = 1.0f;
         pb.boundsMin = glm::vec3(-1.0f, 0.0f, -1.0f);
         pb.boundsMax = glm::vec3(1.0f, 3.0f, 1.0f);
-        pb.maxDrawDistance = 12.0f; // the species distance cull
+        // At the corner of this sparse 64 m grid the 12 m reference has
+        // too few sites in its outer fifth to exercise a density fade.
+        pb.maxDrawDistance = fade ? 30.f : 12.f;
         ::tour::Prototype pc;
         pc.weight = 1.0f;
         pc.boundsMin = glm::vec3(-2.0f, -2.0f, -2.0f);
@@ -2113,7 +2115,8 @@ int main(int argc, char** argv) {
                      table.BDA(rm),
                      4,
                      glm::vec3(0, 5, 0),
-                     ::tour::kPlacementCullFrustum | ::tour::kPlacementCullDistance,
+                     ::tour::kPlacementCullFrustum | ::tour::kPlacementCullDistance |
+                         (fade ? ::tour::kPlacementCullDistanceFade : 0u),
                      cullPush);
         Check(cullPush.protoCount == 4 && cullPush.protoTable == table.BDA(rm),
               "gpu.vis-cull-push-filled");
@@ -2188,6 +2191,7 @@ int main(int argc, char** argv) {
                                            glm::vec4(0, 0, -1, 36)};
         const glm::vec3 camPos(0.0f, 5.0f, 0.0f);
         std::vector<std::vector<uint32_t>> expected(4);
+        unsigned faded = 0;
         for (uint32_t i = 0; i < n; ++i) {
             const ::tour::RenderInstance& inst = gpu[i];
             const uint32_t p = inst.prototypeId;
@@ -2198,8 +2202,13 @@ int main(int argc, char** argv) {
             // species distance (proto 1 only here)
             if (lb.prototypes.at(p).maxDrawDistance > 0.0f) {
                 const float d = glm::length(center - camPos) - r;
-                if (d > lb.prototypes.at(p).maxDrawDistance)
+                const float limit = lb.prototypes.at(p).maxDrawDistance;
+                const float ticket = float(::tour::SplitMix32(inst.stableLow) >> 8) / 16777216.f;
+                const float cutoff = fade ? limit * (.8f + .2f * ticket) : limit;
+                if (d > cutoff) {
+                    faded += d <= limit;
                     visible = false;
+                }
             }
             if (visible)
                 for (int pl = 0; pl < 6 && visible; ++pl) {
@@ -2210,6 +2219,8 @@ int main(int argc, char** argv) {
             if (visible)
                 expected[p].push_back(i);
         }
+
+        Check(fade ? faded > 0 : faded == 0, "gpu.distance-fade-band-exercised");
 
         // ---- the bins readback. ----
         ::tour::PlacementBinsGpu binsOut;
