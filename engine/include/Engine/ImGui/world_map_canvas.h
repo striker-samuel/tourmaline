@@ -354,7 +354,8 @@ float relief(const Canvas& c,
              std::optional<float> water,
              Height height,
              Paint paint,
-             WaterPaint waterPaint = nullptr) {
+             WaterPaint waterPaint = nullptr,
+             const ReliefSource* source = nullptr) {
     if (!c.state.terrain && !c.state.contours)
         return 0;
     const auto visible = c.visible();
@@ -368,18 +369,73 @@ float relief(const Canvas& c,
     const int stride = nx + 1;
     const glm::vec2 step = (hi - lo) / glm::vec2(nx, nz);
     const auto point = [&](int x, int z) { return lo + glm::vec2(x, z) * step; };
-    auto& h = c.state.heights;
-    h.resize(size_t(stride) * (nz + 1));
-    float bottom = 0, top = 0;
-    for (int z = 0; z <= nz; ++z)
-        for (int x = 0; x <= nx; ++x) {
-            const float y = height(point(x, z));
-            h[z * stride + x] = y;
-            bottom = (x || z) ? std::min(bottom, y) : y;
-            top = (x || z) ? std::max(top, y) : y;
-        }
     if (!c.state.water)
         water.reset();
+    auto& h = c.state.heights;
+    auto& colors = c.state.colors;
+    auto& cached = c.state.reliefKey;
+    auto& bottom = c.state.bottom;
+    auto& top = c.state.top;
+    const ReliefKey key{source ? *source : ReliefSource{},
+                        bounds.lo,
+                        bounds.hi,
+                        lo,
+                        hi,
+                        nx,
+                        nz,
+                        low,
+                        high,
+                        water,
+                        c.state.terrain,
+                        c.state.ecotopes};
+    if (!source || cached != key) {
+        // Publish only after every read succeeds. A mutable/editor draw also
+        // invalidates any old key because it reuses the same scratch arrays.
+        cached.reset();
+        h.resize(size_t(stride) * (nz + 1));
+        for (int z = 0; z <= nz; ++z)
+            for (int x = 0; x <= nx; ++x) {
+                const float y = height(point(x, z));
+                h[z * stride + x] = y;
+                bottom = (x || z) ? std::min(bottom, y) : y;
+                top = (x || z) ? std::max(top, y) : y;
+            }
+        if (c.state.terrain) {
+            colors.resize(h.size());
+            for (int z = 0; z <= nz; ++z)
+                for (int x = 0; x <= nx; ++x) {
+                    const int i = z * stride + x;
+                    const float y = h[i];
+                    const glm::vec2 p = point(x, z);
+                    const float t = std::clamp((y - low) / std::max(.01f, high - low), 0.f, 1.f);
+                    glm::vec3 color;
+                    if (water && y <= *water) {
+                        const float deep =
+                            std::clamp((*water - y) / std::max(3.f, (high - low) * .08f), 0.f, 1.f);
+                        color = glm::mix(glm::vec3(57, 151, 179), glm::vec3(23, 67, 110), deep);
+                        if constexpr (!std::is_same_v<WaterPaint, std::nullptr_t>)
+                            color = waterPaint(p, color, *water - y);
+                    } else {
+                        color =
+                            t < .5f
+                                ? glm::mix(glm::vec3(43, 83, 74), glm::vec3(150, 160, 103), 2 * t)
+                                : glm::mix(glm::vec3(150, 160, 103),
+                                           glm::vec3(235, 220, 200),
+                                           2 * t - 1);
+                        if (c.state.ecotopes)
+                            color = paint(p, color);
+                        const float dx = (h[i + (x < nx)] - h[i - (x > 0)]) / step.x;
+                        const float dz =
+                            (h[i + stride * (z < nz)] - h[i - stride * (z > 0)]) / step.y;
+                        color *= 1.f + .38f * std::clamp(dx + dz, -1.f, 1.f);
+                    }
+                    color = glm::min(color, glm::vec3(255));
+                    colors[i] = IM_COL32(int(color.r), int(color.g), int(color.b), 255);
+                }
+        }
+        if (source)
+            cached = key;
+    }
     auto* dl = c.dl;
     if (c.state.terrain) {
         const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
@@ -388,31 +444,7 @@ float relief(const Canvas& c,
         for (int z = 0; z <= nz; ++z)
             for (int x = 0; x <= nx; ++x) {
                 const int i = z * stride + x;
-                const float y = h[i];
-                const glm::vec2 p = point(x, z);
-                const float t = std::clamp((y - low) / std::max(.01f, high - low), 0.f, 1.f);
-                glm::vec3 color;
-                if (water && y <= *water) {
-                    const float deep =
-                        std::clamp((*water - y) / std::max(3.f, (high - low) * .08f), 0.f, 1.f);
-                    color = glm::mix(glm::vec3(57, 151, 179), glm::vec3(23, 67, 110), deep);
-                    if constexpr (!std::is_same_v<WaterPaint, std::nullptr_t>)
-                        color = waterPaint(p, color, *water - y);
-                } else {
-                    color = t < .5f
-                                ? glm::mix(glm::vec3(43, 83, 74), glm::vec3(150, 160, 103), 2 * t)
-                                : glm::mix(glm::vec3(150, 160, 103),
-                                           glm::vec3(235, 220, 200),
-                                           2 * t - 1);
-                    if (c.state.ecotopes)
-                        color = paint(p, color);
-                    const float dx = (h[i + (x < nx)] - h[i - (x > 0)]) / step.x;
-                    const float dz = (h[i + stride * (z < nz)] - h[i - stride * (z > 0)]) / step.y;
-                    color *= 1.f + .38f * std::clamp(dx + dz, -1.f, 1.f);
-                }
-                color = glm::min(color, glm::vec3(255));
-                dl->PrimWriteVtx(
-                    c.project(p), uv, IM_COL32(int(color.r), int(color.g), int(color.b), 255));
+                dl->PrimWriteVtx(c.project(point(x, z)), uv, colors[i]);
                 if (x < nx && z < nz) {
                     const unsigned int a = base + i;
                     dl->PrimWriteIdx(ImDrawIdx(a));

@@ -5,6 +5,8 @@
 
 // Host-local map state. All coordinates, including pins and ruler ends,
 // are world XZ in metres. No camera, scene or GPU ownership.
+#include <Engine/WorldPartition/ChannelResolution.h>
+#include <Engine/WorldPartition/WorldPalette.h>
 #include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
@@ -68,6 +70,26 @@ struct View {
 
 enum class Tool { Navigate, Pin, Ruler, Sculpt };
 
+// Only hosts with versioned, immutable inputs opt in. Keep one visible grid,
+// never page leases, projected coordinates or pointers into ImGui draw lists.
+struct ReliefSource {
+    uint64_t heightPages = 0, maskPages = 0, revision = 0;
+    uint32_t maskSide = 0, maskResolution = 0;
+    worldchannels::ResolutionProfile channels{};
+    worldchannels::WorldPalette palette{};
+    bool operator==(const ReliefSource&) const = default;
+};
+
+struct ReliefKey {
+    ReliefSource source;
+    glm::vec2 boundsLo, boundsHi, lo, hi;
+    int nx, nz;
+    float low, high;
+    std::optional<float> water;
+    bool shaded, ecotopes;
+    bool operator==(const ReliefKey&) const = default;
+};
+
 struct State {
     View view;
     Tool tool = Tool::Navigate;
@@ -77,7 +99,10 @@ struct State {
     std::optional<glm::vec2> pin, start, end;
     std::optional<Bounds> frame;
     glm::vec2 destination{0};
-    std::vector<float> heights; // shared vertex samples, reused across frames
+    std::vector<float> heights;
+    std::vector<uint32_t> colors;
+    std::optional<ReliefKey> reliefKey;
+    float bottom = 0, top = 0;
 
     void mark(glm::vec2 p) {
         if (tool == Tool::Pin)

@@ -3014,6 +3014,22 @@ void WorldRenderer::DrawWorldMapWindow() {
     }
     float interval = 0;
     if (hasH) {
+        // In-memory grids can be painted in place. Only reuse relief from
+        // immutable pak pages. Cursor reads and overlays always stay live.
+        std::optional<wm::ReliefSource> source;
+        if (m_terrain.hfield.pages && (!paint || paint->pages)) {
+            source.emplace();
+            source->heightPages = m_terrain.hfield.pages->Identity();
+            source->revision = m_gpuPlacementTerrainRevision;
+            if (paint) {
+                source->maskPages = paint->pages->Identity();
+                source->maskSide = paint->tilesPerAxis;
+                source->maskResolution = paint->tileRes;
+                source->channels = paint->resolution;
+            }
+            if (palette)
+                source->palette = *palette;
+        }
         interval = wm::relief(
             canvas,
             bounds,
@@ -3036,7 +3052,8 @@ void WorldRenderer::DrawWorldMapWindow() {
                     return base;
                 const auto w = maskAt(p);
                 return tour::ui::MapWaterColor(*palette, glm::vec2(w.r, w.b), depth, base);
-            });
+            },
+            source ? &*source : nullptr);
     }
     canvas.grid();
     auto* dl = canvas.dl;

@@ -35,6 +35,78 @@ void navigation() {
     check(!valley.contains({0, -20001}) && valley.contains({-20000, 20000}), "height domain");
 }
 
+void reliefCache() {
+    wm::State state;
+    state.view.scale = 2.f;
+    wm::ReliefSource source{1, 2, 0};
+    wm::Bounds bounds{{-200, -200}, {200, 200}};
+    float level = 0.f;
+    int width = 300;
+    const auto draw = [&](bool hit, bool immutable = true) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({float(width), 240});
+        ImGui::Begin("Relief", nullptr, ImGuiWindowFlags_NoDecoration);
+        wm::Canvas canvas{state};
+        int reads = 0, colors = 0;
+        const auto shade = [&](glm::vec2, glm::vec3 color, float) {
+            ++colors;
+            return color;
+        };
+        const auto interval = wm::relief(
+            canvas,
+            bounds,
+            -40,
+            40,
+            level,
+            [&](glm::vec2 p) {
+                ++reads;
+                return p.x * .2f;
+            },
+            [&](glm::vec2 p, glm::vec3 color) { return shade(p, color, 0.f); },
+            shade,
+            immutable ? &source : nullptr);
+        check((reads == 0) == hit && (!hit || colors == 0), "relief cache lookup");
+        check(state.heights.size() <= 161 * 161 && state.colors.size() <= 161 * 161,
+              "only the visible relief grid is retained");
+        check((interval > 0) == state.contours, "contours follow the live switch");
+        check(canvas.dl->VtxBuffer.Size > 100, "cache hits still emit geometry");
+        ImGui::End();
+        ImGui::Render();
+    };
+    draw(false);
+    draw(true);
+    state.pin = glm::vec2{1, 2};
+    state.tiles = false;
+    state.contours = false;
+    draw(true);
+    ++source.maskPages;
+    draw(false);
+    ++source.heightPages;
+    draw(false);
+    ++source.revision;
+    draw(false);
+    ++source.palette.words[0];
+    draw(false);
+    level += 2.f;
+    draw(false);
+    state.water = false;
+    draw(false);
+    state.ecotopes = true;
+    draw(false);
+    state.view.pan({1, 0});
+    draw(false);
+    state.view.scale *= 2;
+    draw(false);
+    width += 40;
+    draw(false);
+    draw(true);
+    draw(false, false);
+    draw(false, false);
+    draw(false);
+    draw(true);
+}
+
 void gestures() {
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -134,6 +206,7 @@ void gestures() {
     }
     ImGui::End();
     ImGui::Render();
+    reliefCache();
     ImGui::DestroyContext();
 }
 } // namespace
