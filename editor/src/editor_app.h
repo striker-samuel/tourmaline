@@ -409,6 +409,7 @@ class EditorApp : public tour::App {
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
     void ConfigureTcp(tcp::Config config) {
+        m_tcpActions = !config.token.empty();
         m_tcpConfig = std::move(config);
     }
     bool ConfigureBrushReplay(const char* count);
@@ -2562,6 +2563,16 @@ class EditorApp : public tour::App {
     tcp::Config m_tcpConfig;
     tcp::Endpoint m_tcp;
     uint64_t m_tcpScene = 1;
+    bool m_tcpActions = false;
+    tour::TerrainChannelView m_previewTerrainView = tour::TerrainChannelView::Material;
+    // Valid only until the end of this frame on the editor thread.
+    struct TcpPreview {
+        smvk::ImageHandle image{};
+        smvk::Extent2D extent{};
+        ViewportRect viewport{};
+        ViewMode mode{};
+        uint64_t scene = 0;
+    } m_tcpPreview;
     void PumpTcp();
     tcp::Result RunTcpAction(const tcp::Action& action);
     const char* TcpStroke(const tcp::Action& action);

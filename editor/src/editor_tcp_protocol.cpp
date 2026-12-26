@@ -145,8 +145,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Trace;
         if (a.points[3] == 0 && a.points[4] == 0 && a.points[5] == 0)
             return {bad, {}};
-    } else if (cmd == "region" && coords(2, 4)) {
-        a.verb = Verb::Region;
+    } else if ((cmd == "region" || cmd == "pixels") && coords(2, 4)) {
+        a.verb = cmd == "region" ? Verb::Region : Verb::Pixels;
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
             return {bad, {}};
@@ -248,6 +248,12 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* px = std::get_if<PixelInfo>(&r.data))
+        return prefix + " frame=" + std::to_string(px->frame) +
+               " view=" + std::string(views[size_t(px->view)]) + " terrain=" + px->terrain +
+               " size=" + std::to_string(px->width) + "x" + std::to_string(px->height) +
+               " min=" + vec(px->minimum) + " mean=" + vec(px->mean) + " max=" + vec(px->maximum) +
+               "\n";
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
                " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";
@@ -268,7 +274,7 @@ std::string format(const Result& r) {
         return line + "\n";
     }
     if (auto* v = std::get_if<ViewInfo>(&r.data)) {
-        return prefix + " view=" + std::string(views[size_t(v->view)]) +
+        return prefix + " view=" + std::string(views[size_t(v->view)]) + " terrain=" + v->terrain +
                " viewport=" + std::to_string(v->width) + "x" + std::to_string(v->height) +
                " bloom=" + std::to_string(v->bloom) + " ssr=" + std::to_string(v->ssr) +
                " dof=" + std::to_string(v->dof) + " blur=" + std::to_string(v->blur) +

@@ -1,0 +1,65 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Command-line to wire-format checks. The socket harness tests delivery."""
+import contextlib
+import io
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import editor_tcp
+
+
+class EditorClientTests(unittest.TestCase):
+    def invoke(self, args, expected):
+        with patch.object(editor_tcp, "Client") as start, \
+                patch.object(sys, "argv", ["editor_tcp.py", "1234", *args.split()]), \
+                patch.dict(os.environ, TOURMALINE_EDITOR_TCP_TOKEN="a" * 64), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            client = start.return_value.__enter__.return_value
+            client.request.return_value = expected[:2] + " ok reply"
+            self.assertEqual(editor_tcp.main(), 0)
+            start.assert_called_once_with(1234)
+            client.request.assert_called_once_with(expected)
+            if expected.startswith("v1 "):
+                client.authenticate.assert_not_called()
+            else:
+                client.authenticate.assert_called_once_with("a" * 64)
+            self.assertNotIn("a" * 64, output.getvalue())
+
+    def test_commands(self):
+        for command, wire in (
+            ("status", "v1 editor.status"),
+            ("state", "v2 state"),
+            ("tool 3 sculpt", "v2 tool 3 sculpt"),
+            ("stroke 3 --type dab .3 .51", "v2 stroke 3 dab 0.3 0.51"),
+            ("paint 3 --type lower -415 -8801 -375 -8801",
+             "v2 paint 3 lower -415.0 -8801.0 -375.0 -8801.0"),
+            ("undo 3 scatter", "v2 undo 3 scatter"),
+            ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
+            ("view 3", "v2 view 3"),
+            ("view 3 matcap", "v2 view 3 matcap"),
+            ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),
+            ("trace 3 1 2 3 0 -1 0", "v2 trace 3 1.0 2.0 3.0 0.0 -1.0 0.0"),
+            ("region 3 0 0 1 1", "v2 region 3 0.0 0.0 1.0 1.0"),
+            ("pixels 3 0 0 1 1", "v2 pixels 3 0.0 0.0 1.0 1.0"),
+            ("asset 3 tree --cursor 4", "v2 asset 3 4 tree"),
+        ):
+            with self.subTest(command=command):
+                self.invoke(command, wire)
+
+    def test_no_retry_after_disconnect(self):
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            sock.makefile.return_value.readline.return_value = b""
+            with editor_tcp.Client(1234) as client:
+                with self.assertRaises(OSError):
+                    client.request("v2 undo 3")
+            sock.sendall.assert_called_once_with(b"v2 undo 3\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

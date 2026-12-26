@@ -1575,6 +1575,8 @@ if(Python3_FOUND)
     add_test(NAME editor_tcp_loopback_tests COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/editor_tcp_loopback.py" "$<TARGET_FILE:EditorTcpTests>")
     set_tests_properties(editor_tcp_loopback_tests PROPERTIES TIMEOUT 30)
+    add_test(NAME editor_tcp_cli_tests COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_editor_tcp_cli.py")
     add_test(NAME shader_variant_manifest_tests
         COMMAND ${Python3_EXECUTABLE} tools/tests/test_shader_variant_manifest.py)
     set_tests_properties(shader_variant_manifest_tests PROPERTIES

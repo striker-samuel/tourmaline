@@ -2540,6 +2540,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         }
 
         if (legacyImageLane) {
+            if (m_tcpActions && liveVp != 0)
+                m_tcpPreview = {m_legacyStageImage,
+                                extent,
+                                m_viewports[0].rect,
+                                m_viewports[0].viewMode,
+                                m_tcpScene};
             // The UI pass samples this physical image through an ImGui
             // descriptor. The read hint is the explicit color-write ->
             // shader-read layout/visibility handoff within this graph.
@@ -2609,6 +2615,8 @@ bool EditorApp::EnsureLegacyStageTarget(smvk::Extent2D extent) {
     ci.extent = {extent.width, extent.height, 1};
     ci.format = format;
     ci.usage = smvk::ImageUsage::ColorAttachment | smvk::ImageUsage::Sampled;
+    if (m_tcpActions)
+        ci.usage = ci.usage | smvk::ImageUsage::TransferSrc;
     ci.mipLevels = 1;
     ci.arrayLayers = 1;
     ci.name = "editorLegacyStage";
@@ -2855,6 +2863,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
                           : matCap ? View::MatCap
                           : unlit  ? View::Albedo
                                    : View::Material;
+        m_previewTerrainView = view;
         m_wysiwyg->SetTerrainChannelView(view, m_matCap);
     }
     if (m_wysiwygGiReloadPending && !m_bakeRunning && m_wysiwyg) {
@@ -3125,6 +3134,15 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.layer = tour::LayerRect::Full();
     m_wysiwyg->RenderLayerInto(ef);
     m_renderedInlineView = m_wysiwyg->InlineTargetView();
+    if (m_tcpActions && LiveViewViewport() == 0 && m_wysiwygWorld == m_world.get() &&
+        !m_renderedInlineView.empty()) {
+        const auto size = m_wysiwyg->InlineTargetExtent();
+        m_tcpPreview = {m_wysiwyg->InlineTargetImage(),
+                        size,
+                        {0, 0, float(size.width), float(size.height)},
+                        m_viewports[0].viewMode,
+                        m_tcpScene};
+    }
     // Optional pixel oracle for the isolated replay only. Never read back
     // in the timed path. The first gesture on each tool has ample settle
     // frames between edit, undo and redo for GPU publication.

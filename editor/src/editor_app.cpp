@@ -2028,6 +2028,8 @@ void EditorApp::FrameAll() {
 }
 
 void EditorApp::DrawFrame() {
+    if (m_tcpActions)
+        m_tcpPreview = {};
     brush_trace::Frame brushFrame(m_frameCounter);
     // Optick: the editor frame's own orchestration split (update /
     // acquire / render / present / boundary wait / job pump) — the host

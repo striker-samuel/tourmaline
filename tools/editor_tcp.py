@@ -51,9 +51,9 @@ def main():
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
     nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
-    counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "region": 4}
+    counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "region": 4, "pixels": 4}
     for name in (*nodes, "clear", "tool", "stroke", "paint", "undo", "redo", "view", "asset",
-                 "ray", "trace", "region"):
+                 "ray", "trace", "region", "pixels"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name in nodes:

@@ -15,11 +15,15 @@ exact port. A conflict fails startup.
 
 For actions, pass `--editor-tcp-actions` as well. In PowerShell, generate
 a fresh 32-byte key in the parent and share it only with the intended
-Editor and client. Run from the repository root with your own paths.
+Editor and client. From the repository root, set `$editor`, `$project`,
+`$scene` and `$log` to absolute paths for the executable, project folder,
+terrain scene and a new log file. Replace the sample port, scene generation
+and node ID with values from that session.
 
 ```powershell
 $env:TOURMALINE_EDITOR_TCP_TOKEN = python -c "import secrets; print(secrets.token_hex(32))"
-Start-Process -FilePath $editor -WorkingDirectory (Split-Path -Parent $editor) -ArgumentList @('--project', $project, '--editor-tcp', '0', '--editor-tcp-actions') -RedirectStandardError $log
+$options = '--project "{0}" --scene "{1}" --editor-tcp 0 --editor-tcp-actions' -f $project, $scene
+Start-Process -FilePath $editor -WorkingDirectory (Split-Path -Parent $editor) -ArgumentList $options -RedirectStandardError $log
 # Use the actual announced port from $log. Read the scene generation from state.
 python tools/editor_tcp.py 49321 status
 python tools/editor_tcp.py 49321 state
@@ -57,7 +61,8 @@ The dirty bit covers the tour, and the count covers node selections.
 Send `v2 auth <64 lowercase hex digits>` once per connection and require
 `v2 ok authenticated`. A failed attempt clears authorization. Prefix each
 command below with `v2 `. Get the current generation from `state` before
-editing. A scene replacement invalidates earlier generations. Node IDs are
+editing. In the tables, `S` is this generation and `N` is a node ID.
+A scene replacement invalidates earlier generations. Node IDs are
 live editor slots and can change on structural edits.
 
 | Command | Behavior |
@@ -87,6 +92,7 @@ overrides without changing the preset.
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
+| `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
 | `asset S CURSOR TERM` | Scan up to 128 project registry rows for one literal path or kind substring or exact GUID. Use a single printable ASCII token of up to 64 bytes or `*` for all. |
@@ -97,6 +103,21 @@ without retained geometry uses its bounds. The samples do not test texture
 alpha, procedural GPU vegetation or the final depth buffer. Thin objects
 can fall between rays. Use `region` for orientation and individual rays for
 precise targeting.
+
+Use `pixels` for image checks on demand. It reads the 8-bit RGB output
+before ImGui composition. Values are stored display codes in [0,255].
+Both `view` and `pixels` report the rendered `terrain` layer. During world
+channel painting the ecotope, density or coverage overlay takes precedence
+over albedo or MatCap. Switch to `tool S select` to see the base layer.
+A view change can report `pending` until the next render. A debug viewport
+that omits live terrain reports `none`.
+The normalized rectangle refers to the same viewport as `region`. A live
+viewport can render at a lower resolution than its UI rectangle. Docked
+debug views can include gizmos. The query requires a freshly rendered
+offscreen target, so direct swapchain views can return `no_preview`.
+Allow a few frames after a view or resolution change. The diagnostic
+synchronizes one full target readback, up to 16 megapixels. Exclude these
+requests from frame-time benchmarks.
 
 Start asset searches at cursor zero. Repeat with the returned `next` while
 nonzero, including when a scan returns `guid=none`. Use the GUID for identity.

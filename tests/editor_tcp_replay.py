@@ -55,11 +55,13 @@ def verify(client, token, counts, args):
                 expect(f"{verb} {scene}", **{field: value})
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
 
-
     # Queries are direct, with no synthetic camera or selection manipulation.
     settings = expect(f"view {scene}", view="matcap")
     assert all(key in settings for key in ("viewport", "ssr", "ao", "aa", "tonemap"))
     print("Scene settings", settings, flush=True)
+    assert settings["terrain"] in ("ecotope", "density", "coverage")
+    overlay = expect(f"pixels {scene} .25 .25 .75 .75", terrain=settings["terrain"])
+    expect(f"tool {scene} select")
     expect(f"view {scene} unlit", view="unlit")
     center = expect(f"ray {scene} .5 .5")
     start = time.perf_counter()
@@ -67,7 +69,19 @@ def verify(client, token, counts, args):
     hits = region["hits"].split(",")
     assert len(hits) == 9 and hits[4] == center["hit"], (center, hits)
     print("Region", hits, "round trip ms", round((time.perf_counter() - start)*1000, 2), flush=True)
-    expect(f"view {scene} matcap", view="matcap")
+    means = {}
+    for mode, layer in (("unlit", "albedo"), ("lods", "none"), ("matcap", "matcap")):
+        expect(f"view {scene} {mode}", view=mode)
+        # Allow the editor to settle its render extent on a mode change.
+        for _ in range(4):
+            expect("state")
+        sample = expect(f"pixels {scene} .25 .25 .75 .75", view=mode, terrain=layer)
+        means[mode] = sample["mean"]
+        for lo, mean, hi in zip(*(map(float, sample[key].split(","))
+                                  for key in ("min", "mean", "max")), strict=True):
+            assert 0 <= lo <= mean <= hi <= 255
+        print("Pixels", sample, flush=True)
+    assert len({means["unlit"], means["matcap"], overlay["mean"]}) == 3
     if args.paint:
         x, z = args.paint[:2]
         hit = expect(f"trace {scene} {x} 50000 {z} 0 -1 0")

@@ -44,6 +44,7 @@ enum class Verb {
     Ray,
     Trace,
     Region,
+    Pixels,
     Asset,
     View
 };
@@ -105,6 +106,14 @@ struct ViewInfo {
     int ao, aa;
     uint32_t tonemap;
     float exposureEv;
+    const char* terrain = "none"; // static layer labels only
+};
+struct PixelInfo {
+    View view;
+    uint64_t frame;
+    uint32_t width, height;
+    Triple minimum, mean, maximum;
+    const char* terrain = "none";
 };
 struct AssetInfo {
     int64_t next = 0;
@@ -122,7 +131,8 @@ struct Result {
     size_t selected = 0, undo = 0, redo = 0;
     size_t heights = 0, stamps = 0, masks = 0;
     bool tourDirty = false;
-    std::variant<std::monostate, TransformInfo, RayInfo, RegionInfo, ViewInfo, AssetInfo> data{};
+    std::variant<std::monostate, TransformInfo, RayInfo, RegionInfo, ViewInfo, PixelInfo, AssetInfo>
+        data{};
 };
 
 // One worker, one bounded action slot. Only the editor thread calls this

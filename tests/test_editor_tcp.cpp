@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_tcp_pixels.h"
 #include "editor_tcp_protocol.h"
 #include <atomic>
 #include <cassert>
@@ -87,6 +88,8 @@ void protocol() {
     assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
     assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
+    assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
+    assert(!action("v2 pixels 1 0 0 2 1").action);
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
@@ -108,6 +111,24 @@ void protocol() {
     assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
 }
 
+void pixels() {
+    // The white border and alpha are outside the three requested channels.
+    std::array<uint8_t, 4 * 3 * 4> data;
+    data.fill(255);
+    constexpr uint8_t row[]{1, 2, 3, 255, 4, 5, 6, 0};
+    std::copy_n(row, 8, data.begin() + 20);
+    Action a;
+    a.points = {0, 0, 1, 1};
+    PixelInfo info{};
+    assert(summarizePixels(info, data, true, 4, 3, {1, 1, 2, 1}, a));
+    assert(info.width == 2 && info.height == 1 && info.minimum == Triple({3, 2, 1}) &&
+           info.maximum == Triple({6, 5, 4}) && info.mean == Triple({4.5f, 3.5f, 2.5f}));
+    a.points = {.5f, 0, 1, 1};
+    assert(summarizePixels(info, data, false, 4, 3, {1, 1, 2, 1}, a));
+    assert(info.width == 1 && info.mean == Triple({4, 5, 6}));
+    assert(!summarizePixels(info, data, false, 4, 4, {1, 1, 2, 1}, a));
+    assert(!summarizePixels(info, data, false, 4, 3, {4, 0, 2, 1}, a));
+}
 void queries() {
     Result r{.scene = UINT64_MAX};
     auto& asset = r.data.emplace<AssetInfo>();
@@ -273,6 +294,7 @@ int main(int argc, char** argv) {
     }
     protocol();
     queries();
+    pixels();
     framing();
     actions();
     lifetime();

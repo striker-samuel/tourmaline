@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_tcp_pixels.h"
 #include "editor_transform_trs.h"
+#include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <algorithm>
 #include <cmath>
@@ -113,6 +115,57 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     }
     const auto& vp = m_viewports[0];
     const auto& rect = vp.rect;
+    const auto renderedTerrain = [&]() -> const char* {
+        if (m_tcpPreview.image.empty() || m_tcpPreview.scene != m_tcpScene ||
+            m_tcpPreview.mode != vp.viewMode)
+            return "pending";
+        if (!m_landscape.loaded() || LiveViewViewport() != 0)
+            return "none";
+        using Layer = tour::TerrainChannelView;
+        switch (m_previewTerrainView) {
+        case Layer::Material:
+            return "material";
+        case Layer::Ecotope:
+            return "ecotope";
+        case Layer::Density:
+            return "density";
+        case Layer::Coverage:
+            return "coverage";
+        case Layer::Albedo:
+            return "albedo";
+        case Layer::MatCap:
+            return "matcap";
+        }
+        return "none";
+    };
+    if (a.verb == Verb::Pixels) {
+        // Explicit diagnostic only. This synchronizes a full offscreen
+        // readback. Geometry queries and polling never enter this path.
+        const auto& src = m_tcpPreview;
+        if (src.image.empty() || !m_context || src.scene != m_tcpScene || src.mode != vp.viewMode)
+            return {"no_preview"};
+        const auto format = m_swapchain->GetSurfaceFormat();
+        const bool bgra = format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
+        const bool rgba = format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;
+        if (!bgra && !rgba)
+            return {"unsupported_format"};
+        const uint64_t count = uint64_t(src.extent.width) * src.extent.height;
+        if (!count || count > 16 * 1024 * 1024)
+            return {"unsupported_extent"};
+        std::vector<uint8_t> bytes(size_t(count) * 4);
+        if (!m_context->DownloadDataFromImage(
+                src.image, smvk::ImageLayout::ShaderReadOnlyOptimal, bytes.data(), bytes.size()))
+            return {"readback_failed"};
+        auto& info = result.data.emplace<tcp::PixelInfo>();
+        info.view = viewName(src.mode);
+        info.terrain = renderedTerrain();
+        info.frame = m_frameCounter;
+        const auto& v = src.viewport;
+        if (!tcp::summarizePixels(
+                info, bytes, bgra, src.extent.width, src.extent.height, {v.x, v.y, v.w, v.h}, a))
+            return {"empty_region"};
+        return result;
+    }
     if (a.verb == Verb::View) {
         // Most keyboard commands address the hovered view. Script coordinates
         // always refer to the primary view, without changing user focus.
@@ -175,7 +228,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                     look.aoMode,
                                     look.aaMode,
                                     look.tonemapMode,
-                                    look.exposureEvBias};
+                                    look.exposureEvBias,
+                                    renderedTerrain()};
         return result;
     }
 
