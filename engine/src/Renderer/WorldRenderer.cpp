@@ -4147,6 +4147,11 @@ void WorldRenderer::onDetach() {
         m_terrain.DestroyShaders();
         m_terrainGeometry = {};
     }
+    for (auto& hz : m_mirrorHiz) {
+        if (!hz.logical.empty())
+            m_rendergraph->FreeBuffer(hz.logical);
+        hz = {};
+    }
     if (!m_gpuPlacementViewLogical.empty())
         m_rendergraph->FreeBuffer(m_gpuPlacementViewLogical);
     m_gpuPlacementViewLogical = {};
@@ -12813,18 +12818,23 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
     // Close the timestamp pair on that path as well.
     struct CaptureTimer {
         smvk::CommandBuffer& cmd;
+        bool active;
         ~CaptureTimer() {
-            cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, false);
+            if (active)
+                cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, false);
         }
-    } timer{cmd};
-    cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, true);
+    };
     const auto& f = fc.rg->FrameData().Get<PlanarCaptureFrame>(pd.frameSlot);
+    CaptureTimer timer{cmd, !f.placementsOnly};
+    if (timer.active)
+        cmd.WriteStageTimestamp(smvk::kGpuStagePlanarCapture, true);
     if (!self->m_world)
         return;
     uint32_t draws = 0;
     auto& planar = self->m_viewportResources.planarReflections;
-    if (self->m_passes.terrain && self->m_terrainEnabled && self->m_terrain.valid &&
-        planar.terrainNearProgram.shaderCount == 2 && planar.terrainFarProgram.shaderCount == 2) {
+    if (!f.placementsOnly && self->m_passes.terrain && self->m_terrainEnabled &&
+        self->m_terrain.valid && planar.terrainNearProgram.shaderCount == 2 &&
+        planar.terrainFarProgram.shaderCount == 2) {
         tour::TerrainGeometry reflected;
         // The automatic water mirror can see mountains beyond the mesh
         // budget. Keep the resident roots to the view limit. An explicit
@@ -12880,7 +12890,7 @@ void WorldRenderer::RecordPlanarCapture(smvk::CommandBuffer& cmd,
                                      f.pc.mainRenderView,
                                      binding.mirrorSlice);
     }
-    if (draws >= f.maxDraws)
+    if (f.placementsOnly || draws >= f.maxDraws)
         return;
 
     // World mesh indices are per node. Copies of the same rock share
@@ -15580,7 +15590,8 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
             if (timer.valid &&
                 (timer.name.starts_with("Placement") || timer.name.starts_with("Canopy") ||
                  timer.name.starts_with("ShadowCascade") || timer.name == "Main" ||
-                 timer.name == "PlanarReflectionCapture"))
+                 timer.name == "PlanarReflectionCapture" || timer.name == "PlanarCanopy" ||
+                 timer.name == "MirrorHiz"))
                 std::fprintf(stderr,
                              "[CanopyProfile] %llu %s %.6f ms\n",
                              (unsigned long long)m_frameCounter,
@@ -15603,6 +15614,11 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
                 s_benchStageMs[s] += m_stageGpuMs[s];
             }
         }
+        // The split mirror has independent render passes, separated by
+        // shadow and camera work. A single timestamp range would include it.
+        for (const auto& timer : m_swapchain->GetRetiredGpuTimings().passes)
+            if (timer.valid && (timer.name == "PlanarCanopy" || timer.name == "MirrorHiz"))
+                s_benchStageMs[smvk::kGpuStagePlanarCapture] += timer.milliseconds;
         ++s_benchStageFrames;
     }
     // Benchmark split report (once, alongside the host's [perf] avg
@@ -22607,8 +22623,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                 m_rendergraph->AddExternalBuffer(m_renderViews.Buffer(), "GpuPlacementRenderViews");
         if (!m_gpuPlacementViewLogical.empty()) {
             binding.ready = m_gpuPlacementReady = true;
-            if (binding.runtime->canopy)
-                binding.runtime->ResolveRoots(
+            auto& rt = *binding.runtime;
+            if (rt.batchCanopy && m_headlessPins.canopyCpuCull) {
+                const bool sun = rt.castDirectionalShadows && m_passes.directionalShadows &&
+                                 cascadeViewBase != smvk::RenderViewSet::kInvalidIndex;
+                const bool mirror = rt.reflectWater && waterMirror && internalPlanarCapture;
+                rt.PlanCanopyViews(m_renderViews,
+                                   mainRenderView,
+                                   cascadeViewBase,
+                                   sun ? NUM_CASCADES : 0u,
+                                   mirror ? planarView : UINT32_MAX,
+                                   m_frameCounter % 60 == 0 ? m_frameCounter : 0);
+            }
+            if (rt.canopy)
+                rt.ResolveRoots(
                     *m_context,
                     *m_rendergraph,
                     fb.frameIndex,
@@ -23132,6 +23160,89 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // can still cast into the valley. Keep the same alive and distance
     // filters, but cull independently against each actual light frustum.
     static_assert(NUM_CASCADES <= tour::PlacementWorldRuntime::kShadowCascades);
+    const auto recordPlanar = [&](bool opaqueOnly, bool placementsOnly) {
+        auto& planar = m_viewportResources.planarReflections;
+        auto& pass =
+            m_rendergraph->AddPass(placementsOnly ? "PlanarCanopy" : "PlanarReflectionCapture");
+        pass.SetOffset(0, 0)
+            .SetExtent(planarExtent)
+            .SetColor({planar.internalColor.logicalView},
+                      placementsOnly ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
+                      smvk::AttachmentStoreOp::Store,
+                      smvk::ClearColor(0, 0, 0, 0))
+            .SetDepth(planar.internalDepth.logicalView,
+                      placementsOnly ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
+                      opaqueOnly ? smvk::AttachmentStoreOp::Store
+                                 : smvk::AttachmentStoreOp::DontCare,
+                      smvk::ClearDepthStencil(0, 0));
+        auto& f = m_rendergraph->PassFrameData<PlanarCaptureFrame>(pass);
+        f.placementFlight = fb.frameIndex;
+        f.reflectPlacement = false;
+        f.placementsOnly = placementsOnly;
+        for (auto& binding : PlacementLayers())
+            if (!opaqueOnly && binding.mirrorSlice != UINT32_MAX) {
+                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
+                f.reflectPlacement = true;
+            }
+        f.pc = pc;
+        // Mirrored placements cannot use the main camera's deferred-shadow lists.
+        f.pc.fpLightCount = 0;
+        f.pc.mainRenderView = planarView;
+        f.pc.renderViewIndex = planarView;
+        f.cullView = m_renderViews.Get(planarView);
+        f.eye = planarEye;
+        f.maxDistance = planarSettings->maxDistance;
+        f.maxDraws = planarSettings->maxDraws;
+        f.includeMasked = planarSettings->includeMasked;
+        pass.SetRecordFn(&WorldRenderer::RecordPlanarCapture, this);
+    };
+    // Build the mirror's own current-frame depth before testing its canopy.
+    // The main and sun matrices cannot query this pyramid. Keep the original
+    // single capture on unsupported configurations or allocation failure.
+    auto& mirrorHz = m_mirrorHiz[fb.frameIndex];
+    const auto& mirrorDepth = m_viewportResources.planarReflections.internalDepth;
+    uint32_t mirrorInfo = 0;
+    uint64_t mirrorAddress = 0;
+    bool mirrorCanopy = false;
+    for (auto& binding : PlacementLayers())
+        mirrorCanopy |=
+            binding.ready && binding.runtime->batchCanopy && binding.runtime->reflectWater;
+    if (mirrorCanopy && waterMirror && internalPlanarCapture && hizOcclusion &&
+        mirrorDepth.bindlessIndex != UINT32_MAX &&
+        tour::HzbTotalFloats(planarExtent.width, planarExtent.height) <=
+            tour::kHizShaderMaxFloats &&
+        tour::EnsureHizShaders(m_gfxRenderer.gfx, *m_context)) {
+        const auto w = planarExtent.width, h = planarExtent.height;
+        if (mirrorHz.width != w || mirrorHz.height != h || !mirrorHz.mipCount)
+            (void)tour::RebuildHizSlice(*m_context, *m_rendergraph, mirrorHz, w, h, "mirror hiz");
+        mirrorAddress = tour::HizAddress(mirrorHz, *m_context);
+        if (mirrorAddress && !mirrorHz.logical.empty())
+            mirrorInfo = tour::PlacementHizInfo(w, h, mirrorHz.mipCount);
+        if (mirrorInfo) {
+            recordPlanar(true, false);
+            for (uint32_t m = 0; m < mirrorHz.mipCount; ++m) {
+                auto& pass = tour::AddHizMipPass(
+                    *m_rendergraph, mirrorHz, m, mirrorDepth.logicalView, "MirrorHiz");
+                auto& push = m_rendergraph->PassFrameData<tour::HzbPush>(pass);
+                if (!tour::MakeHizMipPush(
+                        mirrorHz, mirrorAddress, m, mirrorDepth.bindlessIndex, push))
+                    throw std::runtime_error("invalid mirror Hi-Z layout");
+                pass.SetRecordFn(
+                    [](smvk::CommandBuffer& cmd,
+                       const smvk::FrameContext& frame,
+                       const smvk::PassData& data) {
+                        const auto& params =
+                            frame.rg->FrameData().Get<tour::HzbPush>(data.frameSlot);
+                        auto* renderer = const_cast<WorldRenderer*>(
+                            static_cast<const WorldRenderer*>(data.config));
+                        cmd.BindComputePipeline(renderer->m_gfxRenderer.gfx.hizProgram);
+                        cmd.PushConstants(0, sizeof(params), &params, smvk::ShaderStage::Compute);
+                        cmd.Dispatch((params.dstWidth + 7) / 8, (params.dstHeight + 7) / 8, 1);
+                    },
+                    this);
+            }
+        }
+    }
     bool placementCasters = false;
     for (auto& binding : PlacementLayers()) {
         binding.casts = false;
@@ -23152,7 +23263,11 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     cascades,
                                     m_cameraPositioner.cameraPosition_,
                                     mirror ? planarView : UINT32_MAX,
-                                    m_headlessPins.placementDiag ? m_frameCounter : 0)) {
+                                    m_headlessPins.placementDiag ? m_frameCounter : 0,
+                                    mirrorHz.logical,
+                                    mirrorAddress,
+                                    mirrorInfo,
+                                    planarEye)) {
             binding.casts = cascades > 0;
             binding.mirrorSlice = mirror ? cascades : UINT32_MAX;
             placementCasters |= binding.casts;
@@ -25263,41 +25378,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const size_t mainInputCount = m_viewportResources.spotShadows.Valid() ? 2 : 1;
     if (mainInputCount == 2)
         mainInputs[1] = m_viewportResources.spotShadows.logicalView;
-    const auto recordPlanar = [&]() {
-        auto& planar = m_viewportResources.planarReflections;
-        auto& pass = m_rendergraph->AddPass("PlanarReflectionCapture");
-        pass.SetOffset(0, 0)
-            .SetExtent(planarExtent)
-            .SetColor({planar.internalColor.logicalView},
-                      smvk::AttachmentLoadOp::Clear,
-                      smvk::AttachmentStoreOp::Store,
-                      smvk::ClearColor(0, 0, 0, 0))
-            .SetDepth(planar.internalDepth.logicalView,
-                      smvk::AttachmentLoadOp::Clear,
-                      smvk::AttachmentStoreOp::DontCare,
-                      smvk::ClearDepthStencil(0, 0));
-        auto& f = m_rendergraph->PassFrameData<PlanarCaptureFrame>(pass);
-        f.placementFlight = fb.frameIndex;
-        f.reflectPlacement = false;
-        for (auto& binding : PlacementLayers())
-            if (binding.mirrorSlice != UINT32_MAX) {
-                binding.runtime->HintDraws(pass, m_gpuPlacementViewLogical, fb.frameIndex, true);
-                f.reflectPlacement = true;
-            }
-        f.pc = pc;
-        // Mirrored placements cannot use the main camera's deferred-shadow lists.
-        f.pc.fpLightCount = 0;
-        f.pc.mainRenderView = planarView;
-        f.pc.renderViewIndex = planarView;
-        f.cullView = m_renderViews.Get(planarView);
-        f.eye = planarEye;
-        f.maxDistance = planarSettings->maxDistance;
-        f.maxDraws = planarSettings->maxDraws;
-        f.includeMasked = planarSettings->includeMasked;
-        pass.SetRecordFn(&WorldRenderer::RecordPlanarCapture, this);
-    };
     if (waterMirror && internalPlanarCapture)
-        recordPlanar();
+        recordPlanar(false, mirrorInfo != 0);
 
     const bool gpuBlendOrder =
         m_transparentSubmitMode == tour::TransparentSubmitMode::GpuSorted &&
@@ -26973,7 +27055,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     if (waterMirror)
         internalPlanarCapture.reset();
     else if (internalPlanarCapture)
-        recordPlanar();
+        recordPlanar(false, false);
     const auto& activePlanarCapture =
         m_planarReflectionCapture ? m_planarReflectionCapture : internalPlanarCapture;
 

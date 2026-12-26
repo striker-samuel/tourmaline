@@ -100,6 +100,24 @@ GbufferOutput mainPS(PSIn IN)
     float crownAO = 1.f;
     float spray = -1.f;
 #endif
+    // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
+    // baseColor texel (the SAME tap the lit path's base color does —
+    // the banner's gold is per-texel; the factor alone is a flat gray
+    // that would gray the reflections), A = material key. No baseColor texture =
+    // the factor alone (the flat material color).
+    float3 f0Chroma = saturate(mat.diffuse.rgb);
+    const int baseColorIdx = mat.tex.x;
+    if (baseColorIdx >= 0)
+    {
+        Texture2D baseTex =
+            textures[NonUniformResourceIndex((uint)baseColorIdx)];
+        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
+#ifdef PLACEMENT_GBUFFER
+        if (canopy && !PlacementCrownCovered(mat, baseTexel.a, IN.uv, IN.color, IN.position, IN.cardOffset))
+            discard;
+#endif
+        f0Chroma = saturate(f0Chroma * baseTexel.rgb);
+    }
     const int mrIdx = mat.tex.y;
     if (mrIdx >= 0)
     {
@@ -128,24 +146,6 @@ GbufferOutput mainPS(PSIn IN)
 #endif
     if (FlipMaterialNormal(mat, IN.isFrontFace))
         n = -n; // the lit family's back-face flip (see PSIn)
-    // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
-    // baseColor texel (the SAME tap the lit path's base color does —
-    // the banner's gold is per-texel; the factor alone is a flat gray
-    // that would gray the reflections), A = material key. No baseColor texture =
-    // the factor alone (the flat material color).
-    float3 f0Chroma = saturate(mat.diffuse.rgb);
-    const int baseColorIdx = mat.tex.x;
-    if (baseColorIdx >= 0)
-    {
-        Texture2D baseTex =
-            textures[NonUniformResourceIndex((uint)baseColorIdx)];
-        float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
-#ifdef PLACEMENT_GBUFFER
-        if (canopy && !PlacementCrownCovered(mat, baseTexel.a, IN.uv, IN.color, IN.position, IN.cardOffset))
-            discard;
-#endif
-        f0Chroma = saturate(f0Chroma * baseTexel.rgb);
-    }
 #ifdef PLACEMENT_GBUFFER
     if (snowSolid)
         f0Chroma = PlacementSnowPigment(n, IN.cardOffset, IN.color.g > 3.5f);

@@ -4,6 +4,8 @@
 
 #include <Engine/Placement/placement_ids.h>
 #include <Engine/Placement/placement_terrain.h>
+#include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -21,6 +23,32 @@ struct CanopyConfig {
         return meta.hTileSize / float(meta.hRes) < 1.f ? 4u : 1u;
     }
 };
+
+// Conservatively intersect a padded XZ tile column with all view planes.
+// Selected terrain triangles can extend beyond the harvested samples.
+// Keep the full feasible Y interval here, leaving the tight height test
+// to the GPU after it has resolved the actual roots. A common height is
+// necessary, even though the XZ support point can differ for each plane.
+inline bool CanopyColumnVisible(glm::vec2 center, glm::vec2 half, const glm::vec4 (&planes)[6]) {
+    double low = -std::numeric_limits<double>::infinity(), high = -low;
+    for (const auto& p : planes) {
+        const double x = double(p.x) * center.x, z = double(p.z) * center.y;
+        const double r = std::abs(double(p.x) * half.x) + std::abs(double(p.z) * half.y);
+        const double guard = .1 + 1.e-6 * (std::abs(x) + std::abs(z) + std::abs(p.w) + r);
+        const double support = x + z + p.w + r + guard;
+        if (!std::isfinite(support) || !std::isfinite(p.y))
+            return true;
+        if (p.y > 0)
+            low = std::max(low, -support / p.y);
+        else if (p.y < 0)
+            high = std::min(high, -support / p.y);
+        else if (support < 0)
+            return false;
+        if (low > high)
+            return false;
+    }
+    return true;
+}
 
 // Enumerate the absolute generation grid once, including the same mask
 // halo and global stride lattice as BuildWorldTileDomain. A zero window

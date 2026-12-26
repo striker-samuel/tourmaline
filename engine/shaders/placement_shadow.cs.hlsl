@@ -37,6 +37,9 @@ struct ShadowPush {
     uint64_t verdicts;
     float4 prototypeY[4]; // two min/max pairs per vector
     float minHeightPixels;
+    uint rows;
+    float2 mirrorXZ;
+    float mirrorY;
 #endif
 };
 GPU_PUSH(ShadowPush, pc);
@@ -67,6 +70,8 @@ bool ShadowColumnVisible(uint view, float4 canopyBounds)
 
 #ifdef PLACEMENT_BATCH
 groupshared uint tileVerdict;
+groupshared uint tileInside;
+groupshared uint tileFar;
 groupshared uint tiny;
 struct TileVerdict { uint code, live, tinyCount, pad; };
 struct RootRange { uint low, high; };
@@ -97,6 +102,17 @@ float RootHeight(uint key)
     return asfloat(key ^ ((key & 0x80000000u) ? 0x80000000u : 0xffffffffu));
 }
 
+// Only the camera or mirror can consume their respective depth pyramid.
+bool HasDepth(uint view)
+{
+    return pc.hizInfo && (pc.mirrorView == 0xffffffffu || view == pc.mirrorView);
+}
+
+float3 DepthEye(uint view)
+{
+    return view == pc.mirrorView ? float3(pc.mirrorXZ.x, pc.mirrorY, pc.mirrorXZ.y) : pc.camPos;
+}
+
 // One conservative hull per resident tile, including the paint halo's
 // terrain samples, any displaced roots and all rotated, scaled prototypes.
 // 0 keeps the tile, 1 rejects it by frustum, 2 by current terrain depth.
@@ -116,17 +132,22 @@ uint ClassifyTile(ShadowTile tile, uint view)
     float3 halfSize = float3(tile.canopyBounds.z, (y.y - y.x) * .5f + pc.padding,
                              tile.canopyBounds.w) + .05f;
     if (pc.flags & PLACEMENT_CULL_FRUSTUM) {
+        bool inside = true;
         [unroll] for (uint i = 0; i < 6; ++i) {
             float4 plane = pc.renderViews.Get().views[view].m_viewPlanes[i];
-            if (dot(plane.xyz, center) + plane.w + dot(abs(plane.xyz), halfSize) < 0.f)
+            float d = dot(plane.xyz, center) + plane.w;
+            float radius = dot(abs(plane.xyz), halfSize);
+            if (d + radius < 0.f)
                 return 1;
+            inside = inside && d > radius;
         }
+        tileInside = inside ? 1u : 0u;
     }
-    if (!pc.hizInfo)
+    if (!HasDepth(view))
         return 0;
     GfxHzbCtx ctx;
     ctx.viewProj = pc.renderViews.Get().views[view].m_viewProjectionMatrix;
-    ctx.eye = pc.camPos;
+    ctx.eye = DepthEye(view);
     ctx.width = pc.hizInfo & 0x3fffu;
     ctx.height = (pc.hizInfo >> 14u) & 0x3fffu;
     ctx.mips = pc.hizInfo >> 28u;
@@ -158,9 +179,25 @@ uint ClassifyTile(ShadowTile tile, uint view)
 }
 #endif
 
+uint3 TileDrawBins(PlacementRenderInstance inst)
+{
+#ifdef PLACEMENT_BATCH
+    [branch] if (tileFar) {
+        uint species = pc.protoCount / 3u;
+        return uint3(2u * species + min(inst.prototypeId, species - 1u), 0u, 0u);
+    }
+#endif
+    return PlacementDrawBins(inst, pc.protoCount, pc.flags, pc.camPos);
+}
+
 [numthreads(SHADOW_THREADS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
+#ifdef PLACEMENT_BATCH
+    uint64_t tail = pc.tiles + pc.rows * PLACEMENT_TILE_BYTES;
+    uint task = vk::RawBufferLoad<uint>(tail + (PLACEMENT_BATCH_ROWS + group.x) * 4u);
+    group.xy = uint2(task >> 3u, task & 7u);
+#endif
     ShadowTile tile = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(group.x) * PLACEMENT_TILE_BYTES).Get();
     const float4 canopyBounds = tile.canopyBounds;
     const uint capacity = GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get().capacity;
@@ -170,6 +207,12 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // A rejected slice must still clear all its indirect commands.
 #ifdef PLACEMENT_BATCH
     if (lane == 0) {
+        tileInside = 0;
+        // PlacementDrawBins caps scale at 512/256 and the last transition
+        // ends by (1536 + 255 + 288) * 2 eighth-metres. A separating
+        // horizontal axis suffices regardless of ground correction.
+        tileFar = canopyBounds.z > 0.f &&
+                  any(abs(canopyBounds.xy - pc.camPos.xz) > canopyBounds.zw + 521.f);
         tileVerdict = live ? ClassifyTile(tile, view) : 0;
         tiny = 0;
     }
@@ -182,8 +225,11 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         && !ShadowColumnVisible(view, canopyBounds))
         live = 0;
 #endif
-    for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
-        mask[word] = 0;
+    // Lane i owns the same strided sequence in both loops. Transpose the mask so all
+    // writes to one word come from a single lane, with consecutive lanes
+    // using consecutive banks. No per-tree atomic OR or subgroup assumption.
+    for (uint base = 0; base < live; base += SHADOW_THREADS * 32u)
+        mask[base / 32u + lane] = 0;
     if (lane < PLACEMENT_CROWN_BINS)
         crownTier[lane] = 0;
     for (uint p = lane; p < pc.protoCount; p += SHADOW_THREADS)
@@ -196,10 +242,15 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 continue;
         }
         PlacementRenderInstance inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot];
-        const uint3 draws = PlacementDrawBins(inst, pc.protoCount, pc.flags, pc.camPos);
+        const uint3 draws = TileDrawBins(inst);
         inst.position.y = PlacementRootY(tile.roots, slot, inst.position.y);
         const PlacementProtoRow row = pc.protoTable.Get().rows[draws.x];
-        if (PlacementInstanceVisible(pc.renderViews, view, pc.flags,
+        uint flags = pc.flags;
+#ifdef PLACEMENT_BATCH
+        if (tileInside)
+            flags &= ~PLACEMENT_CULL_FRUSTUM;
+#endif
+        if (PlacementInstanceVisible(pc.renderViews, view, flags,
                                      row, pc.camPos, inst)) {
 #ifdef PLACEMENT_BATCH
             if (BelowHeightThreshold(view, inst)) {
@@ -207,11 +258,12 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                     InterlockedAdd(tiny, 1u);
                 continue;
             }
-            if (pc.hizInfo && row.bounds.w > 0.0f &&
-                PlacementOccluded(pc.renderViews, view, pc.camPos, pc.hizInfo, pc.hiz, row, inst))
+            if (HasDepth(view) && row.bounds.w > 0.0f &&
+                PlacementOccluded(pc.renderViews, view, DepthEye(view), pc.hizInfo, pc.hiz, row, inst))
                 continue;
 #endif
-            InterlockedOr(mask[slot / 32], 1u << (slot % 32));
+            mask[slot / (SHADOW_THREADS * 32u) * SHADOW_THREADS + lane] |=
+                1u << ((slot / SHADOW_THREADS) & 31u);
             if (draws.x < PLACEMENT_CROWN_BINS && (row.seasonal.x || draws.z)) {
                 uint tier = PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye);
                 InterlockedMax(crownTier[draws.x], tier);
@@ -260,11 +312,11 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     for (uint slot = lane; slot < live; slot += SHADOW_THREADS) {
-        if ((mask[slot / 32] & (1u << (slot % 32))) == 0)
+        if ((mask[slot / (SHADOW_THREADS * 32u) * SHADOW_THREADS + lane] &
+             (1u << ((slot / SHADOW_THREADS) & 31u))) == 0)
             continue;
-        const uint3 draws = PlacementDrawBins(
-            GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot],
-            pc.protoCount, pc.flags, pc.camPos);
+        const uint3 draws = TileDrawBins(
+            GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot]);
         uint stride = capacity * ((pc.flags & PLACEMENT_CULL_CANOPY_LODS) != 0u ? 2u : 1u);
         [unroll] for (uint j = 0; j < 2; ++j) {
             if (j == 0 || draws.z) {

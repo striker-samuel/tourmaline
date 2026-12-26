@@ -26,7 +26,10 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint64_t base = pc.outputBase + group.y * pc.viewStride;
     uint64_t src = 0;
     uint mask = 0;
-    if (lane < pc.rows) {
+    // A CPU-rejected view never rewrote its old commands. Never inspect
+    // them, even if another view of this same row survived.
+    uint64_t tail = pc.tiles + pc.rows * PLACEMENT_TILE_BYTES;
+    if (lane < pc.rows && (vk::RawBufferLoad<uint>(tail + lane * 4u) & (1u << group.y))) {
         src = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(lane) * PLACEMENT_TILE_BYTES).Get().indirect;
         for (uint i = start; i < end; ++i) {
             PlacementIndirectCmd cmd = GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + i];

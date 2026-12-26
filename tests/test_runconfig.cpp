@@ -269,6 +269,7 @@ int main() {
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
                               "TOURMALINE_CANOPY_FOG",
+                              "TOURMALINE_CANOPY_CPU_CULL",
                               "TOURMALINE_DOF",
                               "TOURMALINE_DOF_FOCUS",
                               "TOURMALINE_DOF_RANGE",
@@ -383,6 +384,10 @@ int main() {
     }
     UnsetVar("TOURMALINE_TERRAIN_WATER");
     Check(tour::RunConfig::Parse().canopyFog, "terrain.canopy-default");
+    Check(tour::RunConfig::Parse().canopyCpuCull, "canopy.cpu-cull-default");
+    SetVar("TOURMALINE_CANOPY_CPU_CULL", "0");
+    Check(!tour::RunConfig::Parse().canopyCpuCull, "canopy.cpu-cull-off");
+    UnsetVar("TOURMALINE_CANOPY_CPU_CULL");
     SetVar("TOURMALINE_CANOPY_FOG", "0");
     SetVar("TOURMALINE_DOF", "1");
     SetVar("TOURMALINE_DOF_FOCUS", "26");

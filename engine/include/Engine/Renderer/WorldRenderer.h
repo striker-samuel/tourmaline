@@ -5663,10 +5663,12 @@ class WorldRenderer : public IRenderer {
     // no extra targets, shader loads, or rendergraph passes.
     std::optional<smvk::PlanarReflectionCapture> m_planarReflectionCapture;
     std::optional<smvk::PlanarReflectionSettings> m_planarReflectionSettings;
+    tour::HizResources m_mirrorHiz[smvk::limits::MaxFramesInFlight];
     struct PlanarCaptureFrame {
         IRenderer::PushConstants pc{};
         uint32_t placementFlight = 0;
         bool reflectPlacement = false;
+        bool placementsOnly = false;
         smvk::RenderView cullView{};
         glm::vec3 eye{};
         float maxDistance = 0;

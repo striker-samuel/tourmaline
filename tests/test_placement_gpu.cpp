@@ -4544,6 +4544,56 @@ int main(int argc, char** argv) {
             Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
             Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
 
+            // The previous auxiliary table has a populated mirror. This
+            // time the CPU rejects only that slice. Its stale raw commands
+            // must not be packed again, even though the row is still live.
+            smvk::RenderViewSet broad;
+            const auto open =
+                broad.AllocateView(viewProj, {512, 512}, smvk::RenderViewFlagBit_Custom);
+            for (int i = 1; i < 4; ++i)
+                broad.AllocateView(viewProj, {512, 512}, smvk::RenderViewFlagBit_Custom);
+            glm::mat4 outside(1.f);
+            outside[3].x = 10000.f;
+            const auto shut =
+                broad.AllocateView(outside, {512, 512}, smvk::RenderViewFlagBit_Custom);
+            rt->PlanCanopyViews(broad, open, open, 4, shut);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(
+                          rm, g, 0, drawSlabL, rm.GetBufferDeviceAddress(drawSlab), 2, 4, eye, 0),
+                      "gpu.canopy-partial-aux");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& partial = rt->shadowBatches.at(0);
+            rt->CheckPackedDraws(rm, partial, 1, true);
+            uint32_t first[2]{}, second[2]{};
+            Check(partial.tiles.size() == 2 && partial.work.size() == rt->BatchRows + 8 &&
+                      rm.DownloadDataFromBuffer(partial.packed, first, sizeof(first)) &&
+                      rm.DownloadDataFromBuffer(
+                          partial.packed, second, sizeof(second), 4 * partial.viewStride) &&
+                      first[0] && !second[0] && !second[1],
+                  "gpu.canopy-cpu-skips-mirror");
+            Check(rt->pass.instanceBuffers.size() == 1 && rt->pass.countBuffers.size() == 1 &&
+                      rt->pass.TileCountAddress(rm, 1) - rt->pass.TileCountAddress(rm, 0) ==
+                          sizeof(tour::PlacementCountGpu) &&
+                      rt->pass.TileInstancesAddress(rm, 1) - rt->pass.TileInstancesAddress(rm, 0) ==
+                          sizeof(tour::RenderInstance) * rt->maxInstancesPerTile,
+                  "gpu.canopy-shared-page-offsets");
+            rt->PlanCanopyViews(broad, shut, 0, 0, UINT32_MAX);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->RecordCullChain(rm,
+                                    g,
+                                    0,
+                                    drawSlabL,
+                                    rm.GetBufferDeviceAddress(drawSlab),
+                                    1,
+                                    eye,
+                                    tour::kPlacementCullFrustum);
+            });
+            Check(rt->cameraBatches.at(0).tiles.empty(), "gpu.canopy-cpu-empty-camera");
+            for (auto& tile : rt->active)
+                tile.viewMask = UINT32_MAX;
+
             // One projected pixel per world meter, independently of position.
             // Compare the size gate with the actual scattered instance scales.
             smvk::RenderView testView{};
@@ -4614,6 +4664,46 @@ int main(int argc, char** argv) {
             Check(hullProbe(0.f, 0.f, 0, liveCount), "gpu.canopy-hull-sky");
             Check(hullProbe(0.f, .45f, 0, tallCount), "gpu.canopy-projected-height-cutoff");
             Check(hullProbe(.95f, 0.f, 2, 0), "gpu.canopy-hull-behind-ridge");
+            // The same ridge hides both reflected tiles. A sun slice using
+            // an identical projection must still see both tile populations.
+            smvk::RenderView twoViews[2]{testView, testView};
+            twoViews[0].m_renderViewFlags = smvk::RenderViewFlagBit_ShadowCascade;
+            twoViews[1].m_renderViewFlags = smvk::RenderViewFlagBit_Custom;
+            auto pairBuffer =
+                rm.CreateBuffer(sizeof(twoViews), smvk::BufferType_Storage, "aux ridge");
+            auto pairL = rg.AddExternalBuffer(pairBuffer, "aux ridge");
+            rm.UploadDataToBuffer(pairBuffer,
+                                  twoViews,
+                                  sizeof(twoViews),
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                Check(rt->RecordAuxiliaryCulls(rm,
+                                               g,
+                                               0,
+                                               pairL,
+                                               rm.GetBufferDeviceAddress(pairBuffer),
+                                               0,
+                                               1,
+                                               eye,
+                                               1,
+                                               60,
+                                               pyramidL,
+                                               rm.GetBufferDeviceAddress(pyramid),
+                                               tour::PlacementHizInfo(1, 1, 1),
+                                               eye),
+                      "gpu.canopy-mirror-depth");
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto& ridge = rt->shadowBatches[0];
+            rt->CheckPackedDraws(rm, ridge, 60, true);
+            Check(rm.DownloadDataFromBuffer(ridge.packed, first, sizeof(first)) &&
+                      rm.DownloadDataFromBuffer(
+                          ridge.packed, second, sizeof(second), ridge.viewStride) &&
+                      first[0] && !second[0] && !second[1],
+                  "gpu.canopy-mirror-depth-isolated");
+            rg.FreeBuffer(pairL);
             testView.m_viewProjectionMatrix[2].z = 0.f;
             testView.m_viewProjectionMatrix[3].z = 1.f;
             Check(hullProbe(.95f, .45f, 0, liveCount), "gpu.canopy-hull-near-plane-keeps");

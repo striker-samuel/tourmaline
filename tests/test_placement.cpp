@@ -3597,6 +3597,25 @@ void TestTerrainTracks() {
     Check(continuous, "terrain-tracks.profile-phase-survives-split-strokes");
 }
 
+static void TestCanopyColumn() {
+    using namespace tour;
+    glm::vec4 planes[6]{};
+    planes[0] = {1, 0, 0, -11};
+    const glm::vec2 half(10, 5);
+    Check(!CanopyColumnVisible({}, half, planes), "canopy.column-x-outside");
+    Check(CanopyColumnVisible({1, 0}, half, planes), "canopy.column-touch-kept");
+    // No single plane excludes an infinite column, but y >= 100 - x
+    // and y <= 80 + z have no common solution on this tile.
+    planes[0] = {1, 1, 0, -100};
+    planes[1] = {0, -1, 1, 80};
+    Check(!CanopyColumnVisible({}, half, planes), "canopy.column-disjoint-y");
+    Check(CanopyColumnVisible({5, 0}, half, planes), "canopy.column-grazing-corner");
+    planes[1] = {};
+    Check(CanopyColumnVisible({-10000, 0}, half, planes), "canopy.column-open-y");
+    planes[0].y = std::numeric_limits<float>::quiet_NaN();
+    Check(CanopyColumnVisible({}, half, planes), "canopy.column-invalid-plane");
+}
+
 static void TestCanopyAnchor() {
     using namespace tour;
     const auto forest = [](int x, uint32_t mix) {
@@ -3673,6 +3692,7 @@ static void TestCanopyAnchor() {
 }
 
 int main() {
+    TestCanopyColumn();
     TestCanopyAnchor();
     TestTerrainTracks();
     TestSplineProducer();

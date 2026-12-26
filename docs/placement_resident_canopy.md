@@ -1,5 +1,8 @@
 # Resident canopy on Forest Descent
 
+For the subsequent CPU culling, water reflection and streaming changes,
+see [CPU and GPU canopy submission](placement_submission.md).
+
 This continues the [scatter qualification](placement_canopy_qualification.md).
 The timings below include culling, drawing and the rest of each rendered
 frame. All runs used the Forest Descent release from

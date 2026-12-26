@@ -571,7 +571,7 @@ BoundProjection ProjectBound(float4 bound, float4x4 model, GfxHzbCtx ctx)
 // HZB verdict for a projected bound: true = provably fully occluded (the
 // nearest conservative depth sits behind EVERY covered MIN-reduced texel).
 // Empty footprints/ranges keep (callers decide their own keep direction).
-bool BoundHzbOccluded(BoundProjection p, GfxHzbCtx ctx)
+bool BoundHzbOccluded(BoundProjection p, GfxHzbCtx ctx, float mipScale = 1.f)
 {
     const float rectW = max(p.rect.z - p.rect.x, 0.0f);
     const float rectH = max(p.rect.w - p.rect.y, 0.0f);
@@ -584,7 +584,7 @@ bool BoundHzbOccluded(BoundProjection p, GfxHzbCtx ctx)
     // rectangle's longest axis.
     uint level = 0;
     float texel = 1.0f;
-    float rectMax = max(rectW, rectH);
+    float rectMax = max(rectW, rectH) * mipScale;
 
     while (texel < rectMax && level + 1u < ctx.mips)
     {
