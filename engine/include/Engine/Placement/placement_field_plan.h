@@ -27,10 +27,8 @@ class PlacementFieldPlan {
     };
     enum class Error { None, Output, Opcode, Operand, Parameter, Channel };
 
-    // Validate the entire input before pruning. Never retain a previous
-    // successful plan on error. No source pointers survive compilation.
-    Error Compile(const PlacementProgram& program, uint32_t channels) {
-        *this = {};
+    // The CPU and GPU must agree about malformed operands even on dead paths.
+    static Error Validate(const PlacementProgram& program, uint32_t channels) {
         const auto& code = program.instrs;
         if (!program.valid() || code.size() > std::numeric_limits<uint32_t>::max())
             return Error::Output;
@@ -50,6 +48,16 @@ class PlacementFieldPlan {
             }
         }
 
+        return Error::None;
+    }
+
+    // Never retain an old plan on error. No source pointers survive compilation.
+    Error Compile(const PlacementProgram& program, uint32_t channels) {
+        *this = {};
+        const auto error = Validate(program, channels);
+        if (error != Error::None)
+            return error;
+        const auto& code = program.instrs;
         // A nonzero count means the value feeds at least one live use.
         std::vector<size_t> uses(code.size());
         uses[program.acceptIndex] = 1;
@@ -95,16 +103,35 @@ class PlacementFieldPlan {
         return !steps_.empty() && scalars_ <= budget.scalars &&
                steps_.size() <= budget.instructions && uint32_t(mask_) <= budget.externalViews;
     }
-    bool NeedsHeight() const { return height_; }
-    bool NeedsNormal() const { return normal_; }
-    bool NeedsMask() const { return mask_; }
-    uint32_t ScalarCount() const { return scalars_; }
-    uint64_t Seed() const { return seed_; }
-    const std::vector<Step>& Steps() const { return steps_; }
+    bool NeedsHeight() const {
+        return height_;
+    }
+    bool NeedsNormal() const {
+        return normal_;
+    }
+    bool NeedsMask() const {
+        return mask_;
+    }
+    uint32_t ScalarCount() const {
+        return scalars_;
+    }
+    uint64_t Seed() const {
+        return seed_;
+    }
+    const Step* Steps() const {
+        return steps_.data();
+    }
+    size_t StepCount() const {
+        return steps_.size();
+    }
 
   private:
-    static bool UsesA(FieldOp op) { return op >= FieldOp::Add && op <= FieldOp::Invert; }
-    static bool UsesB(FieldOp op) { return op >= FieldOp::Add && op <= FieldOp::Max; }
+    static bool UsesA(FieldOp op) {
+        return op >= FieldOp::Add && op <= FieldOp::Invert;
+    }
+    static bool UsesB(FieldOp op) {
+        return op >= FieldOp::Add && op <= FieldOp::Max;
+    }
 
     std::vector<Step> steps_;
     uint64_t seed_ = 0;

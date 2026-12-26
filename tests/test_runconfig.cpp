@@ -128,8 +128,7 @@ int main() {
         UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_VOLUMETRIC");
         SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
-        Check(!tour::RunConfig::Parse().bistroTerrainZones,
-              "settings.no-zones-outside-bistro");
+        Check(!tour::RunConfig::Parse().bistroTerrainZones, "settings.no-zones-outside-bistro");
         SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
         const auto valley = tour::RunConfig::Parse();
         Check(valley.bistroTerrainZones && valley.volumetric == tour::OnOffPin::On,
@@ -204,6 +203,18 @@ int main() {
         Check(tour::RunConfig::Parse().placementDiag, "settings.placement-diag");
         UnsetVar("TOURMALINE_PLACEMENT_DIAG");
         Check(!tour::RunConfig::Parse().placementDiag, "settings.placement-diag-default-off");
+        using Mode = tour::PlacementFieldMode;
+        for (const auto& [name, mode] : {std::pair{"baseline", Mode::Baseline},
+                                         std::pair{"Schedule", Mode::Schedule},
+                                         std::pair{"direct", Mode::DirectMask},
+                                         std::pair{" combined ", Mode::Combined}}) {
+            SetVar("TOURMALINE_PLACEMENT_FIELDS", name);
+            Check(tour::RunConfig::Parse().placementFields == mode, "settings.placement-fields");
+        }
+        SetVar("TOURMALINE_PLACEMENT_FIELDS", "unknown");
+        Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-invalid");
+        UnsetVar("TOURMALINE_PLACEMENT_FIELDS");
+        Check(!tour::RunConfig::Parse().placementFields, "settings.placement-fields-opt-in");
         Check(run.bistroTerrainShadows, "settings.bistro-casters-default");
         SetVar("TOURMALINE_BISTRO_TERRAIN_SHADOWS", "0");
         Check(!tour::RunConfig::Parse().bistroTerrainShadows, "settings.bistro-casters-off");

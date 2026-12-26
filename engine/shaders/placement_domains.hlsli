@@ -166,8 +166,13 @@ float3 PlacementSampleMesh(PlacementDomainParams prm,
 // including the 1.001 edge clamp.
 float PlacementHfHeight(PlacementDomainParams prm, float x, float z)
 {
+#ifdef PLACEMENT_REPLAY_MATH
+    float gx = PlacementReplayTexel(x, prm.hfOX, prm.hfSX);
+    float gz = PlacementReplayTexel(z, prm.hfOZ, prm.hfSZ);
+#else
     float gx = (x - prm.hfOX) / prm.hfSX;
     float gz = (z - prm.hfOZ) / prm.hfSZ;
+#endif
     gx = clamp(gx, 0.0f, (float)prm.hfW - 1.001f);
     gz = clamp(gz, 0.0f, (float)prm.hfH - 1.001f);
     uint x0 = (uint)gx, z0 = (uint)gz;
@@ -176,8 +181,12 @@ float PlacementHfHeight(PlacementDomainParams prm, float x, float z)
     float h10 = prm.heights.Get().h[z0 * prm.hfW + x0 + 1];
     float h01 = prm.heights.Get().h[(z0 + 1) * prm.hfW + x0];
     float h11 = prm.heights.Get().h[(z0 + 1) * prm.hfW + x0 + 1];
-    return h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz)
+#ifdef PLACEMENT_REPLAY_MATH
+    precise
+#endif
+    float height = h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz)
          + h01 * (1 - fx) * fz + h11 * fx * fz;
+    return height;
 }
 
 float3 PlacementHfNormal(PlacementDomainParams prm, float x, float z)

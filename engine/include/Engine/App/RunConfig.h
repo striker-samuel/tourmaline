@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/Placement/placement_ir.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/water_settings.h>
 #include <Engine/WorldPartition/WeatherState.h>
@@ -248,17 +249,18 @@ struct RunConfig {
     std::optional<worldchannels::WeatherState> weatherProfile;
     std::optional<float> timeOfDay; // fixed local hour unless daySeconds is set
     std::optional<float> daySeconds;
-    std::string dayProbes, nightProbes; // optional cooked GI volume paths
-    std::optional<float> detailRadius;  // metres, camera-centered detail provider
-    bool bistroLiveDetail = false;      // host's opt-in packed Bistro adapter
-    bool placementDiag = false;         // sampled camera bin readback, diagnostic only
-    bool bistroTerrain = false;         // GPU scatter over the 40 km test scene
-    std::string probeSweep;             // offline capture plan for a rendered static world
-    bool forestDescent = false;         // use the cooked course and camera
-    float descentStart = 0.f;           // deterministic seek in simulation seconds
-    bool bistroTerrainShadows = true;   // directional shadows from placed shells
-    bool bistroTerrainZones = false;    // enable cooked ecotope placement
-    bool lodKilled = false;             // LOD=0 pins LOD0
+    std::string dayProbes, nightProbes;                // optional cooked GI volume paths
+    std::optional<float> detailRadius;                 // metres, camera-centered detail provider
+    bool bistroLiveDetail = false;                     // host's opt-in packed Bistro adapter
+    std::optional<PlacementFieldMode> placementFields; // optional launch override
+    bool placementDiag = false;       // sampled camera bin readback, diagnostic only
+    bool bistroTerrain = false;       // GPU scatter over the 40 km test scene
+    std::string probeSweep;           // offline capture plan for a rendered static world
+    bool forestDescent = false;       // use the cooked course and camera
+    float descentStart = 0.f;         // deterministic seek in simulation seconds
+    bool bistroTerrainShadows = true; // directional shadows from placed shells
+    bool bistroTerrainZones = false;  // enable cooked ecotope placement
+    bool lodKilled = false;           // LOD=0 pins LOD0
     bool lodFullKilled = false;
     bool shaderLodKilled = false;
     bool splitKilled = false; // SPLIT=0 legacy prepass flow

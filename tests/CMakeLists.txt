@@ -896,7 +896,10 @@ set_target_properties(PlacementGpuTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
+# A targeted test build must refresh the exact modules it dispatches.
+add_dependencies(PlacementGpuTests EngineScene_shaders)
 add_test(NAME placement_gpu_tests COMMAND PlacementGpuTests)
+set_tests_properties(placement_gpu_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # ProbePremixGpuTests: the DEVICE half of the probe pre-mix module's
 # frame discipline - the rendergraph pool-discipline regression
@@ -1462,6 +1465,7 @@ tourmaline_stage_sdl3(KnightAnimTests)
 tourmaline_stage_sdl3(AssetOpsTests)
 tourmaline_stage_sdl3(WorldEntityTests)
 tourmaline_stage_sdl3(PlacementTests)
+tourmaline_stage_sdl3(PlacementGpuTests)
 tourmaline_stage_sdl3(PlacementEditorTests)
 tourmaline_stage_sdl3(MemoryTests)
 tourmaline_stage_sdl3(PushConstantLayoutTests)

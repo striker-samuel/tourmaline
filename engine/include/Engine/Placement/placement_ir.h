@@ -15,6 +15,9 @@
 
 namespace tour {
 
+// Host-selected heightfield experiment. Baseline keeps the original module.
+enum class PlacementFieldMode { Baseline, Schedule, DirectMask, Combined };
+
 // Keep in sync with placement_field.hlsli (same numeric values).
 enum class FieldOp : uint32_t {
     Const = 0, // params[0] = literal

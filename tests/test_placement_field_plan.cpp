@@ -21,11 +21,16 @@ int main() {
                 OpConst(1)};
     p.acceptIndex = 4;
     assert(plan.Compile(p, 1) == Error::None);
-    assert(plan.Steps().size() == 3 && plan.Steps()[0].source == 2);
+    assert(plan.StepCount() == 3 && plan.Steps()[0].source == 2);
     assert(!plan.NeedsHeight() && !plan.NeedsNormal() && plan.NeedsMask());
     assert(plan.ScalarCount() == 2 && plan.Fits({2, 3, 1}));
     assert(!plan.Fits({1, 3, 1}) && !plan.Fits({2, 2, 1}) && !plan.Fits({2, 3, 0}));
     assert(plan.Compile(p, 0) == Error::Channel && !plan.Fits({}));
+    p.instrs[2].params[0] = .25f;
+    assert(plan.Compile(p, 1) == Error::Channel);
+    p.instrs[2].params[0] = 4294967296.f;
+    assert(plan.Compile(p, UINT32_MAX) == Error::Channel);
+    p.instrs[2].params[0] = 0;
     p.instrs.back() = OpAdd(5, 0);
     assert(plan.Compile(p, 1) == Error::Operand);
     p.instrs.back() = OpConst(std::numeric_limits<float>::infinity());
@@ -51,7 +56,8 @@ int main() {
         p.acceptIndex = rng() % 65;
         assert(plan.Compile(p, 0) == Error::None);
         std::vector<float> scratch(plan.ScalarCount());
-        for (const auto& step : plan.Steps()) {
+        for (size_t k = 0; k < plan.StepCount(); ++k) {
+            const auto& step = plan.Steps()[k];
             const auto& op = step.op;
             const float a = scratch.at(op.a), b = scratch.at(op.b);
             scratch.at(step.dst) = op.op == FieldOp::Const ? op.params[0]
@@ -59,6 +65,6 @@ int main() {
                                                            : a * b;
             assert(scratch[step.dst] == ref[step.source]);
         }
-        assert(plan.Steps().back().source == p.acceptIndex);
+        assert(plan.Steps()[plan.StepCount() - 1].source == p.acceptIndex);
     }
 }

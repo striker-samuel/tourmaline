@@ -3291,6 +3291,8 @@ bool WorldRenderer::onAttach() {
                     return false;
                 const uint32_t flights = m_swapchain->framesInFlight();
                 if (!rt->Valid()) {
+                    if (m_headlessPins.placementFields)
+                        rt->fieldMode = *m_headlessPins.placementFields;
                     rt->reflectWater =
                         m_terrain.waterLevel.has_value() && binding.material != UINT32_MAX;
                     rt->viewBudget = std::max(rt->viewBudget, flights);

@@ -73,6 +73,14 @@ int StrCaseCmp(const char* a, const char* b) {
 }
 #endif
 
+constexpr struct {
+    const char* name;
+    PlacementFieldMode mode;
+} fieldModes[] = {{"baseline", PlacementFieldMode::Baseline},
+                  {"schedule", PlacementFieldMode::Schedule},
+                  {"direct", PlacementFieldMode::DirectMask},
+                  {"combined", PlacementFieldMode::Combined}};
+
 bool IsOnOff(const std::string& s, bool& out) {
     if (s == "1" || StrCaseCmp(s.c_str(), "on") == 0) {
         out = true;
@@ -851,6 +859,17 @@ RunConfig RunConfig::Parse() {
     }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
+    if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
+        const auto mode = Trimmed(v);
+        for (const auto& entry : fieldModes)
+            if (StrCaseCmp(entry.name, mode.c_str()) == 0)
+                c.placementFields = entry.mode;
+        if (!c.placementFields)
+            std::fprintf(stderr,
+                         "[RunConfig] bad TOURMALINE_PLACEMENT_FIELDS "
+                         "(want baseline|schedule|direct|combined): %s\n",
+                         v);
+    }
     c.bistroTerrain = EnvBoolAtoi(Get("TOURMALINE_BISTRO_TERRAIN"));
     if ((v = Get("TOURMALINE_PROBE_SWEEP")) && *v)
         c.probeSweep = v;
@@ -1024,6 +1043,10 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
     if (bistroLiveDetail)
         std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
+    if (placementFields)
+        for (const auto& entry : fieldModes)
+            if (entry.mode == *placementFields)
+                std::fprintf(stderr, " PLACEMENT_FIELDS=%s", entry.name);
     if (bistroTerrain)
         std::fprintf(
             stderr, " BISTRO_TERRAIN=1 BISTRO_TERRAIN_SHADOWS=%d", int(bistroTerrainShadows));
@@ -1232,6 +1255,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_DETAIL_RADIUS",
         "TOURMALINE_BISTRO_LIVE_DETAIL",
         "TOURMALINE_PLACEMENT_DIAG",
+        "TOURMALINE_PLACEMENT_FIELDS",
         "TOURMALINE_BISTRO_TERRAIN",
         "TOURMALINE_BISTRO_TERRAIN_SHADOWS",
         "TOURMALINE_PROBE_SWEEP",

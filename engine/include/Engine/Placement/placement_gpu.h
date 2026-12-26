@@ -17,7 +17,7 @@
 
 #include <glm/glm.hpp>
 
-#include <Engine/Placement/placement_ir.h>
+#include <Engine/Placement/placement_field_plan.h>
 #include <Engine/Placement/placement_point.h>
 
 namespace tour {
@@ -113,47 +113,28 @@ inline bool ValidateProgramForGpu(const PlacementProgram& prog,
                    "(kPlacementMaxFieldInstrs)";
         return false;
     }
-    if (prog.acceptIndex >= prog.instrs.size()) {
+    using Error = PlacementFieldPlan::Error;
+    switch (PlacementFieldPlan::Validate(prog, ecoChannels)) {
+    case Error::None:
+        return true;
+    case Error::Output:
         errorOut = "acceptIndex out of range";
-        return false;
+        break;
+    case Error::Opcode:
+        errorOut = "unsupported opcode (no HLSL evaluator form)";
+        break;
+    case Error::Operand:
+        errorOut = "SSA operand must reference an EARLIER value";
+        break;
+    case Error::Channel:
+        errorOut =
+            "EcotopeMask channel out of range for the layer's mask (or the layer carries no mask)";
+        break;
+    case Error::Parameter:
+        errorOut = "non-finite constant parameter";
+        break;
     }
-    // Ops that READ the SSA operands (the input ops ignore a/b).
-    auto usesA = [](uint32_t op) {
-        return op >= 6 && op <= 14; // Add..Invert
-    };
-    auto usesB = [](uint32_t op) {
-        return op >= 6 && op <= 9; // Add/Mul/Min/Max
-    };
-    for (size_t i = 0; i < prog.instrs.size(); ++i) {
-        const FieldInstr& in = prog.instrs[i];
-        const uint32_t op = static_cast<uint32_t>(in.op);
-        if (op > 17) { // > FieldOp::EcotopeMask
-            errorOut = "unsupported opcode (no HLSL evaluator form)";
-            return false;
-        }
-        if (usesA(op) && in.a >= i) {
-            errorOut = "SSA operand 'a' must reference an EARLIER value";
-            return false;
-        }
-        if (usesB(op) && in.b >= i) {
-            errorOut = "SSA operand 'b' must reference an EARLIER value";
-            return false;
-        }
-        if (op == 17) { // EcotopeMask: params[0] = the paint channel
-            const float chf = in.params[0];
-            if (!(chf >= 0.0f) || chf != std::floor(chf) || (uint32_t)chf >= ecoChannels) {
-                errorOut = "EcotopeMask channel out of range for the "
-                           "layer's mask (or the layer carries no mask)";
-                return false;
-            }
-        }
-        for (int k = 0; k < 4; ++k)
-            if (!std::isfinite(in.params[k])) {
-                errorOut = "non-finite constant parameter";
-                return false;
-            }
-    }
-    return true;
+    return false;
 }
 
 // True when the program is GPU-evaluable (ValidateProgramForGpu with a
@@ -227,6 +208,8 @@ inline constexpr const char* kPlacementMeshTileCsPath =
     "content/shaders/placement_mesh_tile.cs.hlsl.spv";
 inline constexpr const char* kPlacementHfTileCsPath =
     "content/shaders/placement_hf_tile.cs.hlsl.spv";
+inline constexpr const char* kPlacementHfFieldsCsPath =
+    "content/shaders/placement_hf_fields.cs.hlsl.spv";
 inline constexpr const char* kPlacementPointTileCsPath =
     "content/shaders/placement_point_tile.cs.hlsl.spv";
 inline constexpr const char* kPlacementConBuildCsPath =
@@ -367,7 +350,7 @@ struct PlacementScatterPush {
     uint64_t crownHeights = 0;
     float crownTops[8]{}; // mesh-space top relative to the placement pivot
 };
-static_assert(sizeof(PlacementScatterPush) == 104 &&
+static_assert(sizeof(PlacementScatterPush) == 104 && offsetof(PlacementScatterPush, flags) == 60 &&
                   offsetof(PlacementScatterPush, crownHeights) == 64 &&
                   offsetof(PlacementScatterPush, crownTops) == 72,
               "PlacementScatterPush moved — update scatter kernels");

@@ -1,9 +1,14 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "../engine/shaders/placement_shared.hlsl.h"
 #include <Engine/Placement/placement_replay.h>
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <random>
 
 namespace {
 void Check(bool ok, const char* label) {
@@ -60,35 +65,94 @@ static void TestPlacementReplay() {
     Check(!PlacementReplay::Capture(layer, tile), "replay.reject-invalid");
     auto rows = reference.instances;
     std::reverse(rows.begin(), rows.end());
-    Check(copy.EncodeReadback(rows, 0) == reference.bytes, "replay.permutation");
-    Check(!copy.EncodeReadback(rows, 1), "replay.refuse-overflow");
+    Check(copy.EncodeReadback(rows.data(), rows.size(), 0) == reference.bytes,
+          "replay.permutation");
+    Check(!copy.EncodeReadback(rows.data(), rows.size(), 1), "replay.refuse-overflow");
     if (rows.empty())
         return;
+    Check(!copy.EncodeReadback(nullptr, 1, 0), "replay.null-buffer");
+    auto bad = rows.front();
+    bad.customB = layer.config.candidatesPerTile;
+    Check(!copy.EncodeReadback(&bad, 1, 0), "replay.candidate-bounds");
+    bad = rows.front();
+    bad.prototypeId = 2;
+    Check(!copy.EncodeReadback(&bad, 1, 0), "replay.prototype-bounds");
+    bad = rows.front();
+    bad.position.z = std::numeric_limits<float>::quiet_NaN();
+    Check(!copy.EncodeReadback(&bad, 1, 0), "replay.nonfinite-readback");
     rows.front().rootGrade = 99;
-    Check(!copy.EncodeReadback(rows, 0), "replay.reject-canopy-grade");
+    Check(!copy.EncodeReadback(rows.data(), rows.size(), 0), "replay.reject-canopy-grade");
     rows.front().rootGrade = 0;
     rows.front().scale.x = std::nextafter(rows.front().scale.x, 100.f);
-    Check(copy.EncodeReadback(rows, 0) != reference.bytes, "replay.detect-one-ulp");
+    Check(copy.EncodeReadback(rows.data(), rows.size(), 0) != reference.bytes,
+          "replay.detect-one-ulp");
     rows.push_back(rows.front());
-    Check(!copy.EncodeReadback(rows, 0), "replay.duplicate");
+    Check(!copy.EncodeReadback(rows.data(), rows.size(), 0), "replay.duplicate");
     rows.pop_back();
     rows.front().stableLow ^= 1u;
-    Check(!copy.EncodeReadback(rows, 0), "replay.wrong-id");
+    Check(!copy.EncodeReadback(rows.data(), rows.size(), 0), "replay.wrong-id");
 
     mask.weights = {1, 0, 0, 1};
     DomainSample s;
     s.p = {1.5f, .3f, -2.f};
     s.n.y = .875f;
-    std::vector<float> scratch;
+    float scratch[4]{};
     for (uint32_t i = 0; i <= uint32_t(FieldOp::EcotopeMask); ++i) {
         FieldInstr op{FieldOp(i), 0, 1, {0, 1, 2, 3}};
         layer.program.instrs = {OpConst(.75f), OpConst(.25f), op, OpConst(9)};
         layer.program.acceptIndex = 2;
         PlacementFieldPlan plan;
         Check(plan.Compile(layer.program, 1) == PlacementFieldPlan::Error::None &&
-                  EvaluatePlannedField(plan, s, &mask, scratch) ==
+                  EvaluatePlannedField(plan, s, &mask, scratch, 4) ==
                       EvaluateProgram(layer.program, s, &mask)[2],
               "replay.field-op");
+    }
+}
+
+// Differential test of the actual evaluators. Every opcode serves as the
+// chosen output, including outputs followed by dead users. Bound inputs to
+// arithmetic with a clamp so even long chains of powers remain finite.
+void TestMixedPrograms() {
+    using namespace tour;
+    constexpr uint32_t ops = uint32_t(FieldOp::EcotopeMask) + 1;
+    EcotopeMaskData mask;
+    mask.width = mask.height = mask.channels = 2;
+    mask.weights = {0, 1, .25f, .5f, .75f, .25f, 1, 0};
+    std::mt19937 rng(453);
+    PlacementFieldPlan plan;
+    for (uint32_t trial = 0; trial < 1000; ++trial) {
+        PlacementProgram program;
+        program.graphSeed = (uint64_t(rng()) << 32) | trial;
+        program.instrs = {OpConst(.375f)};
+        program.acceptIndex = 1 + 2 * (trial % 32);
+        for (uint32_t i = 1; i < 65; i += 2) {
+            const FieldOp op = FieldOp(i == program.acceptIndex ? trial % ops : rng() % ops);
+            const uint32_t a = 2 * (rng() % ((i + 1) / 2));
+            const uint32_t b = trial % 3 ? 2 * (rng() % ((i + 1) / 2)) : a;
+            float p = op == FieldOp::Power ? 2.f : .25f;
+            if (op == FieldOp::EcotopeMask)
+                p = float(rng() % 2);
+            program.instrs.push_back({op, a, b, {p, .75f, 0.f, 1.f}});
+            program.instrs.push_back({FieldOp::Clamp01, i});
+        }
+        Check(plan.Compile(program, mask.channels) == PlacementFieldPlan::Error::None,
+              "mixed.compile");
+        std::vector<float> scratch(plan.ScalarCount(), std::numeric_limits<float>::quiet_NaN());
+        for (uint32_t i = 0; i < 32; ++i) {
+            DomainSample s;
+            auto coord = [&] { return float(rng() % 1025) / 256.f - 2.f; };
+            s.p = {coord(), coord(), coord()};
+            s.n.y = float(i) / 31.f;
+            const auto ref = EvaluateProgram(program, s, &mask)[program.acceptIndex];
+            const auto actual =
+                EvaluatePlannedField(plan, s, &mask, scratch.data(), scratch.size());
+            if (!std::isfinite(ref) ||
+                std::bit_cast<uint32_t>(actual) != std::bit_cast<uint32_t>(ref)) {
+                std::fprintf(
+                    stderr, "mixed trial %u sample %u expected %a got %a\n", trial, i, ref, actual);
+                Check(false, "mixed.scheduled-field-bits");
+            }
+        }
     }
 }
 
@@ -106,12 +170,18 @@ void TestDomains() {
         Check(oracle.bytes == snapshot->Run(PlacementReplay::Backend::Scheduled).bytes,
               "domain.scheduled");
         auto rows = EvaluateTile(layer, tile);
-        Check(snapshot->EncodeReadback(rows, 0) == oracle.bytes, "domain.original-layer");
+        Check(snapshot->EncodeReadback(rows.data(), rows.size(), 0) == oracle.bytes,
+              "domain.original-layer");
     };
 
     GridDomain grid;
     layer.grid = &grid;
     verify();
+    layer.config.minSpacing = 1e-20f;
+    Check(!PlacementReplay::Capture(layer, tile), "domain.spacing-dimension-overflow");
+    layer.config.minSpacing = 1e-7f;
+    Check(!PlacementReplay::Capture(layer, tile), "domain.spacing-key-overflow");
+    layer.config.minSpacing = 0;
     layer.program.instrs = {OpConst(0)};
     const std::vector<uint8_t> emptyTile{'P', 'L', 'R', '1', 1,   0,   0, 0, 0, 0,
                                          0,   0,   255, 255, 255, 255, 0, 0, 0, 0};
@@ -126,6 +196,9 @@ void TestDomains() {
     layer.pointCloud = &points;
     verify();
     Check(!PlacementReplay::Capture(layer, {}), "domain.point-owner");
+    layer.config.minSpacing = 1e-20f;
+    Check(!PlacementReplay::Capture(layer, tile), "domain.point-cell-overflow");
+    layer.config.minSpacing = 0;
 
     PlacementMeshData mesh;
     mesh.positions = {{0, 0, 0}, {0, 0, 4}, {4, 0, 0}};
@@ -134,6 +207,9 @@ void TestDomains() {
     layer.mesh = &mesh;
     layer.domainKind = DomainKind::MeshSurface;
     verify();
+    mesh.aliasIndex.clear();
+    Check(!PlacementReplay::Capture(layer, tile), "domain.truncated-alias");
+    BuildMeshAliasTable(mesh);
     mesh.indices[1] = 3;
     Check(!PlacementReplay::Capture(layer, tile), "domain.mesh-range");
 
@@ -151,11 +227,62 @@ void TestDomains() {
     SplineAsset curve{{{1, 0, 4}, {7, 0, 4}}};
     Check(path.Build(curve, {}, {.align = true}, 1), "domain.path");
     layer.spline = &path;
+    Check(!PlacementReplay::Capture(layer, tile, PlacementReplay::Rotation::FieldShader),
+          "domain.spline-refuse-pilot");
     verify();
+    Check(path.Build(curve, {}, {.band = 1, .area = true}, 1), "domain.band-path");
+    verify();
+    field.heights[0] = std::numeric_limits<float>::infinity();
+    Check(!PlacementReplay::Capture(layer, tile), "domain.nonfinite-height");
+    field.heights[0] = 0;
+    hf.extentMax.x = 0;
+    Check(!PlacementReplay::Capture(layer, tile), "domain.empty-extent");
+    hf.extentMax.x = 8;
+    field.width = 65536;
+    field.heights.resize(size_t(field.width) * field.height);
+    Check(!PlacementReplay::Capture(layer, tile), "domain.bilinear-clamp-overflow");
+}
+
+void TestHeightfieldGolden() {
+    using namespace tour;
+    HeightfieldData field;
+    field.width = field.height = 2;
+    field.heights.resize(4);
+    HeightfieldDomain hf{&field, {0, 0}, {1, 1}};
+    PlacementSystem::LayerBinding layer;
+    layer.domainKind = DomainKind::Heightfield;
+    layer.heightfield = &hf;
+    layer.program.instrs = {OpConst(1)};
+    layer.config.candidatesPerTile = 1;
+    layer.config.minScale = layer.config.maxScale = 1;
+    const auto replay = PlacementReplay::Capture(layer, {}, PlacementReplay::Rotation::FieldShader);
+    // Seed, node, tile and index zero. Pin all four ID lanes, quaternion,
+    // unit scale, signed-zero normalization and the complete little-endian row.
+    const std::vector<uint8_t> expected{
+        80,  76,  82,  49,  0,  0,  0,   0,   0,   0,  0,   0,   0,   0,   0,   0,   1,
+        0,   0,   0,   166, 15, 42, 191, 188, 184, 75, 133, 166, 15,  214, 181, 103, 144,
+        19,  180, 0,   0,   0,  0,  0,   0,   0,   0,  88,  145, 145, 61,  0,   0,   0,
+        0,   176, 132, 19,  63, 0,  0,   0,   0,   76, 219, 122, 191, 0,   0,   0,   0,
+        192, 59,  76,  62,  0,  0,  128, 63,  0,   0,  128, 63,  0,   0,   128, 63};
+    Check(replay && replay->Run().bytes == expected &&
+              replay->Run(PlacementReplay::Backend::Scheduled).bytes == expected,
+          "replay.heightfield-golden");
+    // Agreement between two copies of the shared math cannot establish
+    // accuracy. Sweep the entire rotation range against double-precision trig.
+    for (int i = -65536; i <= 65536; ++i) {
+        const float yaw = float(i) * (3.14159265f / 65536.f);
+        const auto yw = placement_shared::PlacementHeightfieldYaw(yaw);
+        Check(std::abs(yw.x + std::sin(yaw * 0.5)) < 1e-7 &&
+                  std::abs(yw.y - std::cos(yaw * 0.5)) < 1e-7 &&
+                  std::abs(glm::dot(yw, yw) - 1.f) < 3e-7f,
+              "replay.yaw-range");
+    }
 }
 } // namespace
 
 int main() {
     TestPlacementReplay();
+    TestMixedPrograms();
     TestDomains();
+    TestHeightfieldGolden();
 }

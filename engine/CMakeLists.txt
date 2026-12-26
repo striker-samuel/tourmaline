@@ -35,6 +35,14 @@ file(GLOB_RECURSE ENGINE_SRC CONFIGURE_DEPENDS
 
 add_library(engine STATIC ${ENGINE_SRC})
 
+# Preserve the same binary32 operations as the standalone placement replay
+# target and the precise heightfield shader. MSVC defaults to /fp:precise.
+if(NOT MSVC)
+    set_source_files_properties(src/Placement/placement_tile.cpp
+        src/Placement/placement_domain.cpp src/Placement/placement_eval.cpp
+        PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
+endif()
+
 include("${TOURMALINE_SOURCE_DIR}/cmake/SimdKernels.cmake")
 tourmaline_configure_simd("${CMAKE_CURRENT_SOURCE_DIR}/src/Utils/simd")
 

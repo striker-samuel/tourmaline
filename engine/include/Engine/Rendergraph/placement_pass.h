@@ -416,10 +416,6 @@ struct PlacementPass {
 // caller falls back to the CPU oracle with a diagnostic — never a
 // silent density substitution).
 // ---------------------------------------------------------------------------
-// Independent switches for controlled A/B/C/D measurements. Baseline is
-// the only production default until exact replay qualifies a device.
-enum class PlacementFieldMode { Baseline, Schedule, DirectMask, Combined };
-
 struct PlacementProgramGpu {
     uint64_t programId = 0;
     uint64_t revision = 0;
@@ -430,7 +426,7 @@ struct PlacementProgramGpu {
     PlacementFieldPlan fieldPlan;
 
     // PlacementScatterPush::flags bits 0..4 belong to raster, spline, canopy,
-    // crown writes and stand selection. Mirror placement_hf_tile.cs.hlsl.
+    // crown writes and stand selection. Mirror placement_hf_fields.cs.hlsl.
     static constexpr uint32_t kDeferHeight = 1u << 5;
     static constexpr uint32_t kDeferNormal = 1u << 6;
     static constexpr uint32_t kDirectMask = 1u << 7;
@@ -444,7 +440,8 @@ struct PlacementProgramGpu {
                               PlacementFieldBudget budget = {}) const {
         if (mode == PlacementFieldMode::Baseline || !Valid() || canopy || layer.spline ||
             layer.domainKind != DomainKind::Heightfield ||
-            layer.config.candidatesPerTile > capacity || !fieldPlan.Fits(budget))
+            layer.config.candidatesPerTile > capacity || instrCount > budget.instructions ||
+            layer.prototypes.size() > 8 || !fieldPlan.Fits(budget))
             return 0;
         uint32_t flags = 0;
         if (mode == PlacementFieldMode::Schedule || mode == PlacementFieldMode::Combined) {
@@ -1770,6 +1767,29 @@ inline bool BuildScatterPush(const PlacementSystem::LayerBinding& layer,
 struct PlacementScatterPrograms {
     smvk::Holder<smvk::ShaderModuleHandle> meshModule, hfModule, pointModule;
     smvk::ShaderProgram meshProgram{}, hfProgram{}, pointProgram{};
+    smvk::Holder<smvk::ShaderModuleHandle> fieldsModule;
+    smvk::ShaderProgram fieldsProgram{};
+
+    // Load only for a requested field experiment. The original module stays
+    // resident for ineligible graphs and for rollback after a layer edit.
+    bool EnsureFields(smvk::ResourceManager& ctx) {
+        if (fieldsModule.empty()) {
+            try {
+                fieldsModule = ctx.CreateShaderModule(readFile(kPlacementHfFieldsCsPath),
+                                                      "placementHfFieldsCS");
+            } catch (...) {
+                return false;
+            }
+            if (fieldsModule.empty()) {
+                smvk::OnResourceExhaustion("placement field shader");
+                return false;
+            }
+        }
+        smvk::Shader cs{
+            .module = fieldsModule, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
+        fieldsProgram = {.shaders = {cs}, .shaderCount = 1};
+        return true;
+    }
 
     [[nodiscard]] bool Valid() const {
         return meshProgram.shaderCount != 0 && hfProgram.shaderCount != 0 &&
@@ -1814,6 +1834,8 @@ struct PlacementScatterPrograms {
         meshProgram = smvk::ShaderProgram();
         hfProgram = smvk::ShaderProgram();
         pointProgram = smvk::ShaderProgram();
+        fieldsProgram = smvk::ShaderProgram();
+        fieldsModule = {};
         meshModule = {};
         hfModule = {};
         pointModule = {};
@@ -1833,6 +1855,12 @@ struct PlacementScatterPrograms {
             SwapShaderModule(ctx, kPlacementHfTileCsPath, "placementHfTileCS", hfModule, retired);
         any |= SwapShaderModule(
             ctx, kPlacementPointTileCsPath, "placementPointTileCS", pointModule, retired);
+        if (!fieldsModule.empty() &&
+            SwapShaderModule(
+                ctx, kPlacementHfFieldsCsPath, "placementHfFieldsCS", fieldsModule, retired)) {
+            EnsureFields(ctx);
+            any = true;
+        }
         if (!any)
             return false;
         meshProgram = smvk::ShaderProgram();
@@ -2257,6 +2285,10 @@ struct PlacementWorldRuntime {
     // Set before Create. Changing a benchmark arm requires a fresh runtime.
     PlacementFieldMode fieldMode = PlacementFieldMode::Baseline;
     PlacementFieldBudget fieldBudget{};
+    bool capacityRefused = false;
+    // Recorded dispatches, reported once at shutdown for benchmark audit.
+    uint64_t fieldDispatches = 0, fieldFallbacks = 0;
+    uint32_t fieldFlagsSeen = 0;
     uint32_t octahedralMaterial = UINT32_MAX;
     uint32_t CanopyLodFlag() const {
         return canopy && octahedralMaterial != UINT32_MAX ? kPlacementCullCanopyLods : 0u;
@@ -2328,6 +2360,9 @@ struct PlacementWorldRuntime {
     bool triedWorkers = false;
     uint32_t harvestStride = 1;
     uint32_t maskChannel = UINT32_MAX; // single input maps to graph plane 0
+    uint32_t HarvestChannels() const {
+        return !masks ? 0u : (maskChannel == UINT32_MAX ? 4u : 1u);
+    }
     // ---- inputs (caller-owned, must outlive the runtime) ----
     const PlacementSystem::LayerBinding* layer = nullptr; // program+protos+config
     const smvk::terrain::TerrainHField* hfield = nullptr; // the world heights
@@ -2654,8 +2689,10 @@ struct PlacementWorldRuntime {
     bool Create(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
         if (!layer || !hfield || !masks)
             return false;
-        if (slotBudget == 0 || viewBudget == 0)
+        if (slotBudget == 0 || viewBudget == 0 ||
+            layer->config.candidatesPerTile > maxInstancesPerTile)
             return false;
+        capacityRefused = false;
         Destroy(rg);
         PlacementPassDesc desc{};
         desc.maxInstancesPerTile = maxInstancesPerTile;
@@ -2664,6 +2701,9 @@ struct PlacementWorldRuntime {
             return false;
         if (!scatter.Ensure(ctx))
             return false;
+        if (!canopy && !layer->spline && fieldMode != PlacementFieldMode::Baseline &&
+            !scatter.EnsureFields(ctx))
+            std::fprintf(stderr, "[Placement] field shader unavailable, using baseline\n");
         if (!cullPrograms.Ensure(ctx))
             return false;
         // The COMPLETE constraint object — buffers, not just the shader
@@ -2674,10 +2714,8 @@ struct PlacementWorldRuntime {
         // per frame (see BeginFrame).
         if (!constraint.Create(ctx, rg, desc.maxInstancesPerTile, kPlacementConMaxCells))
             return false;
-        // The program upload — the eco authority here is the WORLD's
-        // S-tile paint (4 channels), not the layer binding's pointer
-        // (the runtime harvests the mask per tile itself).
-        if (!program.Upload(ctx, rg, layer->program, layer->programId, 0, masks ? 4u : 0u))
+        // Validate against the planes actually harvested from world paint.
+        if (!program.Upload(ctx, rg, layer->program, layer->programId, 0, HarvestChannels()))
             return false;
         ground.resize(viewBudget);
         if (canopy) {
@@ -2767,6 +2805,14 @@ struct PlacementWorldRuntime {
         return true;
     }
     void Destroy(smvk::RenderGraph& rg) {
+        if (fieldDispatches || fieldFallbacks)
+            std::fprintf(stderr,
+                         "[PlacementFields] dispatched=%llu fallback=%llu flags=0x%x\n",
+                         static_cast<unsigned long long>(fieldDispatches),
+                         static_cast<unsigned long long>(fieldFallbacks),
+                         fieldFlagsSeen);
+        fieldDispatches = fieldFallbacks = 0;
+        fieldFlagsSeen = 0;
         for (auto& a : active)
             a.Destroy(rg);
         active.clear();
@@ -3138,7 +3184,8 @@ struct PlacementWorldRuntime {
     // (still in window, still unpublished on the CPU mirror).
     [[nodiscard]] static uint64_t ProgramRevisionHash(const PlacementSystem::LayerBinding& layer,
                                                       const DependencyVersions& deps,
-                                                      uint32_t ecoChannels) {
+                                                      uint32_t ecoChannels,
+                                                      uint32_t channel = UINT32_MAX) {
         uint64_t h = 2166136261u;
         const auto mix = [&h](uint64_t v) {
             h ^= v;
@@ -3152,6 +3199,7 @@ struct PlacementWorldRuntime {
         mix(layer.program.nodeId);
         mix(layer.program.acceptIndex);
         mix(ecoChannels);
+        mix(channel);
         // An edit to any generation input must invalidate resident tiles
         // even when the caller has not bumped a dependency version.
         mix(layer.config.candidatesPerTile);
@@ -3255,6 +3303,20 @@ struct PlacementWorldRuntime {
                     const DependencyVersions& deps) {
         if (!created)
             return;
+        // Each candidate emits at most one row. An edit that exceeds the
+        // allocated bound must never publish an arbitrary atomic prefix.
+        // Leave the previous revision live until the host resizes or reverts.
+        if (layer->config.candidatesPerTile > pass.desc.maxInstancesPerTile) {
+            if (!capacityRefused)
+                std::fprintf(stderr,
+                             "[Placement] %u candidates exceed tile capacity %u, retaining "
+                             "previous generation\n",
+                             layer->config.candidatesPerTile,
+                             pass.desc.maxInstancesPerTile);
+            capacityRefused = true;
+            return;
+        }
+        capacityRefused = false;
         // 0) The PROGRAM REFRESH: the graph SSA re-uploads when the
         // hashed inputs changed (an editor density edit + a bumped dep
         // version — the review's finding: the once-at-Create upload
@@ -3263,10 +3325,10 @@ struct PlacementWorldRuntime {
         // SAME frame's scatter at COMPUTE scope — a one-hop barrier,
         // never the stranded-write hazard class.
         {
-            const uint64_t rev = ProgramRevisionHash(*layer, deps, masks ? 4u : 0u);
+            const uint64_t rev = ProgramRevisionHash(*layer, deps, HarvestChannels(), maskChannel);
             if (rev != programRevision || !program.Valid()) {
                 if (!program.Upload(
-                        ctx, rg, layer->program, layer->programId, rev, masks ? 4u : 0u)) {
+                        ctx, rg, layer->program, layer->programId, rev, HarvestChannels())) {
                     // The graph became non-GPU-evaluable: refuse the
                     // frame's activations rather than scatter with the
                     // STALE program (the caller's CPU oracle owns the
@@ -3533,8 +3595,19 @@ struct PlacementWorldRuntime {
                 push.flags |= 4u;
             if (hasStands)
                 push.flags |= 16u;
-            push.flags |= program.HeightfieldFlags(
-                fieldMode, tileLayer, canopy, pass.desc.maxInstancesPerTile, fieldBudget);
+            const auto fieldFlags =
+                scatter.fieldsModule.empty()
+                    ? 0u
+                    : program.HeightfieldFlags(
+                          fieldMode, tileLayer, canopy, pass.desc.maxInstancesPerTile, fieldBudget);
+            if (fieldMode != PlacementFieldMode::Baseline) {
+                if (fieldFlags)
+                    ++fieldDispatches;
+                else
+                    ++fieldFallbacks;
+                fieldFlagsSeen |= fieldFlags;
+            }
+            push.flags |= fieldFlags;
             if (!at.field.logical.empty())
                 at.field.Rasterize(rg, scatter.hfProgram, at.params.logical, push);
             smvk::RenderPass& eval = PlacementScatterPrograms::AddScatterPass(
@@ -3557,7 +3630,7 @@ struct PlacementWorldRuntime {
                 eval.AddBufferHint(crownLogical, write);
             }
             ScatterEvalFrame& eFrame = rg.PassFrameData<ScatterEvalFrame>(eval);
-            eFrame.program = &scatter.hfProgram;
+            eFrame.program = fieldFlags ? &scatter.fieldsProgram : &scatter.hfProgram;
             eFrame.push = push;
             eval.SetRecordFn(&RecordScatterEval);
             if (wantsCon) {

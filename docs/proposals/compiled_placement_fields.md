@@ -1,17 +1,11 @@
 # Compiling GPU placement rules
 
-**Proposed decision.** Require exact CPU-only replay first.
-Then start with a dependency analysis and one prebuilt heightfield
-shader for a single painted mask. Measure those independently. Expand to generated
-HLSL only if real activation traces justify maintaining a compiler. Keep the current
-interpreter available throughout. This document proposes experiments and release
-criteria. No timings below are measurements.
-
 ## Implementation status and integrator checks
 
-The pilot implements an in-memory CPU snapshot, a field schedule and an
-opt-in GPU experiment. **No GPU path is certified for exact CPU replication.**
-The rest of this document describes the target contract and rollout gates.
+The reference interpreter remains the shipping default. The opt-in pilot covers
+ordinary heightfield scatter. See [device qualification and results](../placement_field_qualification.md)
+for replay scope, measured timings and commands. The later sections describe
+the proposed rollout gates and experiments for broader coverage.
 
 - [PlacementFieldPlan](../../engine/include/Engine/Placement/placement_field_plan.h)
   validates the current instruction set, walks dependencies from acceptIndex,
@@ -24,12 +18,18 @@ The rest of this document describes the target contract and rollout gates.
   share primitive arithmetic. Each run returns sorted instances, full IDs
   and canonical little-endian PLR1 bytes. Only the result is encoded.
   The input snapshot is currently in memory.
-- Set `PlacementWorldRuntime::fieldMode` before Create to Baseline, Schedule,
-  DirectMask or Combined from `PlacementFieldMode`. Start fresh per arm.
-  Baseline remains the default. These are uniform branches in one heightfield
-  shader. DirectMask reads the selected channel from instruction 0 for one-mask, one-prototype rules. Schedule
-  defers unneeded terrain inputs. Ineligible cases retain the interpreter.
-  The pilot does not generate per-graph HLSL or change the push layout.
+- Set `TOURMALINE_PLACEMENT_FIELDS` to `baseline`, `schedule`, `direct` or
+  `combined` at launch. An explicit setting overrides the runtime's
+  `PlacementWorldRuntime::fieldMode` before creation. Restart between modes.
+  Baseline retains the production shader. The optional module uses uniform
+  flags to defer unneeded terrain inputs and to sample instruction zero
+  directly for a single mask with one prototype. It shares the scatter push
+  layout. Spline and canopy layers stay on the original shader.
+- For an eligible dispatch, capture with `PlacementReplay::Rotation::FieldShader`
+  to select the shared bounded yaw calculation on both CPU evaluators.
+  Default capture and `EvaluateTile` keep native trigonometry. Match the CPU
+  policy to the module that actually ran. Check `[PlacementFields]` at exit
+  for dispatch counts, fallbacks and the union of active flags.
 
 Example for an ordinary resolved CPU binding
 
@@ -58,21 +58,19 @@ c++ -std=c++20 -fno-fast-math -ffp-contract=off -Iengine/include -Iexternal/glm 
 ./replay-test
 ```
 
-Rebuild the heightfield shader and confirm the executable loads that SPIR-V.
-A stale shader can ignore new push bits. Run the usual device suite, then
-run `PlacementGpuTests --strict-replay` from its normal build directory.
-The new single-mask fixture checks dispatch flags and compares all four arms
-byte-for-byte against GPU baseline. The strict switch additionally compares
-each arm with CPU bytes and prints the first differing offset. The PLR1
-header occupies 20 bytes, followed by 64 bytes per row (ID, prototype,
-candidate, position, quaternion and scale). A strict failure blocks rollout.
-Record compiler flags, device, driver and the first mismatch. Confirm actual
-branch execution in a shader capture before interpreting timing results.
+Build both heightfield shaders. Run `PlacementGpuTests --strict-replay` from
+the build directory. The four modes of the field module must match one
+another and both CPU evaluators byte for byte. Negative controls force an
+otherwise ineligible flag on a diagnostic rule and require a predictable
+change in the downloaded output. This detects a shader ignoring the flags.
+The first differing byte is reported relative to a 20-byte PLR1 header
+followed by 64-byte rows (full ID, prototype, candidate, position, quaternion
+and scale). Overflow rejects the readback.
 
-Remaining work includes portable snapshot files, cross-architecture arithmetic,
-canopy and override replay, automatic CPU recovery, deterministic production
-overflow handling, device qualification and real performance measurements.
-Readback validation rejects overflow. It does not repair production tiles.
+Portable snapshot files, cross-architecture arithmetic, canopy and override
+replay, automatic CPU recovery and production overflow handling remain open.
+The pilot does not generate per-graph HLSL. Expand coverage only after
+qualifying the added rules and measuring real activation latency.
 
 ## What changes for a player?
 

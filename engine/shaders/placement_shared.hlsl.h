@@ -105,6 +105,31 @@ inline float2 PlacementRandom02(uint4 id, uint channel) {
                   (float)(h.y >> 8) * (1.0f / 16777216.0f));
 }
 
+// Y and W of a +Y yaw quaternion for ordinary heightfield scatter only.
+// YawFromId is in [-pi,pi]. Reduce its half-angle to [-pi/4,pi/4]
+// before the degree 9/10 Taylor polynomials. Split pi/2 to retain
+// the small cosine near the endpoints. Native sincos differs across
+// devices, and even a one-bit difference invalidates replay.
+inline float2 PlacementHeightfieldYaw(float yaw) {
+    PLACE_PRECISE float a = (yaw < 0.f ? -yaw : yaw) * 0.5f;
+    bool swapAxes = a > 0.7853981633974483f;
+    PLACE_PRECISE float x = swapAxes ? (1.5707963705062866f - a) - 4.371138828673793e-8f : a;
+    PLACE_PRECISE float t = x * x;
+    PLACE_PRECISE float s = 1.f / 362880.f;
+    s = s * t - 1.f / 5040.f;
+    s = s * t + 1.f / 120.f;
+    s = s * t - 1.f / 6.f;
+    s = x + (x * t) * s;
+    PLACE_PRECISE float c = -1.f / 3628800.f;
+    c = c * t + 1.f / 40320.f;
+    c = c * t - 1.f / 720.f;
+    c = c * t + 1.f / 24.f;
+    c = c * t - 0.5f;
+    c = 1.f + t * c;
+    float y = swapAxes ? c : s;
+    return float2(yaw < 0.f ? y : -y, swapAxes ? s : c);
+}
+
 // A square jittered lattice permits direct lookup of a candidate by cell.
 // There is no dependency on GPU append order or on the camera position.
 inline float2 CanopyXZ(uint4 id, uint index, uint side, float2 lo, float2 hi) {

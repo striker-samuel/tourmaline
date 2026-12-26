@@ -26,16 +26,17 @@ std::vector<float> EvaluateProgram(const PlacementProgram& prog,
                                    const EcotopeMaskData* eco = nullptr);
 
 class PlacementFieldPlan;
-// Caller owns scratch. Reuse it across candidates, one vector per worker.
+// Caller owns scratch. Reuse it across candidates, one buffer of ScalarCount() floats per worker.
 float EvaluatePlannedField(const PlacementFieldPlan& plan,
                            const DomainSample& sample,
                            const EcotopeMaskData* eco,
-                           std::vector<float>& scratch);
+                           float* scratch,
+                           size_t scratchCount);
 
 // Quantize density to 8 bit BEFORE threshold comparison so CPU/GPU float
 // differences cannot flip accept/reject (strong determinism, §35).
 inline float QuantizeDensity(float d) {
-    if (d <= 0.0f)
+    if (!(d > 0.0f)) // Also reject NaN before integer conversion.
         return 0.0f;
     if (d >= 1.0f)
         return 1.0f;

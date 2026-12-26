@@ -11,6 +11,9 @@ namespace tour {
 
 float ValueNoise2D(float x, float z, uint64_t seed) {
     // Integer lattice, hash-based gradient-free value noise (32-bit lanes).
+    // Finite operands can still overflow on coordinate scaling.
+    if (!(x >= -0x1p63f && x < 0x1p63f && z >= -0x1p63f && z < 0x1p63f))
+        return 0.f;
     int64_t xi = (int64_t)std::floor(x);
     int64_t zi = (int64_t)std::floor(z);
     float fx = x - (float)xi;
@@ -59,9 +62,8 @@ static float EvaluateOp(const FieldInstr& in,
     case FieldOp::NormalY:
         return s.n.y;
     case FieldOp::Noise2:
-        return ValueNoise2D(s.p.x * in.params[0] + in.params[1],
-                            s.p.z * in.params[0] + in.params[2],
-                            seed);
+        return ValueNoise2D(
+            s.p.x * in.params[0] + in.params[1], s.p.z * in.params[0] + in.params[2], seed);
     case FieldOp::Add:
         return a + b;
     case FieldOp::Mul:
@@ -85,8 +87,9 @@ static float EvaluateOp(const FieldInstr& in,
         return 1.0f - a;
     case FieldOp::SlopeMask: {
         const float slopeDeg = (s.n.y >= 1.0f) ? 0.0f
-                               : (s.n.y <= 0.0f) ? 90.0f
-                               : std::acos(std::clamp(s.n.y, -1.0f, 1.0f)) * 57.29578f;
+                               : (s.n.y <= 0.0f)
+                                   ? 90.0f
+                                   : std::acos(std::clamp(s.n.y, -1.0f, 1.0f)) * 57.29578f;
         return 1.0f - Smoothstep(in.params[0], in.params[1], slopeDeg);
     }
     case FieldOp::AltitudeMask: {
@@ -123,16 +126,20 @@ std::vector<float> EvaluateProgram(const PlacementProgram& prog,
 float EvaluatePlannedField(const PlacementFieldPlan& plan,
                            const DomainSample& sample,
                            const EcotopeMaskData* eco,
-                           std::vector<float>& scratch) {
-    if (plan.Steps().empty())
+                           float* scratch,
+                           size_t scratchCount) {
+    if (!plan.StepCount() || !scratch || scratchCount < plan.ScalarCount())
         return 0.0f;
-    scratch.resize(plan.ScalarCount());
-    for (const auto& step : plan.Steps()) {
+    // Input ops ignore both operands. They address slot zero, which must
+    // be initialized on the first step even for caller-provided storage.
+    scratch[0] = 0.f;
+    for (size_t i = 0; i < plan.StepCount(); ++i) {
+        const auto& step = plan.Steps()[i];
         const auto& op = step.op;
         const float a = scratch[op.a], b = scratch[op.b];
         scratch[step.dst] = EvaluateOp(op, a, b, plan.Seed(), sample, eco);
     }
-    return scratch[plan.Steps().back().dst];
+    return scratch[plan.Steps()[plan.StepCount() - 1].dst];
 }
 
 } // namespace tour
