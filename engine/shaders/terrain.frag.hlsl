@@ -26,6 +26,9 @@
 #include "shadows.hlsli"
 #include "terrain_push.hlsli"
 #include "terrain_surface.hlsli"
+// Only batch taps on the main terrain material. Water, mirrors and particles
+// keep the small scalar loop.
+#define TERRAIN_BATCH_SUN
 #include "terrain_shadow.hlsli"
 
 static const float PI = 3.14159265359f;

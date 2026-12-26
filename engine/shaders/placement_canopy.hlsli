@@ -87,17 +87,12 @@ float2 CrownSelect(float2 uv, float2 b, float2 c, float2 split, float2 pixel)
     return noise < split.x ? c : noise < split.y ? b : uv;
 }
 
-// Coverage for the depth prepass, G-buffer and lit draw. A large crossed
-// crown slice can pass through the eye even with its trunk metres away.
-// Thin out leaves in the last metre, never the trunk or the shadow caster.
-// Anchor the dissolve to UVs so it stays on the leaf as the camera moves.
-bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
-                           float3 color, float4 pixel, float3 cardOffset)
+// Shared geometric and LOD mask, independent of the sampled material.
+bool PlacementCrownMask(float3 color, float2 pixel, float3 cardOffset)
 {
     // Only the inscribed circle belongs to this view under arbitrary roll.
     if (color.g < 0.f && dot(cardOffset, cardOffset) > color.g * color.g)
         return false;
-    float reciprocalW = pixel.w;
     // Both draw ranges see the same pixel threshold. Keep the masked
     // prepass, G-buffer, sun cascades and colour pass exactly in sync.
     uint code = uint(round(-1.f-color.r));
@@ -107,6 +102,19 @@ bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
         if (useIncoming != ((code & 256u) != 0u))
             return false;
     }
+    return true;
+}
+
+// Coverage for the depth prepass, G-buffer and lit draw. A large crossed
+// crown slice can pass through the eye even with its trunk metres away.
+// Thin out leaves in the last metre, never the trunk or the shadow caster.
+// Anchor the dissolve to UVs so it stays on the leaf as the camera moves.
+bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
+                           float3 color, float4 pixel, float3 cardOffset)
+{
+    if (!PlacementCrownMask(color, pixel.xy, cardOffset))
+        return false;
+    float reciprocalW = pixel.w;
     // Let the underlying terrain show through the thin return of the
     // bank. Offset Y is height above the bed before shear. Anchor both
     // the eroded edge and its coverage to the drift in every view.

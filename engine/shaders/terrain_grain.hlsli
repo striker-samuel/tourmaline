@@ -8,6 +8,9 @@
 float3 TerrainGrain(float2 xz, float footprint, float spacing, float2 axis)
 {
     float fade = 1.0f - smoothstep(0.18f, 0.6f, footprint / spacing);
+    // A fully filtered band contributes neither value nor gradient.
+    [branch] if (fade == 0.f)
+        return 0.f;
     float2 other = float2(-axis.y, axis.x);
     float2 p = float2(dot(xz, axis), dot(xz, other)) / spacing;
     uint2 cell = asuint(int2(floor(p)));

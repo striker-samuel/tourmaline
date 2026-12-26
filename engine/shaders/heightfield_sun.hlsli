@@ -36,10 +36,14 @@ float TerrainSegmentMax(HeightfieldSunData field, float2 a, float2 b)
     int2 p = (lo >> level) + int2(off, 0);
     int2 q = (hi >> level) + int2(off, 0);
     uint slot = NonUniformResourceIndex(field.occlusionSlot);
-    float h = max(max(textures[slot].Load(int3(p, 0)).r,
-                      textures[slot].Load(int3(q, 0)).r),
-                  max(textures[slot].Load(int3(p.x, q.y, 0)).r,
-                      textures[slot].Load(int3(q.x, p.y, 0)).r));
+    // The chosen level spans at most two rows and two columns.
+    // p + 1 is the exact centre of the gather footprint (power-of-two
+    // atlas). The first row is wz, the second xy. Ignore neighbours
+    // outside [p,q], including a possible adjacent packed level.
+    float2 at = float2(p + 1) * float2(1.f / 2048.f, 1.f / 1024.f);
+    float4 taps = textures[slot].GatherRed(samplers[2], at);
+    float2 rows = q.x > p.x ? max(taps.wx, taps.zy) : taps.wx;
+    float h = q.y > p.y ? max(rows.x, rows.y) : rows.x;
     return field.baseY + h * field.range;
 }
 
@@ -96,6 +100,31 @@ float TraceHeightfieldSun(HeightfieldSunData field, float2 uv, float groundY,
             if (top < groundY + (slope - spread) * t + bias - 0.05f)
                 continue;
         }
+#ifdef TERRAIN_BATCH_SUN
+        // Full groups with a single height field have independent taps.
+        // Distance only increases, so a ray that leaves the atlas cannot
+        // re-enter. Out-of-bounds lanes contribute the identity for min.
+        // Reduce their visibility together, keeping the scalar path for
+        // a partial group and the blend between the two height fields.
+        [branch] if (last == first + 8 && (proxy <= 0.f || proxy >= 1.f))
+        {
+            [unroll]
+            for (int j = 0; j < 8; ++j)
+            {
+                float tap = TerrainRayDistance(first + j, invCount, start, stride, extra);
+                float2 at = uv + dir * tap;
+                float height = textures[NonUniformResourceIndex(slot)].SampleLevel(samplers[2], at, 0).r;
+                float delta = groundY + slope * tap + bias - (field.baseY + height * field.range);
+                float radius = max(0.05f, spread * tap);
+                float light = smoothstep(-radius, radius, delta);
+                light = lerp(light, 1.0f, smoothstep(0.84f * reach, reach, tap));
+                visibility = min(visibility, all(saturate(at) == at) ? light : 1.f);
+            }
+            if (visibility <= 0.f)
+                return 0.f;
+            continue;
+        }
+#endif
         [loop]
         for (int i = first; i < last; ++i)
         {

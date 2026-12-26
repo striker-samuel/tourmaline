@@ -265,12 +265,7 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                 // Preserve scanned near-field relief. The shore band still
                 // darkens the authored sand at the waterline.
                 bool scanned = pcT.reliefSettings.z != 0xffffffffu;
-                float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
-                float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
-                float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
-                    PaletteWeights(IN.color.rb), material);
                 float grassDetail = MeadowGrowth(xz) * (1.f - smoothstep(2.f, 12.f, footprint));
-                float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * grassDetail);
                 // Pale windblown sand above a darker, smoother intertidal strip.
                 // Both bands follow the actual terrain and the configured ocean.
                 float pale = 1.f - smoothstep(34.f, 158.f, shore + 15.f * grain.x);
@@ -278,9 +273,6 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                 // patches. Keep the sand saturated at the waterline itself.
                 float wetReach = 1.f + .85f * broad.x;
                 float beachDry = smoothstep(1.25f, 7.5f, shore / wetReach + clamp(grain.x, -1.f, 1.f));
-                float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
-                float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
-                            * (1.f + .10f * grain.x + .05f * wind);
                 if (scanned)
                 {
                     // Wet sand holds a thin film where the water recedes.
@@ -423,16 +415,26 @@ TerrainSurface TerrainGroundSurface(VSOut IN, float2 uv)
                     surface.roughness = lerp(surface.roughness, .26f, swashWet);
                     // Scanned ground keeps its pigment but still carries turf and sand relief.
                     surface.cortaoExclusion = lerp(.60f * meadowTurf, .90f, cover.y);
-                    cover = 0.f;
+                    surface.normal = normalize(surface.normal);
                 }
                 else
+                {
+                    float ripple = sin(dot(xz, float2(2.4f, 4.6f)) + grain.x * 6.0f);
+                    float wind = (1.0f - smoothstep(.1f, .5f, footprint)) * ripple;
+                    float4 soil = WorldPaletteSample(pcT.frameUniforms, PALETTE_GROUND,
+                        PaletteWeights(IN.color.rb), material);
+                    float3 grass = soil.rgb * (1.f + .14f * grain.x + .31f * grassDetail);
+                    float3 dune = lerp(soil.rgb * 1.16f, lerp(soil.rgb, float3(.97f,.81f,.55f), .76f), pale);
+                    float3 sand = lerp(soil.rgb * float3(.24f,.21f,.18f), dune, beachDry)
+                                * (1.f + .10f * grain.x + .05f * wind);
                     surface.cortaoExclusion = dot(cover, float2(.60f, .90f));
-                surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
-                               + grass * cover.x + sand * cover.y;
-                surface.roughness = lerp(surface.roughness,soil.a,cover.x);
-                surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
-                surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
-                                         + float3(.025f,0,.048f) * wind * cover.y);
+                    surface.albedo = surface.albedo * saturate(1.0f - cover.x - cover.y)
+                                   + grass * cover.x + sand * cover.y;
+                    surface.roughness = lerp(surface.roughness,soil.a,cover.x);
+                    surface.roughness = lerp(surface.roughness,lerp(.26f,soil.a,beachDry),cover.y);
+                    surface.normal = normalize(lerp(surface.normal,N,cover.x + cover.y)
+                                             + float3(.025f,0,.048f) * wind * cover.y);
+                }
             }
             // The 19.5 m overview carries the broad root-bed colour. Keep
             // smaller pockets of dried turf on exposed inland benches after

@@ -96,6 +96,29 @@ GbufferOutput mainPS(PSIn IN)
 #ifdef PLACEMENT_GBUFFER
     const bool canopy = IN.color.r < 0;
     IN.uv = CrownSelect(IN.uv, IN.alternateB, IN.alternateC, IN.split, IN.position.xy);
+    // The placement VS tail overlays prevModel. Its cullFlags (byte 220)
+    // select the octahedral atlas for this entire indirect draw. Only
+    // specialize complete vegetation atlases. Meshes, untextured draws
+    // and missing maps keep the general material path below.
+    const uint drawFlags = asuint(pc.prevModel[1].w);
+    [branch] if ((drawFlags & 0x40000000u) != 0u && all(mat.tex.xyz >= 0) &&
+                 (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u)
+    {
+        // materialId is a push constant. Reject uncovered pixels before
+        // fetching the other two maps or evaluating seasonal shading.
+        float4 base = textures[uint(mat.tex.x)].Sample(samplers[0], IN.uv);
+        if (!PlacementCrownMask(IN.color, IN.position.xy, IN.cardOffset) ||
+            base.a * mat.diffuse.a < mat.params.x)
+            discard;
+        float4 detail = textures[uint(mat.tex.y)].Sample(samplers[0], IN.uv);
+        float3 n = PlacementCrownNormal(mat, normalize(IN.normal), IN.tangent, IN.uv, true);
+        float3 pigment = saturate(saturate(mat.diffuse.rgb) * base.rgb);
+        float accent;
+        pigment = saturate(PlacementCrownTint(pigment, IN.color.b, detail.a, pc.frameUniforms, accent));
+        float snow = PlacementCrownSnow(pc.frameUniforms.Get().snowLine, IN.worldPos.y,
+                                        detail.b, detail.r, 0.f, n, pigment);
+        return EncodeGbuffer(n, lerp(roughness * detail.g, .88f, snow), metallic, pigment, materialId, true);
+    }
     float leafMask = -1.f;
     float crownAO = 1.f;
     float spray = -1.f;
