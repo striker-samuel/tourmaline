@@ -1,25 +1,37 @@
-# DoubleFloat / high-low world position scaffolding
+# DoubleFloat world positions
 
-This PR establishes an **opt-in transport contract** for the planned
-persistent GPU scene and CPU-side, view-relative draw conversion. It does
-**not** change camera, scene, draw, render-view, culling, or shader behavior.
+The main camera and GPU Scene use split translations for view-relative
+culling, rasterization, sorting and motion. The renderer does not require
+shader FP64.
 
-## Ownership and coordinate spaces
+## Runtime path
 
-- CPU scene state retains absolute positions in `glm::dvec3` or an
-  affine `glm::dmat4` (migration to these types is **not** in this PR).
-- A GPU scene may store **absolute** positions as `DoubleFloat3`, two
-  float4s (`high` and `low`, 32 bytes, 16-byte aligned); `.w == 0`.
-- Each rendering view supplies a high/low origin, also constructed from
-  the original double position using `SplitDoubleFloat`.
-- Shaders subtract **high from high and low from low**, then add their
-  differences to obtain a nearby **view-relative float3**.
-- Model bases, local vertices, projected bounds, frustum planes and HZB
-  calculations are float32 in that SAME relative space. Never pass a
-  relative model to an absolute-world view/projection matrix.
-- Existing rendering still uses per-view `GfxDraw.model` (float4x4).
-  `RelativeModel` can convert double affine world transforms at draw
-  upload time without changing the shader interface.
+1. The hierarchy supplies `GlobalTransformDouble`. GPU Scene stores the
+   translation as a `DoubleFloat3` and the local basis as floats. The
+   first-person camera retains a `glm::dvec3` through movement, framing,
+   reset and cut detection. Its `getPosition()` is a float compatibility
+   accessor.
+2. `WorldRenderer` splits that eye once for the frame. The main matrix is
+   the jittered projection times the rotation of the view. Construct it
+   before incorporating translation. Multiplying an absolute float VP by
+   an inverse translation loses the residual before the multiplication.
+3. Main-view instance, leaf and meshlet planes come from that relative
+   matrix. The LOD selector carries the residual in the spare words at
+   offsets 72 and 108 of `WorkSelectPush`. Sorted blends measure distance
+   and test LOD spheres in the same relative space. Frozen views and
+   light views rebase their own planes.
+4. Indexed and mesh shader raster paths subtract high from high and low
+   from low before adding the differences. Terrain and procedural vertices
+   subtract the same split eye from float anchors. Their authored sites and
+   sampled heights still have float resolution.
+5. The previous camera retains its own origin, jitter and wind time.
+   Reproject static depth with the double difference between the two
+   origins. Retain the previous view even on frames without GPU Scene
+   mesh draws.
+
+`DoubleFloat3` has 16-byte alignment, 32-byte stride and two float4s at
+offsets 0 and 16. Position uses xyz only. `SplitDoubleFloat` clears both
+w lanes. A raster origin reuses high.w for wind time.
 
 ## API
 
@@ -32,34 +44,19 @@ persistent GPU scene and CPU-side, view-relative draw conversion. It does
 | `RelativeModel(dmat4, dvec3)` | — |
 | `SnapRenderOrigin(dvec3, cellMeters=4096)` | — |
 
-**Scope/precision:** These are GPU high/low *position* utilities, not a
-general compensated-float arithmetic library. Conversion assumes finite
-world coordinates within the finite float32 range. High/low subtraction
-is designed for positions *near the view origin*, not arbitrary distant
-world-space vector operations. Error grows with very large absolute
-magnitudes; test scene budgets against your required spatial tolerance.
+## Limits and checks
 
-## Follow-up GPU scene integration
+Split finite world positions within float range on the CPU. The final
+relative vector is float32. Resolution falls with distance from the
+view, and the split cannot restore data already rounded at import.
+Legacy absolute draws, some shadow and auxiliary view setup, lighting,
+wind and material coordinates still use world-space floats. Validate
+each of these before increasing the supported map size.
 
-1. Move authoritative CPU scene/camera positions to double precision.
-2. Create persistent GPU instance records holding high/low translation
-   and float32 local basis; publish dirty instance updates only.
-3. Supply the split view origin and **relative** view matrix. For a
-   snapped origin, camera translation is `cameraWorld - originWorld`.
-4. Compute high/low relative instance translations **once per instance
-   or visible meshlet group**, then reuse in culling, HZB, seed, mesh
-   shaders, forward lighting and rasterization.
-5. Establish stable visibility/temporal identities, origin-change
-   handling, and multi-view/frozen-culling origin consistency.
-6. Add shader-compile and GPU parity tests as the GPU scene is wired.
-
-Do not add high/low coordinates to existing `GfxDraw` yet: the existing
-culling chain's push constants, CPU precull, frozen/live views, lighting
-and temporal seed/remainder logic all require a coordinated migration.
-
-## Validation
-
-`DoubleFloatTests` is a CPU-only CTest target. It covers the mirrored
-GPU arithmetic, large positive/negative coordinates (including 1e12),
-high/low reconstruction, float-before-subtract failure, double-before-
-float affine model rebasing, and negative-coordinate snapping.
+`DoubleFloatTests`, `CameraTests` and `GpuSceneValidationTests` cover
+split arithmetic, sub-metre camera movement, jitter, frustum planes
+and large translated views. For GPU validation, set
+`TOURMALINE_BLEND_AUDIT=1` on a scene with sorted transparent meshes
+and run for at least 62 frames. The log reports both list lengths and
+the number of commands that differ from CPU order. Check that the view
+contains visible blends.

@@ -23,6 +23,8 @@
 namespace tour::limits {
 
 inline constexpr uint32_t MaxMaterials = MAX_MATERIALS;
+inline constexpr uint32_t MaxParticles = MAX_PARTICLES;
+inline constexpr uint32_t MaxParticleEmitters = MAX_PARTICLE_EMITTERS;
 inline constexpr uint32_t MaxSimultaneousLights = MAX_SIMULTANEOUS_LIGHTS;
 inline constexpr uint32_t MaxTextures = MAX_TEXTURES;
 inline constexpr uint32_t MaxVolumeTextures = MAX_VOLUME_TEXTURES;
@@ -59,6 +61,8 @@ static_assert(1u + 2u * MaxWorldTileSubdivisionLevels <= 64u);
 } // namespace tour::limits
 
 #undef MAX_MATERIALS
+#undef MAX_PARTICLES
+#undef MAX_PARTICLE_EMITTERS
 #undef MAX_SIMULTANEOUS_LIGHTS
 #undef MAX_TEXTURES
 #undef MAX_VOLUME_TEXTURES

@@ -159,8 +159,11 @@ bool Swapchain::HasGpuTiming() const {
 std::vector<GpuPassTiming> Swapchain::GetGpuPassTimings() const {
     return impl_->vulkan->GetLastGpuPasses();
 }
-void Swapchain::SetDetailedGpuPassTiming(bool enabled) {
-    impl_->vulkan->SetDetailedGpuPassTiming(enabled);
+RetiredGpuTimings Swapchain::GetRetiredGpuTimings() const {
+    return impl_->vulkan->GetRetiredGpuTimings();
+}
+bool Swapchain::SetDetailedGpuPassTiming(bool enabled) {
+    return impl_->vulkan->SetDetailedGpuPassTiming(enabled);
 }
 bool Swapchain::GetGpuStageTimings(double* outMs, bool* outValid, uint32_t count) const {
     if (!impl_->vulkan->StageTimersSupported())

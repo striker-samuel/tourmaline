@@ -67,6 +67,8 @@ void fixture(const fs::path& dir) {
 void panelGesture(const fs::path& dir) {
     auto doc = std::make_unique<Document>();
     doc->load(dir);
+    doc->ecotopes.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    doc->ecotopes.foundation = {0, 1, 2};
     Brush initial;
     initial.channels.meadow = 0;
     initial.channels.heath = 1;
@@ -130,6 +132,9 @@ void indexedPaint(const fs::path& dir) {
     fixture(dir);
     Document d;
     d.load(dir);
+    check(d.ecotopes.rows.empty(), "unpainted world has no invented biomes");
+    d.ecotopes.rows = {{"One", 0, 0}, {"Two", 255, 0}, {"Three", 0, 255}};
+    d.ecotopes.foundation = {2, 0, 1};
     d.ecotopes.rows.push_back({"Marsh", 0, 255});
     d.ecotopes.rows.push_back({"Dry ridge", 255, 0});
     const glm::vec2 p(-65.5f, -20.5f);
@@ -197,6 +202,11 @@ void test(const fs::path& dir) {
     fixture(dir);
     Document d;
     d.load(dir);
+    // New terrain starts with an empty biome table. Author the three
+    // source rows and bind base/red/blue so the legacy meadow/heath/
+    // wetland channels resolve to the same rows the old default did.
+    d.ecotopes.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    d.ecotopes.foundation = {0, 1, 2};
     check(d.elevation({0, 0}) == 511.5f, "bilinear height");
     Brush b;
     b.channels.meadow = 0;
@@ -311,8 +321,8 @@ void test(const fs::path& dir) {
     check(!d.profileChanged() && reopened.resolution == d.resolution && reopened.meta.hRes == 512 &&
               reopened.sample({1, -1}) == d.sample({1, -1}) && reopened.elevation({0, 0}) == 511.5f,
           "resolution roundtrip preserves full resolution source");
-    check(d.palette.Set(PaletteBank::Water, PaletteKey::Wetland, {.2f, .32f, .11f, 1.7f}) &&
-              d.palette.Set(PaletteBank::Simulation, PaletteKey::Wetland, {.94f, .7f, .4f, .55f}) &&
+    check(d.palette.Set(PaletteBank::Water, PaletteKey::Blue, {.2f, .32f, .11f, 1.7f}) &&
+              d.palette.Set(PaletteBank::Simulation, PaletteKey::Blue, {.94f, .7f, .4f, .55f}) &&
               d.profileChanged() && !d.dirtyCount(),
           "palette-only change");
     d.save();

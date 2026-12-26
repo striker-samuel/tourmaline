@@ -3,7 +3,7 @@
 
 #pragma once
 #include <Engine/Renderer/gpu_struct_name.h>
-// High/low float32 world-position transport for future persistent GPU scenes.
+// High/low float32 world-position transport for GPU Scene and camera-relative rendering.
 //
 // This is NOT a replacement for CPU double-precision scene transforms.
 // Split an absolute dvec3 before uploading it, and subtract a similarly
@@ -11,8 +11,8 @@
 // The resulting relative position must feed BOTH culling and rasterization.
 //
 // Mirror: engine/shaders/double_float.hlsli (two float4s, 32-byte stride).
-// The w components are padding and MUST be zero. No render path uses this
-// type yet: switching a scene/draw buffer over is a separate change.
+// Position math uses xyz. SplitDoubleFloat clears both w lanes. Raster
+// views store the matching wind sample time in origin.high.w afterwards.
 
 #include <cassert>
 #include <cmath>
@@ -60,6 +60,14 @@ static_assert(offsetof(DoubleFloat3, low) == 16);
     const glm::vec3 hi = glm::vec3(world.high) - glm::vec3(origin.high);
     const glm::vec3 lo = glm::vec3(world.low) - glm::vec3(origin.low);
     return hi + lo;
+}
+
+// Only for a view whose eye IS the render origin. Keep jitter, lens shift
+// and projection depth intact. Reversing the translation of an already
+// rounded absolute VP cannot recover its lost low bits.
+[[nodiscard]] inline glm::mat4 CameraRelativeViewProjection(const glm::mat4& projection,
+                                                            const glm::mat4& view) {
+    return projection * glm::mat4(glm::mat3(view));
 }
 
 // Cheapest current CPU -> per-view draw conversion: subtract while still

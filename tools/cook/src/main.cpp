@@ -2788,168 +2788,178 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     using namespace tour;
     const auto t0 = std::chrono::steady_clock::now();
 
-    // Texture averages so captures see textured albedo (what the skybox
-    // shows), mirroring the lightmap block.
-    ::tour::GiSceneBuildOptions buildOpts{};
-    {
-        uint32_t averaged = 0;
-        uint32_t textured = 0;
-        for (const auto& [uri, handle] : cluster.ListTextureUris()) {
-            const std::vector<uint8_t>* src = cluster.GetTextureSource(uri);
-            if (!src || src->empty())
-                continue;
-            std::optional<glm::vec3> avg =
-                ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
-            if (!avg)
-                continue;
-            buildOpts.texelAvg[handle.index()] = *avg;
-            ++averaged;
-            // Full decoded texel data: the trace samples the baseColor
-            // texture at the interpolated hit UV (AlbedoAt) — bakes
-            // carry the texture detail, not flat averages.
-            if (auto data = ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
-                                                         ::tour::kGiBakeTexelMaxDim)) {
-                buildOpts.texelData[handle.index()] = std::move(*data);
-                ++textured;
-            }
-        }
-        tool::err() << "  [CUBE] textures averaged: " << averaged << " / "
-                    << cluster.ListTextureUris().size() << " (decoded " << textured << ")\n"
-                    << std::flush;
-    }
-    // Same import basis change as CubemapBaker/GiBaker: cook imports at
-    // coordFix 0 read punctual aims with the conjugated -Z axis. The
-    // sun/sky record comes from the scene's env block (EnvForBake — ONE
-    // authored sun/sky everywhere, matching every other bake stage).
+    const auto& binding = cluster.m_hierarchy.giCapturesSource;
+    const auto rendered = binding.empty()
+                              ? std::vector<uint8_t>{}
+                              : ReadLooseBakeFile(args.contentDir, binding + ".radiance");
     const BakeEnv be = EnvForBake(cluster, args);
-    buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
-    buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
-    buildOpts.env.sunElevationDeg = be.sunElevation;
-    buildOpts.env.sunIntensity = be.sunIntensity;
-    buildOpts.env.skyIntensity = be.skyIntensity;
-    // uniformAlbedo stays off: captures show real materials. The backend
-    // Weave-transmissive cloth (--mask-transmission): the captures see
-    // the banners' lit look AND the tinted light pools behind them.
-    buildOpts.maskTransmissive = args.maskTransmission;
-    {
-        // Diagnostic: the alphaMode histogram over the NODE-REFERENCED
-        // cluster materials (what the trace soup can intern at all).
-        uint32_t nOpaque = 0, nMask = 0, nBlend = 0, nNodes = 0;
-        for (const ::tour::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
-            const tour::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
-            if (!mh.valid())
-                continue;
-            const tour::Material* mat = cluster.materials.get(mh);
-            if (!mat)
-                continue;
-            ++nNodes;
-            if (mat->alphaMode == tour::AlphaMode::Mask)
-                ++nMask;
-            else if (mat->alphaMode == tour::AlphaMode::Blend)
-                ++nBlend;
-            else
-                ++nOpaque;
-        }
-        tool::err() << "  [CUBE] cluster materials: " << nNodes << " node-materials (" << nOpaque
-                    << " opaque, " << nMask << " mask, " << nBlend
-                    << " blend; maskTransmissive=" << (buildOpts.maskTransmissive ? "on" : "off")
-                    << ")\n"
-                    << std::flush;
-    }
-
     ::tour::GiTraceScene traceScene;
-    std::string terr;
-    // buildOpts.staticLights (default on) harvests the scene's
-    // STATIC-flagged cooked lights into traceScene.spots/sun here.
-    ::tour::BuildTraceSceneFromCluster(cluster, buildOpts, traceScene, terr);
-    if (!terr.empty()) {
-        tool::err() << "[CUBE] trace scene failed: " << terr << std::endl;
-        return false;
-    }
-    for (const std::string& spec : args.spots) {
-        ::tour::GiTraceSpot spot{};
-        float innerDeg = 0.0f, outerDeg = 0.0f, candela = 0.0f;
-        glm::vec3 col(1.0f);
-        if (std::sscanf(spec.c_str(),
-                        "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f",
-                        &spot.position.x,
-                        &spot.position.y,
-                        &spot.position.z,
-                        &spot.direction.x,
-                        &spot.direction.y,
-                        &spot.direction.z,
-                        &innerDeg,
-                        &outerDeg,
-                        &spot.range,
-                        &col.r,
-                        &col.g,
-                        &col.b,
-                        &candela) != 13) {
-            tool::err() << "Bad --spot (want px,py,pz,dx,dy,dz,innerDeg,"
-                           "outerDeg,range,r,g,b,candela): "
-                        << spec << "\n";
-            return false;
-        }
-        spot.color = col * candela;
-        spot.cosInner = std::cos(glm::radians(std::min(innerDeg, outerDeg)));
-        spot.cosOuter = std::cos(glm::radians(std::max(innerDeg, outerDeg)));
-        traceScene.spots.push_back(spot);
-    }
-    {
-        uint32_t weaveMats = 0, weaveTris = 0;
-        for (size_t t = 0; t < traceScene.triMaterial.size(); ++t) {
-            if (traceScene.materials[traceScene.triMaterial[t]].weave) {
-                ++weaveTris;
-                if (weaveTris == 1)
-                    ++weaveMats; // crude: at least one (per-tri count is the signal)
+    ::tour::GiSceneBuildOptions buildOpts{};
+    // RCF2 already contains final GPU radiance. No CPU ray will sample
+    // decoded textures or a duplicate BVH for this input.
+    if (rendered.empty()) {
+        // Texture averages so captures see textured albedo (what the skybox
+        // shows), mirroring the lightmap block.
+        {
+            uint32_t averaged = 0;
+            uint32_t textured = 0;
+            for (const auto& [uri, handle] : cluster.ListTextureUris()) {
+                const std::vector<uint8_t>* src = cluster.GetTextureSource(uri);
+                if (!src || src->empty())
+                    continue;
+                std::optional<glm::vec3> avg =
+                    ::tour::GiAverageKtxTexel(std::span<const uint8_t>(*src));
+                if (!avg)
+                    continue;
+                buildOpts.texelAvg[handle.index()] = *avg;
+                ++averaged;
+                // Full decoded texel data: the trace samples the baseColor
+                // texture at the interpolated hit UV (AlbedoAt) — bakes
+                // carry the texture detail, not flat averages.
+                if (auto data = ::tour::GiDecodeKtxTexelData(std::span<const uint8_t>(*src),
+                                                             ::tour::kGiBakeTexelMaxDim)) {
+                    buildOpts.texelData[handle.index()] = std::move(*data);
+                    ++textured;
+                }
             }
-        }
-        uint32_t weaveUnique = 0;
-        for (const auto& m : traceScene.materials)
-            if (m.weave)
-                ++weaveUnique;
-        tool::err() << "  [CUBE] trace scene: " << traceScene.Bvh().TriangleCount() << " tris, "
-                    << traceScene.materials.size() << " materials, " << traceScene.spots.size()
-                    << " spots"
-                    << (weaveUnique > 0 ? (" (weave: " + std::to_string(weaveUnique) + " mats / " +
-                                           std::to_string(weaveTris) + " tris)")
-                                        : std::string(" (NO WEAVE - check --mask-transmission)"))
-                    << "\n"
-                    << std::flush;
-    }
-    // Albedo audit: black captures almost always mean black trace albedo
-    // (every bounce dies on arrival). Print the first materials + the dark
-    // count so a broken average/import shows up here, not in the PNGs.
-    {
-        size_t darkMats = 0;
-        for (size_t mi = 0; mi < traceScene.materials.size(); ++mi) {
-            const auto& m = traceScene.materials[mi];
-            const float luma = 0.2126f * m.albedo.x + 0.7152f * m.albedo.y + 0.0722f * m.albedo.z;
-            if (luma < 1e-4f)
-                ++darkMats;
-            if (mi < 10) {
-                tool::err() << "  [CUBE] mat[" << mi << "] albedo=(" << m.albedo.x << ","
-                            << m.albedo.y << "," << m.albedo.z << ") emissive=(" << m.emissive.x
-                            << "," << m.emissive.y << "," << m.emissive.z << ")\n";
-            }
-        }
-        tool::err() << "  [CUBE] materials dark(<1e-4): " << darkMats << "/"
-                    << traceScene.materials.size() << std::flush;
-        std::vector<std::pair<uint32_t, glm::vec3>> avgs(buildOpts.texelAvg.begin(),
-                                                         buildOpts.texelAvg.end());
-        std::sort(avgs.begin(), avgs.end(), [](const auto& a, const auto& b) {
-            return a.first < b.first;
-        });
-        tool::err() << " texelAvg=" << avgs.size() << "\n" << std::flush;
-        for (size_t i = 0; i < std::min<size_t>(avgs.size(), 5); ++i) {
-            tool::err() << "  [CUBE] texelAvg[" << avgs[i].first << "]=(" << avgs[i].second.x << ","
-                        << avgs[i].second.y << "," << avgs[i].second.z << ")\n"
+            tool::err() << "  [CUBE] textures averaged: " << averaged << " / "
+                        << cluster.ListTextureUris().size() << " (decoded " << textured << ")\n"
                         << std::flush;
         }
-    }
-    if (traceScene.Bvh().TriangleCount() == 0) {
-        tool::err() << "[CUBE] no trace geometry (empty scene)" << std::endl;
-        return false;
+        // Same import basis change as CubemapBaker/GiBaker: cook imports at
+        // coordFix 0 read punctual aims with the conjugated -Z axis. The
+        // sun/sky record comes from the scene's env block (EnvForBake — ONE
+        // authored sun/sky everywhere, matching every other bake stage).
+        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
+        buildOpts.env.sunElevationDeg = be.sunElevation;
+        buildOpts.env.sunIntensity = be.sunIntensity;
+        buildOpts.env.skyIntensity = be.skyIntensity;
+        // uniformAlbedo stays off: captures show real materials. The backend
+        // Weave-transmissive cloth (--mask-transmission): the captures see
+        // the banners' lit look AND the tinted light pools behind them.
+        buildOpts.maskTransmissive = args.maskTransmission;
+        {
+            // Diagnostic: the alphaMode histogram over the NODE-REFERENCED
+            // cluster materials (what the trace soup can intern at all).
+            uint32_t nOpaque = 0, nMask = 0, nBlend = 0, nNodes = 0;
+            for (const ::tour::MaterialRow& row : cluster.m_hierarchy.tables.materials) {
+                const tour::WorldPageMaterialHandle mh = cluster.materials.getHandle(row.material);
+                if (!mh.valid())
+                    continue;
+                const tour::Material* mat = cluster.materials.get(mh);
+                if (!mat)
+                    continue;
+                ++nNodes;
+                if (mat->alphaMode == tour::AlphaMode::Mask)
+                    ++nMask;
+                else if (mat->alphaMode == tour::AlphaMode::Blend)
+                    ++nBlend;
+                else
+                    ++nOpaque;
+            }
+            tool::err() << "  [CUBE] cluster materials: " << nNodes << " node-materials ("
+                        << nOpaque << " opaque, " << nMask << " mask, " << nBlend
+                        << " blend; maskTransmissive="
+                        << (buildOpts.maskTransmissive ? "on" : "off") << ")\n"
+                        << std::flush;
+        }
+
+        std::string terr;
+        // buildOpts.staticLights (default on) harvests the scene's
+        // STATIC-flagged cooked lights into traceScene.spots/sun here.
+        ::tour::BuildTraceSceneFromCluster(cluster, buildOpts, traceScene, terr);
+        if (!terr.empty()) {
+            tool::err() << "[CUBE] trace scene failed: " << terr << std::endl;
+            return false;
+        }
+        for (const std::string& spec : args.spots) {
+            ::tour::GiTraceSpot spot{};
+            float innerDeg = 0.0f, outerDeg = 0.0f, candela = 0.0f;
+            glm::vec3 col(1.0f);
+            if (std::sscanf(spec.c_str(),
+                            "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f",
+                            &spot.position.x,
+                            &spot.position.y,
+                            &spot.position.z,
+                            &spot.direction.x,
+                            &spot.direction.y,
+                            &spot.direction.z,
+                            &innerDeg,
+                            &outerDeg,
+                            &spot.range,
+                            &col.r,
+                            &col.g,
+                            &col.b,
+                            &candela) != 13) {
+                tool::err() << "Bad --spot (want px,py,pz,dx,dy,dz,innerDeg,"
+                               "outerDeg,range,r,g,b,candela): "
+                            << spec << "\n";
+                return false;
+            }
+            spot.color = col * candela;
+            spot.cosInner = std::cos(glm::radians(std::min(innerDeg, outerDeg)));
+            spot.cosOuter = std::cos(glm::radians(std::max(innerDeg, outerDeg)));
+            traceScene.spots.push_back(spot);
+        }
+        {
+            uint32_t weaveMats = 0, weaveTris = 0;
+            for (size_t t = 0; t < traceScene.triMaterial.size(); ++t) {
+                if (traceScene.materials[traceScene.triMaterial[t]].weave) {
+                    ++weaveTris;
+                    if (weaveTris == 1)
+                        ++weaveMats; // crude: at least one (per-tri count is the signal)
+                }
+            }
+            uint32_t weaveUnique = 0;
+            for (const auto& m : traceScene.materials)
+                if (m.weave)
+                    ++weaveUnique;
+            tool::err() << "  [CUBE] trace scene: " << traceScene.Bvh().TriangleCount() << " tris, "
+                        << traceScene.materials.size() << " materials, " << traceScene.spots.size()
+                        << " spots"
+                        << (weaveUnique > 0
+                                ? (" (weave: " + std::to_string(weaveUnique) + " mats / " +
+                                   std::to_string(weaveTris) + " tris)")
+                                : std::string(" (NO WEAVE - check --mask-transmission)"))
+                        << "\n"
+                        << std::flush;
+        }
+        // Albedo audit: black captures almost always mean black trace albedo
+        // (every bounce dies on arrival). Print the first materials + the dark
+        // count so a broken average/import shows up here, not in the PNGs.
+        {
+            size_t darkMats = 0;
+            for (size_t mi = 0; mi < traceScene.materials.size(); ++mi) {
+                const auto& m = traceScene.materials[mi];
+                const float luma =
+                    0.2126f * m.albedo.x + 0.7152f * m.albedo.y + 0.0722f * m.albedo.z;
+                if (luma < 1e-4f)
+                    ++darkMats;
+                if (mi < 10) {
+                    tool::err() << "  [CUBE] mat[" << mi << "] albedo=(" << m.albedo.x << ","
+                                << m.albedo.y << "," << m.albedo.z << ") emissive=(" << m.emissive.x
+                                << "," << m.emissive.y << "," << m.emissive.z << ")\n";
+                }
+            }
+            tool::err() << "  [CUBE] materials dark(<1e-4): " << darkMats << "/"
+                        << traceScene.materials.size() << std::flush;
+            std::vector<std::pair<uint32_t, glm::vec3>> avgs(buildOpts.texelAvg.begin(),
+                                                             buildOpts.texelAvg.end());
+            std::sort(avgs.begin(), avgs.end(), [](const auto& a, const auto& b) {
+                return a.first < b.first;
+            });
+            tool::err() << " texelAvg=" << avgs.size() << "\n" << std::flush;
+            for (size_t i = 0; i < std::min<size_t>(avgs.size(), 5); ++i) {
+                tool::err() << "  [CUBE] texelAvg[" << avgs[i].first << "]=(" << avgs[i].second.x
+                            << "," << avgs[i].second.y << "," << avgs[i].second.z << ")\n"
+                            << std::flush;
+            }
+        }
+        if (traceScene.Bvh().TriangleCount() == 0) {
+            tool::err() << "[CUBE] no trace geometry (empty scene)" << std::endl;
+            return false;
+        }
     }
 
     // Capture positions: the explicit --cubemap-pos list, else the
@@ -2961,10 +2971,6 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // RCF2 holds width, probe count and key count. Each float4 (position,
     // support radius) precedes key-major, Vulkan-order linear RGBA32F faces.
     // These are rendered by the game host, including streamed geometry.
-    const auto& binding = cluster.m_hierarchy.giCapturesSource;
-    const auto rendered = binding.empty()
-                              ? std::vector<uint8_t>{}
-                              : ReadLooseBakeFile(args.contentDir, binding + ".radiance");
     const size_t faceBytes = size_t(args.cubemapSize) * args.cubemapSize * 16;
     uint32_t header[4]{};
     size_t stride = 0;
@@ -3341,7 +3347,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
     // changed seen cell, or new content in a formerly-empty traversed
     // cell, breaks it) is FRESH: the expensive face bake is skipped and
     // the ktx2 bytes stay in place.
-    ::tour::BakeCellGrid grid = ::tour::BuildBakeCellGrid(cluster);
+    const auto scope = rendered.empty() ? BakeCellScope::Spatial : BakeCellScope::WholeScene;
+    const auto grid = BuildBakeCellGrid(cluster, scope);
     std::vector<smvk::CubemapManifestEntry> oldRows;
     ::tour::CaptureReachFile oldReach;
     {
@@ -3819,7 +3826,8 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
             // the def + the config + those cells. The NEXT bake recomputes
             // with the then-current grid hashes and skips this capture when
             // nothing it can see changed.
-            rowCells[cap] = ::tour::RecordCaptureReach(traceScene, origin, 128);
+            if (rendered.empty())
+                rowCells[cap] = ::tour::RecordCaptureReach(traceScene, origin, 128);
             rowHashes[cap] =
                 ::tour::CubemapBakeUnitHash(grid,
                                             cluster,
@@ -7438,6 +7446,61 @@ int Run(const CookArgs& c) {
 // output, same exit codes). The lib build (COOK_LIB_BUILD, linked
 // into the editor) excludes main.
 #ifndef COOK_LIB_BUILD
+#include <project_pipeline/build_pipeline.h>
+#include <project_pipeline/recipe_resolver.h>
+
+// Recipe mode is CLI-only. The shared executor invokes Cook again with
+// explicit stage flags, so ordinary artifact cooks never recurse.
+static int CookRecipe(const std::filesystem::path& input) {
+    namespace fs = std::filesystem;
+    namespace project = smvk::project;
+    std::error_code ec;
+    const auto path = fs::absolute(input, ec).lexically_normal();
+    auto root = path.parent_path();
+    while (!root.empty() && !fs::is_regular_file(root / project::kProjectMarker, ec)) {
+        if (root == root.parent_path()) {
+            std::cerr << "No project.tourproj above " << path << "\n";
+            return 1;
+        }
+        root = root.parent_path();
+    }
+    std::string err;
+    auto p = project::Project::Open(root.generic_string(), err);
+    if (!p.Valid()) {
+        std::cerr << err << "\n";
+        return 1;
+    }
+    project::ProjectRecipe recipe;
+    project::RecipeDiagnostic diagnostic;
+    if (!project::ParseProjectRecipe(path.generic_string(), recipe, diagnostic)) {
+        std::cerr << diagnostic.Format(path.generic_string()) << "\n";
+        return 1;
+    }
+    // Child tools resolve project-relative host references against their cwd.
+    // Recipe mode exits immediately after this build.
+    fs::current_path(p.root, ec);
+    if (ec) {
+        std::cerr << "Cannot enter project directory: " << ec.message() << "\n";
+        return 1;
+    }
+    project::ProjectBuildSession session;
+    project::BuildPlan plan;
+    project::BuildPlanOptions opts;
+    opts.recipePath = path.generic_string();
+    opts.manifestName = path.stem().generic_string();
+    auto adapter = project::MakeSubprocessStageAdapter();
+    project::BuildPlanReport report;
+    if (!session.Acquire(p, err) || !project::PrepareRecipePlan(p, recipe, plan, err) ||
+        !session.Execute(plan, *adapter, opts, report, err)) {
+        std::cerr << "Recipe build failed: " << err << "\n";
+        return 1;
+    }
+    for (const auto& pak : report.paks)
+        std::cout << "Built " << pak.output << "\n";
+    std::cout << "App manifest " << report.manifest << "\n";
+    return 0;
+}
+
 int main(int argc, char** argv) {
     // Unbuffered pipe output: hosts tailing this process through a
     // pipe stream each line live. Without this, stdout stays
@@ -7445,6 +7508,16 @@ int main(int argc, char** argv) {
     // cook finishes (looks stuck).
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
+    if (argc == 2 && argv[1][0] != '-') {
+        std::filesystem::path input(argv[1]);
+        std::error_code ec;
+        if (!input.has_extension() && !std::filesystem::exists(input, ec) &&
+            std::filesystem::is_regular_file(input.string() + ".tourrecipe", ec))
+            input += ".tourrecipe";
+        if (input.extension() == ".tourrecipe" ||
+            (!input.has_extension() && std::filesystem::is_regular_file(input, ec)))
+            return CookRecipe(input);
+    }
     cooktool::Args args;
     if (!cooktool::ParseArgs(argc, argv, args)) {
         cooktool::Usage();

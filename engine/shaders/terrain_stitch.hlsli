@@ -13,3 +13,12 @@ uint2 TerrainStitch(uint2 grid, uint edges)
         grid.x &= ~1u;
     return grid;
 }
+
+// RootPaint in terrain_quadtree.h. Keep the 129-wide virtual grid
+// separate from ordinary 17-wide patches with a nonzero step.
+static const uint TERRAIN_ROOT_PAINT = 1u << 29u;
+
+uint2 TerrainRootPaintCoord(uint first, uint2 fine, uint row)
+{
+    return ((uint2(first % 129u, first / 129u) + fine) * (row - 1u) + 64u) / 128u;
+}

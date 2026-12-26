@@ -4,6 +4,20 @@
 
 int main() {
     using namespace smvk::ddgi;
+    // Even with no diffuse continuation a remote sun blocker can affect a hit.
+    static_assert(BakeInfluenceRadius(60.f, 0, 2.f) == 122.f);
+    constexpr float influence = BakeInfluenceRadius(60.f, 3, 2.f);
+    static_assert(influence == 302.f);
+    BakePageQueue remote;
+    assert(remote.Register({0, 0, 0}));
+    auto job = remote.Acquire({0, 0, 0}, 1);
+    assert(job && remote.Complete(*job, true));
+    // The page ends at x=14. Include the boundary and exclude edits beyond it.
+    remote.InvalidateRegion({317, 0, 0}, {318, 1, 1}, 14, influence);
+    assert(remote.DirtyCount(1) == 0);
+    remote.InvalidateRegion({316, 0, 0}, {317, 1, 1}, 14, influence);
+    assert(remote.DirtyCount(1) == 1);
+
     BakePageQueue q;
     q.Register({0, 0, 0});
     q.Register({3, 0, 0});

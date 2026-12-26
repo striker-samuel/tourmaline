@@ -227,7 +227,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                     const auto packedMain = tour::gpu_scene::MakeGpuSceneRenderView(
                         m_renderViews.Get(mainView), mainView, origin);
                     if (packedMain.valid) {
-                        shadowHizCtx.mainViewProj = packedMain.raster.relativeViewProjection;
+                        shadowHizCtx.mainViewProj = frameData.relativeViewProj;
                         shadowHizCtx.sunDirAndSweep =
                             glm::vec4(glm::normalize(m_sunLightDir), shadowFar);
                         shadowHizCtx.depthRange =
@@ -301,7 +301,13 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
         uint32_t splitMask = 0;
         const bool sharedOverflow =
             selected.status == tour::gpu_scene::CandidateStatus::CapacityExceeded;
-        if (perCascade || sharedOverflow || (selected.Valid() && selected.candidateCount > 0)) {
+        // At altitude the shared eye box can miss the whole scene. Check
+        // the actual light frusta before claiming an empty cascade: a
+        // caster outside that box can still project into the light view.
+        const bool verifyEmpty = selected.Valid() && !batchSpan.empty() &&
+                                 selected.candidateCount == 0;
+        uint32_t emptyMask = 0;
+        if (perCascade || sharedOverflow || (selected.Valid() && !batchSpan.empty())) {
             for (uint32_t ci = 0; ci < NUM_CASCADES; ++ci) {
                 if (reuseTiles & (1u << ci))
                     continue;
@@ -318,11 +324,12 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                 using Batch = tour::gpu_scene::FrameCandidateSelection;
                 tour::FrameVector<Batch> batches{
                     tour::LinearAllocatorSTL<Batch>{&tour::FrameAllocator()}};
-                if (perCascade || sharedOverflow) {
+                if (perCascade || sharedOverflow || verifyEmpty) {
                     // A forced shared-frustum selection still needs multiple
                     // dispatches on overflow. Fine culling uses the actual view.
                     const auto status = tour::gpu_scene::SelectShadowBatchesFrame(
-                        m_gpuSceneDatabase, batchSpan, perCascade ? frustum : unionFrustum, batches);
+                        m_gpuSceneDatabase, batchSpan,
+                        (perCascade || verifyEmpty) ? frustum : unionFrustum, batches);
                     if (status != tour::gpu_scene::CandidateStatus::Ok) {
                         if (status == tour::gpu_scene::CandidateStatus::CapacityExceeded)
                             overflowMask |= 1u << ci;
@@ -331,8 +338,16 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                 } else {
                     batches.push_back(selected);
                 }
-                if (batches.empty())
+                if (batches.empty()) {
+                    // Only a successful selection over real tickets can
+                    // retire the direct fallback. Invalid views, missing
+                    // snapshots and failures above retain full coverage.
+                    if (!batchSpan.empty()) {
+                        gpuCascades[ci].culledAll = true;
+                        emptyMask |= 1u << ci;
+                    }
                     continue;
+                }
                 const auto prepareBatch = [&](const Batch& cascadeSelected,
                                               tour::gpu_scene::CandidateValidator& validator,
                                               GpuSceneCascadeFlight& resources,
@@ -402,8 +417,8 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                             raster, commands, /*directionalShadow=*/true))
                         return false;
                     workSelect.minCasterRadius = shadowMinCasterRadius(packed);
-                    workSelect.lodEyeBudget = glm::vec4(
-                        m_cameraPositioner.cameraPosition_,
+                    workSelect.SetLodEye(
+                        cameraRaster.origin,
                         tour::gpu_scene::ShadowLodBudget(m_shadowLodPixelBudget,
                                                         m_headlessPins.shadowFarLodScale, ci, NUM_CASCADES));
                     workSelect.lodProjection =
@@ -544,11 +559,11 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
             std::fprintf(stderr,
                          "[GpuSceneShadow] ticket %.3f ms | coarse %.3f ms (%u candidates, radius %.1f m) | "
                          "tickets %zu rejected %u unculled %u status %u | prep %.3f ms "
-                         "perCascade=%d readyMask=0x%x overflowMask=0x%x splitMask=0x%x extraBatches=%zu\n",
+                         "perCascade=%d readyMask=0x%x emptyMask=0x%x overflowMask=0x%x splitMask=0x%x extraBatches=%zu\n",
                          ticketMs, selectMs, selected.candidateCount, shadowFar,
                          tickets.size(), selected.rejectedLeaves, selected.unculledLeaves,
                          static_cast<uint32_t>(selected.status), prepMs,
-                         int(perCascade), readyMask, overflowMask, splitMask, extraCount);
+                         int(perCascade), readyMask, emptyMask, overflowMask, splitMask, extraCount);
         }
     }
 }
@@ -604,8 +619,8 @@ if (fusedActive && shadowProgramsReady) {
                     rasterPush, rasterCommands, /*directionalShadow=*/true))
                 continue;
             workSelect.minCasterRadius = shadowMinCasterRadius(packed);
-            workSelect.lodEyeBudget = glm::vec4(
-                m_cameraPositioner.cameraPosition_,
+            workSelect.SetLodEye(
+                cameraRaster.origin,
                 tour::gpu_scene::ShadowLodBudget(m_shadowLodPixelBudget,
                                                 m_headlessPins.shadowFarLodScale, ci, NUM_CASCADES));
             // Shadow LOD uses the light-space texel footprint (w = texels per
@@ -788,8 +803,8 @@ if (m_hierarchyRenderActive && shadowProgramsReady && m_gpuSceneRasterDrawActive
                     rasterCommands, /*directionalShadow=*/true))
                 continue;
             workSelect.minCasterRadius = shadowMinCasterRadius(packed);
-            workSelect.lodEyeBudget = glm::vec4(
-                m_cameraPositioner.cameraPosition_,
+            workSelect.SetLodEye(
+                cameraRaster.origin,
                 tour::gpu_scene::ShadowLodBudget(m_shadowLodPixelBudget,
                                                 m_headlessPins.shadowFarLodScale, ci, NUM_CASCADES));
             // Shadow LOD uses the light-space texel footprint (w = texels per

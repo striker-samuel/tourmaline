@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-#include <Engine/Core/double_float.h>
 #include <Engine/Camera/stereo_view.h>
+#include <Engine/Core/double_float.h>
 
 #include <cmath>
 #include <cstdint>
@@ -37,7 +37,7 @@ using tour::SnapRenderOrigin;
 using tour::SplitDoubleFloat;
 
 void CheckNear(float actual, double expected, double tolerance) {
-    if (std::abs(double(actual) - expected) > tolerance) {
+    if (!std::isfinite(actual) || std::abs(double(actual) - expected) > tolerance) {
         std::fprintf(stderr,
                      "DoubleFloat: expected %.12g, got %.12g (tol %.4g)\n",
                      expected,
@@ -110,15 +110,15 @@ int main() {
     // the head straddles a snapping boundary. Both eyes share the origin.
     for (const double base : {0.0, 4095.999, 1.0e12, -1.0e12}) {
         const glm::dvec3 head(base, base, base);
-        const std::array<glm::dvec3, 2> offsets = {
-            glm::dvec3(-0.032, 0.0, 0.0), glm::dvec3(0.032, 0.0, 0.0)};
+        const std::array<glm::dvec3, 2> offsets = {glm::dvec3(-0.032, 0.0, 0.0),
+                                                   glm::dvec3(0.032, 0.0, 0.0)};
         const std::array<glm::mat4, 2> projections = {glm::mat4(1.0f), glm::mat4(1.0f)};
-        const auto pair = tour::MakeStereoViewPair(
-            head, glm::dquat(1.0, 0.0, 0.0, 0.0), offsets, projections);
+        const auto pair =
+            tour::MakeStereoViewPair(head, glm::dquat(1.0, 0.0, 0.0, 0.0), offsets, projections);
         CHECK(pair.eyes[0].origin.high == pair.eyes[1].origin.high);
         CHECK(pair.eyes[0].origin.low == pair.eyes[1].origin.low);
-        CHECK(std::abs((pair.eyes[1].worldPosition.x - pair.eyes[0].worldPosition.x) -
-                       0.064) < 0.0002);
+        CHECK(std::abs((pair.eyes[1].worldPosition.x - pair.eyes[0].worldPosition.x) - 0.064) <
+              0.0002);
         // The float32 relativeView carries the eye-to-origin translation
         // (~4096 m at a snapped cell edge, where base=4095.999 lands a full
         // cell from the floor-snapped origin), so its float32 ULP is ~0.0005.
@@ -139,16 +139,15 @@ int main() {
     // Rotated head and independent per-eye orientation are respected.
     {
         const glm::dquat yaw = glm::angleAxis(glm::radians(90.0), glm::dvec3(0, 1, 0));
-        const std::array<glm::dvec3, 2> offsets = {
-            glm::dvec3(-0.032, 0, 0), glm::dvec3(0.032, 0, 0)};
+        const std::array<glm::dvec3, 2> offsets = {glm::dvec3(-0.032, 0, 0),
+                                                   glm::dvec3(0.032, 0, 0)};
         const std::array<glm::dquat, 2> eyeRotations = {
-            glm::dquat(1, 0, 0, 0),
-            glm::angleAxis(glm::radians(5.0), glm::dvec3(0, 1, 0))};
+            glm::dquat(1, 0, 0, 0), glm::angleAxis(glm::radians(5.0), glm::dvec3(0, 1, 0))};
         const std::array<glm::mat4, 2> projections = {glm::mat4(1), glm::mat4(1)};
         const auto pair = tour::MakeStereoViewPair(
             glm::dvec3(1.0e12, 0, 0), yaw, offsets, eyeRotations, projections);
-        CHECK(std::abs(pair.eyes[1].worldPosition.z -
-                       pair.eyes[0].worldPosition.z + 0.064) < 0.0002);
+        CHECK(std::abs(pair.eyes[1].worldPosition.z - pair.eyes[0].worldPosition.z + 0.064) <
+              0.0002);
         CHECK(pair.eyes[0].relativeView != pair.eyes[1].relativeView);
     }
 

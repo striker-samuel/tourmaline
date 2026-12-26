@@ -37,6 +37,7 @@
 #include <Engine/Asset/spriteset.h>
 #include <Engine/Asset/state_machine.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Scene/skybox_asset.h>
 
 #include <artifact_cache/artifact_cache.h>
 
@@ -498,10 +499,12 @@ bool GenerateProjectCatalog(const Project& project,
     for (const PlanPak& pak : plan.paks) {
         if (pak.scene.empty())
             continue;
-        if (!ensureAsset(pak.scene, "scene", pak.id, {}, out.scenes))
-            return false;
-        if (pak.id == plan.entryPak)
-            out.entryScene = out.scenes.back().id;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
+            if (!ensureAsset(world.scene, "scene", pak.id, {}, out.scenes))
+                return false;
+            if (pak.id == plan.entryPak && (pak.worlds.empty() || world.scene == plan.entryScene))
+                out.entryScene = out.scenes.back().id;
+        }
         // The scene's geometry families: the manifest's DERIVED
         // .geometry entry GUID is the MESH's canonical identity — the
         // SAME GUID the asset directory registers the derived blob
@@ -704,6 +707,31 @@ bool GenerateProjectCatalog(const Project& project,
                 for (const ::tour::AudioCue& cue : doc.cues)
                     table.cues.push_back(cue.name);
                 out.audiographCues.push_back(std::move(table));
+            } else if (asset.kind == PlanAssetKind::Skybox) {
+                // AUTHORED PROCEDURAL SKYBOXES (.skybox — the reusable
+                // sky asset, Engine/Scene/skybox_asset.h): the file's own
+                // sidecar identity, ids in the 0xCxxx range. The JSON is
+                // PARSED here (loud catalog-time validation — a malformed
+                // skybox fails the ids pass, never packs).
+                if (!ensureAsset(asset.path, "skybox", pak.id, {}, out.skyboxes))
+                    return false;
+                std::string text;
+                bool exists = false;
+                if (!ReadTextFile((fs::path(project.root) / fs::path(asset.path))
+                                      .lexically_normal()
+                                      .generic_string(),
+                                  exists,
+                                  text) ||
+                    !exists) {
+                    err = "skybox read failed for '" + asset.path + "'";
+                    return false;
+                }
+                try {
+                    (void)tour::ReadSkyboxAsset(nlohmann::json::parse(text));
+                } catch (const std::exception& ex) {
+                    err = "skybox '" + asset.path + "' failed to parse: " + ex.what();
+                    return false;
+                }
             }
         }
     }
@@ -771,6 +799,7 @@ bool GenerateProjectCatalog(const Project& project,
     std::sort(out.statemachines.begin(), out.statemachines.end(), byId);
     std::sort(out.navmeshes.begin(), out.navmeshes.end(), byId);
     std::sort(out.shapes.begin(), out.shapes.end(), byId);
+    std::sort(out.skyboxes.begin(), out.skyboxes.end(), byId);
     std::sort(out.audiographCues.begin(),
               out.audiographCues.end(),
               [](const ProjectCatalog::AudioGraphCueTable& a,
@@ -778,7 +807,7 @@ bool GenerateProjectCatalog(const Project& project,
     return true;
 }
 
-std::array<ProjectCatalog::Bucket, 11> ProjectCatalog::Buckets() const {
+std::array<ProjectCatalog::Bucket, 12> ProjectCatalog::Buckets() const {
     // Match ContentRegistry::RecordFingerprint (ascending kind, then id).
     return {{
         {kCatalogKindScene, "Scene", "scenes", "SCENE", scenes},
@@ -787,6 +816,7 @@ std::array<ProjectCatalog::Bucket, 11> ProjectCatalog::Buckets() const {
         {kCatalogKindTexture, "Texture", "textures", "TEXTURE", textures},
         {kCatalogKindShader, "Shader", "shaders", "SHADER", shaders},
         {kCatalogKindSpriteSet, "SpriteSet", "spritesets", "SPRITESET", spritesets},
+        {kCatalogKindSkybox, "Skybox", "skyboxes", "SKYBOX", skyboxes},
         {kCatalogKindGi, "Gi", "gi", "GI", gi},
         {kCatalogKindSound, "Sound", "sounds", "SOUND", sounds},
         {kCatalogKindAudioGraph, "AudioGraph", "audiographs", "AUDIOGRAPH", audiographs},
@@ -868,6 +898,10 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
        << "struct StateMachineKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct NavMeshKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct ShapeKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
+       << "// AUTHORED PROCEDURAL SKYBOXES (the 0xCxxx range - a .skybox:\n"
+       << "// the reusable procedural sky asset, Engine/Scene/skybox_asset.h,\n"
+       << "// referenced by scenes/worlds via SceneEnv::skyboxUri).\n"
+       << "struct SkyboxKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct AudioGraphKey { Id id = 0; constexpr operator Id()"
        << " const { return id; } };\n"
        << "// ONE CUE of an authored audio graph: the (graph id, cue\n"
@@ -939,6 +973,7 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
     emitNamespace("statemachines", c.statemachines, "StateMachineKey");
     emitNamespace("navmeshes", c.navmeshes, "NavMeshKey");
     emitNamespace("shapes", c.shapes, "ShapeKey");
+    emitNamespace("skyboxes", c.skyboxes, "SkyboxKey");
 
     // ---- THE PER-CUE CONSTANTS (project::audiocues) --------------------
     // Which CUE of WHICH authored graph: one constant per (graph,
@@ -1332,6 +1367,11 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
        << "struct project_pipeline::query::AssetTraits<project::ShapeKey> {\n"
        << "    static constexpr bool Matches(project::AssetKind k)\n"
        << "        { return k == project::AssetKind::Shape; }\n"
+       << "};\n"
+       << "template<>\n"
+       << "struct project_pipeline::query::AssetTraits<project::SkyboxKey> {\n"
+       << "    static constexpr bool Matches(project::AssetKind k)\n"
+       << "        { return k == project::AssetKind::Skybox; }\n"
        << "};\n\n";
 
     // The shader interface supplement is optional: projects that compile
@@ -1423,6 +1463,7 @@ std::string ComputeCatalogContentHash(const ProjectCatalog& c) {
     addBucket("statemachine", c.statemachines);
     addBucket("navmesh", c.navmeshes);
     addBucket("shape", c.shapes);
+    addBucket("skybox", c.skyboxes);
     // The node schemas are catalog SEMANTICS ("compile types; cook
     // values"): a schema edit changes the generated TYPES — a
     // generation event, never a silent re-emit.

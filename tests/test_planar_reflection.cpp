@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // CPU-only reflected-camera tests. No Vulkan device or shader compiler.
+#include "../engine/shaders/ocean_mirror.hlsl.h"
 #include <Engine/Rendergraph/planar_reflection.h>
 
 #include <cmath>
@@ -42,6 +43,29 @@ void TestReflectionCamera() {
           "reverse normal accepted");
     Check(Near(reflected.eye, reversed.eye), "plane sign is irrelevant");
 }
+void TestOceanMirrorMargin() {
+    glm::mat4 projection(0.f);
+    projection[0][0] = 1.f;
+    projection[1][1] = -1.f;
+    projection[2][0] = .003f; // temporal jitter
+    projection[2][3] = -1.f;
+    projection[3][2] = .1f;
+    const auto wide = tour::OceanMirrorProjection(projection);
+    glm::mat4 clipped{};
+    Check(smvk::MakePlanarObliqueProjection(glm::mat4(1), wide, glm::vec4(0, 0, -1, -2), clipped),
+          "ocean capture supports oblique near plane");
+    for (float x : {-4.f, 0.f, 4.f}) {
+        const glm::vec4 point(x, 1, -4, 1);
+        const auto src = projection * point;
+        const auto dst = clipped * point;
+        const auto u = .5f + .5f * src.x / src.w;
+        const auto mapped = tour::OceanMirrorU(u, tour::OceanMirrorScaleX());
+        Check(std::abs(mapped - (.5f + .5f * dst.x / dst.w)) < 1.e-6f, "ocean ray aligned");
+        Check(mapped > .025f && mapped < .975f, "screen edges clear reflection fade");
+        Check(src.y == dst.y && src.w == dst.w, "vertical projection is unchanged");
+        Check(std::abs(tour::OceanMirrorU(u, 1.f) - u) < 1.e-6f, "lake keeps its original UV");
+    }
+}
 void TestObliqueProjection() {
     glm::mat4 projection(0.0f);
     projection[0][0] = 1.0f;
@@ -49,8 +73,9 @@ void TestObliqueProjection() {
     projection[2][3] = -1.0f;
     projection[3][2] = 0.1f; // infinite reversed-Z perspective
     glm::mat4 clipped(1.0f);
-    Check(smvk::MakePlanarObliqueProjection(glm::mat4(1), projection,
-          glm::vec4(0, 0, -1, -2), clipped), "oblique projection succeeds");
+    Check(smvk::MakePlanarObliqueProjection(
+              glm::mat4(1), projection, glm::vec4(0, 0, -1, -2), clipped),
+          "oblique projection succeeds");
     const auto on = clipped * glm::vec4(0, 0, -2, 1);
     const auto behind = clipped * glm::vec4(0, 0, -1, 1);
     const auto ahead = clipped * glm::vec4(0.5f, 0.5f, -4, 1);
@@ -60,8 +85,9 @@ void TestObliqueProjection() {
     Check(ahead.z >= 0 && ahead.z <= ahead.w, "retained geometry visible");
     Check(ahead.x == original.x && ahead.y == original.y && ahead.w == original.w,
           "capture UV unchanged");
-    Check(!smvk::MakePlanarObliqueProjection(glm::mat4(1), projection,
-          glm::vec4(0, 0, 1, 2), clipped), "wrong half-space rejected");
+    Check(!smvk::MakePlanarObliqueProjection(
+              glm::mat4(1), projection, glm::vec4(0, 0, 1, 2), clipped),
+          "wrong half-space rejected");
 }
 void TestCaptureBudget() {
     const auto half = smvk::PlanarCaptureExtent({1920, 1080}, 2);
@@ -73,25 +99,53 @@ void TestCaptureBudget() {
     Check(tiny.width == 1 && tiny.height == 1, "nonzero tiny target");
     Check(clamped.width == 959 && clamped.height == 539, "odd dimensions and divisor clamp");
     const smvk::PlanarReflectionSettings settings{};
-    Check(settings.maxDraws == 512 && settings.resolutionDivisor == 2 &&
-          !settings.includeMasked, "cheap defaults");
+    Check(settings.maxDraws == 512 && settings.resolutionDivisor == 2 && !settings.includeMasked,
+          "cheap defaults");
 }
+void TestWaterMirrorBudget() {
+    const auto calm = smvk::WaterMirrorExtent({1920, 1080}, false);
+    const auto scaled = smvk::WaterMirrorExtent({2880, 1620}, false);
+    const auto rough = smvk::WaterMirrorExtent({2880, 1620}, true);
+    const auto portrait = smvk::WaterMirrorExtent({1440, 2560}, false);
+    const auto huge = smvk::WaterMirrorExtent({7680, 4320}, false);
+    const auto thin = smvk::WaterMirrorExtent({2500, 1}, false);
+    Check(calm.width == 960 && calm.height == 540, "calm 1080p stays half resolution");
+    Check(scaled.width == 960 && scaled.height == 540, "calm capture limits the long edge");
+    Check(rough.width == 720 && rough.height == 405, "rough water uses quarter resolution");
+    Check(portrait.width == 540 && portrait.height == 960, "portrait aspect preserved");
+    Check(huge.width == 1920 && huge.height == 1080, "quarter resolution floor");
+    Check(thin.height == 1, "thin mirror stays nonempty");
+    Check(smvk::RoughWaterMirror(false, .8f, 0.f), "rough sea enters reduced mode");
+    Check(smvk::RoughWaterMirror(false, 0.f, .9f), "heavy rain enters reduced mode");
+    Check(!smvk::RoughWaterMirror(false, .7f, 0.f) &&
+              smvk::RoughWaterMirror(true, .7f, 0.f),
+          "weather hysteresis");
+    Check(!smvk::RoughWaterMirror(true, .5f, .5f), "calm weather restores detail");
+}
+
 void TestReceiverCrop() {
     // Identity clip space: a small front-facing receiver must shrink both axes.
     smvk::PlanarReceiverCrop crop{};
-    Check(smvk::MakePlanarReceiverCrop(glm::mat4(1), glm::vec4(0,0,1,-0.5f),
-        glm::vec3(0,0,0.5f), 0.1f, {960,540}, crop), "small receiver visible");
+    Check(
+        smvk::MakePlanarReceiverCrop(
+            glm::mat4(1), glm::vec4(0, 0, 1, -0.5f), glm::vec3(0, 0, 0.5f), 0.1f, {960, 540}, crop),
+        "small receiver visible");
     Check(crop.extent.width < 960 && crop.extent.height < 540, "small receiver crops target");
-    const auto left = crop.transform * glm::vec4(-0.1f,0,0.5f,1);
+    const auto left = crop.transform * glm::vec4(-0.1f, 0, 0.5f, 1);
     Check(left.x >= -left.w && left.x <= left.w, "receiver edge retained");
-    Check(!smvk::MakePlanarReceiverCrop(glm::mat4(1), glm::vec4(0,0,1,-0.5f),
-        glm::vec3(3,0,0.5f), 0.1f, {960,540}, crop), "offscreen receiver rejected");
-    Check(smvk::MakePlanarReceiverCrop(glm::mat4(1), glm::vec4(0,0,1,-0.5f),
-        glm::vec3(0,0,0.5f), 0, {960,540}, crop) &&
-        crop.extent.width == 960 && crop.extent.height == 540, "unbounded fallback");
-    Check(smvk::MakePlanarReceiverCrop(glm::mat4(1), glm::vec4(0,1,0,0),
-        glm::vec3(0,0,0.5f), 0.1f, {960,540}, crop) &&
-        crop.extent.height <= 32, "edge-on receiver conservatively shrinks height");
+    Check(
+        !smvk::MakePlanarReceiverCrop(
+            glm::mat4(1), glm::vec4(0, 0, 1, -0.5f), glm::vec3(3, 0, 0.5f), 0.1f, {960, 540}, crop),
+        "offscreen receiver rejected");
+    Check(
+        smvk::MakePlanarReceiverCrop(
+            glm::mat4(1), glm::vec4(0, 0, 1, -0.5f), glm::vec3(0, 0, 0.5f), 0, {960, 540}, crop) &&
+            crop.extent.width == 960 && crop.extent.height == 540,
+        "unbounded fallback");
+    Check(smvk::MakePlanarReceiverCrop(
+              glm::mat4(1), glm::vec4(0, 1, 0, 0), glm::vec3(0, 0, 0.5f), 0.1f, {960, 540}, crop) &&
+              crop.extent.height <= 32,
+          "edge-on receiver conservatively shrinks height");
 }
 void TestInvalidPlane() {
     smvk::PlanarReflectionCamera camera{};
@@ -113,7 +167,9 @@ int main() {
     TestReflectionCamera();
     TestInvalidPlane();
     TestObliqueProjection();
+    TestOceanMirrorMargin();
     TestCaptureBudget();
+    TestWaterMirrorBudget();
     TestReceiverCrop();
     std::cout << "checks=" << checks << " failures=" << failures << "\n";
     return failures ? 1 : 0;

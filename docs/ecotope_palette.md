@@ -1,5 +1,8 @@
 # Indexed ecotope painting
 
+The [Highlands island field guide](highlands_biomes.md) shows how the sample
+combines woodland colour rows with ground, water and plant placement.
+
 Open the terrain in **World Channels** or **World Map**. Expand **Ecotope
 table** to add and name a row. Its numeric index stays stable when the name
 or surface mix changes. Choose one row or enable **Blend rows**, select a
@@ -10,9 +13,9 @@ another row if a preset refers to a missing entry.
 
 ## What the table controls
 
-Up to 32 rows resolve into the existing meadow, heath and wetland surface
-responses. Heath and wetland are bytes with a combined maximum of 255.
-Meadow takes the remainder. The ground, grass, simulation, water and
+A new table starts empty. Add up to 32 rows. Each row assigns Red and
+Blue weights in bytes with a combined maximum of 255. Base takes the
+remainder. The ground, grass, simulation, water and
 shallow-water banks in World palette define responses for those three
 components. Two named rows can share their surface response and still have
 distinct painted identities. A change to a row's surface mix invalidates
@@ -30,10 +33,16 @@ persist with **Save source**. They are independent of stroke undo.
 
 ## Storage and cooking
 
-`ecotopes.bin` contains the ECO1 table and painted tiles in row-major
+Use **Source mask bindings** to assign a row to each imported component
+for placement. Leave a component unbound to omit its placement dependencies.
+Bindings have no effect on painted IDs or material blending.
+
+`ecotopes.bin` contains the ECO2 table and painted tiles in row-major
 order. Its little-endian header holds the four magic bytes, tile count per
-axis and tile side as uint32, then the row count as a byte. A row is a
-byte-length UTF-8 name (1 to 63 bytes) followed by heath and wetland.
+axis and tile side as uint32, then the row count as a byte. Three more
+bytes give the Base, Red and Blue row IDs in order, with 255 for unbound.
+Each row has a
+byte-length UTF-8 name (1 to 255 bytes) followed by Red and Blue.
 Every tile starts with a uint32 texel count. Zero skips the tile.
 Nonempty tiles hold runs with uint32 length, four byte indices and four
 byte weights. The editor verifies the file before replacing it and refuses
@@ -77,6 +86,223 @@ Half a block of exit hysteresis and reference counts keep shared assets
 active across handoffs. Terrain demand can use spare texture upload capacity
 and prefetch deferred mesh LODs through the pager. Releasing a hint leaves
 eviction to the streamer. Base scene geometry remains resident.
+
+## Octahedral canopy impostors
+
+For raster LODs, supply one line per species with three mesh URIs in
+close, reduced and octahedral order. Use this form for every species in
+the palette. Keep matching pivots and silhouettes across each pair of
+solid meshes. All solid meshes share a masked material. The last tier has
+its own shared masked material.
+
+```text
+ecotopes1
+rule "Ridge forest" 3 4 5
+canopy "models/Trees/Trees.geometry#mesh.0/prim.0" "models/Trees/Trees.geometry#mesh.8/prim.0" "models/Trees/Trees_Octahedral.geometry#mesh.0/prim.0"
+```
+
+For a library with eight close prototypes followed by eight reduced
+prototypes, run the following command and include both generated geometry
+sources in the scene as resident prototypes.
+
+```text
+Import Trees.gltf --meshlets on --lods on --raster-impostor octahedral --raster-impostor-count 8 --raster-impostor-res 96
+```
+
+The importer captures each selected rigid mesh in local space from a
+13 × 13 full-sphere octahedral grid. It writes the sibling
+`Trees_Octahedral.gltf`, binary and atlas files, then derives
+`Trees_Octahedral.geometry`. The baker fits a trapezoid around the union
+of the 169 alpha masks with 2.5 texels of padding. A second trapezoid
+shares the middle row only when it reduces both covered area and estimated
+2×2 pixel group work on a 16-pixel tree. The estimate charges each
+triangle for its edges, including both sides of each interior seam.
+The baker makes the choice once. The two or four triangles have no
+centre vertex. Slopes and base widths are bounded to keep the tips broad.
+
+The placement vertex shader recovers the pivot from the UV signs,
+the widest row in vertex colour R and the row bit in G. Each row packs
+its left and right extents in BA as two UNORM8 values. UV magnitudes
+carry radius and page layout. When neighbouring captures roll relative
+to one another, the shader widens the rows together. Seven bits in G
+store conservative radial bounds for three sets of steep views around
+both poles. These let the shader cap the expansion when all contributing
+views fit inside a smaller square. The disk test still rejects texels
+outside the capture. This format needs the placement
+renderer. `--impostor on` independently requests a ray-tracing proxy.
+
+The count selects the first 1–16 source meshes, defaulting to all.
+Resolution is 32–256 pixels per view, subject to the atlas allocation
+limit. Use static opaque or alpha-tested geometry with UV0.
+The cooker includes the extra palette IDs in a CLD1 section of the
+ecotope table. Only the original species affect placement or collision.
+Each view bins the same instances by distance and scale. At unit scale,
+a 10 m blend begins between 45 and 53 m, followed by a 36 m blend into
+the card beginning between 192 and 224 m. Stable per-instance variation
+spreads the changes across a stand. During a blend both draws reference
+the same persistent slot and apply complementary screen-space masks in
+the depth, G-buffer, shadow and lit passes. Each card blends the three
+directions of an octahedral grid triangle for the camera, mirror or
+directional shadow. A screen-space threshold selects one of the three
+captures per 2 × 2 pixel quad so mip derivatives stay within a view. The maps share the choice, orientation and texture
+footprint. The baked vegetation occlusion accounts for the sky blocked
+by higher branches. The live sun and shadow cascades still light the card.
+
+Committed GPU placement layers request their shared textures through
+the normal streaming budget, including the separate octahedral material.
+Hidden prototype positions give no indication of where the GPU placed
+the trees. Allowing the opacity atlas to fall back to its last two mips
+merges unrelated views and can erase an entire stand on a camera cut.
+
+Island development previews and probe sweeps temporarily use a 1,280 MiB
+texture pool (1,120 MiB working set). Set `TOURMALINE_MEM_TEXTURE_MB=1024`
+to check the normal 8 GiB configuration. The override lives in the island
+tools and is never serialized into the map.
+
+Prepare the local island library with the following command. The source
+directory contains the six bough atlas archives listed in `BOUGHS` and
+the `qgpj12` heath atlas. The optional thickets also use `qicjD2` and
+`qifhY2` along with two scans shared with the trees. The scan directory contains the extracted
+`Tree_qkduW_8K_3d_ms/Aset_qkduW_LOD0.obj` with its original UVs and the
+matching albedo, cavity, roughness and displacement JPGs. For `--meadow`
+also supply the
+`olcfP2`, `okqoB2`, `pbnlo2` and `qhetk2` grass atlases.
+
+```text
+python tools/island_trees.py --source <atlas-zips> --scans <extracted> --library <library> --meadow
+```
+
+The existing island library supplies the bark maps under
+`sources/bark_brown_02`. Run `forest_descent.py` with `--scanned-trees` and
+`--library` to generate both geometry sources, the placement rules and the
+corresponding capture inputs. `--canopy-roundness` controls the baked
+normal blend from 0 (individual sprigs) to 1 (the default, with a large
+ellipsoid per crown and a smaller sphere per fork). Both mesh tiers
+evaluate their corner normals on the same curved reference. The far normal atlas
+stores signed object-space XYZ remapped to RGB, so its blue channel must
+survive texture conversion. Regenerate older raster atlases before use.
+The branch and trunk meshes keep their own surface normals.
+
+Each `BOUGHS` entry in `tools/island_trees.py` records a stem attachment
+as UV coordinates in the final atlas cell, measured from the top left.
+Measure this point after cropping and rotating a replacement scan.
+Keep it inside the opaque stem at the 0.41 cutout threshold. The cooker
+accounts for the texture gutter and card fold when it places the stem on
+the twig. The reduced tier uses a flat card with the same attachment.
+Branch UVs follow circumference and arc length, with repeats at existing
+rings. The scanned root supplies the whole flare at the base of the tree.
+
+Use `--roads` with a route containing `verges` for optional meadow patches.
+The `bankRelief` control eases higher cuts into longer slopes. A route's
+`landmarks` array contains entries of the form
+`[kind, station, side, scale, verticalStretch, yaw, prototype]`.
+Choose `roadrock`, `roadwall`, `roadlog`, `roadheath`, `roadtuft`
+or `brushwood`. Station is horizontal distance along the road in metres. Side is a
+signed offset in metres, positive to the right. Yaw is relative to the
+tangent in radians. The optional last field selects a prototype by its
+file stem within that family's palette. A missing or ambiguous name
+stops the cook. Omit it for deterministic procedural choice.
+Routes four metres wide or wider with wheel track strength above 0.5
+also grow short tufts between the tracks. Crossings and camp clearings
+stay open. Each route can supply optional `groves` as a list of
+`[worldX, worldZ, radiusMetres]` circles with radii from 1 to 80 m.
+Woodland pockets follow the forest and sand paint at each final position.
+They preserve road clearance, water margins and the descent corridor.
+
+Use a route's optional `earthworks` array to shape the shoulders. Each
+entry is `[station, side, alongRadius, acrossRadius, lift, yaw]`. For example,
+`[20, -23, 35, 21, 6, 0.3]` raises a bank six metres on the left. Negative
+lift cuts a hollow. The two radii must be at least 12 m. The outer reach
+from the road is limited to 112 m and lift to 40% of the smaller radius.
+Brush strokes add together before height quantisation. They fade at the
+sea, protected watercourses, roads and camp pads.
+
+To plant trees, add `copses` to a route. Each stroke uses
+`[worldX, worldZ, radiusMetres, density]` with a radius from 8 to 256 m
+and density from 0 to 1. Strokes feather into the existing canopy mask.
+The highest probability wins where strokes overlap. The island cook
+then applies the wetland, slope, sand and road exclusions. The GPU
+chooses tree species and positions from this mask. Use `groves` where
+you also want dense undergrowth on the forest floor.
+
+The `Brushwood` material packs four leaf sprays. Eight shrub forms
+share it, with upright stems toward the centre and bowed outer branches.
+The smaller `MoorGrass` patches mix short blades with taller seed heads.
+The cook groups the six grass shapes into three pairs. Canopy density
+favours greener clumps, sand favours straw, and a continuous field breaks
+up their boundaries. All three pigments use the same material. A named
+landmark retains its chosen prototype.
+Both use static mesh instances along planted road sections and in groves.
+The separate wind-driven grass layer follows the terrain at the camera.
+For the extended four-family sprite atlas the island cook adjusts
+`grassCover`, `bladeScale` and width on the stock surface graph only.
+An edited graph keeps its authored settings.
+
+The island cook fits the leaf, heath, bush and grass meshes to their
+opacity maps with `tools/foliage_fit.py`. Each cut encloses the alpha
+mask, including detached tips and a filtering margin. It clips each
+fold separately. The triangulator maximises the worst combination of
+triangle area and shape, then checks the result in 3D. A poor fit keeps
+the original grid. The planting depth always uses the uncut height.
+The smaller tree tier favours cuts that keep the same triangle count.
+The reported area saving is measured on the source geometry before
+automatic simplification. It does not measure pixel shader invocations.
+The wind-driven layer fits two triangles per plane at load time. For
+each 512-pixel cell in a 2×2 or 4×4 atlas, the renderer finds the left,
+right and upper margins at alpha 32/255. It retains six texels of
+padding and rounds insets down. The base stays planted. Cropping
+preserves the original plane, UVs, slope, colour gradient and wind bend.
+The width-to-height ratio stays between 5/8 and 1 times the original.
+The camera-facing octahedral impostor uses a separate mesh.
+
+The close-up fade on woody shrubs uses the glTF node property
+`smvk.ditherCloseup`. Import stores it in bit 1 of the second node flag
+byte in `.geometry`, alongside lightmap exclusion in bit 0. Static export
+copies the inherited value onto each detached child. Reimport the source
+and repack to pick up the flags. Earlier island packages lack this metadata.
+Tagged, backlit alpha cutouts fade from 20 to 52 cm at the fragment.
+Other tagged materials keep the 0.5 to 3 m fade.
+
+For finer cracks in the dirt tile, add `FinesAlbedo.jpg`,
+`FinesAO.jpg` and `FinesRoughness.jpg` from the same soil scan to
+`ground/road` in the island library. The atlas and geometry data stay
+local to that project.
+
+## Vegetation cutouts
+
+The island cooker runs [CutoutMips](agent_cli_tools.md#vegetation-alpha-coverage)
+on generated plant base textures at the material cutoff. Each leaf spray
+and each view of an octahedral impostor gets its own coverage target. The
+impostor importer writes the filtered colour atlas as
+`Trees_Octahedral.coverage.ktx2` and keeps the PNG for inspection.
+
+Pass `--grass-coverage-min-cell 4` to `tools/forest_descent.py` when
+cooking the scanned island. This controls the wind-driven atlas and the
+grass mesh cutouts, including moor grass and bank tufts. The value is
+the smallest **cell** side in texels to correct. Choose 0 to disable or
+1 to include the last independent cell. A value of 4 stops at a 16×16
+mip of a 4×4 atlas, or an 8×8 mip of a 2×2 atlas. This leaves mesh fitting
+and each material's alpha test unchanged. The wind-driven grass uses
+0.38 and the static moor grass uses 0.41.
+
+The moor grass cards share upward-facing normals across a tuft. For
+these cards the glTF material sets
+`extensions.SMVK_materials_translucency.keepBackfaceNormals` to `true`.
+The importer preserves the flag in the material asset. Both lighting
+and the G-buffer keep those normals on the back of each card. Ordinary
+two-sided materials still reverse their normals on the back face.
+
+At launch, `TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE` selects an optional
+square R8 mask for grass cutouts. Set it to 64, 128, 256, 512 or 1024.
+Zero or unset keeps the original RGBA fetch. The size is for the whole
+atlas. At 256 the extra texture stores 87,381 bytes including mips. The
+renderer extracts the exact alpha mip tail during terrain upload. Close
+views that need finer mips sample RGBA. In the compact range the
+depth-only shader reads just R8. The G-buffer prepass and main pass
+test R8 before fetching the colour for surviving fragments. This costs
+one extra descriptor and leaves the full colour atlas resident.
+Check performance on the target GPU and inspect moving grass with AA on.
+
 
 ## Live placement layers
 

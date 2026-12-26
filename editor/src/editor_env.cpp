@@ -284,9 +284,13 @@ void EditorApp::DrawEnvPanel() {
             ImGui::TextDisabled("Solar position is approximate (NOAA);");
             ImGui::TextDisabled("timezone/DST is chosen explicitly.");
         }
-        ImGui::Checkbox("Blend day/night probes", &m_dayNight.blendProbes);
+        ImGui::Checkbox("Blend day/night GI volumes", &m_dayNight.blendProbes);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Use sun elevation to blend day and night bakes for convex GI volumes.\n"
+                "Live DDGI and reflection probes use separate lighting data.");
         if (m_dayNight.blendProbes)
-            ImGui::Text("Night weight for paired GI volumes %.1f%%",
+            ImGui::Text("Target night share for paired GI volumes: %.1f%%",
                         daynight::Evaluate(m_dayNight).probeAlpha * 100.f);
         const auto pos = m_dayNight.physical ? daynight::SolarPosition(m_dayNight)
                                              : daynight::ArtisticPosition(m_dayNight.hour);
@@ -465,7 +469,7 @@ void EditorApp::DrawEnvPanel() {
     {
         attr::Enum("Fog",
                    &e.fogQuality,
-                   "Off\0Analytic (exp2, fallback)\0Volumetric (raymarched GI-lit)\0",
+                   "Off\0Analytic (exp2, fallback)\0Volumetric (ray marching)\0",
                    "Select the rendered fog tier; all fog parameters remain editable.");
         ImGui::SeparatorText("Analytic fog parameters");
         attr::Slider(
@@ -506,21 +510,25 @@ void EditorApp::DrawEnvPanel() {
                      "%.2f",
                      "The HG phase g (-1 back .. 1 "
                      "forward scatter)");
-        attr::Slider("Sun strength",
+        attr::Slider("Fog sunlight strength",
                      &e.volumetricSun,
                      0.0f,
                      4.0f,
                      "%.2f",
-                     "The sun single-scatter strength");
-        attr::Slider("GI strength",
+                     "Adjust how much sunlight scatters in fog.");
+        attr::Slider("Fog indirect light strength",
                      &e.volumetricGi,
                      0.0f,
                      4.0f,
                      "%.2f",
-                     "The probe ambient scatter strength");
-        attr::Check(
-            "Sample GI probes", &e.volumetricUseGi, "On: sample SG-GI probes; off: sky IBL");
-        attr::Check("Sun scatter", &e.volumetricUseSun, "Enable analytic sun scattering");
+                     "Adjust how much indirect light scatters in fog.");
+        attr::Check("Use baked GI volumes in fog",
+                    &e.volumetricUseGi,
+                    "Sample baked probes in convex GI volumes for fog lighting. "
+                    "This does not control DDGI.");
+        attr::Check("Scatter sunlight in fog",
+                    &e.volumetricUseSun,
+                    "Include light scattered directly from the sun.");
         attr::Slider(
             "Dither", &e.volumetricJitter, 0.0f, 1.0f, "%.2f", "The IGN dither (banding guard)");
         attr::Slider("Height falloff",
@@ -583,42 +591,72 @@ void EditorApp::DrawRenderSettingsPanel() {
     {
         tour::RenderQualityConfig& q = m_renderQuality;
         ImGui::PushID("render_quality");
-        ImGui::SeparatorText("Global illumination");
-        int gi = std::clamp(q.giMode, 0, int(tour::AmbientMode::SsProbes));
-        if (attr::Enum("GI mode",
+        if (!m_qualityRegistry.quality.empty() && ImGui::BeginCombo("Quality preset", "Apply...")) {
+            for (const auto& [name, preset] : m_qualityRegistry.quality) {
+                if (ImGui::Selectable(name.c_str()))
+                    tour::ApplyQualityPreset(q, m_qualityRegistry, name);
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SeparatorText("Global illumination (GI)");
+        if (!m_qualityRegistry.gi.empty() && ImGui::BeginCombo("GI preset", "Apply...")) {
+            for (const auto& [name, preset] : m_qualityRegistry.gi) {
+                if (ImGui::Selectable(name.c_str()))
+                    tour::ApplyGiPreset(q, preset);
+            }
+            ImGui::EndCombo();
+        }
+        static const tour::AmbientMode kGiModes[] = {
+            tour::AmbientMode::All,
+            tour::AmbientMode::Probes,
+            tour::AmbientMode::SkyIbl,
+            tour::AmbientMode::Off,
+            tour::AmbientMode::Baked,
+            tour::AmbientMode::Ddgi,
+        };
+        int gi = 0;
+        for (int i = 0; i < int(sizeof(kGiModes) / sizeof(kGiModes[0])); ++i)
+            if (q.giMode == int(kGiModes[i])) {
+                gi = i;
+                break;
+            }
+        if (attr::Enum("GI source",
                        &gi,
-                       "Automatic GI\0Lightmaps only\0"
-                       "Probes only (grids + volume)\0Sky IBL only\0"
-                       "Off (direct only)\0Baked (no sky fallback)\0"
-                       "DDGI (default)\0Screen-space probes\0",
-                       "The ambient source (the App's N cycle). Single-source "
-                       "modes degrade at load when their bake is missing; "
-                       "Baked isolates the baked field (uncovered pixels go "
-                       "direct-only, no analytic sky anywhere in the ambient)."))
-            q.giMode = gi;
-        attr::Slider("GI intensity",
+                       "Automatic GI\0Baked probes only\0Sky lighting only (IBL)\0"
+                       "Off (direct only)\0Baked GI (no sky fallback)\0"
+                       "DDGI (live)\0",
+                       "Choose the source of diffuse indirect light. Baked probes use regular "
+                       "grids and convex GI volumes. DDGI uses its own world-space grids. "
+                       "Baked GI leaves uncovered areas with direct light only.")) {
+            q.giMode = int(kGiModes[gi]);
+            q.ddgiPolicy = tour::DdgiPolicy::Default;
+        }
+        if (q.ddgiPolicy != tour::DdgiPolicy::Default) {
+            ImGui::TextDisabled("%s",
+                                q.ddgiPolicy == tour::DdgiPolicy::Hybrid
+                                    ? "Near live DDGI with baked page fallback"
+                                    : "Baked DDGI pages without live tracing");
+            if (ImGui::Button("Reset DDGI policy"))
+                q.ddgiPolicy = tour::DdgiPolicy::Default;
+        }
+        attr::Slider("Baked GI and sky intensity",
                      &q.giIntensity,
                      0.0f,
                      2.0f,
                      "%.2f",
-                     "The baked-GI + sky-IBL ambient scale (0 = direct sun "
-                     "only, 1 = authored, 2 = double)");
-        attr::Check("Lightmaps",
-                    &q.lightmapsEnabled,
-                    "Baked 2D lightmap branch (static "
-                    "geometry; needs a --lightmap bake)");
-        attr::Check("Regular probe volumes",
+                     "Scale baked GI and sky lighting. Use 1 for the original brightness.");
+        attr::Check(
+            "Baked lightmaps", &q.lightmapsEnabled, "Use lightmaps baked for static geometry.");
+        attr::Check("Baked GI grids (regular)",
                     &q.regProbesEnabled,
-                    "Baked regular probe grids "
-                    "(dynamic-object GI)");
-        attr::Check("Convex GI volumes",
+                    "Sample evenly spaced world-space probes to light moving objects.");
+        attr::Check("Baked GI volumes (convex)",
                     &q.giVolumesEnabled,
-                    "Confined-space dense probe volumes, "
-                    "composited over the octree field by priority");
-        attr::Check("Probe pre-mix",
+                    "Sample baked world-space probes inside convex regions. "
+                    "Priority controls how overlapping volumes blend.");
+        attr::Check("Pre-blend reflection probes",
                     &q.probePremixEnabled,
-                    "GPU pre-mixed probe blend (one cubemap "
-                    "fetch per pixel); off = the per-pixel probe walk");
+                    "Blend cubemaps before shading. When off, blend them per pixel.");
         ImGui::SeparatorText("Shadows");
         // The editor's inline WorldRenderer cannot safely use the EVSM
         // moment-atlas path. Keep PCF shadows in editor previews; the
@@ -633,13 +671,14 @@ void EditorApp::DrawRenderSettingsPanel() {
             // the LOOK halves (SSR enable/intensity, the enables) stay
             // in the scene-authored block below.
             ImGui::SeparatorText("Display");
-            attr::Slider("Render scale",
-                         &q.renderScale,
-                         0.25f,
-                         2.0f,
-                         "%.2fx",
-                         "The internal resolution scale (1 = the "
-                         "viewport's native extent)");
+            const bool scaleEdited = attr::Slider("Render scale",
+                                                  m_renderScaleEdit.sliderValue(q.renderScale),
+                                                  0.25f,
+                                                  2.0f,
+                                                  "%.2fx",
+                                                  "The internal resolution scale (1 = the "
+                                                  "viewport's native extent)");
+            m_renderScaleEdit.track(scaleEdited, ImGui::IsItemActive());
             {
                 // Conventional order; indices remap to the sl enum.
                 const char* dlssNames[] = {"Off",
@@ -816,17 +855,16 @@ void EditorApp::DrawRenderSettingsPanel() {
             }
             ImGui::SeparatorText("Diffuse screen-space GI");
             ImGui::BeginDisabled(q.giMode == int(tour::AmbientMode::Ddgi));
-            attr::Check("SSGI diffuse",
+            attr::Check("Diffuse screen-space GI (SSGI)",
                         &q.ssgiDiffuseEnabled,
-                        "One cosine-hemisphere bounce that "
-                        "REPLACES the diffuse ambient slice (experimental; "
-                        "off under MSAA)");
+                        "Replace diffuse ambient lighting with one screen-space bounce. "
+                        "Unavailable with DDGI mode or MSAA.");
             attr::Slider("SSGI intensity",
                          &q.ssgiDiffuseIntensity,
                          0.0f,
                          4.0f,
                          "%.2f",
-                         "The replacement strength (0 = off)");
+                         "Set the SSGI blend. Zero keeps the original lighting.");
             attr::Slider("SSGI max distance",
                          &q.ssgiDiffuseMaxDistance,
                          0.5f,

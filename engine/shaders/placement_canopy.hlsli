@@ -1,34 +1,186 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "terrain_snow.hlsli"
+#include "terrain_grain.hlsli"
+
+// Low-frequency blue bounce on the overhang, whiter exposed shoulders.
+// The local offset stays attached to the load as the tree sways.
+float3 PlacementSnowPigment(inout float3 n, float3 offset, bool footing)
+{
+    // Irregular crust breaks up the vertical return under the smooth
+    // top. Attenuate the short ridges before they approach pixel size.
+    float2 uv = offset.xz + float2(.51f,-.79f)*offset.y;
+    float footprint = max(length(ddx(uv)),length(ddy(uv)));
+    float3 rim = TerrainGrain(uv,footprint,.093f,float2(.8f,.6f));
+    float3 frost = TerrainGrain(uv,footprint,.021f,float2(.28f,-.96f));
+    // A few millimetres of loose powder settle on the upward-facing
+    // shoulders of the compact load. Use one profile for both colour
+    // and slope, fading back to the old surface as the crust minifies.
+    float settle = footing ? 0.f : saturate(.66f + .62f*n.y) * (1.f-smoothstep(.004f,.015f,footprint));
+    float layer = saturate(.48f + 1.53f*rim.x + .43f*frost.x);
+    float cover = settle*layer*layer*(3.f-2.f*layer);
+    // Differentiate the smoothstep at fixed slope and footprint.
+    // TerrainGrain gradients are expressed per lattice interval.
+    float rise = .0055f*settle*6.f*layer*(1.f-layer);
+    float2 grain = (.052f+.095f*(1.f-saturate(n.y)) + rise*(1.53f/.093f))*rim.yz
+                 + (.076f + rise*(.43f/.021f))*frost.yz;
+    float3 slope = float3(grain.x,dot(grain,float2(.51f,-.79f)),grain.y);
+    n = normalize(n - (slope-n*dot(n,slope)));
+    float edge = smoothstep(-.73f,.64f,n.y+.29f*rim.x);
+    float3 ice = lerp(float3(.24f,.32f,.48f), float3(.53f,.61f,.71f), edge);
+    if (footing) {
+        // Dirt settles against the trunk and into the trough. Keep the
+        // windward crest clean where it meets the exposed snowpack.
+        float radius = length(offset.xz) + .09f*rim.x;
+        float clean = smoothstep(.44f, 1.16f, radius + .82f*offset.y);
+        ice *= lerp(float3(.34f,.39f,.48f), float3(.76f,.81f,.86f), clean);
+        // The last few centimetres merge into the wind crust below.
+        // Fall back to the same powder colour at the contact line.
+        float edgeHeight = offset.y + .023f*rim.x + .012f*frost.x;
+        float bed = 1.f-smoothstep(.008f,.104f,edgeHeight);
+        return lerp(ice*(.99f+.18f*rim.x+.21f*frost.x),
+                    TerrainPowder*(.82f+.061f*rim.x+.05f*frost.x), bed);
+    }
+    return lerp(ice * (.99f + .18f*rim.x + .21f*frost.x), TerrainPowder, .58f*cover);
+}
+
+// Apply after resolving the atlas normals. For the octahedral LOD these
+// are the captured normals in the tree's frame, not the facing billboard.
+// Snow follows the branch as it sways. The packed AO keeps the underside
+// of overlapping sprays dark without tracing another ray through the tree.
+float PlacementCrownSnow(float snowLine, float elevation, float leaf,
+                         float shelterAO, float attachment, inout float3 n, inout float3 albedo)
+{
+    float alpine = AlpineWeight(snowLine, elevation);
+    [branch] if (alpine <= 0.f)
+        return 0.f;
+    float spray = saturate(leaf * 1.65f);
+    float tips = saturate(leaf * 1.33f + albedo.g * 2.4f);
+    float snow = CrownSnowCover(alpine, n.y, spray, tips, saturate(shelterAO));
+    // The clumps provide the bulk of the snow. Leave thin rime on
+    // exposed needles, with breaks where they protrude below the lip.
+    if (attachment < -.5f) {
+        // Freshly shed cones and broken twigs retain russet scales.
+        // Leave just a dusting on the upper facets.
+        albedo = lerp(albedo * float3(.78f,.51f,.32f),float3(.43f,.52f,.67f),.055f*snow);
+        return .055f*snow;
+    }
+    if (attachment > .5f)
+        snow *= .12f + .39f*smoothstep(.42f,.92f,tips*n.y);
+    // Mute the live moss on sheltered flares through the winter.
+    float moss = smoothstep(.08f, .27f, albedo.g - albedo.b) * (1.f - spray);
+    float3 winter = lerp(albedo * float3(.72f,.66f,.82f), albedo.r * float3(.71f,.64f,.58f), moss);
+    albedo = lerp(lerp(albedo, winter, alpine), float3(.43f,.52f,.67f), snow);
+    n = normalize(n + float3(0.f, .66f * snow, 0.f));
+    return snow;
+}
+
+
+// All four lanes of a raster quad must select the same capture. Otherwise
+// implicit mip gradients can cross a whole atlas and pull in other species.
+float2 CrownSelect(float2 uv, float2 b, float2 c, float2 split, float2 pixel)
+{
+    if (split.y == 0.f)
+        return uv;
+    float noise = frac(52.982f * frac(dot(floor(pixel * .5f), float2(.00583715f, -.06711056f))));
+    return noise < split.x ? c : noise < split.y ? b : uv;
+}
+
+// Coverage for the depth prepass, G-buffer and lit draw. A large crossed
+// crown slice can pass through the eye even with its trunk metres away.
+// Thin out leaves in the last metre, never the trunk or the shadow caster.
+// Anchor the dissolve to UVs so it stays on the leaf as the camera moves.
+bool PlacementCrownCovered(MaterialValues mat, float alpha, float2 uv,
+                           float3 color, float4 pixel, float3 cardOffset)
+{
+    // Only the inscribed circle belongs to this view under arbitrary roll.
+    if (color.g < 0.f && dot(cardOffset, cardOffset) > color.g * color.g)
+        return false;
+    float reciprocalW = pixel.w;
+    // Both draw ranges see the same pixel threshold. Keep the masked
+    // prepass, G-buffer, sun cascades and colour pass exactly in sync.
+    uint code = uint(round(-1.f-color.r));
+    if (code != 0u) {
+        float noise = frac(52.982f * frac(dot(floor(pixel.xy), float2(.06711056f, .00583715f))));
+        bool useIncoming = noise * 255.f < float(code & 255u);
+        if (useIncoming != ((code & 256u) != 0u))
+            return false;
+    }
+    // Let the underlying terrain show through the thin return of the
+    // bank. Offset Y is height above the bed before shear. Anchor both
+    // the eroded edge and its coverage to the drift in every view.
+    [branch] if (color.g > 3.5f && cardOffset.y < .14f) {
+        float grain = TerrainGrain(cardOffset.xz, 0.f, .18f, float2(.8f, .6f)).x;
+        float cover = smoothstep(.003f, .104f, cardOffset.y + grain * .06f);
+        float2 cell = floor(cardOffset.xz * 312.f);
+        float threshold = frac(52.982f * frac(dot(cell, float2(.06711056f, .00583715f))));
+        return cover > threshold;
+    }
+    if (color.g >= 2.f)
+        return true;
+    if (alpha * mat.diffuse.a < mat.params.x)
+        return false;
+    [branch] if (color.g > .5f && reciprocalW > .8f && mat.tex.y >= 0 &&
+                 (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u) {
+        float leaf = textures[NonUniformResourceIndex(uint(mat.tex.y))].SampleLevel(samplers[0], uv, 0).a;
+        float close = 1.f - smoothstep(.44f, 1.25f, rcp(reciprocalW));
+        float2 cell = floor(uv * 65536.f);
+        float threshold = frac(52.982f * frac(dot(cell, float2(.06711056f, .00583715f))));
+        return close * smoothstep(.12f, .56f, leaf) <= threshold;
+    }
+    return true;
+}
 
 // The layered cards carry an outward crown normal, independent of which
 // side of a quad is visible. Both placement passes use that same frame.
-float3 PlacementCrownNormal(MaterialValues mat, float3 n, float4 tangent, float2 uv)
+float3 PlacementCrownNormal(MaterialValues mat, float3 n, float4 tangent, float2 uv, bool card)
 {
     if (mat.tex.z < 0)
         return n;
+    float3 texel = textures[NonUniformResourceIndex(uint(mat.tex.z))].Sample(samplers[0], uv).xyz;
+    if (card) {
+        float3 local = texel * 2.f - 1.f;
+        float3 axisX = tangent.xyz;
+        float3 world = local.x * axisX + local.y * n + local.z * cross(axisX, n);
+        return dot(world,world) > .001f ? normalize(world) : n;
+    }
     float3 t = tangent.xyz - dot(tangent.xyz, n) * n;
     float len2 = dot(t, t);
     if (len2 < 1.e-8f)
         return n;
     t *= rsqrt(len2);
     float3 b = cross(n, t) * (tangent.w < 0 ? -1.f : 1.f);
-    float2 xy = textures[NonUniformResourceIndex(uint(mat.tex.z))].Sample(samplers[0], uv).xy;
-    xy = (xy * 2.f - 1.f) * mat.params2.y;
+    float2 xy = (texel.xy * 2.f - 1.f) * mat.params2.y;
     float z = sqrt(saturate(1.f - dot(xy, xy)));
     return normalize(t * xy.x + b * xy.y + n * z);
 }
 
 // Packed vegetation surface channels are AO, roughness, transmission and
 // tint mask. A missing map leaves the branch colour classifier in charge.
-float3 PlacementCrownTint(float3 albedo, float habitat, float mask)
+float3 PlacementCrownTint(float3 albedo, float code, float mask, GPU_PTR_READ(FrameUniforms) frame,
+                          out float accent)
 {
+    uint word = uint(round(code));
+    float base = float(word & 255u);
+    float habitat = base * (2.f / 255.f) - 1.f;
+    accent = 0.f;
     float3 copper = float3(1.55f * albedo.g, .57f * albedo.g, .25f * albedo.g);
     float3 cedar = albedo * float3(.46f, .74f, 1.28f) + float3(.02f,.06f,.21f) * albedo.g;
     float3 frost = lerp(cedar, albedo.g * float3(1.1f, 1.42f, 1.55f),
                         smoothstep(.65f, .98f, habitat));
-    return lerp(albedo, habitat < 0 ? copper : frost, saturate(abs(habitat) * 2.4f) * mask);
+    float3 result = lerp(albedo, habitat < 0 ? copper : frost, saturate(abs(habitat) * 2.4f) * mask);
+    if ((word & (1u << 16u)) == 0u || mask <= 0.f)
+        return result;
+    uint row = frame.Get().canopyPalette[(word >> 17u) & 7u];
+    if (row == 0u)
+        return result;
+    float stand = float((word >> 8u) & 255u);
+    float outside = max(float((row >> 16u) & 255u)-stand,stand-float(row >> 24u));
+    accent = (1.f-smoothstep(0.f,16.f,outside)) * (.89f+.11f*clamp((base-stand)/22.f,-1.f,1.f));
+    float3 gain = float3(row & 31u, (row >> 5u) & 63u, (row >> 11u) & 31u) * (4.f/float3(31,63,31));
+    float3 target = min(.96f, gain * (albedo.g / (1.f + 1.13f * albedo.g)));
+    return lerp(result,target,mask*accent);
 }
 
 float PlacementLeafMask(float3 albedo)

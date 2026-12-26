@@ -6,6 +6,7 @@
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/mesh_preparation_policy.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/vertex_pack.h>
 #include <Engine/Utils/texture_loader.h>
@@ -1221,6 +1222,8 @@ static GltfMaterial ExtractMaterial(const tinygltf::Model& model, int materialIn
         const auto& obj = it->second.Get<tinygltf::Value::Object>();
         if (auto f = obj.find("factor"); f != obj.end() && f->second.IsNumber())
             mat.translucency = std::clamp(float(f->second.GetNumberAsDouble()), 0.0f, 1.0f);
+        if (auto f = obj.find("keepBackfaceNormals"); f != obj.end() && f->second.IsBool())
+            mat.keepBackfaceNormals = f->second.Get<bool>();
     }
     if (auto it = m.extensions.find("SMVK_materials_clothSheen");
         it != m.extensions.end() && it->second.IsObject()) {
@@ -1798,6 +1801,7 @@ tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfM
     ci.clothSheen = mat.clothSheen;
     ci.skinDualLobe = mat.skinDualLobe;
     ci.vegetation = mat.vegetation;
+    ci.keepBackfaceNormals = mat.keepBackfaceNormals;
     // Far-LOD shading program (see ShaderLodPolicy): DEFAULT OFF — the
     // derivation only runs when the derive config opts in
     // (DeriveConfig::shaderLods / setDeriveShaderLods). The cheap
@@ -2200,6 +2204,16 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
         out.lod.triCount = static_cast<uint32_t>(out.data.indices.size() / 3);
     }
 
+    // Keep the entire surface for ordinary draws, meshlets and RT. Canopy
+    // placement can draw a prefix of this same range as snow coverage drops.
+    const size_t material = size_t(primitive.material);
+    out.canopy = !skinned && primitive.hasColors && primitive.hasUv0 &&
+                 material < sourceScene_.materials.size() &&
+                 sourceScene_.materials[material].vegetation &&
+                 sourceScene_.materials[material].alphaMode != GltfAlphaMode::Blend;
+    if (out.canopy)
+        tour::canopy::Partition(out.data);
+
     // The triangle-count floor shared by the meshlet bake and the LOD chain:
     // tiny meshes are a single draw anyway (see EligibleForGpuDrivenMesh).
     const size_t triCount = out.data.indices.size() / 3;
@@ -2253,6 +2267,9 @@ SourceSceneImporter::DerivedMesh SourceSceneImporter::deriveMesh(int gltfMeshInd
             preserveCoverage = (am != smvk::source::AlphaMode::Opaque);
         }
         if (smvk::BuildLodChainForUpload(out.data, meshOptConfig, out.lodChain, preserveCoverage)) {
+            if (out.canopy)
+                for (auto& sibling : out.lodChain)
+                    tour::canopy::Partition(sibling.upload);
 #ifndef NDEBUG
             for (size_t li = 0; li < out.lodChain.size(); ++li) {
                 std::cout << "LOD mesh." << gltfMeshIndex << "/prim." << primitiveIndex << "/lod"
@@ -2430,6 +2447,8 @@ void SourceSceneImporter::uploadPreparedMeshes() {
             ++meshOverflowCount_;
             continue;
         }
+        if (meshDerived_[size_t(s.mesh)][size_t(s.prim)].canopy && !s.lod.shadowOnly)
+            cluster.RegisterCanopyRanges(h, uploads[i]);
         if (s.sibling < 0) {
             meshCache[size_t(s.mesh)][size_t(s.prim)] = h;
             if (!s.uri.empty()) {
@@ -3392,6 +3411,7 @@ size_t BuildFromMeshAsset(
         info.clothSheen = m.info.clothSheen;
         info.skinDualLobe = m.info.skinDualLobe;
         info.vegetation = m.info.vegetation;
+        info.keepBackfaceNormals = m.info.keepBackfaceNormals;
         auto loadTex = [&](const smvk::assets::MaterialAsset::TexRef& t,
                            smvk::TextureHandle& slot) {
             if (t.path.empty())
@@ -3536,6 +3556,8 @@ size_t BuildFromMeshAsset(
         }
         if (i < asset.noLightmap.size() && asset.noLightmap[i])
             ::tour::MarkNoLightmap(scene, mapped[i]);
+        if (i < asset.ditherCloseup.size() && asset.ditherCloseup[i])
+            ::tour::MarkDitherCloseup(scene, mapped[i]);
     }
     // 5b) SKIN restore (the Northlight data path): the skeleton's joint
     // ids are in the ASSET node space (the node list is a 1:1 copy of the
@@ -3577,6 +3599,10 @@ size_t BuildFromMeshAsset(
         }
     }
     // 6) Bindings: instances (geometry + material), lights, cameras.
+    // Shared geometry is eligible only when every use is static vegetation.
+    // Resolve the material in the normal first-use order, once per build.
+    enum class Use : uint8_t { Unbound, Canopy, Other };
+    std::vector<Use> uses(reused ? 0 : baseHandles.size(), Use::Unbound);
     for (const auto& inst : asset.instances) {
         if (inst.node == 0 || inst.node >= asset.nodes.size() ||
             inst.geometry >= baseHandles.size())
@@ -3586,8 +3612,37 @@ size_t BuildFromMeshAsset(
         tour::WorldPageMaterialHandle mh = materialFor(inst.materialGuid);
         if (!mh.empty())
             SetMaterial(scene, n, mh.index());
+        if (!reused && uses[inst.geometry] != Use::Other) {
+            const auto* mat = mh.empty() ? nullptr : cluster.materials.get(mh);
+            const bool plant = mat && mat->alphaMode != tour::AlphaMode::Blend &&
+                               (tour::MaterialFlagsFromWord(mat->values.emissiveFactor.w) &
+                                tour::kMaterialFlagVegetation);
+            uses[inst.geometry] = plant ? Use::Canopy : Use::Other;
+        }
         // Already marked when the mapped node was created above; mesh/material
         // associations do not change its local transform.
+    }
+    if (!reused) {
+        // The upload order is all bases followed by all LOD chains. Borrow
+        // the original packed streams, including their half-rounded UVs.
+        const auto inspect = [&](tour::WorldPageStaticMeshHandle h,
+                                 const smvk::assets::MeshAsset::Geometry& g) {
+            if (h && g.skin.empty() && g.positions.size() == g.shading.size() &&
+                tour::canopy::SingleSurface(g.surfaces, g.indices.size()))
+                cluster.RegisterCanopyRanges(h, g.shading, g.indices);
+        };
+        size_t sibling = baseHandles.size();
+        for (size_t gi = 0; gi < baseHandles.size(); ++gi) {
+            const bool plant = uses[gi] == Use::Canopy && asset.geometry[gi].skin.empty();
+            if (plant)
+                inspect(baseHandles[gi], asset.geometry[gi]);
+            if (gi < asset.lodChains.size())
+                for (const auto& lod : asset.lodChains[gi]) {
+                    if (plant && !lod.shadowOnly)
+                        inspect(handles[sibling], lod.geo);
+                    ++sibling;
+                }
+        }
     }
     for (const auto& l : asset.lights) {
         if (l.node == 0 || l.node >= asset.nodes.size())

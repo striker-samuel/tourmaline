@@ -105,7 +105,7 @@ flowchart LR
 
 A checked-in `.tourrecipe` declares entry scenes, package ownership, cross-pak dependencies, and GI/cubemap bake switches. The pipeline resolves those dependencies, validates outputs, and publishes content-addressed pak files with a runtime manifest. Stable content IDs come from the project's asset database and asset GUIDs, rather than being derived from paths.
 
-The generated `project.h` contains typed asset keys, a compile-time asset table, a catalog fingerprint, and generation metadata. The catalog and deployed manifest can be checked for identity mismatches. Catalog refresh, forced restamping, content cooking, and executable compilation are separate build operations. The generator vertically aligns the columns of multi-field collections (`Paks`, `Assets`, and `AssetKind` enum entries) and the value initializers of generated key, audio-cue, and retired-key groups. Alignment widths are computed from the current contents, not fixed constants; single-column arrays remain unchanged. This is presentation-only, preserving identifiers, order, values, and ABI.
+The generated `project.h` contains typed asset keys, a compile-time asset table, a catalog fingerprint, and generation metadata. The runtime can check the catalog against the assets in the deployed paks. Catalog refresh, forced restamping, content cooking, and executable compilation are separate build operations.
 
 **IDE and source control:** By default, `tourmaline_add_project` writes `project.h` next to the recipe, in the project source directory (for the example: `samples/04_project_game/project/project.h`). `tourmaline_attach_project` lists it under **Generated Catalogs** in CMake target views and marks it `GENERATED` / `HEADER_FILE_ONLY`. After the first `GameProject_ids` or `GameProject` build, run `git add samples/04_project_game/project/project.h` to version it alongside game code; subsequent clones receive the committed header immediately. **Never edit it by hand:** the `<Name>_ids` custom target runs on *every* game build and replaces manual edits before compiling. When the generated content is unchanged, it leaves the file timestamp intact, avoiding pointless rebuilds; the explicit `<Name>_stamp` target forces a new generation. The generated header also carries a prominent overwrite warning. Visual Studio's CMake/Ninja integration has no portable per-file read-only switch; we deliberately do not apply filesystem read-only flags because they can block Git operations and regeneration. The header's generation stamp and asset/pak fingerprints can change with local content/build state; inspect generated diffs before committing. The private `project_plans.h` remains ignored. Set `HEADER_DIR` explicitly on `tourmaline_add_project` if you prefer to generate the headers in a build-only directory.
 
@@ -119,7 +119,7 @@ The generated `project.h` contains typed asset keys, a compile-time asset table,
 static_assert(project::Contains(project::EntryScene));
 static_assert(project::Contains(project::textures::stone));
 
-const auto scene = project::EntryScene;    // typed, stable asset key
+const auto scene = project::scenes::game;  // SceneKey for the sample's entry scene
 ```
 
 For a complete, compilable example with multi-pak textures and scene-authored audio, see [`samples/04_project_game`](samples/04_project_game). `ProjectScenes` provides ID-based scene replace/additive-load/remove operations; the application host maps those keys to published pak content.
@@ -157,7 +157,7 @@ non-USD imports never require the USD DLLs on `PATH` — only an actual `.usd`
 import does. See [docs/openusd_import.md](docs/openusd_import.md) for the
 Windows/Linux setup.
 
-Because those trees live outside Git, a `git pull` that bumps a pin does **not** update them. The configure step therefore compares every fetched tree against the pin the dependency script declares and stops with the exact re-fetch command when they disagree (see `cmake/DependencyStamps.cmake`), instead of failing later inside engine code.
+After a `git pull` changes a dependency pin, rerun the dependency installer for your platform. By default, CMake checks recognized dependency stamps against the installer’s pinned URLs and reports how to refresh stale dependencies. Unstamped trees can escape this check. See [DependencyStamps.cmake](cmake/DependencyStamps.cmake).
 
 ### Windows — build, install demo content, run
 
@@ -208,7 +208,9 @@ Shaders, fonts and LUTs stay with the build.
 ```powershell
 .\build.bat App x64-Release --content-dir F:\content
 .\build.bat App x64-Debug --content-dir F:\content
-.\out\build\x64-Release\App.exe --content-dir F:\content --pak SponzaV2.pak --no-vfs
+cmake --build out/build/x64-Release --target demo_content
+Push-Location .\out\build\x64-Release
+try { .\App.exe --content-dir F:\content --project sponza_10.tapp --no-vfs } finally { Pop-Location }
 .\build.bat App --pack-content
 ```
 
@@ -280,16 +282,37 @@ If you already have a suitable KTX 4.4.2 installation, omit its clone/build step
 
 **Source and third-party license:** The demo is derived from [Khronos's Sponza glTF](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Sponza). The maintainer performed the KTX texture conversion. The upstream model is marked **CRYENGINE Limited License Agreement**, and its redistribution rights are under [unresolved discussion](https://github.com/KhronosGroup/glTF-Sample-Assets/issues/172). **Attribution does not establish redistribution permission**. Read [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing or recooking the demo.
 
-The [rolling `demo-content` release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content) contains `sponza_10.tapp`, its content-addressed `sponza_10-*.pak` (approximately 100 MB), and `SHA256SUMS.txt`. The pak filename changes when the demo is recooked; **do not hardcode the pak name**. Use the stable manifest path:
+The `demo_content` scripts look for `sponza_10.tapp`, its matching `sponza_10-*.pak`, the two grid stress paks (`sponza_grid-*.pak` + `sponza_grid32-*.pak`), `knight.pak` (Animated Knight), and `SHA256SUMS.txt` in the [rolling release](https://github.com/striker-samuel/tourmaline/releases/tag/demo-content). The Linux script requires both demos. The Sponza pak filenames change with each recook, so launch Sponza through the stable manifest.
 
 ```text
 # From inside your configured build directory, after building App:
 # Windows: cmake --build out/build/x64-Release --target demo_content  (from repo root)
 # Linux:   cmake --build out/build/linux-Release --target demo_content (from repo root)
-App --project content/paks/sponza_10.tapp
+# PowerShell
+.\App.exe --project content\paks\sponza_10.tapp
+# Bash
+./App --project content/paks/sponza_10.tapp
 ```
 
-The `demo_content` target invokes `tools/fetch_demo_content.ps1` (Windows) or `tools/fetch_demo_content.sh` (Linux), which downloads the release files, checks their SHA-256 hashes, and removes stale **demo** paks without removing project paks. `DeployCheck` also validates the content-addressed pak when the viewer starts. You can download the three assets manually into `<build-dir>/content/paks/` if the target cannot access GitHub.
+The target runs `tools/fetch_demo_content.ps1` on Windows or `tools/fetch_demo_content.sh` on Linux. Both scripts check downloads against the checksum file and remove stale content-addressed `sponza_10-*.pak` / `sponza_grid-*.pak` / `sponza_grid32-*.pak` files. For a manual Sponza install, download the manifest and its matching paks into `<build-dir>/content/paks/` and verify them against `SHA256SUMS.txt`. To run Animated Knight, download and verify `knight.pak` and use `--pak content/paks/knight.pak`.
+
+#### Runtime GPU trace
+
+Press **8** to show or hide the compact GPU trace. **9** freezes the displayed
+history while the scene keeps running. Press **9** again to return to live
+timings. **Ctrl+T** still toggles the independent text HUD.
+
+The trace keeps 180 completed GPU frames. The dashed line marks 16.67 ms
+(60 FPS). Green is below 90% of that budget, yellow is 90–100%, and red
+is over budget. Press **I** for the cursor, then drag across the graphs or
+choose **Peak** to inspect the slowest frame. **>** marks the largest shown
+pass group. A dash means timing data was unavailable.
+
+The lower rows share a scale fitted to the visible history. Each row sums
+valid rendergraph timestamps for one pass family. Those passes can overlap
+and other passes also run, so the top row uses the GPU's independent frame
+timestamps. The trace enables extra timestamps while visible. Hide it when
+taking performance baselines.
 
 ### Other entry points (after the platform setup above)
 
@@ -336,7 +359,7 @@ Some tests need a Vulkan device and window. Hosted CI skips GPU-window tests; th
 
 ### Setup and launch troubleshooting
 
-- **Build fails after a `git pull` with undeclared identifiers in engine code** (e.g. `'ImGuiConfigFlags_ViewportsEnable': undeclared identifier` in `imgui_overlay.cpp`): an `external/` dependency tree is older than the pin. Re-run `install_dependencies.ps1` / `install_dependencies.sh` and reconfigure; a stale tree is refused at configure time with the command included. If the link step then reports unresolved symbols from the refreshed tree, delete the build directory's copy of it (e.g. `out/build/<config>/external/imgui`) and build again.
+- **Build fails after a `git pull` with undeclared identifiers in engine code** (e.g. `'ImGuiConfigFlags_ViewportsEnable': undeclared identifier` in `imgui_overlay.cpp`): an `external/` dependency tree may be older than the pin. Re-run `install_dependencies.ps1` / `install_dependencies.sh` and reconfigure. If the link step then reports unresolved symbols from the refreshed tree, delete the build directory's copy of it (e.g. `out/build/<config>/external/imgui`) and build again.
 - **CMake cannot find `KtxConfig.cmake`:** KTX is not installed or `-DKTX_ROOT` points to the wrong prefix. The dependency-fetch scripts do not install it.
 - **Windows: Vulkan/DXC missing or `cl.exe` not found:** install the Vulkan SDK and use **x64 Developer PowerShell** with `VULKAN_SDK`/`PATH` set; do not switch to the Visual Studio generator.
 - **Linux: missing Vulkan headers/SDL/DXC:** run `./install_dependencies.sh` and install the listed system libraries before reconfiguring. The fetched headers supplement the distro Vulkan loader.
@@ -385,7 +408,7 @@ Tourmaline is still a research-and-development engine. In particular:
 - **The editor is not a complete DCC replacement.** It has custom scene-authoring workflows, but its viewport is not identical to the full game renderer.
 - **Runtime systems are intentionally scoped.** Some asset kinds remain scene/cluster-internal; multiple independent animated instances do not yet have independent rendered palettes within one cluster.
 - **Jolt integration is incomplete.** The dependency and isolated simulation tests are present, not a full scene-driven physics runtime.
-- **USD/Omniverse integration, renderer-pairing remasters, and a cinematic timeline format** are architectural ideas, **not shipped features** of this repository.
+- **[OpenUSD source import](docs/openusd_import.md)** is available as an optional offline conversion step. The runtime reads native Tourmaline assets. Live USD/Omniverse integration, renderer-pairing remasters and a cinematic timeline format remain proposals.
 
 If you need a stable, fully supported production engine today, treat Tourmaline as experimental.
 

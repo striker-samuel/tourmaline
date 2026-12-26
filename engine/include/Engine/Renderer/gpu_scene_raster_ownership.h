@@ -30,8 +30,7 @@ namespace tour::gpu_scene {
     const int mode = material.values.layerMaterials.w;
     if (mode <= 1)
         return true; // ordinary material, including existing MASK/BLEND paths
-    return mode <= 4 && material.alphaMode == tour::AlphaMode::Opaque &&
-           material.shadingModel != tour::ShadingModel::Masked;
+    return mode <= 4 && material.alphaMode == tour::AlphaMode::Opaque && !material.isCutout();
 }
 
 // GPU-scene work selection already chooses the finest registered resident

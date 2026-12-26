@@ -76,8 +76,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
         FrameUniforms frameEarly = pc.frameUniforms.Get();
         FramePSHot hotEarly = frameEarly.frameHot.Get();
 
-        if (!CloseupDitherKeep(
-                IN.worldPos, hotEarly.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - hotEarly.cameraPos, clipPos.xy, mat))
             discard;
     }
 
@@ -112,7 +111,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     // cull, back faces reach here carrying away-pointing normals - the
     // lit family's flip, so the mapped frame is built on the
     // viewer-facing normal).
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         N = -N;
 
     // The mapped perturbation: NON-layered materials with a normal

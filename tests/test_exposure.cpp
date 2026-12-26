@@ -15,6 +15,8 @@
 // inversion mirroring the shader's t*(bins-1) binning) must be mirrored
 // here by hand — the bin-center expectations below pin that convention.
 
+#include "../engine/include/Engine/Renderer/ExposureHistory.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -196,9 +198,29 @@ void TestDispatchDims() {
           "exp.dispatch.step0");
 }
 
+void TestExposureHistory() {
+    tour::ExposureHistory<2> history;
+    history.BeginFrame(true, .02f);
+    Check(!history.BeginDownload(0), "exp.history.uninitialized");
+    history.recorded[0] = true;
+    history.BeginFrame(true, .03f);
+    Check(history.BeginDownload(0), "exp.history.ready");
+    Check(Near(history.TakeElapsed(), .05f), "exp.history.poll_interval");
+    history.BeginFrame(false, 10.f);
+    history.BeginFrame(true, .01f);
+    Check(!history.pendingValid, "exp.history.ignore_pending_after_pause");
+    Check(!history.BeginDownload(0), "exp.history.reject_stale_slot");
+    Check(Near(history.TakeElapsed(), .01f), "exp.history.exclude_paused_time");
+    history.recorded[1] = true;
+    Check(history.BeginDownload(1), "exp.history.resume_fresh_slot");
+    history.BeginFrame(true, 1.f);
+    Check(Near(history.TakeElapsed(), .25f), "exp.history.clamp_hitch");
+}
+
 } // namespace
 
 int main() {
+    TestExposureHistory();
     TestPercentileEmpty();
     TestPercentileSingleBin();
     TestPercentileSplit();

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "world_palette.hlsli"
+#include "terrain_snow.hlsli"
 
 
 // Mirrors tour::SurfaceLayer. Only scalar graph coefficients cross the
@@ -19,26 +20,34 @@ float ChannelResponse(float amount, float value)
     return lerp(1.f, amount < 0.f ? 1.f-value : value, abs(amount));
 }
 
-float SurfaceWeight(SurfaceLayer layer, float4 paint, float3 p)
+float SurfaceWeight(SurfaceLayer layer, float4 paint, float3 p, float snow,
+                    float2 flow, GPU_PTR_READ(FrameUniforms) frame)
 {
     float3 low = PaletteWeights(paint.rb);
-    float snow = asfloat(pcT.reliefSettings.y);
-    float alpine = snow > 0.f ? smoothstep(snow-240.f,snow+380.f,p.y) : 0.f;
+    // Same transition as the CPU ecotope palette, soil, canopy and water.
+    float alpine = AlpineWeight(snow, p.y);
     float4 weights = float4(low * (1.f-alpine),alpine);
-    uint slot = uint(layer.channels.w);
+    uint slot = uint(layer.channels.w) & 7u; // low bits of SurfaceLayer::SetSite
     float w = dot(weights,layer.weights);
     if (slot < 4u)
         w *= weights[min(slot,3u)];
     w *= saturate(paint.a) * ChannelResponse(layer.channels.x,paint.g);
     [branch] if (layer.channels.y != 0.f)
     {
-        float fertility = WorldPaletteSample(pcT.frameUniforms,PALETTE_SIM,low,float4(1,1,1,1)).g;
+        float fertility = WorldPaletteSample(frame,PALETTE_SIM,low,float4(1,1,1,1)).g;
         w *= ChannelResponse(layer.channels.y,fertility);
     }
     [branch] if (layer.channels.z != 0.f)
     {
-        float2 flow = asfloat(pcT.reliefSettings.zw);
         w *= ChannelResponse(layer.channels.z,saturate(length(flow)/32.f));
     }
     return w;
 }
+
+#if defined(TERRAIN_WATER) || defined(TERRAIN_GRASS)
+float SurfaceWeight(SurfaceLayer layer, float4 paint, float3 p)
+{
+    return SurfaceWeight(layer, paint, p, asfloat(pcT.reliefSettings.y),
+                         asfloat(pcT.reliefSettings.zw), pcT.frameUniforms);
+}
+#endif

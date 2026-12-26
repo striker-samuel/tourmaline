@@ -64,8 +64,9 @@ static void TestPlacementReplay() {
     Check(!copy.EncodeReadback(rows, 1), "replay.refuse-overflow");
     if (rows.empty())
         return;
-    rows.front().padRotAlign = 99;
-    Check(copy.EncodeReadback(rows, 0) == reference.bytes, "replay.ignore-padding");
+    rows.front().rootGrade = 99;
+    Check(!copy.EncodeReadback(rows, 0), "replay.reject-canopy-grade");
+    rows.front().rootGrade = 0;
     rows.front().scale.x = std::nextafter(rows.front().scale.x, 100.f);
     Check(copy.EncodeReadback(rows, 0) != reference.bytes, "replay.detect-one-ulp");
     rows.push_back(rows.front());
@@ -112,8 +113,8 @@ void TestDomains() {
     layer.grid = &grid;
     verify();
     layer.program.instrs = {OpConst(0)};
-    const std::vector<uint8_t> emptyTile{
-        'P', 'L', 'R', '1', 1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0};
+    const std::vector<uint8_t> emptyTile{'P', 'L', 'R', '1', 1,   0,   0, 0, 0, 0,
+                                         0,   0,   255, 255, 255, 255, 0, 0, 0, 0};
     auto empty = PlacementReplay::Capture(layer, tile);
     Check(empty && empty->Run().bytes == emptyTile, "domain.empty-golden");
     layer.program.instrs = {OpConst(1)};

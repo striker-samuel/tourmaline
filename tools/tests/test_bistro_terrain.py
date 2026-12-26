@@ -18,9 +18,103 @@ if np is not None:
 
 @unittest.skipIf(np is None, "Bistro terrain generation needs NumPy")
 class TerrainTests(unittest.TestCase):
+    def test_volcanic_relief_and_masks(self):
+        axis = np.linspace(-20_000, 20_000, 161)
+        y = terrain.volcanic_island(axis, axis[:, None])
+        self.assertGreater(y.max() - y.min(), 3600)
+        self.assertTrue(np.all(y[[0, -1]] < terrain.WATER_Y))
+        self.assertTrue(np.all(y[:, [0, -1]] < terrain.WATER_Y))
+        self.assertGreater(y.min(), terrain.ISLAND_BASE)
+        self.assertLess(y.max(), terrain.ISLAND_BASE + terrain.ISLAND_RANGE)
+        zones = terrain.load_zones(Path(__file__).resolve().parents[2] /
+                                   "benchmarks/cinder_sound.tour")
+        self.assertEqual({zone["ecotope"] for zone in zones}, {"meadow", "heath", "wetland"})
+        water = terrain.sample_tile(0, 0, False, island=True, zones=zones)
+        self.assertFalse(water[..., 1].any())
+        self.assertTrue(np.all(water[..., 3] == 255))
+        self.assertTrue(np.all(water[..., 0].astype(int) + water[..., 2] <= 255))
+
+    def test_cinder_bistros(self):
+        path = Path(__file__).resolve().parents[2] / "benchmarks/cinder_sound.tour"
+        sites = terrain.read_valley(path)["bistros"]
+        self.assertEqual(sorted(s["ecotope"] for s in sites), ["heath", "meadow", "wetland"])
+        tour = terrain.bistro_tour(sites)
+        self.assertEqual(tour.count(" -resident "), 3)
+        self.assertEqual(tour.count("createLight "), 18)
+        self.assertEqual(tour.count("setLightAttr "), 18)
+        # A quarter turn around Y rotates the actual imported sconce with its block.
+        self.assertIn('MeadowSconce" -at point -t -3365.550 110.450 5384.530 ', tour)
+        zones = terrain.load_zones(path)
+        q = round((100 - terrain.WM_BASE) * 65535 / terrain.ISLAND_RANGE)
+        atlas = np.full((terrain.SAMPLES, terrain.SAMPLES), q, dtype=np.uint16)
+        terrain.grade_bistros(atlas, sites)
+        for site in sites:
+            x, y, z = site["position"]
+            ix = int((x - terrain.ORIGIN) / terrain.PITCH)
+            iz = int((z - terrain.ORIGIN) / terrain.PITCH)
+            self.assertEqual(atlas[iz, ix+17], q)
+            ground = terrain.WM_BASE + float(atlas[iz, ix]) * terrain.ISLAND_RANGE / 65535
+            self.assertAlmostEqual(ground, y - 0.65, delta=0.04)
+            self.assertGreater(ground, terrain.WATER_Y)
+            tx, u = divmod(x - terrain.ORIGIN, terrain.BLOCK)
+            tz, v = divmod(z - terrain.ORIGIN, terrain.BLOCK)
+            mask = terrain._mask(tx, tz, atlas, False, zones, True, terrain.WM_BASE,
+                                 terrain.ISLAND_RANGE, sites)
+            r, g, b, a = map(int, mask[int(v * terrain.MASK_RES // terrain.BLOCK),
+                                      int(u * terrain.MASK_RES // terrain.BLOCK)])
+            self.assertEqual((g, a), (0, 255))
+            weights = {"meadow": 255 - r - b, "heath": r, "wetland": b}
+            self.assertEqual(max(weights, key=weights.get), site["ecotope"])
+
+    def test_world_machine_linear_height_import(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("World Machine PNG import needs Pillow")
+        # Use a small asymmetric image to catch flips and normalization.
+        with TemporaryDirectory() as tmp, patch.object(terrain, "SAMPLES", 4):
+            path = Path(tmp) / "export.png"
+            a = np.arange(16, dtype=np.uint16).reshape(4, 4) * 3391 + 271
+            Image.fromarray(a).save(path)
+            np.testing.assert_array_equal(terrain.world_machine_atlas(path), a)
+            for bad in (a.astype(np.uint8), a[:2], np.zeros_like(a)):
+                Image.fromarray(bad).save(path)
+                with self.assertRaises(ValueError):
+                    terrain.world_machine_atlas(path)
+
+    def test_world_machine_masks_use_export_datum(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("World Machine PNG import needs Pillow")
+
+        # One tile of seabed at 20 m. Decoding the seed datum would raise
+        # this to 291 m, giving it dry heath and building invitations.
+        with TemporaryDirectory() as tmp, patch.multiple(
+                terrain, WORLD=1000, H_TILE=1000, ORIGIN=-500, SAMPLES=128,
+                H_RES=128, PITCH=1000 / 128, MASK_RES=32):
+            out = Path(tmp)
+            q = round((20 - terrain.WM_BASE) * 65535 / terrain.ISLAND_RANGE)
+            h = np.full((128, 128), q, dtype=np.uint16)
+            h[0, 0] += 1
+            Image.fromarray(h).save(out / "export.png")
+            terrain.generate(out, island=True, world_machine=out / "export.png")
+            with Image.open(out / "h_00_00.png") as tile:
+                rg = np.asarray(tile, dtype=np.uint16)
+                np.testing.assert_array_equal(rg[..., 0] * 256 + rg[..., 1], h)
+            with Image.open(out / "m_00_00.png") as tile:
+                paint = np.asarray(tile)
+                self.assertTrue(np.all(paint == [0, 0, 255, 255]))
+            self.assertIn(f"baseY={terrain.WM_BASE}\n",
+                          (out / "terrain.meta").read_text(encoding="utf-8"))
+
     def test_valley_mask_layout(self):
         zones = terrain.load_zones(Path(__file__).resolve().parents[2] /
-                                   "benchmarks/bistro_valley.json")
+                                   "benchmarks/bistro_valley.tour")
         for tx, tz in [(19, 18), (20, 19), (20, 17), (30, 25)]:
             original = terrain.sample_tile(tx, tz, False, river_bed=True)
             mask = terrain.sample_tile(tx, tz, False, river_bed=True, zones=zones)

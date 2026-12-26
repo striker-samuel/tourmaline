@@ -1,8 +1,8 @@
 # Headless running + bench/capture reference
 
-The full A/B-pin and debug-view reference. All `TOURMALINE_*` knobs are
-declared, parsed, and covered by `WarnUnknown` in `engine/include/Engine/App/RunConfig.h` and `engine/src/App/RunConfig.cpp`
-(one knob, one place).
+Check [RunConfig](../engine/src/App/RunConfig.cpp) for parsed settings
+and the known-variable list. Some switches are read directly by the
+renderer, including [GPU-scene backend selection](gpu_scene_geometry_paths.md#4-path-selection-and-engagement).
 
 - `App` and `Benchmark` run from the configured build directory (for example, `out/build/x64-Release`); staged runtime shaders and cooked content are resolved relative to that working directory. The build also stages `engine-shaders.pak`. Keep logs under `out/`, not in the source root.
 
@@ -55,8 +55,10 @@ The catalog example needs a **separately cooked Bistro pak** in the benchmark bu
 
 ## Quality A/B pins
 
-- `TOURMALINE_AO=off|ssao|sao` pins the AO mode headless (default sao;
-  the O key / UI combo stay live).
+- `TOURMALINE_AO=off|ssao|sao|cortao` selects ambient occlusion.
+  `0` and `none` also disable AO. Without a pin, the renderer starts
+  with CORTAO and can apply the scene's authored AO setting. The scene
+  settings default to SAO.
 - `TOURMALINE_SSR_DUMP=<frame>` dumps SSR stage stats + PNGs to `exports/`.
 - `TOURMALINE_GI_INTENSITY=<0..2>` pins the GI intensity slider headless
   (scales the baked-GI ambient and the Sky IBL fallback; 0 leaves
@@ -127,13 +129,13 @@ The raymarched fog's sun-occlusion feed has three modes:
   marked casters exist the leg falls back (mode 2 → fully lit) rather
   than sampling a stale tile.
 
-The headless A/B rig (no authored content needed):
+Run this test from the Windows build directory with the Sponza demo installed.
 
 ```powershell
 $env:TOURMALINE_VOLUMETRIC='1'; $env:TOURMALINE_VOLUMETRIC_DENSITY='0.6'
 $env:TOURMALINE_FOG_CSM='2'; $env:TOURMALINE_VOLUMETRIC_SUN='1'
 $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every opaque surface becomes a marked caster
-& .\App.exe --pak content/paks/sponza.pak --disable_control --bench 64
+& .\App.exe --project content/paks/sponza_10.tapp --disable_control --bench 64
 ```
 
 - `TOURMALINE_FOG_SHADOW_MARK_ALL=1` marks EVERY opaque surface as a
@@ -189,6 +191,9 @@ $env:TOURMALINE_FOG_SHADOW_MARK_ALL='1'                     # TEST RIG: every op
   beds — d'Eon transmission SSS, Kajiya-Kay hair, Fresnel+wave water;
   sun/sky shaded like the POM view, deliberately first-cut, owner
   develops further).
+- `TOURMALINE_DEBUGVIEW=depth` shows logarithmic reverse-Z depth in grayscale.
+  Near surfaces appear bright and clear pixels are black. MSAA uses the
+  single-sample prepass, so objects drawn only in Main can be absent.
 - Image clipping: `clipping|clipdark|clipbright` — IMAGE-LEVEL
   diagnostics in the tonemap pass (the FINAL mapped+graded image is
   annotated after exposure/bloom/tonemap/LUT; BLUE = display-encoded

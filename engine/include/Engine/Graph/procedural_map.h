@@ -7,18 +7,22 @@
 #include <Engine/WorldPartition/WindChannel.h>
 #include <Engine/WorldPartition/WorldPalette.h>
 #include <array>
+#include <bit>
 #include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <stdexcept>
 
 namespace tour {
-// Resolve map-local names once. Lowland slots use the existing packed
-// terrain weights. The alpine overlay uses the snow material's height band.
+// Named habitats may share a mask. Slot numbers are packed shader inputs,
+// never positions in the world's authored ecotope table.
 struct MapEcotopes {
     using Palette = tour::worldchannels::WorldPalette;
-    enum Slot : unsigned { Meadow, Heath, Wetland, Alpine, Count };
+    using Slot = unsigned;
+    static constexpr Slot Altitude = unsigned(Palette::keys.size());
+    static constexpr Slot Count = Altitude + 1;
     using Program = tour::ProceduralProgram;
     struct Binding {
         Slot slot;
@@ -31,9 +35,11 @@ struct MapEcotopes {
         std::string atmosphere;
         float shellDensity = 1.f;
     };
-    std::array<Habitat, Count> habitats{};
+    std::map<std::string, Habitat> habitats;
     std::map<std::string, Slot> names;
-    float snowLine = 0;
+    float altitudeLine = 0;
+    // Height-derived overlay, separate from the three painted lowland rows.
+    std::optional<uint32_t> alpineWater, alpineShallows;
     Palette materials{};
     uint32_t overrides = 0;
 
@@ -80,23 +86,21 @@ struct MapEcotopes {
         };
         if (map.contains("procedurals"))
             load(map.at("procedurals"), Count);
-        std::array<bool, Count> seen{};
+        // Shared assets must compile only once per mask, even with several names.
+        std::array<std::set<std::string>, Count> compiled;
         for (const auto& [name, def] : map["ecotopes"].items()) {
             if (name.empty() || !def.is_object() || !def.contains("mask") ||
                 !def.contains("assets") || !def["mask"].is_string() || !def["assets"].is_string())
                 throw std::runtime_error("expected ecotope mask and asset palette");
             const auto mask = def["mask"].get<std::string>();
             const auto assets = def["assets"].get<std::string>();
-            const auto key = std::find(Palette::keys.begin(), Palette::keys.end(), mask);
-            if ((key == Palette::keys.end() && mask != "snow") || !palettes.contains(assets) ||
+            const bool altitude = mask == "altitude";
+            const Slot slot = altitude ? Altitude : Palette::Channel(mask);
+            if ((!altitude && slot == Altitude) || !palettes.contains(assets) ||
                 !palettes[assets].is_object())
                 throw std::runtime_error("unknown mask or asset palette for " + name);
-            const auto slot = mask == "snow" ? Alpine : Slot(key - Palette::keys.begin());
-            if (seen[slot])
-                throw std::runtime_error("duplicate ecotope mask " + mask);
-            seen[slot] = true;
             result.names.emplace(name, slot);
-            auto& h = result.habitats[slot];
+            auto& h = result.habitats[name];
             h.atmosphere = def.value("atmosphere", name);
             if (h.atmosphere.empty())
                 throw std::runtime_error("empty atmosphere for " + name);
@@ -106,25 +110,54 @@ struct MapEcotopes {
                 if (field != "assets" && field != "mask" && field != "atmosphere" &&
                     field != "placementDensity")
                     throw std::runtime_error("unknown ecotope property " + field);
+            if (!compiled[slot].insert(assets).second)
+                continue;
             for (const auto& [field, value] : palettes[assets].items()) {
-                if (field == "snowLine" && slot == Alpine) {
-                    result.snowLine = number(value, 1.f, 1e5f);
-                } else if (field == "materials" && slot != Alpine && value.is_object()) {
-                    for (const auto& [bank, row] : value.items())
-                        if (!row.is_string() ||
-                            !tour::worldchannels::ParsePaletteRow(result.materials,
-                                                                  result.overrides,
-                                                                  bank + "." + mask,
-                                                                  row.get<std::string>()))
+                if (field == "altitudeLine" && altitude) {
+                    const float line = number(value, 1.f, 1e5f);
+                    if (result.altitudeLine && result.altitudeLine != line)
+                        throw std::runtime_error("conflicting altitude thresholds");
+                    result.altitudeLine = line;
+                } else if (field == "materials" && altitude && value.is_object()) {
+                    using namespace tour::worldchannels;
+                    for (const auto& [bank, row] : value.items()) {
+                        const bool deep = bank == "water";
+                        const auto b = deep ? PaletteBank::Water : PaletteBank::Shallows;
+                        glm::vec4 v;
+                        uint32_t packed;
+                        if ((!deep && bank != "shallows") || !row.is_string() ||
+                            !ParsePaletteValue(b, row.get<std::string>(), v) ||
+                            !Palette::Pack(b, v, packed))
+                            throw std::runtime_error("invalid alpine water material " + bank);
+                        auto& target = deep ? result.alpineWater : result.alpineShallows;
+                        if (target && *target != packed)
+                            throw std::runtime_error("conflicting altitude material " + bank);
+                        target = packed;
+                    }
+                } else if (field == "materials" && !altitude && value.is_object()) {
+                    for (const auto& [bank, row] : value.items()) {
+                        auto input = result.materials;
+                        uint32_t bit = 0;
+                        if (!row.is_string() || !tour::worldchannels::ParsePaletteRow(
+                                input, bit, bank + "." + mask, row.get<std::string>()))
                             throw std::runtime_error("invalid ecotope material " + bank);
+                        const auto i = std::countr_zero(bit);
+                        if ((result.overrides & bit) && result.materials.words[i] != input.words[i])
+                            throw std::runtime_error("conflicting material on shared mask " + mask);
+                        result.materials = input;
+                        result.overrides |= bit;
+                    }
                 } else if (field == "procedurals") {
                     load(value, slot);
+                } else if (field == "effectPalette" && value.is_string() && value != "") {
+                    // The world resolves shared and tile-local effect palettes together.
+                    continue;
                 } else
                     throw std::runtime_error("invalid asset palette entry " + field);
             }
-            if (slot == Alpine && !result.snowLine)
-                throw std::runtime_error("the alpine material needs a snowLine");
         }
+        if (!compiled[Altitude].empty() && !result.altitudeLine)
+            throw std::runtime_error("altitude mask needs an altitudeLine");
         return result;
     }
 
@@ -142,7 +175,7 @@ struct MapEcotopes {
     }
 
     std::array<float, Count> Weights(glm::vec4 paint, float groundY) const {
-        const float alpine = snow::AlpineWeight(snowLine, groundY);
+        const float alpine = snow::AlpineWeight(altitudeLine, groundY);
         const auto w = Palette::Weights(paint.r, paint.b) * (1.f - alpine);
         const float valid = glm::clamp(paint.a, 0.f, 1.f);
         return {valid * w.x, valid * w.y, valid * w.z, valid * alpine};

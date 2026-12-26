@@ -15,11 +15,13 @@
 #include <Engine/Asset/appmanifest.h>        // kCatalogKind* (the resolver's kind byte)
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (scene discovery)
 #include <Engine/Asset/pak.h>
+#include <Engine/Graph/world_effects.h> // WorldEffects (the skybox atmosphere override)
 #include <Engine/Profile/profile.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/gpu_scene_static.h> // tour::kMaxMeshes (streamer budget)
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/Scene/skybox_asset.h> // ReadSkyboxAsset (the .skybox JSON)
 #include <Engine/Utils/texture_loader.h>
 #include <Engine/Vfs/vfs.h>
 
@@ -214,6 +216,36 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
         }
         std::cerr << "[KD] skinned draw nodes: " << n << "\n";
     }
+    // SKYBOX RESOLUTION (SceneEnv::skyboxUri -> the reusable .skybox
+    // asset): the scene's authored skybox URI names a .skybox blob in the
+    // content session. Load + parse it and OVERRIDE the scene's inline
+    // sky/sun/fog look (the resolved environment) and the physical
+    // scattering profile (the world effects' atmosphere). A missing or
+    // malformed skybox is a loud, soft failure — the inline env stands
+    // (the author sees the error and the scene still renders).
+    {
+        const std::string& uri = world.m_hierarchy.environment.skyboxUri;
+        if (!uri.empty()) {
+            std::string rErr;
+            std::optional<std::vector<uint8_t>> bytes =
+                session.ReadAssetByPath(smvk::kCatalogKindSkybox, uri, rErr);
+            if (!bytes || bytes->empty()) {
+                std::cerr << "[App] skybox '" << uri << "' unresolved: " << rErr << "\n";
+            } else {
+                try {
+                    tour::SkyboxAsset skybox = tour::ReadSkyboxAsset(nlohmann::json::parse(
+                        std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size())));
+                    skybox.environment.skyboxUri.clear(); // a definition never self-references
+                    world.m_hierarchy.environment = skybox.environment;
+                    if (world.terrainSource.effects)
+                        world.terrainSource.effects->atmosphere = skybox.atmosphere;
+                } catch (const std::exception& ex) {
+                    std::cerr << "[App] skybox '" << uri << "' failed to parse: " << ex.what()
+                              << "\n";
+                }
+            }
+        }
+    }
 }
 
 // STATIC-FLAG APPLICATION (public seam: PakHostTests drives it on
@@ -370,7 +402,7 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
     // streamer owns a SHARED reference to the backend so its reader stays
     // alive for the session (a bare reader reference dangles once this
     // function returns).
-    if (manifest.sceneCount > 1) {
+    if (manifest.sceneCount > 1 && !tour::HasIndependentWorlds(reader)) {
         auto streamer = std::make_shared<tour::ScenePageStreamer>(*world,
                                                                   pre.backend,
                                                                   ctx,
@@ -573,7 +605,7 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
     // Arm the camera-driven page streamer (manifest-carrying paks only).
     // The streamer owns a SHARED reference to the backend so its reader
     // (and the manifest view's borrowed payload span) stay alive.
-    if (manifest.sceneCount > 1) {
+    if (manifest.sceneCount > 1 && !tour::HasIndependentWorlds(reader)) {
         auto streamer = std::make_shared<tour::ScenePageStreamer>(*world,
                                                                   entry.backend,
                                                                   ctx,

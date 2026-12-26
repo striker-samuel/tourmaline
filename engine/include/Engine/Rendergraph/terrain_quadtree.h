@@ -67,10 +67,50 @@ inline void MarkMaskEdit(std::span<uint64_t> revisions,
 // One extra 16x16 grid per cell, only within a fraction of a leaf width.
 // Diameter < one leaf bounds the extra draws to four leaves per camera.
 // Keep the bit packing in sync with terrain_grid.hlsli.
+// Only parent records are uploaded. The indirect compute pass and direct
+// draws both replace each selected parent by 256 consecutive instance IDs.
+// Bit 30 distinguishes these from ordinary patch indices (including roots).
+struct Refinements {
+    static constexpr uint32_t Children = Quads * Quads;
+    static constexpr uint32_t Tag = 1u << 30;
+    std::array<uint32_t, 4> parents{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    uint32_t count = 0;
+
+    bool Add(uint32_t parent) {
+        if (count == parents.size())
+            return false;
+        parents[count++] = parent;
+        return true;
+    }
+    uint32_t Instances(uint32_t patches) const {
+        return patches + count * (Children - 1);
+    }
+    template <class Draw> void DrawRanges(uint32_t patches, Draw draw) const {
+        uint32_t start = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t parent = parents[i];
+            if (start < parent)
+                draw(start, parent - start);
+            draw(Tag | (parent << 8), Children);
+            start = parent + 1;
+        }
+        if (start < patches)
+            draw(start, patches - start);
+    }
+};
 inline constexpr unsigned Refined = 1u << 28;
+// Paint comes from the coarse root while height uses the resident atlas.
+// An ordinary 17-wide leaf may have a nonzero step too.
+inline constexpr unsigned RootPaint = 1u << 29;
 inline constexpr float ReliefBound = 0.14f;
-constexpr float RefinementRadius(float leafWidth) {
-    return std::min(42.0f, leafWidth * 0.4f);
+constexpr float RefinementRadius(float leafWidth, float requested = 42.f) {
+    return std::clamp(requested, 0.f, leafWidth * 0.4f);
+}
+// Normalize geometric error to the tree's four-pixel split threshold.
+// Keep the displacement support rings and cold-page bridge independent.
+inline constexpr float SplitPixels = 4.f;
+constexpr float BudgetedError(float pixels, float budget) {
+    return pixels * (SplitPixels / std::clamp(budget, .5f, 16.f));
 }
 // A finest leaf touching the camera radius needs a ring of neighbours
 // at span <= 2, which in turn needs span <= 4. Reserve these rings in XZ
@@ -87,8 +127,14 @@ inline float RefinementPixels(float unit,
     const float ring = span == 4 ? unit : 3.f * unit;
     return 8.f * (radius + ring) / std::max(0.1f, horizontal);
 }
-constexpr unsigned RefinedGrid(unsigned grid, unsigned x, unsigned z) {
-    return grid | Refined | (x << 20u) | (z << 24u);
+// A coarse neighbour can force the entire adjacent quadrant back to
+// span four. Include the enclosing half block plus room for a span-two
+// transition around the camera's detail radius, even on steep slopes.
+constexpr float AtlasPatchReach(float unit, float radius) {
+    return unit * (Cells / 2 + 2) + radius;
+}
+inline float AtlasPatchPixels(float unit, unsigned span, float horizontal) {
+    return 8.f * span * unit / std::max(horizontal, 1.f);
 }
 static_assert(Quads == 16);
 struct Sample {
@@ -159,7 +205,7 @@ struct Tree {
                 unsigned span = Cells,
                 float blend = 0) {
         const float px = span == 1 ? 0.0f : projected(x, z, span);
-        constexpr float threshold = 4;
+        constexpr float threshold = SplitPixels;
         if (px <= threshold) {
             Leaf(x, z, span, blend);
             return;

@@ -64,6 +64,9 @@ int main() {
         SetVar("TOURMALINE_DDGI", "0");
         Check(tour::RunConfig::Parse().ddgi == tour::OnOffPin::Off, "settings.ddgi-off");
         UnsetVar("TOURMALINE_DDGI");
+        Check(settings.DdgiShadowLift() == 0.f, "settings.ddgi-linear-default");
+        Check(settings.SetDdgiShadowLift(0.65f) && settings.DdgiShadowLift() == 0.65f,
+              "settings.ddgi-lift-opt-in");
         Check(settings.SetDdgiShadowLift(0.f) && !settings.SetDdgiShadowLift(NAN) &&
                   !settings.SetDdgiShadowLift(1.1f) && settings.DdgiShadowLift() == 0.f,
               "settings.ddgi-linear");
@@ -79,6 +82,11 @@ int main() {
         SetVar("TOURMALINE_DDGI_BOUNCES", "7");
         Check(tour::RunConfig::Parse().ddgiBounces == 3, "settings.ddgi-bad-bounce-count");
         UnsetVar("TOURMALINE_DDGI_BOUNCES");
+        SetVar("TOURMALINE_DDGI_PAGE_CASCADES", "2");
+        Check(tour::RunConfig::Parse().ddgiPageCascades == 2, "settings.ddgi-coarse-pages");
+        SetVar("TOURMALINE_DDGI_PAGE_CASCADES", "3");
+        Check(tour::RunConfig::Parse().ddgiPageCascades == 1, "settings.ddgi-invalid-cascades");
+        UnsetVar("TOURMALINE_DDGI_PAGE_CASCADES");
         SetVar("TOURMALINE_DDGI_BAKE_SOLAR", "bakes/solar");
         Check(tour::RunConfig::Parse().ddgiSolarBakeDir == "bakes/solar", "settings.ddgi-solar");
         UnsetVar("TOURMALINE_DDGI_BAKE_SOLAR");
@@ -119,12 +127,12 @@ int main() {
         SetVar("TOURMALINE_BISTRO_LIVE_DETAIL", "1");
         UnsetVar("TOURMALINE_BISTRO_TERRAIN");
         UnsetVar("TOURMALINE_VOLUMETRIC");
-        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "valley.json");
-        Check(tour::RunConfig::Parse().bistroTerrainZones.empty(),
+        SetVar("TOURMALINE_BISTRO_TERRAIN_ZONES", "1");
+        Check(!tour::RunConfig::Parse().bistroTerrainZones,
               "settings.no-zones-outside-bistro");
         SetVar("TOURMALINE_BISTRO_TERRAIN", "1");
         const auto valley = tour::RunConfig::Parse();
-        Check(valley.bistroTerrainZones == "valley.json" && valley.volumetric == tour::OnOffPin::On,
+        Check(valley.bistroTerrainZones && valley.volumetric == tour::OnOffPin::On,
               "settings.valley-enables-fog");
         SetVar("TOURMALINE_VOLUMETRIC", "0");
         Check(tour::RunConfig::Parse().volumetric == tour::OnOffPin::Off,
@@ -160,6 +168,16 @@ int main() {
               "atmosphere.game-safety");
         for (const auto& p : tour::AtmosphereParameters)
             UnsetVar(p.pin);
+        SetVar("TOURMALINE_WEATHER", "storm");
+        Check(tour::RunConfig::Parse().weatherProfile == tour::worldchannels::WeatherState::Storm,
+              "settings.light-rain");
+        SetVar("TOURMALINE_WEATHER", "heavyStorm");
+        Check(tour::RunConfig::Parse().weatherProfile ==
+                  tour::worldchannels::WeatherState::HeavyStorm,
+              "settings.heavy-rain");
+        SetVar("TOURMALINE_WEATHER", "typo");
+        Check(!tour::RunConfig::Parse().weatherProfile, "settings.invalid-weather");
+        UnsetVar("TOURMALINE_WEATHER");
         SetVar("TOURMALINE_TIME_OF_DAY", "24");
         SetVar("TOURMALINE_DAY_SECONDS", "120");
         SetVar("TOURMALINE_DAY_PROBES", "day.givolume");
@@ -239,8 +257,15 @@ int main() {
                               "TOURMALINE_CAM_YAW",
                               "TOURMALINE_TERRAIN",
                               "TOURMALINE_TERRAIN_HFSHADOW",
+                              "TOURMALINE_CANOPY_FOG",
+                              "TOURMALINE_DOF",
+                              "TOURMALINE_DOF_FOCUS",
+                              "TOURMALINE_DOF_RANGE",
+                              "TOURMALINE_DOF_RADIUS",
+                              "TOURMALINE_LENS_FLARE",
                               "TOURMALINE_TERRAIN_RELIEF",
                               "TOURMALINE_TERRAIN_GRASS",
+                              "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",
                               "TOURMALINE_TERRAIN_WATER",
                               "TOURMALINE_WATER_MODEL",
                               "TOURMALINE_RIVER",
@@ -298,6 +323,17 @@ int main() {
     SetVar("TOURMALINE_TERRAIN_GRASS", "0");
     Check(!tour::RunConfig::Parse().terrainGrass, "terrain.grass-off");
     UnsetVar("TOURMALINE_TERRAIN_GRASS");
+    Check(tour::RunConfig::Parse().terrainGrassAlphaSize == 0, "terrain.rgba-default");
+    for (auto value : {"64", "128", "256", "512", "1024"}) {
+        SetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE", value);
+        Check(tour::RunConfig::Parse().terrainGrassAlphaSize == uint32_t(std::atoi(value)),
+              "terrain.compact-alpha");
+    }
+    for (auto value : {"0", "-1", "32", "130", "256oops", "2048"}) {
+        SetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE", value);
+        Check(tour::RunConfig::Parse().terrainGrassAlphaSize == 0, "terrain.rgba-fallback");
+    }
+    UnsetVar("TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE");
     UnsetVar("TOURMALINE_WATER_MODEL");
     UnsetVar("TOURMALINE_RIVER");
     Check(tour::RunConfig::Parse().water.plane == tour::WaterPlane::Auto, "water.auto");
@@ -335,6 +371,22 @@ int main() {
         Check(!tour::RunConfig::Parse().terrainWaterLevel, "terrain.water-off-or-invalid");
     }
     UnsetVar("TOURMALINE_TERRAIN_WATER");
+    Check(tour::RunConfig::Parse().canopyFog, "terrain.canopy-default");
+    SetVar("TOURMALINE_CANOPY_FOG", "0");
+    SetVar("TOURMALINE_DOF", "1");
+    SetVar("TOURMALINE_DOF_FOCUS", "26");
+    SetVar("TOURMALINE_DOF_RANGE", "19");
+    SetVar("TOURMALINE_DOF_RADIUS", "2.5");
+    SetVar("TOURMALINE_LENS_FLARE", "0.75");
+    {
+        const auto c = tour::RunConfig::Parse();
+        Check(!c.canopyFog && c.dof == true && c.dofFocus == 26.f && c.dofRange == 19.f &&
+                  c.dofRadius == 2.5f && c.lensFlare == .75f,
+              "optics.pins");
+    }
+    for (const char* n :
+         {"CANOPY_FOG", "DOF", "DOF_FOCUS", "DOF_RANGE", "DOF_RADIUS", "LENS_FLARE"})
+        UnsetVar((std::string("TOURMALINE_") + n).c_str());
     SetVar("TOURMALINE_TERRAIN_HFSHADOW", "off");
     Check(tour::RunConfig::Parse().terrainHfShadow == 0, "terrain.shadow-off");
     SetVar("TOURMALINE_TERRAIN_HFSHADOW", "near");

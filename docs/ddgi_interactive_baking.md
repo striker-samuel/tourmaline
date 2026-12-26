@@ -1,5 +1,59 @@
 # Interactive DDGI page baking
 
+## Publish multiple worlds from one recipe
+
+Run `Cook.exe x_recipe` in the project directory with an extensionless recipe
+or `x_recipe.tourrecipe`. An explicit path such as `Cook.exe recipes/game.tourrecipe`
+also works. Cook finds the enclosing `project.tourproj`, runs the project build
+stages and prints the published files. The default destination is the project's
+`build/` directory. Keep Pak and GiBaker beside Cook.
+
+```text
+recipe 1
+entry content/scenes/Castle.tour
+bake gi off
+bake cubemaps off
+
+[pak game]
+output game.pak
+world Forest content/scenes/Forest.tour
+ddgi-pages bakes/forest
+world Castle content/scenes/Castle.tour
+ddgi-pages bakes/castle
+```
+
+Each `world` names a separate flat tour. Give each world a unique name and
+use project-relative paths. The optional `ddgi-pages` directory belongs to
+the preceding world. For a first build, omit both directory lines. Bake each
+world from that pak using `--scene Forest` or `--scene Castle` with its own
+empty output directory. Add the directory lines and rerun Cook to embed
+the completed GPU bakes. Changing a world name requires rebaking it.
+
+The example publishes a content-addressed `game-<digest>.pak` and
+`x_recipe.tapp`. The appmanifest launches Castle. The pak's `#ids` table
+maps both tour IDs to their cooked names. The build receipt records each
+world and its bake directory. The runtime keys environment tiles, shape
+placements and DDGI manifests by the scene world ID. The first resident
+world supplies the renderer's baked field. Siblings never stream automatically.
+
+For direct assembly after cooking the source assets, use
+`Pak.exe . --world Forest Forest.tour --world-ddgi bakes/forest --world Castle Castle.tour --world-ddgi bakes/castle --out-pak game.pak`.
+The first tour supplies package export defaults. Partitioned families,
+shared map or terrain inputs and the single-level export require separate
+paks. Existing `scene` recipes and `--tour` keep their original behavior.
+
+## Baked page cascades
+
+Set `TOURMALINE_DDGI_PAGE_CASCADES=2` during fixed or solar auto-baking.
+The default is 1. Both grids have 8 probes per axis. The 2 m grid covers
+14 m per page, and the 4 m grid covers 28 m. Coarse files have a `c1_`
+prefix. The header spacing determines the level, so old files remain valid.
+Both levels share the 512-page budget. Auto-baking reserves coarse coverage
+first. The renderer samples the first valid page in fine-to-coarse order.
+For a smaller high-detail region, register separate bounds with
+`SetupBakePages(low, high, cascade)` using level 1 for broad coverage and
+level 0 for detail.
+
 ## Runtime
 
 The default GI source is **DDGI** (`TOURMALINE_AMBIENT=ddgi`). On ray-query
@@ -75,8 +129,11 @@ for incremental updates only.
   One working volume stays on the same page until convergence. Its grid
   has 8 × 8 × 8 probes at 2 m spacing, with 64 rays per probe per iteration.
 - `EditorApp::InvalidateBakeForEdit` approximates transform edits with a
-  buffered world-space sphere. The renderer expands the region for probe
-  reach. Other edits and unknown bounds invalidate the queue. Exact old
+  buffered world-space sphere. The edit region and page fingerprint use
+  the same reach for the primary ray, diffuse continuations and final sun
+  ray, plus one cell for relocation and offsets. Three continuations at
+  60 m with 2 m spacing give 302 m. Pages with newly included meshes
+  require rebaking. Other edits and unknown bounds invalidate the queue. Exact old
   and new bounds for long moves remain open.
 - After the last iteration, `DownloadDataFromBuffers` blocks until the copy
   completes. An intervening edit discards that result. Recording, download
@@ -113,7 +170,7 @@ $env:TOURMALINE_DDGI = "baked"
 
 Run these commands from the build directory with the original content
 and tour paths adjusted as needed. Leave `TOURMALINE_DAY_SECONDS` unset.
-Keep the same pak stem because the host uses it as the scene ID.
+For legacy single-scene bakes, keep the same pak stem because the host uses it as the scene ID.
 `--ddgi-pages` accepts the GPU baker's flat manifest and embeds only the
 listed files. Assembly checks page names, header and payload sizes,
 grid layout and consistent lighting. The runtime compares the fingerprints

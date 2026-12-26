@@ -42,4 +42,16 @@ void QueryCanopy(const WorldTileData& data,
                  glm::vec2 lo,
                  glm::vec2 hi,
                  std::vector<TreeCylinder>& out);
+
+// Stack-local search for a graph emitter. Accumulate resident tiles in
+// any order, keeping the nearest matching tree in the camera's XZ disk.
+// The stand filter uses the authored tint byte before per-instance jitter.
+struct CanopyAnchor {
+    glm::vec3 eye;
+    uint32_t speciesMask, standMin, standMax;
+    float minGroundY;
+    float distanceSq = 8.f * 8.f;
+    glm::vec3 ground{};
+    bool Consider(const WorldTileData& data, TileID tile, uint32_t speciesCount);
+};
 } // namespace tour

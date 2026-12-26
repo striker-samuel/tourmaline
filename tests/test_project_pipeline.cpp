@@ -45,8 +45,10 @@
 
 #include <Engine/Asset/appmanifest.h>
 #include <Engine/Asset/asset_plan.h>
+#include <Engine/Asset/catalog_c.h> // TOUR_C_KIND_* (the C ABI kind bytes)
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Scene/skybox_asset.h>
 
 #include "cook_tool.h"
 #include "gi_baker.h"
@@ -721,6 +723,22 @@ const char* kValidRecipe = "# Tourmaline Project Recipe v1\n"
 // PAR-01: the valid three-package recipe parses, with every field
 // landing in the typed structures exactly as authored.
 void TestRecipeParsing() {
+    {
+        smvk::project::ProjectRecipe multi;
+        smvk::project::RecipeDiagnostic error;
+        const std::string spec =
+            "recipe 1\nproject Demo\nentry B.tour\n[pak game]\noutput game.pak\n"
+            "world Forest A.tour\nddgi-pages gi/forest\nworld Castle B.tour\n";
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) &&
+                  multi.paks.size() == 1 && multi.paks[0].worlds.size() == 2 &&
+                  multi.paks[0].worlds[0].ddgiPages == "gi/forest" &&
+                  multi.paks[0].worlds[1].ddgiPages.empty() && multi.entry == "B.tour",
+              "recipe.independent-worlds");
+        for (const auto* invalid : {"world Forest C.tour", "world C A.tour",
+                                    "ddgi-pages ../escape", "scene C.tour"})
+            Check(!smvk::project::ParseProjectRecipeText(spec + invalid, multi, error),
+                  "recipe.invalid-world");
+    }
     smvk::project::ProjectRecipe r;
     smvk::project::RecipeDiagnostic diag;
     Check(smvk::project::ParseProjectRecipeText(kValidRecipe, r, diag) && diag.message.empty(),
@@ -1376,6 +1394,23 @@ void TestRecipeResolution() {
     fs::create_directories(scenes, ec);
     writeTour(scenes / "world.tour", "content/models/world/world.geometry");
     writeTour(scenes / "props.tour", "content/models/props/props.geometry");
+    {
+        smvk::project::ProjectRecipe multi;
+        smvk::project::RecipeDiagnostic diagnostic;
+        smvk::project::BuildPlan resolved;
+        std::string error;
+        const std::string spec =
+            "recipe 1\nentry content/scenes/props.tour\n[pak both]\noutput both.pak\n"
+            "world Outside content/scenes/world.tour\nworld Inside content/scenes/props.tour\n"
+            "ddgi-pages bakes/inside\n";
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, diagnostic) &&
+                  smvk::project::ResolveRecipe(project, multi, resolved, error) &&
+                  resolved.entryPak == "both" && resolved.entryScene == "content/scenes/props.tour" &&
+                  resolved.paks.size() == 1 && resolved.paks[0].worlds.size() == 2 &&
+                  resolved.paks[0].worlds[1].ddgiPages == "bakes/inside" &&
+                  resolved.paks[0].sceneArtifacts.size() == 2,
+              "resolve.two-worlds-second-entry");
+    }
 
     const std::string recipeText = "recipe 1\n"
                                    "project ResolveTest\n"
@@ -4824,6 +4859,53 @@ void TestProjectResourcePaths() {
           "resourcepath.no-substring-search");
 }
 
+void TestSkyboxAsset() {
+    // The kind byte is an ABI: Skybox = 44 (the render-resources gap,
+    // after SpriteSet = 43), matching PakAssetKind::Skybox + the C kind.
+    Check(smvk::kCatalogKindSkybox == 44 && tour::PakAssetKind::Skybox == tour::PakAssetKind(44) &&
+              TOUR_C_KIND_SKYBOX == 44,
+          "skybox.kind-byte");
+    {
+        uint8_t k = 0xFF;
+        Check(smvk::CatalogKindFromString("skybox", k) && k == smvk::kCatalogKindSkybox &&
+                  std::string(smvk::CatalogKindToString(smvk::kCatalogKindSkybox)) == "skybox",
+              "skybox.kind-mapping");
+    }
+    // JSON round-trip: WriteSkyboxAsset -> ReadSkyboxAsset is lossless
+    // for the authored fields (the .skybox cook stores this text verbatim).
+    {
+        tour::SkyboxAsset a;
+        a.environment.skyColor = glm::vec3(0.2f, 0.4f, 0.8f);
+        a.environment.skyIntensity = 500.f;
+        a.environment.sunElevation = 12.f;
+        a.environment.fogColor = glm::vec3(0.5f, 0.6f, 0.7f);
+        a.environment.fogDensity = 0.02f;
+        a.atmosphere.rayleigh = 1.5f;
+        a.atmosphere.mie = 2.0f;
+        a.panoramaUri = "content/sky/evening.hdr";
+        a.panoramaBlend = 0.4f;
+        const tour::SkyboxAsset b = tour::ReadSkyboxAsset(tour::WriteSkyboxAsset(a));
+        Check(glm::all(glm::equal(b.environment.skyColor, a.environment.skyColor)) &&
+                  std::abs(b.environment.skyIntensity - a.environment.skyIntensity) < 1e-3f &&
+                  std::abs(b.environment.sunElevation - a.environment.sunElevation) < 1e-3f &&
+                  std::abs(b.environment.fogDensity - a.environment.fogDensity) < 1e-3f &&
+                  b.atmosphere.rayleigh == a.atmosphere.rayleigh &&
+                  b.atmosphere.mie == a.atmosphere.mie && b.panoramaUri == a.panoramaUri &&
+                  std::abs(b.panoramaBlend - a.panoramaBlend) < 1e-3f,
+              "skybox.json-roundtrip");
+    }
+    // A malformed skybox refuses to parse (loud, never a silent default).
+    {
+        bool threw = false;
+        try {
+            (void)tour::ReadSkyboxAsset(nlohmann::json::parse("{\"skyColor\":\"not-a-color\"}"));
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        Check(threw, "skybox.malformed-refused");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 0 && argv[0])
         g_argv0 = argv[0];
@@ -4848,6 +4930,7 @@ int main(int argc, char** argv) {
     TestRecipeResolution();
     TestAppManifest();
     TestProjectCatalog();
+    TestSkyboxAsset();
     TestProjectHeaderStamp();
     TestCProjectCatalog();
     TestNodeSchemaCodegen();

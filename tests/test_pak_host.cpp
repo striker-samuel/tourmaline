@@ -37,6 +37,10 @@
 #include "AssetStore.h"
 #include "AudioRuntime.h"
 #include "BistroValley.h"
+#include "DescentNodes.h"
+#include <Engine/Asset/tour.h>
+#include <Engine/Scene/node_schema.h>
+#include <Engine/Scene/atmosphere_profile.h>
 #include "DeployCheck.h"
 #include "Host.h"
 #include "MountainDescent.h"
@@ -92,9 +96,21 @@ bool ParseFails(std::vector<const char*> argv, int& exitCode) {
 void TestBistroValley() {
     using namespace tour::worldpartition;
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-                      "benchmarks/bistro_valley.json";
-    tour::TransformHierarchy scene;
-    app::bistro::InstallValley(scene, path.string());
+                      "benchmarks/bistro_valley.tour";
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& scene = page->m_hierarchy;
+    tour::addNode(scene, -1, 0, false);
+    tour::Doc doc;
+    std::string error;
+    if (!tour::LoadTour(path.string(), doc, error) ||
+        !tour::ApplyTourToCluster(*page, doc, nullptr, &error)) {
+        std::cerr << error << "\n";
+        Check(false, "valley.replay");
+        return;
+    }
+    Check(scene.tables.schemaAssocs.size() == 5 && !app::bistro::ReadValley(scene).basalt,
+          "valley.cooked-ecotopes");
     scene.environment = scene.defaultEnvironment;
     tour::recalculateGlobalTransforms(scene);
     const auto extent = ComputeEnvGridExtent(scene, {});
@@ -122,55 +138,65 @@ void TestBistroValley() {
 
 void TestEcotopeLighting() {
     using namespace tour::worldpartition;
-    auto config = nlohmann::json::parse(R"({
-        "basalt": true,
-        "atmosphereScale": {"distanceScale":5,"heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1},
-        "navigation": {"world":1,"start":[0,0],"goal":[1,1]},
-        "daylight": {"sunIntensity":32000,"sunAzimuth":90,"sunElevation":15,
-                     "sunColor":[1,0.8,0.5],"sunScattering":0.1,"anisotropy":0.5,"bloomIntensity":0.1},
-        "atmospheres": {
-            "wetland":{"fogColor":[0.2,0.6,0.3],"skyIntensity":300,"density":0.01,
-                       "scattering":0.4,"heightBase":38,"heightFalloff":0.05},
-            "meadow":{"density":0.001},
-            "heath":{"density":0.0001}
-        },
-        "zones":[]
-    })");
-    // Keep X disjoint and span more than 512 m along Z so every zone
-    // qualifies for the complete far list used by per-ray fog culling.
-    for (const char* kind : {"wetland", "wetland", "meadow", "heath"}) {
-        const int x = 32 + 256 * int(config["zones"].size());
-        config["zones"].push_back({{"name", std::to_string(x)},
-                                   {"ecotope", kind},
-                                   {"center", {x, 32, 32}},
-                                   {"halfExtent", {48, 32, 320}},
-                                   {"yaw", 0},
-                                   {"feather", 64},
-                                   {"priority", 1}});
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& scene = page->m_hierarchy;
+    tour::addNode(scene, -1, 0, false);
+    tour::Doc doc;
+    std::string err;
+    // Keep X disjoint and span more than 512 m along Z to exercise the far list.
+    const std::string text = R"(
+createTransform -root -name "inlet" -t 32 32 32 0 0 0 -s 48 32 320;
+setEnvVolume -ref 0 -t 1 64 0.01 0.3 0.4 0.5 300 0.2 0.6 0.3 0.001 0.4 38 0.05;
+setSchema -ref 0 -at 46106 -t 0;
+createTransform -root -name "lake" -t 288 32 32 0 0 0 -s 48 32 320;
+setEnvVolume -ref 1 -t 1 64 0.005 0.3 0.4 0.5 300 0.2 0.6 0.3 0.001 0.4 38 0.05;
+setSchema -ref 1 -at 46106 -t 0;
+createTransform -root -name "field" -t 544 32 32 0 0 0 -s 48 32 320;
+setEnvVolume -ref 2 -t 1 64 0.001;
+setSchema -ref 2 -at 46106 -t 1;
+createTransform -root -name "heath" -t 800 32 32 0 0 0 -s 48 32 320;
+setEnvVolume -ref 3 -t 1 64 0.0001;
+setSchema -ref 3 -at 46106 -t 2;
+createTransform -root -name "settings" -t 0 0 0 0 0 0 -s 1 1 1;
+setSchema -ref 4 -at 46107 -v "18446744073709551615" -t 1 0 0 1 1 0;
+editorSet -k "env.default.sunIntensity" -v "32000";
+editorSet -k "env.default.sunAzimuth" -v "90";
+editorSet -k "env.default.sunElevation" -v "15";
+editorSet -k "env.default.sunColor" -v "1 0.8 0.5";
+editorSet -k "env.default.skyIntensity" -v "610";
+editorSet -k "env.default.volSun" -v "0.1";
+editorSet -k "env.default.volAnisotropy" -v "0.5";
+editorSet -k "env.default.volumetrics" -v "1";
+editorSet -k "env.default.fogQuality" -v "2";
+editorSet -k "env.default.volHeightFalloff" -v "0";
+editorSet -k "render.bloomIntensity" -v "0.1";
+)";
+    if (!tour::LoadTourFromString(text, doc, err) ||
+        !tour::ApplyTourToCluster(*page, doc, nullptr, &err)) {
+        Check(false, "ecotope.replay");
+        return;
     }
-    config["zones"][1]["density"] = 0.005;
-    tour::TransformHierarchy scene;
-    const auto map = app::bistro::InstallValleySettings(scene, config);
-    Check(map.air.distanceScale == 5 && map.air.heightScale == 2 && map.air.mie == 1.5f &&
-              map.air.referenceY == 29 && map.air.rayleigh == 1 && map.air.aerialPerspective == 1,
+    const auto map = app::bistro::ReadValley(scene);
+    Check(map.basalt && map.navigation && map.navigation->world == UINT64_MAX &&
+              !map.navigation->debug, "ecotope.map-and-navigation");
+    auto config = nlohmann::json::parse(R"({"atmosphereScale":{"distanceScale":5,
+        "heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1}})");
+    const auto air = tour::ReadAtmosphereScale(config);
+    Check(air.distanceScale == 5 && air.heightScale == 2 && air.mie == 1.5f &&
+              air.referenceY == 29 && air.rayleigh == 1 && air.aerialPerspective == 1,
           "atmosphere.map-parameters");
-    for (const auto* bad : {R"({"aerialPerspective":5})",
-                            R"({"mie":-1})",
-                            R"({"heightScale":0})",
-                            R"({"misprint":1})"}) {
-        auto wrong = config;
-        wrong["atmosphereScale"] = nlohmann::json::parse(bad);
-        tour::TransformHierarchy empty;
+    for (const auto* bad : {R"({"aerialPerspective":5})", R"({"mie":-1})",
+                            R"({"heightScale":0})", R"({"misprint":1})"}) {
+        config["atmosphereScale"] = nlohmann::json::parse(bad);
         bool rejected = false;
         try {
-            app::bistro::InstallValleySettings(empty, wrong);
+            (void)tour::ReadAtmosphereScale(config);
         } catch (const std::runtime_error&) {
             rejected = true;
         }
-        Check(rejected && empty.tables.envs.empty(), "atmosphere.reject-bad-map-before-mutation");
+        Check(rejected, "atmosphere.reject-bad-map-before-mutation");
     }
-    Check(map.basalt && map.navigation && map.navigation->world && !map.navigation->debug,
-          "ecotope.map-and-navigation");
     const auto& sun = scene.defaultEnvironment;
     Check(sun.sunIntensity == 32000 && sun.sunAzimuth == 90 && sun.sunElevation == 15 &&
               sun.sunColor.r > sun.sunColor.b && sun.volumetricSun > 0 &&
@@ -213,7 +239,7 @@ void TestEcotopeLighting() {
                             R"({"heightFallof":0.1})"}) {
         bool threw = false;
         try {
-            app::bistro::ApplyAtmosphere(scene.environment, nlohmann::json::parse(bad));
+            tour::ApplyAtmosphere(scene.environment, nlohmann::json::parse(bad));
         } catch (const std::exception&) {
             threw = true;
         }
@@ -223,16 +249,54 @@ void TestEcotopeLighting() {
 
 void TestDescentStress() {
     using app::bistro::MountainDescent;
-    auto data = nlohmann::json::parse(R"({
-        "origin":[0,600,0], "length":512, "side":64, "spacing":200,
-        "lateral":[0,0,0,0,0,0],
-        "camera":{"source":"statemachine 1\nentry Follow\nstate Follow\n",
-                  "shots":{"Follow":{"offset":[0,4,10]}},
-                  "panoramic":{"Follow":{"offset":[0,12,30]}}},
-        "balls":[{"lane":0,"advance":0,"radius":3,"bounce":0.2,"sink":0.1},
-                 {"lane":6,"advance":0,"radius":0.7,"bounce":0.2,"sink":0.1},
-                 {"lane":-6,"advance":0,"radius":0.5,"bounce":0.2,"sink":0.1}]
-    })");
+    const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+    std::string error;
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    tour::addNode(page->m_hierarchy, -1, 0, false);
+    tour::Doc doc;
+    Check(!tour::LoadTourFromString("setEnvVolume -ref 0 -t 1 0 0.1;", doc, error),
+          "map.invalid-feather");
+    Check(!tour::LoadTourFromString("setSchema -ref 0 -at 46101 -t nan;", doc, error),
+          "map.nonfinite");
+    Check(tour::LoadTourFromString("setSchema -ref 2 -at 46101 -t 1;", doc, error) &&
+              !tour::ApplyTourToCluster(*page, doc, nullptr, &error), "map.dangling-ref");
+    std::ifstream in(root / "benchmarks/maps.nodeschema");
+    std::vector<smvk::NodeSchema> layouts;
+    tour::PakWriter writer;
+    if (!smvk::ParseNodeSchemaFile(std::string(std::istreambuf_iterator<char>(in), {}),
+                                   layouts, error) ||
+        !tour::LoadTour((root / "tests/fixtures/descent.tour").string(), doc, error) ||
+        !tour::ApplyTourToCluster(*page, doc, nullptr, &error) ||
+        !smvk::SerializeCluster(*page, writer, nullptr, &error, layouts.data(), layouts.size())) {
+        std::cerr << error << "\n";
+        Check(false, "descent.cook");
+        return;
+    }
+    const auto image = writer.Finalize();
+    const auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
+    const auto* entry = reader ? reader->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene")
+                               : nullptr;
+    tour::TransformHierarchy scene;
+    std::string name;
+    if (!entry || !smvk::ParseSceneBlob(reader->Payload(*entry), scene, name, nullptr, error)) {
+        Check(false, "descent.unpack");
+        return;
+    }
+    // Association order can change during page assembly.
+    std::reverse(scene.tables.schemaAssocs.begin(), scene.tables.schemaAssocs.end());
+    const auto data = app::bistro::ReadDescent(scene);
+    Check(data.balls.size() == 3 && data.reflectionSubject == 1 &&
+              data.camera.shots.at(0).offset.y == 4 && data.camera.alternateShots.at(0).offset.y == 12,
+          "descent.cooked-camera-and-bodies");
+    scene.tables.schemaAssocs.front().values.push_back(0);
+    bool rejected = false;
+    try {
+        (void)app::bistro::ReadDescent(scene);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "descent.reject-trailing-byte");
     MountainDescent normal(data);
     MountainDescent pack(data, true);
     Check(normal.group.size() == 3 && normal.stressSources.empty() && pack.group.size() == 500 &&

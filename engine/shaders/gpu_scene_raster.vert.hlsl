@@ -10,6 +10,7 @@
 #define GFXFILTERED_PASS
 #include "common.hlsli"
 #include "vertex_pack.hlsli"
+#include "gpu_scene_palette.hlsli"
 #include "gpu_scene.hlsli"
 #include "gpu_platform.hlsli"
 #include "vegetation_wind.hlsli"
@@ -37,7 +38,7 @@ struct RasterVsPush {
     uint instanceSlots;
     uint workSlots;
     // Skinned tail (mirrors C++ RasterVsPush): the frame's deformed heap +
-    // the skinned span's global base. skinValid = 1 only when the frame ran
+    // the skinned span's global base. skinValid bit 0 is set when the frame ran
     // the skinning pass.
     GPU_PTR_READ(RasterSkinDeformedHeap) skinDeformed;
     uint skinDeformedBase;
@@ -101,7 +102,7 @@ VSOut mainVS(VSIn IN) {
     float3 position = IN.position;
     uint normalPacked = IN.normalPacked;
     uint tangentPacked = IN.tangentPacked;
-    if (skinned && pcRV.skinValid != 0u) {
+    if (skinned && (pcRV.skinValid & 1u) != 0u) {
         const uint d = (IN.vertexID - pcRV.skinDeformedBase) * 5u;
         position = float3(
             asfloat(pcRV.skinDeformed.Get().word[d + 0u]),
@@ -121,6 +122,15 @@ VSOut mainVS(VSIn IN) {
     OUT.worldPos = relative + origin.high.xyz + origin.low.xyz;
     OUT.cameraRelativePos = relative;
     OUT.color = IN.color;
+    // Indexed work carries LOD and raster class, but no per-triangle
+    // meshlet identity or cone. Neutral gray marks unavailable data.
+    const uint palette = pcRV.skinValid >> 1u;
+    if (palette != 0u) {
+        float3 tint = float3(.35f, .35f, .35f);
+        if (palette == 2u) tint = LodPaletteColor(work.detail.x);
+        if (palette == 4u) tint = PsoBinColor(work.detail.z);
+        OUT.color = float4(tint * 1000.f, 1.f);
+    }
     OUT.uv = IN.uv;
     OUT.meshMaterial = inst.refs.z;
     OUT.lightmapUv = float2(0.0f, 0.0f);

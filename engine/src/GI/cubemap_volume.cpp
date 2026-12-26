@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Utils/staged_output.h>
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
 
@@ -724,22 +725,17 @@ bool GiVolume::WriteFile(const std::string& path, std::string& err) const {
     std::vector<uint8_t> bytes;
     if (!WriteToMemory(bytes, err))
         return false;
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        err = "GiVolume: cannot open output " + path;
-        return false;
-    }
-    const size_t written = std::fwrite(bytes.data(), 1, bytes.size(), f);
-    std::fclose(f);
-    if (written != bytes.size()) {
-        err = "GiVolume: short write to " + path;
+    tour::io::StagedOutput output(path);
+    if (!output.Write(bytes.data(), bytes.size()) || !output.Publish()) {
+        err = "Failed to write or publish cubemap_volume output " + path;
         return false;
     }
     return true;
 }
 
-bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
-    GiVolumeFileHeader hdr{};
+static bool ReadGiVolumeHeader(std::span<const uint8_t> bytes,
+                               GiVolumeFileHeader& hdr,
+                               std::string& err) {
     if (bytes.size() < sizeof(hdr)) {
         err = "givolume: file too small";
         return false;
@@ -767,7 +763,22 @@ bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) 
         err = "givolume: bad spacing";
         return false;
     }
+    return true;
+}
 
+uint64_t GiVolume::ProbeSites(std::span<const uint8_t> bytes) {
+    GiVolumeFileHeader hdr{};
+    std::string err;
+    if (bytes.size() <= sizeof(hdr) || !ReadGiVolumeHeader(bytes, hdr, err))
+        return 0;
+    return uint64_t(hdr.dims[0]) * hdr.dims[1] * hdr.dims[2];
+}
+
+bool GiVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
+    GiVolumeFileHeader hdr{};
+    if (!ReadGiVolumeHeader(bytes, hdr, err))
+        return false;
+    const bool gv6h = std::memcmp(hdr.magic, "GV6H", 4) == 0;
     std::vector<uint8_t> payload;
     const std::span<const uint8_t> stored(bytes.data() + sizeof(hdr), bytes.size() - sizeof(hdr));
     if (hdr.compressed) {

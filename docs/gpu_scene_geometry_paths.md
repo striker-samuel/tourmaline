@@ -1,27 +1,25 @@
 # GPU-scene geometry pipeline
 
-This is the authoritative map of how scene geometry reaches the GPU: the
-shared GPU cull chain, the four publish paths that turn culled work into draw
-commands, how each path is selected, the limits, and the trade-offs. It
-supersedes the ad-hoc path notes scattered across the renderer and the
-candidate docs. See also `gpu_scene_pso_prefix_compaction.md` (the standalone
-atomics-free prefix prototype) and `gpu_scene_barrier_hzb_optimization.md`
-(the synchronization/HZB roadmap this branch implements).
+The renderer can issue CPU-selected draws directly or use GPU-scene
+culling to generate indexed and task/mesh draws. This guide covers how
+the renderer selects each path and the limits that apply. See also
+[PSO prefix compaction](gpu_scene_pso_prefix_compaction.md) and
+[barrier and HZB optimizations](gpu_scene_barrier_hzb_optimization.md).
 
 ## 1. At a glance
 
-```
- CPU coarse selection (leaf frustum test, per leaf)
+```text
+ A. Direct rendering -> CPU selection and indexed draws
+
+ GPU-scene raster
+   CPU coarse selection (leaf frustum test, per leaf)
    -> GPU instance cull (per instance, frustum + Hi-Z)
    -> compact count/prefix/scatter (visible instances -> dense verdict stream)
    -> work select (persistent submesh/LOD resolution -> work records)
    -> work scan/scatter (work records -> dense work stream)
-   -> [ ONE of the publish paths below ]
-        A. direct          (legacy, no GPU-scene chain; CPU-issued draws)
-        B. indexed 8-bin   (whole-submesh VkDrawIndexedIndirect)
-        C. task/mesh       (meshlet task/mesh shader, VkDrawMeshTasksIndirect)  <- canonical
-        D. meshlet compact  (dense candidates -> PSO prefix -> VkDrawIndexedIndirectCount)  <- superseded
-   -> indirect args + verify (DispatchIndirect, debug only)
+   -> B. whole-submesh indexed draws (eight bins)
+      C. task/mesh for cooked meshlets, plus B for remaining geometry
+      D. indexed meshlets (opt-in compaction)
 ```
 
 The GPU-scene raster cutover is a **live member** `m_gpuSceneRasterEnabled`,
@@ -58,9 +56,19 @@ Masked classes 3 and 7 disable culling. Each command retains its original
 work slot in `firstInstance`. This reduces the reserved commands per
 cascade from eight to three per work slot, including interleaved batches.
 With `TOURMALINE_SHADOW_CASTERS_DIAG=1`, the hierarchy log reports emitted
-commands and submitted triangles after detail selection. In the hierarchy
-path, PCF tiles also use [receiver coverage](gpu_scene_scene_prototype.md#directional-shadow-receivers).
+commands and submitted triangles after detail selection. Both the flat
+instance cull and the hierarchy path use
+[receiver coverage](gpu_scene_scene_prototype.md#directional-shadow-receivers)
+for PCF tiles. Planar reflections and EVSM keep the full light frusta.
 Set `TOURMALINE_SHADOW_RECEIVER_CULL=0` to disable that test.
+
+When a flat cascade exceeds one dispatch's capacity, the renderer splits
+the selection at leaf boundaries and draws every batch in the same frame.
+Each batch has its own indirect buffer and work offsets. The cascade uses
+the direct path if any part fails validation or cannot be prepared.
+In `[GpuSceneShadow]`, `splitMask` identifies cascades with extra batches.
+Check `readyMask` and `overflowMask` for the final outcome. The initial
+shared selection can overflow even when all four cascades succeed.
 
 Directional shadow LOD selection measures error in shadow texels. A positive
 finite orthographic density permits shadow-only levels even below one texel
@@ -114,19 +122,16 @@ Barriers between stages are `GpuSceneComputeDependency` — scoped compute
 barriers under `TOURMALINE_GPU_SCENE_SCOPED_BARRIERS=1` (candidate A), else
 global memory barriers.
 
-The work stream `work[i]` / `workOffsets[i]` (identity + detail + exclusive
-offset) is the contract every publish path consumes. `workOffsets[workCapacity]`
-is the exact GPU live count.
+GPU-scene paths B, C and D consume `work[i]` and `workOffsets[i]`.
+`workOffsets[workCapacity]` is the exact GPU live count.
 
 ## 3. Publish paths
 
 ### A. Direct (legacy)
 
-The pre-GPU-scene path. CPU culls (gfx filter / `GfxDraw`) and issues indexed
-draws directly; no GPU cull chain, no indirect buffers. Reached when
-`m_gpuSceneRasterEnabled` is false, or when the GPU-scene cutover is not
-eligible (see §4). Benchmark fingerprint: `main draw gpu (off) | cull gpu (off)`
-and a large `execute` (the GPU does the rasterization the CPU already culled).
+The CPU selects and records indexed draws directly when GPU-scene raster
+is disabled or the view is ineligible. This path bypasses the GPU-scene
+cull chain. The retired GfxFilter dispatch is separate from direct draws.
 
 ### B. GPU-scene indexed (8-bin whole-submesh)
 
@@ -159,66 +164,57 @@ the indexed path (B) still draws the native-suffix remainder via
 - `taskOffsets[workCapacity]` = exact task-group total; the task_dispatch
   kernel reads it and the indirect draw consumes it device-side (no CPU readback).
 - Four raster classes (coverage/culling only: opaque / double-sided / masked /
-  masked-double-sided). ProjectLit work **never** reaches task/mesh — admission
-  disables the meshlet backend when any ProjectLit material is present.
-- Engagement is all-or-indexed: if task/mesh is enabled but any cutover gate
-  fails, the app **hard-aborts** (see §4), it does not silently fall back.
+  masked-double-sided). ProjectLit materials fail the task/mesh eligibility
+  check. For failure handling and the indexed alternatives, see §4.
 
-### D. GPU-scene meshlet compact (superseded)
+### D. GPU-scene indexed meshlets (opt-in)
 
 A dense-candidate path: `meshlet_candidate_count/scatter` then the #301 PSO
 prefix (`meshlet_pso_count` -> `pso_prefix_scan` -> `meshlet_pso_scatter`) into
 4 per-class command bins consumed by `VkDrawIndexedIndirectCount` (the class
 counts are read device-side from `classCounts`).
 
-**This path is currently unreachable** — see §4. Its PSO-prefix machinery and
-the `PrepareMeshletCompact` / `MeshletCompactPlan` scaffolding are retained in
-the tree but are dead code since the task/mesh cutover became canonical.
+Set `TOURMALINE_GPU_SCENE_INDEXED_MESHLETS=1` to request this path.
+It has its own `PrepareMeshletCompact` step and can use temporal visibility.
+The renderer selects the compacted command stream when preparation succeeds.
 
 ## 4. Path selection and engagement
 
-Order of preference once the shared chain has produced work
-(`gpuSceneRasterMode && workReady`):
+GPU-scene raster defaults on. A view needs eligible geometry, ready raster
+and GI programs, and a supported view mode. Wireframe, ShaderLOD and the
+separate validation mode disable production GPU-scene raster for that view.
 
-1. **task/mesh** if `taskReady` (all cutover gates + `Prepare` succeed).
-2. **meshlet compact** if `!taskReady && meshletCompactReady`.
-3. **indexed 8-bin** otherwise (`rasterReady && !meshletCompactReady`).
+For eligible work, [WorldRenderer](../engine/src/Renderer/WorldRenderer.cpp)
+uses the following selection rules. The table assumes the meshlet compact
+switch is at its default, enabled.
 
-The `gpuSceneRasterMode` gate (`WorldRenderer.cpp`) itself requires the indexed
-raster program, GI-variant readiness, no ShaderLOD, no wireframe, a supported
-debug view, and whole-world source ownership.
-
-### Why meshlet compact is unreachable
-
-The task/mesh and meshlet-compact paths are coupled through **one** flag:
-`GpuSceneCookedMeshletsWanted()` =
-`SupportsMeshShaders() && (TOURMALINE_GPU_SCENE_TASK_MESH != 0)`. That flag
-drives both:
-
-- `cookedMeshletBackend` -> whether `RegisterWorldMeshes` runs -> whether
-  `worstMeshlets > 0` **and** whether `m_gpuSceneTaskGeometryIdsCompatible`
-  (`= !nativeOnly`) is true.
-- `s_gpuSceneTaskMesh` -> whether the task/mesh path engages (`taskReady`).
-
-The meshlet-compact gate needs `!taskReady && geoIdsCompatible && worstMeshlets>0`:
-
-| `TOURMALINE_GPU_SCENE_TASK_MESH` | cooking / `worstMeshlets` / `geoIdsCompatible` | `taskReady` | compact gate |
+| Mesh shader support | Indexed meshlets requested | Task/mesh setting | Result |
 |---|---|---|---|
-| on (default) | registered -> `>0`, `true` | **true** (else the FATAL below) | `!taskReady` false -> skipped |
-| `=0` | not registered -> `0`, `false` | false | `geoIdsCompatible` false -> skipped |
+| Yes | Yes | Any | Register cooked meshlets and try indexed meshlet compaction (D). |
+| Yes | No | Unset or nonzero | Register cooked meshlets and prepare task/mesh (C). Whole-submesh draws (B) cover the native suffix. |
+| Yes | No | `0` | Skip cooked meshlet registration and use whole-submesh draws (B). |
+| No | Either | Any | Cooked meshlet registration is unavailable. Use whole-submesh draws (B). |
 
-With task/mesh on, a failed `Prepare` is a **hard error**, not a fallback:
+`GpuSceneCookedMeshletsWanted()` requires mesh shader support even for
+the indexed meshlet option. Requesting indexed meshlets suppresses
+task/mesh. Compaction also needs compatible geometry IDs, resident
+indexed ranges, the compute programs, valid meshlet data and sufficient
+capacity. If compaction is disabled or fails to prepare, ready indexed
+raster work uses the eight whole-submesh bins.
 
-```
+**Task/mesh failure.** Once the renderer reaches task/mesh preparation
+with the backend enabled on supported hardware, a failed eligibility
+check or failed `Prepare` aborts the process. The diagnostic names the
+failed condition, for example a missing program or incompatible geometry.
+
+```text
 [GpuSceneTaskMesh] FATAL: task/mesh path enabled but cannot engage: <reason>
   (opt out with TOURMALINE_GPU_SCENE_TASK_MESH=0)
 ```
 
-So there is no configuration in which `meshletCompactReady` is true: task/mesh
-on -> `taskReady` true (or abort); task/mesh off -> no cooked-meshlet
-registration, so `worstMeshlets == 0` and `geoIdsCompatible` false. The
-meshlet-compact path is legacy scaffolding from before task/mesh became
-canonical.
+For a whole-submesh baseline, set `TOURMALINE_GPU_SCENE_TASK_MESH=0`
+and leave `TOURMALINE_GPU_SCENE_INDEXED_MESHLETS` unset. Setting
+`TOURMALINE_GPU_SCENE_MESHLETS=0` alone only disables compaction.
 
 ## 5. Candidate E — wave-aggregated atomic append (task/mesh)
 
@@ -262,7 +258,7 @@ task_dispatch      (unchanged: reads taskOffsets[workCapacity])
 
 | Axis | Direct | GPU-scene (any publish path) |
 |---|---|---|
-| Cull authority | CPU (gfx filter) | GPU (compute) |
+| Cull authority | CPU | GPU (compute) |
 | CPU load | high (per-draw record + submit) | low (coarse leaf selection only) |
 | GPU load | draw-bound | cull + draw |
 | Small-scene winner | direct (GPU-scene pays a fixed CPU orchestration tax) | — |
@@ -285,25 +281,26 @@ side and do not by themselves move that crossover.
 | Task-group worst-case bound | `MaxTaskGroups = 16777216` | `gpu_scene_task_mesh_runtime.h` |
 | Clusters | `GS_MAX_CLUSTERS = 4194304` | `gpu_scene_task_mesh.hlsli` |
 | Instances | `GS_MAX_INSTANCES = 4194304` | `gpu_scene_task_mesh.hlsli` |
-| Geometry rows (task/mesh HLSL) | `GS_MAX_GEO = 524288` | `gpu_scene_task_mesh.hlsli` |
+| Geometry rows (task/mesh HLSL) | `GS_MAX_GEO = 524288` | `gpu_scene_geometry_limits.hlsli` |
 | Cluster index words (static monoblock) | `GS_MAX_INDEX_WORDS = 2^29` (2048 MiB) | `gpu_scene_task_mesh.hlsli` |
 | Vertices | `GS_MAX_VERTICES = 44739242` | `gpu_scene_task_mesh.hlsli` |
 | Clusters per task group | `GS_TASK_THREADS = 32` | `gpu_scene_task_mesh.hlsli` |
-| Cluster meshlet triangles | `kMaxClusterTris = 128` (cook-time 96) | `gpu_scene_static.h` |
+| CPU cluster triangle capacity | `kMaxClusterTris = 128` | `gpu_scene_static.h` |
+| Mesh shader outputs per meshlet | 64 vertices, 96 triangles | `gpu_scene_task_mesh.hlsli` |
 
-Note the known stale bound: `gpu_scene_task_group_count.cs.hlsl` still uses
-`GS_MAX_MESHES = 65535` for its mesh-id guard while the scatter (and
-`kMaxRasterDrawGroups`) allow `524288`. Rows with mesh id >= 65535 are therefore
-silently undercounted. It does not affect the bistro (1314 meshes) but is a
-latent cap to reconcile before meshes can exceed 65535.
+Both [task-group count](../engine/shaders/gpu_scene_task_group_count.cs.hlsl)
+and [scatter](../engine/shaders/gpu_scene_task_group_scatter.cs.hlsl) check
+the shared [`GS_MAX_GEO`](../engine/shaders/gpu_scene_geometry_limits.hlsli)
+limit of 524,288 rows and the supplied mesh count.
 
 ## 8. Environment toggles
 
 | Variable | Path | Default | Effect |
 |---|---|---|---|
 | `TOURMALINE_GPU_SCENE_RASTER` | cutover | on | `=0` disables the GPU-scene cutover (direct path) |
-| `TOURMALINE_GPU_SCENE_TASK_MESH` | task/mesh | on | `=0` opts out of task/mesh **and** cooked-meshlet registration |
-| `TOURMALINE_GPU_SCENE_MESHLETS` | meshlet compact | on | `=0` forces the indexed 8-bin path |
+| `TOURMALINE_GPU_SCENE_TASK_MESH` | task/mesh | on | `=0` opts out of task/mesh on supported devices |
+| `TOURMALINE_GPU_SCENE_INDEXED_MESHLETS` | indexed meshlets | off | `=1` takes precedence over task/mesh and requests cooked meshlet registration |
+| `TOURMALINE_GPU_SCENE_MESHLETS` | meshlet compaction | on | `=0` disables the compact path only |
 | `TOURMALINE_GPU_SCENE_ATOMIC_APPEND` | candidate E | off | `=1` uses clear+append instead of count/scan/scatter |
 | `TOURMALINE_GPU_SCENE_SCOPED_BARRIERS` | candidate A | off | `=1` scoped compute barriers |
 | `TOURMALINE_GPU_SCENE_FUSED_COUNT` | candidate B | off | `=1` skip compact-count |

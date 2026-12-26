@@ -25,10 +25,12 @@
 #include <Engine/App/world.h>
 #include <Engine/Graph/procedural_surface.h>
 #include <Engine/Memory/pool.h>
+#include <Engine/Placement/canopy_projection.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
 #include <Engine/WorldPartition/WindVolumes.h>
@@ -37,6 +39,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -45,7 +48,22 @@
 namespace tour {
 namespace terrain_lod {
 struct Runtime;
-}
+
+// Per-flight links into the same contour and consecutive SurfaceLayer rows
+// used by the ocean ribbon. Mirrored by ShoreSpray in particles_emit.cs.hlsl.
+struct alignas(8) ShoreSpray {
+    uint64_t contours = 0, roots = 0, layers = 0, frameUniforms = 0;
+    uint32_t layerCount = 0, blocks = 0, atlas = UINT32_MAX, riverAtlas = UINT32_MAX;
+    glm::vec2 origin{};
+    float invWorld = 0.f, baseY = 0.f;
+    float range = 0.f, snowLine = 0.f;
+    glm::vec2 wind{};
+};
+static_assert(sizeof(ShoreSpray) == 80 && offsetof(ShoreSpray, frameUniforms) == 24 &&
+              offsetof(ShoreSpray, layerCount) == 32 && offsetof(ShoreSpray, riverAtlas) == 44 &&
+              offsetof(ShoreSpray, origin) == 48 && offsetof(ShoreSpray, range) == 64 &&
+              offsetof(ShoreSpray, wind) == 72);
+} // namespace terrain_lod
 
 // Produced once per view. Depth, occlusion and shading consume identical
 // block IDs, index ranges, skirts and far-grid instance IDs.
@@ -55,28 +73,39 @@ struct TerrainGeometry {
     smvk::LogicalBufferHandle input{}, output{};
     smvk::BufferHandle draws{};
     bool ocean = false;
+    bool waterBehindRidge = false;
+    float lakeMirrorLevel = 0.f;
+    float lakeMirrorWeight = 0.f;
     smvk::LogicalBufferHandle shorelineOutput{};
     smvk::BufferHandle shorelineDraw{};
     uint64_t shorelineAddress = 0;
+    uint64_t shoreSprayAddress = 0; // ShoreSpray in this flight's patch input
     struct MeshDraw {
         uint64_t address;
         uint32_t vertices, candidates;
+        uint32_t surfaceTexture = UINT32_MAX;
+        uint32_t siteSeed = 0;
     };
     std::array<MeshDraw, ProceduralSurfaces::MaxMeshes> meshDraws{};
     std::array<uint64_t, ProceduralSurfaces::MaxFoam> foamDraws{};
     uint32_t meshCount = 0, foamCount = 0;
     uint64_t windAddress = 0;
-    uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots
+    uint64_t surfaceLookup = 0; // camera-selected patch table for canopy pivots and emitters
+    uint32_t driftRiverAtlas = UINT32_MAX;
     bool mainLoadsTerrainDepth = false;
     uint64_t riverAddress = 0;
+    uint64_t rapidAddress = 0; // optional emitter index list in this flight's input
     uint32_t riverCount = 0;
+    std::vector<uint32_t> rapidSegments;
     uint64_t grassAddress = 0;
     uint64_t trackAddress = 0;
+    uint32_t powderContact = UINT32_MAX; // low 16-bit relief slot, then log2 size above 1K
     uint32_t screenVisibility = UINT32_MAX;
     uint32_t grassCount = 0;
     uint64_t drawAddress = 0;
     uint64_t address = 0;
     uint32_t count = 0;
+    terrain_lod::Refinements refinements;
     [[nodiscard]] bool HasGround() const {
         return !lodBlocks[0].empty() || !lodBlocks[1].empty() || !lodBlocks[2].empty() ||
                !lodBlocks[3].empty();
@@ -100,6 +129,20 @@ struct TerrainDesc {
     // Resident roots and water run to the view's clip planes. Only an
     // explicit distance budget adds a spherical cutoff inside the frustum.
     float maxDrawDistance = std::numeric_limits<float>::infinity();
+    // LOD 0..2 can use resident pages. LOD 3 always draws the root.
+    std::array<float, 3> pixelBudget{4.f, 4.f, 4.f};
+    float refinementRadius = 42.f;
+    float scatterRadius = 44.f;
+    float reliefDistanceScale = 1.f;
+    float parallaxDistanceScale = 1.f;
+    float localShadowDistance = 112.f;
+    float glintDistance = 240.f;
+    float ridgeDistance = 600.f;
+    float groveDistance = 2150.f;
+    float shadowReach = 4096.f;
+    float shadowViewDistance = 0.f; // zero keeps the ray at every camera distance
+    int mirrorShadowSteps = 16;
+    int fogShadowSteps = 32;
 };
 
 // Per-block baked constants (16 x 16 grid, row-major: idx = gz * 16 + gx).
@@ -107,6 +150,10 @@ struct TerrainBlockInfo {
     // Includes the source filtering footprint and skirt depth.
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
+    // Quarter-block minima refine the mirror receiver bounds at the coast.
+    // Zero padding marks a synthetic block without subcell information.
+    std::array<float, 16> waterMin{};
+    float waterPad = 0.f;
 };
 
 inline constexpr uint32_t kDefaultBlocksPerAxis = 16;
@@ -133,7 +180,7 @@ struct TerrainBlockPush {
     uint32_t shadowHeightSlot = 0xFFFFFFFFu; // atlasSlot or ground + baked meshes
     float waterLevel = -3.4e38f;
     uint32_t waterReflection = UINT32_MAX;
-    uint32_t ecotopes = 0;
+    uint32_t ecotopes = 0; // Low byte selects palette, bits 8..17 carry TSF6 tile sizes.
 };
 static_assert(sizeof(TerrainBlockPush) == 64 &&
                   offsetof(TerrainBlockPush, shadowHeightSlot) == 48 &&
@@ -160,7 +207,10 @@ struct TerrainField {
     tour::WindLayers windVolumes;
     glm::vec2 surfaceWind{};
     bool waveSpray = false;
-    glm::vec4 waves{1.f}; // speed, swell, chop, whitecaps
+    bool riverSpray = false;
+    bool terrainDrift = false;
+    glm::uvec4 alpineWater{}; // deep/shallows RGBA8, snow line bits, override mask
+    glm::vec4 waves{1.f};     // speed, swell, chop, whitecaps
     Holder<BufferHandle> indexBuffer;
     Holder<TextureHandle> heightAtlas{};       // merged 4096 R16 (one slot)
     Holder<TextureHandle> occlusionAtlas{};    // cooked 2048x1024 R16 max hierarchy
@@ -187,6 +237,11 @@ struct TerrainField {
     ShaderProgram depthProgram{}, farDepthProgram{};
     Holder<ShaderModuleHandle> gbufferPsModule;
     ShaderProgram gbufferProgram{}, farGbufferProgram{};
+    // Solid-color debug variant (TOURMALINE_TERRAIN_SOLID=1): uniform gray,
+    // same VS/displacement, no shading — reveals culling holes as clean gaps.
+    Holder<ShaderModuleHandle> solidPsModule;
+    ShaderProgram solidProgram{}, farSolidProgram{};
+    bool solid = false;
     std::optional<float> waterLevel;
     float perimeterHigh = 0;
     bool basalt = false;
@@ -194,7 +249,9 @@ struct TerrainField {
     // Packed Q8 projected areas per square metre at full planting
     // density, for the terrain lighting proxy beyond the shadow cascades.
     uint32_t canopyArea = 0;
+    tour::CanopyProjection canopyProjection{};
     bool grass = true;
+    uint32_t grassAlphaSize = 0;
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
@@ -203,6 +260,7 @@ struct TerrainField {
     ShaderProgram waterProgram{};
     Holder<ShaderModuleHandle> shorelineModule;
     ShaderProgram shorelineProgram{};
+    [[nodiscard]] bool ReliefReady() const;
     bool EnsureWaterShaders(ResourceManager& ctx);
     [[nodiscard]] bool GbufferReady() const {
         return DepthReady() && gbufferProgram.shaderCount == 2 &&
@@ -269,7 +327,8 @@ struct TerrainField {
                         uint32_t height,
                         uint32_t flight,
                         const glm::mat4* warm,
-                        const tour::WaterSettings& water);
+                        const tour::WaterSettings& water,
+                        uint64_t frameUniforms);
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const tour::TerrainGeometry& geometry,
                           tour::TerrainPass pass,

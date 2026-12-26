@@ -12,6 +12,12 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 
+add_executable(SettingsRegistryTests test_settings_registry.cpp)
+target_compile_features(SettingsRegistryTests PRIVATE cxx_std_20)
+target_include_directories(SettingsRegistryTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/include")
+add_test(NAME settings_registry_tests COMMAND SettingsRegistryTests
+    "${TOURMALINE_SOURCE_DIR}/config/settings.ini")
+
 # The same tests can also build standalone from tests/simd.
 add_executable(SimdTests simd/test_simd.cpp simd/test_shader_masks.cpp simd/test_shared_rules.cpp simd/test_algorithms.cpp
     simd/test_algorithm_profile.cpp)

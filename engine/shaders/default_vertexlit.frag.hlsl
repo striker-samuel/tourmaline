@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "common.hlsli"
+#include "material_coverage.hlsli"
 #include "environment.hlsli"
 
 // Fragment half of the vertex-lit shader-LOD program (see
@@ -34,7 +35,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     float baseAlpha = IN.color.a;
 
     // Masked cutout + dithered transparency (matches lit/unlit).
-    if (shadingModelF == 2.0f && baseAlpha < alphaCutoff)
+    if (TM_IsCutout(shadingModelF, alphaModeF) && baseAlpha < alphaCutoff)
         discard;
 
     const bool ditheredTransp = (pc.pad_pc == 0);

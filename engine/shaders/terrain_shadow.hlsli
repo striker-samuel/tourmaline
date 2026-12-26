@@ -22,9 +22,27 @@ float TerrainSunVisibility(float3 P, float3 N, float3 L, float2 pixel)
 
 #include "heightfield_sun.hlsli"
 
-float TerrainRaymarchShadow(float2 uv, float groundY, float3 toSun, float viewDepth)
+// A height envelope fills overhangs down to the ground. Hand off
+// static meshes to that approximation only as their real shadows fade.
+float TerrainProxyWeight(float3 P)
+{
+    if (pcT.numCascades == 0u)
+        return 1.f;
+    if (pcT.bLights.Get().lights[0].shadow_map_index < 0)
+        return 1.f;
+    uint last = pcT.numCascades - 1u;
+    float end = pcT.cascadeBuffer.Get().dir.cascades[last].splitEnd;
+    float begin = last ? pcT.cascadeBuffer.Get().dir.cascades[max(last, 1u)-1u].splitEnd : 0.f;
+    float fraction = max(.15f, pcT.cascadeBuffer.Get().dir.finalCascadeFade);
+    float z = -mul(pcT.frameUniforms.Get().view, float4(P, 1.f)).z;
+    return smoothstep(end - max(.01f, fraction * (end - begin)), end, z);
+}
+
+float TerrainRaymarchShadow(float2 uv, float groundY, float3 toSun, float viewDepth, float proxy = 1.f)
 {
     HeightfieldSunData field = { pcT.shadowHeightSlot, pcT.occlusionSlot, pcT.hfSteps,
-        pcT.invWorldSize, pcT.baseY, pcT.range, pcT.invAtlasRes };
-    return HeightfieldSunVisibility(field, uv, groundY, toSun, viewDepth);
+        pcT.invWorldSize, pcT.baseY, pcT.range, pcT.invAtlasRes,
+        pcT.frameUniforms.Get().terrainShadowReach, pcT.frameUniforms.Get().terrainShadowViewDistance };
+    return HeightfieldSunVisibility(field, uv, groundY, toSun, viewDepth, pcT.atlasSlot,
+                                    pcT.atlasSlot == pcT.shadowHeightSlot ? 1.f : proxy);
 }

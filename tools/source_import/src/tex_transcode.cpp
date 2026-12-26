@@ -61,6 +61,7 @@
 // tex_transcode precedent).
 namespace {
 
+constexpr uint32_t kVkR8Unorm = 9;
 constexpr uint32_t kVkR8G8B8A8Unorm = 37;
 constexpr uint32_t kVkR8G8B8A8Srgb = 43;
 constexpr uint32_t kVkBc1RgbUnorm = 131;
@@ -249,7 +250,8 @@ bool TranscodeImageToKtx2(const uint8_t* srcBytes,
                           std::vector<uint8_t>& outKtx2,
                           std::string& err,
                           KtxEncodeFormat format,
-                          uint32_t maxMipLevels) {
+                          uint32_t maxMipLevels,
+                          const tour::CutoutMipSettings* cutout) {
     outKtx2.clear();
     if (!srcBytes || srcSize == 0) {
         err = "empty source bytes: " + logName;
@@ -270,63 +272,133 @@ bool TranscodeImageToKtx2(const uint8_t* srcBytes,
         return false;
     }
     const uint32_t uw = uint32_t(iw), uh = uint32_t(ih);
+    std::vector<uint8_t> pixels(rgba, rgba + size_t(uw) * uh * 4);
+    stbi_image_free(rgba);
+    return tour::EncodeRgbaToKtx2(
+        std::move(pixels), uw, uh, srgb, logName, outKtx2, err, format, maxMipLevels, cutout);
+}
+
+bool tour::EncodeRgbaToKtx2(std::vector<uint8_t> rgba,
+                            uint32_t uw,
+                            uint32_t uh,
+                            bool srgb,
+                            const std::string& logName,
+                            std::vector<uint8_t>& outKtx2,
+                            std::string& err,
+                            KtxEncodeFormat format,
+                            uint32_t maxMipLevels,
+                            const CutoutMipSettings* cutout) {
+    outKtx2.clear();
+    if (!uw || !uh || uint64_t(uw) * uh > UINT32_MAX / 4 || rgba.size() != size_t(uw) * uh * 4) {
+        err = "Expected a complete RGBA8 level: " + logName;
+        return false;
+    }
+    if (cutout && (!cutout->columns || !cutout->rows || uw % cutout->columns || uh % cutout->rows ||
+                   uint64_t(cutout->columns) * cutout->rows > CutoutMipSettings::MaxCells ||
+                   (format != KtxEncodeFormat::Rgba8 && format != KtxEncodeFormat::Bc3 &&
+                    format != KtxEncodeFormat::Bc7))) {
+        err = "Cutouts require an evenly divisible grid and an RGBA8, BC3 or BC7 texture";
+        return false;
+    }
     uint32_t levels = MipLevels(uw, uh);
     // Mip clamp (texture-asset import setting): 0 = the full chain,
     // N > 0 keeps only the top N levels.
     if (maxMipLevels > 0)
         levels = std::min(levels, std::max(1u, maxMipLevels));
+    const uint32_t maskSide = cutout ? cutout->alphaMaskMaxSide : 0;
+    uint32_t first = 0;
+    if (maskSide) {
+        if (format != KtxEncodeFormat::Rgba8) {
+            err = "An R8 cutout mask requires an uncompressed RGBA8 source chain";
+            return false;
+        }
+        // Never start from a mip that has merged adjacent sprites. A
+        // later mip can be divisible again after a non-aligned reduction.
+        while ((std::max(uw, uh) >> first) > maskSide) {
+            ++first;
+            if (first >= levels || std::max(1u, uw >> first) % cutout->columns ||
+                std::max(1u, uh >> first) % cutout->rows) {
+                err = "No complete cutout grid fits the requested alpha mask size";
+                return false;
+            }
+        }
+    }
     // Full mip chain (box downsample; gamma-correct for sRGB so mips
     // match what toktx --genmipmap produces closely enough for a cache).
     std::vector<std::vector<uint8_t>> mips;
     mips.reserve(levels);
-    mips.emplace_back(rgba, rgba + size_t(uw) * uh * 4);
-    stbi_image_free(rgba);
+    mips.push_back(std::move(rgba));
     uint32_t mw = uw, mh = uh;
+    uint32_t columns = cutout ? cutout->columns : 1;
+    uint32_t rows = cutout ? cutout->rows : 1;
     for (uint32_t l = 1; l < levels; ++l) {
         const uint32_t nw = mw > 1 ? mw / 2 : 1;
         const uint32_t nh = mh > 1 ? mh / 2 : 1;
         std::vector<uint8_t> dst(size_t(nw) * nh * 4);
-        // sRGB gets gamma-correct resampling; data maps take the linear
-        // path (this stbir vintage spells it `generic`).
-        const int ok = srgb ? stbir_resize_uint8_srgb(mips[l - 1].data(),
-                                                      int(mw),
-                                                      int(mh),
-                                                      0,
-                                                      dst.data(),
-                                                      int(nw),
-                                                      int(nh),
-                                                      0,
-                                                      4,
-                                                      3,
-                                                      0)
-                            : stbir_resize_uint8_generic(mips[l - 1].data(),
-                                                         int(mw),
-                                                         int(mh),
-                                                         0,
-                                                         dst.data(),
-                                                         int(nw),
-                                                         int(nh),
-                                                         0,
-                                                         4,
-                                                         3,
-                                                         0,
-                                                         STBIR_EDGE_CLAMP,
-                                                         STBIR_FILTER_DEFAULT,
-                                                         STBIR_COLORSPACE_LINEAR,
-                                                         nullptr);
-        if (!ok) {
-            err = "mip resample failed at level " + std::to_string(l) + ": " + logName;
-            return false;
+        // Clamp the filter footprint to the sprite. From the first level
+        // sharing texels across cells, the rest is a regular atlas tail.
+        if (nw % columns || nh % rows)
+            columns = rows = 1;
+        for (uint32_t j = 0; j < rows; ++j) {
+            for (uint32_t i = 0; i < columns; ++i) {
+                const auto* src =
+                    mips.back().data() + (size_t(j) * (mh / rows) * mw + i * (mw / columns)) * 4;
+                auto* out = dst.data() + (size_t(j) * (nh / rows) * nw + i * (nw / columns)) * 4;
+                if (!stbir_resize_uint8_generic(src,
+                                                int(mw / columns),
+                                                int(mh / rows),
+                                                int(mw * 4),
+                                                out,
+                                                int(nw / columns),
+                                                int(nh / rows),
+                                                int(nw * 4),
+                                                4,
+                                                3,
+                                                0,
+                                                STBIR_EDGE_CLAMP,
+                                                STBIR_FILTER_DEFAULT,
+                                                srgb ? STBIR_COLORSPACE_SRGB
+                                                     : STBIR_COLORSPACE_LINEAR,
+                                                nullptr)) {
+                    err = "mip resample failed at level " + std::to_string(l) + ": " + logName;
+                    return false;
+                }
+            }
         }
         mips.push_back(std::move(dst));
         mw = nw;
         mh = nh;
     }
+    if (cutout && !tour::CorrectCutoutMips(mips, uw, uh, *cutout, err))
+        return false;
+    if (maskSide) {
+        // Fit against the original full-resolution silhouette before
+        // dropping detail. Compact in place, including the regular tail.
+        mips.erase(mips.begin(), mips.begin() + first);
+        levels -= first;
+        uw = std::max(1u, uw >> first);
+        uh = std::max(1u, uh >> first);
+        for (auto& m : mips) {
+            for (size_t i = 0; i < m.size() / 4; ++i)
+                m[i] = m[4 * i + 3];
+            m.resize(m.size() / 4);
+        }
+        if (cutout->report && first) {
+            auto& report = *cutout->report;
+            report.erase(report.begin(),
+                         std::find_if(report.begin(), report.end(), [first](const auto& sample) {
+                             return sample.level >= first;
+                         }));
+            for (auto& sample : report)
+                sample.level -= first;
+        }
+        srgb = false;
+    }
     ktxTextureCreateInfo ci{};
     // Encode target (texture-asset import setting): the sRGB flag picks
     // the sRGB VkFormat VARIANT — the block bytes are identical, sRGB is
     // purely a view interpretation.
-    ci.vkFormat = KtxEncodeFormatVkFormat(format, srgb);
+    ci.vkFormat = maskSide ? kVkR8Unorm : KtxEncodeFormatVkFormat(format, srgb);
     ci.baseWidth = uw;
     ci.baseHeight = uh;
     ci.baseDepth = 1;

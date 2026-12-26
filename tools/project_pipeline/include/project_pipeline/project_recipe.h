@@ -59,6 +59,8 @@
 //                              segment) claiming OWNED asset files
 //   scene <scene.tour>        the pak's owning scene (at most one;
 //                              unique across paks — a scene ships once)
+//   world <name> <scene.tour> repeat for independent worlds instead of scene
+//   ddgi-pages <directory>    optional GPU bake for the preceding world
 //   depends <pak-id>          repeatable, ordered; a REAL dependency
 //                              edge (mount order + permitted
 //                              cross-pak references), never a hint
@@ -87,6 +89,24 @@ namespace smvk::project {
 // rejected with a diagnostic (never guessed at).
 inline constexpr uint32_t kRecipeGrammarVersion = 1;
 
+struct RecipeWorld {
+    std::string name;
+    std::string scene;
+    std::string ddgiPages;
+    bool operator==(const RecipeWorld&) const = default;
+};
+
+// Legacy plans and hand-built editor recipes still use the scalar scene.
+// Named plans retain the first tour there for single-scene reporting.
+inline std::vector<RecipeWorld> SceneInputs(const std::string& scene,
+                                            const std::vector<RecipeWorld>& worlds) {
+    if (!worlds.empty())
+        return worlds;
+    if (scene.empty())
+        return {};
+    return {{"", scene, ""}};
+}
+
 // One [pak <id>] section, verbatim from the authored recipe (authored
 // order preserved — resolution topo-sorts for the plan).
 struct RecipePak {
@@ -105,6 +125,7 @@ struct RecipePak {
     std::optional<bool> bakeGi;
     std::optional<bool> bakeCubemaps;
     size_t line = 0; // the [pak] header's 1-based line
+    std::vector<RecipeWorld> worlds;
 
     [[nodiscard]] bool HasContentSource() const {
         return !scene.empty() || !map.empty() || !includes.empty();

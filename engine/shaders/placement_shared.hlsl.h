@@ -123,6 +123,29 @@ inline uint CanopySpecies(uint4 id, uint count) {
     return uint(PlacementRandom01(id, PLACEMENT_CH_VARIANT) * float(count));
 }
 
+// The scatter and the collision query use the same integer lattice.
+// Six by six placement candidates per stand in a 192 x 192 tile.
+inline uint CanopyStandIndex(uint index) {
+    return (index / 192u / 6u) * 32u + (index % 192u) / 6u;
+}
+
+inline uint CanopySpecies(uint4 id, uint count, uint stand) {
+    if ((stand & 0x00ffffffu) == 0u)
+        return CanopySpecies(id, count);
+    uint sum = 0u;
+    for (uint k = 0u; k < count; ++k)
+        sum += (stand >> (3u * k)) & 7u;
+    // At most 56 tickets. The product is exact in unsigned 32-bit.
+    uint draw = ((PlacementHashChannel(id, PLACEMENT_CH_VARIANT).x >> 8u) * sum) >> 24u;
+    for (uint j = 0u; j < count; ++j) {
+        uint tickets = (stand >> (3u * j)) & 7u;
+        if (draw < tickets)
+            return j;
+        draw -= tickets;
+    }
+    return CanopySpecies(id, count);
+}
+
 inline float CanopyScale(uint4 id, float low, float high) {
     PLACE_PRECISE float scale = low + PlacementRandom01(id, PLACEMENT_CH_SCALE) * (high - low);
     return scale;

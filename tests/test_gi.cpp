@@ -3566,6 +3566,13 @@ void TestBakeInputHashFolds() {
     };
     tour::CubemapBakeConfigHashInputs cb = ca;
     Check(capHash(ca) == capHash(cb), "bakehash capture identical stable");
+    cb.radianceHash = "faces";
+    const auto renderedHash = capHash(cb);
+    Check(renderedHash != capHash(ca), "GPU face inputs invalidate a traced capture");
+    const auto root = grid.root;
+    grid.root = "changed";
+    Check(renderedHash != capHash(cb), "GPU faces include all geometry without a reach sweep");
+    grid.root = root;
     cb = ca;
     cb.nightCapture = true;
     Check(capHash(ca) != capHash(cb), "bakehash capture day/night mode");

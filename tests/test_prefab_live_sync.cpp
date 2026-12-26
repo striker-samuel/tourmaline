@@ -35,7 +35,8 @@ static void CheckSecondaryQuality() {
     scene.opacityMicromapsEnabled = true;
     scene.renderScale = .75f;
     // A second TLAS publication invalidates descriptors already bound for the primary scene.
-    for (auto mode : {AmbientMode::Ddgi, AmbientMode::All, AmbientMode::SsProbes}) {
+    static_assert(tour::AmbientModeFromQuality(7) == AmbientMode::Ddgi);
+    for (auto mode : {AmbientMode::Ddgi, AmbientMode::All}) {
         scene.giMode = int(mode);
         const auto preview = editor::SecondaryQuality(scene);
         CHECK(preview.giMode == int(AmbientMode::SkyIbl));
@@ -44,11 +45,8 @@ static void CheckSecondaryQuality() {
         CHECK(scene.giMode == int(mode) && scene.rayTracedSunShadowsEnabled &&
               scene.opacityMicromapsEnabled);
     }
-    for (auto mode : {AmbientMode::Off,
-                      AmbientMode::SkyIbl,
-                      AmbientMode::Lightmaps,
-                      AmbientMode::Probes,
-                      AmbientMode::Baked}) {
+    for (auto mode :
+         {AmbientMode::Off, AmbientMode::SkyIbl, AmbientMode::Probes, AmbientMode::Baked}) {
         scene.giMode = int(mode);
         const auto preview = editor::SecondaryQuality(scene);
         CHECK(preview.giMode == int(mode));

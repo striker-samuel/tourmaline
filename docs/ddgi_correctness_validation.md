@@ -19,9 +19,11 @@ Without a baked manifest the live cascades still work on ray-query devices.
 The outer blend falls back to the existing ambient lighting where there
 is no baked coverage. To isolate a seam, compare fixed-exposure views a
 millimeter either side of a cell boundary with the same seed and warmup.
-Use `ddgi_cascades` for the relative weights and check the lit view too.
-The debug colors normalize by the total valid weight, which hides a
-coarse-to-ambient fade when the coarse field is the only contributor.
+Use `ddgi_cascades` to check coverage before shadow lift. Green, blue
+and red show the fine, coarse and baked DDGI weights. Magenta shows the
+remaining ambient contribution (sky in live DDGI mode). At full strength,
+walk beyond the coarse grid without pages and check for a continuous
+blue-to-magenta fade. At zero strength the view should be magenta.
 
 ## Live probe filtering
 
@@ -53,8 +55,11 @@ before comparing live and baked lighting. The page format is unchanged.
 
 ## Screen-space probes with a sparse world-space surface cache
 
-Select **Dynamic (screen-space probes)** in the ambient menu or set
-`TOURMALINE_AMBIENT=ssprobes`. The depth prepass activates world-space
+This prototype is disabled. It cannot be selected as a GI source or
+fallback. Saved mode 7 now selects DDGI. The following notes describe
+the dormant implementation and its historical validation settings.
+
+The depth prepass activates world-space
 surface probes. The tile grid controls activation density. Rays intersect
 the same triangle acceleration structure as DDGI, including geometry
 outside the view. Baked volume dimensions have no effect on cache size.
@@ -67,7 +72,7 @@ depth or a matching surface sample are missing.
 | `TOURMALINE_SSPROBES_TILE` | Explicit tile size from the same list, overrides the preset |
 | `TOURMALINE_SSPROBES_UPDATES` | Update one of N subsets per frame, N a power of two from 1 to 64, default 4 |
 | `TOURMALINE_DDGI_BOUNCES` | Diffuse continuations after the first hit, 0 to 6, default 3 |
-| `TOURMALINE_DDGI_SHADOW_LIFT` | Shared shadow response after filtering, 0 to 1, default 0.65 |
+| `TOURMALINE_DDGI_SHADOW_LIFT` | Shared by live DDGI, baked DDGI pages and screen probes after filtering. Default 0 (linear). Set 0.65 to restore the previous lift. |
 
 At 3840 × 2160 output and 0.75 render scale the default 90 × 51 grid
 has 4,590 tiles. Each can issue one primary request and one extra request
@@ -128,13 +133,13 @@ Diffuse and specular occlusion fade smoothly to the sky fallback as
 coverage drops. Thin features can still fall between probes. Use a
 smaller tile size to improve coverage.
 
-Check `TOURMALINE_DEBUGVIEW=ssprobes_grid` while moving past textured
+The retired `ssprobes_grid` debug view tracked movement past textured
 columns. The lattice marks screen requests. Green shows recent
 updates, red shows older samples and dark blue marks background tiles.
 A cyan centre marks a tile with a confirmed second surface. Check the sides of columns
 and the cloth folds for coverage. A continuous flat wall should have few
 or no cyan centres.
-Use `TOURMALINE_DEBUGVIEW=ssprobes` for raw irradiance before shadow lift,
+The retired `ssprobes` view showed raw irradiance before shadow lift,
 GI intensity and surface color. Compare the lit view to `TOURMALINE_AMBIENT=ddgi`
 from the same camera with identical exposure and sun settings.
 

@@ -54,7 +54,12 @@ struct ProceduralGraph {
         TerrainScatter,
         Shoreline,
         GpuMeshInstances,
-        FoamRibbon
+        FoamRibbon,
+        Rain,
+        RiverSpray,
+        TerrainDrift,
+        Daylight,
+        GroundCards
     };
     struct Input {
         const char* name;
@@ -79,6 +84,17 @@ struct ProceduralGraph {
                                             {"life", 1.6f, .05f, 10},
                                             {"lifeRange", 1.2f, 0, 6},
                                             {"response", 1, 0, 4}};
+        static const auto drift = [] {
+            auto inputs = box;
+            // Height above local ground. A species filter anchors the same
+            // producer to a resident canopy instead of an open surface.
+            inputs.insert(inputs.end(),
+                          {{"height", .16f, 0, 100},
+                           {"speciesMask", 0, 0, 16777215},
+                           {"standMin", 0, 0, 255},
+                           {"standMax", 255, 0, 255}});
+            return inputs;
+        }();
         static const auto waves = [] {
             auto inputs = box;
             inputs.insert(inputs.end(),
@@ -109,7 +125,28 @@ struct ProceduralGraph {
               {"ceiling", 930, -10000, 10000},
               {"red", 1, 0, 4},
               {"green", 1, 0, 4},
-              {"blue", 1, 0, 4}}},
+              {"blue", 1, 0, 4},
+              {"riverBankBoost", 0, 0, 8},
+              {"shapeVariation", 0, 0, 1},
+              {"roadDeposit", 0, 0, 1},
+              {"siteSeed", -1, -1, 16777215},
+              {"shoreBoost", 0, 0, 32},
+              {"meadowPockets", 0, 0, 1}}},
+            {"GroundCards",
+             Op::GroundCards,
+             "roots",
+             nullptr,
+             {{"length", .14f, .01f, .5f},
+              {"widthRatio", .86f, .1f, 1.5f},
+              {"curl", .15f, 0, .5f},
+              {"ceiling", 930, -10000, 10000},
+              {"red", 1, 0, 4},
+              {"green", 1, 0, 4},
+              {"blue", 1, 0, 4},
+              {"patchiness", .7f, 0, 1},
+              {"tintVariation", .35f, 0, 1},
+              {"floor", 0, -10000, 10000},
+              {"siteSeed", -1, -1, 16777215}}},
             {"FoamRibbon",
              Op::FoamRibbon,
              "contours",
@@ -128,6 +165,8 @@ struct ProceduralGraph {
             {"WindZ", Op::WindZ, nullptr, "float", {}},
             {"Temperature", Op::Temperature, nullptr, "float", {}},
             {"Storm", Op::Storm, nullptr, "float", {}},
+            {"Rain", Op::Rain, nullptr, "float", {}},
+            {"Daylight", Op::Daylight, nullptr, "float", {}},
             {"Heat", Op::Heat, nullptr, "float", {}},
             {"WindSpeed", Op::WindSpeed, nullptr, "float", {}},
             {"MotionSpeed", Op::MotionSpeed, nullptr, "float", {}},
@@ -173,6 +212,8 @@ struct ProceduralGraph {
               {"green", .66f, 0, 1},
               {"blue", .07f, 0, 1}}},
             {"WaveSpray", Op::WaveSpray, nullptr, "particles", waves},
+            {"RiverSpray", Op::RiverSpray, nullptr, "particles", box},
+            {"TerrainDrift", Op::TerrainDrift, nullptr, "particles", drift},
             {"CameraBox", Op::CameraBox, nullptr, "particles", box},
             {"MotionBox", Op::MotionBox, nullptr, "particles", box},
             {"BodyMotion",
@@ -221,11 +262,15 @@ struct ProceduralGraph {
     struct MeshData {
         std::vector<std::array<float, 3>> positions;
         std::vector<unsigned> indices;
+        int terrainMaterial = -1;
         std::shared_ptr<const SurfaceMesh> Compile() const {
             if (positions.size() < 3 || positions.size() > SurfaceMesh::MaxVertices ||
                 indices.empty() || indices.size() > SurfaceMesh::MaxVertices || indices.size() % 3)
                 throw std::runtime_error("expected a detail mesh of 1-32 triangles");
+            if (terrainMaterial < -1 || terrainMaterial > 3)
+                throw std::runtime_error("detail mesh terrain material outside palette");
             auto mesh = std::make_shared<SurfaceMesh>();
+            mesh->terrainMaterial = terrainMaterial;
             const auto point = [&](size_t i) {
                 if (indices[i] >= positions.size())
                     throw std::runtime_error("mesh index outside vertex table");
@@ -234,13 +279,34 @@ struct ProceduralGraph {
                     throw std::runtime_error("detail mesh positions must be in [-1,1] metres");
                 return glm::vec3(p[0], p[1], p[2]);
             };
+            mesh->vertices.reserve(indices.size());
+            std::array<glm::vec3, SurfaceMesh::MaxVertices / 3> faceNormals{};
             for (size_t i = 0; i < indices.size(); i += 3) {
                 const auto a = point(i), b = point(i + 1), c = point(i + 2);
                 const auto n = glm::cross(b - a, c - a);
                 if (glm::dot(n, n) < 1.e-14f)
                     throw std::runtime_error("degenerate mesh triangle");
+                faceNormals[i / 3] = glm::normalize(n);
                 for (auto v : {a, b, c})
-                    mesh->vertices.push_back({glm::vec4(v, 1), glm::vec4(glm::normalize(n), 0)});
+                    mesh->vertices.push_back({glm::vec4(v, 1), glm::vec4(faceNormals[i / 3], 0)});
+            }
+            if (terrainMaterial >= 0) {
+                // Fit normals once, before the layer is instanced. Across
+                // a shared index, blend shallow bends on the stone while
+                // preserving fractures and intentionally split vertices.
+                for (size_t i = 0; i < indices.size(); ++i) {
+                    const auto face = faceNormals[i / 3];
+                    glm::vec3 sum(0.f);
+                    for (size_t j = 0; j < indices.size(); ++j) {
+                        if (indices[i] != indices[j])
+                            continue;
+                        const auto other = faceNormals[j / 3];
+                        const float weight = glm::dot(face, other) - .5f;
+                        if (weight > 0.f)
+                            sum += weight * other;
+                    }
+                    mesh->vertices[i].normal = glm::vec4(glm::normalize(sum), 0.f);
+                }
             }
             return mesh;
         }
@@ -295,10 +361,17 @@ struct ProceduralGraph {
             auto& a = g.attrs.at(id);
             if (row.contains("mesh")) {
                 const auto& data = row.at("mesh");
-                if (!data.is_object() || data.size() != 2 || !data.at("indices").is_array() ||
-                    !data.at("positions").is_array())
+                if (!data.is_object() ||
+                    data.size() != (data.contains("terrainMaterial") ? 3u : 2u) ||
+                    !data.at("indices").is_array() || !data.at("positions").is_array())
                     throw std::runtime_error("expected mesh positions and indices");
-                auto& mesh = a.mesh.emplace();
+                auto& mesh = a.mesh.emplace(MeshData{});
+                if (data.contains("terrainMaterial")) {
+                    const auto& layer = data.at("terrainMaterial");
+                    if (!layer.is_number_integer() || layer < 0 || layer > 3)
+                        throw std::runtime_error("expected terrain material index 0..3");
+                    mesh.terrainMaterial = layer.get<int>();
+                }
                 for (const auto& p : data.at("positions")) {
                     if (!p.is_array() || p.size() != 3)
                         throw std::runtime_error("expected mesh xyz");
@@ -366,6 +439,8 @@ struct ProceduralGraph {
                 {"id", id}, {"type", n.type}, {"xy", {a.x, a.y}}, {"values", a.values}};
             if (a.mesh)
                 row["mesh"] = {{"positions", a.mesh->positions}, {"indices", a.mesh->indices}};
+            if (a.mesh && a.mesh->terrainMaterial >= 0)
+                row["mesh"]["terrainMaterial"] = a.mesh->terrainMaterial;
             if (!a.name.empty())
                 row["name"] = a.name;
             j["nodes"].push_back(std::move(row));

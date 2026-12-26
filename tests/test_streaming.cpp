@@ -22,7 +22,9 @@
 #include <ktx.h>
 
 #include "../tools/pak_cooker/ecotope_collections.h"
+#include <Engine/Placement/canopy_projection.h>
 #include <Engine/RHI/streaming_copy.h>
+#include <Engine/Renderer/gpu_scene_texture_demand.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Renderer/texture_warmup.h>
 
@@ -41,6 +43,76 @@ void Check(bool cond, const char* name) {
     }
 }
 
+void TestBiomePalette() {
+    using namespace tour::worldchannels;
+    EcotopeTable island;
+    island.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Snow", 0, 255},
+                   {"Coastal lime", 68, 0}, {"Copper foothills", 240, 0},
+                   {"Cedar belt", 0, 185}, {"Frost pine", 0, 255}};
+    island.foundation = {0, 1, 2};
+    const EcotopeTable::Tile paint{{{6}, {255}}};
+    auto bytes = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
+    Check(EcotopeTable::DecodeRows(bytes, 1, 1) == island,
+          "biome order and names survive identical channel weights");
+    bool restored = false;
+    auto decoded = EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) {
+        restored = tile == paint;
+    });
+    Check(restored && decoded == island, "full decode retains biome paint");
+    auto obsolete = bytes;
+    obsolete[3] = '1';
+    obsolete.erase(obsolete.begin() + 13, obsolete.begin() + 16);
+    EcotopePaint index;
+    bool oldFormat = false;
+    try {
+        index.Load(obsolete, 1, 1);
+    } catch (const std::runtime_error&) {
+        oldFormat = true;
+    }
+    Check(oldFormat, "reject ECO1 without explicit source bindings");
+    EcotopeTable custom;
+    Check(custom.Valid() && custom.rows.empty(), "no engine-owned biome names");
+    custom.rows.emplace_back("Ash", 0, 255);
+    custom.foundation[2] = 0;
+    Check(custom.Valid(), "one biome can own a source component");
+    custom.rows.emplace_back("Ice", 0, 255);
+    EcotopeTable::Tile split{{{0}, {255}}, {{1}, {255}}, {{1}, {255}}, {{0}, {77}}};
+    const EcotopeTable::Tile empty;
+    auto packed = custom.Encode(2, 2, [&](unsigned i) -> const auto& {
+        return i == 3 ? split : empty;
+    });
+    Check(index.Load(packed, 2, 2) == custom && index.Sample(.1f, .1f).Total() == 0 &&
+              index.Sample(.5f, .5f) == split[0] && index.Sample(.8f, .5f) == split[1] &&
+              index.Sample(1, 1) == split[3] && index.Sample(-1, 0).Total() == 0,
+          "same blend retains distinct IDs and partial coverage across tile boundaries");
+    packed[15] = 2;
+    bool badBinding = false;
+    try {
+        index.Load(packed, 2, 2);
+    } catch (const std::runtime_error&) {
+        badBinding = true;
+    }
+    Check(badBinding, "reject a missing foundation row");
+    const std::string longest(255, 'x');
+    auto& row = island.rows.back();
+    Check(row.SetName(longest) && !row.SetName(longest + "x") && row.Name() == longest,
+          "accept 255 name bytes and reject overflow without truncation");
+    const auto renamed = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
+    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island,
+          "round-trip a full-length biome name");
+    Check(!row.SetName("") && !row.SetName("bad\nname") &&
+              !row.SetName(std::string_view("a\0b", 3)),
+          "reject empty names, newlines and embedded nulls");
+    bytes.resize(18);
+    bool rejected = false;
+    try {
+        EcotopeTable::DecodeRows(bytes, 1, 1);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Check(rejected, "reject truncated biome names");
+}
+
 void TestEcotopeCollections() {
     using tour::TextureStreamer;
     const auto shares = TextureStreamer::InitialShares(1000, 10, {220, 10, 30, 240});
@@ -53,12 +125,16 @@ void TestEcotopeCollections() {
     Check(spare.opacity >= 600 && spare.tail * 8 + 700 <= 1000, "reuse surplus tail budget");
     using namespace tour::worldchannels;
     using Kind = EcotopeCollections::Kind;
+    EcotopeTable table;
+    table.rows = {{"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0},
+                  {"Ash", 0, 0}, {"Ice", 0, 255}};
+    table.foundation = {1, 2, 0};
     const uint8_t mask[] = {0, 0, 255, 255};
     EcotopeTable::Tile paint{{{3, 4, 0, 0}, {128, 127, 0, 0}}};
-    Check(terraincook::ContributingRows(mask, paint) == 24, "both painted IDs, no base");
+    Check(terraincook::ContributingRows(mask, paint, table) == 24, "both painted IDs, no base");
     --paint[0].weight[0];
-    Check(terraincook::ContributingRows(mask, paint) == 28, "partial paint keeps base ID");
-    Check(terraincook::ContributingRows(mask, {}) == 4, "unpainted wetland");
+    Check(terraincook::ContributingRows(mask, paint, table) == 25, "partial paint keeps mapped row");
+    Check(terraincook::ContributingRows(mask, {}, table) == 1, "unpainted blue uses row zero");
 
     EcotopeCollections c;
     c.tiles.resize(64);
@@ -94,6 +170,102 @@ void TestEcotopeCollections() {
               EcotopeCollections::Decode(std::span(bytes).first(bytes.size() - 1), 64);
           }),
           "reject mismatched or truncated collections");
+    {
+        const auto cook = [&](std::string mix) {
+            EcotopeCollections forest;
+            forest.assets = c.assets;
+            forest.tiles.resize(2);
+            forest.tiles[0].rows = 24;
+            forest.tiles[1].rows = 8;
+            std::vector<EcotopeTable::Tile> cover(2);
+            cover[0].resize(256 * 256);
+            cover[0][0] = {{3}, {80}};
+            cover[0][1] = {{4}, {80}};
+            cover[0][8] = {{3}, {100}};
+            cover[0][256 * 8] = {{4}, {1}};
+            terraincook::ApplyEcotopeRules(
+                forest,
+                "ecotopes1\nrule Forest 3 4\ncanopy oak\ncanopy birch\n" + mix,
+                5,
+                prototypes,
+                cover);
+            return forest;
+        };
+        auto forest = cook("canopyMix 3 50 7 0\ncanopyMix 4 200 0 1\n");
+        auto data = forest.Encode();
+        auto roundtrip = EcotopeCollections::Decode(data, 2);
+        const auto& grid = roundtrip.tiles[0].stands;
+        Check(roundtrip.Encode() == data && grid.size() == EcotopeCollections::StandCount &&
+                  grid[0] == (125u << 24 | 7u | 7u << 3) && grid[1] == (50u << 24 | 7u) &&
+                  grid[EcotopeCollections::StandSide] == (200u << 24 | 7u << 3) && grid[2] == 0 &&
+                  roundtrip.tiles[1].stands.empty(),
+              "canopy mix normalises palette votes, preserves tint and skips empty tiles");
+        tour::CanopyProjection projection;
+        projection.species[0] = {1.f, 4.f};
+        projection.species[1] = {3.f, 2.f};
+        projection.count = 2;
+        roundtrip.tiles.resize(4);
+        roundtrip.tiles[2].stands.assign(EcotopeCollections::StandCount, 3u | (1u << 3));
+        const auto cover = projection.Bake(roundtrip, 2);
+        const auto areaAt = [&](size_t x, size_t z, float overhead, float side) {
+            const size_t i = 2 * (z * cover.width + x);
+            return i + 1 < cover.rg.size() &&
+                   std::abs(cover.rg[i] * cover.range / 255.f - overhead) < .008f &&
+                   std::abs(cover.rg[i + 1] * cover.range / 255.f - side) < .008f;
+        };
+        Check(cover.width == 64 && cover.range == 4.f && areaAt(0, 0, 2.f, 3.f) &&
+                  areaAt(1, 0, 1.f, 4.f) && areaAt(0, 1, 3.f, 2.f) && areaAt(2, 0, 2.f, 3.f) &&
+                  areaAt(33, 2, 2.f, 3.f) && areaAt(10, 32, 1.5f, 3.5f),
+              "canopy projection tracks species, empty stands and unpainted blocks");
+        roundtrip.tiles[2].stands.pop_back();
+        Check(projection.Bake(roundtrip, 2).rg.empty(), "reject malformed stand dimensions");
+        roundtrip.tiles[2].stands.clear();
+        roundtrip.tiles[0].stands.clear();
+        Check(projection.Bake(roundtrip, 2).rg.empty(), "no cover atlas for a uniform palette");
+        Check(rejects([&] { cook("canopyMix 3 80 1"); }) &&
+                  rejects([&] { cook("canopyMix 3 80 1 4 7"); }) &&
+                  rejects([&] { cook("canopyMix 3 80 8 0"); }) &&
+                  rejects([&] { cook("canopyMix 3 256 7 0"); }) &&
+                  rejects([&] { cook("canopyMix 0 0 0 1"); }) &&
+                  rejects([&] { cook("canopyMix 3 0 0 0"); }) &&
+                  rejects([&] { cook("canopyMix 3 80 1 2\ncanopyMix 3 70 7 0"); }),
+              "canopy mix rejects malformed, mismatched and duplicate recipes");
+        data[data.size() - 4] = 64;
+        Check(rejects([&] { EcotopeCollections::Decode(data, 2); }),
+              "canopy mix rejects weights for unknown prototypes");
+        data.pop_back();
+        Check(rejects([&] { EcotopeCollections::Decode(data, 2); }),
+              "canopy mix rejects truncated stand grids");
+    }
+    {
+        EcotopeCollections lods;
+        lods.assets = c.assets;
+        lods.tiles.resize(2);
+        lods.tiles[0].rows = 8;
+        lods.tiles[1].rows = 2;
+        terraincook::ApplyEcotopeRules(
+            lods, "ecotopes1\nrule Forest 3\ncanopy birch birch oak\n", 5, prototypes);
+        auto encoded = lods.Encode();
+        auto decoded = EcotopeCollections::Decode(encoded, 2);
+        Check(decoded.canopy == std::vector<uint32_t>{3} &&
+                  decoded.canopyReduced == decoded.canopy &&
+                  decoded.canopyOctahedral == std::vector<uint32_t>{0} &&
+                  decoded.tiles[0].assets.size() == 4 && decoded.tiles[1].assets.empty(),
+              "canopy LODs stream together without changing species");
+        lods.tiles[0].assets = {0, 1, 3};
+        terraincook::CompactEcotopeAssets(lods);
+        Check(lods.canopy.front() == 2 && lods.canopyReduced.front() == 2 &&
+                  lods.canopyOctahedral.front() == 0,
+              "remap all canopy tiers when dropping unrelated scene assets");
+        encoded.resize(encoded.size() - 1);
+        Check(rejects([&] { EcotopeCollections::Decode(encoded, 2); }),
+              "reject truncated canopy LODs");
+        Check(rejects([&] {
+                  terraincook::ApplyEcotopeRules(
+                      lods, "ecotopes1\nrule Forest 3\ncanopy oak birch\n", 5, prototypes);
+              }),
+              "reject incomplete LOD pair");
+    }
     c.canopy.push_back(3);
     Check(rejects([&] { EcotopeCollections::Decode(c.Encode(), 64); }), "reject duplicate species");
     c.canopy.back() = 1;
@@ -280,6 +452,98 @@ void TestWantedMipDistance() {
     Check(big < small, "wanted: larger world size asks sharper");
 }
 
+void TestInstanceDemand() {
+    using namespace tour::gpu_scene;
+    const auto origin = glm::dvec3(1.e9, 0., -1.e9);
+    const auto eye = tour::SplitDoubleFloat(origin);
+    Instance item;
+    item.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0., 0., -30.));
+    Table<Instance, 2> rows;
+    TextureFootprints footprints;
+    item.refs.z = 0;
+    const auto id = rows.Insert(item);
+    const auto publish = [&](uint32_t flight) {
+        footprints.Sync(rows, flight);
+        Check(rows.Publish(flight, false, [](size_t, const void*, size_t) { return true; }),
+              "demand: publisher can drain after sync");
+    };
+    const auto distance = [&](uint32_t material, const tour::DoubleFloat3& view) {
+        std::array<MaterialDistance, 2> distances{};
+        footprints.Accumulate(view, {0, 0, -1}, distances);
+        return distances[material].Metres();
+    };
+    const auto dist2 = [&] {
+        Check(rows.Update(id, item), "demand: update transform");
+        publish(0);
+        const float m = distance(0, eye);
+        return m * m;
+    };
+    Check(dist2() == 900.f, "demand: split origin without bounds");
+    item.localSphere = {0.f, 0.f, 0.f, .25f};
+    Check(dist2() == 900.f, "demand: retain small cutout detail");
+    item.basisX.x = -40.f;
+    Check(dist2() == 4.f, "demand: 20 m wide instance at 30 m");
+    item.localSphere.z = 10.f;
+    Check(dist2() == 1.f, "demand: displaced mesh centre");
+    item.localSphere.z = 21.f;
+    Check(dist2() == 0.f, "demand: inside mesh bounds");
+    item.localSphere.z = 50.f;
+    Check(dist2() == 900.f, "demand: no extra pressure behind the camera");
+    item.localSphere.w = -1.f;
+    Check(dist2() == 900.f, "demand: invalid radius keeps distance fallback");
+
+    // Keep an unrelated, nearer pivot. The large sphere wins from the
+    // original camera, then loses after a camera move. Exercise partial
+    // updates, tombstones and reuse across two independent flight logs.
+    Instance small;
+    small.refs.z = 0;
+    small.worldPosition = tour::SplitDoubleFloat(origin + glm::dvec3(0., 0., -5.));
+    const auto smallId = rows.Insert(small);
+    for (unsigned i = 0; i < 6; ++i)
+        Check(bool(rows.Insert(Instance{})), "demand: skip out-of-range material");
+    publish(0);
+    publish(1);
+    Check(distance(0, eye) == 5.f, "demand: second pivot");
+    item.localSphere = {0, 0, 0, .25f};
+    Check(rows.Update(id, item), "demand: change one of eight rows");
+    publish(0);
+    Check(distance(0, eye) == 2.f, "demand: reduce projected sizes across meshes");
+    Check(distance(0, small.worldPosition) == 0.f, "demand: next camera uses cached transforms");
+    Check(rows.Erase(id), "demand: retire large sphere");
+    publish(1);
+    Check(distance(0, eye) == 5.f, "demand: drop retired projection");
+    item.refs.z = 1;
+    const auto reused = rows.Insert(item);
+    Check(reused.slot == id.slot && reused.generation != id.generation, "demand: slot recycled");
+    publish(0);
+    Check(distance(0, eye) == 5.f && distance(1, eye) == 2.f, "demand: new slot material");
+    Check(rows.Erase(smallId), "demand: retire last use");
+    publish(1);
+    Check(std::isinf(distance(0, eye)), "demand: unused material has no distance");
+
+    tour::TextureMipDemand demand;
+    demand.Decay(10, 4, 9);
+    Check(demand.desiredBase == 9, "demand: unrequested floor");
+    demand.Request(2, 11, 4);
+    demand.Request(0, 11, 4);
+    demand.Request(3, 11, 4);
+    Check(demand.desiredBase == 0, "demand: sharpest caller wins");
+    for (uint32_t t = 12; t <= 15; ++t)
+        demand.Request(5, t, 4);
+    Check(demand.desiredBase == 0, "demand: hold a recent sharp request");
+    demand.Request(4, 16, 4);
+    Check(demand.desiredBase == 4, "demand: distant traffic releases old close-up");
+    demand.Decay(20, 4, 9);
+    Check(demand.desiredBase == 4, "demand: intermittent feedback");
+    demand.Decay(21, 4, 9);
+    Check(demand.desiredBase == 9, "demand: idle floor");
+    demand.Request(1, UINT32_MAX - 1, 4);
+    demand.Request(3, 2, 4);
+    Check(demand.desiredBase == 1, "demand: hold across frame wrap");
+    demand.Request(3, 3, 4);
+    Check(demand.desiredBase == 3, "demand: release across frame wrap");
+}
+
 void TestAdmission() {
     using tour::TextureStreamer;
     const auto extra = TextureStreamer::EstimateResidentBytes(1024, 512, 1, 2, 6);
@@ -313,10 +577,12 @@ void TestResolveFullMip() {
 } // namespace
 
 int main() {
+    TestBiomePalette();
     TestEcotopeCollections();
     TestStreamingCopyBudget();
     TestResidentBytes();
     TestNativeMipTails();
+    TestInstanceDemand();
     TestAdmission();
     TestFutureView();
     TestWantedMipCoverage();

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 // The bench-turn yaw composes a world-space rotation quat directly.
 #include <glm/gtc/quaternion.hpp>
@@ -19,9 +20,54 @@ namespace tour {
 WorldRendererElement::WorldRendererElement(tour::App& host)
     : m_host(host), m_input(host.m_input), m_renderer(host) {}
 
+void WorldRendererElement::SelectPreset(const std::string& name, bool giOnly) {
+    RenderQualityConfig q;
+    if (giOnly) {
+        ApplyGiPreset(q, m_registry.gi.at(name));
+        m_giPreset = name;
+    } else {
+        ApplyQualityPreset(q, m_registry, name);
+        m_qualityPreset = name;
+        m_giPreset = m_registry.quality.at(name).gi;
+        // Only touch registered fields. Hosts can configure unrelated settings
+        // (e.g. DLSS, filtering and EVSM) independently before attachment.
+        m_renderer.m_cascadeResolution = q.cascadeResolution;
+        m_renderer.m_cascadeMaxDistance = q.cascadeMaxDistance;
+        m_renderer.m_contactShadowsEnabled = q.contactShadowsEnabled;
+        m_renderer.m_rayTracedSunShadowsEnabled = q.rayTracedSunShadowsEnabled;
+        m_renderer.m_renderScale = q.renderScale;
+        m_renderer.m_ssrSteps = q.ssrSteps;
+        m_renderer.m_ssrRefineSteps = q.ssrRefineSteps;
+    }
+    m_renderer.PushGiPreset(q);
+    std::fprintf(
+        stderr, "[Settings] quality=%s gi=%s\n", m_qualityPreset.c_str(), m_giPreset.c_str());
+}
+
 bool WorldRendererElement::onAttach() {
+    if (!m_registryProvided)
+        m_registry = SettingsRegistry::Load();
+    m_qualityPreset.clear();
+    m_giPreset.clear();
+    if (!m_registry.active.empty())
+        SelectPreset(m_registry.active, false);
     if (!m_renderer.onAttach())
         return false;
+    // Loading baked assets turns their sampling switches on, and scene
+    // effects can seed Automatic. Restore preset choices after the loaders,
+    // respecting explicit startup selections and the solar bake path.
+    if (!m_giPreset.empty()) {
+        const auto& g = m_registry.gi.at(m_giPreset);
+        const auto& pins = m_renderer.m_headlessPins;
+        m_renderer.m_regEnabled = g.probes;
+        m_renderer.m_giVolumesEnabled = g.volumes && !pins.giVolumesKilled;
+        if (!pins.ambient && !pins.gi && !pins.ddgi && !pins.ddgiBakedOnly && !pins.iblKilled &&
+            pins.ddgiSolarBakeDir.empty()) {
+            RenderQualityConfig q;
+            ApplyGiPreset(q, g);
+            m_renderer.m_ambientMode = AmbientModeFromQuality(q.giMode);
+        }
+    }
     // Only the standalone host creates an ImGui context. Embedded renderers
     // disable the UI pass to avoid replacing the editor's event hook.
     if (m_renderer.m_passes.ui) {
@@ -59,6 +105,8 @@ bool WorldRendererElement::onAttach() {
                         return;
                     m_imgui->NewFrame(frame.uiExtent);
                     renderer.DrawSettingsUi(frame);
+                    if (m_gpuTrace)
+                        m_gpuTrace->Draw(m_uiMode);
                     m_imgui->AddPass(*frame.graph,
                                      frame.uiTarget,
                                      frame.uiExtent,
@@ -79,6 +127,7 @@ bool WorldRendererElement::onAttach() {
 }
 
 void WorldRendererElement::onDetach() {
+    SetGpuTraceVisible(false);
     m_renderer.onDetach();
     m_renderer.ReleaseUiPreviewBindings();
     m_renderer.SetUiFrameService({});
@@ -176,7 +225,29 @@ void WorldRendererElement::onPostUpdate(float dt) {
 }
 
 void WorldRendererElement::onRender(ElementFrame& frame) {
+    if (m_gpuTrace && frame.fb && frame.fb->swapchain)
+        m_gpuTrace->Push(frame.fb->swapchain->GetRetiredGpuTimings());
     m_renderer.RenderLayerInto(frame);
+}
+
+// Change the query range before AcquireFramebuffer resets it. Large scenes
+// can exhaust the default pass slots before Main. Leave --bench-passes alone
+// if its recorder already requested the extended range.
+void WorldRendererElement::SetGpuTraceVisible(bool visible) {
+    if (visible == m_gpuTrace.has_value())
+        return;
+    if (visible) {
+        if (!m_imgui || !m_renderer.m_swapchain)
+            return;
+        m_ownsDetailedTimers = !m_renderer.m_swapchain->SetDetailedGpuPassTiming(true);
+        m_gpuTrace.emplace();
+    } else {
+        if (m_ownsDetailedTimers && m_renderer.m_swapchain)
+            m_renderer.m_swapchain->SetDetailedGpuPassTiming(false);
+        m_ownsDetailedTimers = false;
+        m_gpuTrace.reset();
+    }
+    std::fprintf(stderr, "[ui] GPU trace %s\n", visible ? "on" : "off");
 }
 
 void WorldRendererElement::Update(float dt) {
@@ -200,7 +271,7 @@ void WorldRendererElement::Update(float dt) {
     if (m_benchMoveSpeed > 0.0f && m_host.GetFrameBudget() > 0 && m_host.BenchMeasuring() &&
         !m_uiMode) {
         auto& cam = m_renderer.CameraPositioner();
-        cam.cameraPosition_ += cam.getForward() * (m_benchMoveSpeed * dt);
+        cam.cameraPosition_ += glm::dvec3(cam.getForward()) * double(m_benchMoveSpeed * dt);
         if (m_host.BenchFinalFrame()) {
             const auto eye = cam.getPosition();
             std::fprintf(stderr, "[bench] final eye %.3f,%.3f,%.3f\n", eye.x, eye.y, eye.z);
@@ -267,6 +338,32 @@ void WorldRendererElement::HandleShortcuts() {
 
     if (m_input.isKeyPressed(keybind::UI_TOGGLE)) {
         SetUIMode(!m_uiMode);
+    }
+    if (m_input.isKeyPressed(keybind::GPU_TRACE_TOGGLE))
+        SetGpuTraceVisible(!m_gpuTrace);
+    if (m_gpuTrace && m_input.isKeyPressed(keybind::GPU_TRACE_FREEZE)) {
+        m_gpuTrace->ToggleFreeze();
+        if (m_gpuTrace->Held()) {
+            const auto& sample = m_gpuTrace->At(m_gpuTrace->Index());
+            std::fprintf(stderr, "[ui] GPU trace frozen (ms)");
+            constexpr const char* names[] = {"frame",
+                                             "main",
+                                             "shadows",
+                                             "reflections",
+                                             "volumetrics",
+                                             "depth",
+                                             "culling",
+                                             "gi_ao",
+                                             "post",
+                                             "other"};
+            static_assert(std::size(names) == tour::profiler::GpuTrace::LaneCount);
+            for (size_t i = 0; i < sample.size(); ++i)
+                if (sample[i] >= 0)
+                    std::fprintf(stderr, " %s=%.3f", names[i], sample[i]);
+            std::fprintf(stderr, "\n");
+        } else {
+            std::fprintf(stderr, "[ui] GPU trace live\n");
+        }
     }
     // TAB: the debug panel (the right-hand sidebar) — hidden by
     // default for a clean frame; the window's close X flips the same
@@ -355,12 +452,19 @@ void WorldRendererElement::HandleShortcuts() {
     if (m_input.isKeyPressed(keybind::VRAM_VIEWER_TOGGLE)) {
         m_renderer.m_vramWindow = !m_renderer.m_vramWindow;
     }
-    // Ambient / GI source: N cycles All -> Lightmaps -> Probes ->
-    // SkyIbl -> Off -> Baked (see AmbientMode — isolation for
-    // bisection, All is the production state, Baked = All minus
-    // the sky fallback).
+    // Shift+N selects a complete profile. N changes only the GI group
+    // (the registry's gi_cycle), else falls back to cycling the ambient
+    // modes: All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
+    // (Lightmaps is retired and removed from the cycle).
     if (m_input.isKeyPressed(keybind::AMBIENT_CYCLE)) {
-        m_renderer.CycleAmbientMode();
+        const bool shift = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
+                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
+        if (shift && !m_registry.qualityCycle.empty())
+            SelectPreset(SettingsRegistry::Next(m_registry.qualityCycle, m_qualityPreset), false);
+        else if (!m_registry.giCycle.empty())
+            SelectPreset(SettingsRegistry::Next(m_registry.giCycle, m_giPreset), true);
+        else
+            m_renderer.CycleAmbientMode();
     }
     // R / F8 cycle the GI debug views of the SELECTED GI source (baked flat
     // views / DDGI probe field / screen-space probe views).
@@ -567,10 +671,15 @@ void WorldRendererElement::SetUIMode(bool ui) {
     // SDL3: relative mode captures the mouse for FPS; normal mode frees it
     // for ImGui interaction (replaces glfwSetInputMode CURSOR_DISABLED/NORMAL).
     m_host.SetRelativeMouseMode(!ui);
-    if (ui) {
-        // Center cursor for UI interaction; let ImGui take over.
-        // Don't reset camera mouse pos on mode switch to avoid jump when returning to FPS.
-    } else {
+    // SDL relative mode still forwards mouse events to the overlay.
+    if (m_imgui && ImGui::GetCurrentContext()) {
+        auto& io = ImGui::GetIO();
+        if (ui)
+            io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+        else
+            io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    }
+    if (!ui) {
         // When returning to FPS, sync positioner to the virtual cursor so
         // the first relative delta doesn't yank the camera.
         m_renderer.CameraPositioner().resetMousePosition(m_virtualMouse);

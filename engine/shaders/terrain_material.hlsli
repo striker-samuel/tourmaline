@@ -23,8 +23,6 @@ float TerrainVolcanicRock(float up, float elevation)
     return max(1.0 - smoothstep(0.55, 0.96, up), smoothstep(240.0, 1440.0, elevation));
 }
 
-static const float3 TerrainPowder = float3(0.76f, 0.83f, 0.94f);
-
 float4 TerrainGroundMaterial(float3 paint, float up, uint ecotopes, float elevation)
 {
     float3 soil;

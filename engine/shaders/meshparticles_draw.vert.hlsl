@@ -65,6 +65,12 @@ struct VSOut
     [[vk::location(4)]] float4 tangent : TANGENT;
     [[vk::location(5)]] float2 lightmapUv : TEXCOORD3;
     [[vk::location(6)]] nointerpolation uint lmChunk : TEXCOORD4;
+    // Standard per-draw debug channels (the debug FS family's contract):
+    // mesh particles have no material table row (meshMaterial 0) and no
+    // closeup dissolve (ditherCloseup 0). Emitted so the shared debug FS
+    // modules link with this VS unchanged.
+    [[vk::location(7)]] nointerpolation uint meshMaterial : TEXCOORD5;
+    [[vk::location(8)]] nointerpolation uint ditherCloseup : TEXCOORD7;
 };
 
 // The quaternion rotation matrix lives in meshparticles.hlsli
@@ -93,6 +99,8 @@ VSOut mainVS(VSIn IN)
     OUT.uv = IN.uv;
     OUT.lightmapUv = float2(0.0f, 0.0f);
     OUT.lmChunk = 0xFFFFFFFFu;
+    OUT.meshMaterial = 0u; // mesh particles have no material table row
+    OUT.ditherCloseup = 0u;
 
     float3 normal = OctDecodeNormal(IN.normalPacked);
     float4 tangent = OctDecodeTangent(IN.tangentPacked);

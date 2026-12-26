@@ -41,8 +41,14 @@
 struct PSIn
 {
 #ifdef PLACEMENT_GBUFFER
+    float4 position : SV_Position;
+    [[vk::location(2)]] float3 worldPos : TEXCOORD1;
     [[vk::location(0)]] float3 color : COLOR0;
     [[vk::location(4)]] float4 tangent : TANGENT;
+    [[vk::location(5)]] float3 cardOffset : TEXCOORD3;
+    [[vk::location(9)]] float2 alternateB : TEXCOORD8;
+    [[vk::location(10)]] float2 alternateC : TEXCOORD9;
+    [[vk::location(11)]] nointerpolation float2 split : TEXCOORD10;
 #endif
     // Location 1 = default.vert's uv (material texture coordinates — the
     // metallicRoughness tap below needs them); location 3 = the world
@@ -89,7 +95,10 @@ GbufferOutput mainPS(PSIn IN)
     float metallic = mat.params.y;
 #ifdef PLACEMENT_GBUFFER
     const bool canopy = IN.color.r < 0;
+    IN.uv = CrownSelect(IN.uv, IN.alternateB, IN.alternateC, IN.split, IN.position.xy);
     float leafMask = -1.f;
+    float crownAO = 1.f;
+    float spray = -1.f;
 #endif
     const int mrIdx = mat.tex.y;
     if (mrIdx >= 0)
@@ -99,18 +108,25 @@ GbufferOutput mainPS(PSIn IN)
         roughness *= mrSample.g;
 #ifdef PLACEMENT_GBUFFER
         if (canopy && (asuint(mat.emissiveFactor.w) & MATERIAL_VEGETATION) != 0u)
+        {
             leafMask = mrSample.a;
+            crownAO = mrSample.r;
+            spray = mrSample.b;
+        }
         else
 #endif
             metallic *= mrSample.b;
     }
     float3 n = normalize(IN.normal);
 #ifdef PLACEMENT_GBUFFER
-    if (canopy)
-        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv);
+    bool snowSolid = canopy && IN.color.g >= 2.f;
+    if (snowSolid)
+        roughness = .88f;
+    else if (canopy)
+        n = PlacementCrownNormal(mat, n, IN.tangent, IN.uv, IN.color.g < 0.f);
     else
 #endif
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         n = -n; // the lit family's back-face flip (see PSIn)
     // Layer 2 (the F0 chroma — see the header): baseColorFactor x the
     // baseColor texel (the SAME tap the lit path's base color does —
@@ -125,15 +141,23 @@ GbufferOutput mainPS(PSIn IN)
             textures[NonUniformResourceIndex((uint)baseColorIdx)];
         float4 baseTexel = baseTex.Sample(samplers[0], IN.uv);
 #ifdef PLACEMENT_GBUFFER
-        if (IN.color.r < 0 && baseTexel.a * mat.diffuse.a < mat.params.x)
+        if (canopy && !PlacementCrownCovered(mat, baseTexel.a, IN.uv, IN.color, IN.position, IN.cardOffset))
             discard;
 #endif
         f0Chroma = saturate(f0Chroma * baseTexel.rgb);
     }
 #ifdef PLACEMENT_GBUFFER
-    if (canopy)
-        f0Chroma = saturate(PlacementCrownTint(f0Chroma, IN.color.b * 2.f - 1.f,
-            leafMask < 0 ? PlacementLeafMask(f0Chroma) : leafMask));
+    if (snowSolid)
+        f0Chroma = PlacementSnowPigment(n, IN.cardOffset, IN.color.g > 3.5f);
+    else if (canopy)
+    {
+        float mask = leafMask < 0 ? PlacementLeafMask(f0Chroma) : leafMask;
+        float accent;
+        f0Chroma = saturate(PlacementCrownTint(f0Chroma, IN.color.b, mask, pc.frameUniforms, accent));
+        float snow = PlacementCrownSnow(pc.frameUniforms.Get().snowLine, IN.worldPos.y, spray < 0.f ? mask : spray,
+                                        crownAO, IN.color.g >= 0.f ? IN.cardOffset.x : 0.f, n, f0Chroma);
+        roughness = lerp(roughness, .88f, snow);
+    }
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId, canopy);
 #else
     return EncodeGbuffer(n, roughness, metallic, f0Chroma, materialId);

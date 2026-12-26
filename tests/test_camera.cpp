@@ -205,6 +205,24 @@ void TestMouseLookFramerateIndependent() {
     Check(glm::distance(f60, glm::vec3(0.0f, 0.0f, -1.0f)) > 0.05f, "camera.mouselook.turns");
 }
 
+void TestLargeWorldMotion() {
+    const glm::dvec3 eye(1.0e9 + .125, -1.0e9 - .25, 1.0e9 + .5);
+    tour::CameraPositioner_FirstPerson camera;
+    camera.lookAt(eye, eye + glm::dvec3(1, 0, 0), {0, 1, 0});
+    camera.setUpVector({0, 1, 0});
+    Check(camera.getForward().x > .9999f, "camera.large.short-target");
+    camera.movement_.forward_ = true;
+    camera.update(1.0 / 60.0, glm::vec2(0), false);
+    const auto step = camera.cameraPosition_.x - eye.x;
+    Check(step > 0 && step < 1, "camera.large.sub-metre-motion");
+    camera.reset();
+    Check(camera.cameraPosition_ == eye, "camera.large.reset-exact");
+    tour::CameraChangeTracker tracker;
+    (void)tracker.Observe({eye});
+    Check(tracker.Observe({eye + glm::dvec3(6, 0, 0)}) == tour::CameraChange::Cut,
+          "camera.large.sub-float-cut");
+}
+
 void TestResetAnchorsAtLookAt() {
     // The camera reset (App keybind::CAMERA_RESET -> positioner.reset())
     // returns to the LAST lookAt pose — every framing site (Configure
@@ -273,6 +291,33 @@ void TestCameraCutSemantics() {
           "camera.cut.explicit-request-consumed");
 }
 
+void TestFastFlightHistory() {
+    using tour::CameraChange;
+    tour::CameraPositioner_FirstPerson camera;
+    camera.setPosition({6700.0, 1270.0, -8100.0});
+    camera.setSpeed({0.f, 0.f, -900.f});
+    tour::CameraChangeTracker tracker;
+    const auto record = [&] { return tracker.Observe(camera.framePose(45.f, 0.01f)); };
+    Check(record() == CameraChange::Initial, "flight.initial");
+    const auto start = camera.cameraPosition_;
+    camera.update(0.01, {}, false);
+    Check(glm::distance(start, camera.cameraPosition_) > 5.0, "flight.exceeds-cut-distance");
+    Check(record() == CameraChange::Continuous, "flight.fast-glide-keeps-terrain-history");
+    camera.update(0.005, {}, false);
+    camera.update(0.005, {}, false);
+    Check(record() == CameraChange::Continuous, "flight.multiple-updates");
+    Check(record() == CameraChange::Continuous, "flight.repeated-record");
+    // A teleport against the direction of travel can leave a small net step.
+    camera.setPosition(camera.cameraPosition_ + glm::dvec3(0, 0, 8));
+    camera.update(0.01, {}, false);
+    Check(record() == CameraChange::Cut, "flight.teleport-during-glide");
+    camera.update(0.01, {}, false);
+    Check(record() == CameraChange::Continuous, "flight.resume-after-cut");
+    tracker.RequestCut();
+    camera.update(0.01, {}, false);
+    Check(record() == CameraChange::Cut, "flight.explicit-cut");
+}
+
 void TestPhysicalCamera() {
     tour::PhysicalCamera lens;
     Check(!lens.enabled && lens.valid(), "physical.opt-in");
@@ -308,8 +353,10 @@ int main() {
     TestMatchesInfiniteInRange();
     TestSafeLookAt();
     TestMouseLookFramerateIndependent();
+    TestLargeWorldMotion();
     TestResetAnchorsAtLookAt();
     TestCameraCutSemantics();
+    TestFastFlightHistory();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures == 0 ? 0 : 1;
 }

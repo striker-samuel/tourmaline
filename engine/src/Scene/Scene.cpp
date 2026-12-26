@@ -7,6 +7,7 @@
 // Graphics Programming with Vulkan", Packt 2022). See the third-party
 // notice in LICENSE for details.
 
+#include <Engine/Utils/staged_output.h>
 #include "Engine/Scene/scene.h"
 #include "Engine/Scene/scene_utils.h"
 #include <Engine/Memory/memory.h>
@@ -1230,10 +1231,13 @@ void saveNameRows(FILE* f,
     }
 }
 
-void saveScene(const char* fileName, const TransformHierarchy& scene) {
-    FILE* f = fopen(fileName, "wb");
+bool saveScene(const char* fileName, const TransformHierarchy& scene) {
+    if (!fileName)
+        return false;
+    tour::io::StagedOutput output(fileName);
+    FILE* f = output.File();
     if (!f)
-        return;
+        return false;
 
     // Epoch 6b: the file stays DENSE — live slots compact in ascending
     // slot order (a never-deleted scene is byte-identical to the pre-6b
@@ -1371,7 +1375,7 @@ void saveScene(const char* fileName, const TransformHierarchy& scene) {
     // bytes, all-zero when unused. Old loaders stop earlier - trailing
     // bytes ignored.
     saveFlagBytes(scene.castsVolumetricShadow);
-    fclose(f);
+    return output.Publish();
 }
 
 bool mat4IsIdentity(const glm::mat4& m) {

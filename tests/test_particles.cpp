@@ -59,7 +59,17 @@ void TestStructAbi() {
     // Push layouts (must match particles_emit/sim/draw.hlsl mirrors).
     Check(offsetof(smvk::ParticlesEmitPush, contacts) == 56, "pt.abi.emit-contacts");
     Check(smvk::ParticleEmitterStride(16) == 16 * 128 + 128 * 32, "pt.abi.flight-contacts");
-    Check(sizeof(smvk::ParticlesEmitPush) == 64, "pt.abi.emit-push-size");
+    Check(sizeof(smvk::ParticlesEmitPush) == 112 && sizeof(smvk::ParticleEmitterGpu) == 128,
+          "pt.abi.emit-push-size");
+    Check(offsetof(smvk::ParticlesEmitPush, waterLevel) == 96 &&
+              offsetof(smvk::ParticlesEmitPush, snowLine) == 100 &&
+              offsetof(smvk::ParticlesEmitPush, bumpHeight) == 104 &&
+              offsetof(smvk::ParticlesEmitPush, riverAtlas) == 108 &&
+              smvk::ParticlesEmitPush{}.riverAtlas == UINT32_MAX,
+          "pt.abi.emit-ground");
+    Check(offsetof(smvk::ParticlesEmitPush, rapids) == 72 &&
+              smvk::ParticlesEmitPush{}.rapidCount == 0,
+          "pt.abi.emit-rapids");
     Check(offsetof(smvk::ParticlesEmitPush, shoreline) == 48, "pt.abi.emit-push-contour");
     Check(offsetof(smvk::ParticlesSimPush, windLo) == 44 &&
               offsetof(smvk::ParticlesSimPush, windHi) == 60,

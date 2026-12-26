@@ -11,13 +11,11 @@
 // pushes buffer-device-addresses + dt.
 //
 // Per frame (pass order matters; the rendergraph emits the barriers):
-//   1. ParticleEmit compute (particles_emit.cs.hlsl): one thread per
-//      emitter. Each thread turns its rate*dt into an integer spawn quota
-//      using a GPU-OWNED fractional carry (emitterState buffer, persistent,
-//      never uploaded by the CPU after creation), pops quota slots from a
-//      GPU free-list stack (atomic) and initializes them (shape-cone/
-//      sphere/point spawn position, cone velocity, life, tint jitter,
-//      rotation) with a per-spawn PCG RNG.
+//   1. ParticleEmit compute (particles_emit.cs.hlsl): one group per
+//      emitter or contact. Lane zero advances the emitter's persistent
+//      fractional carry once. The group divides the spawn quota by index
+//      and initializes pool slots obtained from an atomic free list.
+//      Contacts use their own quota and leave the carry alone.
 //   2. ParticleSim compute (particles_sim.cs.hlsl): one thread per pool
 //      slot. Alive particles integrate velocity (per-emitter drag +
 //      gravityScale over the global gravity push), age, spin; dead-on-this-
@@ -53,12 +51,13 @@
 //   particles.Ensure(ctx, rg, framesInFlight, desc);   // resize-safe
 //   particles.UpdateEmitters(ctx, frame, rows, count); // ring upload
 //   auto& emit = particles.AddEmitPass(rg);
-//   emit.SetRecordingFunc(... push ParticlesEmitPush, Dispatch(maxEmitters,1,1));
+//   emit.SetRecordingFunc(... push ParticlesEmitPush, Dispatch(emitterCount + contactCount,1,1));
 //   auto& sim = particles.AddSimPass(rg);
 //   sim.SetRecordingFunc(... Dispatch(SimGroupsFor(...),1,1));
 //   auto& draw = particles.AddDrawPass(rg, hdrView, depthView, extent);
 //   Particles::AddDrawLightHints(draw, fpLightsLogical, tileCounts, tileIndices);
 
+#include <Engine/Core/Limits.h>
 #include <Engine/Memory/pool.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/vertex_layouts.h>
@@ -78,7 +77,7 @@ namespace smvk {
 
 // ---------------------------------------------------------------------------
 // GPU particle (must match HLSL ParticleGpu in particles.hlsli).
-// 64 bytes, 16-byte aligned.
+// 96 bytes, 16-byte aligned.
 //
 // posLife.w <= 0 marks the slot dead (the VS collapses it to a degenerate
 // quad and the sim pass pushes the slot back onto the free-list).
@@ -102,8 +101,10 @@ static constexpr uint32_t kParticleShape_Cone =
 static constexpr uint32_t kParticleShape_Sphere = 1; // uniform in the ball, velocity outward random
 static constexpr uint32_t kParticleShape_Point = 2;
 static constexpr uint32_t kParticleShape_Ground = 3; // XZ disc, low horizontal drift
-static constexpr uint32_t kParticleShape_Shore = 5;  // a GPU contour segment
-static constexpr uint32_t kParticleShape_Box = 4; // uniform box, cone velocity, tail.z visibility
+static constexpr uint32_t kParticleShape_Box = 4;   // uniform box, cone velocity, tail.z visibility
+static constexpr uint32_t kParticleShape_Shore = 5; // a GPU contour segment
+static constexpr uint32_t kParticleShape_Rapid = 6; // a breaking wave on a river ribbon
+static constexpr uint32_t kParticleShape_TerrainDrift = 7; // local ground plus authored lift
 static constexpr float kParticleRender_Dust =
     1.0f; // emitter tail.y  // center point, velocity cone around the axis
 
@@ -152,9 +153,9 @@ static_assert(sizeof(ParticleEmitterGpu) % 16 == 0);
 static_assert(offsetof(ParticleEmitterGpu, tail) == 112);
 
 struct ParticlesDesc {
-    uint32_t maxParticles = 65536; // must match MAX_PARTICLES (particles.hlsli)
-    uint32_t maxEmitters = 16;     // must match MAX_PARTICLE_EMITTERS
-    uint32_t simThreads = 64;      // must match the sim CS numthreads
+    uint32_t maxParticles = tour::limits::MaxParticles;
+    uint32_t maxEmitters = tour::limits::MaxParticleEmitters;
+    uint32_t simThreads = 64; // must match the sim CS numthreads
     const char* name = "particles";
 };
 
@@ -181,21 +182,36 @@ inline constexpr size_t ParticleEmitterStride(uint32_t capacity) {
            sizeof(ParticleContactGpu) * kParticleMaxContacts;
 }
 
-// Must match particles.hlsli ParticlesEmitPush (64 bytes).
+// Must match particles.hlsli ParticlesEmitPush (112 bytes).
 struct ParticlesEmitPush {
-    uint64_t emitters = 0;     // 0  flight-slice emitter params BDA
-    uint64_t emitterState = 0; // 8  GPU carry array BDA
-    uint64_t particles = 0;    // 16 pool BDA
-    uint64_t freeList = 0;     // 24 free-list stack BDA
-    uint32_t emitterCount = 0; // 32 live emitters this frame
-    uint32_t maxParticles = 0; // 36
-    float dt = 0.0f;           // 40
-    uint32_t frameSeed = 0;    // 44 RNG stream salt (monotonic frame)
-    uint64_t shoreline = 0;    // 48 contour buffer, optional
-    uint64_t contacts = 0;     // 56 packed point contacts, optional
+    uint64_t emitters = 0;            // 0  flight-slice emitter params BDA
+    uint64_t emitterState = 0;        // 8  GPU carry array BDA
+    uint64_t particles = 0;           // 16 pool BDA
+    uint64_t freeList = 0;            // 24 free-list stack BDA
+    uint32_t emitterCount = 0;        // 32 live emitters this frame
+    uint32_t maxParticles = 0;        // 36
+    float dt = 0.0f;                  // 40
+    uint32_t frameSeed = 0;           // 44 RNG stream salt (monotonic frame)
+    uint64_t shoreline = 0;           // 48 optional tour::terrain_lod::ShoreSpray address
+    uint64_t contacts = 0;            // 56 packed point contacts, optional
+    uint64_t rivers = 0;              // 64 terrain ribbon segments, optional
+    uint64_t rapids = 0;              // 72 indices into rivers, per flight
+    uint64_t ground = 0;              // 80 selected ground triangles
+    uint32_t rapidCount = 0;          // 88 length of rapids
+    float time = 0;                   // 92 same clock as the water pass
+    float waterLevel = -3.4e38f;      // 96
+    float snowLine = 0;               // 100
+    float bumpHeight = 0;             // 104
+    uint32_t riverAtlas = UINT32_MAX; // 108, optional river/lake exclusion
 };
-static_assert(sizeof(ParticlesEmitPush) == 64 && offsetof(ParticlesEmitPush, contacts) == 56 &&
-              offsetof(ParticlesEmitPush, shoreline) == 48);
+static_assert(
+    sizeof(ParticlesEmitPush) == 112 && offsetof(ParticlesEmitPush, riverAtlas) == 108 &&
+    offsetof(ParticlesEmitPush, bumpHeight) == 104 &&
+    offsetof(ParticlesEmitPush, snowLine) == 100 && offsetof(ParticlesEmitPush, waterLevel) == 96 &&
+    offsetof(ParticlesEmitPush, time) == 92 && offsetof(ParticlesEmitPush, rapidCount) == 88 &&
+    offsetof(ParticlesEmitPush, ground) == 80 && offsetof(ParticlesEmitPush, rapids) == 72 &&
+    offsetof(ParticlesEmitPush, rivers) == 64 && offsetof(ParticlesEmitPush, contacts) == 56 &&
+    offsetof(ParticlesEmitPush, shoreline) == 48);
 
 // Must match particles_sim.cs.hlsl ParticlesSimPush (64 bytes).
 struct ParticlesSimPush {
@@ -407,7 +423,8 @@ struct Particles {
                 const char* simCsPath = kParticlesSimCsPath,
                 const char* drawVsPath = kParticlesDrawVsPath,
                 const char* drawPsPath = kParticlesDrawPsPath) {
-        if (d.maxParticles == 0 || d.maxEmitters == 0)
+        if (!d.maxParticles || d.maxParticles > tour::limits::MaxParticles || !d.maxEmitters ||
+            d.maxEmitters > tour::limits::MaxParticleEmitters)
             return false;
         if (frames == 0)
             return false;
@@ -570,10 +587,10 @@ struct Particles {
 
     // ---- Pass shells (caller sets the recording func) ----
 
-    // Emit: one [1,1,1] thread group per emitter. Reads the flight-slice
+    // Emit: one group per emitter or contact. Reads the flight-slice
     // emitter rows + the persistent carry; writes the carry, pops/initializes
     // pool slots. Caller binds emitProgram, pushes ParticlesEmitPush and
-    // dispatches (maxEmitters, 1, 1).
+    // dispatches (emitterCount + contactCount, 1, 1).
     RenderPass& AddEmitPass(RenderGraph& rg, const char* name = "ParticlesEmit") const {
         assert(Valid());
         RenderPass& pass = rg.AddComputePass(name);

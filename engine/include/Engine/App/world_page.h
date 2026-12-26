@@ -18,6 +18,7 @@
 #include <Engine/Memory/pool.h>
 #include <Engine/Memory/string_view.h>
 #include <Engine/Memory/uri_map.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/Renderer/geometry_upload.h>
 #include <Engine/Renderer/gpu_scene_hlod_recipe.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
@@ -435,6 +436,8 @@ struct WorldPage {
     // semantic otherwise: resolve folds it into the merged scene like
     // any other cluster.
     bool isDynamic = false;
+    // Empty for legacy paks and partitioned pages sharing one lighting field.
+    std::string independentWorldStem;
     // STABLE FOLD ID (assigned once by World::RegisterPage, monotonic,
     // never reused, never shifted by page add/remove): the incremental
     // merge's stable discriminator for the material-dedup key + the
@@ -544,6 +547,24 @@ struct WorldPage {
     void RegisterImpostorProxy(WorldPageStaticMeshHandle base, WorldPageStaticMeshHandle proxy);
     const tour::ImpostorProxy* GetImpostorProxy(WorldPageStaticMeshHandle base) const;
 
+    // A mesh slot can be reused after streaming eviction. Cache only
+    // verified canopy prefixes and require the complete handle on lookup.
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                              const smvk::StaticGeometrySource& src,
+                              std::span<const uint8_t> payload,
+                              uint64_t payloadOffset = 0);
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh, const MeshData& upload);
+    void RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                              std::span<const PackedVertexShading> shading,
+                              std::span<const uint32_t> indices);
+    [[nodiscard]] CanopyIndexRanges CanopyRanges(WorldPageStaticMeshHandle mesh) const {
+        const auto it = canopyRanges_.find(mesh.index());
+        if (it == canopyRanges_.end() || it->second.first != mesh.gen() ||
+            staticMeshes.getHandle(mesh.index()) != mesh)
+            return {};
+        return it->second.second;
+    }
+
     // Enumerates registered texture URIs for serialization
     // ({uri, RHI handle} pairs, sorted by uri for deterministic paks).
     std::vector<std::pair<smvk::StringViewT, smvk::TextureHandle>> ListTextureUris() const;
@@ -605,6 +626,8 @@ struct WorldPage {
         // handle EvictMeshLod destroys. The record's payload fields are
         // MOVED OUT on promote and MOVED BACK on evict.
         WorldPageStaticMeshHandle promotedHandle{};
+        // Inspect the actual bytes at promotion, including pager replacements.
+        bool checkCanopy = false;
     };
     // Park a sibling as deferred (the deserializer's streaming path).
     // Returns the accounted payload bytes (the load census).
@@ -686,7 +709,13 @@ struct WorldPage {
     // contract the forward map always had: a destroyed handle's
     // reverse row is unreachable garbage until the WorldPage dies
     // with its arena).
-    std::vector<std::pair<WorldPageStaticMeshHandle, smvk::StringViewT>> meshUriLedger_;
+    // Mesh reverse lookup is an O(1) hash map instead of a ledger: GetMeshUri
+    // sits on the render hot path (per-mesh material/texture resolution), so
+    // the append-only vector's linear scan was a real cost. operator[] keeps
+    // the same latest-wins semantics as the newest-first ledger walk (a
+    // handle re-registered under a new uri reports its latest one), and the
+    // entries are never pruned, matching the old liveness contract.
+    std::unordered_map<uint64_t, smvk::StringViewT> meshUriByHandle_;
     std::vector<std::pair<WorldPageMaterialHandle, smvk::StringViewT>> materialUriLedger_;
     std::vector<std::pair<WorldPageLightHandle, smvk::StringViewT>> lightUriLedger_;
     std::vector<std::pair<WorldPageCameraHandle, smvk::StringViewT>> cameraUriLedger_;
@@ -706,6 +735,8 @@ struct WorldPage {
     // Per-cluster static mesh allocations keyed by the local staticMeshes
     // pool index (pool indices are only unique within one WorldPage).
     std::unordered_map<uint32_t, smvk::StaticMeshAllocation*> meshAllocations_;
+    std::unordered_map<uint32_t, std::pair<uint32_t, CanopyIndexRanges>> canopyRanges_;
+    void StoreCanopyRanges(WorldPageStaticMeshHandle mesh, CanopyIndexRanges ranges);
     // Geometry-LOD streaming: deferred siblings by uri (see the
     // public block). Linear scan - the promote path touches one per
     // demand miss, the census counts them once.

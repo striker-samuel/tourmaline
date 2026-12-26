@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-// Optional DoubleFloat transport helpers for a future GPU scene.
-// Mirror: Engine/Core/double_float.h. This header is NOT wired into the
-// existing GfxDraw/model or culling shaders; no renderer behavior changes.
-//
+// Shared by GPU Scene (culling, raster and motion), terrain and placement.
+// Mirror: Engine/Core/double_float.h.
 // high/low encode an absolute double-precision world position as two
 // float32 terms. 2x float4 guarantees a simple 32-byte CPU/GPU stride.
-// .w is unused, zero-filled padding (not part of the position).
+// Only xyz carry position. Raster origins reuse high.w for wind time.
 // GPU_STRUCT_NAME(DoubleFloat3)
 struct DoubleFloat3 {
     float4 high;
@@ -22,7 +20,17 @@ struct DoubleFloat3 {
 float3 DoubleFloatRelative(DoubleFloat3 world, DoubleFloat3 origin) {
     precise float3 hi = world.high.xyz - origin.high.xyz;
     precise float3 lo = world.low.xyz - origin.low.xyz;
-    return hi + lo;
+    precise float3 relative = hi + lo;
+    return relative;
+}
+
+// A float world anchor with a separate local offset. Subtract the split
+// eye before adding the offset so the vertex never rounds to the world grid.
+float3 CameraRelativePoint(float3 anchor, float3 local, float3 eyeHigh, float3 eyeLow) {
+    precise float3 hi = anchor - eyeHigh;
+    precise float3 lo = local - eyeLow;
+    precise float3 relative = hi + lo;
+    return relative;
 }
 
 // Affine local point -> render-relative position. The 3x3 basis contains

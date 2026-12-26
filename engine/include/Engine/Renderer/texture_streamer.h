@@ -63,6 +63,30 @@ class ResourceManager; // the RHI upload context (fwd-decl: RHI-owned)
 
 namespace tour {
 
+// A stream of coarse requests still counts as activity, but it must not
+// pin the sharpest mip visited since launch. Keep only the recent peak.
+// Subtraction in uint32_t also handles wrap of the renderer frame index.
+struct TextureMipDemand {
+    uint32_t desiredBase = 0;
+    uint32_t lastRequestFrame = 0;
+    uint32_t lastSharpFrame = 0;
+    bool everRequested = false;
+
+    void Request(uint32_t mip, uint32_t frame, uint32_t cooldown) {
+        if (!everRequested || mip <= desiredBase || frame - lastSharpFrame > cooldown) {
+            desiredBase = mip;
+            lastSharpFrame = frame;
+        }
+        everRequested = true;
+        lastRequestFrame = frame;
+    }
+
+    void Decay(uint32_t frame, uint32_t cooldown, uint32_t floor) {
+        if (!everRequested || frame - lastRequestFrame > cooldown)
+            desiredBase = floor;
+    }
+};
+
 struct TextureStreamerConfig {
     uint64_t budgetBytes = config::RuntimeConfig{}.TextureWorkingSet(); // logical mip budget
     uint32_t minResidentMips = 2; // floor: always keep >= N tail mips (tiny textures stay full)
@@ -327,10 +351,8 @@ class TextureStreamer {
         uint32_t baseHeight = 1;
         MipTails tails;
         uint32_t residentBase = 0;
-        uint32_t desiredBase = 0; // min demand since last Update
-        uint32_t lastRequestFrame = 0;
+        TextureMipDemand demand;
         uint32_t lastChangeFrame = 0;
-        bool everRequested = false;
         bool opacityInput = false;
         uint32_t allocationFailureFrame = 0;
         bool allocationBlocked = false;

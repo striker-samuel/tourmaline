@@ -53,6 +53,7 @@
 // --dump-manifest reads the data back through ::tour::PakReader and prints it to
 // stdout, so the report cannot drift from the written bytes.
 
+#include <Engine/Utils/staged_output.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -82,6 +83,7 @@
 
 #include "pak_tool.h"
 #include "terrain_cook.h"
+#include <Engine/App/SettingsRegistry.h>
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/audiograph.h>
@@ -105,6 +107,7 @@
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Scene/scene.h>
+#include <Engine/Scene/skybox_asset.h>
 #include <Engine/Utils/shader_library.h> // DetectBytecode (the --shaders pack gate)
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -136,6 +139,7 @@ struct Args {
     // right after import, before collapse/LOD/bake/serialize. CLI flags
     // win over tour cook defaults (tracked via explicitSet).
     std::string tour;
+    std::vector<WorldInput> worlds; // independent scenes, mutually exclusive with tour
     std::string mapFile;
     std::unordered_set<std::string> explicitSet;
     bool meshopt = true;
@@ -358,7 +362,7 @@ std::vector<uint8_t> ReadLooseBakeFile(const std::string& contentDir, const std:
 }
 
 // Only accept files listed by the GPU baker. Rebase its flat filenames
-// to the same gi/<pak-stem>.* keys the runtime world loader uses.
+// to gi/<stem>.* using the independent world ID or the legacy pak stem.
 bool StageDdgiPages(const std::string& dir,
                     const std::string& stem,
                     std::vector<std::pair<std::string, std::vector<uint8_t>>>& blobs) {
@@ -376,8 +380,11 @@ bool StageDdgiPages(const std::string& dir,
         constexpr std::string_view suffix = ".ddgipage";
         // Three signed int32 coordinates and two separators. Never use a
         // directory component from the manifest, even for a missing page.
-        if (name.size() > 3 * 11 + 2 + suffix.size() || !name.ends_with(suffix) ||
-            name.find_first_not_of("-0123456789_") != name.size() - suffix.size() ||
+        std::string_view cell(name);
+        if (cell.starts_with("c1_"))
+            cell.remove_prefix(3);
+        if (cell.size() > 3 * 11 + 2 + suffix.size() || !cell.ends_with(suffix) ||
+            cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size() ||
             !seen.insert(name).second || seen.size() > smvk::ddgi::kDdgiMaxBakedPages ||
             fs::is_symlink(fs::path(dir) / name, ec) || ec) {
             tool::err() << "Invalid or duplicate DDGI page name '" << name << "'\n";
@@ -490,6 +497,17 @@ bool ParseArgs(int argc, char** argv, Args& out) {
         if (a == "--out-pak") {
             if (!need(out.outPak))
                 return false;
+        } else if (a == "--world") {
+            WorldInput world;
+            if (!need(world.name) || !need(world.tour))
+                return false;
+            out.worlds.push_back(std::move(world));
+        } else if (a == "--world-ddgi") {
+            if (out.worlds.empty() || !out.worlds.back().ddgiPages.empty() ||
+                !need(out.worlds.back().ddgiPages)) {
+                tool::err() << "Use --world-ddgi <dir> once after its --world <name> <tour>\n";
+                return false;
+            }
         } else if (a == "--tour") {
             if (!need(out.tour))
                 return false;
@@ -683,7 +701,7 @@ bool ParseArgs(int argc, char** argv, Args& out) {
         out.inVfsList.assign(positional.begin() + 1, positional.end());
         out.inVfs = out.inVfsList.front();
     }
-    if (out.inVfsList.empty() && out.tour.empty() && out.terrainDir.empty() &&
+    if (out.inVfsList.empty() && out.tour.empty() && out.worlds.empty() && out.terrainDir.empty() &&
         out.contentSet.empty() && out.shaderDir.empty() && out.shaderList.empty() &&
         out.mapFile.empty()) {
         tool::err() << "Required: at least one artifact .geometry (or --tour"
@@ -726,6 +744,7 @@ void Usage() {
                 << "           --sun-color 1,0.95,0.9]\n"
                 << "          [--gi-probe <name> ...] [--compress on|off]\n"
                 << "          [--ddgi-pages <GPU bake directory>]\n"
+                << "          [--world <name> <tour> [--world-ddgi <dir>]]...\n"
                 << "          [--lz4-accel 1]\n"
                 << "          [--terrain <terrain_src dir>]\n"
                 << "          [--shaders <compiled .spv dir>] (SHADER PACK:"
@@ -1665,6 +1684,25 @@ int Run(const PakArgs& c) {
     args.inVfsList = c.inVfsList;
     args.inVfs = c.inVfs;
     args.tour = c.tour;
+    args.worlds = c.worlds;
+    const bool independent = !args.worlds.empty();
+    if (independent) {
+        if (!c.tour.empty() || !c.inVfsList.empty() || !c.ddgiPages.empty() ||
+            !c.levelName.empty() || !c.mapFile.empty() || !c.terrainDir.empty()) {
+            tool::err() << "Independent worlds require separate --world inputs with optional "
+                           "--world-ddgi directories, without shared geometry, map or terrain\n";
+            return 1;
+        }
+        std::set<uint64_t> ids;
+        for (const auto& world : args.worlds) {
+            if (world.name.empty() || world.tour.empty() ||
+                !ids.insert(tour::SceneWorldId(world.name)).second) {
+                tool::err() << "Empty or duplicate world: " << world.name << "\n";
+                return 1;
+            }
+        }
+        args.tour = args.worlds.front().tour; // shared export defaults and mode selection
+    }
     args.mapFile = c.mapFile;
     args.registryDir = c.registryDir;
     args.outPak = c.outPak;
@@ -1717,29 +1755,21 @@ int Run(const PakArgs& c) {
         if (!args.shaderList.empty() && !PackShaderList(args.shaderList, writer))
             return 1;
         const std::vector<uint8_t> pak = writer.Finalize();
-        {
-            std::filesystem::path out(args.outPak);
-            std::error_code ec;
+        const std::filesystem::path out(args.outPak);
+        std::error_code ec;
+        if (!out.parent_path().empty())
             std::filesystem::create_directories(out.parent_path(), ec);
-            FILE* f = std::fopen(out.string().c_str(), "wb");
-            if (!f) {
-                tool::err() << "Cannot open output: " << args.outPak << std::endl;
-                return 1;
-            }
-            std::fwrite(pak.data(), 1, pak.size(), f);
-            std::fclose(f);
+        tour::io::StagedOutput output(out);
+        if (ec || pak.empty() || !output.Write(pak.data(), pak.size()) || !output.Close()) {
+            tool::err() << "Cannot write shader pak: " << args.outPak << std::endl;
+            return 1;
         }
-        tool::out() << "Packed " << writer.EntryCount()
-                    << " shader"
-                       " blob(s) ("
-                    << pak.size() << " B, compressed=" << writer.CompressedEntryCount() << ") -> "
-                    << args.outPak << "\n";
         // The self-check: re-open through the production reader (the
         // same CRC/TOC gate every runtime open runs). File-backed: read
         // only the header + footer + TOC, never the whole image.
         if (args.verify) {
             std::string verr;
-            auto reader = tour::PakReader::OpenFile(args.outPak, verr);
+            auto reader = tour::PakReader::OpenFile(output.Path().string(), verr);
             if (!reader) {
                 tool::err() << "Verify: ::tour::PakReader rejected: " << verr << std::endl;
                 return 1;
@@ -1748,6 +1778,15 @@ int Run(const PakArgs& c) {
                         << reader->BlobsOfKind(tour::PakAssetKind::Shader).size()
                         << " shader blob(s) read back OK\n";
         }
+        if (!output.Publish()) {
+            tool::err() << "Cannot publish shader pak: " << args.outPak << std::endl;
+            return 1;
+        }
+        tool::out() << "Packed " << writer.EntryCount()
+                    << " shader"
+                       " blob(s) ("
+                    << pak.size() << " B, compressed=" << writer.CompressedEntryCount() << ") -> "
+                    << args.outPak << "\n";
         return 0;
     }
 
@@ -1929,236 +1968,246 @@ int Run(const PakArgs& c) {
     // reference machinery builds the whole scene.
     std::vector<std::unique_ptr<tour::WorldPage>> scenePages;
     std::vector<std::string> sceneNames;
-    tour::Doc tour;
-    bool haveTour = false;
+    // A partitioned legacy tour owns all its pages. Independent worlds each
+    // own exactly one scene and one definition, in command-line order.
+    std::vector<tour::Doc> definitions(independent ? args.worlds.size() : 1);
 
     if (!args.tour.empty()) {
-        // Load tour: the DEFINITION (root reference = the source glTF,
-        // other references inline beneath it, commands replay on top).
-        std::string terr;
-        std::vector<std::string> twarn;
-        if (!tour::LoadTour(args.tour, tour, terr, &twarn)) {
-            tool::err() << "Tour load failed: " << terr << std::endl;
-            return 1;
-        }
-        haveTour = true;
-        for (auto& w : twarn)
-            tool::err() << "Tour warning: " << w << std::endl;
-        // PAK POLICY — NO NESTED SCENES: a reference whose source names
-        // another .tour scene is the editor's prefab-authoring pattern
-        // (bound at import, inlined by ApplySceneReferences). A pak
-        // cooks ONE flat scene and must never silently flatten a scene
-        // graph the author never sees flattened — duplicate the model
-        // artifact instead (the `source -n <p> -p "<.geometry>"` verb,
-        // or the recipe resolver rejects the plan first). Root and
-        // non-root references are both covered: a .tour root means the
-        // scene IS another scene, the same nesting one step up.
-        for (const auto& ref : tour.references) {
-            std::string src = ref.source;
-            for (char& c : src)
-                c = char(std::tolower(static_cast<unsigned char>(c)));
-            if (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0) {
-                tool::err() << "Tour rejected: "
-                            << (ref.root ? "the ROOT reference" : "reference '" + ref.name + "'")
-                            << " names another scene ('" << ref.source
-                            << "') — paks cook ONE flat scene;"
-                               " reference the model artifact (.geometry)"
-                               " directly"
-                            << std::endl;
+        for (size_t wi = 0; wi < definitions.size(); ++wi) {
+            auto& tour = definitions[wi];
+            const auto& file = independent ? args.worlds[wi].tour : args.tour;
+            // Load tour: the DEFINITION (root reference = the source glTF,
+            // other references inline beneath it, commands replay on top).
+            std::string terr;
+            std::vector<std::string> twarn;
+            if (!tour::LoadTour(file, tour, terr, &twarn)) {
+                tool::err() << "Tour load failed: " << terr << std::endl;
                 return 1;
             }
-        }
-        // The tour's root reference doubles as the artifact identity when
-        // the positional list is empty (the "Cooked <identity> -> ..." log
-        // + BakeStems: bake logicals key on the SCENE stem, so
-        // scene-keyed bake files survive differently-named out paks).
-        if (args.inVfs.empty() && !tour.references.empty())
-            args.inVfs = tour.references[0].source;
-        // Export settings (the cook-block REPLACEMENT): the scene's
-        // exportSettings NODE. Read straight off the doc's command list
-        // (ExportSettingsFromDoc) — the merge must land before the
-        // definition build below; the replay consumes the SAME lines, so
-        // the results agree by construction. Only the pak-relevant
-        // fields merge here (meshopt/autoKtx); CLI flags win.
-        {
-            ::tour::SceneExportSettings es{};
-            std::string esWarn;
-            const bool haveEs = tour::ExportSettingsFromDoc(tour, es, &esWarn);
-            if (haveEs) {
-                auto use = [&](const char* key, auto& dst, auto val) {
-                    if (!args.explicitSet.contains(key)) {
-                        dst = val;
-                        tool::out() << "Tour cook default: " << key << "\n";
+            for (auto& w : twarn)
+                tool::err() << "Tour warning: " << w << std::endl;
+            // PAK POLICY — NO NESTED SCENES: a reference whose source names
+            // another .tour scene is the editor's prefab-authoring pattern
+            // (bound at import, inlined by ApplySceneReferences). A pak
+            // cooks ONE flat scene and must never silently flatten a scene
+            // graph the author never sees flattened — duplicate the model
+            // artifact instead (the `source -n <p> -p "<.geometry>"` verb,
+            // or the recipe resolver rejects the plan first). Root and
+            // non-root references are both covered: a .tour root means the
+            // scene IS another scene, the same nesting one step up.
+            for (const auto& ref : tour.references) {
+                std::string src = ref.source;
+                for (char& c : src)
+                    c = char(std::tolower(static_cast<unsigned char>(c)));
+                if (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0) {
+                    tool::err() << "Tour rejected: "
+                                << (ref.root ? "the ROOT reference" : "reference '" + ref.name + "'")
+                                << " names another scene ('" << ref.source
+                                << "') — paks cook ONE flat scene;"
+                                   " reference the model artifact (.geometry)"
+                                   " directly"
+                                << std::endl;
+                    return 1;
+                }
+            }
+            // The tour's root reference doubles as the artifact identity when
+            // the positional list is empty (the "Cooked <identity> -> ..." log
+            // + BakeStems: bake logicals key on the SCENE stem, so
+            // scene-keyed bake files survive differently-named out paks).
+            if (args.inVfs.empty() && !tour.references.empty())
+                args.inVfs = tour.references[0].source;
+            // Export settings (the cook-block REPLACEMENT): the scene's
+            // exportSettings NODE. Read straight off the doc's command list
+            // (ExportSettingsFromDoc) — the merge must land before the
+            // definition build below; the replay consumes the SAME lines, so
+            // the results agree by construction. Only the pak-relevant
+            // fields merge here (meshopt/autoKtx); CLI flags win.
+            if (wi == 0) {
+                ::tour::SceneExportSettings es{};
+                std::string esWarn;
+                const bool haveEs = tour::ExportSettingsFromDoc(tour, es, &esWarn);
+                if (haveEs) {
+                    auto use = [&](const char* key, auto& dst, auto val) {
+                        if (!args.explicitSet.contains(key)) {
+                            dst = val;
+                            tool::out() << "Tour cook default: " << key << "\n";
+                        }
+                    };
+                    use("meshopt", args.meshopt, es.meshopt);
+                    use("autoKtx", args.autoKtx, es.autoKtx);
+                }
+                if (!esWarn.empty())
+                    tool::err() << "Tour exportSettings: " << esWarn << std::endl;
+                // ignoreVfs: CLI pin wins; else the node's default (-1 unset).
+                // On = the loose VFS bake-file discovery below stays OFF (the
+                // minimal-pak switch — everything else embeds by path).
+                if (args.ignoreVfs < 0)
+                    args.ignoreVfs = es.ignoreVfs ? 1 : 0;
+                // NOTE: no sun/sky keys — the env blocks (env.default.* /
+                // env.n.*, applied by ApplyTourToCluster into the cluster
+                // scene) are the sun/sky of record for every stage (see
+                // EnvForBake).
+            }
+            // DEFINITION BUILD — identical to the editor: empty scene root,
+            // then the reference bind (root reference #0 imports the source
+            // glTF under the scene root; the rest inline beneath it), then
+            // the command replay. HOST-path resolution (vfs = nullptr) so
+            // absolute and CWD-relative sources resolve exactly like the
+            // editor session that authored the tour (the cooker inherits
+            // the editor's working directory).
+            {
+                auto cluster = std::make_unique<tour::WorldPage>(nullptr);
+                cluster->SetOfflineMode(true);
+                // Names are authoring-only and absent from pak blobs. Only omit
+                // them for name-independent tours: commands/overrides can use
+                // names for verification, renaming or regex addressing.
+                cluster->m_hierarchy.namesStripped = tour.commands.empty() && tour.overrides.empty();
+                cluster->m_hierarchy.skipGpuSceneChangeJournal = true;
+                addNode(cluster->m_hierarchy, -1, 0); // empty scene root
+                // Partitioned-family part clusters (P1): appended beside the main
+                // cluster and serialized as additional scene blobs.
+                std::vector<std::unique_ptr<tour::WorldPage>> partPages;
+                std::vector<std::string> partNames;
+                const auto referenceBindStart = std::chrono::steady_clock::now();
+                if (!tour.references.empty()) {
+                    const std::string ownerBase = smvk::vfs::BaseDir(tour.references[0].source);
+                    const size_t applied =
+                        ApplySceneReferences(*cluster,
+                                             tour,
+                                             ownerBase,
+                                             nullptr,
+                                             nullptr,
+                                             nullptr /* HOST bind — editor parity */,
+                                             opt,
+                                             importMeshletCfg,
+                                             0,
+                                             nullptr,
+                                             nullptr,
+                                             nullptr,
+                                             args.autoKtx,
+                                             tour.fileNodes.empty() ? nullptr : &tour.fileNodes,
+                                             artifactCache,
+                                             nullptr,
+                                             nullptr,
+                                             /*contentRoot=*/args.contentDir,
+                                             &partPages,
+                                             &partNames);
+                    tool::out() << "Definition: bound " << applied << " reference subtree(s) ("
+                                << tour.references.size() << " top-level, " << partPages.size()
+                                << " partitioned part cluster(s))\n";
+                }
+                const auto referenceBindEnd = std::chrono::steady_clock::now();
+                tool::out()
+                    << "[CookProfile] reference bind "
+                    << std::chrono::duration<double>(referenceBindEnd - referenceBindStart).count()
+                    << "s\n";
+                // Texture-asset POOL imports (ordered; see the tour's
+                // textureAsset records): replayed BEFORE the material records
+                // (a material tex ref or a light cookie naming a .texture must
+                // find its pool entry — the shared ImportTextureAssetToCluster,
+                // cook mode: no GPU). A failed import FAILS the cook loudly
+                // (the cookie would otherwise resolve empty and cook a
+                // wrong-texture pak).
+                for (const auto& ta : tour.textureAssets) {
+                    // Resolve: project-relative records against --content-dir
+                    // FIRST (same convention as materialAsset records), then
+                    // as-is for absolute/out-of-project records.
+                    namespace fs = std::filesystem;
+                    fs::path hp;
+                    std::error_code ec;
+                    if (!args.contentDir.empty())
+                        hp = fs::path(args.contentDir) / ta.path;
+                    if (hp.empty() || !fs::exists(hp, ec))
+                        hp = fs::path(ta.path);
+                    if (!fs::exists(hp, ec)) {
+                        tool::err() << "Tour textureAsset not found: '" << ta.path
+                                    << "' (under --content-dir '" << args.contentDir
+                                    << "', then as-is)\n";
+                        return 1;
                     }
-                };
-                use("meshopt", args.meshopt, es.meshopt);
-                use("autoKtx", args.autoKtx, es.autoKtx);
-            }
-            if (!esWarn.empty())
-                tool::err() << "Tour exportSettings: " << esWarn << std::endl;
-            // ignoreVfs: CLI pin wins; else the node's default (-1 unset).
-            // On = the loose VFS bake-file discovery below stays OFF (the
-            // minimal-pak switch — everything else embeds by path).
-            if (args.ignoreVfs < 0)
-                args.ignoreVfs = es.ignoreVfs ? 1 : 0;
-            // NOTE: no sun/sky keys — the env blocks (env.default.* /
-            // env.n.*, applied by ApplyTourToCluster into the cluster
-            // scene) are the sun/sky of record for every stage (see
-            // EnvForBake).
-        }
-        // DEFINITION BUILD — identical to the editor: empty scene root,
-        // then the reference bind (root reference #0 imports the source
-        // glTF under the scene root; the rest inline beneath it), then
-        // the command replay. HOST-path resolution (vfs = nullptr) so
-        // absolute and CWD-relative sources resolve exactly like the
-        // editor session that authored the tour (the cooker inherits
-        // the editor's working directory).
-        {
-            auto cluster = std::make_unique<tour::WorldPage>(nullptr);
-            cluster->SetOfflineMode(true);
-            // Names are authoring-only and absent from pak blobs. Only omit
-            // them for name-independent tours: commands/overrides can use
-            // names for verification, renaming or regex addressing.
-            cluster->m_hierarchy.namesStripped = tour.commands.empty() && tour.overrides.empty();
-            cluster->m_hierarchy.skipGpuSceneChangeJournal = true;
-            addNode(cluster->m_hierarchy, -1, 0); // empty scene root
-            // Partitioned-family part clusters (P1): appended beside the main
-            // cluster and serialized as additional scene blobs.
-            std::vector<std::unique_ptr<tour::WorldPage>> partPages;
-            std::vector<std::string> partNames;
-            const auto referenceBindStart = std::chrono::steady_clock::now();
-            if (!tour.references.empty()) {
-                const std::string ownerBase = smvk::vfs::BaseDir(tour.references[0].source);
-                const size_t applied =
-                    ApplySceneReferences(*cluster,
-                                         tour,
-                                         ownerBase,
-                                         nullptr,
-                                         nullptr,
-                                         nullptr /* HOST bind — editor parity */,
-                                         opt,
-                                         importMeshletCfg,
-                                         0,
-                                         nullptr,
-                                         nullptr,
-                                         nullptr,
-                                         args.autoKtx,
-                                         tour.fileNodes.empty() ? nullptr : &tour.fileNodes,
-                                         artifactCache,
-                                         nullptr,
-                                         nullptr,
-                                         /*contentRoot=*/args.contentDir,
-                                         &partPages,
-                                         &partNames);
-                tool::out() << "Definition: bound " << applied << " reference subtree(s) ("
-                            << tour.references.size() << " top-level, " << partPages.size()
-                            << " partitioned part cluster(s))\n";
-            }
-            const auto referenceBindEnd = std::chrono::steady_clock::now();
-            tool::out()
-                << "[CookProfile] reference bind "
-                << std::chrono::duration<double>(referenceBindEnd - referenceBindStart).count()
-                << "s\n";
-            // Texture-asset POOL imports (ordered; see the tour's
-            // textureAsset records): replayed BEFORE the material records
-            // (a material tex ref or a light cookie naming a .texture must
-            // find its pool entry — the shared ImportTextureAssetToCluster,
-            // cook mode: no GPU). A failed import FAILS the cook loudly
-            // (the cookie would otherwise resolve empty and cook a
-            // wrong-texture pak).
-            for (const auto& ta : tour.textureAssets) {
-                // Resolve: project-relative records against --content-dir
-                // FIRST (same convention as materialAsset records), then
-                // as-is for absolute/out-of-project records.
-                namespace fs = std::filesystem;
-                fs::path hp;
-                std::error_code ec;
-                if (!args.contentDir.empty())
-                    hp = fs::path(args.contentDir) / ta.path;
-                if (hp.empty() || !fs::exists(hp, ec))
-                    hp = fs::path(ta.path);
-                if (!fs::exists(hp, ec)) {
-                    tool::err() << "Tour textureAsset not found: '" << ta.path
-                                << "' (under --content-dir '" << args.contentDir
-                                << "', then as-is)\n";
+                    std::string imErr;
+                    if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr)
+                            .empty()) {
+                        tool::err() << "Tour textureAsset import failed: '" << ta.path << "': " << imErr
+                                    << "\n";
+                        return 1;
+                    }
+                }
+                if (!tour.textureAssets.empty())
+                    tool::out() << "Definition: imported " << tour.textureAssets.size()
+                                << " texture asset(s)\n";
+                // ::tour::Material-asset POOL imports (ordered; see the tour's
+                // materialAsset records): the editor session minted these into
+                // the cluster pool beyond the reference-bound materials, and the
+                // tour's assignMaterial/-m indices were recorded against that
+                // pool — replay the records in order (the record order IS the
+                // pool order) so the indices resolve exactly as authored. The
+                // shared import is the same path the editor ran
+                // (ImportMaterialAssetToCluster, cook mode: no GPU). A failed
+                // import shifts every later index — FAIL the cook loudly
+                // instead of cooking a wrong-material pak.
+                for (const auto& ma : tour.materialAssets) {
+                    if (ma.editorDefault) {
+                        smvk::assets::EnsureClusterDefaultMaterial(*cluster);
+                        continue;
+                    }
+                    // Resolve: project-relative records against --content-dir
+                    // FIRST (the record's in-project convention — as-is/CWD would
+                    // hit the BUNDLED content tree over the project for same-named
+                    // sources), then as-is for absolute/out-of-project records.
+                    namespace fs = std::filesystem;
+                    fs::path hp;
+                    std::error_code ec;
+                    if (!args.contentDir.empty())
+                        hp = fs::path(args.contentDir) / ma.path;
+                    if (hp.empty() || !fs::exists(hp, ec))
+                        hp = fs::path(ma.path);
+                    if (!fs::exists(hp, ec)) {
+                        tool::err() << "Tour materialAsset not found: '" << ma.path
+                                    << "' (under --content-dir '" << args.contentDir
+                                    << "', then as-is)\n";
+                        return 1;
+                    }
+                    std::string imErr;
+                    if (smvk::assets::ImportMaterialAssetToCluster(*cluster, hp, nullptr, imErr)
+                            .empty()) {
+                        tool::err() << "Tour materialAsset import failed: '" << ma.path
+                                    << "': " << imErr << "\n";
+                        return 1;
+                    }
+                }
+                if (!tour.materialAssets.empty())
+                    tool::out() << "Definition: imported " << tour.materialAssets.size()
+                                << " material asset(s)\n";
+                std::vector<std::string> rwarn;
+                std::string rerr;
+                const auto replayStart = std::chrono::steady_clock::now();
+                if (!tour::ApplyTourToCluster(*cluster, tour, &rwarn, &rerr)) {
+                    tool::err() << "Tour replay failed: " << rerr << std::endl;
                     return 1;
                 }
-                std::string imErr;
-                if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr)
-                        .empty()) {
-                    tool::err() << "Tour textureAsset import failed: '" << ta.path << "': " << imErr
-                                << "\n";
+                tool::out() << "[CookProfile] tour replay "
+                            << std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                             replayStart)
+                                   .count()
+                            << "s\n";
+                for (auto& w : rwarn)
+                    tool::err() << "Tour replay warning: " << w << std::endl;
+                tool::out() << "Tour replayed: " << tour.commands.size() << " commands from "
+                            << file << "\n";
+                if (independent && !partPages.empty()) {
+                    tool::err() << "Partitioned families require a separate pak: " << file << "\n";
                     return 1;
                 }
-            }
-            if (!tour.textureAssets.empty())
-                tool::out() << "Definition: imported " << tour.textureAssets.size()
-                            << " texture asset(s)\n";
-            // ::tour::Material-asset POOL imports (ordered; see the tour's
-            // materialAsset records): the editor session minted these into
-            // the cluster pool beyond the reference-bound materials, and the
-            // tour's assignMaterial/-m indices were recorded against that
-            // pool — replay the records in order (the record order IS the
-            // pool order) so the indices resolve exactly as authored. The
-            // shared import is the same path the editor ran
-            // (ImportMaterialAssetToCluster, cook mode: no GPU). A failed
-            // import shifts every later index — FAIL the cook loudly
-            // instead of cooking a wrong-material pak.
-            for (const auto& ma : tour.materialAssets) {
-                if (ma.editorDefault) {
-                    smvk::assets::EnsureClusterDefaultMaterial(*cluster);
-                    continue;
+                sceneNames.push_back(independent ? args.worlds[wi].name : "scene");
+                if (independent)
+                    cluster->independentWorldStem = tour::SceneBakeStem(sceneNames.back());
+                scenePages.push_back(std::move(cluster));
+                for (size_t pi = 0; pi < partPages.size(); ++pi) {
+                    sceneNames.push_back(pi < partNames.size() ? partNames[pi]
+                                                               : ("scene_part" + std::to_string(pi)));
+                    scenePages.push_back(std::move(partPages[pi]));
                 }
-                // Resolve: project-relative records against --content-dir
-                // FIRST (the record's in-project convention — as-is/CWD would
-                // hit the BUNDLED content tree over the project for same-named
-                // sources), then as-is for absolute/out-of-project records.
-                namespace fs = std::filesystem;
-                fs::path hp;
-                std::error_code ec;
-                if (!args.contentDir.empty())
-                    hp = fs::path(args.contentDir) / ma.path;
-                if (hp.empty() || !fs::exists(hp, ec))
-                    hp = fs::path(ma.path);
-                if (!fs::exists(hp, ec)) {
-                    tool::err() << "Tour materialAsset not found: '" << ma.path
-                                << "' (under --content-dir '" << args.contentDir
-                                << "', then as-is)\n";
-                    return 1;
-                }
-                std::string imErr;
-                if (smvk::assets::ImportMaterialAssetToCluster(*cluster, hp, nullptr, imErr)
-                        .empty()) {
-                    tool::err() << "Tour materialAsset import failed: '" << ma.path
-                                << "': " << imErr << "\n";
-                    return 1;
-                }
-            }
-            if (!tour.materialAssets.empty())
-                tool::out() << "Definition: imported " << tour.materialAssets.size()
-                            << " material asset(s)\n";
-            std::vector<std::string> rwarn;
-            std::string rerr;
-            const auto replayStart = std::chrono::steady_clock::now();
-            if (!tour::ApplyTourToCluster(*cluster, tour, &rwarn, &rerr)) {
-                tool::err() << "Tour replay failed: " << rerr << std::endl;
-                return 1;
-            }
-            tool::out() << "[CookProfile] tour replay "
-                        << std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                                         replayStart)
-                               .count()
-                        << "s\n";
-            for (auto& w : rwarn)
-                tool::err() << "Tour replay warning: " << w << std::endl;
-            tool::out() << "Tour replayed: " << tour.commands.size() << " commands from "
-                        << args.tour << "\n";
-            sceneNames.push_back("scene");
-            scenePages.push_back(std::move(cluster));
-            for (size_t pi = 0; pi < partPages.size(); ++pi) {
-                sceneNames.push_back(pi < partNames.size() ? partNames[pi]
-                                                           : ("scene_part" + std::to_string(pi)));
-                scenePages.push_back(std::move(partPages[pi]));
             }
         }
     } else {
@@ -2469,9 +2518,9 @@ int Run(const PakArgs& c) {
     };
     for (const std::string& inVfs : args.inVfsList)
         embedFamily(inVfs);
-    if (haveTour) {
+    for (const auto& tour : definitions) {
         for (const auto& ref : tour.references) {
-            if (!ref.asset || ref.root)
+            if (ref.root ? !independent : !ref.asset)
                 continue;
             embedFamily(ref.source);
         }
@@ -2520,14 +2569,12 @@ int Run(const PakArgs& c) {
             tool::err() << "Registry flush failed: " << flushErr
                         << " (staged stands; the pak output is unaffected)\n";
     }
-    // Single-scene alias for the tour/collapse/bake stages below (written
-    // against one cluster; multi-scene loops reuse them per scene). Both
-    // cluster-> and *cluster forms keep working through the pointer.
-    // Null in terrain-only cooks (no clusters); every use below is
-    // guarded by a scenePages loop, so no null flows anywhere.
-    tour::WorldPage* cluster = scenePages.empty() ? nullptr : scenePages.front().get();
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
+    for (const auto& world : args.worlds)
+        if (!world.ddgiPages.empty() &&
+            !StageDdgiPages(world.ddgiPages, tour::SceneBakeStem(world.name), giBlobs))
+            return 1;
     if (!args.ddgiPages.empty() &&
         !StageDdgiPages(
             args.ddgiPages, std::filesystem::path(args.outPak).stem().generic_string(), giBlobs))
@@ -2547,234 +2594,244 @@ int Run(const PakArgs& c) {
     // stage) before packing.
     // ---------------------------------------------------------------------------
     if (args.ignoreVfs <= 0) {
-        // The canonical config: the tour's exportSettings node (the
-        // authoring surface — the gate re-derives exactly what an
-        // un-flagged bake derives; CLI-overridden bakes mismatch by
-        // design).
-        ::tour::SceneExportSettings esNode{};
-        tour::ExportSettingsFromDoc(tour, esNode, nullptr);
-        // The FIRST scene cluster carries the replayed binding state
-        // (multi-scene paks share the tour's records).
-        tour::WorldPage* gateCluster = scenePages.empty() ? nullptr : scenePages.front().get();
-        bool gateFailed = false;
-        auto gateRefuse = [&](const std::string& what, const std::string& detail) {
-            tool::err() << "STALE BAKE REFUSED: " << what << " — " << detail
-                        << "\n  Re-bake (Bake GI / cook --cubemap) before "
-                           "packing; the pak is NOT written.\n";
-            gateFailed = true;
-        };
-        // The gate's component hashes (the refuse lines name the
-        // diverging side — env / lights / grid — so an asymmetry is
-        // diagnosable from the log alone).
-        auto diagParts = [&](const tour::WorldPage& c) {
-            const tour::BakeCellGrid diag =
-                tour::BuildBakeCellGrid(const_cast<tour::WorldPage&>(c));
-            return "env=" + tour::BakeEnvHash(c.m_hierarchy) +
-                   " lights=" + tour::BakeLightsHash(c) + " grid=" + diag.root + " (" +
-                   std::to_string(diag.meshCount) + " meshes, " +
-                   std::to_string(diag.cells.size()) + " cells)";
-        };
-        tour::BakeCellGrid grid;
-        bool gridBuilt = false;
-        auto ensureGrid = [&]() -> const tour::BakeCellGrid& {
-            if (!gridBuilt) {
-                if (gateCluster)
-                    grid = tour::BuildBakeCellGrid(*gateCluster);
-                gridBuilt = true;
-            }
-            return grid;
-        };
-
-        // Bound payloads embed ONCE (multi-scene paks: every cluster's
-        // scene carries the same tour bindings — the dedup keeps AddBlob
-        // one entry per path), bindings register PER CLUSTER (the union
-        // registry dedups again downstream).
         std::set<std::string> embeddedGi;
-        auto embedGi = [&](const std::string& vfsPath, const char* what) -> bool {
-            if (vfsPath.empty())
-                return false;
-            if (!embeddedGi.insert(vfsPath).second)
-                return true; // already embedded: the dedup no-op
-            std::vector<uint8_t> bytes = ReadLooseBakeFile(args.contentDir, vfsPath);
-            if (bytes.empty()) {
-                tool::err() << "bound " << what << " '" << vfsPath
-                            << "' unreadable — not embedded\n";
-                return false;
-            }
-            giBlobs.emplace_back(vfsPath, std::move(bytes));
-            return true;
-        };
+        for (size_t wi = 0; wi < definitions.size(); ++wi) {
+            auto ownedPages = std::span(scenePages);
+            if (independent)
+                ownedPages = ownedPages.subspan(wi, 1);
+            // The canonical config: the tour's exportSettings node (the
+            // authoring surface — the gate re-derives exactly what an
+            // un-flagged bake derives; CLI-overridden bakes mismatch by
+            // design).
+            ::tour::SceneExportSettings esNode{};
+            tour::ExportSettingsFromDoc(definitions[wi], esNode, nullptr);
+            // A legacy partitioned tour shares its root bindings with its parts.
+            tour::WorldPage* gateCluster = ownedPages.empty() ? nullptr : ownedPages.front().get();
+            bool gateFailed = false;
+            auto gateRefuse = [&](const std::string& what, const std::string& detail) {
+                tool::err() << "STALE BAKE REFUSED: " << what << " — " << detail
+                            << "\n  Re-bake (Bake GI / cook --cubemap) before "
+                               "packing; the pak is NOT written.\n";
+                gateFailed = true;
+            };
+            // The gate's component hashes (the refuse lines name the
+            // diverging side — env / lights / grid — so an asymmetry is
+            // diagnosable from the log alone).
+            auto diagParts = [&](const tour::WorldPage& c, const tour::BakeCellGrid& diag) {
+                return "env=" + tour::BakeEnvHash(c.m_hierarchy) +
+                       " lights=" + tour::BakeLightsHash(c) + " grid=" + diag.root + " (" +
+                       std::to_string(diag.meshCount) + " meshes, " +
+                       std::to_string(diag.cells.size()) + " cells)";
+            };
+            tour::BakeCellGrid grid;
+            bool gridBuilt = false;
+            auto ensureGrid = [&]() -> const tour::BakeCellGrid& {
+                if (!gridBuilt) {
+                    if (gateCluster)
+                        grid = tour::BuildBakeCellGrid(*gateCluster);
+                    gridBuilt = true;
+                }
+                return grid;
+            };
 
-        if (gateCluster) {
-            const auto& sn = gateCluster->m_hierarchy;
-            // ---- ::tour::World field (giAsset kind world): RETIRED ------------
-            // The runtime stopped loading the .sggi octree (stage 1 of
-            // the retirement plan); stage 2 stops
-            // REQUIRING the artifact. The pak neither embeds nor
-            // freshness-gates the world bake anymore: an authored tour's
-            // legacy world record (stamped when the scene was baked
-            // against the old pipeline) is acknowledged + ignored — a
-            // fresh project cooks volumes-only with no .sggi demand, and
-            // OLD .sggi files left on disk simply never embed (nothing
-            // reads them). Per-volume .givolume bakes + the cubemap sets
-            // below keep their full freshness gates.
-            if (!sn.giWorldSource.empty()) {
-                tool::out() << "::tour::World field '" << sn.giWorldSource
-                            << "' record ignored (the .sggi octree is retired at"
-                               " runtime — not embedded, not freshness-gated)\n";
-            }
-            // ---- GI volumes (giAsset kind givolume) ----
-            for (const ::tour::GiVolumeRow& row : sn.tables.giVolumes) {
-                const ::tour::NodeId node = row.node;
-                const ::tour::SceneGiVolume& def = row.volume;
-                if (def.bakeSource.empty())
-                    continue; // authored but never baked: embeds nothing
-                const std::string fresh =
-                    node < sn.globalTransform.size()
-                        ? tour::GiVolumeBakeUnitHash(
-                              ensureGrid(),
-                              *gateCluster,
-                              def,
-                              sn.globalTransform[node],
-                              tour::CanonicalGiVolumeCfgHash(esNode.maskTransmission))
-                        : std::string();
-                if (def.bakeInputHash.empty())
-                    gateRefuse("the GI volume '" + def.bakeSource + "'",
-                               "the record carries NO bake-input hash (a "
-                               "pre-invalidation bake)");
-                else if (fresh != def.bakeInputHash)
-                    gateRefuse("the GI volume '" + def.bakeSource + "'",
-                               "the scene changed since the bake; recorded=" + def.bakeInputHash +
-                                   " fresh=" + fresh + "; gate " + diagParts(*gateCluster));
-                else if (embedGi(def.bakeSource, "GI-volume bake"))
-                    for (auto& sc : scenePages)
-                        sc->RegisterGiBinding(tour::GiBinding::Kind::GiVolume, def.bakeSource);
-            }
-            // ---- The cubemap capture set (giAsset kind captures) ----
-            if (!sn.giCapturesSource.empty()) {
-                const std::string manifestVfs = sn.giCapturesSource;
-                std::vector<uint8_t> manifestBytes =
-                    ReadLooseBakeFile(args.contentDir, manifestVfs);
-                if (manifestBytes.empty()) {
-                    gateRefuse("the capture set '" + manifestVfs + "'",
-                               "the bound manifest is unreadable");
-                } else {
-                    std::string mErr;
-                    std::vector<smvk::CubemapManifestEntry> rows;
-                    const std::string_view text(reinterpret_cast<const char*>(manifestBytes.data()),
-                                                manifestBytes.size());
-                    if (!smvk::CubemapManifestParse(text, rows, mErr)) {
+            // Bound payloads embed ONCE (multi-scene paks: every cluster's
+            // scene carries the same tour bindings — the dedup keeps AddBlob
+            // one entry per path), bindings register PER CLUSTER (the union
+            // registry dedups again downstream).
+            auto embedGi = [&](const std::string& vfsPath, const char* what) -> bool {
+                if (vfsPath.empty())
+                    return false;
+                if (!embeddedGi.insert(vfsPath).second)
+                    return true; // already embedded: the dedup no-op
+                std::vector<uint8_t> bytes = ReadLooseBakeFile(args.contentDir, vfsPath);
+                if (bytes.empty()) {
+                    tool::err() << "bound " << what << " '" << vfsPath
+                                << "' unreadable — not embedded\n";
+                    return false;
+                }
+                giBlobs.emplace_back(vfsPath, std::move(bytes));
+                return true;
+            };
+
+            if (gateCluster) {
+                const auto& sn = gateCluster->m_hierarchy;
+                // ---- ::tour::World field (giAsset kind world): RETIRED ------------
+                // The runtime stopped loading the .sggi octree (stage 1 of
+                // the retirement plan); stage 2 stops
+                // REQUIRING the artifact. The pak neither embeds nor
+                // freshness-gates the world bake anymore: an authored tour's
+                // legacy world record (stamped when the scene was baked
+                // against the old pipeline) is acknowledged + ignored — a
+                // fresh project cooks volumes-only with no .sggi demand, and
+                // OLD .sggi files left on disk simply never embed (nothing
+                // reads them). Per-volume .givolume bakes + the cubemap sets
+                // below keep their full freshness gates.
+                if (!sn.giWorldSource.empty()) {
+                    tool::out() << "::tour::World field '" << sn.giWorldSource
+                                << "' record ignored (the .sggi octree is retired at"
+                                   " runtime — not embedded, not freshness-gated)\n";
+                }
+                // ---- GI volumes (giAsset kind givolume) ----
+                for (const ::tour::GiVolumeRow& row : sn.tables.giVolumes) {
+                    const ::tour::NodeId node = row.node;
+                    const ::tour::SceneGiVolume& def = row.volume;
+                    if (def.bakeSource.empty())
+                        continue; // authored but never baked: embeds nothing
+                    const std::string fresh =
+                        node < sn.globalTransform.size()
+                            ? tour::GiVolumeBakeUnitHash(
+                                  ensureGrid(),
+                                  *gateCluster,
+                                  def,
+                                  sn.globalTransform[node],
+                                  tour::CanonicalGiVolumeCfgHash(esNode.maskTransmission))
+                            : std::string();
+                    if (def.bakeInputHash.empty())
+                        gateRefuse("the GI volume '" + def.bakeSource + "'",
+                                   "the record carries NO bake-input hash (a "
+                                   "pre-invalidation bake)");
+                    else if (fresh != def.bakeInputHash)
+                        gateRefuse("the GI volume '" + def.bakeSource + "'",
+                                   "the scene changed since the bake; recorded=" + def.bakeInputHash +
+                                       " fresh=" + fresh + "; gate " +
+                                       diagParts(*gateCluster, ensureGrid()));
+                    else if (embedGi(def.bakeSource, "GI-volume bake"))
+                        for (auto& sc : ownedPages)
+                            sc->RegisterGiBinding(tour::GiBinding::Kind::GiVolume, def.bakeSource);
+                }
+                // ---- The cubemap capture set (giAsset kind captures) ----
+                if (!sn.giCapturesSource.empty()) {
+                    const std::string manifestVfs = sn.giCapturesSource;
+                    std::vector<uint8_t> manifestBytes =
+                        ReadLooseBakeFile(args.contentDir, manifestVfs);
+                    if (manifestBytes.empty()) {
                         gateRefuse("the capture set '" + manifestVfs + "'",
-                                   "manifest rejected: " + mErr);
+                                   "the bound manifest is unreadable");
                     } else {
-                        // The .reach sidecar (the observed-cell
-                        // bookkeeping; the path derives from the bound
-                        // manifest's uuid).
-                        const std::string reachVfs =
-                            manifestVfs.substr(0, manifestVfs.size() - 13) + "reach";
-                        const std::vector<uint8_t> reachBytes =
-                            ReadLooseBakeFile(args.contentDir, reachVfs);
-                        tour::CaptureReachFile reach;
-                        if (reachBytes.empty() ||
-                            !tour::ParseCaptureReach(reachBytes.data(), reachBytes.size(), reach)) {
+                        std::string mErr;
+                        std::vector<smvk::CubemapManifestEntry> rows;
+                        const std::string_view text(reinterpret_cast<const char*>(manifestBytes.data()),
+                                                    manifestBytes.size());
+                        if (!smvk::CubemapManifestParse(text, rows, mErr)) {
                             gateRefuse("the capture set '" + manifestVfs + "'",
-                                       "the .reach sidecar is missing or "
-                                       "unreadable");
+                                       "manifest rejected: " + mErr);
                         } else {
-                            auto rowCells = [&](uint32_t row) {
-                                for (const auto& e : reach.entries)
-                                    if (e.rowIndex == row)
-                                        return &e.cells;
-                                return static_cast<const std::vector<tour::CellId>*>(nullptr);
-                            };
-                            tour::CubemapBakeConfigHashInputs cfgHash =
-                                tour::CanonicalCubemapCfgHash(esNode);
-                            const auto faces =
-                                ReadLooseBakeFile(args.contentDir, manifestVfs + ".radiance");
-                            if (!faces.empty())
-                                cfgHash.radianceHash =
-                                    tour::BakeInputHash(faces.data(), faces.size());
-                            // The set-level fast path: the recorded fold
-                            // matches → every row is fresh.
-                            std::string folded = cfgHash.radianceHash;
-                            for (const auto& row : rows)
-                                row.AppendToBakeFold(folded);
-                            const bool setFresh = !sn.giCapturesHash.empty() &&
-                                                  tour::BakeInputHash(folded) == sn.giCapturesHash;
-                            if (!setFresh) {
-                                for (size_t r = 0; r < rows.size(); ++r) {
-                                    const auto& row = rows[r];
-                                    if (row.inputHash.empty()) {
-                                        gateRefuse("the capture '" + row.vfsPath + "'",
-                                                   "the row carries NO "
-                                                   "bake-input hash (a "
-                                                   "pre-invalidation bake)");
-                                        continue;
-                                    }
-                                    const auto* cells = rowCells(uint32_t(r));
-                                    cfgHash.nightCapture = row.hasNight;
-                                    cfgHash.solarCapture = row.solar;
-                                    cfgHash.diffuseSH = !row.diffuse.empty();
-                                    cfgHash.diffuseOnly = row.diffuseOnly;
-                                    const std::string fresh = tour::CubemapBakeUnitHash(
-                                        ensureGrid(),
-                                        *gateCluster,
-                                        row.position,
-                                        row.influenceRadius,
-                                        row.fadeRadius,
-                                        row.boxMin,
-                                        row.boxMax,
-                                        row.pinned,
-                                        cfgHash,
-                                        cells ? *cells : std::vector<tour::CellId>{});
-                                    if (fresh != row.inputHash) {
-                                        // The same shape as the volume
-                                        // refusal: recorded vs fresh plus
-                                        // the gate's component hashes, so
-                                        // the diverging fold names itself
-                                        // from the log alone.
-                                        const std::string detail = "the scene changed since the "
-                                                                   "bake (env/lights/geometry "
-                                                                   "or the capture config)"
-                                                                   "; recorded=" +
-                                                                   row.inputHash +
-                                                                   " fresh=" + fresh + "; gate " +
-                                                                   diagParts(*gateCluster);
-                                        gateRefuse("the capture '" + row.vfsPath + "'", detail);
-                                    }
-                                }
-                            }
-                            if (!gateFailed) {
-                                embedGi(manifestVfs, "capture-set manifest");
-                                embedGi(reachVfs, "capture-reach sidecar");
-                                for (const auto& row : rows) {
-                                    if (row.diffuseOnly)
-                                        continue;
-                                    for (uint8_t key = 0; key < row.KeyCount(); ++key)
-                                        if (!embedGi(row.KeyPath(key), "cubemap capture")) {
+                            // The .reach sidecar (the observed-cell
+                            // bookkeeping; the path derives from the bound
+                            // manifest's uuid).
+                            const std::string reachVfs =
+                                manifestVfs.substr(0, manifestVfs.size() - 13) + "reach";
+                            const std::vector<uint8_t> reachBytes =
+                                ReadLooseBakeFile(args.contentDir, reachVfs);
+                            tour::CaptureReachFile reach;
+                            if (reachBytes.empty() ||
+                                !tour::ParseCaptureReach(reachBytes.data(), reachBytes.size(), reach)) {
+                                gateRefuse("the capture set '" + manifestVfs + "'",
+                                           "the .reach sidecar is missing or "
+                                           "unreadable");
+                            } else {
+                                auto rowCells = [&](uint32_t row) {
+                                    for (const auto& e : reach.entries)
+                                        if (e.rowIndex == row)
+                                            return &e.cells;
+                                    return static_cast<const std::vector<tour::CellId>*>(nullptr);
+                                };
+                                tour::CubemapBakeConfigHashInputs cfgHash =
+                                    tour::CanonicalCubemapCfgHash(esNode);
+                                const auto faces =
+                                    ReadLooseBakeFile(args.contentDir, manifestVfs + ".radiance");
+                                if (!faces.empty())
+                                    cfgHash.radianceHash =
+                                        tour::BakeInputHash(faces.data(), faces.size());
+                                // The set-level fast path: the recorded fold
+                                // matches → every row is fresh.
+                                std::string folded = cfgHash.radianceHash;
+                                for (const auto& row : rows)
+                                    row.AppendToBakeFold(folded);
+                                const bool setFresh = !sn.giCapturesHash.empty() &&
+                                                      tour::BakeInputHash(folded) == sn.giCapturesHash;
+                                if (!setFresh) {
+                                    // Match the cooker's whole-scene fold for GPU-rendered faces.
+                                    tour::BakeCellGrid renderedGrid;
+                                    if (!faces.empty())
+                                        renderedGrid = tour::BuildBakeCellGrid(
+                                            *gateCluster, tour::BakeCellScope::WholeScene);
+                                    const auto& captureGrid =
+                                        faces.empty() ? ensureGrid() : renderedGrid;
+                                    for (size_t r = 0; r < rows.size(); ++r) {
+                                        const auto& row = rows[r];
+                                        if (row.inputHash.empty()) {
                                             gateRefuse("the capture '" + row.vfsPath + "'",
-                                                       "a required cubemap endpoint is missing");
-                                            return 1;
+                                                       "the row carries NO "
+                                                       "bake-input hash (a "
+                                                       "pre-invalidation bake)");
+                                            continue;
                                         }
+                                        const auto* cells = rowCells(uint32_t(r));
+                                        cfgHash.nightCapture = row.hasNight;
+                                        cfgHash.solarCapture = row.solar;
+                                        cfgHash.diffuseSH = !row.diffuse.empty();
+                                        cfgHash.diffuseOnly = row.diffuseOnly;
+                                        const std::string fresh = tour::CubemapBakeUnitHash(
+                                            captureGrid,
+                                            *gateCluster,
+                                            row.position,
+                                            row.influenceRadius,
+                                            row.fadeRadius,
+                                            row.boxMin,
+                                            row.boxMax,
+                                            row.pinned,
+                                            cfgHash,
+                                            cells ? *cells : std::vector<tour::CellId>{});
+                                        if (fresh != row.inputHash) {
+                                            // The same shape as the volume
+                                            // refusal: recorded vs fresh plus
+                                            // the gate's component hashes, so
+                                            // the diverging fold names itself
+                                            // from the log alone.
+                                            const std::string detail =
+                                                "the scene changed since the "
+                                                "bake (env/lights/geometry "
+                                                "or the capture config)"
+                                                "; recorded=" +
+                                                row.inputHash + " fresh=" + fresh + "; gate " +
+                                                diagParts(*gateCluster, captureGrid);
+                                            gateRefuse("the capture '" + row.vfsPath + "'", detail);
+                                        }
+                                    }
                                 }
-                                for (auto& sc : scenePages)
-                                    sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
-                                                          manifestVfs);
-                                tool::out()
-                                    << "Registered + embedded capture set '" << manifestVfs << "' ("
-                                    << rows.size() << " captures, gate-verified"
-                                    << (setFresh ? " via the set fold" : " per-row") << ")\n";
+                                if (!gateFailed) {
+                                    embedGi(manifestVfs, "capture-set manifest");
+                                    embedGi(reachVfs, "capture-reach sidecar");
+                                    for (const auto& row : rows) {
+                                        if (row.diffuseOnly)
+                                            continue;
+                                        for (uint8_t key = 0; key < row.KeyCount(); ++key)
+                                            if (!embedGi(row.KeyPath(key), "cubemap capture")) {
+                                                gateRefuse("the capture '" + row.vfsPath + "'",
+                                                           "a required cubemap endpoint is missing");
+                                                return 1;
+                                            }
+                                    }
+                                    for (auto& sc : ownedPages)
+                                        sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
+                                                              manifestVfs);
+                                    tool::out()
+                                        << "Registered + embedded capture set '" << manifestVfs << "' ("
+                                        << rows.size() << " captures, gate-verified"
+                                        << (setFresh ? " via the set fold" : " per-row") << ")\n";
+                                }
                             }
                         }
                     }
                 }
             }
+            if (gateFailed)
+                return 1;
         }
-        if (gateFailed)
-            return 1;
         // ---- The REGULAR-volume manifest (a different bake family,
         // not scene-bound yet): the legacy stem discovery stays ----
-        {
+        if (!independent) {
             const std::vector<std::string> stems = BakeStems(args);
             auto findStemWith = [&](const char* suffix) {
                 for (const std::string& stem : stems) {
@@ -2962,12 +3019,6 @@ int Run(const PakArgs& c) {
         std::filesystem::create_directories(std::filesystem::path(args.outPak).parent_path(), bec);
     }
     std::string beginErr;
-    if (!writer.BeginFile(args.outPak, &beginErr)) {
-        tool::err() << "Cannot open output: " << beginErr << std::endl;
-        return 1;
-    }
-    smvk::WorldPageSerializeStats stats;
-
     // The project's node schemas (--schema files, parsed here into the
     // cooked registry the serializer emits as the "#schemas" blob).
     std::vector<smvk::NodeSchema> cookSchemas;
@@ -2988,6 +3039,52 @@ int Run(const PakArgs& c) {
         for (smvk::NodeSchema& s : parsed)
             cookSchemas.push_back(std::move(s));
     }
+    // setSchema authors a contiguous float prefix and optional terminal text.
+    // Reject mismatched layouts before opening the destination pak.
+    for (const auto& tour : definitions) {
+        for (const auto& command : tour.commands) {
+            if (command.verb != ::tour::Verb::SetSchema)
+                continue;
+            const auto schema =
+                std::find_if(cookSchemas.begin(), cookSchemas.end(), [&](const auto& s) {
+                    return std::to_string(s.id) == command.text;
+                });
+            if (schema == cookSchemas.end()) {
+                tool::err() << "setSchema " << command.text << " needs a matching --schema file\n";
+                return 1;
+            }
+            size_t bytes = 0;
+            bool stringTail = false;
+            for (const auto& field : schema->fields) {
+                using Type = smvk::SchemaFieldType;
+                if (stringTail ||
+                    (field.type != Type::F32 && field.type != Type::Vec2 && field.type != Type::Vec3 &&
+                     field.type != Type::Vec4 && field.type != Type::Str)) {
+                    tool::err() << "unsupported setSchema field " << field.name << "\n";
+                    return 1;
+                }
+                stringTail = field.type == Type::Str;
+                if (!stringTail)
+                    bytes += size_t(field.stride) * field.count;
+            }
+            if (stringTail != command.flag || bytes != command.schemaFields.size() * sizeof(float)) {
+                tool::err() << "setSchema layout mismatch for " << schema->name << "\n";
+                return 1;
+            }
+        }
+    }
+    if (!writer.BeginFile(args.outPak, &beginErr)) {
+        tool::err() << "Cannot open output: " << beginErr << std::endl;
+        return 1;
+    }
+    if (independent &&
+        !writer.AddBlob(tour::PakAssetKind::IndependentWorlds, tour::kIndependentWorldsPath,
+                        std::vector<uint8_t>{1})) {
+        tool::err() << "Cannot mark independent worlds\n";
+        return 1;
+    }
+    smvk::WorldPageSerializeStats stats;
+
     std::string err;
     std::vector<const tour::WorldPage*> cookPtrs;
     for (auto& sc : scenePages)
@@ -3070,12 +3167,11 @@ int Run(const PakArgs& c) {
             return 1;
         }
     }
-    // Cook scene-owned placements as a single non-VFS blob. The authored
-    // .tour commands remain the canonical serialization, while this
-    // lightweight sidecar lets runtime scene loads acquire shapes by
-    // content path and release them on scene unload. Only scene paks
-    // own this record (asset-only paks have no .tour definition).
-    if (haveTour && !tour.shapePlacements.empty()) {
+    // Legacy tours use the original singleton. Named worlds own separate sidecars.
+    for (size_t wi = 0; wi < definitions.size(); ++wi) {
+        const auto& tour = definitions[wi];
+        if (tour.shapePlacements.empty())
+            continue;
         // A placement must resolve to actual packed source content.
         // The recipe owns it here or through a declared dependency;
         // never ship a dangling logical path that fails at load.
@@ -3114,7 +3210,7 @@ int Run(const PakArgs& c) {
                 return 1;
             }
         }
-        if (sceneNames.size() != 1) {
+        if (!independent && sceneNames.size() != 1) {
             tool::err() << "Shape placements require exactly one cooked"
                            " scene per pak (multi-scene placement ownership needs"
                            " scene-keyed sidecars)"
@@ -3123,7 +3219,8 @@ int Run(const PakArgs& c) {
         }
         const std::string source = tour::SerializeShapePlacements(tour);
         if (!writer.AddBlob(tour::PakAssetKind::ShapePlacements,
-                            tour::kShapePlacementsPakPath,
+                            independent ? tour::ScenePlacementPath(sceneNames[wi])
+                                        : std::string(tour::kShapePlacementsPakPath),
                             std::vector<uint8_t>(source.begin(), source.end()))) {
             tool::err() << "Shape placement AddBlob failed" << std::endl;
             return 1;
@@ -3208,6 +3305,7 @@ int Run(const PakArgs& c) {
     for (const auto& entry : writer.Entries())
         if (entry.kind == tour::PakAssetKind::Texture)
             embeddedTextures.insert(entry.path);
+    bool settingsPacked = false;
     std::set<std::string> explicitSounds;
     for (const std::string& vfsPath : args.contentSet) {
         if (embeddedTextures.contains(smvk::vfs::Normalize(vfsPath)))
@@ -3220,6 +3318,27 @@ int Run(const PakArgs& c) {
         if (!bytes || bytes->empty()) {
             tool::err() << "Content-set path unreadable: " << vfsPath << std::endl;
             return 1;
+        }
+        // Settings are package metadata. Only this exact filename opts in.
+        if (std::filesystem::path(vfsPath).filename() == tour::kPakSettingsPath) {
+            if (settingsPacked) {
+                tool::err() << "Multiple settings.ini files in one pak: " << vfsPath << std::endl;
+                return 1;
+            }
+            try {
+                (void)tour::SettingsRegistry::ParseBytes(*bytes);
+            } catch (const std::exception& e) {
+                tool::err() << "Invalid " << vfsPath << ": " << e.what() << std::endl;
+                return 1;
+            }
+            if (!writer.AddBlob(tour::PakAssetKind::Settings,
+                                tour::kPakSettingsPath,
+                                std::move(*bytes))) {
+                tool::err() << "Cannot pack " << vfsPath << std::endl;
+                return 1;
+            }
+            settingsPacked = true;
+            continue;
         }
         std::string ext = vfsPath.substr(vfsPath.rfind('.'));
         for (char& ch : ext)
@@ -3347,6 +3466,27 @@ int Run(const PakArgs& c) {
             }
             tool::out() << "Embedded content-set audiograph " << vfsPath << " (" << agBytes
                         << " B, " << doc.cues.size() << " cues)\n";
+            continue;
+        }
+        if (ext == ".skybox") {
+            // An AUTHORED PROCEDURAL SKYBOX (.skybox — the reusable sky
+            // asset, Engine/Scene/skybox_asset.h): the authored JSON
+            // verbatim as a Skybox-kind blob (VFS-addressable, parsed by
+            // the runtime after ReadAsset). The strict reader validates it
+            // here - a malformed skybox never ships.
+            try {
+                (void)tour::ReadSkyboxAsset(
+                    nlohmann::json::parse(std::string(bytes->begin(), bytes->end())));
+            } catch (const std::exception& ex) {
+                tool::err() << "Content-set skybox failed to parse (" << ex.what()
+                            << "): " << vfsPath << std::endl;
+                return 1;
+            }
+            if (!writer.AddBlob(tour::PakAssetKind::Skybox, vfsPath, std::move(*bytes))) {
+                tool::err() << "Content-set skybox AddBlob failed: " << vfsPath << std::endl;
+                return 1;
+            }
+            tool::out() << "Embedded content-set skybox " << vfsPath << "\n";
             continue;
         }
         std::vector<uint8_t> embed;
@@ -3600,6 +3740,19 @@ int Run(const PakArgs& c) {
     if (args.verify && verifyReader) {
         const auto& reader = *verifyReader;
         size_t badPayloads = 0;
+        if (settingsPacked) {
+            const auto* entry = reader.Find(tour::PakAssetKind::Settings, tour::kPakSettingsPath);
+            if (!entry) {
+                tool::err() << "Verify: missing settings.ini" << std::endl;
+                return 1;
+            }
+            try {
+                (void)tour::SettingsRegistry::ParseBytes(reader.Payload(*entry));
+            } catch (const std::exception& e) {
+                tool::err() << "Verify: settings.ini: " << e.what() << std::endl;
+                return 1;
+            }
+        }
         size_t digested = 0;
         for (const tour::PakTocEntry* e : reader.BlobsOfKind(tour::PakAssetKind::Texture)) {
             tour::PakTexturePayload p;
@@ -3661,6 +3814,7 @@ int main(int argc, char** argv) {
     c.inVfsList = args.inVfsList;
     c.inVfs = args.inVfs;
     c.tour = args.tour;
+    c.worlds = args.worlds;
     c.mapFile = args.mapFile;
     c.registryDir = args.registryDir;
     c.outPak = args.outPak;

@@ -43,29 +43,29 @@ struct PSIn
 GbufferOutput mainPS(float4 pos : SV_Position, PSIn IN)
 {
 
-    // Dither-on-closeup (TransformHierarchy::ditherCloseup; see common.hlsli Closeup-
-    // DitherKeep): the G-buffer screen-doors in step with the depth and
-    // the lit fade. First: discarded fragments skip the material fetch.
-    if (IN.ditherCloseup != 0u)
-    {
-#ifdef GPU_SCENE_GBUFFER
-        // The GPU-scene raster origin is the camera. Do not subtract
-        // float32 absolute positions at trillion-unit offsets.
-        if (!CloseupDitherKeepCameraRelative(IN.cameraRelativePos, pos.xy))
-            discard;
-#else
-        FrameUniforms frameD = pc.frameUniforms.Get();
-        if (!CloseupDitherKeep(IN.worldPos, frameD.cameraPos, pos.xy))
-            discard;
-#endif
-    }
-
 #ifdef GPU_SCENE_GBUFFER
     const uint materialId = IN.meshMaterial;
 #else
     const uint materialId = pc.materialId;
 #endif
     MaterialValues mat = pc.bMats.Get().mats[materialId];
+
+    // Dither-on-closeup (TransformHierarchy::ditherCloseup; see common.hlsli Closeup-
+    // DitherKeep): the G-buffer screen-doors in step with the depth and
+    // the lit fade. First: discarded fragments skip texture fetches.
+    if (IN.ditherCloseup != 0u)
+    {
+#ifdef GPU_SCENE_GBUFFER
+        // The GPU-scene raster origin is the camera. Do not subtract
+        // float32 absolute positions at trillion-unit offsets.
+        if (!CloseupDitherKeep(IN.cameraRelativePos, pos.xy, mat))
+            discard;
+#else
+        FrameUniforms frameD = pc.frameUniforms.Get();
+        if (!CloseupDitherKeep(IN.worldPos - frameD.cameraPos, pos.xy, mat))
+            discard;
+#endif
+    }
 
     // Alpha test (mirrors shadow_body.hlsli line-for-line — the leaf
     // SHAPES live in the baseColor texture's alpha, NOT the factor):
@@ -99,7 +99,7 @@ GbufferOutput mainPS(float4 pos : SV_Position, PSIn IN)
         metallic *= mrSample.b;
     }
     float3 n = normalize(IN.normal);
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         n = -n; // the lit family's back-face flip (see PSIn)
     // Layer 2 (the F0 chroma — see gbuffer.frag.hlsl): baseColorFactor x
     // the baseColor texel (a fresh tap — the alpha fetch above is scoped

@@ -267,38 +267,6 @@ bool DitherKeep(float alpha, float2 pix)
                                      // old [1, 8] started dissolving at doorway
                                      // distance and read too strong)
 
-// Closeup keep FACTOR (0..1): the camera distance [hide, solid] mapped
-// hidden -> 0, solid -> 1 (the per-pixel distance, so the CPU pushes only
-// the 0/1 flag). The A2C lit twin folds this into its output coverage.
-float CloseupDitherFactor(float3 worldPos, float3 eye)
-{
-    float d = distance(worldPos, eye);
-    return saturate(
-        (d - DITHER_CLOSEUP_HIDE_M)
-        / (DITHER_CLOSEUP_SOLID_M - DITHER_CLOSEUP_HIDE_M));
-}
-
-// True when a dither-closeup-flagged fragment survives at this pixel.
-bool CloseupDitherKeep(float3 worldPos, float3 eye, float2 pix)
-{
-    return DitherKeep(CloseupDitherFactor(worldPos, eye), pix);
-}
-
-// GPU Scene's raster view origin is the camera (see RasterViewPublisher).
-// Reconstructing large absolute world positions and subtracting a float
-// camera eye loses the entire 0.5..3m transition at large coordinates.
-// For GPU Scene ONLY, interpolate the camera-relative world position in a
-// separate varying. Keep the existing absolute worldPos for lighting until
-// the wider lighting coordinate-space migration is complete.
-float CloseupDitherFactorCameraRelative(float3 cameraRelativePos) {
-    const float d = length(cameraRelativePos);
-    return saturate((d - DITHER_CLOSEUP_HIDE_M)
-        / (DITHER_CLOSEUP_SOLID_M - DITHER_CLOSEUP_HIDE_M));
-}
-bool CloseupDitherKeepCameraRelative(float3 cameraRelativePos, float2 pix) {
-    return DitherKeep(CloseupDitherFactorCameraRelative(cameraRelativePos), pix);
-}
-
 // Configurable environment block (skydome IBL + fog).
 // Must match C++ smvk::EnvironmentFrameData (8 x float4, 128 bytes).
 struct EnvironmentFrameData
@@ -350,6 +318,24 @@ struct MaterialValues
     int4 layerMaterials;     // 112 x/y/z = layer 1..3 material ids (this material is layer 0; -1 = none), w = layer mode (0 = vertex-color tint, 1..4 = layered with N layers)
 };
 
+// The shared material flag distinguishes backlit cutouts from solid
+// objects. Keep leaves readable at arm's length. Dissolve only the
+// portion intersecting the lens, independently of the plant's root.
+// GPU Scene supplies camera-relative positions directly for precision.
+float CloseupDitherFactor(float3 relative, MaterialValues mat)
+{
+    float d = length(relative);
+    if (mat.params2.w == 1.f && mat.ambient.w > 0.f)
+        return smoothstep(.20f, .52f, d);
+    return saturate((d - DITHER_CLOSEUP_HIDE_M)
+        / (DITHER_CLOSEUP_SOLID_M - DITHER_CLOSEUP_HIDE_M));
+}
+
+bool CloseupDitherKeep(float3 relative, float2 pix, MaterialValues mat)
+{
+    return DitherKeep(CloseupDitherFactor(relative, mat), pix);
+}
+
 // Channel selector word (tex2.w): -1 means legacy glTF defaults.
 // Four 2-bit selections: AO bits 0..1, cavity 2..3,
 // roughness 4..5, metallic 6..7. 0=R,1=G,2=B,3=A.
@@ -374,6 +360,14 @@ float MaterialChannelSample(float4 rgba, int channel)
 #define MATERIAL_CLOTH_SHEEN           (1u << 1)
 #define MATERIAL_SKIN_DUAL_LOBE        (1u << 2)
 #define MATERIAL_VEGETATION           (1u << 3)
+#define MATERIAL_KEEP_BACKFACE_NORMALS (1u << 4)
+
+// Some two-sided cards represent a volume. Their vertex normals describe
+// that volume on both faces. Ordinary cloth and other sheets still flip.
+bool FlipMaterialNormal(MaterialValues mat, bool frontFace)
+{
+    return !frontFace && (asuint(mat.emissiveFactor.w) & MATERIAL_KEEP_BACKFACE_NORMALS) == 0u;
+}
 
 struct MaterialsBuffer
 {
@@ -760,7 +754,7 @@ struct CloudLayerParams
     float upperY;
     float2 cloudUvBias;
     uint clampSampler;
-    uint pad;
+    float rain;
 };
 
 struct FrameUniforms
@@ -790,16 +784,10 @@ struct FrameUniforms
     // asserted vs the C++ mirror); always 0xffffffff / 0.
     uint aoTextureIndex; // dormant (was: full-res composed AO bindless)
     float aoIntensity;   // dormant (was: ambient composite strength)
-    // Explicit pad: env must start at offset 512 (16-byte aligned).
-    // Without this HLSL packs env at 500, which violates Block layout
-    // rules for PhysicalStorageBuffer (spirv-val: member not aligned
-    // to 16) and desyncs from the C++ struct, where the compiler pads
-    // env to 512. Mirrors C++ FrameUniforms::aoPad_. NOTE: this must be
-    // a scalar ARRAY (float[3]), not a float3 vector — DXC gives vec3
-    // 16-byte alignment in Block layout, so a float3 here lands at 500
-    // (offset % 16 != 0) and spirv-val rejects the struct (and DXC emits
-    // a malformed SPIR-V that SPIRV-Reflect then fails to parse).
-    float aoPad[3];
+    // Scalar lanes keep env aligned at 512. A float3 would require 16-byte alignment.
+    float terrainShadowReach;        // 500
+    float terrainShadowViewDistance; // 504
+    float terrainScatterRadius;      // 508
 
     // Configurable environment (skydome IBL + fog).
     // Must match C++ smvk::EnvironmentFrameData (8 x float4, 128 bytes).
@@ -826,7 +814,7 @@ struct FrameUniforms
     float cubemapLodBias; // 656 added to the roughness-derived cubemap LOD (UI)
     uint probeTileFresh;  // 660 1 = tile lists hold probe entries this frame
     uint probeEntries;    // 664 type-2 entries in the light-buffer tail
-    uint probePad;        // 668 (16-align tail)
+    float snowLine;      // 668 alpine ecotope, 0 disables snow
 
     // ---- Deferred shadows (tiled/zBin pipeline, see deferredshadow*.hlsli).
     // Consumer-side view of this frame's per-flight buffers; the app
@@ -872,7 +860,10 @@ uint decalCount;                                         // 776 0 = decals off
     uint regLayers[56];                                       // 792 8 volumes x 7 layer slots
     uint regCount;                                             // 1016 active volumes
     uint regEnabled;                                           // 1020 1 = grid branch active
-    uint4 regPad;                                              // 1024 (16-align tail)
+    float terrainLocalShadowDistance; // 1024
+    float terrainGlintDistance; // 1028
+    float terrainRidgeDistance; // 1032
+    float terrainGroveDistance; // 1036
     // ---- GI volumes (Engine/GI/cubemap_volume.h; BO3-style
     // cubemap-reprojection bake, TPP/HZD-style stacked volumes). Up to
     // SG_GI_VOLUME_MAX volumes from gi/<scene>.givolumemanifest, each a
@@ -938,7 +929,7 @@ uint decalCount;                                         // 776 0 = decals off
     // runtime rework of the OBB-volume zone system): envZones is the RAW
     // BDA of the EnvTileRecord array (records[0] = the base/default look);
     // envZoneCount = live records (0 = every consumer takes the plain env
-    // path); envZoneFlags bit0 = tiles live, bit1 = ANY live record
+    // path); envZoneFlags bit0 = tiles live, bit1 = ANY local record
     // authors volumetric fog (a positive absolute volumetricDensity — the
     // volumetric pass's zone-density early-out leg; packed CPU-side from
     // the same WorldEnvTiles scan the volOn gates read). The old reserved
@@ -963,16 +954,16 @@ uint decalCount;                                         // 776 0 = decals off
     float4 atmosphere;                                          // 1760 Rayleigh, Mie, g, observer km
     float4 airScale;                                            // 1776 optical and vertical m/unit, scale heights km
     uint4 worldPalette[4];                                      // 1792..1856 (WorldPalette.h)
-    uint envReservedTail[6];                                    // 1856..1880
+    uint canopyPalette[8];                                      // 1856..1888 RGB565 and stand range
     // ---- SG 2D lightmaps (STATIC geometry): atlas layers ride the
     // bindless texture slots (mirror of the C++ APPEND-ONLY tail — every
     // pinned offset above stays put). lmLayerKind: 0 = 9 RGBA16F stream
     // layers, 1 = BC6H one-texture-per-lobe (texture l = lobe l).
-    uint2 lmPad0_;                                                // 1880 (16-align to lmLayers@1888)
     uint lmLayers[12];                                            // 1888 atlas bindless slots
     uint lmEnabled;                                               // 1936 1 = lightmap branch active
     uint lmLayerKind;                                             // 1940 0 = RGBA16F stream, 1 = BC6H
-    uint2 lmPad_;                                                 // 1944 (16-align; struct was 1952)
+    float terrainReliefScale;   // 1944
+    float terrainParallaxScale; // 1948
     // ---- GPU probe pre-mix (the Remember Me
     // architecture, GPU-only selection - mirror of the C++ append-only
     // tail). probePremixIndex = the BLENDED cubemap's bindless index
@@ -999,7 +990,7 @@ uint decalCount;                                         // 776 0 = decals off
     // tail: every pinned offset above stays put. ----
     uint64_t worldFields;                                          // 1976 field/page-table BDA (0 = off)
     uint worldFieldCount;                                          // 1984 live GPU fields
-    uint worldFieldsPad_;                                          // 1988 (16-align tail; struct was 1992)
+    uint surfaceDebugView;                                          // 1988 ViewMode for dedicated surface shaders
     // ---- GI-volume VISIBILITY layers (the through-wall rejection —
     // see sg_gi_volume.hlsli's SgGiVolumeSample): 2 RGBA8_UNORM 3D
     // textures per volume (visA = +x,-x,+y,-y obstacle distances;
@@ -1015,13 +1006,9 @@ uint decalCount;                                         // 776 0 = decals off
     // as a rect so the mapping stays source-agnostic). APPEND-ONLY
     // tail. enabled = 0 -> the fog sun leg falls back to the CSM tap
     // or fully lit. ----
-    // The EXPLICIT pad is load-bearing: DXC's BufferPointer layout
-    // does NOT implicitly 16-align a float4x4 following a uint array -
-    // without this member the shader's matrix reads 8 bytes early (the
-    // C++ pad + a shifted matrix: garbage clip.w, the coarse leg's
-    // "empty tile" root cause). The C++ mirror is FrameUniforms::
-    // fogShadowPad_ (WorldRenderer.h). ----
-    float2 fogShadowPad_;                                           // 2056 (the mat4 16-align pad, explicit)
+    // The current flight's terrain lookup fills the old 8-byte pad.
+    // Keep the explicit slot so fogShadowVP stays 16-byte aligned.
+    uint64_t canopyGround;                                       // 2056
     float4x4 fogShadowVP;                                          // 2064
     float4 fogShadowRect;                                          // 2128 xy origin + zw size
     float fogShadowBias;                                           // 2144 NDC depth bias
@@ -1097,7 +1084,7 @@ uint decalCount;                                         // 776 0 = decals off
     uint ssProbesTileGrid;                                  // 3528 x | (y << 16) tile grid
     uint ssProbesDebug;                                     // 3532 1 = raw irradiance, 2 = probe lattice + age
     uint ssProbesWorldPosIndex;                             // 3536 current-slot world-position image
-    uint diffusePad;                                       // 3540
+    float canopyArea;                                       // 3540
     uint64_t diffuseGrid;                                  // 3544 per-flight SH9, 0 = absent
     CloudLayerParams clouds;                               // 3552 shared by terrain and sky
 };

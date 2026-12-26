@@ -70,6 +70,14 @@ enum class PlanAssetKind : uint8_t {
     NavMesh,      // precomputed CPU navigation triangle mesh
     SpriteSet,
     Shape, // authored spline/point-cloud/primitive source
+    // AUTHORED PROCEDURAL SKYBOXES (.skybox files — the reusable sky
+    // asset, Engine/Scene/skybox_asset.h): VFS-addressable content
+    // (PakAssetKind::Skybox blobs carrying the authored JSON verbatim,
+    // validated at pack time), resolved through the stable 0xCxxx
+    // content ids and referenced by scenes/worlds via
+    // SceneEnv::skyboxUri.
+    Skybox,
+    Settings, // package metadata, no gameplay asset ID
 };
 
 struct PlanAsset {
@@ -112,11 +120,12 @@ struct PlanPak {
     std::vector<PlanAsset> assets;
     size_t line = 0; // the recipe's [pak] line (diagnostics only)
 
+    std::vector<RecipeWorld> worlds;
     bool operator==(const PlanPak& o) const {
         return id == o.id && output == o.output && scene == o.scene && map == o.map &&
                transitive == o.transitive && depends == o.depends && bakeGi == o.bakeGi &&
                bakeCubemaps == o.bakeCubemaps && sceneArtifacts == o.sceneArtifacts &&
-               assets == o.assets;
+               assets == o.assets && worlds == o.worlds;
     }
 };
 

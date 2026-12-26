@@ -62,7 +62,7 @@ Use the separate `[perf] loop` distribution for end-to-end frame pacing.
 
 **The bundled `bistro-ssr-stress` entry needs a separately cooked `content/paks/bistro.pak` next to the benchmark executable.** It is not provided by the Sponza demo release. In the App viewer, load your cooked scene, select a costly view, press **TAB**, enable UI cursor with **I** if necessary, select the **Benchmarks** tab, enter a label, subsystem and optional notes, and click **Export for benchmark**. The UI derives a stable slug from the label (adding `-2`, `-3`, … to avoid collisions) and appends to tracked `benchmarks/scenarios.json`; it does not let you type an arbitrary ID. Review and commit the catalog entry.
 
-The exporter records the cooked launch identity (`--pak` or `--project`, optionally `--scene` / `--scene-index`), camera position/direction, supported `TOURMALINE_*` renderer values, optional viewer host flags, `--with=<csv>` and `--without=<csv>` pass-graph selections, and a measured-frame budget (120 by default). The exported pass list consolidates each direction into **one** argument because the CLI retains only the last occurrence of each option. It includes SSR, SSGI, volumetric fog, contact shadows, terrain, filtering, and postprocessing where matching startup controls exist; advanced live-only sliders are **not** replayed. Benchmark runs force auto exposure off. Check the JSON for missing settings before treating two exports as equivalent. See the [scenario catalog guide](../benchmarks/README.md) for schema details and source-controlled review practices.
+The exporter records the cooked launch identity (`--pak` with an optional `--scene` or `--scene-index`, or `--project` with the manifest’s entry scene), camera position/direction, supported `TOURMALINE_*` renderer values, optional viewer host flags, `--with=<csv>` and `--without=<csv>` pass-graph selections, and a measured-frame budget (120 by default). The exported pass list consolidates each direction into **one** argument because the CLI retains only the last occurrence of each option. It includes SSR, SSGI, volumetric fog, contact shadows, terrain, filtering, and postprocessing where matching startup controls exist; advanced live-only sliders are **not** replayed. Benchmark runs force auto exposure off. Check the JSON for missing settings before treating two exports as equivalent. See the [scenario catalog guide](../benchmarks/README.md) for schema details and source-controlled review practices.
 
 During a scenario replay, the harness clears inherited `TOURMALINE_*` variables, applies the catalog pins, then applies any explicit repeated `--env TOURMALINE_NAME=value` overrides. It validates the scenario ID, its source flags, the scene files relative to the binary's working directory, and basic catalog structure before launch. `--scenario` cannot be combined with `--pak` or `--project`. The `--catalog` option selects a different JSON file; the default is the tracked catalog. On Linux, use the corresponding built `Benchmark` path and executable name (without `.exe`).
 
@@ -91,7 +91,12 @@ The in-memory Vulkan pipeline cache, adapter capability checks, asset CRCs
 and normal render passes remain active. A cold driver may spend more time
 creating pipelines on first use. Exported benchmark scenarios record the flag.
 
-For Streamline-free launches that still reuse the disk cache, use `--no-dlss`.
+Native `--bench` runs skip NVIDIA Streamline and its latency markers while
+retaining the disk pipeline cache. Request a mode such as
+`--env TOURMALINE_DLSS=quality` to benchmark DLSS. Interactive launches
+keep the live DLSS selector available unless disabled with
+`TOURMALINE_DLSS=off`, `--no-dlss`, `--lean` or `--capture`.
+Record the startup path alongside timings when comparing older runs.
 To keep DLSS available and skip only the disk cache, set
 `TOURMALINE_PIPELINE_CACHE_DIR=off`. Normal startup validates the cache while
 creating the device. Changes are saved once on clean device teardown.
@@ -212,5 +217,8 @@ This retains release `-O3` SPIR-V codegen but adds DXC `-Zi -fspv-debug=vulkan` 
 
 Use `--env TOURMALINE_NAME=value` repeatedly for controlled A/B pins; use `--app-arg=--no-vfs` etc. for extra App args. Once an invocation starts, the harness writes structured JSON even when the process fails or times out (argument/validation errors stop before report creation). This CLI invokes local proprietary Nsight binaries; it cannot run the GPU profiling stages on headless Linux CI without supported NVIDIA hardware. Do not compare performance reported during capture/trace against uninstrumented benchmark results. Artifact creation and source correlation must be verified by opening the captured trace; a launcher exit of zero is not proof that a valid GPU trace was exported.
 
-The renderer's `--capture` option is specifically the RenderDoc-safe Streamline/Optick disable configuration, unrelated to Nsight's capture CLI. For Nsight, this wrapper leaves the renderer's features unchanged by default; use `--app-arg=--no-dlss` to opt out of Streamline if capture compatibility requires it.
+The renderer's `--capture` option is the RenderDoc-safe Streamline/Optick
+disable configuration, independent of Nsight's capture CLI. Nsight uses the
+same benchmark startup policy. Use `--app-arg=--no-dlss` to suppress
+Streamline even when a scenario explicitly requests DLSS.
 

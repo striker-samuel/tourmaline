@@ -8,7 +8,7 @@
 //   - reversed-Z projection, clear 0 (far), GreaterEqual.
 //   - view positions unprojected EXACTLY via FrameUniforms.invProj
 //     (flip / finite-far agnostic), never via near/d formulas.
-//   - background classification: d <= 1e-6 (same epsilon as ao.hlsli).
+//   - lens blur must preserve all positive geometry depths.
 //   - background view distance sentinel: 1e5 m (far plane scale), so the
 //     CoC treats sky as far-blur-max instead of smearing toward the camera.
 
@@ -17,7 +17,9 @@ static const float kDofSkyDist = 1e5;
 
 bool DofIsBackground(float ndcDepth)
 {
-    return ndcDepth <= kDofBackgroundEps;
+    // With a 1 cm near plane, valid terrain beyond 10 km has depth
+    // below 1e-6. Only the clear value and invalid depths count as sky.
+    return !(ndcDepth > 0.0f && ndcDepth <= 1.0f);
 }
 
 // NaN-safe background test for depth CONSUMERS (SSR trace/blur/compose,
@@ -39,6 +41,14 @@ float3 DofUnprojectView(float2 ndcXY, float ndcZ, float4x4 invProj)
     return v.xyz / max(v.w, 1e-9f);
 }
 
+float DofLensDistance(float ndcDepth, float2 ndcXY, float4x4 invProj)
+{
+    if (DofIsBackground(ndcDepth))
+        return kDofSkyDist;
+    return max(-DofUnprojectView(ndcXY, ndcDepth, invProj).z, 1e-3f);
+}
+
+// Screen-space tracing retains its conservative far-depth cutoff.
 // View distance (-z) of a full-res depth tap. Background OR garbage
 // depth -> sky sentinel (garbage must never reach the unprojection:
 // NaN depths would produce NaN distances and corrupt every consumer).

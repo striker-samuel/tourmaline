@@ -66,7 +66,9 @@ float ParticleSunVisibility(float3 center, float4 clip, float radius)
     {
         // The small pool of live centers can skip the terrain pyramid.
         HeightfieldSunData field = { pcDraw.shadowHeightSlot, 0xffffffffu, pcDraw.hfSteps,
-            pcDraw.invWorldSize, pcDraw.baseY, pcDraw.range, pcDraw.invAtlasRes };
+            pcDraw.invWorldSize, pcDraw.baseY, pcDraw.range, pcDraw.invAtlasRes,
+            pcDraw.frameUniforms.Get().terrainShadowReach,
+            pcDraw.frameUniforms.Get().terrainShadowViewDistance };
         float2 uv = (center.xz - float2(pcDraw.originX, pcDraw.originZ)) * field.invWorldSize;
         float dist = length(center - pcDraw.frameUniforms.Get().cameraPos);
         visibility = min(visibility, HeightfieldSunVisibility(field, uv, center.y, sun, dist));
@@ -153,6 +155,11 @@ ParticleVsOut mainVS(uint vertId : SV_VertexID, uint instance : SV_InstanceID)
             max(em.size.x, 1e-4f),
             max(em.size.y, 1e-4f),
             t);
+    if (em.life.w == PARTICLE_SHAPE_RAPID || em.life.w == PARTICLE_SHAPE_SHORE ||
+        em.life.w == PARTICLE_SHAPE_TERRAIN_DRIFT) {
+        // Let passing spray or powder dissolve before its billboard fills the lens.
+        size *= smoothstep(.5f, 4.f, length(posLife.xyz - pcDraw.frameUniforms.Get().cameraPos));
+    }
     if (em.life.w == PARTICLE_SHAPE_BOX && em.fade.w > 0.0)
     {
         // Hide the toroidal wrap and keep near-eye flakes off the lens.

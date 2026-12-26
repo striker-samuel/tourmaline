@@ -42,7 +42,7 @@ ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
 3. Cooked tiles contain immutable render-instance data, authored properties,
    dependency identifiers, conservative bounds and static spatial acceleration.
    Mutable gameplay entities live under persistent runtime ownership.
-4. The only mutable runtime graph is `World::scene`. Streaming activates
+4. The only mutable runtime graph is `World::m_hierarchy`. Streaming activates
    and retires generational world nodes incrementally; it never causes a
    full-world `ResolveAndFixup_pages` rebuild.
 5. CPU-ready does not mean published. An instance becomes visible only after
@@ -126,22 +126,22 @@ ContentRegistry/AssetStore, and persistent GPU-scene work (#224/#229).
   asset-owned records or equivalent independently referenceable stores.
 - [x] Introduce shared, durable-content-ID asset leases independent of node/Region ownership (`AssetResidency`, #232). Physical World resource records and production loading are **still Cluster-backed**; the lease ledger alone does not close Epoch 4.
 - [ ] Integrate those leases into production tile asset loading/unloading, including physical resource residency and delayed GPU destruction.
-- [ ] Retire `Cluster::assetRefs`, parked clusters and `retainedClusters`
+- [ ] Retire `WorldPage::assetRefs`, parked pages and `retainedPages`
   after validating external references and delayed GPU destruction.
 - [ ] Verify texture/pak image pins remain alive while borrowed data is
   accessed, even when a scene tile unloads.
 
 ### Epoch 5 — incremental authoritative World
-- [x] Add a direct `World::scene` hierarchy-instantiation API with generational node handles, active Map identity, explicit instance ownership and selective retirement (#232). The production Map tile bridge still uses the legacy ProjectScenes/Cluster loader.
+- [x] Add a direct `World::m_hierarchy` hierarchy-instantiation API with generational node handles, active Map identity, explicit instance ownership and selective retirement (#232). The production Map tile bridge still uses the legacy `ProjectScenes` page loader.
 - [ ] Wire production cooked-scene resource resolution and GPU publication into the new direct Map adapter; world-qualified tile activation itself now uses direct instance IDs when a valid resolver is supplied.
 - [ ] Finish transactional GPU-aware `ActivateTile` and `DeactivateTile`: the direct Map adapter now rolls back hierarchy instances on error, but async dependencies and GPU budget/fence publication still need implementation.
 - [x] Preserve unrelated World node slots and generation validity during direct hierarchy-instance retirement; cover subtree removal with headless tests (#232).
 - [ ] Verify these guarantees in production tile unload/reload (currently using the legacy bridge).
-- [ ] Remove `clusterMergedNodes`, source scene mirrors and
+- [ ] Remove `pageMergedNodes`, source scene mirrors and
   `ResolveAndFixup_pages` on the new loading path.
 - [ ] Support standalone prefab instances and authoring undo/reimport
   with stable document IDs distinct from runtime instance IDs.
-- [ ] Replace `EnsureDynamicCluster` with persistent world-owned runtime
+- [ ] Replace `EnsureDynamicPage` with persistent world-owned runtime
   entity spawning and explicit promotion rules.
 
 ### Epoch 6 — GPU scene publication and spatial traversal

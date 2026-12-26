@@ -17,6 +17,8 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -97,6 +99,44 @@ std::string ReadText(const fs::path& p, bool& ok) {
     }
     ok = true;
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// Mirror CompileShaders.cmake's quoted .hlsl includes. Rebuild the
+// reverse edges on edits so new wrappers work without reconfiguring.
+void AddEntryDependents(const fs::path& root, std::vector<std::string>& dirty) {
+    std::map<std::string, std::vector<std::string>> dependents;
+    std::error_code ec;
+    for (const auto& file : fs::directory_iterator(root, ec)) {
+        if (file.path().extension() != ".hlsl" || !file.is_regular_file(ec))
+            continue;
+        std::ifstream in(file.path());
+        std::string line;
+        while (std::getline(in, line)) {
+            const auto hash = line.find_first_not_of(" \t");
+            if (hash == std::string::npos || line[hash] != '#')
+                continue;
+            std::istringstream directive(line.substr(hash + 1));
+            std::string op, include;
+            if (!(directive >> op) || op != "include" || (directive >> std::ws).peek() != '"')
+                continue;
+            directive.get();
+            if (!std::getline(directive, include, '"') || fs::path(include).extension() != ".hlsl")
+                continue;
+            const auto source = (root / include).lexically_normal().generic_string();
+            dependents[source].push_back(file.path().lexically_normal().generic_string());
+        }
+    }
+
+    // Follow chains once, even for duplicate includes or cycles.
+    std::set<std::string> seen(dirty.begin(), dirty.end());
+    for (size_t i = 0; i < dirty.size(); ++i) {
+        const auto it = dependents.find(dirty[i]);
+        if (it == dependents.end())
+            continue;
+        for (const auto& wrapper : it->second)
+            if (seen.insert(wrapper).second)
+                dirty.push_back(wrapper);
+    }
 }
 
 // Atomic landing: write <name>.tmp beside the target, then rename over
@@ -274,7 +314,12 @@ bool Start(const std::string& sourceDir, const std::string& outDir, std::string&
         s.watcher.Stop();
         s.started = false;
     }
-    s.sourceDir = fs::path(sourceDir).lexically_normal().generic_string();
+    // Match FileWatcher's absolute event paths when resolving wrapper edges.
+    s.sourceDir = fs::absolute(sourceDir, ec).lexically_normal().generic_string();
+    if (ec) {
+        err = ec.message();
+        return false;
+    }
     s.outDir = fs::path(outDir).lexically_normal().generic_string();
     FileWatcher::Policy policy = FileWatcher::Policy::ProjectDefault();
     // The SOURCE tree form: watch ONLY .hlsl/.hlsli (the policy's
@@ -325,11 +370,10 @@ std::vector<Change> ConsumeChanges(int stabilizeMs) {
     if (events.empty())
         return log;
     // The invalidation rules: a .hlsli edit recompiles EVERY .hlsl
-    // (includes are coarse); a .hlsl edit recompiles that file.
+    // (includes are coarse); a .hlsl edit also invalidates its wrappers.
     bool allSources = false;
     std::vector<std::string> dirty;
     for (const FileWatcher::Change& e : events) {
-        const std::string name = fs::path(e.path).filename().generic_string();
         const std::string ext = fs::path(e.path).extension().generic_string();
         if (e.event == FileWatcher::Event::Removed)
             continue; // a deleted source keeps its last .spv (the
@@ -337,10 +381,8 @@ std::vector<Change> ConsumeChanges(int stabilizeMs) {
         if (ext == ".hlsli" || ext == ".hlsl.h")
             allSources = true;
         else if (ext == ".hlsl")
-            dirty.push_back(e.path);
+            dirty.push_back(fs::path(e.path).lexically_normal().generic_string());
     }
-    std::sort(dirty.begin(), dirty.end());
-    dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
     if (allSources) {
         dirty.clear();
         std::error_code ec;
@@ -350,8 +392,11 @@ std::vector<Change> ConsumeChanges(int stabilizeMs) {
             if (e.path().extension().generic_string() == ".hlsl")
                 dirty.push_back(e.path().lexically_normal().generic_string());
         }
-        std::sort(dirty.begin(), dirty.end());
+    } else if (!dirty.empty()) {
+        AddEntryDependents(s.sourceDir, dirty);
     }
+    std::sort(dirty.begin(), dirty.end());
+    dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
     for (const std::string& src : dirty) {
         const std::string fileName = fs::path(src).filename().generic_string();
         // The output convention: the FULL source name + ".spv"

@@ -5,22 +5,46 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <glm/glm.hpp>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace tour::worldchannels {
 // Palette indices are stable append-only ordinals, independent of display names.
 // Surface weights address the three existing ground/grass/water/simulation keys.
 struct EcotopeRow {
-    std::string name;
+    static constexpr size_t MaxNameBytes = 255;
     uint8_t heath = 0, wetland = 0;
+
+    EcotopeRow() = default;
+    EcotopeRow(std::string_view name, uint8_t h, uint8_t w) : heath(h), wetland(w) {
+        if (!SetName(name))
+            throw std::runtime_error("Invalid ecotope name");
+    }
+    const char* Name() const {
+        return name_;
+    }
+    bool SetName(std::string_view name) {
+        if (name.empty() || name.size() > MaxNameBytes ||
+            name.find_first_of("\0\r\n", 0, 3) != std::string_view::npos)
+            return false;
+        std::char_traits<char>::move(name_, name.data(), name.size());
+        std::fill(name_ + name.size(), name_ + sizeof(name_), '\0');
+        return true;
+    }
     bool operator==(const EcotopeRow&) const = default;
+
+  private:
+    char name_[MaxNameBytes + 1]{}; // The terminator is never serialized.
 };
 
 struct EcotopeMix {
@@ -37,7 +61,12 @@ struct EcotopeTable {
     static constexpr const char* File = "ecotopes.bin";
     static constexpr const char* Blob = "terrain/ecotopes";
     using Tile = std::vector<EcotopeMix>;
-    std::vector<EcotopeRow> rows{{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    using RunIndex = std::vector<std::span<const uint8_t>>;
+    std::vector<EcotopeRow> rows;
+    // Unpainted source components can contribute to placement dependencies.
+    // These are row IDs, never indices into the packed material palette.
+    static constexpr uint8_t Unbound = 255;
+    std::array<uint8_t, 3> foundation{Unbound, Unbound, Unbound}; // base, red, blue
     bool operator==(const EcotopeTable&) const = default;
 
     // Accumulate in index space, never interpolate the numeric indices.
@@ -109,22 +138,24 @@ struct EcotopeTable {
     }
 
     bool Valid() const {
-        if (rows.size() < 3 || rows.size() > Capacity)
+        if (rows.size() > Capacity)
             return false;
+        for (auto id : foundation)
+            if (id != Unbound && id >= rows.size())
+                return false;
         for (const auto& r : rows)
-            if (r.name.empty() || r.name.size() > 63 || r.name.find('\0') != std::string::npos ||
-                r.name.find_first_of("\r\n") != std::string::npos || r.heath + r.wetland > 255)
+            if (!r.Name()[0] || r.heath + r.wetland > 255)
                 return false;
         return true;
     }
 
-    // ECO1: table, then runs of identical index/weight tuples, in tile order.
+    // ECO2: source bindings, table, then runs of identical index/weight tuples, in tile order.
     // A tile with no paint is a single zero count, with no allocation on load.
     template <class GetTile>
     std::vector<uint8_t> Encode(unsigned blocks, unsigned side, GetTile get) const {
         if (!Valid())
             throw std::runtime_error("Invalid ecotope palette");
-        std::vector<uint8_t> out{'E', 'C', 'O', '1'};
+        std::vector<uint8_t> out{'E', 'C', 'O', '2'};
         auto u32 = [&](uint32_t v) {
             for (int i = 0; i < 4; ++i)
                 out.push_back(uint8_t(v >> (8 * i)));
@@ -132,9 +163,11 @@ struct EcotopeTable {
         u32(blocks);
         u32(side);
         out.push_back(uint8_t(rows.size()));
+        out.insert(out.end(), foundation.begin(), foundation.end());
         for (const auto& row : rows) {
-            out.push_back(uint8_t(row.name.size()));
-            out.insert(out.end(), row.name.begin(), row.name.end());
+            const std::string_view name(row.Name());
+            out.push_back(uint8_t(name.size()));
+            out.insert(out.end(), name.begin(), name.end());
             out.push_back(row.heath);
             out.push_back(row.wetland);
         }
@@ -150,6 +183,9 @@ struct EcotopeTable {
             u32(uint32_t(t.size()));
             for (size_t a = 0, b; a < t.size(); a = b) {
                 const auto& m = t[a];
+                if (m.Total() > 255 || std::any_of(m.index.begin(), m.index.end(),
+                                                   [&](auto id) { return id >= rows.size(); }))
+                    throw std::runtime_error("Invalid ecotope paint");
                 for (b = a + 1; b < t.size() && t[b] == m; ++b) {
                 }
                 u32(uint32_t(b - a));
@@ -158,6 +194,11 @@ struct EcotopeTable {
             }
         }
         return out;
+    }
+
+    // Metadata-only callers do not need to visit the tile stream.
+    static EcotopeTable DecodeRows(std::span<const uint8_t> src, unsigned blocks, unsigned side) {
+        return Decode(src, blocks, side, nullptr);
     }
 
     template <class PutTile>
@@ -181,29 +222,42 @@ struct EcotopeTable {
                 v |= uint32_t(byte()) << (8 * i);
             return v;
         };
-        check(u32() == 0x314f4345u && u32() == blocks && u32() == side);
+        check(u32() == 0x324f4345u && u32() == blocks && u32() == side);
         const auto count = byte();
         check(count <= Capacity);
         EcotopeTable table;
-        table.rows.clear();
+        for (auto& id : table.foundation)
+            id = byte();
         for (unsigned i = 0; i < count; ++i) {
             const unsigned length = byte();
             check(src.size() >= length);
-            std::string name(reinterpret_cast<const char*>(src.data()), length);
+            std::string_view name(reinterpret_cast<const char*>(src.data()), length);
             src = src.subspan(length);
             table.rows.push_back({name, byte(), byte()});
         }
         check(table.Valid());
+        if constexpr (std::is_same_v<PutTile, std::nullptr_t>)
+            return table;
+        check(blocks <= 65535 && side <= 65535 && size_t(blocks) * blocks <= src.size() / 4);
+        if constexpr (std::is_same_v<PutTile, RunIndex*>) {
+            check(put != nullptr);
+            put->assign(size_t(blocks) * blocks, {});
+        }
         for (unsigned i = 0; i < blocks * blocks; ++i) {
             const unsigned n = u32();
             if (!n)
                 continue;
             check(n == size_t(side) * side);
+            constexpr bool indexed = std::is_same_v<PutTile, RunIndex*>;
             Tile t;
-            t.reserve(n);
-            while (t.size() < n) {
+            if constexpr (!indexed)
+                t.reserve(n);
+            const auto start = src;
+            unsigned remaining = n;
+            while (remaining) {
                 unsigned length = u32();
-                check(length && length <= n - t.size());
+                check(length && length <= remaining);
+                remaining -= length;
                 EcotopeMix m;
                 for (auto& id : m.index) {
                     id = byte();
@@ -212,9 +266,13 @@ struct EcotopeTable {
                 for (auto& w : m.weight)
                     w = byte();
                 check(m.Total() <= 255);
-                t.insert(t.end(), length, m);
+                if constexpr (!indexed)
+                    t.insert(t.end(), length, m);
             }
-            put(i, std::move(t));
+            if constexpr (indexed)
+                (*put)[i] = start.first(start.size() - src.size());
+            else if constexpr (!std::is_same_v<PutTile, std::nullptr_t>)
+                put(i, std::move(t));
         }
         check(src.empty());
         return table;
@@ -233,5 +291,58 @@ struct EcotopeTable {
             throw std::runtime_error("Cannot read ecotopes.bin");
         return data;
     }
+};
+
+// Keep the original categorical paint alongside filtered material masks. Hold
+// the pak alive or own one compressed copy for readers without a lifetime pin.
+class EcotopePaint {
+  public:
+    EcotopeTable Load(std::span<const uint8_t> bytes,
+                      unsigned blocks,
+                      unsigned side,
+                      std::shared_ptr<const void> pin = {}) {
+        if (!pin) {
+            auto copy = std::make_shared<std::vector<uint8_t>>(bytes.begin(), bytes.end());
+            bytes = *copy;
+            pin = std::move(copy);
+        }
+        EcotopeTable::RunIndex index;
+        auto table = EcotopeTable::Decode(bytes, blocks, side, &index);
+        storage_ = std::move(pin);
+        tiles_ = std::move(index);
+        blocks_ = blocks;
+        side_ = side;
+        return table;
+    }
+
+    // One nearest source texel. Do not interpolate ordinal IDs or infer them
+    // from a blend which may belong to several different authored rows.
+    EcotopeMix Sample(float u, float v) const {
+        if (tiles_.empty() || !side_ || !(u >= 0 && u <= 1 && v >= 0 && v <= 1))
+            return {};
+        const unsigned width = blocks_ * side_;
+        const auto x = std::min(unsigned(u * width), width - 1);
+        const auto y = std::min(unsigned(v * width), width - 1);
+        auto runs = tiles_[size_t(y / side_) * blocks_ + x / side_];
+        auto pos = (y % side_) * side_ + x % side_;
+        while (runs.size() >= 12) {
+            const unsigned length = unsigned(runs[0]) | (unsigned(runs[1]) << 8) |
+                                    (unsigned(runs[2]) << 16) | (unsigned(runs[3]) << 24);
+            if (pos < length) {
+                EcotopeMix mix;
+                std::copy_n(runs.begin() + 4, 4, mix.index.begin());
+                std::copy_n(runs.begin() + 8, 4, mix.weight.begin());
+                return mix;
+            }
+            pos -= length;
+            runs = runs.subspan(12);
+        }
+        return {};
+    }
+
+  private:
+    std::shared_ptr<const void> storage_;
+    EcotopeTable::RunIndex tiles_;
+    unsigned blocks_ = 0, side_ = 0;
 };
 } // namespace tour::worldchannels

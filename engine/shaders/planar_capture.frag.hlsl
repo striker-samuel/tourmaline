@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "light.hlsli"
 #include "common.hlsli"
+#include "material_coverage.hlsli"
 
 // Pairs with default.vert. No main-view tile lists, shadow maps, fog,
 // specular, SSR, GI, or post-processing. Alpha is coverage, not opacity.
@@ -38,7 +39,7 @@ float4 mainPS(PSIn IN) : SV_Target0 {
     }
     if (mat.params2.w == 2.0f)
         discard;
-    if ((mat.params.w == 2.0f || mat.params2.w == 1.0f) && base.a < mat.params.x)
+    if (TM_IsCutout(mat.params.w, mat.params2.w) && base.a < mat.params.x)
         discard;
     Light sun = pc.bLights.Get().lights[0];
     // Mirrored culling is flipped; do not derive normal sign from SV_IsFrontFace.

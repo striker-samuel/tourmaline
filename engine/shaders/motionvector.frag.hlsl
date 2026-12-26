@@ -43,7 +43,7 @@ PSOut mainPS(PSIn IN)
     // Opaque materials skip the coverage machinery entirely (no texture
     // fetch), exactly as before; only Masked / dithered-Blend need it.
     const bool needsCoverage =
-        (mat.params.w == 2.0f) ||                          // ShadingModel::Masked
+        TM_IsCutout(mat.params.w, mat.params2.w) ||
         (mat.params2.w == 2.0f && pc.pad_pc == 0);         // dithered AlphaMode::Blend
     if (needsCoverage)
     {

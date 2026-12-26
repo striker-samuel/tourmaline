@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <source_import/cutout_mips.h>
 #include <source_import/source_scene.h>
 #include <tiny_gltf.h>
 
@@ -270,6 +271,7 @@ struct SourceSceneImporter {
         smvk::LodInfo lod;           // LOD0 metadata (groupId/triCount/acmr)
         smvk::CookedMeshlets cooked; // baked meshlets (empty when none)
         bool haveMeshlets = false;
+        bool canopy = false;                   // static vegetation with vertex tags
         std::vector<smvk::CookedLod> lodChain; // LOD siblings (empty when none)
     };
 
@@ -530,7 +532,23 @@ bool TranscodeImageToKtx2(const uint8_t* srcBytes,
                           std::vector<uint8_t>& outKtx2,
                           std::string& err,
                           KtxEncodeFormat format = KtxEncodeFormat::Rgba8,
-                          uint32_t maxMipLevels = 0);
+                          uint32_t maxMipLevels = 0,
+                          const tour::CutoutMipSettings* cutout = nullptr);
+
+namespace tour {
+// Generated atlases can pass the same RGBA8 bytes they use for their PNG
+// preview. Takes ownership of mip zero and builds the lower levels once.
+bool EncodeRgbaToKtx2(std::vector<uint8_t> rgba,
+                      uint32_t width,
+                      uint32_t height,
+                      bool srgb,
+                      const std::string& logName,
+                      std::vector<uint8_t>& outKtx2,
+                      std::string& err,
+                      KtxEncodeFormat format,
+                      uint32_t maxMipLevels,
+                      const CutoutMipSettings* cutout);
+} // namespace tour
 
 // Source-header probe (tex_transcode.cpp; read-only texture-asset
 // inspector fields): a KTX2 source reports its header-decided facts

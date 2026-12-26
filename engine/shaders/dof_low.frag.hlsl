@@ -61,7 +61,7 @@ PSOut mainPS(PSIn IN)
     float2 invExtent = dp.texelSize;
     float2 ndcXY = float2((float(px.x) + 0.5f) * invExtent.x * 2.0f - 1.0f,
                           (float(px.y) + 0.5f) * invExtent.y * 2.0f - 1.0f);
-    float centerDist = DofViewDist(dCenter, ndcXY, frame.invProj);
+    float centerDist = DofLensDistance(dCenter, ndcXY, frame.invProj);
     float coc = DofCoc01(centerDist, dp.focusDistance, dp.focusRange, dp.cocRadiusAtInfinity, dp.maxRadiusPx);
     float radiusPx = coc * max(dp.maxRadiusPx, 0.0f);
 

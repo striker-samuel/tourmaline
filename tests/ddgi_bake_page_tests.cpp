@@ -4,6 +4,7 @@
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <Engine/Rendergraph/ddgi_bake_pages.h>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -13,6 +14,22 @@
 using namespace smvk::ddgi;
 
 int main() {
+    // A carried cell must be refreshed once every four updates even if the
+    // camera moves exactly one probe per frame in either direction.
+    for (int step : {-1, 0, 1}) {
+        for (int x = -2; x < 2; ++x) {
+            unsigned updates = 0;
+            for (int frame = 0; frame < 4; ++frame) {
+                const int32_t scroll[3] = {-8 + step * frame, -4, -8};
+                const unsigned local = unsigned(x - scroll[0]);
+                const auto mask = TracePhaseMask(frame, scroll, kDdgiFineDims, false);
+                updates += (mask >> (local % 4)) & 1u;
+                assert(TracePhaseMask(frame, scroll, kDdgiFineDims, true) == 0xfu);
+            }
+            assert(updates == 1);
+        }
+    }
+
     // Open view to interior, then back outside. Rounding up to half a metre
     // used to erase the first 34 cm of contraction from 44 m.
     assert(std::abs(UpdateFarDistance(44.0f, 10.0f) - 43.66f) < 0.0001f);
@@ -145,6 +162,28 @@ int main() {
     h.distanceBytes = 512 * kDistanceBins * sizeof(DistanceMoments);
     h.offsetBytes = 0;
     assert(tour::gi::DdgiPageLayoutMatches(h));
+    {
+        auto coarse = h;
+        coarse.spacing = 4.f;
+        for (auto& axis : coarse.origin)
+            axis *= 2;
+        assert(tour::gi::DdgiPageLayoutMatches(coarse));
+        assert(tour::gi::DdgiPageName(coarse) == "c1_2_-1_5.ddgipage");
+        coarse.spacing = 3.f;
+        assert(!tour::gi::DdgiPageLayoutMatches(coarse));
+        BakePageQueue queue;
+        assert(queue.Register({1, 0, 0}));
+        assert(queue.Register({1, 0, 0, 1}));
+        assert(!queue.Register({1, 0, 0, 2}));
+        assert(queue.Size() == 2);
+        for (int i = 0; i < 2; ++i) {
+            auto job = queue.Acquire({}, 1);
+            assert(job && queue.Complete(*job, true));
+        }
+        queue.InvalidateRegion({57, 0, 0}, {57, 0, 0}, 14, 0, 2);
+        auto dirty = queue.Acquire({}, 1);
+        assert(dirty && dirty->key.cascade == 1 && queue.DirtyCount(1) == 1);
+    }
     bad = h;
     bad.origin[1] = 0;
     assert(!tour::gi::DdgiPageLayoutMatches(bad));

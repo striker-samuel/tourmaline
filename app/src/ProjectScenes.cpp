@@ -21,6 +21,7 @@
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Utils/texture_loader.h>
 #include <Engine/Vfs/vfs.h>
@@ -354,8 +355,10 @@ SceneHandle ProjectScenes::LoadInternal(tour::World& world,
     // Load authored placements from the scene pak's non-VFS sidecar.
     // A malformed record fails the scene load before allocating a handle.
     std::vector<tour::ShapePlacement> placements;
-    if (const auto* entry = backend->Reader().Find(tour::PakAssetKind::ShapePlacements,
-                                                   tour::kShapePlacementsPakPath)) {
+    const auto path = tour::HasIndependentWorlds(backend->Reader())
+                          ? tour::ScenePlacementPath(target->sceneName)
+                          : std::string(tour::kShapePlacementsPakPath);
+    if (const auto* entry = backend->Reader().Find(tour::PakAssetKind::ShapePlacements, path)) {
         try {
             const auto payload = backend->Reader().Payload(*entry);
             tour::Doc placementDoc;

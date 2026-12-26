@@ -40,7 +40,7 @@
 namespace tour {
 
 // VS tail push offset: the main pass' unused prevModel scratch
-// (bytes 192..224), same overlay precedent as tour::kFilteredVsPushOffset.
+// (bytes 192..240), same overlay precedent as tour::kFilteredVsPushOffset.
 inline constexpr uint32_t kPlacementVsPushOffset = 192;
 
 // The debug re-test bit (VS-only): re-run the legacy guard-based
@@ -49,7 +49,7 @@ inline constexpr uint32_t kPlacementVsPushOffset = 192;
 // production bound is the per-proto cooked sphere in the cull kernel).
 inline constexpr uint32_t kPlacementCullDebugRetest = 8;
 
-// Must match placement_instanced.vert.hlsl PlacementVsMainPush tail (40B).
+// Must match placement_instanced.vert.hlsl PlacementVsMainPush tail (48B).
 // PR03: the visible-chain fetch — visible[SV_InstanceID] -> source slot
 // -> instance. The old `alive` BDA is gone (the cull kernel owns
 // liveness now); the fetch itself is a load, no per-instance test.
@@ -59,9 +59,11 @@ struct PlacementVsPush {
     uint64_t renderViews = 0; // BDA of the RenderView slab
     uint32_t renderViewIndex = 0;
     uint32_t cullFlags = 0; // 0 = trust the chain; DEBUG_RETEST = legacy compare
-    uint64_t ground = 0;
+    uint64_t ground = 0;    // Per-slot resolved tree heights, zero keeps the source pose.
+    uint64_t contacts = 0;  // Nearby snow surface, shared by every tile and view.
 };
-static_assert(sizeof(PlacementVsPush) == 40 && offsetof(PlacementVsPush, ground) == 32,
+static_assert(sizeof(PlacementVsPush) == 48 && offsetof(PlacementVsPush, ground) == 32 &&
+                  offsetof(PlacementVsPush, contacts) == 40,
               "PlacementVsPush moved — update placement_instanced.vert.hlsl");
 
 inline constexpr const char* kPlacementInstancedVsPath =

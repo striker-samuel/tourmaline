@@ -626,28 +626,30 @@ bool ArtifactStore::ResetClass(const std::string& klass, std::string& err) {
         err = "unknown artifact class: " + klass + " (see artifact_kind.h)";
         return false;
     }
+    err.clear();
+    auto rows = m_db.All(err);
+    if (!err.empty())
+        return false;
+
+    const fs::path path(PakPath(klass));
+    std::error_code ec;
+    fs::remove(path, ec);
+    if (ec) {
+        err = "Cannot remove class pak " + path.string() + ": " + ec.message();
+        return false;
+    }
     m_staged.erase(std::remove_if(m_staged.begin(),
                                   m_staged.end(),
                                   [&](const Staged& s) { return s.klass == klass; }),
                    m_staged.end());
-    std::error_code ec;
-    fs::remove(fs::path(PakPath(klass)), ec);
-    // Fresh error channels: a stale err from an earlier miss must not
-    // read as a failure here.
-    std::string aerr;
-    auto rows = m_db.All(aerr);
-    if (!aerr.empty()) {
-        err = aerr;
-        return false;
-    }
-    bool ok = true;
     for (const ArtifactRecord& r : rows) {
         if (r.klass != klass)
             continue;
-        std::string rerr;
-        ok = m_db.Remove(r.klass, r.uri, rerr) && ok;
+        std::string detail;
+        if (!m_db.Remove(r.klass, r.uri, detail) && err.empty())
+            err = "Cannot reset " + klass + " entry " + r.uri + ": " + detail;
     }
-    return ok;
+    return err.empty();
 }
 
 bool ArtifactStore::ReadPakImage(const std::string& klass,

@@ -3,6 +3,7 @@
 
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/vertex_pack.h>
@@ -873,6 +874,47 @@ std::vector<tour::WorldPageStaticMeshHandle> tour::WorldPage::UploadStaticMeshes
 // sibling is indistinguishable from a load-time one.
 // -----------------------------------------------------------------------------
 
+void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                                           const smvk::StaticGeometrySource& src,
+                                           std::span<const uint8_t> payload,
+                                           uint64_t payloadOffset) {
+    // The pinned image uses absolute stream offsets, the initial package
+    // parse borrows just the entry, and the pager supplies rebased offsets.
+    const auto stream =
+        [&](uint64_t offset, uint32_t count, size_t stride) -> std::span<const uint8_t> {
+        if (offset < payloadOffset)
+            return {};
+        offset -= payloadOffset;
+        if (offset > payload.size() || count > (payload.size() - offset) / stride)
+            return {};
+        return payload.subspan(size_t(offset), size_t(count) * stride);
+    };
+    StoreCanopyRanges(
+        mesh,
+        canopy::ReadRanges(stream(src.shadeSrc, src.vertexCount, sizeof(PackedVertexShading)),
+                           stream(src.idxSrc, src.indexCount, sizeof(uint32_t))));
+}
+
+void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh, const MeshData& upload) {
+    StoreCanopyRanges(mesh, canopy::ReadRanges(upload));
+}
+
+void tour::WorldPage::RegisterCanopyRanges(WorldPageStaticMeshHandle mesh,
+                                           std::span<const PackedVertexShading> shading,
+                                           std::span<const uint32_t> indices) {
+    StoreCanopyRanges(mesh, canopy::ReadRanges(canopy::Bytes(shading), canopy::Bytes(indices)));
+}
+
+void tour::WorldPage::StoreCanopyRanges(WorldPageStaticMeshHandle mesh, CanopyIndexRanges ranges) {
+    if (!mesh || mesh.index() >= staticMeshes.capacity() ||
+        staticMeshes.getHandle(mesh.index()) != mesh)
+        return;
+    if (ranges.permanent)
+        canopyRanges_[mesh.index()] = {mesh.gen(), ranges};
+    else if (!canopyRanges_.empty())
+        canopyRanges_.erase(mesh.index());
+}
+
 uint64_t tour::WorldPage::DeferMeshLod(DeferredMeshLod&& d) {
     // Payload accounting: the pos + shading streams are interleaved in
     // the vertex block (VERTEX units - the arena counts vertices, the
@@ -933,6 +975,8 @@ std::optional<tour::WorldPage::PromotedLod> tour::WorldPage::PromoteDeferredMesh
         UploadStaticMeshesDirect(pakImagePin_->data(), srcs);
     if (handles.size() != 1 || !handles[0].valid())
         return std::nullopt;
+    if (rec->checkCanopy)
+        RegisterCanopyRanges(handles[0], rec->src, {pakImagePin_->data(), pakImagePin_->size()});
     return FinishPromoteDeferred(rec, handles[0]);
 }
 
@@ -982,6 +1026,8 @@ std::optional<tour::WorldPage::PromotedLod> tour::WorldPage::PromoteDeferredMesh
         UploadStaticMeshesDirect(entryPayload, srcs);
     if (handles.size() != 1 || !handles[0].valid())
         return std::nullopt;
+    if (rec->checkCanopy)
+        RegisterCanopyRanges(handles[0], src, {entryPayload, entryBytes});
     return FinishPromoteDeferred(rec, handles[0]);
 }
 
@@ -1073,6 +1119,8 @@ void tour::WorldPage::DestroyMesh(tour::WorldPageStaticMeshHandle handle) {
         return;
 
     retainedUploads_.erase(handle.index());
+    if (!canopyRanges_.empty())
+        canopyRanges_.erase(handle.index());
 
     auto it = meshAllocations_.find(handle.index());
 
@@ -1155,7 +1203,8 @@ tour::WorldPageMaterialHandle tour::WorldPage::CreateMaterial(const MaterialCrea
         MaterialFlagsToWord((info.receiveContactShadows ? kMaterialFlagReceiveContactShadows : 0u) |
                             (info.clothSheen ? tour::kMaterialFlagClothSheen : 0u) |
                             (info.skinDualLobe ? kMaterialFlagSkinDualLobe : 0u) |
-                            (info.vegetation ? kMaterialFlagVegetation : 0u)));
+                            (info.vegetation ? kMaterialFlagVegetation : 0u) |
+                            (info.keepBackfaceNormals ? kMaterialFlagKeepBackfaceNormals : 0u)));
     // values.ambient keeps the MaterialValues default (0,0,0,0): the legacy
     // sky-ambient floor is off by default; ambient comes from the env/IBL
     // block instead. See comment in mesh.h.

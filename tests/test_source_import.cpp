@@ -21,12 +21,15 @@
 //      .mtl edit re-derives, the family identity carries), and a
 //      MISSING material library fails loudly.
 
+#include <ktx.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -34,6 +37,8 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
+#include <Engine/App/world_page.h>
+#include <Engine/Placement/canopy_indices.h>
 #include <source_import/asset_export.h>
 #include <source_import/gltf.h>
 #include <source_import/source_formats.h>
@@ -54,6 +59,180 @@ void Check(bool cond, const char* name) {
 }
 
 namespace fs = std::filesystem;
+
+void TestCanopyIndices() {
+    tour::MeshData mesh;
+    const auto triangle = [&](float u, int blue, int alpha) {
+        for (int j = 0; j < 3; ++j) {
+            tour::MeshVertex v{};
+            v.pos = glm::vec3(float(j == 1), float(j == 2), float(mesh.indices.size() / 3));
+            v.color = glm::vec4(0.f, 0.f, blue / 255.f, alpha / 255.f);
+            v.texCoord = glm::vec2(u, 0.f);
+            mesh.indices.push_back(uint32_t(mesh.vertices.size()));
+            mesh.vertices.push_back(v);
+        }
+    };
+    triangle(.1f, 29, 128);    // litter
+    triangle(-16.f, 127, 0);   // exposed
+    triangle(.1f, 17, 128);    // needle carrier, permanent
+    triangle(-16.f, 128, 0);   // sheltered
+    triangle(-8.001f, 129, 0); // half rounds to -8, permanent
+    triangle(-24.f, 255, 0);   // open lower bound, permanent
+    triangle(-17.f, 240, 0);   // sheltered
+    mesh.surfaces.push_back({0, uint32_t(mesh.indices.size()), 0});
+    const auto original = mesh.indices;
+    auto skipped = mesh;
+    skipped.skin.resize(mesh.vertices.size());
+    tour::canopy::Partition(skipped);
+    Check(skipped.indices == original, "canopy.preserve-skinned");
+    skipped.skin.clear();
+    skipped.surfaces.push_back({});
+    tour::canopy::Partition(skipped);
+    Check(skipped.indices == original, "canopy.preserve-submeshes");
+    skipped.surfaces.clear();
+    std::swap(skipped.indices[1], skipped.indices[4]);
+    const auto mixed = skipped.indices;
+    tour::canopy::Partition(skipped);
+    Check(skipped.indices == mixed, "canopy.preserve-mixed-triangle");
+
+    tour::canopy::Partition(mesh);
+    Check(mesh.indices == std::vector<uint32_t>{6,  7,  8,  12, 13, 14, 15, 16, 17, 9, 10,
+                                                11, 18, 19, 20, 3,  4,  5,  0,  1,  2} &&
+              mesh.surfaces.size() == 1 && mesh.surfaces[0].indexCount == original.size(),
+          "canopy.stable-partition-packed-tags");
+
+    // Both spans start at odd addresses, as in a packed variable-size entry.
+    std::vector<uint8_t> bytes(1 + mesh.vertices.size() * sizeof(tour::PackedVertexShading));
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        tour::PackedVertexShading v{};
+        v.color = smvk::vertexpack::PackColorUnorm8(mesh.vertices[i].color);
+        v.uv = smvk::vertexpack::PackUvHalf(mesh.vertices[i].texCoord);
+        std::memcpy(bytes.data() + 1 + i * sizeof(v), &v, sizeof(v));
+    }
+    const auto read = [&](const std::vector<uint32_t>& indices) {
+        std::vector<uint8_t> ib(1 + indices.size() * sizeof(uint32_t));
+        std::memcpy(ib.data() + 1, indices.data(), ib.size() - 1);
+        return tour::canopy::ReadRanges(std::span(bytes).subspan(1), std::span(ib).subspan(1));
+    };
+    const auto ranges = read(mesh.indices);
+    Check(ranges.permanent == 9 && ranges.sheltered == 15 && ranges.winter == 18,
+          "canopy.unaligned-prefix-lengths");
+    Check(!read(original).permanent, "canopy.unsorted-falls-back");
+    auto bad = mesh.indices;
+    bad[1] = UINT32_MAX;
+    Check(!read(bad).permanent, "canopy.reject-oob-before-tail");
+    bad = mesh.indices;
+    bad.back() = UINT32_MAX;
+    Check(!read(bad).permanent, "canopy.reject-oob-tail");
+    bad.back() = 3;
+    Check(!read(bad).permanent, "canopy.reject-mixed-tail");
+    bad = mesh.indices;
+    bad[10] = 4;
+    Check(!read(bad).permanent, "canopy.reject-mixed-retention");
+    bad = mesh.indices;
+    bad.resize(9);
+    Check(!read(bad).permanent, "canopy.permanent-only");
+    bad = mesh.indices;
+    bad.resize(18);
+    Check(read(bad).winter == 18, "canopy.litter-optional");
+    bad.pop_back();
+    Check(!read(bad).permanent, "canopy.reject-incomplete-triangle");
+
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    const auto h = page->UploadMesh(mesh);
+    smvk::StaticGeometrySource src{};
+    src.vertexCount = uint32_t(mesh.vertices.size());
+    src.indexCount = uint32_t(mesh.indices.size());
+    src.shadeSrc = 1;
+    src.idxSrc = bytes.size();
+    bytes.resize(bytes.size() + mesh.indices.size() * sizeof(uint32_t));
+    std::memcpy(
+        bytes.data() + src.idxSrc, mesh.indices.data(), mesh.indices.size() * sizeof(uint32_t));
+    auto absolute = src;
+    absolute.shadeSrc += 300;
+    absolute.idxSrc += 300;
+    page->RegisterCanopyRanges(h, absolute, bytes, 300);
+    Check(page->CanopyRanges(h).permanent == 9, "canopy.absolute-entry");
+    page->DestroyMesh(h);
+    const auto fresh = page->UploadMesh(mesh);
+    Check(fresh.index() == h.index() && fresh.gen() != h.gen() &&
+              !page->CanopyRanges(fresh).permanent && !page->CanopyRanges(h).permanent,
+          "canopy.no-leak-on-slot-reuse");
+    page->RegisterCanopyRanges(fresh, src, bytes);
+    Check(page->CanopyRanges(fresh).winter == 18 && !page->CanopyRanges(h).permanent,
+          "canopy.rebased-promotion");
+    page->RegisterCanopyRanges(fresh, src, std::span(bytes).first(bytes.size() - 1));
+    Check(!page->CanopyRanges(fresh).permanent, "canopy.truncated-page");
+    src.idxSrc = UINT64_MAX;
+    page->RegisterCanopyRanges(fresh, src, bytes);
+    Check(!page->CanopyRanges(fresh).permanent, "canopy.offset-overflow");
+    page.reset();
+
+    // Both loose editor routes must agree with the pak scanner. A non-plant
+    // can carry the exact same bytes without opting into seasonal draws.
+    const auto loose = [&](bool plant) {
+        auto p = std::make_unique<tour::WorldPage>(nullptr);
+        p->SetOfflineMode(true);
+        tour::addNode(p->m_hierarchy, -1, 0);
+        smvk::source::Scene scene;
+        scene.nodes.emplace_back().mesh = 0;
+        scene.roots = {0};
+        auto& m = scene.materials.emplace_back();
+        m.vegetation = plant;
+        m.alphaMode = smvk::source::AlphaMode::Mask;
+        auto& prim = scene.meshes.emplace_back().primitives.emplace_back();
+        prim.material = 0;
+        prim.hasColors = prim.hasUv0 = prim.hasTangents = prim.hasNormals = true;
+        prim.indices = plant ? original : mesh.indices;
+        for (const auto& v : mesh.vertices) {
+            auto& out = prim.vertices.emplace_back();
+            out.position = v.pos;
+            out.color = v.color;
+            out.uv0 = v.texCoord;
+        }
+        SourceSceneImporter importer(*p, scene, "fixture.gltf");
+        smvk::MeshOptConfig config{};
+        config.enabled = false;
+        importer.setMeshOptConfig(config);
+        importer.import(0);
+        const auto h = p->staticMeshes.getHandle(0);
+        return p->staticMeshes.numObjects() == 1 &&
+               p->CanopyRanges(h).sheltered == (plant ? 15u : 0u);
+    };
+    Check(loose(true) && loose(false), "canopy.loose-gltf-material-gate");
+
+    smvk::assets::MeshAsset asset;
+    asset.nodes = {{-1, 0}, {0, 1}};
+    asset.instances = {{1, 0, "tree"}};
+    auto& geo = asset.geometry.emplace_back();
+    geo.uriFragment = "mesh.0/prim.0";
+    geo.indices = mesh.indices;
+    geo.positions.resize(mesh.vertices.size());
+    geo.shading.resize(mesh.vertices.size());
+    std::memcpy(geo.shading.data(), bytes.data() + 1, geo.shading.size() * sizeof(geo.shading[0]));
+    asset.lodChains.emplace_back().emplace_back().geo = geo;
+    smvk::assets::AssetManifest manifest;
+    manifest.entries.push_back({smvk::assets::AssetKind::Material, "tree.material", "tree"});
+    const auto sibling = [](const std::string&) -> std::optional<std::vector<uint8_t>> {
+        const std::string text = "guid=tree\nvegetation=1\nalphaMode=mask\n";
+        return std::vector<uint8_t>(text.begin(), text.end());
+    };
+    const auto packed = [&](uint32_t expected) {
+        auto p = std::make_unique<tour::WorldPage>(nullptr);
+        p->SetOfflineMode(true);
+        const int root = tour::addNode(p->m_hierarchy, -1, 0);
+        const auto built = BuildFromMeshAsset(
+            *p, nullptr, asset, manifest, "fixture.geometry", root, {}, false, nullptr, sibling);
+        return built == asset.nodes.size() - 1 && p->staticMeshes.numObjects() == 2 &&
+               p->CanopyRanges(p->staticMeshes.getHandle(0)).winter == expected &&
+               p->CanopyRanges(p->staticMeshes.getHandle(1)).winter == expected;
+    };
+    Check(packed(18), "canopy.loose-geometry-with-lod");
+    asset.nodes.push_back({0, 1});
+    asset.instances.push_back({2, 0, ""});
+    Check(packed(0), "canopy.loose-shared-unbound-material");
+}
 
 // ---- scratch content builders -------------------------------------------
 
@@ -338,6 +517,8 @@ void TestEmbeddedTexture(const fs::path& source, const char* stemTag) {
           (std::string("import.") + stemTag + ".material-parses").c_str());
     Check(mat.info.translucency == (source.extension() == ".gltf" ? 0.32f : 0.0f),
           (std::string("import.") + stemTag + ".thin-backlight").c_str());
+    Check(mat.info.keepBackfaceNormals == (source.extension() == ".gltf"),
+          (std::string("import.") + stemTag + ".keep-backface-normals").c_str());
     Check(mat.baseColor.path == sidecarName,
           (std::string("import.") + stemTag + ".material-references-extracted").c_str());
 
@@ -383,7 +564,8 @@ void TestGlbEmbeddedTexture() {
              "\"nodes\":[{\"name\":\"Tri\",\"mesh\":0}],"
              "\"meshes\":[{\"primitives\":[{\"attributes\":"
              "{\"POSITION\":0,\"NORMAL\":1},\"indices\":2,\"material\":0}]}],"
-             "\"materials\":[{\"extensions\":{\"SMVK_materials_translucency\":{\"factor\":0.32}},"
+             "\"materials\":[{\"extensions\":{\"SMVK_materials_translucency\":{"
+             "\"factor\":0.32,\"keepBackfaceNormals\":true}},"
              "\"pbrMetallicRoughness\":"
              "{\"baseColorTexture\":{\"index\":0}}}],"
              "\"textures\":[{\"source\":0}],"
@@ -692,9 +874,105 @@ def Xform "Root" {
 
 #endif
 
+void TestCutoutMips() {
+    // A quarter-covered sprite beside an opaque sprite. The graded mip
+    // has no survivors with nearest byte testing. Its filtered quartile
+    // must be reconstructed independently of the neighbour.
+    std::vector<std::vector<uint8_t>> mips;
+    for (unsigned w : {8u, 4u, 2u, 1u})
+        mips.emplace_back(w * std::max(1u, w / 2) * 4, 255);
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 3; ++x)
+            mips[0][(y * 8 + x) * 4 + 3] = 0;
+    for (unsigned y = 0; y < 2; ++y) {
+        mips[1][y * 16 + 3] = 40;
+        mips[1][y * 16 + 7] = 116;
+    }
+    const auto original = mips;
+    std::string err;
+    tour::CutoutMipSettings cfg;
+    std::vector<tour::CutoutMipSample> report;
+    cfg.columns = 2;
+    cfg.sampleSize = 512;
+    cfg.report = &report;
+    cfg.minCellSize = 0;
+    Check(tour::CorrectCutoutMips(mips, 8, 4, cfg, err) && mips == original && report.empty(),
+          "cutout.disabled");
+    cfg.minCellSize = 2;
+    Check(tour::CorrectCutoutMips(mips, 8, 4, cfg, err) && report.size() == 2,
+          "cutout.correct-through-min-cell");
+    Check(report.size() == 2 && report[0].target == .25 && report[0].before == 0 &&
+              report[0].after >= .25 && report[0].after < .27 && report[1].target == 1 &&
+              report[1].scale == 1,
+          "cutout.filtered-quantile");
+    Check(original[0] == mips[0] && original[2] == mips[2] && original[3] == mips[3],
+          "cutout.preserve-base-and-tail");
+    bool same = true;
+    for (size_t i = 0; i < mips[1].size(); ++i)
+        if (i % 4 != 3 || (i / 4) % 4 >= 2)
+            same &= mips[1][i] == original[1][i];
+    Check(same, "cutout.no-rgb-or-neighbour-edits");
+    std::vector<uint8_t> encoded;
+    Check(!tour::EncodeRgbaToKtx2(
+              {1, 2, 3}, 1, 1, true, "short", encoded, err, KtxEncodeFormat::Rgba8, 0, nullptr),
+          "cutout.raw-requires-complete-pixels");
+    Check(!tour::EncodeRgbaToKtx2(
+              original[0], 8, 4, true, "alpha", encoded, err, KtxEncodeFormat::Bc5, 0, &cfg),
+          "cutout.raw-requires-alpha-format");
+    std::vector<uint8_t> reference;
+    Check(tour::EncodeRgbaToKtx2(
+              original[0], 8, 4, true, "rgba", reference, err, KtxEncodeFormat::Rgba8, 0, &cfg),
+          "cutout.rgba-reference");
+    cfg.alphaMaskMaxSide = 4;
+    Check(tour::EncodeRgbaToKtx2(
+              original[0], 8, 4, true, "mask", encoded, err, KtxEncodeFormat::Rgba8, 0, &cfg),
+          "cutout.r8-tail");
+    Check(report.size() == 2 && report.front().level == 0 && report.front().width == 2,
+          "cutout.r8-coverage-relative-to-output");
+    ktxTexture2 *full = nullptr, *mask = nullptr;
+    bool matches =
+        ktxTexture2_CreateFromMemory(
+            reference.data(), reference.size(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &full) ==
+            KTX_SUCCESS &&
+        ktxTexture2_CreateFromMemory(
+            encoded.data(), encoded.size(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &mask) ==
+            KTX_SUCCESS;
+    matches = matches && mask->vkFormat == 9 && mask->baseWidth == 4 && mask->baseHeight == 2 &&
+              mask->numLevels == 3 && full->numLevels == 4 &&
+              ktxTexture2_GetTransferFunction_e(mask) == KHR_DF_TRANSFER_LINEAR;
+    for (uint32_t level = 0; matches && level < mask->numLevels; ++level) {
+        ktx_size_t rgbaOffset{}, maskOffset{};
+        matches =
+            ktxTexture_GetImageOffset(ktxTexture(full), level + 1, 0, 0, &rgbaOffset) ==
+                KTX_SUCCESS &&
+            ktxTexture_GetImageOffset(ktxTexture(mask), level, 0, 0, &maskOffset) == KTX_SUCCESS;
+        const auto count = ktxTexture_GetImageSize(ktxTexture(mask), level);
+        matches =
+            matches && count && ktxTexture_GetImageSize(ktxTexture(full), level + 1) == 4 * count;
+        for (size_t i = 0; matches && i < count; ++i)
+            matches = mask->pData[maskOffset + i] == full->pData[rgbaOffset + 4 * i + 3];
+    }
+    if (full)
+        ktxTexture2_Destroy(full);
+    if (mask)
+        ktxTexture2_Destroy(mask);
+    Check(matches, "cutout.r8-exact-alpha-including-tail");
+    Check(!tour::EncodeRgbaToKtx2(
+              original[0], 8, 4, true, "mask", encoded, err, KtxEncodeFormat::Rgba8, 1, &cfg),
+          "cutout.r8-no-fitting-mip");
+    cfg.alphaMaskMaxSide = 0;
+    cfg.columns = 3;
+    Check(!tour::CorrectCutoutMips(mips, 8, 4, cfg, err), "cutout.reject-misaligned-grid");
+    cfg.columns = 2;
+    mips[1].pop_back();
+    Check(!tour::CorrectCutoutMips(mips, 8, 4, cfg, err), "cutout.reject-truncation");
+}
+
 } // namespace
 
 int main() {
+    TestCanopyIndices();
+    TestCutoutMips();
     TestFormatGate();
     TestGlbBinary();
     TestGlbEmbeddedTexture();

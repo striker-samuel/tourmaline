@@ -1009,12 +1009,8 @@ float4 SMAABlendingWeightCalculationPS(float2 texcoord,
 }
 
 #ifndef SMAA_VELOCITY_JITTER_DELTA
-// (prevJitter - currJitter) in UV, spatially constant per frame. Engines
-// whose velocity buffer includes the temporal-AA jitter (required for
-// exact reprojection in SMAAResolvePS) define this from their frame
-// constants so the packed magnitude carries TRUE motion only - the
-// jitter otherwise leaks into the resolve's history attenuation and
-// collapses the blend weight under any camera motion.
+// prevJitter - currJitter in UV. Weight and address the history
+// by scene motion, with the subpixel shift removed from both.
 #define SMAA_VELOCITY_JITTER_DELTA float2(0.0, 0.0)
 #endif
 
@@ -1108,6 +1104,12 @@ float4 SMAAResolvePS(float2 texcoord,
     float4 current = SMAASamplePoint(currentColorTex, texcoord);
 
     // Reproject current coordinates and fetch previous pixel:
+    // Point sampling the two phases at a half-pixel offset can pick
+    // either neighbor as motion rounds to RG16F. Match the history
+    // pixel by scene motion, leaving the two quarter-pixel spatial
+    // samples paired. Clear sky writes zero instead of a jitter vector.
+    if (any(velocity != 0.))
+        velocity -= SMAA_VELOCITY_JITTER_DELTA;
     float2 prevUV = texcoord + velocity;
     float4 previous = SMAASamplePoint(previousColorTex, prevUV);
 

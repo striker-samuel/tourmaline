@@ -189,10 +189,19 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         err = "terrain/spline malformed";
         return false;
     }
-    // The paint is for editors/recooks. The runtime samples resolved masks and
-    // only needs the compact dependency table, even on a large painted world.
+    // Keep biome identities for inspection. Sampling still uses the resolved masks.
     using Collections = worldchannels::EcotopeCollections;
     const auto* palette = reader.Find(PakAssetKind::Terrain, worldchannels::EcotopeTable::Blob);
+    if (palette) {
+        try {
+            terrainSource.ecotopes = terrainSource.ecotopePaint.Load(
+                reader.Payload(*palette), nS, terrain::kMaskTileRes,
+                imagePin && imagePin->data() == reader.ImageData() ? imagePin : nullptr);
+        } catch (const std::exception& e) {
+            err = std::string("terrain/ecotopes: ") + e.what();
+            return false;
+        }
+    }
     const auto* collections = reader.Find(PakAssetKind::Terrain, Collections::Blob);
     if (collections) {
         try {
@@ -1089,6 +1098,15 @@ void World::AdvanceAnimations(float dt) {
     }
 }
 
+// The first resident scene owns the renderer's single baked field. Additive
+// scenes keep their own payloads, but never override the entry world's field.
+const std::string& World::DdgiStem(const std::string& fallback) const {
+    for (const auto& page : pages)
+        if (page && !page->isDynamic)
+            return page->independentWorldStem.empty() ? fallback : page->independentWorldStem;
+    return fallback;
+}
+
 std::span<const uint8_t> World::ReadBakeBytes(const std::string& vfsPath) const {
     // Dynamic cluster FIRST: runtime injections (the editor's
     // quick-bake) override cooked pak payloads, mirroring the loose-
@@ -1305,7 +1323,7 @@ uint64_t World::InstantiateSceneHierarchy(const ::tour::TransformHierarchy& sour
                     f |= static_cast<IteratorFlags>(IteratorFlagBit_Opaque);
                     if (!mat || mat->castsShadows)
                         f |= static_cast<IteratorFlags>(IteratorFlagBit_CastShadow);
-                    if (mat && mat->shadingModel == ShadingModel::Masked)
+                    if (mat && mat->isCutout())
                         f |= static_cast<IteratorFlags>(IteratorFlagBit_Masked);
                 }
             } else {
@@ -2472,7 +2490,7 @@ void World::RefreshRuntimeSceneCaches() {
                             // Transparent (BLEND) does not cast: full-quad depth would
                             // darken behind glass/foliage. Shadow passes additionally
                             // filter Opaque so this flag is defense-in-depth.
-                            if (mat->shadingModel == ShadingModel::Masked)
+                            if (mat->isCutout())
                                 f |= static_cast<IteratorFlags>(IteratorFlagBit_Masked);
                         }
                     } else {
@@ -3085,6 +3103,22 @@ StaticMesh* World::GetLodMesh(uint32_t meshIndex, uint32_t lodIndex) {
         return GetMesh(meshIndex); // missing sibling: fall back to LOD0
     if (StaticMesh* m = hit->cluster->staticMeshes.get(hit->handle))
         return m;
+    return GetMesh(meshIndex);
+}
+
+const StaticMesh* World::CoarsestRenderableMesh(uint32_t meshIndex) const {
+    EnsureLodChainsCached(*this);
+    if (meshIndex < lodChains.size()) {
+        const auto& levels = lodChains[meshIndex].levels;
+        for (size_t end = levels.size(); end > 1; --end) {
+            const auto& level = levels[end - 1];
+            const auto& loc = level.mesh;
+            if (level.resident && !level.shadowOnly && loc.cluster && loc.handle.valid()) {
+                if (const auto* mesh = loc.cluster->staticMeshes.get(loc.handle))
+                    return mesh;
+            }
+        }
+    }
     return GetMesh(meshIndex);
 }
 

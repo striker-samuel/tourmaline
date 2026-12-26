@@ -63,6 +63,7 @@ int main() {
     native.nodes.emplace_back();
     native.nodes[0].name = "Triangle";
     native.nodes[0].mesh = 0;
+    native.nodes[0].ditherCloseup = true;
     native.meshes.emplace_back();
     native.materials.emplace_back();
     auto& tri = native.meshes[0].primitives.emplace_back();
@@ -86,6 +87,24 @@ int main() {
     Require(smvk::assets::LoadMeshAsset(dir / "native.geometry", derived, loadError));
     Require(derived.geometry.size() == 1);
     Require(derived.geometry[0].indices.size() == 3);
+    // Keep fades independent of lightmap inclusion on the same transform.
+    Require(derived.ditherCloseup.size() == derived.nodes.size());
+    Require(derived.noLightmap.size() == derived.nodes.size());
+    size_t fades = 0;
+    for (size_t i = 0; i < derived.nodes.size(); ++i) {
+        Require(!derived.noLightmap[i]);
+        if (derived.ditherCloseup[i]) {
+            Require(derived.names[i] == "Triangle");
+            ++fades;
+        }
+    }
+    Require(fades == 1);
+    derived.noLightmap.assign(derived.nodes.size(), 1);
+    Require(smvk::assets::SaveMeshAsset(dir / "flags.geometry", derived, loadError));
+    smvk::assets::MeshAsset flags;
+    Require(smvk::assets::LoadMeshAsset(dir / "flags.geometry", flags, loadError));
+    Require(flags.ditherCloseup == derived.ditherCloseup);
+    Require(flags.noLightmap == derived.noLightmap);
 
     // STRICT OVERFLOW: the bounded static-mesh pool (Pool::kMaxSize = 8192)
     // must partition past its bound — never silently truncate, never overflow.

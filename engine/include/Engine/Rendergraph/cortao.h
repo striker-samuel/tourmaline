@@ -20,6 +20,7 @@
 #include <Engine/Utils/shader_library.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace smvk::cortao {
@@ -118,7 +119,11 @@ struct CortaoComposePush {
     uint32_t aoTermIndex = UINT32_MAX;
     uint32_t hdrIndex = UINT32_MAX;
     float intensity = 1.0f;
+    uint32_t envSpecIndex = UINT32_MAX;
+    uint32_t diffuseAmbientOn = 0;
 };
+static_assert(sizeof(CortaoComposePush) == 24 && offsetof(CortaoComposePush, envSpecIndex) == 16 &&
+              offsetof(CortaoComposePush, diffuseAmbientOn) == 20);
 
 struct Cortao {
     // Packed data buffer (R32_FLOAT, mipmapped).
@@ -566,16 +571,24 @@ struct Cortao {
         cmd.Draw(3, 1, 0, 0); // fullscreen triangle
     }
 
-    // Applies the CORTAO occlusion to the scene HDR: reads the HDR + aoTerm +
-    // filtered occlusion, writes the composed HDR target.
+    // Apply the same visibility to HDR and to the ambient terms that
+    // downstream SSR and diffuse SSGI will replace. All targets already
+    // belong to the view. With neither consumer, only HDR is written.
     bool AddComposePass(RenderGraph& rg,
                         LogicalImageViewHandle hdrView,
                         uint32_t hdrBindless,
                         LogicalImageViewHandle aoTermView,
                         uint32_t aoTermBindless,
-                        float intensity) {
+                        float intensity,
+                        LogicalImageViewHandle envSpecView = {},
+                        uint32_t envSpecIndex = UINT32_MAX,
+                        LogicalImageViewHandle specOut = {},
+                        LogicalImageViewHandle diffuseOut = {}) {
         if (composeProgram.shaderCount == 0 || !postHdr.Valid() || hdrView.empty() ||
-            occlusionFilteredIndex == UINT32_MAX)
+            hdrBindless == UINT32_MAX || aoTermView.empty() || aoTermBindless == UINT32_MAX ||
+            occlusionFilteredIndex == UINT32_MAX ||
+            (!specOut.empty() && (envSpecView.empty() || envSpecIndex == UINT32_MAX)) ||
+            (!diffuseOut.empty() && specOut.empty()))
             return false;
         postHdr.Select(hdrView);
         RenderPass& pass = rg.AddPass("CortaoCompose");
@@ -587,17 +600,24 @@ struct Cortao {
             .barrierMasks = {AccessFlags::ShaderRead, PipelineStageBit_Fragment},
             .layout = ImageLayout::General};
         pass.AddImageHint(occlusionFilteredLogical, occlusionRead);
-        std::vector<LogicalImageViewHandle> inputs = {occlusionFilteredLogical, hdrView};
-        if (!aoTermView.empty())
-            inputs.push_back(aoTermView);
+        std::vector<LogicalImageViewHandle> inputs = {
+            occlusionFilteredLogical, hdrView, aoTermView};
+        std::vector<LogicalImageViewHandle> outputs = {postHdr.Current().logicalView};
+        if (!specOut.empty()) {
+            inputs.push_back(envSpecView);
+            outputs.push_back(specOut);
+            if (!diffuseOut.empty())
+                outputs.push_back(diffuseOut);
+        }
         pass.SetOffset(0, 0).SetExtent(extent).SetInputImages(inputs);
-        pass.SetColor(
-            {postHdr.Current().logicalView}, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
+        pass.SetColor(outputs, AttachmentLoadOp::DontCare, AttachmentStoreOp::Store);
         CortaoComposePush push{};
         push.occlusionIndex = occlusionFilteredIndex;
         push.aoTermIndex = aoTermBindless;
         push.hdrIndex = hdrBindless;
         push.intensity = intensity;
+        push.envSpecIndex = specOut.empty() ? UINT32_MAX : envSpecIndex;
+        push.diffuseAmbientOn = diffuseOut.empty() ? 0u : 1u;
         auto& f = rg.PassFrameData<ComposeFrame>(pass);
         f.program = &composeProgram;
         f.push = push;

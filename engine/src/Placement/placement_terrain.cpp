@@ -5,6 +5,7 @@
 #include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_eval.h>
 #include <Engine/Placement/placement_terrain.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
 
 #include <algorithm>
 #include <cmath>
@@ -596,21 +597,62 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
                              stride,
                              maskChannel))
         return false;
+
+    // A generation tile and a painted terrain block need not have the same
+    // extent or origin. Sample the centre of each group of placement cells.
+    if (masks.canopySource) {
+        using C = worldchannels::EcotopeCollections;
+        const auto& src = masks.canopySource->tiles;
+        const size_t width = masks.tilesPerAxis;
+        static_assert(C::StandSide * 6 == CanopyConfig::Side && CanopyConfig::Side == 192);
+        if (src.size() != width * width || !(meta.gBlock > 0))
+            return false;
+        const auto coord = [&](float origin, uint32_t i) {
+            const double p =
+                (double(origin) * C::StandSide + (double(i) + .5) * tileSize) / meta.gBlock;
+            return size_t(std::clamp(std::floor(p), 0., double(width * C::StandSide - 1)));
+        };
+        for (uint32_t j = 0; j < C::StandSide; ++j) {
+            const auto z = coord(rectMin.y - worldMin.y, j);
+            for (uint32_t i = 0; i < C::StandSide; ++i) {
+                const auto x = coord(rectMin.x - worldMin.x, i);
+                const auto& grid = src[(z / C::StandSide) * width + x / C::StandSide].stands;
+                if (grid.empty())
+                    continue;
+                if (grid.size() != C::StandCount)
+                    return false;
+                if (out.stands.empty())
+                    out.stands.resize(C::StandCount);
+                out.stands[j * C::StandSide + i] =
+                    grid[(z % C::StandSide) * C::StandSide + x % C::StandSide];
+            }
+        }
+    }
     return true;
 }
 
-void QueryCanopy(const WorldTileData& data,
-                 TileID tile,
-                 std::span<const TrunkShape> prototypes,
-                 glm::vec2 lo,
-                 glm::vec2 hi,
-                 std::vector<TreeCylinder>& out) {
+// The collision query and source anchors use the same cell, density and
+// stand lookup. Neither path depends on append order or on GPU readback.
+template <typename Visitor>
+static void VisitCanopy(const WorldTileData& data,
+                        TileID tile,
+                        uint32_t speciesCount,
+                        glm::vec2 lo,
+                        glm::vec2 hi,
+                        Visitor visit) {
     using namespace placement_shared;
     const auto a = data.domain.extentMin, b = data.domain.extentMax;
-    if (prototypes.empty() || !data.eco.valid() || !data.heights.valid() ||
+    if (!speciesCount || !data.eco.valid() || !data.heights.valid() ||
         glm::any(glm::lessThanEqual(b, a)) || glm::any(glm::lessThanEqual(hi, lo)) ||
         glm::any(glm::lessThanEqual(hi, a)) || glm::any(glm::greaterThanEqual(lo, b)))
         return;
+    using C = worldchannels::EcotopeCollections;
+    if (!data.stands.empty() &&
+        (speciesCount > C::MaxCanopy || data.stands.size() != C::StandCount))
+        return;
+    // Published tiles upload only the tree density plane. The full
+    // collision harvest retains all four masks, with density in green.
+    const uint32_t channel = data.eco.channels == 1 ? 0u : 1u;
     constexpr int side = CanopyConfig::Side;
     const auto cells = [&](glm::vec2 p) {
         return glm::ivec2(glm::clamp((p - a) / (b - a), 0.f, 1.f) * float(side));
@@ -624,18 +666,66 @@ void QueryCanopy(const WorldTileData& data,
                 CanopyConfig::Seed, 0, CanopyConfig::Node, {tile.x, tile.y, tile.z}, 0, index);
             const auto p = CanopyXZ(id, index, side, a, b);
             if (glm::any(glm::lessThan(p, lo)) || glm::any(glm::greaterThanEqual(p, hi)) ||
-                !CanopyAccept(id, data.eco.Sample(1, p.x, p.y)))
+                !CanopyAccept(id, data.eco.Sample(channel, p.x, p.y)))
                 continue;
-            const auto species = CanopySpecies(id, uint32_t(prototypes.size()));
-            const float scale = CanopyScale(id, CanopyConfig::MinScale, CanopyConfig::MaxScale);
-            const float y = data.heights.sampleHeight(p.x, p.y);
-            const auto& shape = prototypes[species];
-            out.push_back({{{id.x, id.y, id.z, id.w}},
-                           {p.x, y - .45f * scale, p.y},
-                           shape.radius * scale,
-                           shape.height * scale,
-                           species,
-                           scale});
+            const uint32_t mix = data.stands.empty() ? 0u : data.stands[CanopyStandIndex(index)];
+            visit(id, p, mix, CanopySpecies(id, speciesCount, mix));
         }
+}
+
+void QueryCanopy(const WorldTileData& data,
+                 TileID tile,
+                 std::span<const TrunkShape> prototypes,
+                 glm::vec2 lo,
+                 glm::vec2 hi,
+                 std::vector<TreeCylinder>& out) {
+    using namespace placement_shared;
+    VisitCanopy(data,
+                tile,
+                uint32_t(prototypes.size()),
+                lo,
+                hi,
+                [&](auto id, glm::vec2 p, uint32_t, uint32_t species) {
+                    const auto scale =
+                        CanopyScale(id, CanopyConfig::MinScale, CanopyConfig::MaxScale);
+                    const auto y = data.heights.sampleHeight(p.x, p.y);
+                    const auto& shape = prototypes[species];
+                    out.push_back({{{id.x, id.y, id.z, id.w}},
+                                   {p.x, y - .45f * scale, p.y},
+                                   shape.radius * scale,
+                                   shape.height * scale,
+                                   species,
+                                   scale});
+                });
+}
+
+bool CanopyAnchor::Consider(const WorldTileData& data, TileID tile, uint32_t speciesCount) {
+    if (!speciesMask || standMin > standMax || data.stands.empty() || !(distanceSq > 0.f))
+        return false;
+    const glm::vec2 center(eye.x, eye.z);
+    const float radius = std::sqrt(distanceSq);
+    bool closer = false;
+    VisitCanopy(data,
+                tile,
+                speciesCount,
+                center - radius,
+                center + radius,
+                [&](auto, glm::vec2 p, uint32_t mix, uint32_t species) {
+                    const auto tint = mix >> 24u;
+                    if (!mix || tint < standMin || tint > standMax ||
+                        !(speciesMask & (1u << species)))
+                        return;
+                    const float d2 = glm::dot(p - center, p - center);
+                    if (d2 >= distanceSq)
+                        return;
+                    const float y = data.heights.sampleHeight(p.x, p.y);
+                    if (y <= minGroundY)
+                        return;
+                    // Sample the surface, before collision's trunk burial offset.
+                    ground = {p.x, y, p.y};
+                    distanceSq = d2;
+                    closer = true;
+                });
+    return closer;
 }
 } // namespace tour

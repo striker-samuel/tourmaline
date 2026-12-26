@@ -79,7 +79,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
 
     // Lit-path visibility decisions (same order as the unlit/PBR family).
     if (IN.ditherCloseup != 0u
-        && !CloseupDitherKeep(IN.worldPos, hot.cameraPos, clipPos.xy))
+        && !CloseupDitherKeep(IN.worldPos - hot.cameraPos, clipPos.xy, mat))
         discard;
     if (!TM_CoverageKeep(e.alpha, alphaCutoff, shadingModelF, alphaModeF,
                          ditheredTransp, clipPos.xy))
@@ -92,7 +92,7 @@ PSOut mainPS(float4 clipPos : SV_Position, PSIn IN)
     float3 N = normalize(IN.normal);
     if (!(dot(N, N) >= 0.5f))
         N = float3(0.0f, 1.0f, 0.0f);
-    if (!IN.isFrontFace)
+    if (FlipMaterialNormal(mat, IN.isFrontFace))
         N = -N;
     float3 geomN = N;
 

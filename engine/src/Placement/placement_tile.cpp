@@ -6,9 +6,9 @@
 #include <Engine/Placement/placement_replay.h>
 #include <algorithm>
 #include <bit>
-#include <unordered_set>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace tour {
 namespace {
@@ -384,11 +384,10 @@ bool PlacementSystem::CancelActivation(const TileKey& key,
     return true;
 }
 
-static std::vector<RenderInstance> EvaluateTileImpl(
-    const PlacementSystem::LayerBinding& layer,
-    TileID tile,
-    std::vector<StableID>* idsOut,
-    const PlacementFieldPlan* plan) {
+static std::vector<RenderInstance> EvaluateTileImpl(const PlacementSystem::LayerBinding& layer,
+                                                    TileID tile,
+                                                    std::vector<StableID>* idsOut,
+                                                    const PlacementFieldPlan* plan) {
     std::vector<float> scratch;
     const bool scheduleTerrain = plan && layer.domainKind == DomainKind::Heightfield &&
                                  layer.heightfield && layer.heightfield->field && !layer.spline;
@@ -446,8 +445,9 @@ static std::vector<RenderInstance> EvaluateTileImpl(
         }
         if (!layer.program.valid())
             continue;
-        float density = plan ? EvaluatePlannedField(*plan, s, layer.ecotope, scratch)
-                             : EvaluateProgram(layer.program, s, layer.ecotope)[layer.program.acceptIndex];
+        float density =
+            plan ? EvaluatePlannedField(*plan, s, layer.ecotope, scratch)
+                 : EvaluateProgram(layer.program, s, layer.ecotope)[layer.program.acceptIndex];
         if (layer.spline && layer.domainKind == DomainKind::Heightfield)
             density *= layer.spline->coverage(*layer.heightfield, {s.p.x, s.p.z});
         if (!AcceptCandidate(density, id, layer.config.densityScale))
@@ -499,8 +499,8 @@ std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& la
     return EvaluateTileImpl(layer, tile, idsOut, nullptr);
 }
 
-std::optional<PlacementReplay> PlacementReplay::Capture(
-    const PlacementSystem::LayerBinding& src, TileID tile) {
+std::optional<PlacementReplay> PlacementReplay::Capture(const PlacementSystem::LayerBinding& src,
+                                                        TileID tile) {
     PlacementReplay copy;
     copy.tile_ = tile;
     if (copy.plan_.Compile(src.program, src.ecotope ? src.ecotope->channels : 0) !=
@@ -612,14 +612,15 @@ PlacementReplayResult PlacementReplay::Run(Backend backend) const {
     binding.ecotope = mask_.valid() ? &mask_ : nullptr;
     binding.spline = spline_ ? &*spline_ : nullptr;
     PlacementReplayResult result;
-    result.instances = EvaluateTileImpl(binding, tile_, &result.ids,
-                                        backend == Backend::Scheduled ? &plan_ : nullptr);
+    result.instances = EvaluateTileImpl(
+        binding, tile_, &result.ids, backend == Backend::Scheduled ? &plan_ : nullptr);
     EncodePlacementReplay(result, tile_);
     return result;
 }
 
 std::optional<std::vector<uint8_t>> PlacementReplay::EncodeReadback(
-    const std::vector<RenderInstance>& survivors, uint32_t overflow) const {
+    const std::vector<RenderInstance>& survivors,
+    uint32_t overflow) const {
     const uint32_t count = layer_.domainKind == DomainKind::PointCloud
                                ? points_.pointCount()
                                : layer_.config.candidatesPerTile;
@@ -629,10 +630,10 @@ std::optional<std::vector<uint8_t>> PlacementReplay::EncodeReadback(
     std::unordered_set<uint32_t> seen;
     result.ids.reserve(survivors.size());
     for (const auto& row : survivors) {
-        if (row.customB >= count || !seen.insert(row.customB).second)
+        if (row.rootGrade || row.customB >= count || !seen.insert(row.customB).second)
             return std::nullopt;
-        auto id = MakeStableID(layer_.program.graphSeed, layer_.program.nodeId,
-                               tile_, 0, row.customB);
+        auto id =
+            MakeStableID(layer_.program.graphSeed, layer_.program.nodeId, tile_, 0, row.customB);
         if (row.stableLow != id.w[0])
             return std::nullopt;
         result.ids.push_back(id);

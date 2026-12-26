@@ -152,6 +152,27 @@ inline Extent2D PlanarCaptureExtent(Extent2D main, uint32_t divisor) {
     return {std::max(1u, main.width / divisor), std::max(1u, main.height / divisor)};
 }
 
+// The water shader already spreads rough reflections over several pixels.
+// Use separate enter/leave thresholds so small weather changes do not
+// repeatedly retire and reallocate both capture attachments.
+inline bool RoughWaterMirror(bool previous, float seaMotion, float rain) {
+    return std::max(seaMotion, rain) >= (previous ? 0.60f : 0.80f);
+}
+
+inline Extent2D WaterMirrorExtent(Extent2D main, bool rough) {
+    if (rough)
+        return PlanarCaptureExtent(main, 4);
+    // Keep half resolution through 1080p. Above that, hold the long edge
+    // at 960 pixels, never going below quarter resolution on either axis.
+    const uint32_t edge = std::max(main.width, main.height);
+    if (edge <= 1920)
+        return PlanarCaptureExtent(main, 2);
+    if (edge >= 3840)
+        return PlanarCaptureExtent(main, 4);
+    const auto scale = [edge](uint32_t n) { return std::max(1u, n * 960u / edge); };
+    return {scale(main.width), scale(main.height)};
+}
+
 // Clip a conservative square enclosing the circular receiver against the
 // camera clip volume, then crop XY. The square's projected area collapses
 // at grazing angles. Near-plane crossings are clipped before division.
@@ -276,6 +297,7 @@ struct PlanarReflections {
     HdrTarget output;
     HdrTarget internalColor;
     DepthTarget internalDepth;
+    bool roughWater = false;
     Holder<ShaderModuleHandle> vsModule;
     Holder<ShaderModuleHandle> psModule;
     ShaderProgram program{};
@@ -527,6 +549,7 @@ struct PlanarReflections {
         captureProgram = ShaderProgram();
         captureVsModule = {};
         capturePsModule = {};
+        roughWater = false;
         internalDepth.Destroy(rg);
         internalColor.Destroy(rg);
         output.Destroy(rg);

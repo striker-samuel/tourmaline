@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include <Engine/Placement/placement_field_plan.h>
+#ifdef NDEBUG
+#undef NDEBUG // These checks must run in Release too.
+#endif
 #include <cassert>
 #include <random>
 
@@ -10,8 +13,12 @@ int main() {
     PlacementProgram p;
     PlacementFieldPlan plan;
     assert(plan.Compile(p, 0) == Error::Output);
-    p.instrs = {{FieldOp::PosY}, {FieldOp::NormalY}, {FieldOp::EcotopeMask},
-                OpMul(2, 2), OpAdd(2, 3), OpConst(1)};
+    p.instrs = {{FieldOp::PosY},
+                {FieldOp::NormalY},
+                {FieldOp::EcotopeMask},
+                OpMul(2, 2),
+                OpAdd(2, 3),
+                OpConst(1)};
     p.acceptIndex = 4;
     assert(plan.Compile(p, 1) == Error::None);
     assert(plan.Steps().size() == 3 && plan.Steps()[0].source == 2);
@@ -48,7 +55,8 @@ int main() {
             const auto& op = step.op;
             const float a = scratch.at(op.a), b = scratch.at(op.b);
             scratch.at(step.dst) = op.op == FieldOp::Const ? op.params[0]
-                                   : op.op == FieldOp::Add ? a + b : a * b;
+                                   : op.op == FieldOp::Add ? a + b
+                                                           : a * b;
             assert(scratch[step.dst] == ref[step.source]);
         }
         assert(plan.Steps().back().source == p.acceptIndex);

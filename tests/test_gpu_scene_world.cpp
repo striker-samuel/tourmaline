@@ -76,6 +76,14 @@ int main() {
         CHECK(OpaqueLayeredRasterEligible(material)); // plain opaque
         material.alphaMode = tour::AlphaMode::Mask;
         CHECK(OpaqueLayeredRasterEligible(material)); // plain MASK remains supported
+        material.shadingModel = tour::ShadingModel::Unlit;
+        CHECK(material.isCutout() && !material.isTransparent());
+        material.values.layerMaterials.w = 2;
+        CHECK(!OpaqueLayeredRasterEligible(material));
+        material.alphaMode = tour::AlphaMode::Opaque;
+        CHECK(!material.isCutout() && OpaqueLayeredRasterEligible(material));
+        material.shadingModel = tour::ShadingModel::DefaultLit;
+        material.values.layerMaterials.w = 0;
         material.alphaMode = tour::AlphaMode::Blend;
         CHECK(OpaqueLayeredRasterEligible(material)); // plain BLEND unchanged
         material.values.layerMaterials.w = 2;
@@ -92,7 +100,7 @@ int main() {
         CHECK(!OpaqueLayeredRasterEligible(material)); // outside shader contract
         material.values.layerMaterials.w = 2;
         material.shadingModel = tour::ShadingModel::Masked;
-        CHECK(!OpaqueLayeredRasterEligible(material)); // cutout even if alpha mode opaque
+        CHECK(material.isCutout() && !OpaqueLayeredRasterEligible(material));
         material.shadingModel = tour::ShadingModel::DefaultLit;
         CHECK(OpaqueLayeredRasterEligible(material));
     }
@@ -969,6 +977,12 @@ int main() {
     // Main and motion must consume exactly the populated meshlet prefixes,
     // even when an eight-class caller asks for a ProjectLit bin.
     {
+        // A task-only view may still have allocated indirect buffers.
+        // Indexed-only and mixed views must retain the raster replay.
+        CHECK(!NeedsIndexedRaster(true, false));
+        CHECK(NeedsIndexedRaster(true, true));
+        CHECK(NeedsIndexedRaster(false, true));
+        CHECK(NeedsIndexedRaster(false, false));
         CHECK(CanCompactIndexedMeshlets(0, false));
         CHECK(!CanCompactIndexedMeshlets(1, false));
         CHECK(!CanCompactIndexedMeshlets(0, true));

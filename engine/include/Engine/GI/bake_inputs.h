@@ -126,7 +126,10 @@ struct BakeCellGrid {
 // globals + materials — the superset incl. masked cutouts + decal
 // overlays, so the hash covers everything any bake opts may trace).
 // Recalculates global transforms like the trace builder does.
-BakeCellGrid BuildBakeCellGrid(WorldPage& cluster);
+// Rendered face sets have no CPU ray reach. Fold each member once for
+// that case instead of voxelizing kilometre-scale object bounds.
+enum class BakeCellScope { Spatial, WholeScene };
+BakeCellGrid BuildBakeCellGrid(WorldPage& cluster, BakeCellScope scope = BakeCellScope::Spatial);
 
 // ---------------------------------------------------------------------------
 // The global inputs

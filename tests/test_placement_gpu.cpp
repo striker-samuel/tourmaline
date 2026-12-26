@@ -56,16 +56,19 @@
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
 #include <Engine/Placement/placement_gpu.h>
-#include <Engine/Placement/placement_replay.h>
 #include <Engine/Placement/placement_prototype.h>
+#include <Engine/Placement/placement_replay.h>
 #include <Engine/Placement/placement_tile.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/RHI/swapchain.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/meshparticles.h>
+#include <Engine/Rendergraph/particles.h>
 #include <Engine/Rendergraph/placement_pass.h>
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Scene/water_settings.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
 
 namespace {
 
@@ -475,6 +478,176 @@ void BuildHfCompoundProgram(::tour::PlacementProgram& prog) {
             .op = ::tour::FieldOp::Remap, .a = 4, .params = {0.0f, 0.8f, 0.1f, 0.95f}},
     };
     prog.acceptIndex = 5;
+}
+
+struct TestGround {
+    uint64_t patches;
+    uint32_t width = 1, atlas = 0;
+    glm::vec2 origin{};
+    float blockSize = 64, invSize = 1.f / 64, base = 0, range = 1;
+    uint32_t crownSlot = UINT32_MAX;
+    float crownRange = 0;
+    uint32_t root = 0x80000001u;
+    uint32_t cells[64]{};
+    uint32_t pad = 0;
+    glm::vec4 region{0, 0, 64, 0};
+    uint64_t samples;
+    uint32_t first = 0, grid = 17 | (1 << 8) | (1 << 16);
+    glm::vec4 sphere{};
+    glm::vec2 data[17 * 17]{};
+    // Keep the mock track window off this patch. A zero snow line
+    // disables texture sampling while exercising the contact grid.
+    int32_t trackOrigin[2]{100, 100};
+    float bumps = 0.f, snowLine = 0.f;
+};
+static_assert(offsetof(TestGround, root) == 48 && offsetof(TestGround, region) == 312 &&
+              offsetof(TestGround, data) == 360);
+
+struct SpriteEmitFrame {
+    smvk::ShaderProgram* program = nullptr;
+    smvk::ParticlesEmitPush push{};
+};
+
+void RecordSpriteEmit(smvk::CommandBuffer& cmd,
+                      const smvk::FrameContext& fc,
+                      const smvk::PassData& pd) {
+    const auto& f = fc.rg->FrameData().Get<SpriteEmitFrame>(pd.frameSlot);
+    cmd.BindComputePipeline(*f.program);
+    cmd.PushConstants(0, sizeof(f.push), &f.push, smvk::ShaderStage::All);
+    cmd.Dispatch(f.push.emitterCount + 1, 1, 1); // one point contact on row zero
+}
+
+void TestSpriteEmission(GpuHost& host) {
+    auto& rm = *host.rm;
+    auto& rg = *host.rg;
+    smvk::Particles pool;
+    smvk::ParticlesDesc desc;
+    desc.maxParticles = 4096;
+    constexpr auto last = tour::limits::MaxParticleEmitters - 1;
+    auto tooMany = desc;
+    tooMany.maxEmitters++;
+    Check(!pool.Ensure(rm, rg, 2, tooMany), "gpu.spray-invalid-emitter-count");
+    if (!pool.Ensure(rm, rg, 2, desc)) {
+        Check(false, "gpu.spray-create");
+        return;
+    }
+
+    // One 64 m ground block. The steep ribbon is much wider than the
+    // observer's disc. A bank above the water hides all points at x <= 28.
+    struct Reach {
+        TestGround ground;
+        tour::RiverSegment ribbon{{32, 17, 12, 0, -160, 0, .3f},
+                                  4,
+                                  {32, 5, 52, 40, -160, 0, .3f},
+                                  1};
+        uint32_t segment = 0;
+    } reach{};
+    auto buffer = rm.CreateBuffer(sizeof(reach), smvk::BufferType_Storage, "spray test reach");
+    auto logical = rg.AddExternalBuffer(buffer, "spray test reach");
+    const auto base = rm.GetBufferDeviceAddress(buffer);
+    reach.ground.patches = base + offsetof(TestGround, region);
+    reach.ground.samples = base + offsetof(TestGround, data);
+    reach.ground.grid = 17 | (1 << 8);
+    for (int i = 0; i < 17 * 17; ++i)
+        reach.ground.data[i].x = i % 17 <= 7 ? 40.f : 0.f;
+
+    smvk::ParticleEmitterGpu rows[last + 1];
+    // An inactive gap separates the first and last rows in both flights.
+    for (auto& row : rows)
+        row.life.z = 0.f;
+    rows[0].position.x = -20.f;
+    rows[0].life = {2, 2, 258, float(smvk::kParticleShape_Point)};
+    // Dry, flat bank, no river atlas. The middle row must still sample
+    // terrain independently of the final emitter's rapid segments.
+    auto& drift = rows[1];
+    drift.position = {14, .2f, 32, 3};
+    drift.direction = {1, .2f, 0, 0};
+    drift.velocity = {1, 1, 0, 0};
+    drift.life = {1, 1, 128, float(smvk::kParticleShape_TerrainDrift)};
+    drift.size.w = 1.f; // heath
+    for (auto& sample : reach.ground.data)
+        sample.y = glm::uintBitsToFloat(0xff0000ffu);
+    rows[last].position = {32, 11, 32, 12};
+    rows[last].life = {2, 2, 4096, float(smvk::kParticleShape_Rapid)};
+    const smvk::ParticleContactGpu hit{{-10, 0, 0}, 0, {0, 0, 0}, 33.f};
+    std::vector<smvk::ParticleGpu> data(desc.maxParticles);
+    uint32_t lastWet = 0;
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (i == 2) {
+            for (auto& sample : reach.ground.data)
+                sample.x = 40.f;
+        }
+        rm.UploadDataToBuffer(buffer,
+                              &reach,
+                              sizeof(reach),
+                              smvk::PipelineStageBit_Compute,
+                              smvk::AccessFlags::ShaderRead);
+        smvk::ParticlesEmitPush push;
+        push.emitterCount = pool.UpdateEmitters(rm, i % 2, rows, last + 1, {&hit, 1});
+        push.emitters = pool.EmittersAddress(rm, i % 2);
+        push.contacts = push.emitters + sizeof(rows);
+        push.emitterState = pool.EmitterStateAddress(rm);
+        push.particles = pool.ParticlesAddress(rm);
+        push.freeList = pool.FreeListAddress(rm);
+        push.maxParticles = desc.maxParticles;
+        push.dt = .25f; // 64.5 point births per frame plus a separate 33-hit burst
+        push.frameSeed = 17 + i;
+        push.time = i * push.dt;
+        push.ground = base;
+        push.rivers = base + offsetof(Reach, ribbon);
+        push.rapids = base + offsetof(Reach, segment);
+        push.rapidCount = 1;
+        push.waterLevel = i == 1 ? 36.f : 0.f; // reject wet bank on second frame
+        push.snowLine = i == 2 ? 10.f : 0.f;   // reject alpine bank on third frame
+        host.RunFrame([&](smvk::RenderGraph& g) {
+            auto& pass = pool.AddEmitPass(g);
+            smvk::BufferSyncRequest read{};
+            read.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+            pass.AddBufferHint(logical, read);
+            auto& frame = g.PassFrameData<SpriteEmitFrame>(pass);
+            frame.program = &pool.emitProgram;
+            frame.push = push;
+            pass.SetRecordFn(&RecordSpriteEmit);
+        });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        Check(rm.DownloadDataFromBuffer(
+                  pool.particlesBuffer, data.data(), data.size() * sizeof(smvk::ParticleGpu)),
+              "gpu.spray-readback");
+        uint32_t count = 0, contacts = 0, wet[2]{}, driftCount = 0, invalidDrift = 0, invalid = 0;
+        for (const auto& p : data) {
+            if (p.posLife.w <= 0.f)
+                continue;
+            const auto v = glm::vec3(p.posLife);
+            if (p.params.y == 0.f) {
+                count += v.x == -20.f;
+                contacts += v.x == -10.f;
+            } else if (p.params.y == 1.f) {
+                ++driftCount;
+                if (std::abs(v.y - 40.2f) > .001f || p.velSize.x <= 0 || p.velSize.y <= 0 ||
+                    glm::length(glm::vec2(v.x - 14.f, v.z - 32.f)) > 3.001f)
+                    ++invalidDrift;
+            } else {
+                const auto offset = glm::vec2(v.x, v.z) - glm::vec2(32.f);
+                if (p.params.y != last ||
+                    !(v.x > 28.f && v.y > 0.f && v.y < 24.f && glm::length(offset) <= 12.01f))
+                    ++invalid;
+                ++wet[offset.x < 8 * offset.y];
+            }
+        }
+        // No sim pass here. Only the first frame accepted dry drift candidates.
+        Check(driftCount == 32, "gpu.drift-dry-only");
+        Check(!invalidDrift, "gpu.drift-height-footprint-and-launch");
+        Check(count == (i + 1) * 129 / 2, "gpu.spray-carry-once");
+        Check(contacts == (i + 1) * 33, "gpu.spray-contact-independent");
+        Check(!invalid && wet[0] > 4 && wet[1] > 4, "gpu.spray-both-faces-above-ground");
+        const auto total = wet[0] + wet[1];
+        Check(i == 2 ? total == lastWet : total > lastWet + 48, "gpu.spray-dry-rejection");
+        lastWet = total;
+    }
+    pool.Destroy(rg);
+    rg.FreeBuffer(logical);
 }
 
 } // namespace
@@ -1492,39 +1665,20 @@ int main(int argc, char** argv) {
         // walks them via SV_InstanceID).
         Check(binsOut.offsets[1] > 0 || binsOut.offsets[2] > 0, "gpu.vis-nonzero-first-instance");
 
-        // A 64 m root split along (0,1)-(1,0) represents this crease exactly.
-        // The odd west-edge vertices collapse onto their even neighbours.
-        // Poison their heights so a lookup that ignores the stitch fails.
+        // Cull from per-slot resolved heights. The production resolver
+        // is independently exercised on a stitched patch below.
         {
-            struct Surface {
-                uint64_t patches;
-                uint32_t width = 1, atlas = 0;
-                glm::vec2 origin{};
-                float blockSize = 64, invSize = 1.f / 64, base = 0, range = 1;
-                uint32_t root = 0x80000001u;
-                uint32_t cells[64]{};
-                uint32_t pad = 0;
-                glm::vec4 region{0, 0, 64, 0};
-                uint64_t samples;
-                uint32_t first = 0, grid = 17 | (1 << 8) | (1 << 16);
-                glm::vec4 sphere{};
-                glm::vec2 data[17 * 17]{};
-            } surface{};
-            static_assert(offsetof(Surface, root) == 40 && offsetof(Surface, region) == 304 &&
-                          offsetof(Surface, data) == 352);
             auto height = [](float x, float z) { return 8.f * std::abs(x + z - 32); };
-            for (int z = 0; z <= 16; ++z)
-                for (int x = 0; x <= 16; ++x)
-                    surface.data[z * 17 + x].x = !x && (z & 1) ? 1000.f : height(4.f * x, 4.f * z);
-            auto buf =
-                rm.CreateBuffer(sizeof(surface), smvk::BufferType_Storage, "placement ground");
+            std::vector<float> resolved(n);
+            for (uint32_t i = 0; i < n; ++i)
+                resolved[i] = height(gpu[i].position.x, gpu[i].position.z);
+            const auto bytes = resolved.size() * sizeof(float);
+            auto buf = rm.CreateBuffer(bytes, smvk::BufferType_Storage, "placement ground");
             const auto logical = rg.AddExternalBuffer(buf, "placement ground");
             const auto address = rm.GetBufferDeviceAddress(buf);
-            surface.patches = address + offsetof(Surface, region);
-            surface.samples = address + offsetof(Surface, data);
             rm.UploadDataToBuffer(buf,
-                                  &surface,
-                                  sizeof(surface),
+                                  resolved.data(),
+                                  bytes,
                                   smvk::PipelineStageBit_Compute,
                                   smvk::AccessFlags::ShaderRead);
             vis.ClearFrame(rm);
@@ -1561,7 +1715,7 @@ int main(int argc, char** argv) {
                 edgeHits += keep && pos.x < 4;
                 wrong += keep != bool(mask[i / 32] & (1u << (i % 32)));
             }
-            Check(!wrong && hits && hits < n && edgeHits, "gpu.ground-stitched-triangle-parity");
+            Check(!wrong && hits && hits < n && edgeHits, "gpu.ground-cull-slot-parity");
             rg.FreeBuffer(logical);
         }
 
@@ -1756,9 +1910,10 @@ int main(int argc, char** argv) {
         tour::PlacementProgramGpu pilotProgram;
         tour::PlacementParamsGpu pilotParams;
         tour::PlacementDomainParams pilotData{};
-        const bool ready = replay && pilotProgram.Upload(rm, rg, pilot, 1) &&
-                           FillScatterParams(pilot, pilotProgram.View(rm), ecoView, bdas, pilotData) &&
-                           pilotParams.Upload(rm, rg, pilotData);
+        const bool ready =
+            replay && pilotProgram.Upload(rm, rg, pilot, 1) &&
+            FillScatterParams(pilot, pilotProgram.View(rm), ecoView, bdas, pilotData) &&
+            pilotParams.Upload(rm, rg, pilotData);
         Check(ready, "gpu.mask-pilot-ready");
         if (ready) {
             using Mode = tour::PlacementFieldMode;
@@ -1773,15 +1928,23 @@ int main(int argc, char** argv) {
             std::vector<uint8_t> baseline;
             const auto runArm = [&](Mode mode, uint32_t expectedFlags) {
                 tour::PlacementScatterPush arm{};
-                BuildScatterPush(pilot, tile, pass.TileInstancesAddress(rm, 2),
-                                 pass.TileCountAddress(rm, 2), pilotParams.Address(rm), arm);
+                BuildScatterPush(pilot,
+                                 tile,
+                                 pass.TileInstancesAddress(rm, 2),
+                                 pass.TileCountAddress(rm, 2),
+                                 pilotParams.Address(rm),
+                                 arm);
                 arm.flags |= pilotProgram.HeightfieldFlags(mode, pilot, false, 4096);
                 Check(arm.flags == expectedFlags, "gpu.mask-pilot-dispatch-flags");
                 pass.ClearTile(rm, 2);
                 host.RunFrame([&](smvk::RenderGraph& g) {
                     auto& eval = tour::PlacementScatterPrograms::AddScatterPass(
-                        g, pass, 2, {hfGpu.heightsL, ecoGpu.weightsL, pilotProgram.instrsL},
-                        pilotParams.logical, "PlacementMaskPilot");
+                        g,
+                        pass,
+                        2,
+                        {hfGpu.heightsL, ecoGpu.weightsL, pilotProgram.instrsL},
+                        pilotParams.logical,
+                        "PlacementMaskPilot");
                     auto& frame = g.PassFrameData<ScatterEvalFrame>(eval);
                     frame.program = &scatter.hfProgram;
                     frame.push = arm;
@@ -1801,18 +1964,20 @@ int main(int argc, char** argv) {
                 Check(*bytes == baseline, "gpu.mask-pilot-exact-vs-baseline");
                 if (strictReplay) {
                     if (*bytes != cpu.bytes) {
-                        auto mismatch = std::mismatch(bytes->begin(), bytes->end(),
-                                                      cpu.bytes.begin(), cpu.bytes.end());
-                        std::fprintf(stderr, "mask arm %u first divergent byte %zu\n",
-                                     expectedFlags, size_t(mismatch.first - bytes->begin()));
+                        auto mismatch = std::mismatch(
+                            bytes->begin(), bytes->end(), cpu.bytes.begin(), cpu.bytes.end());
+                        std::fprintf(stderr,
+                                     "mask arm %u first divergent byte %zu\n",
+                                     expectedFlags,
+                                     size_t(mismatch.first - bytes->begin()));
                     }
                     Check(*bytes == cpu.bytes, "gpu.mask-pilot-exact-vs-cpu");
                 }
             };
             runArm(Mode::Baseline, 0u);
-            runArm(Mode::Schedule, 24u);
-            runArm(Mode::DirectMask, 32u);
-            runArm(Mode::Combined, 56u);
+            runArm(Mode::Schedule, 96u);
+            runArm(Mode::DirectMask, 128u);
+            runArm(Mode::Combined, 224u);
         }
         pilotParams.Destroy(rg);
         pilotProgram.Destroy(rg);
@@ -2046,10 +2211,73 @@ int main(int argc, char** argv) {
         lb.config.minScale = Forest::MinScale;
         lb.config.maxScale = Forest::MaxScale;
         rt->canopy = true;
+        rt->stampCrowns = true;
+        rt->crownTops[0] = 10.f;
+        rt->crownTops[1] = 5.f;
+        rt->viewBudget = 2;
+        Check(rt->Create(rm, rg) && !rt->crownLogical.empty(), "gpu.canopy-fog-buffer");
+        // Resolve two different terrain selections from the same resident
+        // instances. Poison odd west-edge vertices that collapse at the seam.
+        TestGround surface{};
+        surface.blockSize = surface.region.z = 8.f;
+        surface.invSize = 1.f / surface.blockSize;
+        const auto crease = [](float x, float z) { return 8.f * std::abs(x + z - 4.f); };
+        auto patch = rm.CreateBuffer(sizeof(surface), smvk::BufferType_Storage, "root selection");
+        const auto patchL = rg.AddExternalBuffer(patch, "root selection");
+        const auto base = rm.GetBufferDeviceAddress(patch);
+        surface.patches = base + offsetof(TestGround, region);
+        surface.samples = base + offsetof(TestGround, data);
         ++deps2.terrain;
-        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
-        rm.FlushUploads();
-        rm.WaitForUploads();
+        for (uint32_t f = 0; f < 2; ++f) {
+            for (int z = 0; z <= 16; ++z)
+                for (int x = 0; x <= 16; ++x)
+                    surface.data[z * 17 + x].x =
+                        !x && (z & 1) ? 1000.f : crease(.5f * x, .5f * z) + 32.f * f;
+            rm.UploadDataToBuffer(patch,
+                                  &surface,
+                                  sizeof(surface),
+                                  smvk::PipelineStageBit_Compute,
+                                  smvk::AccessFlags::ShaderRead);
+            host.RunFrame([&](smvk::RenderGraph& g) {
+                rt->BeginFrame(rm, g, interest, 1, deps2);
+                rt->ResolveRoots(rm,
+                                 g,
+                                 f,
+                                 patchL,
+                                 base,
+                                 base + offsetof(TestGround, trackOrigin),
+                                 {4.f, 4.f},
+                                 -100.f,
+                                 0);
+            });
+            rm.FlushUploads();
+            rm.WaitForUploads();
+        }
+        for (uint32_t f = 0; f < 2; ++f) {
+            const auto& binding = rt->ground[f];
+            const unsigned side = rt->ContactSide;
+            std::vector<float> grid(rt->ContactBytes / sizeof(float), -1.f);
+            bool match =
+                binding.contacts &&
+                binding.contacts == binding.address + sizeof(float) * rt->slotBudget *
+                                                          rt->pass.desc.maxInstancesPerTile &&
+                rm.DownloadDataFromBuffer(binding.heights,
+                                          grid.data(),
+                                          grid.size() * sizeof(float),
+                                          binding.contacts - binding.address);
+            match &= grid[2] == surface.blockSize / 2048.f && grid[2] * grid[3] == 1.f;
+            for (unsigned z = 0; match && z < side; ++z)
+                for (unsigned x = 0; x < side; ++x) {
+                    const float h = crease(grid[0] + x * grid[2], grid[1] + z * grid[2]) + 32.f * f;
+                    match &= std::abs(grid[4 + z * side + x] - h) < 1.e-4f;
+                }
+            Check(match, "gpu.ground-contact-grid-per-flight");
+            Check(std::all_of(grid.begin() + 4 + side * side,
+                              grid.end(),
+                              [](float cover) { return cover == 0.f; }),
+                  "gpu.ground-contact-no-snow-clears-cover");
+        }
+        rg.FreeBuffer(patchL);
         bool compared = false;
         for (auto& tile : rt->active) {
             if (!tile.published)
@@ -2072,6 +2300,25 @@ int main(int argc, char** argv) {
             std::vector<tour::RenderInstance> gpu;
             uint32_t overflow = 1;
             rt->pass.DownloadTile(rm, tile.slot, gpu, lb.config.candidatesPerTile, &overflow);
+            for (uint32_t f = 0; f < 2; ++f) {
+                std::vector<float> roots(gpu.size());
+                const auto offset = sizeof(float) * tile.slot * rt->pass.desc.maxInstancesPerTile;
+                bool match =
+                    rt->RootAddress(f, tile.slot) != 0 &&
+                    rm.DownloadDataFromBuffer(
+                        rt->ground[f].heights, roots.data(), roots.size() * sizeof(float), offset);
+                unsigned edge = 0;
+                for (size_t i = 0; match && i < gpu.size(); ++i) {
+                    const auto p = gpu[i].position;
+                    edge += p.x < .5f;
+                    match &= std::abs(roots[i] - (crease(p.x, p.z) + 32.f * f)) < 1.e-4f;
+                }
+                Check(match && edge > 0, "gpu.ground-stitched-triangle-parity");
+            }
+            rt->ResolveRoots(rm, rg, 0, {}, 0);
+            Check(!rt->ground[0].contacts && rt->ground[1].contacts &&
+                      !rt->RootAddress(0, tile.slot) && rt->RootAddress(1, tile.slot),
+                  "gpu.ground-clear-one-flight");
             std::sort(gpu.begin(), gpu.end(), [](const auto& a, const auto& b) {
                 return a.stableLow < b.stableLow;
             });
@@ -2088,10 +2335,127 @@ int main(int argc, char** argv) {
                     std::abs(tree.scale - gpu[i].scale.x) < 1.e-5f &&
                     std::abs(tree.radius - shapes[tree.species].radius * gpu[i].scale.x) < 1.e-5f;
             }
+            // Read the actual companion height field, including rejected
+            // cells. Its addresses must stay independent of append order.
+            std::vector<float> heights(Forest::Side * Forest::Side);
+            const auto bytes = heights.size() * sizeof(float);
+            bool stamps = rm.DownloadDataFromBuffer(
+                rt->crownBuffer, heights.data(), bytes, size_t(tile.slot) * bytes);
+            // Recover each candidate by identity. Jittered XZ can round
+            // onto the next grid line, so floor(root / pitch) is ambiguous.
+            size_t occupied = 0;
+            for (uint32_t j = 0; stamps && j < heights.size(); ++j) {
+                if (heights[j] < -1.e19f)
+                    continue;
+                ++occupied;
+                const auto id = tour::MakeStableID(Forest::Seed, Forest::Node, tile.key.tile, 0, j);
+                auto it = std::lower_bound(
+                    trees.begin(), trees.end(), id.w[0], [](const auto& tree, uint32_t lo) {
+                        return tree.id.w[0] < lo;
+                    });
+                while (it != trees.end() && it->id.w[0] == id.w[0] && it->id != id)
+                    ++it;
+                stamps = it != trees.end() && it->id == id &&
+                         std::abs(heights[j] - (it->root.y + it->height)) < 1.e-4f;
+                if (!stamps)
+                    std::printf("Crown %u: height %.7f expected %.7f\n",
+                                j,
+                                heights[j],
+                                it != trees.end() && it->id == id ? it->root.y + it->height : -1.f);
+            }
+            if (occupied != trees.size())
+                std::printf("Crown heights %zu CPU %zu\n", occupied, trees.size());
+            stamps &= occupied == trees.size();
+            Check(stamps, "gpu.canopy-fog-height-parity");
             std::printf("Canopy parity GPU %zu CPU %zu\n", gpu.size(), trees.size());
             break;
         }
         Check(compared, "gpu.canopy-cpu-trunk-parity");
+        // Paint two exclusive species and an overlapping interior band.
+        // Compare the actual single-plane GPU upload against the four-plane
+        // collision query. Tile (0,0) is terrain block (1,1) in this world.
+        using Collections = tour::worldchannels::EcotopeCollections;
+        auto mix = std::make_shared<Collections>();
+        mix->tiles.resize(4);
+        auto& stands = mix->tiles[3].stands;
+        for (unsigned j = 0; j < Collections::StandSide; ++j)
+            for (unsigned i = 0; i < Collections::StandSide; ++i)
+                stands.push_back(i < 8 ? 7u : i >= 24 ? 0xff000038u : 0x8000000eu);
+        maskGrid.canopySource = mix;
+        ++deps2.terrain;
+        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        bool mixCompared = false;
+        for (const auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            tour::WorldTileData source;
+            Check(tour::BuildWorldTileDomain(field, maskGrid, 8.f, 0, 0, rt->haloMeters, source) &&
+                      source.stands == stands,
+                  "gpu.canopy-stand-harvest");
+            std::vector<tour::TreeCylinder> trees;
+            const tour::TrunkShape shapes[] = {{.3f, 10.f}, {.15f, 5.f}};
+            tour::QueryCanopy(source, tile.key.tile, shapes, {0, 0}, {8, 8}, trees);
+            std::vector<tour::RenderInstance> gpu;
+            uint32_t overflow = 1;
+            rt->pass.DownloadTile(rm, tile.slot, gpu, lb.config.candidatesPerTile, &overflow);
+            std::sort(gpu.begin(), gpu.end(), [](const auto& a, const auto& b) {
+                return a.stableLow < b.stableLow;
+            });
+            std::sort(trees.begin(), trees.end(), [](const auto& a, const auto& b) {
+                return a.id.w[0] < b.id.w[0];
+            });
+            mixCompared = !overflow && gpu.size() == trees.size() && !gpu.empty();
+            unsigned left = 0, right = 0, middle[2]{};
+            for (size_t i = 0; mixCompared && i < trees.size(); ++i) {
+                const auto& t = trees[i];
+                const auto& r = gpu[i];
+                mixCompared = t.id.w[0] == r.stableLow && t.species == r.prototypeId &&
+                              r.prototypeId < 2 && std::abs(t.scale - r.scale.x) < 1.e-5f;
+                if (r.position.x < 1.99f) {
+                    ++left;
+                    mixCompared &=
+                        r.prototypeId == 0 && (r.customB & 255) < 24 && (r.customB >> 8u) == 256;
+                } else if (r.position.x > 6.01f) {
+                    ++right;
+                    mixCompared &=
+                        r.prototypeId == 1 && (r.customB & 255) > 231 && (r.customB >> 8u) == 511;
+                } else if (r.position.x > 2.01f && r.position.x < 5.99f && r.prototypeId < 2) {
+                    ++middle[r.prototypeId];
+                    const auto tint = r.customB & 255;
+                    mixCompared &= tint > 104 && tint < 152 && (r.customB >> 8u) == 384;
+                }
+            }
+            Check(left && right && middle[1] && middle[0] > middle[1] * 4 &&
+                      middle[0] < middle[1] * 8,
+                  "gpu.canopy-weighted-stands");
+            std::printf(
+                "Canopy stands left %u centre %u/%u right %u\n", left, middle[0], middle[1], right);
+            break;
+        }
+        Check(mixCompared, "gpu.canopy-cpu-weighted-species-tint-parity");
+        // Clearing the placement mask must also erase every prior crown.
+        for (auto& pixels : sTiles)
+            for (size_t i = 1; i < pixels.size(); i += 4)
+                pixels[i] = 0;
+        ++deps2.terrain;
+        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        bool cleared = false;
+        for (const auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            std::vector<float> heights(Forest::Side * Forest::Side);
+            const auto bytes = heights.size() * sizeof(float);
+            cleared =
+                rm.DownloadDataFromBuffer(
+                    rt->crownBuffer, heights.data(), bytes, size_t(tile.slot) * bytes) &&
+                std::all_of(heights.begin(), heights.end(), [](float h) { return h < -1.e19f; });
+            break;
+        }
+        Check(cleared, "gpu.canopy-fog-repaint-clears-height");
         rt->Destroy(rg);
     }
 
@@ -2400,6 +2764,9 @@ int main(int argc, char** argv) {
         }
         rt->Destroy(rg);
     }
+
+    std::fprintf(stderr, "[place-gpu] stage: sprite emission\n");
+    TestSpriteEmission(host);
 
     // =====================================================================
     // 9) The MESH PARTICLES (PR06): the exit gate — a GPU emitter spawns
@@ -3373,6 +3740,39 @@ int main(int argc, char** argv) {
             }
             Check(populated == 2 && rt->shadowBatches[1].tiles.size() == 2,
                   "gpu.placement-batch-only-published-tiles");
+
+            // Republish the same commands with optional seasonal ranges.
+            // Reuse the above three single-LOD bins and two populated tiles.
+            // Only the metadata and the flight's simulated snow line change.
+            rt->canopy = true;
+            rt->seasonal[1] = {3, 3, 6, 6};
+            Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3), "gpu.placement-season-reregistered");
+            auto checkSeason = [&](float line, uint32_t expected) {
+                rt->ground[1].snowLine = line;
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    Check(
+                        rt->RecordAuxiliaryCulls(
+                            rm, g, 1, drawSlabL, rm.GetBufferDeviceAddress(drawSlab), 2, 4, eye, 0),
+                        "gpu.placement-season-shadow-cull");
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                for (uint32_t slice : {0u, 3u, 4u}) {
+                    tour::PlacementIndirectCmd rows[3]{};
+                    if (!rm.DownloadDataFromBuffer(
+                            shadow.indirect, rows, sizeof(rows), shadow.CommandOffset(slice)) ||
+                        rows[1].indexCount != expected || !rows[1].instanceCount ||
+                        rows[1].firstIndex != seeds2[1].firstIndex ||
+                        rows[0].indexCount != seeds2[0].indexCount)
+                        return false;
+                }
+                return true;
+            };
+            Check(checkSeason(0.f, 3), "gpu.placement-summer-shadow-and-mirror");
+            Check(checkSeason(-1.f, 6), "gpu.placement-no-ground-full-shadow-and-mirror");
+            rt->seasonal[1] = {};
+            Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3) && checkSeason(0.f, 6),
+                  "gpu.placement-season-clear-cached-ranges");
         }
         rt->Destroy(rg);
     }
@@ -3395,7 +3795,7 @@ int main(int argc, char** argv) {
         ok = bp.Ensure(rm, rg, bd);
         Check(ok && bp.Valid(), "gpu.smoke-pass");
         ::tour::PlacementVisibleSet bv;
-        ok = bv.Create(rm, rg, 64);
+        ok = bv.Create(rm, rg, 64, true);
         Check(ok && bv.Valid(), "gpu.smoke-visset");
 
         // Three authored instances: identity, 90deg yaw, and 90deg yaw + a
@@ -3441,12 +3841,17 @@ int main(int argc, char** argv) {
                               0,
                               0);
 
-        // The single-proto table (bounds + index range) for the cull + drawbuild.
-        ::tour::PlacementProtoRow prows[1] = {};
+        // One species, with optional reduced and raster-impostor draw bins.
+        ::tour::PlacementProtoRow prows[3] = {};
         prows[0].bounds = glm::vec4(0, 0, 0, 0.5f);
         prows[0].indexCount = 300;
         prows[0].firstIndex = 0;
         prows[0].vertexOffset = 0;
+        prows[1] = prows[2] = prows[0];
+        prows[1].indexCount = 90;
+        prows[2].indexCount = 6;
+        prows[0].seasonal = {150, 210, 270, 300};
+        prows[1].seasonal = {30, 60, 90, 90};
         smvk::Holder<smvk::BufferHandle> ptab =
             rm.CreateBuffer(sizeof(prows), smvk::BufferType_Storage, "smoke proto table");
         rm.UploadDataToBuffer(ptab,
@@ -3486,9 +3891,7 @@ int main(int argc, char** argv) {
         dp.protoTable = ptabBDA;
         dp.protoCount = 1;
 
-        bv.ClearFrame(rm);
-
-        host.RunFrame([&](smvk::RenderGraph& g) {
+        auto recordSmoke = [&](smvk::RenderGraph& g) {
             smvk::RenderPass& cull = ::tour::PlacementCullPrograms::AddCullPass(
                 g, bp, 0, bv, smvk::LogicalBufferHandle{}, viewSlabL);
             CullFrame& cullFrame = g.PassFrameData<CullFrame>(cull);
@@ -3512,7 +3915,9 @@ int main(int argc, char** argv) {
             dbFrame.program = &cullProgs.buildProgram;
             dbFrame.push = dp;
             db.SetRecordFn(&RecordDrawBuild);
-        });
+        };
+        bv.ClearFrame(rm);
+        host.RunFrame(recordSmoke);
         rm.FlushUploads();
         rm.WaitForUploads();
 
@@ -3530,6 +3935,73 @@ int main(int argc, char** argv) {
         ::tour::PlacementIndirectCmd cmdOut;
         ok = rm.DownloadDataFromBuffer(bv.indirect, &cmdOut, ::tour::kPlacementIndirectStride);
         Check(ok && cmdOut.instanceCount == 3 && cmdOut.indexCount == 300, "gpu.smoke-indirect");
+
+        // One instance per tier, deliberately in a different order than the
+        // source. Verify the count -> scatter join, not just indirect totals.
+        authored[0].position.x = 500.f;
+        authored[1].position.x = 32.f;
+        authored[2].position.x = 170.f;
+        rm.UploadDataToBuffer(bp.instanceBuffers[0],
+                              authored.data(),
+                              sizeof(::tour::RenderInstance) * authored.size(),
+                              smvk::PipelineStageBit_Compute,
+                              smvk::AccessFlags::ShaderRead,
+                              0,
+                              0);
+        cp.cullFlags = sp.cullFlags = ::tour::kPlacementCullCanopyLods;
+        cp.protoCount = sp.protoCount = dp.protoCount = 3;
+        cp.camPos = sp.camPos = glm::vec3(3.f, 2.f, 1.f);
+        bv.ClearFrame(rm);
+        host.RunFrame(recordSmoke);
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        ::tour::PlacementIndirectCmd draws[3]{};
+        uint32_t slots[3]{};
+        Check(rm.DownloadDataFromBuffer(bv.indirect, draws, sizeof(draws)) &&
+                  rm.DownloadDataFromBuffer(bv.visible, slots, sizeof(slots)) && slots[0] == 1 &&
+                  slots[1] == 2 && slots[2] == 0,
+              "gpu.canopy-source-slots");
+        for (int i = 0; i < 3; ++i)
+            Check(draws[i].indexCount == prows[i].indexCount && draws[i].instanceCount == 1 &&
+                      draws[i].firstInstance == uint32_t(i),
+                  "gpu.canopy-indirect-tiers");
+
+        // Different LODs can need different seasonal prefixes. The
+        // contact window follows the main eye even in a reflected view.
+        const auto season = [&](float line, float reach, uint32_t full, uint32_t reduced) {
+            cp.snowLine = line;
+            cp.contactReach = reach;
+            cp.contactEye = {32.f, 0.f};
+            bv.ClearFrame(rm);
+            host.RunFrame(recordSmoke);
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            return rm.DownloadDataFromBuffer(bv.indirect, draws, sizeof(draws)) &&
+                   draws[0].indexCount == full && draws[1].indexCount == reduced &&
+                   draws[2].indexCount == 6 && draws[0].instanceCount == 1 &&
+                   draws[1].instanceCount == 1 && draws[2].instanceCount == 1;
+        };
+        Check(season(100.f, 25.f, 300, 90), "gpu.canopy-winter-contact");
+        Check(season(100.f, 0.f, 270, 90), "gpu.canopy-winter-no-contact");
+        Check(season(570.f, 0.f, 210, 60), "gpu.canopy-sheltered-pockets");
+        Check(season(0.f, 25.f, 150, 30), "gpu.canopy-snow-disabled");
+        Check(season(1650.f, 25.f, 150, 30), "gpu.canopy-dry-forest");
+
+        // Stable key 9000 changes at 209.5..245.5 m. The two adjacent draws
+        // get complementary coverage but read the same persistent slot.
+        cp.camPos = sp.camPos = glm::vec3(279.f, 0.f, 0.f);
+        bv.ClearFrame(rm);
+        host.RunFrame(recordSmoke);
+        rm.FlushUploads();
+        rm.WaitForUploads();
+        uint32_t faded[4]{};
+        Check(rm.DownloadDataFromBuffer(bv.indirect, draws, sizeof(draws)) &&
+                  rm.DownloadDataFromBuffer(bv.visible, faded, sizeof(faded)) &&
+                  draws[1].instanceCount == 3 && draws[2].instanceCount == 1 &&
+                  draws[1].indexCount == 30 && draws[2].indexCount == 6 &&
+                  (faded[3] & 65535u) == 0 && (faded[3] & 0x1000000u) && (faded[3] & 0xff0000u) &&
+                  std::find(faded, faded + 3, faded[3] ^ 0x1000000u) != faded + 3,
+              "gpu.canopy-transition-pair");
     }
 
     // =====================================================================

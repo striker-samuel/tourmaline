@@ -13,11 +13,12 @@
 
 namespace tour::worldchannels {
 enum class PaletteBank : uint32_t { Water, Shallows, Ground, Grass, Simulation };
-enum class PaletteKey : uint32_t { Meadow, Heath, Wetland };
+// Shared mask components only. Biome names belong to EcotopeTable rows.
+enum class PaletteKey : uint32_t { Base, Red, Blue };
 
 // The RGB banks store sRGB bytes with a linear scalar in A. Simulation
 // stores four independent linear UNORM8 fields. No extra per-texel lanes.
-// The first three uint4 rows are keyed by ecotope. The last contains
+// The first three uint4 rows are keyed by mask component. The last contains
 // three simulation words and a mask of the banks the world overrides.
 struct WorldPalette {
     static constexpr std::array<std::string_view, 5> banks{"water",
@@ -25,7 +26,13 @@ struct WorldPalette {
                                                            "ground",
                                                            "grass",
                                                            "simulation"};
-    static constexpr std::array<std::string_view, 3> keys{"meadow", "heath", "wetland"};
+    static constexpr std::array<std::string_view, 3> keys{"base", "red", "blue"};
+    static constexpr unsigned Channel(std::string_view token) {
+        for (unsigned i = 0; i < keys.size(); ++i)
+            if (token == keys[i])
+                return i;
+        return unsigned(keys.size());
+    }
     // Extinction and ripple multipliers, dry roughness, blade height (m).
     static constexpr std::array<float, 5> range{4.f, 2.f, 1.f, 2.f, 1.f};
     std::array<uint32_t, 16> words{0x405f561eu,
@@ -72,8 +79,8 @@ struct WorldPalette {
     }
     bool Varies(PaletteBank bank) const {
         return Enabled(bank) &&
-               (words[Index(bank, PaletteKey::Meadow)] != words[Index(bank, PaletteKey::Heath)] ||
-                words[Index(bank, PaletteKey::Meadow)] != words[Index(bank, PaletteKey::Wetland)]);
+               (words[Index(bank, PaletteKey::Base)] != words[Index(bank, PaletteKey::Red)] ||
+                words[Index(bank, PaletteKey::Base)] != words[Index(bank, PaletteKey::Blue)]);
     }
     // Values here are display RGB in [0,1] and a scalar in authored units.
     // The simulation bank uses [moisture, fertility, traction, warmth].
@@ -85,7 +92,7 @@ struct WorldPalette {
                          float(w >> 24) * range[unsigned(bank)]) /
                255.f;
     }
-    bool Set(PaletteBank bank, PaletteKey key, glm::vec4 v) {
+    static bool Pack(PaletteBank bank, glm::vec4 v, uint32_t& packed) {
         v.w /= range[unsigned(bank)];
         uint32_t word = 0;
         for (int i = 0; i < 4; ++i) {
@@ -93,7 +100,12 @@ struct WorldPalette {
                 return false;
             word |= uint32_t(v[i] * 255.f + .5f) << (8 * i);
         }
-        words[Index(bank, key)] = word;
+        packed = word;
+        return true;
+    }
+    bool Set(PaletteBank bank, PaletteKey key, glm::vec4 v) {
+        if (!Pack(bank, v, words[Index(bank, key)]))
+            return false;
         Enable(bank);
         return true;
     }
@@ -132,24 +144,8 @@ static_assert(sizeof(WorldPalette) == 64);
 
 // Parse one terrain.meta row. An omitted bank keeps the legacy shader
 // values. A partial bank inherits defaults for its other keys.
-inline bool ParsePaletteRow(WorldPalette& out,
-                            uint32_t& seen,
-                            std::string_view name,
-                            std::string_view value) {
-    using P = WorldPalette;
-    const auto dot = name.find('.');
-    if (dot == std::string_view::npos)
-        return false;
-    const auto b = std::find(P::banks.begin(), P::banks.end(), name.substr(0, dot));
-    const auto k = std::find(P::keys.begin(), P::keys.end(), name.substr(dot + 1));
-    if (b == P::banks.end() || k == P::keys.end())
-        return false;
-    const auto bank = PaletteBank(b - P::banks.begin());
-    const auto key = PaletteKey(k - P::keys.begin());
-    const auto bit = 1u << P::Index(bank, key);
-    if (seen & bit)
-        return false;
-    glm::vec4 v(0);
+inline bool ParsePaletteValue(PaletteBank bank, std::string_view value, glm::vec4& v) {
+    v = glm::vec4(0);
     int first = 0;
     if (bank != PaletteBank::Simulation) {
         if (value.size() < 8 || value[6] != ',')
@@ -173,7 +169,28 @@ inline bool ParsePaletteRow(WorldPalette& out,
             value.remove_prefix(1);
         }
     }
-    if (!value.empty() || !out.Set(bank, key, v))
+    return value.empty();
+}
+
+inline bool ParsePaletteRow(WorldPalette& out,
+                            uint32_t& seen,
+                            std::string_view name,
+                            std::string_view value) {
+    using P = WorldPalette;
+    const auto dot = name.find('.');
+    if (dot == std::string_view::npos)
+        return false;
+    const auto b = std::find(P::banks.begin(), P::banks.end(), name.substr(0, dot));
+    const auto k = P::Channel(name.substr(dot + 1));
+    if (b == P::banks.end() || k == P::keys.size())
+        return false;
+    const auto bank = PaletteBank(b - P::banks.begin());
+    const auto key = PaletteKey(k);
+    const auto bit = 1u << P::Index(bank, key);
+    if (seen & bit)
+        return false;
+    glm::vec4 v;
+    if (!ParsePaletteValue(bank, value, v) || !out.Set(bank, key, v))
         return false;
     seen |= bit;
     return true;

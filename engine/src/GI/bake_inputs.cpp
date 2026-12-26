@@ -181,7 +181,7 @@ std::string BakeLightsHash(const WorldPage& cluster) {
 // The geometry merkle
 // ---------------------------------------------------------------------------
 
-BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
+BakeCellGrid BuildBakeCellGrid(WorldPage& cluster, BakeCellScope scope) {
     BakeCellGrid grid;
     ::tour::TransformHierarchy& scene = cluster.m_hierarchy;
     ::tour::recalculateGlobalTransforms(scene);
@@ -273,6 +273,10 @@ BakeCellGrid BuildBakeCellGrid(WorldPage& cluster) {
         }
         const std::string leafHash = leaf.str();
         ++grid.meshCount;
+        if (scope == BakeCellScope::WholeScene) {
+            members[CellId{}].push_back(leafHash);
+            continue;
+        }
 
         // The world AABB: transform the 8 local corners (the upload's aabb
         // is local; blend/transmissive included like the trace does).
@@ -430,8 +434,11 @@ std::string CubemapBakeUnitHash(const BakeCellGrid& grid,
                                 const std::vector<CellId>& reachCells) {
     Hasher hs;
     hs.feed("cubemap");
-    if (!cfg.radianceHash.empty())
+    if (!cfg.radianceHash.empty()) {
+        hs.feed("rendered-scene-v1");
         hs.feed(cfg.radianceHash);
+        hs.feed(grid.root);
+    }
     if (cfg.nightCapture)
         hs.feed("night-v1");
     if (cfg.solarCapture)

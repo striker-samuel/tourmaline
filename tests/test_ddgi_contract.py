@@ -343,7 +343,10 @@ class DdgiContractTests(unittest.TestCase):
         self.assertIn("mainPass.AddImageHint(m_ssProbesWorldPosLogical[ssProbesSlot]", renderer)
         self.assertNotIn("if (frameData.ssProbesDebug == 2u)", renderer)
         header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(encoding="utf-8")
-        self.assertIn("AmbientMode::SsProbes", header.split("bool IblWanted()", 1)[1].split("}", 1)[0])
+        self.assertNotIn("SsProbes", header.split("enum class AmbientMode", 1)[1].split("}", 1)[0])
+        self.assertNotIn("AmbientMode::SsProbes", renderer)
+        self.assertNotIn("PrepareScreenSpaceProbes(frameData", renderer)
+        self.assertIn("frameData.ssProbesEnabled = 0u;", renderer)
 
     def test_history_offset_contract(self):
         common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
@@ -369,6 +372,15 @@ class DdgiContractTests(unittest.TestCase):
         # Invalid fine reflection bins must still reach a valid coarse sample.
         self.assertIn("!wantSpecular || result.specular.valid > 0.0f", sample)
         self.assertIn("DdgiCombineSamples(result.specular, samplePair.specular, t)", sample)
+
+    def test_live_cascade_uses_continuous_far_history(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        fit = renderer.split("void WorldRenderer::UpdateDdgiCascades(", 1)[1].split(
+            "const float spacings[", 1)[0]
+        # The numerical tests in ddgi_bake_page_tests.cpp only exercise the helpers.
+        self.assertIn("smvk::ddgi::UpdateFarDistance(m_ddgiFar, wantFar)", fit)
+        self.assertIn("smvk::ddgi::CoarseSpacing(m_ddgiFar, m_ddgiFineSpacing)", fit)
+        self.assertNotIn("std::ceil", fit)
 
     def test_scroll_keeps_the_blend_inside_shared_probe_planes(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
@@ -412,20 +424,41 @@ class DdgiContractTests(unittest.TestCase):
         for selector in ("GiVolumesActive", "RegActive"):
             body = header.split(f"bool {selector}() const", 1)[1].split("}", 1)[0]
             self.assertIn("ProbesWanted()", body)
-        self.assertIn("m_ambientMode != AmbientMode::Ddgi && m_diffuseGrid", renderer)
-        self.assertIn("ssgiDiffuseWantsGbuffer = m_ambientMode != AmbientMode::Ddgi", renderer)
-        self.assertIn("m_ambientMode != AmbientMode::SsProbes", renderer)
+        self.assertIn(
+            "m_ambientMode != AmbientMode::Ddgi && m_ambientMode != AmbientMode::DdgiBaked",
+            renderer,
+        )
+        # The SSGI diffuse gbuffer leg stays off in both DDGI modes (live and
+        # baked). Extract the declaration so the check survives clang-format
+        # line-wrapping.
+        ssgi = renderer.split("const bool ssgiDiffuseWantsGbuffer", 1)[1].split(";", 1)[0]
+        self.assertIn("AmbientMode::Ddgi", ssgi)
+        self.assertIn("AmbientMode::DdgiBaked", ssgi)
+        self.assertIn("case AmbientMode::DdgiBaked:", header)
 
     def test_live_ddgi_cannot_publish_pages_on_a_transient_trace_miss(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         upload = renderer.split("void WorldRenderer::UploadDdgiParams(", 1)[1].split("\n}", 1)[0]
         gate = upload.split("const bool usePages =", 1)[1].split(";", 1)[0]
-        for condition in ("AmbientMode::All", "ddgiBakedOnly", "ViewMode::DdgiBakedIrradiance",
-                          "ViewMode::DdgiBakedOnly", "!m_context->SupportsRayQueries()"):
+        for condition in ("AmbientMode::All", "AmbientMode::DdgiBaked", "ddgiBakedOnly",
+                          "ViewMode::DdgiBakedIrradiance", "ViewMode::DdgiBakedOnly",
+                          "!m_context->SupportsRayQueries()"):
             self.assertIn(condition, gate)
         self.assertNotIn("dynamicReady", gate)
-        self.assertNotIn("AmbientMode::Ddgi", gate)
+        # Live Ddgi must NOT gate pages; only DdgiBaked does. "AmbientMode::Ddgi"
+        # only ever appears here as the "DdgiBaked" prefix, so a newline-boundary
+        # check keeps the standalone live-DDGI term out.
+        self.assertNotIn("AmbientMode::Ddgi\n", gate)
         self.assertIn("if (usePages && DdgiRequested() && BakedDdgiAvailable())", upload)
+
+    def test_cascade_debug_retains_ambient_weight(self):
+        sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
+        lit = (SHADERS / "default_lit_body.hlsli").read_text(encoding="utf-8")
+        self.assertIn("DdgiCascadeDebugColor(cascades, strength)", lit)
+        color = sample.split("float3 DdgiCascadeDebugColor(", 1)[1].split("}", 1)[0]
+        self.assertIn("strength * (d.fineW + d.coarseW + d.bakedW)", color)
+        self.assertIn("strength * probes + (1.0f - coverage) * fallback", color)
+        self.assertNotIn("/ wSum", color)
 
     def test_baked_far_cascade_contract(self):
         sample = (SHADERS / "ddgi_sample.hlsli").read_text(encoding="utf-8")
@@ -506,9 +539,15 @@ class DdgiContractTests(unittest.TestCase):
             self.assertNotIn("DistantTerrainDiffuse(", shader)
             self.assertNotIn("ProbeDiffuseOrSky(", shader)
 
-    def test_full_trace_blends_all_probes(self):
-        blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")
-        self.assertIn("sameOrigin && sp.traceAll == 0u", blend)
+    def test_trace_and_blend_share_world_phase_mask(self):
+        volume = (SHADERS.parent / "include/Engine/Rendergraph/ddgi.h").read_text(encoding="utf-8")
+        self.assertIn("TracePhaseMask(updateIndex, scroll, grid.dims, grid.traceAll != 0)", volume)
+        self.assertEqual(volume.count("tracePhaseMask,"), 2)
+        for name in ("ddgi_trace.cs.hlsl", "ddgi_blend.cs.hlsl"):
+            shader = (SHADERS / name).read_text(encoding="utf-8")
+            self.assertIn("!DdgiProbeTraced(probe, sp.tracePhaseMask)", shader)
+        common = (SHADERS / "ddgi_common.hlsli").read_text(encoding="utf-8")
+        self.assertIn("tracePhaseMask & (1u << (probe % DDGI_TRACE_SUBSET))", common)
 
     def test_reset_and_scroll_contract(self):
         blend = (SHADERS / "ddgi_blend.cs.hlsl").read_text(encoding="utf-8")

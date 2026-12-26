@@ -66,6 +66,13 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
 {
     ShadowPSOut OUT;
 
+#if defined(GPU_SCENE_MASKED_DEPTH) || defined(GPU_SCENE_SHADOW_MASKED)
+    const uint materialId = IN.meshMaterial;
+#else
+    const uint materialId = pc.materialId;
+#endif
+    MaterialValues mat = pc.bMats.Get().mats[materialId];
+
     // Dither-on-closeup (TransformHierarchy::ditherCloseup; see common.hlsli Closeup-
     // DitherKeep): the depth screen-doors in step with the lit pass's
     // fade, so the holes keep the REAL background depth (solid depth
@@ -73,15 +80,15 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
     // subtree's shadow fades with it. The eye is the MAIN camera's (the
     // fade follows what the camera sees, not the light), reached through
     // the FrameUniforms this FS already reads below. First: discarded
-    // fragments skip the material fetch entirely.
+    // fragments skip texture fetches.
     if (IN.ditherCloseup != 0u)
     {
 #ifdef GPU_SCENE_MASKED_DEPTH
-        if (!CloseupDitherKeepCameraRelative(IN.cameraRelativePos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.cameraRelativePos, clipPos.xy, mat))
             discard;
 #else
         FrameUniforms frameD = pc.frameUniforms.Get();
-        if (!CloseupDitherKeep(IN.worldPos, frameD.cameraPos, clipPos.xy))
+        if (!CloseupDitherKeep(IN.worldPos - frameD.cameraPos, clipPos.xy, mat))
             discard;
 #endif
     }
@@ -102,13 +109,6 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
     OUT.outDepth = (d >= 0.0f && d <= 1.0f) ? d : 0.0f;
 #endif
 
-#if defined(GPU_SCENE_MASKED_DEPTH) || defined(GPU_SCENE_SHADOW_MASKED)
-    const uint materialId = IN.meshMaterial;
-#else
-    const uint materialId = pc.materialId;
-#endif
-    MaterialValues mat = pc.bMats.Get().mats[materialId];
-
     const float alphaCutoff = mat.params.x;
     // Layered materials blend up to 4 layers' alpha (vertex-color RGBA are
     // the weights); the lit path runs that blend, so the depth/shadow
@@ -118,10 +118,8 @@ ShadowPSOut mainPS(float4 clipPos : SV_Position, ShadowPSIn IN)
     // the shape of a texture".
     const float baseAlpha = TM_LayeredCoverageAlpha(materialId, IN.color, IN.uv);
 
-    // Masked (shadingModel == 2) materials: alpha-cutoff test. Gated on the
-    // SHADING MODEL, not "alphaMode != Blend" — an Opaque material
-    // (shadingModel 0, alphaMode 0) that reaches this leg via the dither-fade
-    // routing must NOT alpha-test (the "holes on opaque meshes" regression).
+    // A dither-faded opaque draw can reach this leg without a cutout.
+    // Test only explicit MASK materials, including unlit cutouts.
     // TM_CoverageKeep is the ONE keep test shared with the G-buffer, lit and
     // debug FS, so every consumer agrees on which samples survive.
     const float shadingModelF = mat.params.w;

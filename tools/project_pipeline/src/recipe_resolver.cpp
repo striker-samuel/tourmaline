@@ -17,8 +17,8 @@
 //   3) topological sort — dependencies first, authored order as the
 //      stable tiebreak; the plan's pak order IS the mount order
 
-#include <project_pipeline/recipe_resolver.h>
 #include <project_pipeline/build_pipeline.h>
+#include <project_pipeline/recipe_resolver.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -70,6 +70,8 @@ bool HasWildcard(const std::string& s) {
 PlanAssetKind ClassifyAsset(const std::string& path, bool& known) {
     known = true;
     const std::string ext = LowerExt(path);
+    if (fs::path(path).filename() == "settings.ini")
+        return PlanAssetKind::Settings;
     if (ext == ".geometry")
         return PlanAssetKind::Geometry;
     if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" ||
@@ -103,6 +105,8 @@ PlanAssetKind ClassifyAsset(const std::string& path, bool& known) {
         return PlanAssetKind::SpriteSet;
     if (ext == ".shape")
         return PlanAssetKind::Shape;
+    if (ext == ".skybox")
+        return PlanAssetKind::Skybox;
     known = false;
     return PlanAssetKind::Texture;
 }
@@ -322,8 +326,9 @@ bool PrepareRecipePlan(const Project& project,
         if (pak.scene.empty())
             continue;
         std::vector<std::string> artifacts;
-        if (!CollectSceneArtifacts(project, pak.scene, artifacts, err, true))
-            return false;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds))
+            if (!CollectSceneArtifacts(project, world.scene, artifacts, err, true))
+                return false;
         PlanPak pending;
         for (const auto& artifact : artifacts) {
             std::error_code ec;
@@ -361,7 +366,9 @@ bool ResolveRecipe(const Project& project,
     // scene is always wrong: a scene ships once)
     const RecipePak* entryPak = nullptr;
     for (const RecipePak& pak : recipe.paks) {
-        if (pak.scene.empty() || pak.scene != recipe.entry)
+        const auto inputs = SceneInputs(pak.scene, pak.worlds);
+        if (std::none_of(inputs.begin(), inputs.end(),
+                         [&](const auto& w) { return w.scene == recipe.entry; }))
             continue;
         if (entryPak) {
             err = "the entry scene is claimed by both [pak " + entryPak->id + "] and [pak " +
@@ -395,8 +402,9 @@ bool ResolveRecipe(const Project& project,
         if (pak.scene.empty())
             continue;
         std::vector<std::string> artifacts;
-        if (!CollectSceneArtifacts(project, pak.scene, artifacts, err))
-            return false;
+        for (const auto& world : SceneInputs(pak.scene, pak.worlds))
+            if (!CollectSceneArtifacts(project, world.scene, artifacts, err))
+                return false;
         // order-preserving dedupe (a flat scene may reference the same
         // model artifact many times — 1,024 Sponza duplicates own ONE
         // geometry)
@@ -560,6 +568,7 @@ bool ResolveRecipe(const Project& project,
         pp.id = rp.id;
         pp.output = rp.output;
         pp.scene = rp.scene;
+        pp.worlds = rp.worlds;
         pp.map = rp.map;
         pp.transitive = rp.dependenciesTransitive;
         pp.depends = rp.depends;

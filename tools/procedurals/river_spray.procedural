@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":1,"type":"Parameter","xy":[0,0],"name":"crestCandidates","values":{"value":4800}},
+    {"id":2,"type":"RiverSpray","xy":[440,0],"values":{"radius":44,"vy":3.35,"spread":0.57,"life":0.33,"lifeRange":0.36,"gravity":0.95,"drag":0.36,"response":0.1}},
+    {"id":3,"type":"GpuLitSprites","xy":[730,0],"values":{"size":0.05,"endRatio":0.34,"aspect":1.55,"intensity":1.12,"red":0.82,"green":0.94,"blue":1}},
+    {"id":4,"type":"Multiply","xy":[208,420],"values":{"b":0.79}},
+    {"id":5,"type":"RiverSpray","xy":[440,420],"values":{"radius":71,"vy":1.51,"spread":0.6,"life":0.435,"lifeRange":0.49,"gravity":0.18,"drag":1.24,"response":0.38}},
+    {"id":6,"type":"GpuLitSprites","xy":[730,420],"values":{"size":0.107,"endRatio":3.8,"intensity":0.69,"red":0.73,"green":0.88,"blue":0.98}}
+  ],
+  "links":[[1,1,2,"rate"],[2,2,3,"source"],[3,1,4,"a"],[4,4,5,"rate"],[5,5,6,"source"]]
+}

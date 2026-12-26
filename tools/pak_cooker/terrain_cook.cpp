@@ -227,7 +227,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
             // Resolve the IDs before any filtering. IDs are categorical.
             const auto tile = tz * nS + tx;
             if (!collections.tiles.empty())
-                collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile]);
+                collections.tiles[tile].rows = ContributingRows({px, bytes}, paint[tile], ecotopes);
             ecotopes.Apply({px, bytes}, paint[tile]);
             auto payload = CookMasks({px, bytes}, unsigned(w), meta.resolution);
             if (!writer.AddBlob(tour::PakAssetKind::Terrain,
@@ -240,7 +240,7 @@ bool CookTerrainBlobs(const std::string& terrainDir,
     }
     if (!collections.tiles.empty()) {
         try {
-            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes);
+            BuildEcotopeCollections(collections, rules, meta, ecotopes.rows.size(), scenes, paint);
             if (!writer.AddBlob(
                     tour::PakAssetKind::Terrain, EcotopeCollections::Blob, collections.Encode()))
                 throw std::runtime_error("cannot write collections");

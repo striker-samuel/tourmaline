@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/App/SettingsRegistry.h>
 #include <Engine/Camera/physical_camera.h>
 // WorldRenderer: whole-frame renderer over a WORLD. The host (App's
 // main.cpp, the editor's live view) owns all content loading — scenes
@@ -43,7 +44,9 @@
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
 #include <Engine/GI/lightmap.h>
+#include <Engine/GI/probe_census.h>
 #include <Engine/GI/regular_volume.h>
+#include <Engine/ImGui/RenderScaleEdit.h>
 #include <Engine/Memory/arena_flat_array.h>
 #include <Engine/Memory/linear_vector.h>
 #include <Engine/Placement/placement_gpu.h>
@@ -51,6 +54,7 @@
 #include <Engine/Profile/profile.h>
 #include <Engine/Renderer/DebugDraw.h>
 #include <Engine/Renderer/DebugDrawChannel.h>
+#include <Engine/Renderer/ExposureHistory.h>
 #include <Engine/Renderer/ShapeScene.h>
 #include <Engine/Renderer/WorldRenderTiming.h>
 #include <Engine/Renderer/WorldRendererSettings.h>
@@ -64,6 +68,7 @@
 #include <Engine/Renderer/gpu_scene_render_view_bridge.h>
 #include <Engine/Renderer/gpu_scene_static.h>
 #include <Engine/Renderer/gpu_scene_task_mesh_runtime.h>
+#include <Engine/Renderer/gpu_scene_texture_demand.h>
 #include <Engine/Renderer/gpu_scene_transparent_bin.h>
 #include <Engine/Renderer/gpu_scene_transparent_order.h>
 #include <Engine/Renderer/gpu_scene_validation.h>
@@ -132,6 +137,7 @@
 
 namespace tour {
 struct PlacementWorldRuntime;
+class EffectEmitters;
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
 struct DdgiBakeFingerprintCache;
@@ -264,7 +270,8 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //   Ddgi:       two live cascades fading to sky IBL (default).
 //   All:        baked lighting and sky for uncovered pixels.
 //               Probe scenes use near DDGI. SH9 is for distant terrain.
-//   Lightmaps:  baked 2D SG lightmaps ONLY (static draws)
+//   Lightmaps:  baked 2D SG lightmaps ONLY (static draws) — RETIRED
+//               (lightmaps are deprecated; the mode is commented out below)
 //   Probes:     baked 3D probes ONLY (regular grids + convex volumes —
 //               the palette view splits grid vs volume per pixel)
 //   SkyIbl:     analytic sky IBL only (all baked sources disabled)
@@ -274,24 +281,34 @@ inline bool TextureFilteringFromString(std::string_view s, TextureFiltering& out
 //               direct only (baked-field isolation: what the bakes
 //               contribute alone, no analytic sky anywhere in the
 //               ambient)
+//   Ddgi:       live DDGI tracing only (baked pages only on non-RT).
+//   DdgiBaked:  baked DDGI pages only (no live tracing); uncovered
+//               pixels fall back to sky IBL.
 // ---------------------------------------------------------------------------
 enum class AmbientMode : int {
-    All = 0,       // automatic near DDGI, baked GI, SH9 and sky fallback
-    Lightmaps = 1, // baked lightmaps only
+    All = 0, // automatic near DDGI, baked GI, SH9 and sky fallback
+    // Lightmaps = 1, // baked lightmaps only (RETIRED: lightmaps are
+    //                 // deprecated; the value stays reserved so Probes keeps
+    //                 // its stable ID — see "Preserve existing IDs" below)
     Probes = 2,    // baked probe systems only (grids + volume)
     SkyIbl = 3,    // analytic sky IBL only
     Off = 4,       // direct light only
     Baked = 5,     // All minus the sky fallback (baked GI isolation)
     Ddgi = 6,      // live only, or baked DDGI on non-RT devices
-    SsProbes = 7,  // screen-space probes (#410): a screen-tile surface irradiance
-                   // cache with temporal accumulation — the diffuse ambient owner
+    DdgiBaked = 7, // baked DDGI pages ONLY (no live tracing)
 };
+// Preserve existing IDs. Legacy screen-space probe settings (7) use DDGI,
+// so AmbientModeFromQuality clamps at Ddgi — DdgiBaked is UI-only and never
+// a legacy quality value.
+inline constexpr AmbientMode AmbientModeFromQuality(int value) {
+    return static_cast<AmbientMode>(std::clamp(value, 0, int(AmbientMode::Ddgi)));
+}
 inline const char* AmbientModeName(AmbientMode m) {
     switch (m) {
     case AmbientMode::All:
         return "Automatic GI";
-    case AmbientMode::Lightmaps:
-        return "Lightmaps only";
+    // case AmbientMode::Lightmaps:
+    //     return "Lightmaps only";
     case AmbientMode::Probes:
         return "Probes only (grids + volume)";
     case AmbientMode::SkyIbl:
@@ -302,8 +319,8 @@ inline const char* AmbientModeName(AmbientMode m) {
         return "Baked (no sky fallback)";
     case AmbientMode::Ddgi:
         return "DDGI";
-    case AmbientMode::SsProbes:
-        return "Dynamic (screen-space probes)";
+    case AmbientMode::DdgiBaked:
+        return "DDGI (baked)";
     }
     return "?";
 }
@@ -336,6 +353,8 @@ static_assert(CappedEvsmTileResolution(256, 512) == 256);
 // the engine's unauthored state FIELD FOR FIELD (a session that never
 // touches the panel must render the unauthored default).
 // ---------------------------------------------------------------------------
+enum class DdgiPolicy { Default, Hybrid, Pages };
+
 struct RenderQualityConfig {
     int giMode = static_cast<int>(AmbientMode::Ddgi);
     float giIntensity = 1.0f;       // 0..2 baked-GI + sky-IBL ambient scale
@@ -433,7 +452,57 @@ struct RenderQualityConfig {
     float dofBokehMaxRadius = 24.0f;
     float dofHighlightBoost = 1.5f;
     float dofHighlightThreshold = 1.0f;
+    DdgiPolicy ddgiPolicy = DdgiPolicy::Default;
 };
+
+inline void ApplyGiPreset(RenderQualityConfig& q, const SettingsRegistry::Gi& g) {
+    using Source = SettingsRegistry::GiSource;
+    q.ddgiPolicy = DdgiPolicy::Default;
+    auto mode = AmbientMode::All;
+    switch (g.source) {
+    case Source::Automatic:
+        break;
+    case Source::Hybrid:
+        q.ddgiPolicy = DdgiPolicy::Hybrid;
+        break;
+    case Source::Pages:
+        q.ddgiPolicy = DdgiPolicy::Pages;
+        break;
+    case Source::Live:
+        mode = AmbientMode::Ddgi;
+        break;
+    case Source::Baked:
+        mode = AmbientMode::Baked;
+        break;
+    case Source::Sky:
+        mode = AmbientMode::SkyIbl;
+        break;
+    case Source::Off:
+        mode = AmbientMode::Off;
+        break;
+    }
+    q.giMode = int(mode);
+    q.giIntensity = g.intensity;
+    q.lightmapsEnabled = g.lightmaps;
+    q.regProbesEnabled = g.probes;
+    q.giVolumesEnabled = g.volumes;
+}
+
+inline void ApplyQualityPreset(RenderQualityConfig& q,
+                               const SettingsRegistry& registry,
+                               const std::string& name) {
+    const auto& preset = registry.quality.at(name);
+    ApplyGiPreset(q, registry.gi.at(preset.gi));
+    const auto& shadows = registry.shadows.at(preset.shadows);
+    q.cascadeResolution = shadows.resolution;
+    q.cascadeMaxDistance = shadows.distance;
+    q.contactShadowsEnabled = shadows.contacts;
+    q.rayTracedSunShadowsEnabled = shadows.rayTracedSun;
+    q.renderScale = registry.display.at(preset.display).scale;
+    const auto& reflections = registry.reflections.at(preset.reflections);
+    q.ssrSteps = reflections.steps;
+    q.ssrRefineSteps = reflections.refine;
+}
 
 // GI permutation variants (matches SPEC_GI_VARIANT in common.hlsli):
 // 0 = GI_NONE (sky IBL only), [1 = RESERVED — GI_OCTREE, deleted with
@@ -587,16 +656,6 @@ enum class ViewMode : int {
     // coarse = blue, baked = red; the cross-fade blend edges mix the adjacent
     // colors. Needs the DDGI GI source active.
     DdgiCascades = 34,
-    // Screen-adaptive screen-space probes irradiance (combo/env only): the raw screen-space probes
-    // surface-cache irradiance E at each lit pixel (HDR, no albedo) —
-    // rendered through the LIT path with the SsProbes debug flag set. Needs the
-    // SsProbes ambient source active, else it falls back to plain Lit.
-    ScreenSpaceProbesIrradiance = 35,
-    // Screen-space probes lattice + age (combo/env only): the tile grid that
-    // is the probe layout, flat-coloured by probe age (frames since last
-    // trace) — the probe locations and their affected-tile footprint, with
-    // sky/background tiles left dark. Needs the SsProbes ambient source.
-    ScreenSpaceProbesProbes = 36,
     // Baked-page DDGI field only (combo/env only): the raw immutable far-cascade
     // irradiance E at each lit pixel (HDR, no albedo), same normalization as
     // DdgiIrradiance. A/B against the live field to see whether the baked pages
@@ -606,12 +665,34 @@ enum class ViewMode : int {
     // dynamic DDGI field is suppressed so only the baked pages own the ambient.
     // A/B against full DDGI to judge exactly what the frozen far field adds.
     DdgiBakedOnly = 38,
+    // Gray clay (combo/env only — no free F-key): a uniform neutral-gray
+    // Lambert material (sun + sky, no textures/specular/emissive) so
+    // geometry form and lighting read without albedo noise — the lookdev
+    // "clay render" discipline. Flat-FS swap (default_clay), unfogged.
+    Clay = 39,
+    // GPU placement identity views (combo/env only): color the procedural
+    // placement instances (terrain/baked vegetation) by their prototype/
+    // species index (the ecotope canopy palette) or their per-instance
+    // random id (stableLow). The regular scene renders Lit under these —
+    // they are placement-only readouts (default.vert carries no placement
+    // id), so they do NOT ride the shared DebugFs family; the placement
+    // draw path selects its own FS via PlacementIdModeForView and the
+    // scene-side gates treat them as Lit (IsPlacementIdView).
+    Ecotopes = 40, // placement_ecotope_debug (prototype palette)
+    RandomId = 41, // placement_randid_debug (stableLow hash)
+    Depth = 42,    // logarithmic reverse-Z readout in the tonemap pass
 };
 
-// The diffuse SSGI debug views (see the ViewMode block): rendered by
-// the SSGI compose's debugView push, not a fragment swap — these views
-// need the post-fx chain LIVE, so DebugVisualizationActive excludes
-// them (the flat-FS views replace the scene; these annotate it).
+// GPU Scene palette IDs shared by task/mesh and indexed raster.
+[[nodiscard]] inline uint32_t ScenePaletteMode(ViewMode v, int meshletMode) {
+    if (v == ViewMode::Lods)
+        return 2u;
+    if (v != ViewMode::Meshlets)
+        return 0u;
+    return meshletMode == 1 ? 3u : (meshletMode == 2 ? 4u : 1u);
+}
+
+// SSGI needs lit inputs, but suppresses composites over its readout.
 [[nodiscard]] inline bool IsSsgiDiffuseDebugView(ViewMode v) {
     switch (v) {
     case ViewMode::SsgiConfidence:
@@ -636,7 +717,7 @@ enum class ViewMode : int {
 }
 
 // The tonemap pass's debugView push value for a view (0 = the normal
-// composite; 1 = motion vectors — see tonemap.frag.hlsl's branches).
+// composite, 5 reserved for linear capture in tonemap.frag.hlsl).
 [[nodiscard]] inline uint32_t TonemapDebugViewId(ViewMode v) {
     switch (v) {
     case ViewMode::MotionVectors:
@@ -647,6 +728,8 @@ enum class ViewMode : int {
         return 3u;
     case ViewMode::ClippingHighlights:
         return 4u;
+    case ViewMode::Depth:
+        return 6u;
     default:
         return 0u;
     }
@@ -681,11 +764,8 @@ enum class ViewMode : int {
 }
 
 // ---------------------------------------------------------------------------
-// Flat shading debug-view FS slots (one FS per view; ViewMode above): the
-// program PAIRS key on this — the direct twin (default.vert + FS) rides the
-// direct fallback leg (unfilterable / shader-LOD-far instances; the whole leg
-// only when the pass config kills the filter or setup latched it off), the filtered twin
-// (gfxfiltered.vert + FS, built via GfxRenderer::FilteredProgramWith) rides the GPU-driven leg
+// Flat shading views share a fragment module across direct, GPU Scene
+// indexed, task/mesh and procedural draws. Each keeps its native vertex path
 // exactly like Lit: same cull chain, same LOD selection, same skinned fetch. SsrContribution is NOT
 // here on purpose: its FS declares its own 64B push layout (not the scene pc the FS family shares),
 // so it keeps its legacy no-opaque-leg behavior until a shader-side rework.
@@ -713,6 +793,7 @@ enum class DebugFs : int {
     Sss,   // default_sss_debug
     Hair,  // default_hair_debug
     Water, // default_water_debug
+    Clay,  // default_clay (gray clay Lambert)
     Count
 };
 
@@ -758,6 +839,53 @@ enum class DebugFs : int {
         return DebugFs::Hair;
     case ViewMode::WaterPreview:
         return DebugFs::Water;
+    case ViewMode::Clay:
+        return DebugFs::Clay;
+    default:
+        return std::nullopt;
+    }
+}
+
+// The placement-only identity views (Ecotopes / RandomId): they swap ONLY
+// the procedural placement draw FS and leave the regular scene Lit. The
+// scene-side gates (ExposureMeteringActive / DebugVisualizationActive /
+// gpuSceneRasterMode / sorted-blend / masked-depth replay) treat them as
+// Lit via this predicate, while the placement draw path selects its own
+// program via PlacementIdModeForView.
+[[nodiscard]] inline bool IsPlacementIdView(ViewMode v) {
+    return v == ViewMode::Ecotopes || v == ViewMode::RandomId;
+}
+
+// Only tonemap diagnostics leave the metered HDR image untouched. The
+// logarithmic depth readout (ViewMode::Depth) is a tonemap diagnostic too,
+// so it stays meterable like motion vectors and the clipping views.
+[[nodiscard]] inline bool CanMeterView(ViewMode v) {
+    return v == ViewMode::Lit || IsClippingDebugView(v) || v == ViewMode::MotionVectors ||
+           v == ViewMode::Depth;
+}
+
+// Placement IDs preserve scene shading but put false colors into HDR.
+[[nodiscard]] inline bool UsesLitScene(ViewMode v) {
+    return CanMeterView(v) || IsPlacementIdView(v);
+}
+
+// Real radiance uses the camera exposure, held while the meter is paused.
+// Unitless palettes use a reproducible reference and inverse gain.
+[[nodiscard]] inline bool UsesSceneExposure(ViewMode v) {
+    return UsesLitScene(v) || IsSsgiHdrDebugView(v) || v == ViewMode::Cubemap ||
+           v == ViewMode::Pom || v == ViewMode::Clay || v == ViewMode::SssPreview ||
+           v == ViewMode::HairPreview || v == ViewMode::WaterPreview ||
+           v == ViewMode::DdgiBakedOnly;
+}
+
+// Maps a placement-only identity view onto its placement draw-FS selector.
+enum class PlacementIdMode : int { Ecotope = 0, RandomId = 1 };
+[[nodiscard]] inline std::optional<PlacementIdMode> PlacementIdModeForView(ViewMode v) {
+    switch (v) {
+    case ViewMode::Ecotopes:
+        return PlacementIdMode::Ecotope;
+    case ViewMode::RandomId:
+        return PlacementIdMode::RandomId;
     default:
         return std::nullopt;
     }
@@ -938,11 +1066,10 @@ struct FrameUniforms {
     // Must match HLSL FrameUniforms in common.hlsli — offsets asserted below.
     uint32_t aoTextureIndex = UINT32_MAX; // dormant (was: full-res composed AO bindless)
     float aoIntensity = 0.0f;             // dormant (was: ambient composite strength)
-    // Explicit pad so env lands at offset 512 (16-byte aligned), matching
-    // HLSL FrameUniforms::aoPad. Without this the HLSL compiler packs env
-    // at offset 500, which is both a spirv-val Block-layout violation for
-    // PhysicalStorageBuffer and a CPU/GPU desync (garbage sun/IBL/fog).
-    float aoPad_[3] = {};
+    // Three scalar lanes in the old padding keep env aligned at 512.
+    float terrainShadowReach = 4096.f;
+    float terrainShadowViewDistance = 0.f;
+    float terrainScatterRadius = 44.f;
     // Configurable skydome IBL + fog (matches HLSL FrameUniforms.env).
     smvk::EnvironmentFrameData env;
 
@@ -962,7 +1089,7 @@ struct FrameUniforms {
     float cubemapLodBias = 0.0f; // 656 added to roughness LOD (UI)
     uint32_t probeTileFresh = 0; // 660 1 = tile cull filed probe entries
     uint32_t probeEntries = 0;   // 664 type-2 tail length
-    uint32_t probePad_ = 0;      // 668 16-align tail
+    float snowLine = 0.f;        // 668 alpine ecotope, 0 disables snow
     // ---- Deferred shadows (tiled/zBin pipeline, see
     // smvk::DeferredShadows + deferredshadow*.hlsli). Raw BDAs: the HLSL
     // side declares matching vk::BufferPointer fields. dsEnabled flips the
@@ -1016,11 +1143,11 @@ struct FrameUniforms {
     uint32_t regLayers[56] = {}; // 792 8 volumes x 7 layer slots
     uint32_t regCount = 0;       // 1016 active OBB count
     uint32_t regEnabled = 0;     // 1020 1 = OBB branch active
-    // 12 bytes: pads giVolumes to 1040, matching HLSL regPad (uint4,
-    // 16 bytes at 1024). A single 4-byte pad here drifted the GI-volume
-    // fields 8 bytes against the HLSL layout (latent GI-volume/reg
-    // corruption; fixed 10/2, under the historical cvol name).
-    uint32_t regPad_[3] = {}; // 1024 (16-align to giVolumes@1040)
+    // Four scalar lanes replace regPad without moving giVolumes at 1040.
+    float terrainLocalShadowDistance = 112.f;
+    float terrainGlintDistance = 240.f;
+    float terrainRidgeDistance = 600.f;
+    float terrainGroveDistance = 2150.f;
     // ---- Convolution volumes (dynamic geometry, Engine/GI/lightmap.h):
     // giVolumes points at one GiVolumesBuffer BDA (8 volume headers +
     // the shared packed plane pool, sg_lightmap_types.hlsli). giVolumeCount
@@ -1083,9 +1210,9 @@ struct FrameUniforms {
     // EnvTileRecord array (records[0] = the base/default look — the old
     // zone-zero), envZoneCount = live records (0 = every consumer takes
     // the plain env path), envZoneFlags bit0 = tiles live, bit1 = ANY
-    // live record authors volumetric fog (a positive absolute
+    // local record authors volumetric fog (a positive absolute
     // volumetricDensity — the volumetric pass's zone-density gate leg;
-    // packed from WorldEnvTiles::AnyVolumetricFog, the SAME scan the
+    // packed from WorldEnvTiles::HasLocalFog, the SAME scan the
     // CPU volOn gates read). The old
     // reserved block is re-split IN PLACE into the tile-grid header +
     // a shorter reserved — every pinned offset below stays put
@@ -1109,18 +1236,18 @@ struct FrameUniforms {
     glm::vec4 atmosphere{1.f, 1.f, .76f, .002f}; // Rayleigh, Mie, g, observer km
     glm::vec4 airScale{1.f, 1.f, 8.f, 1.2f};     // path and vertical m/unit, scale heights km
     worldchannels::WorldPalette worldPalette{};  // 1792..1856
-    uint32_t envReservedTail[6]{};               // 1856..1880
+    std::array<uint32_t, 8> canopyPalette{};     // 1856..1888
     // ---- SG 2D lightmaps (STATIC geometry, Engine/GI/lightmap.h):
     // atlas layers ride the bindless texture slots. lmLayerKind selects
     // the layout: 0 = the classic 9 RGBA16F stream layers, 1 = BC6H
     // one-texture-per-lobe (12 slots, texture l = lobe l; slots past
     // the scene's lobe count stay UINT32_MAX). APPEND-ONLY tail (after
     // envZoneReserved): every pinned offset above stays put. ----
-    uint32_t lmPad0_[2] = {};   // 1880 (16-align to lmLayers@1888)
-    uint32_t lmLayers[12] = {}; // 1888 atlas bindless slots
-    uint32_t lmEnabled = 0;     // 1936 1 = lightmap branch active
-    uint32_t lmLayerKind = 0;   // 1940 0 = RGBA16F stream, 1 = BC6H
-    uint32_t lmPad_[2] = {};    // 1944 (16-align tail; struct was 1952)
+    uint32_t lmLayers[12] = {};       // 1888 atlas bindless slots
+    uint32_t lmEnabled = 0;           // 1936 1 = lightmap branch active
+    uint32_t lmLayerKind = 0;         // 1940 0 = RGBA16F stream, 1 = BC6H
+    float terrainReliefScale = 1.f;   // 1944
+    float terrainParallaxScale = 1.f; // 1948
     // ---- GPU probe pre-mix (the Remember Me
     // architecture, GPU-only selection). probePremixIndex = the BLENDED
     // cubemap's bindless index (UINT32_MAX = off: the per-pixel walk owns
@@ -1132,7 +1259,7 @@ struct FrameUniforms {
     // reads off the light tail) straight from it: no CPU readback, no
     // staging, no classification anywhere. The selection is GPU-owned
     // (written by the weights pass each frame it runs). APPEND-ONLY tail
-    // (after lmPad_): every pinned offset above stays put when this
+    // (after terrainParallaxScale): every pinned offset above stays put when this
     // grows. ----
     uint32_t probePremixIndex = UINT32_MAX; // 1952 blended cubemap (off = max)
     uint32_t probePremixMips = 0;           // 1956 blended chain mip count
@@ -1147,16 +1274,16 @@ struct FrameUniforms {
     // the system's lifetime, the CONTENT re-publishes on residency moves.
     // worldFieldCount = live fields (ids are registration order, fog
     // first). APPEND-ONLY tail: every pinned offset above stays put. ----
-    uint64_t worldFields = 0;     // 1976 field/page-table BDA (0 = off)
-    uint32_t worldFieldCount = 0; // 1984 live GPU fields
-    uint32_t worldFieldsPad_ = 0; // 1988 (16-align tail; struct was 1992)
+    uint64_t worldFields = 0;      // 1976 field/page-table BDA (0 = off)
+    uint32_t worldFieldCount = 0;  // 1984 live GPU fields
+    uint32_t surfaceDebugView = 0; // 1988 ViewMode for dedicated surface shaders
     // ---- GI-volume VISIBILITY layers (the through-wall rejection —
     // SgGiVolumeSample in sg_gi_volume.hlsli): 2 RGBA8_UNORM 3D
     // textures per volume (visA = +x,-x,+y,-y obstacle distances; visB
     // = +z,-z, the forward-cell clean flag, spare — unorm8 over [0,15]
     // spacing units). UINT32_MAX = absent (the pre-visibility behavior:
     // the plain hardware trilerp). APPEND-ONLY tail (after
-    // worldFieldsPad_): every pinned offset above stays put. ----
+    // surfaceDebugView): every pinned offset above stays put. ----
     uint32_t giVolumeVisLayers[16] = {}; // 1992 8 volumes x 2 vis slots
     // ---- The coarse VOLUMETRIC shadow atlas (the fog god-ray pass - the
     // dedicated half-res D32 image, see the fog sun-shadow block +
@@ -1167,21 +1294,14 @@ struct FrameUniforms {
     // (0,0,1,1) over its OWN dedicated image - kept as a rect so the
     // mapping stays source-agnostic); bias = the NDC depth bias;
     // enabled = 0 when the atlas is absent/disabled/no marked casters
-    // (the sun leg falls back to the CSM tap or fully lit). The pad
-    // mirrors HLSL's float4x4 16-byte alignment (glm::mat4 is UNALIGNED
-    // in this build and packs at 2056 - the mirror contract needs
-    // 2064).
-    // The EXPLICIT pad is load-bearing on BOTH sides: DXC's
-    // BufferPointer layout does NOT implicitly 16-align a float4x4
-    // following a uint array - the HLSL mirror carries its own
-    // float2 fogShadowPad_ (common.hlsli), without which the shader's
-    // matrix reads 8 bytes early (garbage clip.w, an always-"behind"
-    // projection - the coarse leg's original empty-tile root cause).
-    uint32_t fogShadowPad_[2] = {}; // 2056 (the HLSL mat4 align gap)
-    glm::mat4 fogShadowVP{};        // 2064
-    glm::vec4 fogShadowRect{};      // 2128
-    float fogShadowBias = 0.0f;     // 2144
-    uint32_t fogShadowEnabled = 0;  // 2148
+    // (the sun leg falls back to the CSM tap or fully lit).
+    // The terrain lookup occupies the eight-byte gap before the matrix.
+    // Zero disables canopy lighting. Never retain this address across flights.
+    uint64_t canopyGround = 0;     // 2056
+    glm::mat4 fogShadowVP{};       // 2064
+    glm::vec4 fogShadowRect{};     // 2128
+    float fogShadowBias = 0.0f;    // 2144
+    uint32_t fogShadowEnabled = 0; // 2148
     // ---- Sun contact shadows (Engine/Rendergraph/contact_shadow.h,
     // the pre-Main depth raymarch): the visibility texture's bindless
     // index, sampled by the lit body's sun block
@@ -1269,20 +1389,30 @@ struct FrameUniforms {
     glm::vec4 cameraOriginHigh{}; // 3488
     glm::vec4 cameraOriginLow{};  // 3504
     // Screen-adaptive screen-space probes (#410): a screen-space diffuse irradiance image
-    // the lit body samples when AmbientMode::SsProbes is active.
+    // reserved for the inactive surface cache. Keep the shader ABI stable.
     uint32_t ssProbesEnabled = 0;    // 3520 1 = sample the screen-space probes irradiance
     uint32_t ssProbesImageIndex = 0; // 3524 bindless sampled-image index
     uint32_t ssProbesTileGrid = 0;   // 3528 x | (y << 16) tile grid at the selected quality
     uint32_t ssProbesDebug = 0; // 3532 1 = raw irradiance, 2 = probe lattice + age (debug view)
     uint32_t ssProbesWorldPosIndex =
-        0; // 3536 current-slot world-position image (probe age + sky detection)
-    uint32_t diffusePad = 0;
+        0;                     // 3536 current-slot world-position image (probe age + sky detection)
+    float canopyArea = 0;      // 3540 projected crown area at full planting
     uint64_t diffuseGrid = 0;  // 3544 per-flight SH9, within the original tail padding
     CloudLayerParams clouds{}; // 3552 shared by terrain and sky
 };
 // FrameUniforms layout insurance: the HLSL mirror (common.hlsli) reads
 // every field by absolute offset — any drift desyncs the GPU reads.
 // dsVizParams must directly follow frameHot (no config-dependent tail).
+static_assert(offsetof(FrameUniforms, terrainLocalShadowDistance) == 1024);
+static_assert(offsetof(FrameUniforms, terrainGlintDistance) == 1028);
+static_assert(offsetof(FrameUniforms, terrainRidgeDistance) == 1032);
+static_assert(offsetof(FrameUniforms, terrainGroveDistance) == 1036);
+static_assert(offsetof(FrameUniforms, terrainShadowReach) == 500);
+static_assert(offsetof(FrameUniforms, terrainShadowViewDistance) == 504);
+static_assert(offsetof(FrameUniforms, terrainScatterRadius) == 508);
+static_assert(offsetof(FrameUniforms, terrainReliefScale) == 1944);
+static_assert(offsetof(FrameUniforms, terrainParallaxScale) == 1948);
+static_assert(offsetof(FrameUniforms, snowLine) == 668, "snowLine offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, frameHot) == 1296, "frameHot offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, dsVizParams) == 1304, "dsVizParams offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, flags) == 1312, "flags offset: HLSL mirror");
@@ -1373,6 +1503,7 @@ static_assert(offsetof(FrameUniforms, envTileFarCount) == 1744, "far count HLSL 
 static_assert(offsetof(FrameUniforms, atmosphere) == 1760);
 static_assert(offsetof(FrameUniforms, airScale) == 1776);
 static_assert(offsetof(FrameUniforms, worldPalette) == 1792);
+static_assert(offsetof(FrameUniforms, canopyPalette) == 1856);
 static_assert(offsetof(FrameUniforms, envTileReserved) == 1748,
               "envTileReserved offset: HLSL mirror");
 // SG 2D lightmap tail (append-only; see the block above envZoneReserved).
@@ -1391,11 +1522,14 @@ static_assert(offsetof(FrameUniforms, lmLayerKind) == 1940, "lmLayerKind offset:
 // World-fields tail (the append-only block): the table BDA + live count
 // the shared sampler reads.
 static_assert(offsetof(FrameUniforms, worldFields) == 1976, "worldFields offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, surfaceDebugView) == 1988,
+              "surfaceDebugView offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, worldFieldCount) == 1984,
               "worldFieldCount offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, giVolumeVisLayers) == 1992,
               "giVolumeVisLayers offset: HLSL mirror");
 // The fog-shadow tail (the append-only block above).
+static_assert(offsetof(FrameUniforms, canopyGround) == 2056);
 static_assert(offsetof(FrameUniforms, fogShadowVP) == 2064,
               "fogShadowVP offset: HLSL mirror (2056 + the mat4 16-align pad)");
 static_assert(offsetof(FrameUniforms, fogShadowRect) == 2128, "fogShadowRect offset: HLSL mirror");
@@ -1413,6 +1547,7 @@ static_assert(offsetof(FrameUniforms, ssProbesTileGrid) == 3528,
 static_assert(offsetof(FrameUniforms, ssProbesDebug) == 3532, "ssProbesDebug offset: HLSL mirror");
 static_assert(offsetof(FrameUniforms, ssProbesWorldPosIndex) == 3536,
               "ssProbesWorldPosIndex offset: HLSL mirror");
+static_assert(offsetof(FrameUniforms, canopyArea) == 3540);
 static_assert(offsetof(FrameUniforms, diffuseGrid) == 3544);
 static_assert(offsetof(FrameUniforms, clouds) == 3552);
 static_assert(sizeof(FrameUniforms) == 3600,
@@ -1561,21 +1696,12 @@ struct AppResources {
     smvk::ShaderProgram mainProjectProgramStd;
     smvk::Holder<smvk::ShaderModuleHandle> fragProjectLitGiStdModules[4];
     smvk::ShaderProgram mainProjectProgramGiStd[4];
-    // Shading debug-view program PAIRS (F2/F4/F6/F9/F10/F11 + SsrMask):
-    // one entry per DebugFs slot — direct (default.vert + FS) for the
-    // direct fallback leg, filtered (gfxfiltered.vert + FS, via
-    // GfxRenderer::FilteredProgramWith) for the GPU-driven leg (see
-    // DebugFs above). Missing modules leave the pair's shaderCount 0 and
-    // the view falls back to Lit at record time.
+    // The indexed twin is populated once the GPU Scene raster VS is available.
     struct DebugProgramPair {
         smvk::ShaderProgram direct;
-        smvk::ShaderProgram filtered;
+        smvk::ShaderProgram indexed;
     };
     DebugProgramPair debugPrograms[size_t(DebugFs::Count)]{};
-    // The shading debug FS modules by DebugFs slot (the same modules the
-    // direct/filtered pairs above share). RenderFrame builds the task/mesh
-    // debug twins from these; a missing module keeps the slot's program
-    // shaderCount 0 (mirrors the empty-pair fallback at record time).
     // Raw handles (copyable): the named Holder members own the modules.
     std::array<smvk::ShaderModuleHandle, size_t(DebugFs::Count)> debugFsModules{};
     smvk::Holder<smvk::ShaderModuleHandle> fragUnlitShader;       // default_unlit (F2)
@@ -1629,6 +1755,7 @@ struct AppResources {
     smvk::Holder<smvk::ShaderModuleHandle> fragSssDebugShader;   // default_sss_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragHairDebugShader;  // default_hair_debug
     smvk::Holder<smvk::ShaderModuleHandle> fragWaterDebugShader; // default_water_debug
+    smvk::Holder<smvk::ShaderModuleHandle> fragClayShader;       // default_clay (gray clay)
     // Shader-LOD farthest-level program (see World::UseVertexLitShaderAt):
     // its own VS computes the lighting per vertex (see
     // default_vertexlit.vert.hlsl) and the FS is a fog pass-through.
@@ -2190,8 +2317,7 @@ class WorldRenderer : public IRenderer {
     }
     // F8/R: cycle the GI debug views of the SELECTED GI source. Baked-family
     // modes cycle the baked flat views (m_giDebug 1..7, back to off); DDGI
-    // toggles the raw probe field; screen-space probes cycle irradiance ->
-    // lattice/age -> off. Sky IBL / off have no GI debug views.
+    // cycles its probe views. Sky IBL and Off have no GI debug views.
     void CycleGiDebugView() {
         // Keep the baked-source debug cycle accessible in automatic mode.
         const bool nearDebug = m_ambientMode == AmbientMode::All && DdgiRequested() &&
@@ -2216,18 +2342,18 @@ class WorldRenderer : public IRenderer {
                 m_debugView = ViewMode::DdgiIrradiance;
             m_giDebug = 0;
             break;
-        case AmbientMode::SsProbes:
-            if (m_debugView == ViewMode::ScreenSpaceProbesIrradiance)
-                m_debugView = ViewMode::ScreenSpaceProbesProbes;
-            else if (m_debugView == ViewMode::ScreenSpaceProbesProbes)
+        case AmbientMode::DdgiBaked:
+            // Baked-only: cycle the baked-page views (no live cascades).
+            if (m_debugView == ViewMode::DdgiBakedIrradiance)
+                m_debugView = ViewMode::DdgiBakedOnly;
+            else if (m_debugView == ViewMode::DdgiBakedOnly)
                 m_debugView = ViewMode::Lit;
             else
-                m_debugView = ViewMode::ScreenSpaceProbesIrradiance;
+                m_debugView = ViewMode::DdgiBakedIrradiance;
             m_giDebug = 0;
             break;
         case AmbientMode::All:
         case AmbientMode::Baked:
-        case AmbientMode::Lightmaps:
         case AmbientMode::Probes:
             m_giDebug = (m_giDebug + 1) % 8;
             if (m_giDebug != 0)
@@ -2269,7 +2395,7 @@ class WorldRenderer : public IRenderer {
 #endif
 
     void SetAmbientMode(AmbientMode m) {
-        m_ambientMode = m;
+        m_ambientMode = AmbientModeFromQuality(int(m));
     }
     void SetAaMode(AaMode m) {
         m_aaMode = m;
@@ -2360,13 +2486,16 @@ class WorldRenderer : public IRenderer {
     // prefs win) and live per panel edit. Idempotent per frame by
     // construction (plain member writes + the early-out setters), so
     // the per-panel-frame call is free.
-    void PushRenderQuality(const RenderQualityConfig& q) {
-        m_ambientMode =
-            static_cast<AmbientMode>(std::clamp(q.giMode, 0, int(AmbientMode::SsProbes)));
+    void PushGiPreset(const RenderQualityConfig& q) {
+        m_ddgiPolicy = q.ddgiPolicy;
+        m_ambientMode = AmbientModeFromQuality(q.giMode);
         m_giIntensity = std::clamp(q.giIntensity, 0.0f, 2.0f);
         m_lmEnabled = q.lightmapsEnabled;
         m_regEnabled = q.regProbesEnabled;
         m_giVolumesEnabled = q.giVolumesEnabled;
+    }
+    void PushRenderQuality(const RenderQualityConfig& q) {
+        PushGiPreset(q);
         m_probePremixEnabled = q.probePremixEnabled;
         m_evsmEnabled = q.evsmEnabled;
         m_evsmSoftness = std::max(q.evsmSoftness, 0.0f);
@@ -2549,17 +2678,10 @@ class WorldRenderer : public IRenderer {
     bool VolumetricEnabled() const {
         return m_volumetricEnabled;
     }
-    // Zone-authored volumetric fog is live (the env-tile bake published
-    // + any record carries ABSOLUTE volumetricDensity): the volOn
-    // gates' THIRD density leg — the zone tables can raise extinction
-    // from a zero pass density (the base record carries the scene
-    // env's own volumetrics; node zones carry theirs), exactly like
-    // the world-field leg beside it. Every volOn mirror (the pass
-    // build, the fog degrade, the fog tile-list gate) and the shader's
-    // early-out (FrameUniforms::envZoneFlags bit1) read the SAME scan
-    // (WorldEnvTiles::AnyVolumetricFog) — never let one drift.
+    // Match the shader early-out (envZoneFlags bit 1). The global
+    // density is resolved separately from local volume overrides.
     [[nodiscard]] bool ZoneVolumetricFogLive() const {
-        return m_envTilesPublished && m_envTiles.AnyVolumetricFog();
+        return m_envTilesPublished && m_envTiles.HasLocalFog();
     }
     // World voxel fields (Engine/WorldFields): renderers/passes needing
     // CPU-side access (e.g. a wind consumer feeding physics) reach the
@@ -2657,7 +2779,7 @@ class WorldRenderer : public IRenderer {
     struct PlacementBinding {
         tour::PlacementWorldRuntime* runtime = nullptr;
         tour::PlacementStreamProvider provider;
-        std::array<tour::PlacementIndirectCmd, 8> seeds{};
+        std::array<tour::PlacementIndirectCmd, 3 * 8> seeds{}; // Near, reduced and octahedral
         uint32_t seedCount = 0;
         uint32_t material = UINT32_MAX;
         float radius = 64.f;
@@ -2674,6 +2796,27 @@ class WorldRenderer : public IRenderer {
     }
     tour::PlacementDrawPrograms* m_gpuPlacementDraw = nullptr;
     tour::PlacementDrawPrograms m_placementSurfaceDraw;
+    // Shading debug-view twins for the procedural draw paths (placement
+    // instanced + mesh particles): the procedural VS paired with the shared
+    // debug FS module (m_resources.debugFsModules), plus a wireframe twin
+    // over the shared wire FS (default_wire consumes only SV_Position, so it
+    // links with either procedural VS). Built lazily in RenderFrame once the
+    // procedural VS module and the view's FS module are both loaded; a
+    // missing FS keeps the slot shaderCount 0 and the view falls back to the
+    // lit/surface program at record time. Mirrors m_gpuSceneTaskDebugPrograms.
+    std::array<smvk::ShaderProgram, size_t(DebugFs::Count)> m_placementDebugPrograms{};
+    std::array<smvk::ShaderProgram, size_t(DebugFs::Count)> m_meshParticleDebugPrograms{};
+    smvk::ShaderProgram m_placementWireProgram{};
+    smvk::ShaderProgram m_meshParticleWireProgram{};
+    // Placement-only identity-view programs (placement VS + a placement-ID
+    // debug FS): Ecotopes colors by prototype/species palette, RandomId by
+    // the per-instance stableLow hash. NOT part of DebugFs (the scene's
+    // default.vert carries no placement id, so these FSs only pair with the
+    // placement VS). Modules + programs built lazily in RenderFrame.
+    smvk::Holder<smvk::ShaderModuleHandle> m_placementEcotopeFsModule;
+    smvk::Holder<smvk::ShaderModuleHandle> m_placementRandomIdFsModule;
+    smvk::ShaderProgram m_placementEcotopeProgram{};
+    smvk::ShaderProgram m_placementRandomIdProgram{};
     smvk::LogicalBufferHandle m_gpuPlacementViewLogical{};
     uint64_t m_gpuPlacementTerrainRevision = 0;
     bool m_gpuPlacementReady = false;
@@ -2690,6 +2833,7 @@ class WorldRenderer : public IRenderer {
     std::vector<BakedPlacementInstance> m_bakedPlacementInstances;
     bool m_bakedPlacementReady = false;
     tour::gpu_scene::RenderDatabase m_gpuSceneDatabase;
+    tour::gpu_scene::TextureFootprints m_textureFootprints;
     tour::gpu_scene::WorldSynchronizer m_gpuSceneSync;
     tour::gpu_scene::Uploader m_gpuSceneUploader;
     tour::gpu_scene::IndexedGeometryPublisher m_gpuSceneIndexedGeometry;
@@ -2790,6 +2934,7 @@ class WorldRenderer : public IRenderer {
     // survivors instead of bypassing the chain.
     smvk::Holder<smvk::ShaderModuleHandle> m_gpuSceneTaskDebugFsModule{};
     smvk::ShaderProgram m_gpuSceneTaskDebugProgram{};
+    smvk::ShaderProgram m_gpuSceneIndexedPaletteProgram{};
     // Per-view shading-debug twins of the task/mesh Main program: same AS +
     // MS, but the view's REAL debug FS (default_unlit/cascade/vertexcolor/
     // uv/pom/normals/PBR/...) instead of the lit body — so F2/F4/F6/F9/F10/
@@ -3154,7 +3299,7 @@ class WorldRenderer : public IRenderer {
     // (normal.xyz, d); the validation harness passes all-pass planes. Returns
     // false on any resource/shader failure (direct stays active).
     bool PrepareTransparentGpuChain(uint32_t frameIndex,
-                                    const glm::vec3& camPos,
+                                    const glm::dvec3& camPos,
                                     const glm::vec3& camFwd,
                                     float nearPlane,
                                     float farPlane,
@@ -3164,7 +3309,7 @@ class WorldRenderer : public IRenderer {
     // -> count -> scan -> scatter -> drawbuild) whose command buffer + count
     // Main consumes via DrawIndexedIndirectCount.
     bool BuildTransparentGpuChain(uint32_t frameIndex,
-                                  const glm::vec3& camPos,
+                                  const glm::dvec3& camPos,
                                   const glm::vec3& camFwd,
                                   float nearPlane,
                                   float farPlane,
@@ -3172,14 +3317,14 @@ class WorldRenderer : public IRenderer {
     // Stage B validation: run the chain (blocking) and read back its buckets +
     // ordered indices + work rows + commands to compare against CPU oracles.
     void RunTransparentBinValidation(uint32_t frameIndex,
-                                     const glm::vec3& camPos,
+                                     const glm::dvec3& camPos,
                                      const glm::vec3& camFwd,
                                      float nearPlane,
                                      float farPlane);
     // Stage B broad-phase diagnostic: run the bin (blocking) and compare its
     // buckets against the CPU leaf-cull + sphere-cull + depth oracle.
     void RunTransparentLeafCullDiag(uint32_t frameIndex,
-                                    const glm::vec3& camPos,
+                                    const glm::dvec3& camPos,
                                     const glm::vec3& camFwd,
                                     float nearPlane,
                                     float farPlane,
@@ -3496,6 +3641,7 @@ class WorldRenderer : public IRenderer {
   protected:
     // Configurable resolution knobs (see "Resolution config" in the .cpp).
     float m_renderScale = 1.0f;
+    tour::RenderScaleEdit m_renderScaleEdit;
     float m_uiScale = 1.0f;
     float m_uiDpiScale = 1.0f; // synced from ImGuiOverlay at init (auto = monitor DPI)
     // Frame timing: CPU wall time vs GPU execution time (EMA-smoothed ms
@@ -3719,7 +3865,7 @@ class WorldRenderer : public IRenderer {
     tour::FrameVector<TransparentDrawItem> CollectGpuSceneTransparentDraws(
         const smvk::RenderView& cullView,
         bool sortBackToFront,
-        const glm::vec3& sortCamPos,
+        const glm::dvec3& sortCamPos,
         bool sortedOnly = false);
 
     void ResetLodStats();
@@ -3956,6 +4102,7 @@ class WorldRenderer : public IRenderer {
     // loop when the tile lists are not fresh (deferred shadows own them).
     bool m_particlesEnabled = true;
     ParticleDemo m_particleDemo{};
+    std::unique_ptr<EffectEmitters> m_effectEmitters;
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
     tour::PlacementDrawPrograms m_meshParticleDraw;
@@ -4093,7 +4240,7 @@ class WorldRenderer : public IRenderer {
     // empty - the fallback is the zero-regression contract).
     uint8_t m_probeSweepKey = 0;
     float m_previousStorm = -1.f;
-    glm::vec2 m_previousFogScale{1.f};
+    glm::vec3 m_previousClimateScale{1.f};
     std::optional<glm::vec3> m_reflectionProbeFocus;
     bool m_probePremixEnabled = true;
     smvk::probepremix::ProbePremix m_probePremix{};
@@ -4150,6 +4297,14 @@ class WorldRenderer : public IRenderer {
         gi::ProbePair keys{};
         bool failed = false;
     };
+    // Snapshot of the mounted level, refreshed only while inspecting the census.
+    gi::ProbeCensus m_probeInventory{};
+    void RefreshProbeInventory();
+    void DrawProbeCensus();
+    const tour::World* m_inventoryWorld = nullptr;
+    std::weak_ptr<const worldchannels::CubemapField> m_inventoryField;
+    uint64_t m_inventoryFrame = 0;
+    size_t m_inventoryPageCount = 0;
     std::shared_ptr<const worldchannels::CubemapField> m_cubemapField;
     std::unique_ptr<worldchannels::DiffuseProbeGrid> m_diffuseGrid;
     bool m_hasDiffuseCaptures = false;
@@ -4441,6 +4596,9 @@ class WorldRenderer : public IRenderer {
     // GPU-scene cascade draw helper (hoisted from WorldRendererGpuSceneCascades.inl
     // so the shadow record functions can reach it as a member).
     struct GpuCascadeSubmission {
+        // An empty selection owns its GPU casters without any buffers.
+        // Leave ready false so it cannot enqueue indirect reads or draws.
+        bool culledAll = false;
         bool ready = false;
         bool counted = false;
         smvk::BufferHandle commands{};
@@ -4572,9 +4730,11 @@ class WorldRenderer : public IRenderer {
         uint32_t mainRenderView = 0;
         uint32_t selectionLineVerts = 0;
         glm::mat4 frameViewProj{1.0f};
+        float debugGain = 1.f; // Inverse of the exposure captured for tonemapping.
         std::span<const DebugDrawRange> debugDrawRanges;
         uint32_t debugDrawFlight = 0;
         smvk::RenderView transparentCullView{};
+        smvk::RenderView relativeBlendView{};
         smvk::RenderView liveMainCullView{};
         uint64_t mainSkinBda = 0;
         uint32_t mainSkinBase = UINT32_MAX;
@@ -4678,16 +4838,31 @@ class WorldRenderer : public IRenderer {
         return m_hasDiffuseCaptures || m_ddgiBakedPagesLoaded;
     }
     bool BakedDdgiAvailable() const;
+    // Keep baked page publication independent of live capability. Explicit
+    // headless source selections retain their legacy behavior.
+    DdgiPolicy ActiveDdgiPolicy() const {
+        if (m_ambientMode != AmbientMode::All || m_headlessPins.ambient || m_headlessPins.gi ||
+            m_headlessPins.ddgi || m_headlessPins.ddgiBakedOnly || m_headlessPins.iblKilled)
+            return DdgiPolicy::Default;
+        return m_ddgiPolicy;
+    }
     bool NearDdgiRequested() const {
+        const auto policy = ActiveDdgiPolicy();
+        if (policy != DdgiPolicy::Default)
+            return policy == DdgiPolicy::Hybrid && m_settings.NearDdgiEnabled();
         return m_ambientMode == AmbientMode::All && HasNearGiSource() &&
                m_settings.NearDdgiEnabled() && m_headlessPins.ddgi != OnOffPin::Off;
     }
     bool DdgiRequested() const {
-        return m_ambientMode == AmbientMode::Ddgi || NearDdgiRequested() ||
+        return ActiveDdgiPolicy() != DdgiPolicy::Default || m_ambientMode == AmbientMode::Ddgi ||
+               m_ambientMode == AmbientMode::DdgiBaked || NearDdgiRequested() ||
                (m_ambientMode == AmbientMode::All && m_headlessPins.ddgiBakedOnly);
     }
     bool LiveDdgiRequested() const {
-        return DdgiRequested() && !m_headlessPins.ddgiBakedOnly;
+        if (ActiveDdgiPolicy() != DdgiPolicy::Default)
+            return NearDdgiRequested();
+        return DdgiRequested() && m_ambientMode != AmbientMode::DdgiBaked &&
+               !m_headlessPins.ddgiBakedOnly;
     }
     bool DdgiActive() const {
         return LiveDdgiRequested() && m_context && m_context->SupportsRayQueries() &&
@@ -4962,6 +5137,7 @@ class WorldRenderer : public IRenderer {
     // ---- Deferred shadows (tiled/zBin pipeline; H toggles) ----
     bool m_dsEnabled = true;
     // N cycles ambient sources. R / F8 inspect the selected source.
+    DdgiPolicy m_ddgiPolicy = DdgiPolicy::Default;
     AmbientMode m_ambientMode = AmbientMode::Ddgi;
     // R / F8 GI debug view: 0 off, 1 flat irradiance, 2 source, 3 probe
     // distance, 4 visibility wSum, 5 raw SG, 6 redistribution D, 7 dilated
@@ -5030,7 +5206,7 @@ class WorldRenderer : public IRenderer {
     // base in the lit shader).
     bool IblWanted() const {
         return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::SkyIbl ||
-               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::SsProbes;
+               m_ambientMode == AmbientMode::Ddgi || m_ambientMode == AmbientMode::DdgiBaked;
     }
     // Regular grids and convex SG volumes belong to the baked and mixed modes.
     bool ProbesWanted() const {
@@ -5038,8 +5214,7 @@ class WorldRenderer : public IRenderer {
                m_ambientMode == AmbientMode::Probes;
     }
     bool LmWanted() const {
-        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked ||
-               m_ambientMode == AmbientMode::Lightmaps;
+        return m_ambientMode == AmbientMode::All || m_ambientMode == AmbientMode::Baked;
     }
     // GiActive() — the legacy .sggi octree gate — is DELETED with the
     // loader (stage 3 of the octree retirement): frame.giEnabled is
@@ -5066,8 +5241,33 @@ class WorldRenderer : public IRenderer {
         return m_world ? m_world->ReadBakeBytes(vfsPath) : std::span<const uint8_t>{};
     }
     void CycleAmbientMode() {
-        constexpr int count = int(AmbientMode::SsProbes) + 1;
-        m_ambientMode = static_cast<AmbientMode>((int(m_ambientMode) + 1) % count);
+        m_ddgiPolicy = DdgiPolicy::Default;
+        // N cycles All -> Probes -> SkyIbl -> Off -> Baked -> Ddgi -> DdgiBaked
+        // -> All. (Lightmaps retired: the mode is gone from the cycle, so the
+        // modulo-based walk is an explicit switch that skips the gap.)
+        switch (m_ambientMode) {
+        case AmbientMode::All:
+            m_ambientMode = AmbientMode::Probes;
+            break;
+        case AmbientMode::Probes:
+            m_ambientMode = AmbientMode::SkyIbl;
+            break;
+        case AmbientMode::SkyIbl:
+            m_ambientMode = AmbientMode::Off;
+            break;
+        case AmbientMode::Off:
+            m_ambientMode = AmbientMode::Baked;
+            break;
+        case AmbientMode::Baked:
+            m_ambientMode = AmbientMode::Ddgi;
+            break;
+        case AmbientMode::Ddgi:
+            m_ambientMode = AmbientMode::DdgiBaked;
+            break;
+        case AmbientMode::DdgiBaked:
+            m_ambientMode = AmbientMode::All;
+            break;
+        }
     }
     // (LoadGiOctree — the legacy .sggi loader — is DELETED; see the
     // members' retirement note above the ambient gating.)
@@ -5398,7 +5598,7 @@ class WorldRenderer : public IRenderer {
     // otherwise the stale tiles (rasterized with last frame's VP) are sampled
     // with this frame's VP and the shadows tear.
     bool m_cameraMovedThisFrame = false;
-    glm::vec3 m_shadowPrevCamPos{0.0f};
+    glm::dvec3 m_shadowPrevCamPos{0.0f};
     glm::quat m_shadowPrevCamOri{1.0f, 0.0f, 0.0f, 0.0f};
     bool m_shadowPrevCamValid = false;
     // Directional-light direction changed this frame (the cached shadow atlas
@@ -5662,6 +5862,11 @@ class WorldRenderer : public IRenderer {
         smvk::ddgi::BakePageHeader header;
     };
     std::vector<BakedDdgiPage> m_ddgiBakedPages;
+    // Shader order is fine to coarse, independent of physical pool slots.
+    std::vector<smvk::ddgi::VolumeDesc> m_ddgiPageDescriptors;
+    const std::string& DdgiStem() const {
+        return m_world ? m_world->DdgiStem(m_sceneId) : m_sceneId;
+    }
     // Append pools in bounded chunks so existing device addresses stay valid
     // when the editor registers additional pages.
     struct DdgiPagePool {
@@ -5722,13 +5927,13 @@ class WorldRenderer : public IRenderer {
     // Editor-facing bake API (public): page registration + invalidation +
     // enable/progress, called from the editor's edit hooks and GI panel.
   public:
-    void RegisterBakePage(int32_t x, int32_t y, int32_t z);
+    void RegisterBakePage(int32_t x, int32_t y, int32_t z, uint32_t cascade = 0);
     void InvalidateBakeRegion(const float low[3], const float high[3]);
     void InvalidateBakeAll();
     // Register every page key overlapping [low, high] (world space). The
     // editor passes a bounded region (the scene AABB or a selected box); the
     // queue never auto-allocates an unbounded world.
-    void SetupBakePages(const float low[3], const float high[3]);
+    void SetupBakePages(const float low[3], const float high[3], uint32_t cascade = 0);
     void SetBakeEnabled(bool enabled) {
         m_ddgiBakeEnabled = enabled;
     }
@@ -5856,7 +6061,7 @@ class WorldRenderer : public IRenderer {
     tour::worldpartition::WorldId m_activeMapId = 0;
     double m_mapStreamingRadius = 512.0;
     std::unique_ptr<smvk::ThreadPool> m_worldFieldWorkPool;
-    glm::vec3 m_worldFieldPrevEye{0.0f};
+    glm::dvec3 m_worldFieldPrevEye{0.0f};
     bool m_worldFieldPrevEyeValid = false;
     // ---- Artistic LUT grading (TPP-style 32^3 strip, see tonemap.h) ----
     // content/luts/*.png: 1024x32 sRGB-encoded strips. F7 exports the
@@ -6094,13 +6299,7 @@ class WorldRenderer : public IRenderer {
     RunConfig m_headlessPins{};
     float m_manualExposure = 0.001f;  // used when auto is off (== TONEMAP_EXPOSURE)
     float m_exposureAdapted = 0.001f; // smoothed exposure (seeded to manual)
-    // Seconds accumulated since the last Adapt step. The adapt only runs
-    // when an async histogram poll COMPLETES (every ~4-8 frames at the
-    // every-4th-frame submit cadence), so passing a single frame's
-    // delta_time_s made the effective convergence ~4-8x slower than the
-    // "/s" the UI labels promise. Accumulate per frame, clamp at use, and
-    // reset on every adapt — the labeled rates are now the real rates.
-    float m_exposureAdaptDt = 0.0f;
+    ExposureHistory<smvk::limits::MaxFramesInFlight> m_exposureHistory;
     float m_exposureTarget = 0.001f;      // last computed target (debug readout)
     float m_exposureEvBias = 0.0f;        // user EV trim (-4..+4)
     float m_exposureSpeedToDark = 1.0f;   // adapt rate when exposure rises (/s)
@@ -6114,14 +6313,14 @@ class WorldRenderer : public IRenderer {
     // Flight slice this frame's histogram lives in (recorded in
     // RenderFrame; the download after Execute reads the same slice).
     uint32_t m_exposureFrame = 0;
-    // Effective tonemap exposure: adapted when auto is on, the pass is in
-    // the set and the meter is live; manual otherwise.
+    bool AutoExposureAvailable() const {
+        return m_autoExposureEnabled && m_passes.exposure && !m_physicalCamera.enabled &&
+               m_viewportResources.exposure.Valid() && m_viewportResources.exposure.ShadersValid();
+    }
     float EffectiveExposure() const {
         if (m_physicalCamera.enabled)
             return m_physicalCamera.exposure();
-        const bool active =
-            m_autoExposureEnabled && m_passes.exposure && m_viewportResources.exposure.Valid();
-        return active ? m_exposureAdapted : m_manualExposure;
+        return AutoExposureAvailable() ? m_exposureAdapted : m_manualExposure;
     }
     // Fixed reference exposure for the debug views (F2..F6). Debug colors
     // are authored in display space (the flat palette pre-scales below and
@@ -6133,11 +6332,11 @@ class WorldRenderer : public IRenderer {
     // TONEMAP_EXPOSURE (world_renderer.cpp) — keep in sync.
     static constexpr float kDebugViewExposure = 0.001f;
     // Exposure actually applied this frame: the adapted/manual value in
-    // the Lit view, the fixed debug reference otherwise. Shading
+    // views that preserve scene shading, the fixed reference otherwise. Shading
     // (FrameUniforms.exposure), the flat debug gains AND the tonemap pass
     // all read this, so the 1/exposure pre-scale cancels end-to-end.
     float FrameExposure() const {
-        return (m_debugView == ViewMode::Lit) ? EffectiveExposure() : kDebugViewExposure;
+        return UsesSceneExposure(m_debugView) ? EffectiveExposure() : kDebugViewExposure;
     }
     // True when a debug visualization REPLACES the scene pixels this
     // record: any non-Lit ViewMode (F2..F11 flat programs), the GI
@@ -6165,7 +6364,8 @@ class WorldRenderer : public IRenderer {
     // for them: those composites must stay off the readout either way.
     bool FlatDebugViewActive() const;
     // ---- Bloom chain (HDR down/up, see bloom.h) ----
-    bool m_bloomEnabled = true;    // runs before Tonemap; gated with m_passes.bloom (B)
+    bool m_bloomEnabled = true; // runs before Tonemap; gated with m_passes.bloom (B)
+    float m_lensFlareIntensity = 0.f;
     float m_bloomIntensity = 0.6f; // tonemap bloom-add scale (== BLOOM_INTENSITY)
     float m_bloomThreshold =
         800.0f; // pre-exposure HDR at the manual-exposure reference (== BLOOM_THRESHOLD; knee
@@ -6267,6 +6467,7 @@ class WorldRenderer : public IRenderer {
     // Heightfield shadow mode/steps for the terrain frag tail (RunConfig
     // snapshot at Configure: TOURMALINE_TERRAIN_HFSHADOW[_STEPS]).
     int m_terrainHfShadow = 2;
+    bool m_canopyFog = true;
     int m_terrainHfSteps = 32;
     // World env tiles (Engine/WorldPartition/WorldEnvTiles.h — the runtime
     // rework of the old OBB-volume zone system): the zone tables BAKE onto
@@ -6491,7 +6692,7 @@ class WorldRenderer : public IRenderer {
     // stall per frame — was replaced by UpdateReadbacks and removed).
     void AdaptExposureFromBins(const std::array<uint32_t, smvk::kExposureBinCount>& bins);
     // Exposure, LOD demand and culling counters share a non-blocking ticket.
-    void UpdateReadbacks(uint32_t frameSlot);
+    void UpdateReadbacks(uint32_t frameSlot, bool meterGate);
 };
 
 } // namespace tour

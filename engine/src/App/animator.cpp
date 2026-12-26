@@ -56,8 +56,7 @@ void SampleLayer(const AnimatorLayer& layer,
     // Start from the rest (the per-joint base).
     for (size_t i = 0; i < out.size(); ++i)
         out[i] = DecomposeLocal(i < restLocals.size() ? restLocals[i] : glm::mat4(1.0f));
-    if (!layer.active)
-        return;
+    // Retired one-shots retain their endpoint. Empty layers have no tracks.
     const double t = layer.cursor;
     for (const tour::Track& track : layer.clip.tracks) {
         if (track.keys.empty() || track.joint >= out.size())
@@ -86,20 +85,23 @@ void SampleLayer(const AnimatorLayer& layer,
     }
 }
 
-// Advances one layer's cursor (loop wraps; a finished one-shot
-// retires so its weight stops contributing).
+// Wrap in bounded time even when a single update spans many clip lengths.
 void AdvanceLayer(AnimatorLayer& layer, float dt) {
     if (!layer.active)
         return;
+    const double duration = layer.clip.duration;
+    if (!std::isfinite(duration) || duration <= 0.0) {
+        layer.cursor = 0.0;
+        layer.active = layer.loop && duration == 0.0;
+        return;
+    }
     layer.cursor += double(dt);
-    if (layer.clip.duration > 1e-6) {
-        if (layer.loop) {
-            while (layer.cursor >= layer.clip.duration)
-                layer.cursor -= layer.clip.duration;
-        } else if (layer.cursor >= layer.clip.duration) {
-            layer.cursor = layer.clip.duration; // clamp at the last pose
-            layer.active = false;
-        }
+    if (layer.loop) {
+        if (layer.cursor >= duration)
+            layer.cursor = std::fmod(layer.cursor, duration);
+    } else if (layer.cursor >= duration) {
+        layer.cursor = duration;
+        layer.active = false;
     }
 }
 
@@ -109,6 +111,8 @@ void AdvanceAnimator(AnimatorState& state, float dt) {
     if (!state.playing || state.paused)
         return;
     const float scaled = dt * state.speed;
+    if (!std::isfinite(scaled) || scaled < 0.0f)
+        return;
     // The crossfade clock (the fade's weight rides it).
     if (state.fading) {
         state.fadeT += scaled;
@@ -207,7 +211,7 @@ void Animator::CrossFade(tour::Clip clip, float fadeSeconds) {
 
 void Animator::SetSpeed(float speed) {
     if (AnimatorState* s = m_world ? m_world->AnimatorStateOf(m_handle) : nullptr)
-        s->speed = std::max(speed, 0.0f);
+        s->speed = std::isfinite(speed) ? std::max(speed, 0.0f) : 0.0f;
 }
 
 void Animator::Pause() {

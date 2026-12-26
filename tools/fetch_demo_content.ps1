@@ -26,11 +26,11 @@
 #   powershell ... -Dest out\build\x64-Release\content\paks
 #
 # The demo file set is deliberately explicit (sponza_10.tapp +
-# sponza_10-*.pak + knight.pak): the destination also hosts
-# engine-shaders.pak and the user's own cooked paks, so the
-# install/cleanup NEVER touches files it does not own. If a demo ever
-# changes identity, update the patterns here and in fetch_demo_content.sh
-# alongside the release.
+# sponza_10-*.pak + sponza_grid-*.pak + sponza_grid32-*.pak +
+# knight.pak): the destination also hosts engine-shaders.pak and the
+# user's own cooked paks, so the install/cleanup NEVER touches files it
+# does not own. If a demo ever changes identity, update the patterns here
+# and in fetch_demo_content.sh alongside the release.
 
 param(
   [string]$Dest = "",
@@ -67,9 +67,10 @@ $assets = @($release.assets)
 $sumsAsset = $assets | Where-Object { $_.name -eq "SHA256SUMS.txt" }
 $contentAssets = @($assets | Where-Object {
   $_.name -eq "sponza_10.tapp" -or $_.name -like "sponza_10-*.pak" -or
+  $_.name -like "sponza_grid-*.pak" -or $_.name -like "sponza_grid32-*.pak" -or
   $_.name -eq "knight.pak"
 })
-if ($contentAssets.Count -eq 0) { Fail "the '$Tag' release carries no demo assets (sponza_10.tapp / sponza_10-*.pak / knight.pak)." }
+if ($contentAssets.Count -eq 0) { Fail "the '$Tag' release carries no demo assets (sponza_10.tapp / sponza_10-*.pak / sponza_grid-*.pak / sponza_grid32-*.pak / knight.pak)." }
 if (-not $sumsAsset)            { Fail "the '$Tag' release carries no SHA256SUMS.txt manifest - cannot verify downloads." }
 
 Write-Host "demo-content release '$($release.name)': downloading $($contentAssets.Count) file(s) to a temp dir..."
@@ -115,10 +116,12 @@ try {
     Fail "THIRD_PARTY_NOTICES.md is missing from this checkout; cannot stage demo attribution."
   }
   Copy-Item -LiteralPath $creditsSource -Destination (Join-Path $Dest "THIRD_PARTY_NOTICES.md") -Force
-  foreach ($stale in (Get-ChildItem $Dest -Filter "sponza_10-*.pak" -File)) {
-    if (-not $KeepOld -and $keep -notcontains $stale.Name) {
-      Write-Host "  removing stale demo pak: $($stale.Name)"
-      Remove-Item $stale.FullName -Force
+  foreach ($pattern in @("sponza_10-*.pak", "sponza_grid-*.pak", "sponza_grid32-*.pak")) {
+    foreach ($stale in (Get-ChildItem $Dest -Filter $pattern -File)) {
+      if (-not $KeepOld -and $keep -notcontains $stale.Name) {
+        Write-Host "  removing stale demo pak: $($stale.Name)"
+        Remove-Item $stale.FullName -Force
+      }
     }
   }
 

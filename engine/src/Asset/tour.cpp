@@ -12,6 +12,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -385,16 +386,31 @@ static void WriteCommandLine(std::ostream& f,
         // record.
         break;
     }
+    case Verb::SetSchema:
+    case Verb::SetEnvVolume:
+        f << (c.verb == Verb::SetSchema ? "setSchema" : "setEnvVolume")
+          << " -ref " << (c.node & ~kCreateTransformRefBase);
+        if (c.verb == Verb::SetSchema) {
+            f << " -at " << c.text;
+            if (c.flag)
+                f << " -v " << Quote(c.name);
+        }
+        f << " -t" << std::setprecision(std::numeric_limits<float>::max_digits10);
+        for (float v : c.schemaFields)
+            f << " " << v;
+        break;
     case Verb::CreateTransform: {
         // -t packs local position + rotation: x y z rx ry rz
         // (rotation in degrees — editor convention); -s packs
         // local scale sx sy sz. -p is the parent: bare id
         // (legacy) or quoted name/path/uuid.
-        f << "createTransform -p ";
-        if (!c.parentRef.empty())
-            f << Quote(c.parentRef);
+        f << "createTransform";
+        if (c.flag)
+            f << " -root";
+        else if (!c.parentRef.empty())
+            f << " -p " << Quote(c.parentRef);
         else
-            f << c.node;
+            f << " -p " << c.node;
         f << " -name " << Quote(c.text) << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z
           << " " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z << " -s " << c.svec.x << " "
           << c.svec.y << " " << c.svec.z;
@@ -1756,7 +1772,7 @@ bool LoadTourFromString(const std::string& text,
             //   -n) — the doc's own source scene. (-p is a PATH here,
             //   not a parent id, so parse manually, not via ParseFlags.)
             //   PER-NODE ASSET: `source -n <parent> -p "<blob>" [-guid
-            //   <g>] [-name "<n>"] [-resident] [-t x y z] [-enabled off]` — a sourced
+            //   <g>] -name "<n>" [-resident] [-t x y z] [-enabled off]` — a sourced
             //   MESH ASSET (.geometry/.mesh) placed under the parent:
             //   the asset-bind semantic. Meshes never ride `reference`
             //   (that verb references another .tour scene).
@@ -1829,36 +1845,47 @@ bool LoadTourFromString(const std::string& text,
                         }
                         r.hasScale = true;
                     } else if (tok == "-t") {
-                        double x = 0, y = 0, z = 0;
-                        std::string v;
-                        if (next(v))
-                            ParseDouble(v, x);
-                        if (next(v))
-                            ParseDouble(v, y);
-                        if (next(v))
-                            ParseDouble(v, z);
-                        r.translate = glm::vec3(float(x), float(y), float(z));
+                        auto component = [&](float& value) {
+                            std::string token;
+                            double number;
+                            if (!next(token) || !ParseDouble(token, number) ||
+                                !std::isfinite(number) ||
+                                std::abs(number) > std::numeric_limits<float>::max())
+                                return false;
+                            value = float(number);
+                            return true;
+                        };
+                        if (!component(r.translate.x) || !component(r.translate.y) ||
+                            !component(r.translate.z)) {
+                            err = "line " + std::to_string(lineNo) + ": bad source translation";
+                            return false;
+                        }
                         r.hasTranslate = true;
                         // Optional rotation: the 6-value -t form (x y z rx
                         // ry rz) the `reference` verb accepts. Consume three
                         // more numeric tokens when present; a following flag
                         // (-s/-enabled/...) is never a rotation value.
-                        auto peekNumeric = [&](size_t off, double& out) -> bool {
-                            if (i + 1 + off >= toks.size())
-                                return false;
-                            std::string tk = toks[i + 1 + off];
-                            if (!tk.empty() && tk.back() == ';')
-                                tk.pop_back();
-                            return ParseDouble(tk, out);
-                        };
-                        double rx = 0, ry = 0, rz = 0;
-                        if (peekNumeric(0, rx) && peekNumeric(1, ry) && peekNumeric(2, rz)) {
-                            r.rotate = glm::vec3(float(rx), float(ry), float(rz));
-                            r.hasRotate = true;
-                            std::string dummy;
-                            next(dummy);
-                            next(dummy);
-                            next(dummy);
+                        if (i + 1 < toks.size()) {
+                            // The tokeniser leaves the trailing ';' attached to the
+                            // final token (e.g. "-resident;"), so strip it before
+                            // deciding whether the next token is a flag or a numeric
+                            // rotation component.
+                            std::string first = toks[i + 1];
+                            if (!first.empty() && first.back() == ';')
+                                first.pop_back();
+                            const bool flag = first == "-s" || first == "-enabled" ||
+                                              first == "-resident" || first == "-instance" ||
+                                              first == "-guid" || first == "-name" ||
+                                              first == "-p" || first == "-n" || first == "-t";
+                            if (!flag && !first.empty()) {
+                                if (!component(r.rotate.x) || !component(r.rotate.y) ||
+                                    !component(r.rotate.z)) {
+                                    err =
+                                        "line " + std::to_string(lineNo) + ": bad source rotation";
+                                    return false;
+                                }
+                                r.hasRotate = true;
+                            }
                         }
                     }
                 }
@@ -2679,7 +2706,8 @@ bool LoadTourFromString(const std::string& text,
             c.verb = Verb::SetUuid;
             c.node = fl.n;
             c.uuid = fl.v;
-        } else if (effVerb == "createTransform" && (fl.hasP || fl.hasPStr) && fl.hasName &&
+        } else if (effVerb == "createTransform" &&
+                   (fl.hasRoot != (fl.hasP || fl.hasPStr)) && fl.hasName &&
                    fl.t.size() >= 6 && fl.hasS && fl.svec.size() >= 3) {
             // -t packs: x y z rx ry rz (rotation in degrees); -s
             // packs: sx sy sz.
@@ -2696,6 +2724,7 @@ bool LoadTourFromString(const std::string& text,
                     return false;
                 }
             c.verb = Verb::CreateTransform;
+            c.flag = fl.hasRoot;
             c.node = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
                 c.parentRef = fl.pStr;
@@ -3289,6 +3318,40 @@ bool LoadTourFromString(const std::string& text,
             c.text = fl.name;
             c.vec = glm::vec3(float(v[0]), float(v[1]), float(v[2]));
             c.svec = glm::vec3(float(s[0]), float(s[1]), float(s[2]));
+        } else if (effVerb == "setSchema" || effVerb == "setEnvVolume") {
+            const bool schema = effVerb == "setSchema";
+            uint32_t id = 0;
+            if (!fl.hasRef || fl.ref >= kCreateTransformRefBase || fl.hasN || fl.hasUuid ||
+                fl.t.empty() || (schema && (!fl.hasAt || !ParseU32(fl.at, id) || !id ||
+                                           std::to_string(id) != fl.at)) ||
+                (!schema && (fl.hasAt || fl.hasV ||
+                             (fl.t.size() != 3 && fl.t.size() != 14)))) {
+                err = "line " + std::to_string(lineNo) + ": invalid " + effVerb + " attachment";
+                return false;
+            }
+            c.verb = schema ? Verb::SetSchema : Verb::SetEnvVolume;
+            c.node = kCreateTransformRefBase | fl.ref;
+            c.text = fl.at;
+            c.name = fl.v;
+            c.flag = fl.hasV;
+            for (const auto& token : fl.t) {
+                double v = 0;
+                if (!ParseDouble(token, v) || !std::isfinite(v) ||
+                    std::abs(v) > std::numeric_limits<float>::max()) {
+                    err = "line " + std::to_string(lineNo) + ": invalid component value";
+                    return false;
+                }
+                c.schemaFields.push_back(float(v));
+            }
+            const auto& fields = c.schemaFields;
+            if (!schema && (fields[0] <= 0 || fields[1] <= 0 || fields[2] < 0 || fields[2] > 2 ||
+                            (fields.size() == 14 &&
+                             (fields[6] < 0 || fields[6] > 1e6f || fields[10] < 0 ||
+                              fields[10] > 1 || fields[11] < 0 || fields[11] > 4 ||
+                              std::abs(fields[12]) > 1e6f || fields[13] < 0 || fields[13] > 1e6f)))) {
+                err = "line " + std::to_string(lineNo) + ": invalid environment volume";
+                return false;
+            }
         } else if (effVerb == "attachPhysicsBody" || effVerb == "removePhysicsBody" ||
                    effVerb == "setPhysicsBodyAttr") {
             if (!(fl.hasN || fl.hasRef || fl.hasUuid) ||
@@ -3882,9 +3945,10 @@ static void ApplyMatAttr(Material& mat, const Command& c) {
         mat.alphaMode = (c.number < 0.5)   ? AlphaMode::Opaque
                         : (c.number < 1.5) ? AlphaMode::Mask
                                            : AlphaMode::Blend;
-        mat.shadingModel =
-            (mat.alphaMode == AlphaMode::Mask) ? ShadingModel::Masked : ShadingModel::DefaultLit;
-        mat.values.params.w = (mat.alphaMode == AlphaMode::Mask) ? 2.0f : 0.0f;
+        if (mat.shadingModel != ShadingModel::Unlit)
+            mat.shadingModel =
+                mat.alphaMode == AlphaMode::Mask ? ShadingModel::Masked : ShadingModel::DefaultLit;
+        mat.values.params.w = static_cast<float>(mat.shadingModel);
         mat.values.params2.w = float(int(mat.alphaMode));
     }
     mat.rebuildPipeline();
@@ -4212,6 +4276,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
     // resolved by SetGiVolumeAttr below.
     std::vector<uint32_t> createdGiVolumes;
     std::vector<uint32_t> createdTransforms;
+    std::vector<std::pair<uint32_t, const Command*>> environmentRefs;
     // Same scheme for created cubemap captures (kCreateCubemapRefBase |
     // k), resolved by SetCubemapAttr below.
     std::vector<uint32_t> createdCubemaps;
@@ -4541,13 +4606,15 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // Plain transform node (no mesh/light/pool entry): the
             // editor's reference-displacement placeholders ride this.
             uint32_t parent = 0;
-            if (!resolveParent(c, "createTransform", c.node, parent)) {
+            if (!c.flag && !resolveParent(c, "createTransform", c.node, parent)) {
                 if (!failCmd(c))
                     return false;
                 break;
             }
-            const int level = scene.hierarchy[parent].level + 1;
-            const int newId = addNode(scene, int(parent), level);
+            // Independent roots stay in world space even if an imported prototype
+            // is hidden, scaled or moved after the cook.
+            const int level = c.flag ? 0 : scene.hierarchy[parent].level + 1;
+            const int newId = addNode(scene, c.flag ? -1 : int(parent), level);
             if (newId < 0) {
                 if (err)
                     *err = "tour: createTransform failed under parent " + std::to_string(parent);
@@ -4919,6 +4986,45 @@ bool ApplyTourToCluster(WorldPage& cluster,
             tour::SetAudioRoom(scene, uint32_t(newId), tour::SceneAudioRoom{});
             ::tour::setNodeName(scene, int(uint32_t(newId)), c.text);
             createdAudioRooms.push_back(uint32_t(newId));
+            break;
+        }
+        case Verb::SetSchema:
+        case Verb::SetEnvVolume: {
+            const uint32_t k = c.node & ~kCreateTransformRefBase;
+            uint32_t id = 0;
+            if (k >= createdTransforms.size() || c.schemaFields.empty() ||
+                (c.verb == Verb::SetSchema && (!ParseU32(c.text, id) || !id)) ||
+                (c.verb == Verb::SetEnvVolume && c.schemaFields.size() != 3 &&
+                 c.schemaFields.size() != 14)) {
+                if (err)
+                    *err = "tour: invalid transform component at ref " + std::to_string(k);
+                if (!failCmd(c))
+                    return false;
+                break;
+            }
+            const auto target = createdTransforms[k];
+            if (c.verb == Verb::SetEnvVolume) {
+                environmentRefs.emplace_back(target, &c);
+                break;
+            }
+            // NodeSchema layout for contiguous f32 fields and an optional final str.
+            const size_t bytes = c.schemaFields.size() * sizeof(float);
+            std::vector<uint8_t> block(bytes);
+            std::memcpy(block.data(), c.schemaFields.data(), bytes);
+            if (c.flag) {
+                const uint32_t size = uint32_t(c.name.size());
+                block.resize(bytes + sizeof(size));
+                std::memcpy(block.data() + bytes, &size, sizeof(size));
+                block.insert(block.end(), c.name.begin(), c.name.end());
+                while (block.size() % 4)
+                    block.push_back(0);
+            }
+            if (!SetSchemaAssoc(scene, target, id, std::move(block))) {
+                if (err)
+                    *err = "tour: cannot attach schema " + c.text;
+                if (!failCmd(c))
+                    return false;
+            }
             break;
         }
         case Verb::AttachPhysicsBody:
@@ -6065,6 +6171,29 @@ bool ApplyTourToCluster(WorldPage& cluster,
             // derived index must be live by then.
             for (::tour::EnvRow& row : rows)
                 SetEnv(scene, row.node, std::move(row.environment));
+        }
+        // Resolve after the default look, just like explicit node environments.
+        for (const auto& [node, command] : environmentRefs) {
+            const auto& fields = command->schemaFields;
+            auto look = scene.defaultEnvironment;
+            EnvVolume volume{};
+            look.zonePriority = volume.priority = fields[0];
+            volume.blendRadius = fields[1];
+            look.volumetricDensity = fields[2];
+            if (fields.size() == 14) {
+                look.skyColor = {fields[3], fields[4], fields[5]};
+                look.skyIntensity = fields[6];
+                look.fogColor = {fields[7], fields[8], fields[9]};
+                look.fogDensity = fields[10];
+                look.volumetrics = fields[11];
+                look.volumetricHeightBase = fields[12];
+                look.volumetricHeightFalloff = fields[13];
+            }
+            if (!SetEnv(scene, node, look) || !SetEnvVolume(scene, node, volume)) {
+                if (err)
+                    *err = "tour: cannot attach environment volume";
+                return false;
+            }
         }
         // Env-volume settings (envvol.n entries): independent of the
         // look blocks above (a volumes-only doc must not fake-author

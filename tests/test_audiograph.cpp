@@ -123,6 +123,10 @@ void TestParse() {
             std::cout << "  (err was: " << e << ")\n";
     };
     failsWith("node -name \"a\" -type gain\n", "version", "ag.parse.missing-version");
+    failsWith("version 1\nnode -name \"a\" -type gain -gain nan\n", "-gain needs", "ag.nan");
+    failsWith("version 1\nnode -name \"a\" -type lpf -order -1\n", "-order needs", "ag.negative");
+    failsWith("version 1\nnode -name \"a\" -type lpf -order 4294967296\n",
+              "-order needs", "ag.overflow");
     failsWith(std::string(kGoodGraph) + "node -name \"wind\" -type gain\n",
               "duplicate node",
               "ag.parse.duplicate-node");

@@ -23,8 +23,8 @@ struct TonemapPush
     uint tonemapMode; // 0=Reinhard, 1=ACES, 2=Uncharted2, 3=GT7
     uint bloomTextureIndex; // 0xffffffff = disabled
     float bloomIntensity;
-    uint debugView; // 0=scene, 1=motion vectors
-    uint motionTextureIndex; // 0xffffffff = disabled
+    uint debugView; // 0=scene, 1=motion, 2..4=clipping, 5=linear, 6=depth
+    uint debugTextureIndex; // 0xffffffff = disabled
     float motionDebugScale;
     uint gammaEncode; // 1 = write encoded bytes (UNORM LDR target), 0 = linear into the sRGB swapchain
     uint aoTextureIndex; // half-res SSAO, 0xffffffff = disabled
@@ -48,10 +48,11 @@ struct TonemapPush
     float displayBlueGain;
     float displayBrightness;
     uint displayTestPattern;
-    uint pointSamplerIndex;   // nearest/clamp sampler for the motion texture (debugView 1)
+    uint pointSamplerIndex;   // nearest/clamp sampler for motion and depth
     float2 motionTexelSize;   // motion image size in texels (UV -> pixels scale)
     uint lensFlareTextureIndex; // immutable optical LUT, 0xffffffff = disabled
     float lensFlareIntensity;
+    float2 sunUv;
 };
 
 GPU_PUSH(TonemapPush, tp);
@@ -248,54 +249,49 @@ float3 SampleLut(float3 c)
     return lerp(a, b, fracB);
 }
 
-// Lens flares reuse the existing thresholded, blurred HDR bloom image. Each
-// affine reflection maps a highlight to a different point along the optical
-// axis; the radial halo is aspect-correct. All taps stay inside this layer's
-// source window, and fade out before crossing the viewport edge (no wrapping).
-float3 FlareBrightTap(Texture2D bright, SamplerState smp, float2 localUv)
+// Sun-driven anamorphic streak and internal lens reflections. Observe the
+// visible source through the same HDR window as the scene. The blurred
+// highlight stabilizes thin foliage, the sharp core rejects occluded suns.
+float3 LensFlare(float2 uv, float aspect)
 {
-    float2 edge = min(localUv, 1.0f - localUv);
-    float fade = smoothstep(0.0f, 0.06f, min(edge.x, edge.y));
-    float2 sourceUv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, saturate(localUv));
-    return SanitizeHdr(bright.SampleLevel(smp, sourceUv, 0).rgb) * fade;
-}
-
-// The original CC0 RGBA8 atlas stores a chromatic gradient in row zero
-// and an annular aperture falloff in row one. Sample texel centers in Y,
-// and keep X within the center of the end texels (16x2 texture).
-float3 FlareProfile(Texture2D profile, SamplerState smp, float t, float row)
-{
-    return profile.SampleLevel(smp, float2((saturate(t) * 15.0f + 0.5f) / 16.0f, row), 0).rgb;
-}
-
-float3 LensFlare(float2 localUv, float aspect)
-{
-    Texture2D bright = textures[NonUniformResourceIndex(tp.bloomTextureIndex)];
-    Texture2D profile = textures[NonUniformResourceIndex(tp.lensFlareTextureIndex)];
     SamplerState smp = samplers[NonUniformResourceIndex(tp.samplerIndex)];
-    float2 centered = localUv - 0.5f;
-    float2 aspectScale = float2(aspect, 1.0f);
-    float radius = length(centered * aspectScale);
-    float3 flare = float3(0, 0, 0);
-    const float scales[3] = { 1.65f, 0.85f, 0.45f };
-    const float weights[3] = { 0.55f, 0.32f, 0.13f };
-    [unroll]
-    for (uint i = 0; i < 3; ++i)
-    {
-        float2 ghostUv = 0.5f - centered * scales[i];
-        float t = saturate(length(ghostUv - 0.5f) * 1.41421356f);
-        float3 tint = FlareProfile(profile, smp, frac(t * 0.5f + float(i) / 3.0f), 0.25f);
-        flare += FlareBrightTap(bright, smp, ghostUv) * tint * weights[i];
-    }
+    float2 sampleUv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, tp.sunUv);
+    float3 core = SanitizeHdr(textures[tp.hdrTextureIndex].SampleLevel(smp, sampleUv, 0).rgb);
+    float3 glow = SanitizeHdr(textures[tp.bloomTextureIndex].SampleLevel(smp, sampleUv, 0).rgb);
+    float2 edge = min(tp.sunUv, 1.0f - tp.sunUv);
+    float fade = smoothstep(0.0f, 0.045f, min(edge.x, edge.y));
+    float luma = dot(core, float3(0.2126f, 0.7152f, 0.0722f));
+    float strength = fade * smoothstep(0.22f, 1.25f, luma * tp.exposure);
+    [branch] if (strength <= 0.0f)
+        return 0.0f;
 
-    // Offset the mirrored sample radially to form a halo around a bright
-    // source. The safe denominator keeps the exact optical center finite.
-    float2 axis = centered / max(radius, 1e-5f);
-    float2 haloUv = 0.5f - centered + axis * 0.28f;
-    float3 haloTint = FlareProfile(profile, smp, radius / 0.7f, 0.75f);
-    flare += FlareBrightTap(bright, smp, haloUv) * haloTint *
-             (0.35f * smoothstep(0.0f, 0.06f, radius));
-    return SanitizeHdr(flare);
+    float2 scale = float2(aspect, 1.0f);
+    float2 axis = (tp.sunUv - 0.5f) * scale;
+    float2 p = (uv - 0.5f) * scale;
+    float2 d = abs(p - axis);
+    // Warm white hairline, broad blue glass and two displaced cyan lobes.
+    float3 streak = float3(0.74f, 0.91f, 1.0f) * exp2(-650.0f * d.y - 5.2f * d.x);
+    streak += float3(0.08f, 0.27f, 0.61f) * exp2(-102.0f * d.y - 4.1f * d.x);
+    float2 lobe = float2((d.x - 0.22f) * 9.0f, d.y * 206.0f);
+    streak += float3(0.06f, 0.24f, 0.46f) * exp2(-dot(lobe, lobe));
+
+    Texture2D profile = textures[tp.lensFlareTextureIndex];
+    float3 ghosts = 0.0f;
+    const float3 centers = float3(0.42f, -0.53f, -1.32f);
+    const float3 widths = float3(0.024f, 0.058f, 0.125f);
+    [unroll] for (uint i = 0; i < 3; ++i)
+    {
+        float r = length(p - centers[i] * axis) / widths[i];
+        float ring = saturate(1.0f - abs(r - 0.82f) * 9.0f);
+        float3 tint = profile.SampleLevel(smp, float2(0.15f + 0.33f * i, 0.25f), 0).rgb;
+        ghosts += tint * (0.12f * ring * ring + 0.18f * saturate(1.0f - r * r));
+    }
+    float3 halo = profile.SampleLevel(smp,
+        float2(0.03125f + 0.9375f * saturate(length(p + axis) * 3.2f), 0.75f), 0).rgb;
+    float3 color = 0.55f * glow + 0.45f * core;
+    // Keep an overexposed sun from bleaching the entire frame.
+    color /= max(1.0f, max(color.r, max(color.g, color.b)) * tp.exposure);
+    return strength * color * (streak + ghosts + 0.11f * halo);
 }
 
 PSOut mainPS(PSIn IN)
@@ -314,18 +310,30 @@ PSOut mainPS(PSIn IN)
     // content just outside the rect. Full-image layers pass (0,0,1,1).
     const float2 uv = lerp(tp.srcUvWindow.xy, tp.srcUvWindow.zw, IN.uv);
 
+    // Reverse-Z stores near / distance. Spread 16 stops across grayscale
+    // while preserving clear depth (0) and the near plane (1) exactly.
+    if (tp.debugView == 6u && tp.debugTextureIndex < 100000u)
+    {
+        float depth = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
+            .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).r;
+        float value = log2(1.0f + 65535.0f * saturate(depth)) / 16.0f;
+        float3 gray = value.xxx;
+        OUT.outColor = float4(tp.gammaEncode ? SrgbEncode(gray) : gray, 1.0f);
+        return OUT;
+    }
+
     // Motion vector debug view: direction -> hue, magnitude -> intensity.
     // Replaces the scene composite entirely while enabled. The raw vectors
     // include the temporal-jitter delta (non-zero on a still camera with
     // T2x/DLSS active - required for their reprojection); strip it so the
     // view shows TRUE motion only.
-    if (tp.debugView == 1 && tp.motionTextureIndex != 0xffffffff && tp.motionTextureIndex < 100000)
+    if (tp.debugView == 1 && tp.debugTextureIndex != 0xffffffff && tp.debugTextureIndex < 100000)
     {
         // Point-sample the velocity buffer at the FULL-frame uv (the motion
         // image is always full-extent; the HDR srcUvWindow remap is wrong
         // for it on stacked/sub-rect layers, and a linear tap bleeds motion
         // across depth silhouettes - the "misaligned texture" artifact).
-        float2 v = textures[NonUniformResourceIndex(tp.motionTextureIndex)]
+        float2 v = textures[NonUniformResourceIndex(tp.debugTextureIndex)]
             .Sample(samplers[NonUniformResourceIndex(tp.pointSamplerIndex)], IN.uv).rg;
         v = v - tp.jitterDelta;
         // UV delta -> screen pixels, then a readable magnitude ramp. The
@@ -370,8 +378,9 @@ PSOut mainPS(PSIn IN)
 
     // Optical artifacts belong in linear HDR, not on the graded SDR/UI.
     // The same bloom input/barrier is reused; no extra render target or pass.
-    if (tp.debugView == 0u && tp.displayTestPattern == 0u &&
-        tp.bloomTextureIndex < 100000u && tp.lensFlareTextureIndex < 100000u &&
+    if ((tp.debugView == 0u || (tp.debugView >= 2u && tp.debugView <= 4u)) &&
+        tp.displayTestPattern == 0u &&
+        hdrIdx < 100000u && tp.bloomTextureIndex < 100000u && tp.lensFlareTextureIndex < 100000u &&
         tp.lensFlareIntensity > 0.0f)
     {
         // Fullscreen-triangle UV derivatives describe THIS render area, not

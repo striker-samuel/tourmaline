@@ -71,10 +71,12 @@ glm::mat4 MakeReversedZProjRH(float fovY_radians, float aspectWbyH, float zNear,
 enum class CameraChange { Initial, Continuous, Cut };
 
 struct CameraFramePose {
-    glm::vec3 position{0.0f};
+    glm::dvec3 position{0.0f};
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
     float fovYDegrees = 45.0f;
     float nearClip = 0.01f;
+    // Cumulative displacement from input updates, sampled at render cadence.
+    glm::dvec3 integratedMotion{0.0};
 };
 
 class CameraChangeTracker {
@@ -84,9 +86,13 @@ class CameraChangeTracker {
     }
 
     [[nodiscard]] CameraChange Observe(const CameraFramePose& pose) {
+        // Fast flight can cover many metres per frame. Apply the teleport
+        // threshold only to displacement outside the input integrator.
+        const auto travel = pose.integratedMotion - previous_.integratedMotion;
+        const auto jump = (pose.position - previous_.position) - travel;
         // Quaternion sign does not change orientation. Compare the shortest
         // rotation, not Euler components (which wrap at 180/360 degrees).
-        const bool jumped = valid_ && (glm::distance(pose.position, previous_.position) > 5.0f ||
+        const bool jumped = valid_ && (glm::length(jump) > 5.0 ||
                                        glm::abs(glm::dot(glm::normalize(pose.orientation),
                                                          glm::normalize(previous_.orientation))) <
                                            0.9238795f || // 45 degrees
@@ -143,21 +149,24 @@ class Camera final {
 class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
   public:
     CameraPositioner_FirstPerson() = default;
-    CameraPositioner_FirstPerson(const glm::vec3& pos,
-                                 const glm::vec3& target,
+    CameraPositioner_FirstPerson(const glm::dvec3& pos,
+                                 const glm::dvec3& target,
                                  const glm::vec3& up);
+    [[nodiscard]] CameraFramePose framePose(float fovYDegrees, float nearClip) const {
+        return {cameraPosition_, getOrientation(), fovYDegrees, nearClip, integratedMotion_};
+    }
     void update(double deltaSeconds, const glm::vec2& mousePos, bool mousePressed);
 
     virtual glm::mat4 getViewMatrix() const override;
     virtual glm::vec3 getPosition() const override;
-    void setPosition(const glm::vec3& pos);
+    void setPosition(const glm::dvec3& pos);
     void setSpeed(const glm::vec3& speed);
     void resetMousePosition(const glm::vec2& p);
     void setUpVector(const glm::vec3& up);
     // Explicit framing (pos/target/up). Also the reset() ANCHOR: every
     // lookAt re-snapshots the starting pose (the spawn IS the last
     // explicit framing — see the .cpp) and adopts the passed up.
-    void lookAt(const glm::vec3& pos, const glm::vec3& target, const glm::vec3& up);
+    void lookAt(const glm::dvec3& pos, const glm::dvec3& target, const glm::vec3& up);
     glm::vec3 getForward() const;
     glm::quat getOrientation() const;
     // x = pitch, y = yaw, z = roll, in degrees (glm eulerAngles convention).
@@ -200,15 +209,19 @@ class CameraPositioner_FirstPerson final : public CameraPositionerInterface {
     float maxSpeed_ = 2.0f; // m/s
     float fastCoef_ = 4.0f; // raw multiplier
 
-    glm::vec3 cameraPosition_;
+    // Authoritative high/low origin. getPosition() serves float-only callers.
+    glm::dvec3 cameraPosition_{0.0};
     glm::vec3 moveSpeed_ = glm::vec3(0.0f);
     glm::vec2 mousePos_ = glm::vec2(0);
     glm::quat cameraOrientation_ = glm::quat(glm::vec3(0));
     glm::vec3 up_ = glm::vec3(0.0f, 1.0f, 0.0f);
 
-    glm::vec3 starting_pos;
+    glm::dvec3 starting_pos{0.0};
     glm::quat starting_cameraOrientation;
     glm::vec3 starting_up;
+
+  private:
+    glm::dvec3 integratedMotion_{0.0};
 };
 
 } // namespace tour

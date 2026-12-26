@@ -11,7 +11,6 @@ inline tour::RenderQualityConfig SecondaryQuality(tour::RenderQualityConfig qual
     quality.rayTracedSunShadowsEnabled = false;
     quality.opacityMicromapsEnabled = false;
     switch (tour::AmbientMode(quality.giMode)) {
-    case tour::AmbientMode::Lightmaps:
     case tour::AmbientMode::Probes:
     case tour::AmbientMode::Baked:
     case tour::AmbientMode::Off:

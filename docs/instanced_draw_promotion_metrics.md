@@ -1,16 +1,18 @@
-# Instanced indirect draw promotion: measurement baseline
+# Instanced indirect draw promotion — historical measurement baseline
 
-The GPU scene DB already owns persistent mesh, LOD, submesh, instance and
-generational identity rows. The gfx filter separately builds frame-local draw
-requests, batches, and GPU-written indirect commands. **Measure before promoting
-repeated single-instance commands to instanced indirect draws.** This PR does
-not implement instanced draws or change the GPU scene DB.
+> **Retired diagnostic.** Commit `b4f5dab9` removed the GfxFilter render
+> path and its `TOURMALINE_INSTANCE_METRICS` census. Current builds do
+> not emit `[InstanceMetrics]`. For current workloads, see the
+> [performance harness](perf_harness.md) and
+> [repeated geometry path](gpu_scene_geometry_paths.md#repeated-static-geometry).
+>
+> The following notes describe the former candidate measurements and
+> the criteria used to evaluate a possible instancing change.
 
-## Reproducible candidate census
+## Former candidate census
 
-Run a representative repeat-mesh scene with
-`TOURMALINE_INSTANCE_METRICS=1`. Every 300 frames, the renderer writes
-`[InstanceMetrics]` to its trace log (including the first sampled frame):
+With `TOURMALINE_INSTANCE_METRICS=1`, the old renderer logged the
+following values every 300 frames, starting at the first sample.
 
 - `filtered candidates`: CPU draw requests admitted to the filter, after its
   CPU-side gates, **before** GPU HZB/meshlet culling.

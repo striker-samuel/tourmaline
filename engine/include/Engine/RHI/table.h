@@ -108,6 +108,13 @@ template <GpuRecord Wire, uint32_t FrameCount> class TableStorage {
         });
     }
 
+    // Read-only until the next edit or publication. CPU mirrors can share
+    // the journal without draining it or tracking a second list of edits.
+    [[nodiscard]] std::span<const uint32_t> PendingIndices(uint32_t flight) const noexcept {
+        return flight < FrameCount ? std::span<const uint32_t>(pending_[flight])
+                                   : std::span<const uint32_t>();
+    }
+
     [[nodiscard]] size_t PendingRows(uint32_t flight) const noexcept {
         return flight < FrameCount ? pending_[flight].size() : 0;
     }

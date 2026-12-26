@@ -163,6 +163,13 @@ elseif(TOURMALINE_GCC_FORCE_INCLUDE_PCH)
     )
 endif()
 
+# WorldRenderer.cpp (the intentional ~14k-line god object) exceeds MSVC's
+# 64k-section object limit under /Zi (RelWithDebInfo/Debug); /bigobj lifts
+# it for every TU. Harmless for Release, required for symbol builds.
+if(MSVC)
+    target_compile_options(engine PRIVATE /bigobj)
+endif()
+
 # Deferred-shadow debug visualizers (paper 5.3/5.4): the world renderer
 # moved here from appcore, taking its DS_DEBUG_VIZ-gated FrameUniforms
 # tail with it. Same auto logic as before (root CMakeLists resolves

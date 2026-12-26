@@ -14,6 +14,74 @@ import cv2
 import numpy as np
 
 
+def reduce_cutout_color(bgr, opacity, size):
+    """Reduce one sRGB scan with a separate opacity map before atlas packing.
+
+    The source often has bright dilation colours in empty texels. Filter
+    with linear opacity weights and preserve straight colour for the GPU.
+    The caller owns the coverage map and the material cutoff.
+    """
+    if (bgr is None or opacity is None or bgr.ndim != 3 or bgr.shape[2] != 3 or
+            opacity.shape != bgr.shape[:2] or bgr.dtype != np.uint8 or opacity.dtype != np.uint8):
+        raise ValueError("Expected matching 8-bit colour and opacity scans")
+    if not (0 < size[0] <= bgr.shape[1] and 0 < size[1] <= bgr.shape[0]):
+        raise ValueError("Invalid reduced size")
+    lut = np.arange(256, dtype="f") / 255.
+    lut = np.where(lut <= .04045, lut / 12.92, ((lut + .055) / 1.055) ** 2.4)
+    weights = opacity.astype("f") / 255.
+    def area(x):
+        return cv2.resize(x, size, interpolation=cv2.INTER_AREA)
+    a = area(weights)
+    # Pad the one-texel bilinear footprint inside this cell only.
+    def pad(x):
+        return np.where(a > 0, x, cv2.blur(x, (3, 3)))
+    divisor = np.maximum(1.e-10, pad(a))
+    out = np.empty((size[1], size[0], 3), "u1")
+    for channel in range(3):
+        energy = cv2.LUT(bgr[:, :, channel], lut) * weights
+        x = pad(area(energy)) / divisor
+        encoded = np.where(x <= .0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - .055)
+        out[:, :, channel] = np.rint(255 * encoded).clip(0, 255).astype("u1")
+    return out
+
+
+def cook_cutouts(model_path, tools, grids, *, min_cells=None):
+    """Cook generated MASK base maps with one independent histogram per sprite.
+
+    Generated forest glTF has one image per map, with a PNG alongside each
+    cooked cutout. Leave artist textures, packed data and normals alone.
+    """
+    import json
+    import subprocess
+
+    doc = json.loads(model_path.read_text(encoding="utf-8"))
+    done = {}
+    for material in doc["materials"]:
+        if material.get("alphaMode") != "MASK":
+            continue
+        name = material["name"]
+        if name not in grids:
+            continue
+        tex = material["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        image = doc["images"][doc["textures"][tex]["source"]]
+        src = model_path.parent / f"{name}.png"
+        dst = src.with_suffix(".coverage.ktx2")
+        if src.parent != model_path.parent or image["uri"] not in (src.name, dst.name):
+            raise ValueError(f"Unexpected cutout source for {name}")
+        cutoff = material.get("alphaCutoff", .5)
+        if name in done and done[name] != cutoff:
+            raise ValueError(f"Conflicting cutoffs for {name}")
+        if name not in done:
+            minimum = (min_cells or {}).get(name, 4)
+            subprocess.run([tools / "CutoutMips", src, dst, "--grid", grids[name],
+                            "--cutoff", str(cutoff), "--min-cell", str(minimum), "--force"],
+                           stdout=subprocess.DEVNULL, check=True)
+            done[name] = cutoff
+        image["uri"] = dst.name
+    if done:
+        model_path.write_text(json.dumps(doc), encoding="utf-8")
+
+
 def pack_tile(base, *, normal=None, roughness=None, ao=None, transmission=None, tint=None):
     if base.ndim != 3 or base.shape[2] != 4 or base.dtype != np.uint8:
         raise ValueError("Expected 8-bit BGRA base colour and coverage")

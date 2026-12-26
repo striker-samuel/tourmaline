@@ -1,10 +1,25 @@
 # World palettes
 
-Use **Atmosphere → World palette** in the viewer to preview changes.
+Open **World → World palette** in the viewer. Enable a group such as
+**Soil** to list the world's biomes in paint order. Each swatch shows the
+blended result at full coverage. Expand a biome to edit the inputs that
+contribute to its blend and see which other biomes share each input.
+For example, editing Snow's blue input also changes Frost pine on the
+island. Expand a simulation row to see its four blended values.
+
+An input unused by any biome remains available under **Source mask only**
+for terrain with unpainted areas. Worlds without `terrain/ecotopes` show
+only the source inputs. Hover the World Map with Ecotopes enabled to see
+the nearest painted IDs, names and coverage separately from mask weights.
+
+Use `base`, `red` and `blue` in `terrain.meta`. Base is the remainder. Each table row
+stores its own UTF-8 name of up to 255 bytes, excluding the terminator.
+
 In the editor open **C → Ecotopes**, load a terrain source folder and
-expand **World palette**. Enable the groups you want, edit the three
-swatches and choose an overlay channel to see where their values blend.
-**Apply to all** copies one swatch and its scalar across the whole world.
+expand **World palette**. Enable the groups you want, expand a biome to
+edit its inputs and choose an overlay channel to see where their values blend.
+**Apply to all biomes** copies the selected input across the entire group,
+including all four fields for simulation.
 Clearing a group restores its built-in values. For an overhead preview,
 enable **Water preview** and set the sea level. The preview mixes bed and
 deep colors at the local depth. Turn off water preview to inspect the
@@ -18,7 +33,7 @@ untouched.
 
 ## Values
 
-Each group uses the existing meadow, heath and wetland weights from
+Each group uses the Base, Red and Blue weights from
 `surface.ecotope`. Painting changes those weights for all groups together.
 A uniform group ignores this spatial variation. The underlying terrain
 mask determines whether an entire body of water has one color. Paint its
@@ -39,15 +54,24 @@ movement, weather or plant growth rules. The runtime map shows these
 values on hover with the ecotope overlay enabled.
 
 A partial group uses default entries for omitted keys. The following
-example changes deep water, wetland shallows and simulation data.
+example changes deep water, blue-input shallows and simulation data.
 
 ```ini
-palette.water.meadow=102B5D,0.65
-palette.water.heath=0C6574,1.3
-palette.water.wetland=364E31,2.4
-palette.shallows.wetland=958547,0.28
-palette.simulation.wetland=1,0.7,0.38,0.6
+palette.water.base=102B5D,0.65
+palette.water.red=0C6574,1.3
+palette.water.blue=364E31,2.4
+palette.shallows.blue=958547,0.28
+palette.simulation.blue=1,0.7,0.38,0.6
 ```
+
+## Procedural habitats
+
+In a version 2 effects map, habitat names are authored keys. Bind each to
+`base`, `red`, `blue` or the height overlay `altitude` with `altitudeLine`.
+Multiple names
+can share one mask. A shared asset palette loads once per mask. Use the
+same settings for shared material banks, effect palettes and weather
+profiles, or the loader will report a conflict.
 
 ## Access from game code and shaders
 
@@ -55,7 +79,7 @@ palette.simulation.wetland=1,0.7,0.38,0.6
 using namespace tour::worldchannels;
 auto& terrain = context.world()->terrainSource;
 auto& palette = terrain.hfield.meta.palette;
-palette.Set(PaletteBank::Water, PaletteKey::Wetland, {.21f, .31f, .19f, 2.4f});
+palette.Set(PaletteBank::Water, PaletteKey::Blue, {.21f, .31f, .19f, 2.4f});
 if (auto fields = terrain.SamplePalette(PaletteBank::Simulation, x, z)) {
     const float traction = fields->z;
     // Feed the local traction into the game's movement model.

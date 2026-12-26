@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/Graph/effect_palettes.h>
 #include <Engine/Graph/procedural_frame.h>
 #include <Engine/Graph/procedural_map.h>
 #include <Engine/Scene/atmosphere_profile.h>
@@ -16,10 +17,14 @@ struct WorldEffects {
     static constexpr const char* Blob = "terrain/world.effects";
     static constexpr size_t Limit = 4 * 1024 * 1024;
     MapEcotopes ecotopes;
+    EffectPalettes palettes;
     std::optional<worldchannels::WeatherProfile> weather;
     std::optional<worldchannels::WindMap> wind;
     std::optional<worldchannels::CloudCover> cloud;
     std::optional<float> water;
+    // RGB565 gains (0..4), then the first and last painted stand
+    // values. Each word belongs to one source species across all LODs.
+    std::array<uint32_t, 8> canopyPalette{};
     float bumps = 0.f;
     float startHour = 12.f, daySeconds = 0.f;
     using Body = ProceduralFrame::Body;
@@ -36,6 +41,22 @@ struct WorldEffects {
     }
     nlohmann::json daylight;
     float moonIntensity = 0.f;
+    // The daylight horizon lights vertical faces in the analytic fallback
+    // and in the sky seen by GI rays. The visible sky uses the atmosphere.
+    std::optional<glm::vec3> daylightHorizon;
+
+    glm::vec3 SkyHorizon(glm::vec3 sky, const daynight::Lighting& clock) const {
+        if (!daylightHorizon)
+            return sky;
+        // The resolver already includes the sunset colour and moonlight.
+        // Leave those intact as the diffuse daylight disappears.
+        const float weight = clock.active ? clock.daylight * (1.f - clock.twilight) : 1.f;
+        return glm::mix(sky, *daylightHorizon, weight);
+    }
+
+    // Zero retains percentile-only metering. Positive values set a ceiling
+    // on broad highlights in pre-tonemap, exposure-adjusted linear light.
+    float exposureHighlightKey = 0.f;
     std::optional<bool> ssr, ssgi, diffuseProbes;
     AtmosphereSettings atmosphere;
 
@@ -92,6 +113,7 @@ struct WorldEffects {
                              const std::function<ProceduralGraph(const std::string&)>& resolve) {
         WorldEffects result;
         result.ecotopes = MapEcotopes::Read(map, resolve);
+        result.palettes = EffectPalettes::Read(map, result.ecotopes, resolve);
         if (map.contains("ssr"))
             result.ssr = map.at("ssr").get<bool>();
         if (map.contains("ssgi"))
@@ -101,11 +123,58 @@ struct WorldEffects {
         if (map.contains("weather"))
             result.weather =
                 worldchannels::WeatherProfile::Read(map.at("weather"), result.ecotopes);
+        if (map.contains("canopyPalette")) {
+            const auto& table = map.at("canopyPalette");
+            if (!table.is_array() || table.size() > result.canopyPalette.size())
+                throw std::runtime_error("expected up to eight canopy accents");
+            const auto byte = [](const auto& n) {
+                if (!n.is_number_integer() || n < 0 || n > 255)
+                    throw std::runtime_error("invalid canopy stand byte");
+                return n.template get<uint32_t>();
+            };
+            for (const auto& entry : table) {
+                const auto slot = byte(entry.at("prototype"));
+                const auto lo = byte(entry.at("standMin"));
+                const auto hi = byte(entry.at("standMax"));
+                const auto& gain = entry.at("gain");
+                if (slot >= result.canopyPalette.size() || result.canopyPalette[slot] || lo > hi ||
+                    !gain.is_array() || gain.size() != 3)
+                    throw std::runtime_error("invalid canopy accent");
+                uint32_t word = (lo << 16u) | (hi << 24u);
+                for (uint32_t i = 0; i < 3; ++i) {
+                    const float v = gain[i].get<float>();
+                    if (!(v >= 0.f && v <= 4.f))
+                        throw std::runtime_error("invalid canopy colour gain");
+                    const auto k = uint32_t(std::round(v * (i == 1 ? 63.f : 31.f) / 4.f));
+                    word |= k << (i == 0 ? 0u : (i == 1 ? 5u : 11u));
+                }
+                if ((word & 65535u) == 0u)
+                    throw std::runtime_error("empty canopy colour gain");
+                result.canopyPalette[slot] = word;
+            }
+        }
         if (map.contains("moonIntensity")) {
             result.moonIntensity = map.at("moonIntensity").get<float>();
             if (!(result.moonIntensity >= 0 && result.moonIntensity <= 1.e6f))
                 throw std::runtime_error("invalid moon intensity");
         }
+        if (map.contains("daylightHorizon")) {
+            const auto& rgb = map.at("daylightHorizon");
+            if (!rgb.is_array() || rgb.size() != 3)
+                throw std::runtime_error("expected three linear daylight horizon channels");
+            glm::vec3 tint{};
+            for (int i = 0; i < 3; ++i) {
+                if (!rgb[i].is_number())
+                    throw std::runtime_error("invalid daylight horizon channel");
+                tint[i] = rgb[i].get<float>();
+                if (!(tint[i] >= 0.f && tint[i] <= 1.f))
+                    throw std::runtime_error("daylight horizon channel outside [0,1]");
+            }
+            result.daylightHorizon = tint;
+        }
+        result.exposureHighlightKey = map.value("exposureHighlightKey", 0.f);
+        if (!(result.exposureHighlightKey >= 0.f && std::isfinite(result.exposureHighlightKey)))
+            throw std::runtime_error("invalid exposure highlight key");
         result.atmosphere = ReadAtmosphereScale(map);
         result.wind = ReadMapWind(map);
         if (map.contains("daylight")) {
@@ -124,6 +193,8 @@ struct WorldEffects {
         if (!(result.startHour >= 0 && result.startHour < 24 &&
               (result.daySeconds == 0 || (result.daySeconds >= 1 && result.daySeconds <= 86400))))
             throw std::runtime_error("invalid effect clock");
+        // 2.55 m cap: keep in sync with kMaxTerrainUpDisplacement's bump ceiling
+        // in engine/src/Rendergraph/terrain.cpp (the CPU cull must contain this).
         result.bumps = map.value("snowBumpsCm", 0.f) * .01f;
         if (!(result.bumps >= 0 && result.bumps <= 2.55f))
             throw std::runtime_error("invalid surface bumps");

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/Core/Limits.h>
 #include <Engine/Graph/procedural.h>
+#include <bitset>
 
 namespace tour {
 
@@ -13,7 +15,8 @@ class ProceduralProgram {
     struct Inputs {
         float seconds = 0, weight = 1;
         glm::vec2 wind{};
-        float speed = 0, height = 0, storm = 0, heat = 0, temperatureC = 0;
+        float speed = 0, height = 0, storm = 0, heat = 0, temperatureC = 0, rain = 0;
+        float daylight = 1.f;
     };
     static constexpr size_t MaxPorts = 15;
     struct Output {
@@ -26,6 +29,10 @@ class ProceduralProgram {
             glm::vec3 velocity;
             float spread, drag, gravity, life, lifeRange, response;
         } box{};
+        struct Drift {
+            float height;
+            uint32_t speciesMask, standMin, standMax;
+        } drift{};
         struct Sprites {
             float size, endRatio, aspect, intensity;
             glm::vec3 tint;
@@ -44,9 +51,15 @@ class ProceduralProgram {
             }
         } field{};
         SurfaceLayer surface{};
+        float roadDeposit = 0.f, shoreBoost = 0.f, meadowPockets = 0.f;
+        float patchiness = 0.f, floor = 0.f;
+        uint32_t siteSeed = 0;
     };
 
-    static constexpr size_t MaxSprites = 8;
+    // Leave room for demo emitters, gameplay bursts and live graph previews.
+    static constexpr size_t ReservedSprites = 8;
+    static_assert(ReservedSprites < limits::MaxParticleEmitters);
+    static constexpr size_t MaxSprites = limits::MaxParticleEmitters - ReservedSprites;
     static constexpr size_t MaxFields = WindLayers::Capacity;
     static constexpr size_t MaxMeshes = ProceduralSurfaces::MaxMeshes;
     static constexpr size_t MaxFoam = ProceduralSurfaces::MaxFoam;
@@ -253,6 +266,12 @@ class ProceduralProgram {
             case Op::Temperature:
                 v = inputs.temperatureC;
                 break;
+            case Op::Daylight:
+                v = std::clamp(inputs.daylight, 0.f, 1.f);
+                break;
+            case Op::Rain:
+                v = inputs.rain;
+                break;
             case Op::Storm:
                 v = inputs.storm;
                 break;
@@ -312,10 +331,10 @@ class ProceduralProgram {
         // Cache resolved ports for each unique endpoint in this domain.
         constexpr auto maxNodes = 2 * MaxRoutes;
         std::array<std::array<float, MaxPorts>, maxNodes> ports;
-        uint64_t resolved = 0;
+        std::bitset<maxNodes> resolved;
         auto resolve = [&](unsigned index) -> const auto& {
-            if (!(resolved & (uint64_t(1) << index))) {
-                resolved |= uint64_t(1) << index;
+            if (!resolved.test(index)) {
+                resolved.set(index);
                 const auto& node = nodes_[index];
                 for (size_t j = 0; j < node.count; ++j)
                     ports[index][j] = get(node.args[j]);
@@ -332,12 +351,35 @@ class ProceduralProgram {
             if (route.Surface()) {
                 out.surface.weights = glm::vec4(p[1], p[2], p[3], p[4]) * p[0];
                 out.surface.channels = {p[5], p[6], p[7], 4.f};
-                out.surface.shape = {r[0], r[1], r[2], r[3]};
-                out.surface.tint = {
-                    r[4], r[5], r[6], route.mesh ? float(route.mesh->vertices.size()) : 0.f};
+                // Rigid meshes do not bend. Reuse this word for the
+                // optional local deposit response without growing the ABI.
+                out.surface.shape = {r[0], r[1], route.mesh ? r[7] : r[2], r[3]};
+                // The draw takes its vertex count from geometry. Use the
+                // rigid marker to carry variation without growing the layer.
+                out.surface.tint = {r[4], r[5], r[6], route.mesh ? 1.f + r[8] : 0.f};
+                if (route.renderer == Op::GroundCards) {
+                    out.surface.tint.w = -1.f - r[8];
+                    out.patchiness = r[7];
+                    out.floor = r[9];
+                }
+                if (route.mesh) {
+                    out.roadDeposit = r[9];
+                    out.shoreBoost = r[11];
+                    out.meadowPockets = r[12];
+                }
+                if (route.producer == Op::TerrainScatter) {
+                    // Negative selects a stable stream for this graph edge.
+                    // Never derive placement from an artist's scale or tint.
+                    out.siteSeed =
+                        r[10] < 0.f
+                            ? ((route.producerId * 0x9e3779b9u) ^ route.rendererId) & 0xffffffu
+                            : uint32_t(r[10]);
+                }
             } else if (route.producer == Op::BodyMotion) {
                 out.field = {p[0], p[1], p[2], r[0], r[1], r[2]};
             } else {
+                if (route.producer == Op::TerrainDrift)
+                    out.drift = {p[11], uint32_t(p[12]), uint32_t(p[13]), uint32_t(p[14])};
                 if (route.producer == Op::WaveSpray)
                     out.waves = {p[11], p[12], p[13], p[14]};
                 if (route.producer == Op::SurfaceContact) {
@@ -370,7 +412,6 @@ class ProceduralProgram {
     std::vector<Indices> indices_;
     size_t spriteCount_ = 0, fieldCount_ = 0, meshCount_ = 0, foamCount_ = 0;
     unsigned domains_ = 0;
-    static_assert(2 * MaxRoutes <= 64);
     std::vector<Instruction> code_;
     std::map<std::string, size_t> knobs_;
 };

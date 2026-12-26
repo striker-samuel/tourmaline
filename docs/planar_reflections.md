@@ -6,8 +6,21 @@ Tourmaline supports one opt-in planar receiver with an internal low-cost reflect
 
 The [Bistro river](bistro_terrain.md#river-and-water-plane) can borrow
 the internal capture when no planar receiver or external capture is set.
-This path renders a half-resolution mirrored view before Main and reads
-it in the water shader. It skips the post-SSR planar composite. The
+This path renders a mirrored view every frame before Main and reads
+it in the water shader. Calm water uses half resolution through a 1920-pixel
+long edge, then holds the capture at 960 pixels until quarter resolution
+would be larger. Rough oceans and heavy rain use quarter resolution.
+The larger of rain and ocean motion (60% swell, 40% chop) switches to
+quarter at 0.8 and back below 0.6. A selected lake ignores ocean motion.
+Reflected terrain uses up to four heightfield shadow steps. The shoreline
+contact sample follows the capture texel size.
+
+With GPU stage timing available, the benchmark reports `[perf] planar
+capture GPU` in ms per measured frame, including frames without a capture
+in the denominator. This covers the capture draws and excludes placement
+list preparation and water shading in Main.
+
+The automatic water path skips the post-SSR planar composite. The
 uncropped plane uses a 4.5 km capture distance and includes textured GPU
 placement through a separate visibility list alongside the light views.
 The host receiver API below retains its direct geometry path and priority.

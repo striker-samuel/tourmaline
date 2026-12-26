@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Utils/staged_output.h>
 #include <Engine/GI/regular_volume.h>
 
 #include <algorithm>
@@ -201,22 +202,17 @@ bool SgRegularVolume::WriteFile(const std::string& path, std::string& err) const
     std::memcpy(file.data(), &hdr, sizeof(hdr));
     std::memcpy(file.data() + sizeof(hdr), compressed.data(), compressed.size());
 
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        err = "SgRegularVolume: cannot open output " + path;
-        return false;
-    }
-    const size_t written = std::fwrite(file.data(), 1, file.size(), f);
-    std::fclose(f);
-    if (written != file.size()) {
-        err = "SgRegularVolume: short write to " + path;
+    tour::io::StagedOutput output(path);
+    if (!output.Write(file.data(), file.size()) || !output.Publish()) {
+        err = "Failed to write or publish regular_volume output " + path;
         return false;
     }
     return true;
 }
 
-bool SgRegularVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
-    SgrvFileHeader hdr{};
+static bool ReadSgRegularVolumeHeader(std::span<const uint8_t> bytes,
+                                      SgrvFileHeader& hdr,
+                                      std::string& err) {
     if (bytes.size() < sizeof(hdr)) {
         err = "sgrv: file too small";
         return false;
@@ -235,7 +231,21 @@ bool SgRegularVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string
         err = "sgrv: bad dims";
         return false;
     }
+    return true;
+}
 
+uint64_t SgRegularVolume::ProbeSites(std::span<const uint8_t> bytes) {
+    SgrvFileHeader hdr{};
+    std::string err;
+    if (bytes.size() <= sizeof(hdr) || !ReadSgRegularVolumeHeader(bytes, hdr, err))
+        return 0;
+    return uint64_t(hdr.dims[0]) * hdr.dims[1] * hdr.dims[2];
+}
+
+bool SgRegularVolume::ReadFromMemory(std::span<const uint8_t> bytes, std::string& err) {
+    SgrvFileHeader hdr{};
+    if (!ReadSgRegularVolumeHeader(bytes, hdr, err))
+        return false;
     std::vector<uint8_t> payload;
     const std::span<const uint8_t> stored(bytes.data() + sizeof(hdr), bytes.size() - sizeof(hdr));
     if (hdr.compressed) {

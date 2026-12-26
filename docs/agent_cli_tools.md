@@ -21,9 +21,50 @@ Commands are run from the **repository root**. Paths below are examples.
   a single TOC page.
 - Listing metadata is cheap relative to decoding payloads; `validate
   --deep` explicitly walks every stored page CRC.
-- `Project explain` opens an existing identity registry read-only.
-  `Project ids` and recipe builds can import sources, create sidecars
-  and reconcile active and retired identities.
+- Tools do not modify source assets or cooked packages. The project
+  pipeline's `Project ids` and `Project explain` may reconcile asset
+  registry state: they are **not** equivalent to these read-only queries.
+
+## Vegetation alpha coverage
+
+Build the standalone engine tool with Ninja. Building `Import` also builds
+`CutoutMips`. Use a source image with an alpha channel and the cutoff the
+material will actually test.
+
+```powershell
+cmake --build out/build/x64-Release --target CutoutMips
+out/build/x64-Release/CutoutMips.exe Sprays.png Sprays.coverage.ktx2 --grid 4x2 --cutoff 0.41 --min-cell 4 > coverage.csv
+out/build/x64-Release/CutoutMips.exe BeachGrass.png BeachGrass.mask.ktx2 --grid 2x1 --cutoff 0.38 --alpha-mask 256
+```
+
+The grid counts columns and rows, defaulting to a single sprite. It must
+divide the input exactly. Each sprite has an independent reference area
+measured at mip zero. The tool builds an ordinary sRGB colour chain, then
+uses a histogram of bilinearly filtered alpha to match that area at each
+eligible level. The CSV lists the target, original and adjusted fractions
+and applied gain for each cell. The reported values precede optional block
+compression and exclude trilinear interpolation between levels.
+
+- `--min-cell 4` corrects down to four texels on the shorter cell axis.
+  `1` includes single texels and `0` disables the correction. The base image
+  and merged atlas tail retain their original alpha. A constant cell can
+  only pass or fail as a whole.
+- `--samples 4096` sets the longest side of the sampling grid across the
+  whole atlas. The supported range is 1–8192. `--cutoff` defaults to 0.5.
+- `--format rgba8` is the default. `bc3` and `bc7` also carry alpha.
+  Point the material at the generated KTX2 before importing. Use `--force`
+  to replace an existing output.
+
+- `--alpha-mask 256` writes only the alpha of the corrected RGBA8 chain
+  to a linear R8 texture. Use this option on its own without `--format`.
+  It keeps the largest mip whose longer side fits the limit, then all
+  smaller levels. A 1024×512 source yields 256×128 and uses 43,691 bytes
+  of texels including mips. The top output level must still have separate
+  cells. CSV levels count from the output base. Sample **red** for opacity
+  and keep the original colour texture for shading and close detail.
+
+See [grass and canopy settings](ecotope_palette.md#vegetation-cutouts) for
+the terrain cook and the optional depth mask.
 
 ## Geometry visual search and image fabbing (Pillow, offline-first)
 
@@ -114,14 +155,12 @@ Project status --project ./mygame
 Project explain --project ./mygame --recipe game.tourrecipe --id 0x1234
 ```
 
-`Project validate` resolves ownership and mount order without cooking.
-`Project status` reports imported-source freshness. `Project explain`
-reads the existing catalog and checks the requested asset's ownership and
-source hash. Pass `--header` to compare against the generated catalog and
-`--pak-dir` to inspect a release outside the default project build directory.
-If a new or moved asset lacks a matching registry entry, run `Project ids`
-to reconcile the project. A clean `Project build` can import missing
-scene geometry directly. See [publication and recovery](publish_recovery.md).
+These commands are part of the C++ project pipeline (see
+`tools/project/main.cpp`, `docs/content_as_code.md`).
+`Project validate` resolves ownership and mount order without cooking;
+`Project status` reports imported-source freshness. `explain` resolves
+the asset's origin and stale causes but **may reconcile/tombstone registry
+entries**, so do not run it as a supposedly pure read-only operation.
 
 ## Pixel inspection / screenshot comparisons
 
@@ -407,7 +446,7 @@ python -m unittest discover -s tests -p 'test_tourdiff.py' -v
 python -m unittest discover -s tests -p 'test_tourcapture.py' -v
 # Native API (after configuring the CMake build):
 cmake --build out/build/linux-Release --target ToolingApiTests
-ctest --test-dir out/build/linux-Release -R '^tooling_api_tests
+ctest --test-dir out/build/linux-Release -R '^tooling_api_tests$' --output-on-failure
 python -m unittest discover -s tests -p 'test_project_init.py' -v
 python -m unittest discover -s tests -p 'test_pak_browser.py' -v
 python -m unittest discover -s tests -p 'test_pixel_compare.py' -v
@@ -415,37 +454,24 @@ python -m unittest discover -s tests -p 'test_input_emulator.py' -v
 python -m unittest discover -s tools/tests -v
 ```
 
-The first three are CPU-only, with image tests requiring Pillow; the
-existing perf harness unit tests do not require a GPU. A production
-rendering regression gate additionally needs a valid graphical
-environment, matching scene and driver, and a fresh capture.
- --output-on-failure
-python -m unittest discover -s tests -p 'test_project_init.py' -v
-python -m unittest discover -s tests -p 'test_pak_browser.py' -v
-python -m unittest discover -s tests -p 'test_pixel_compare.py' -v
-python -m unittest discover -s tests -p 'test_input_emulator.py' -v
-python -m unittest discover -s tools/tests -v
-```
-
-The first three are CPU-only, with image tests requiring Pillow; the
-existing perf harness unit tests do not require a GPU. A production
-rendering regression gate additionally needs a valid graphical
+These tests run without a GPU. Install Pillow for the image tests.
+A rendering regression run additionally needs a working graphics
 environment, matching scene and driver, and a fresh capture.
 
-## Replayable PNG snapshot sequences
+## Replayable snapshot sequences
 
 **Use the supported agent CLI:** [agent_snapshot_cli.md](agent_snapshot_cli.md)
 documents all commands, machine-readable JSON, exit statuses, BYOC
 boundaries, capture provenance, input replay and failure diagnosis.
 
 ```sh
-# GPU only for record; provide a cooked .tapp/.pak and a built App.
-python tools/toursnapshot.py record --app out/build/x64-Release/App \
-  --project out/build/x64-Release/content/game.tapp \
+# Preview the Windows demo command. Remove --dry-run to record on a GPU.
+python tools/toursnapshot.py record --app out/build/x64-Release/App.exe \
+  --project out/build/x64-Release/content/paks/sponza_10.tapp \
   --output out/agent-a/frames --frames 123 --keyframe-interval 60 \
   --seed 42 --code-id my-game-build --dry-run --json
 
-# CPU-only operations on self-describing PNGs.
+# After recording, run CPU-only checks on PNGs or raw RGBA8 + JSON pairs.
 python tools/toursnapshot.py verify out/agent-a/frames --json
 python tools/toursnapshot.py inspect out/agent-a/frames --json
 python tools/toursnapshot.py extract out/agent-a/frames \

@@ -15,13 +15,20 @@
 
 namespace smvk::ddgi {
 
+// A path can reach a blocker on the sun ray from its last diffuse hit.
+// One cell covers probe relocation and the small per-hit ray offsets.
+inline constexpr float BakeInfluenceRadius(float maxDistance, uint32_t bounces, float spacing) {
+    return (2.0f + float(bounces)) * maxDistance + spacing;
+}
+
 // CPU-side scheduling only. World-space keys remain stable as the camera
 // moves. The GPU owner retains the published page until a replacement is
 // complete and retired; this queue never owns or overwrites GPU memory.
 struct BakePageKey {
     int32_t x = 0, y = 0, z = 0;
+    uint32_t cascade = 0;
     bool operator<(const BakePageKey& rhs) const {
-        return std::tie(x, y, z) < std::tie(rhs.x, rhs.y, rhs.z);
+        return std::tie(cascade, x, y, z) < std::tie(rhs.cascade, rhs.x, rhs.y, rhs.z);
     }
 };
 
@@ -46,6 +53,8 @@ class BakePageQueue {
     // Loaded snapshots also occupy slots. Reserving them does not implicitly
     // enqueue a rebake, and registering a loaded key needs no extra slot.
     bool Reserve(BakePageKey key) {
+        if (key.cascade > 1)
+            return false;
         if (slots_.size() >= kDdgiMaxBakedPages)
             return slots_.contains(key);
         slots_.insert(key);
@@ -76,7 +85,8 @@ class BakePageQueue {
     void InvalidateRegion(const std::array<float, 3>& low,
                           const std::array<float, 3>& high,
                           float pageSize,
-                          float influence) {
+                          float influence,
+                          float baseSpacing = 0.f) {
         if (!std::isfinite(pageSize) || pageSize <= 0.0f || !std::isfinite(influence) ||
             influence < 0.0f) {
             InvalidateAll();
@@ -89,12 +99,14 @@ class BakePageQueue {
             }
         for (auto& [key, page] : pages_) {
             const int32_t c[3] = {key.x, key.y, key.z};
+            const double side = key.cascade ? 2.0 * pageSize : pageSize;
+            const double radius = key.cascade ? influence + baseSpacing : influence;
             bool intersects = true;
             for (unsigned a = 0; a < 3; ++a) {
-                const double start = double(c[a]) * pageSize;
-                const double end = start + pageSize;
-                intersects = intersects && end >= double(low[a]) - influence &&
-                             start <= double(high[a]) + influence;
+                const double start = double(c[a]) * side;
+                const double end = start + side;
+                intersects = intersects && end >= double(low[a]) - radius &&
+                             start <= double(high[a]) + radius;
             }
             if (intersects)
                 Dirty(page);
@@ -123,9 +135,11 @@ class BakePageQueue {
             const auto& p = it->second;
             if (p.inFlight || p.completed >= iterations)
                 continue;
-            const double dx = double(it->first.x) - focus.x;
-            const double dy = double(it->first.y) - focus.y;
-            const double dz = double(it->first.z) - focus.z;
+            const double scale = it->first.cascade ? 2.0 : 1.0;
+            const double focusScale = focus.cascade ? 2.0 : 1.0;
+            const double dx = double(it->first.x) * scale - focus.x * focusScale;
+            const double dy = double(it->first.y) * scale - focus.y * focusScale;
+            const double dz = double(it->first.z) * scale - focus.z * focusScale;
             const double distance = dx * dx + dy * dy + dz * dz;
             if (best == pages_.end() || p.completed > best->second.completed ||
                 (p.completed == best->second.completed && distance < bestDistance)) {
