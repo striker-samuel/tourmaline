@@ -1,0 +1,229 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#include "editor_tcp_protocol.h"
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+using namespace editor::tcp;
+using namespace std::chrono_literals;
+namespace {
+const std::string key(64, 'a'); // test fixture only
+const Time start{};
+void protocol() {
+    Config config;
+    for (auto invalid : {"", "-1", "+2", "65536", "1 ", " 3", "0x20", "3.5", "123456789123456789"})
+        assert(!config.parsePort(invalid));
+    assert(!config.setToken(key));
+    assert(config.parsePort("0") && !config.parsePort("1"));
+    assert(!config.setToken("short") && !config.setToken(std::string(64, 'G')) &&
+           config.setToken(key));
+    Config high;
+    assert(high.parsePort("65535") && *high.port == 65535);
+    bool authorized = false;
+    const auto request = [&](std::string_view s) {
+        return decode(s, {}, start, "", authorized).reply;
+    };
+    assert(request("v1 ping") == "v1 ok pong\n");
+    assert(request("v1 editor.status") == "v1 error not_ready\n");
+    assert(request("v1 save") == "v1 error unknown_command\n");
+    assert(request("v00001 ping") == "v1 error unsupported_version\n");
+    assert(request("v2 state") == "v1 error unsupported_version\n");
+    assert(request("v2 auth " + key) == "v1 error bad_request\n");
+    for (auto bad : {"",
+                     "v1",
+                     "v1\tping",
+                     "v1 ping\r\r",
+                     "v1 ping ",
+                     "v1  ping",
+                     "v1 A",
+                     "v1 .x",
+                     "v2 1",
+                     "v1 save x",
+                     "v1 pi\xFF",
+                     "v1 ping\n",
+                     "v-1 ping"})
+        assert(request(bad) == "v1 error bad_request\n");
+    assert(request(std::string_view("v1 ping\0", 8)) == "v1 error bad_request\n");
+
+    const auto action = [&](std::string_view s) { return decode(s, {}, start, key, authorized); };
+    assert(!action("v2 clear 1").action && !authorized);
+    assert(!action("v2 auth invalid").action && !authorized);
+    assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
+    for (auto bad : {"v2 clear 0",
+                     "v2 state 1",
+                     "v2 select 1 4294967295",
+                     "v2 tool 1 delete",
+                     "v2 save 1",
+                     "v2 redo 1 a",
+                     "v2  undo 1",
+                     "v2 stroke 1 0 0 1 1",
+                     "v2 paint 1 0 0 nan 1",
+                     "v2 stroke 1 -0.5 0 0 0",
+                     "v2 paint 1 inf 0 2 3"})
+        assert(!action(bad).action);
+    assert(action("v2 paint 42 -123 0 42 100").action->points[0] == -123);
+    assert(action("v2 stroke 1 .1 .1 .8 .9").action->verb == Verb::Stroke);
+    assert(action("v2 tool 1 channels").action->tool == Tool::Channels);
+    assert(action("v2 select 1 0").action->node == 0);
+    assert(action("v2 range 1 233").action->node == 233);
+    assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
+    assert(action("v2 undo 1").action->verb == Verb::Undo);
+    assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
+}
+
+bool feed(Client& c, Bridge& b, std::string_view bytes, Time now = start) {
+    assert(c.input.size() - c.used >= bytes.size());
+    if (!bytes.empty())
+        std::memcpy(c.input.data() + c.used, bytes.data(), bytes.size());
+    c.used += bytes.size();
+    c.activity = now;
+    unsigned budget = 8;
+    return c.parse(b, key, now, budget);
+}
+void framing() {
+    Bridge bridge;
+    bridge.publish({true, 2}, {}, start);
+    constexpr std::string_view transcript = "v1 ping\r\nv1 editor.status\n\nv1 ping\n";
+    for (size_t i = 0; i <= transcript.size(); ++i) {
+        Client c;
+        assert(feed(c, bridge, transcript.substr(0, i), start + 8ms));
+        assert(feed(c, bridge, transcript.substr(i), start + 8ms));
+        std::string replies;
+        while (c.offset < c.end) {
+            replies += c.output[c.offset];
+            c.sent(1, start + 9ms);
+        }
+        assert(replies == "v1 ok pong\nv1 ok sample=1 age_ms=8 tour_dirty=1 selected_nodes=2\nv1 "
+                          "error bad_request\nv1 ok pong\n");
+    }
+    Client c;
+    assert(feed(c, bridge, "v1 " + std::string(124, 'x') + "\r\n"));
+    assert(feed(c, bridge, std::string(128, 'a')));
+    assert(!feed(c, bridge, "x"));
+    c = {};
+    assert(feed(c, bridge, "v1 pi"));
+    assert(!c.expired(start + 4999ms) && c.expired(start + 5s));
+    c = {};
+    assert(!c.expired(start + 29999ms) && c.expired(start + 30s));
+    assert(feed(c, bridge, "v1 ping\n"));
+    assert(c.expired(start + 5s));
+    c.sent(2, start + 4s);
+    assert(!c.expired(start + 6s));
+    c = {};
+    for (int i = 0; i < 76; ++i)
+        assert(feed(c, bridge, "v1 editor.status\n"));
+    assert(!c.canRead());
+    c.sent(712, start + 1s);
+    assert(c.canRead());
+    assert(feed(c, bridge, "v1 ping\n"));
+    while (c.ready())
+        assert(feed(c, bridge, ""));
+    assert(c.end <= c.output.size());
+    assert(std::string_view(c.output.data(), c.end).ends_with("v1 ok pong\n"));
+}
+
+void actions() {
+    Bridge b;
+    Client c;
+    assert(feed(c, b, "v2 auth " + key + "\nv2 select 5 8\nv1 ping\n"));
+    assert(c.ticket && !b.submit({}, start));
+    assert(b.take(start + 1ms)->node == 8);
+    assert(!b.take(start + 2ms));
+    b.publish({false, 1}, Result{.scene = 5, .primary = 8, .selected = 1}, start + 3ms);
+    assert(feed(c, b, {}, start + 4ms));
+    std::string_view out(c.output.data(), c.end);
+    assert(out.starts_with("v2 ok authenticated\nv2 ok scene=5 selected_nodes=1 primary=8 ") &&
+           out.ends_with("v1 ok pong\n"));
+    auto id = b.submit({}, start);
+    b.cancel(id);
+    assert(!b.take(start));
+    id = b.submit({}, start);
+    assert(!b.take(start + 5s) && std::string_view(b.receive(id, start + 5s)->error) == "timeout");
+    id = b.submit({}, start);
+    assert(b.take(start));
+    b.cancel(id);
+    assert(!b.submit({}, start));
+    b.publish({}, Result{}, start);
+    assert(b.submit({}, start));
+
+    Bridge shared;
+    std::atomic<bool> done = false;
+    std::thread reader([&] {
+        while (!done) {
+            const auto s = shared.read();
+            assert(s.status.tourDirty == bool(s.status.selected % 2));
+        }
+    });
+    for (size_t i = 1; i < 20000; ++i)
+        shared.publish({bool(i % 2), i}, {}, start);
+    done = true;
+    reader.join();
+}
+
+void lifetime() {
+    Config config;
+    assert(config.parsePort("0"));
+    Endpoint a, b;
+    std::string error;
+    assert(a.start(config, error) && b.start(config, error) && a.port() != b.port());
+    Config fixed;
+    fixed.port = a.port();
+    Endpoint conflict;
+    assert(!conflict.start(fixed, error) && !error.empty());
+    b.stop();
+    a.stop();
+    assert(conflict.start(fixed, error));
+    conflict.stop();
+#ifdef _WIN32
+    DWORD before = 0, after = 0;
+    assert(GetProcessHandleCount(GetCurrentProcess(), &before));
+#endif
+    for (int i = 0; i < 10; ++i) {
+        assert(a.start(config, error));
+        a.stop();
+        a.stop();
+    }
+#ifdef _WIN32
+    assert(GetProcessHandleCount(GetCurrentProcess(), &after) && after <= before + 1);
+#endif
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--serve") {
+        Config config;
+        assert(config.parsePort("0") && config.setToken(key));
+        Endpoint server;
+        std::string error, line;
+        if (!server.start(config, error)) {
+            std::cerr << error << std::endl;
+            return 1;
+        }
+        std::cout << server.port() << std::endl;
+        while (std::getline(std::cin, line) && line != "stop") {
+            if (line == "publish")
+                server.publish({true, 2});
+            if (line == "step") {
+                if (auto action = server.take())
+                    server.publish({false, 1},
+                                   Result{.scene = 7, .primary = action->node, .selected = 1});
+            }
+            std::cout << "ok" << std::endl;
+        }
+        assert(!server.failed());
+        server.stop();
+        return 0;
+    }
+    protocol();
+    framing();
+    actions();
+    lifetime();
+    std::cout << "PASS TCP codec, framing, sample coherence, actions, lifecycle\n";
+}

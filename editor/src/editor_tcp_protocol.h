@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "editor_tcp.h"
+#include <mutex>
+
+namespace editor::tcp {
+inline constexpr size_t maxLine = 128, maxReply = 256;
+struct Sample {
+    uint64_t number = 0;
+    Time time{};
+    Status status{};
+};
+struct Request {
+    std::string reply;
+    std::optional<Action> action;
+};
+Request decode(std::string_view line,
+               const Sample& sample,
+               Time now,
+               std::string_view token,
+               bool& authorized);
+std::string format(const Result& result);
+
+// Try-lock at frame boundaries. If publication contends, retain the
+// completed action on the main thread and retry with the next sample.
+class Bridge {
+  public:
+    Sample read();
+    void publish(Status status, std::optional<Result> result, Time now);
+    uint64_t submit(const Action& action, Time now);
+    void cancel(uint64_t id);
+    std::optional<Action> take(Time now);
+    std::optional<Result> receive(uint64_t id, Time now);
+
+  private:
+    std::mutex mutex;
+    Sample sample{};
+    uint64_t next = 0, ticket = 0, executing = 0;
+    Time deadline{};
+    Action pending{};
+    std::optional<Result> reply, completed;
+};
+
+// The receive scratch may span many frames and contain several commands.
+// Offsets also let tests exercise a one-byte send without real sockets.
+struct Client {
+    std::array<char, 1024> input{};
+    std::array<char, 4096> output{};
+    size_t used = 0, offset = 0, end = 0;
+    bool authorized = false;
+    uint64_t ticket = 0;
+    Time activity{}, progress{};
+    std::optional<Time> partial, paused;
+    bool expired(Time now) const;
+    bool canRead() const;
+    bool ready() const;
+    bool parse(Bridge& bridge, std::string_view token, Time now, unsigned& lines);
+    void sent(size_t bytes, Time now);
+    void append(std::string_view line, Time now);
+};
+} // namespace editor::tcp

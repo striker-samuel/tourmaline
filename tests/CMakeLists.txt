@@ -12,6 +12,17 @@ else()
     add_compile_options(-UNDEBUG)
 endif()
 
+find_package(Threads REQUIRED)
+add_executable(EditorTcpTests test_editor_tcp.cpp
+    ../editor/src/editor_tcp.cpp ../editor/src/editor_tcp_protocol.cpp)
+target_compile_features(EditorTcpTests PRIVATE cxx_std_20)
+target_include_directories(EditorTcpTests PRIVATE ../editor/src)
+target_link_libraries(EditorTcpTests PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(EditorTcpTests PRIVATE ws2_32)
+endif()
+add_test(NAME editor_tcp_tests COMMAND EditorTcpTests)
+
 add_executable(SettingsRegistryTests test_settings_registry.cpp)
 target_compile_features(SettingsRegistryTests PRIVATE cxx_std_20)
 target_include_directories(SettingsRegistryTests PRIVATE "${TOURMALINE_SOURCE_DIR}/engine/include")
@@ -1561,6 +1572,9 @@ add_test(NAME gpu_scene_world_tests COMMAND GpuSceneWorldTests)
 # no Python3 interpreter exists (the C++ suite never depends on it).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
+    add_test(NAME editor_tcp_loopback_tests COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/editor_tcp_loopback.py" "$<TARGET_FILE:EditorTcpTests>")
+    set_tests_properties(editor_tcp_loopback_tests PROPERTIES TIMEOUT 30)
     add_test(NAME shader_variant_manifest_tests
         COMMAND ${Python3_EXECUTABLE} tools/tests/test_shader_variant_manifest.py)
     set_tests_properties(shader_variant_manifest_tests PROPERTIES
