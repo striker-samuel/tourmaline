@@ -208,6 +208,8 @@ inline constexpr const char* kPlacementMeshTileCsPath =
     "content/shaders/placement_mesh_tile.cs.hlsl.spv";
 inline constexpr const char* kPlacementHfTileCsPath =
     "content/shaders/placement_hf_tile.cs.hlsl.spv";
+inline constexpr const char* kPlacementCanopyCsPath =
+    "content/shaders/placement_hf_tile.cs.hlsl.canopy.spv";
 inline constexpr const char* kPlacementHfFieldsCsPath =
     "content/shaders/placement_hf_fields.cs.hlsl.spv";
 inline constexpr const char* kPlacementPointTileCsPath =

@@ -175,8 +175,12 @@ float EcotopeMaskData::Sample(uint32_t channel, float x, float z) const {
         return 0.0f;
     // Same texel mapping + clamp + bilinear composition as
     // HeightfieldData::sampleHeight (the documented parity contract).
-    float gx = (x - origin.x) / spacing.x;
-    float gz = (z - origin.y) / spacing.y;
+    return SampleTexel(channel, (x - origin.x) / spacing.x, (z - origin.y) / spacing.y);
+}
+
+float EcotopeMaskData::SampleTexel(uint32_t channel, float gx, float gz) const {
+    if (!valid() || channel >= channels)
+        return 0.0f;
     gx = std::clamp(gx, 0.0f, (float)width - 1.001f);
     gz = std::clamp(gz, 0.0f, (float)height - 1.001f);
     const uint32_t x0 = (uint32_t)gx, z0 = (uint32_t)gz;

@@ -2,10 +2,11 @@
 
 ## Implementation status and integrator checks
 
-The reference interpreter remains the shipping default. The opt-in pilot covers
-ordinary heightfield scatter. See [device qualification and results](../placement_field_qualification.md)
-for replay scope, measured timings and commands. The later sections describe
-the proposed rollout gates and experiments for broader coverage.
+The reference interpreter remains the shipping default. Separate opt-in
+modules cover [ordinary heightfields](../placement_field_qualification.md)
+and [the eight-species island canopy](../placement_canopy_qualification.md).
+Those reports include commands, correctness checks and timings. The later
+sections describe proposed rollout gates and experiments for broader coverage.
 
 - [PlacementFieldPlan](../../engine/include/Engine/Placement/placement_field_plan.h)
   validates the current instruction set, walks dependencies from acceptIndex,
@@ -24,8 +25,17 @@ the proposed rollout gates and experiments for broader coverage.
   Baseline retains the production shader. The optional module uses uniform
   flags to defer unneeded terrain inputs and to sample instruction zero
   directly for a single mask with one prototype. It shares the scatter push
-  layout. Spline and canopy layers stay on the original shader.
-- For an eligible dispatch, capture with `PlacementReplay::Rotation::FieldShader`
+  layout. Spline layers stay on the original shader.
+- For the canopy, only `combined` selects the specialized shader. It requires
+  a single density plane sampled by one mask instruction, the 192 by 192
+  lattice, up to eight species and no spacing constraint. It rejects cells
+  before sampling terrain height and normal, preserving native yaw, stand
+  selection, root grade, tint and optional crown heights. Check for
+  `[PlacementFields] canopy GPU retired=` and a matching dispatch count with
+  `fallback=0 flags=0xe0 canopy=1`. A missing module or an ineligible
+  graph uses the original shader. The GPU test compares every emitted
+  instance byte with HEAD after sorting away atomic append order.
+- For an eligible ordinary dispatch, capture with `PlacementReplay::Rotation::FieldShader`
   to select the shared bounded yaw calculation on both CPU evaluators.
   Default capture and `EvaluateTile` keep native trigonometry. Match the CPU
   policy to the module that actually ran. Check `[PlacementFields]` at exit
@@ -58,7 +68,7 @@ c++ -std=c++20 -fno-fast-math -ffp-contract=off -Iengine/include -Iexternal/glm 
 ./replay-test
 ```
 
-Build both heightfield shaders. Run `PlacementGpuTests --strict-replay` from
+Build all heightfield shader variants. Run `PlacementGpuTests --strict-replay` from
 the build directory. The four modes of the field module must match one
 another and both CPU evaluators byte for byte. Negative controls force an
 otherwise ineligible flag on a diagnostic rule and require a predictable
@@ -67,8 +77,10 @@ The first differing byte is reported relative to a 20-byte PLR1 header
 followed by 64-byte rows (full ID, prototype, candidate, position, quaternion
 and scale). Overflow rejects the readback.
 
-Portable snapshot files, cross-architecture arithmetic, canopy and override
-replay, automatic CPU recovery and production overflow handling remain open.
+Portable snapshot files, cross-architecture arithmetic, PLR1 canopy and
+override replay, automatic CPU recovery and production overflow handling
+remain open. The canopy check uses GPU readbacks and the gameplay trunk
+query independently of PLR1.
 The pilot does not generate per-graph HLSL. Expand coverage only after
 qualifying the added rules and measuring real activation latency.
 
@@ -86,8 +98,8 @@ value per instruction and one density output, `acceptIndex`. The separate
 [ProceduralProgram](../../engine/include/Engine/Graph/procedural_program.h)
 already compiles an effects graph at load and evaluates per emitter. Leave it,
 visibility and draw ownership alone. Extend the CPU oracle and cook contract
-before enabling compiled execution. Start with world heightfields. Grid, mesh, point, spline and canopy retain
-their existing paths until separately qualified.
+before enabling compiled execution by default. Grid, mesh, point and spline
+retain their existing paths.
 
 ## Release contract: full CPU replication
 

@@ -140,6 +140,9 @@ struct EcotopeMaskData {
     }
     // Bilinear, edge-clamped (mirrors the HLSL evaluator exactly).
     float Sample(uint32_t channel, float x, float z) const;
+    // Already in texel space. Canopy evaluates the reciprocal before the
+    // world-to-texel multiply to mirror its GPU density decision.
+    float SampleTexel(uint32_t channel, float gx, float gz) const;
 };
 
 struct HeightfieldDomain {

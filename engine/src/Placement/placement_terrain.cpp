@@ -653,6 +653,9 @@ static void VisitCanopy(const WorldTileData& data,
     // Published tiles upload only the tree density plane. The full
     // collision harvest retains all four masks, with density in green.
     const uint32_t channel = data.eco.channels == 1 ? 0u : 1u;
+    // Round the reciprocal before multiplying, as in the canopy shader.
+    // Dividing each offset directly can change floor(density * 255).
+    const auto invSpacing = 1.f / data.eco.spacing;
     constexpr int side = CanopyConfig::Side;
     const auto cells = [&](glm::vec2 p) {
         return glm::ivec2(glm::clamp((p - a) / (b - a), 0.f, 1.f) * float(side));
@@ -665,8 +668,9 @@ static void VisitCanopy(const WorldTileData& data,
             const auto id = PlacementMakeStableID(
                 CanopyConfig::Seed, 0, CanopyConfig::Node, {tile.x, tile.y, tile.z}, 0, index);
             const auto p = CanopyXZ(id, index, side, a, b);
+            const auto texel = (p - data.eco.origin) * invSpacing;
             if (glm::any(glm::lessThan(p, lo)) || glm::any(glm::greaterThanEqual(p, hi)) ||
-                !CanopyAccept(id, data.eco.Sample(channel, p.x, p.y)))
+                !CanopyAccept(id, data.eco.SampleTexel(channel, texel.x, texel.y)))
                 continue;
             const uint32_t mix = data.stands.empty() ? 0u : data.stands[CanopyStandIndex(index)];
             visit(id, p, mix, CanopySpecies(id, speciesCount, mix));

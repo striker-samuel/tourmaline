@@ -41,6 +41,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -709,6 +710,303 @@ void RecordFieldBatch(smvk::CommandBuffer& cmd,
         PlacementScatterPrograms::PushAndDispatchScatter(cmd, *f.program, f.pushes[i]);
 }
 
+// Reuse the production terrain pager, stand resolver, tile activation and
+// scatter pass. The 8x8 window matches the island flight after its first
+// column streams in. HEAD and the field module consume the very same BDAs.
+bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
+    constexpr unsigned tiles = 64, batches = tiles / fieldBatch;
+    constexpr unsigned cells = CanopyConfig::Side * CanopyConfig::Side;
+    constexpr unsigned samples = 200;
+    static_assert(tiles % fieldBatch == 0 && samples % batches == 0);
+    static_assert((batches - 1) * 2 >= smvk::limits::MaxFramesInFlight);
+    auto& rm = *host.rm;
+    auto& rg = *host.rg;
+    std::string err;
+    auto image = PakImage::MapFile(pakPath, err);
+    if (!image)
+        return false;
+    auto reader = PakReader::Open({image->data(), image->size()}, err);
+    auto world = std::make_unique<World>();
+    const auto& src = world->terrainSource;
+    if (!reader || !world->LoadTerrainFromPak(*reader, err, image) || !src.hasTerrain ||
+        !src.ecotopeCollections || src.ecotopeCollections->canopy.size() != 8) {
+        std::fprintf(stderr, "expected the eight-species island canopy: %s\n", err.c_str());
+        return false;
+    }
+    const auto& meta = src.hfield.meta;
+    WorldMaskGrid masks{&src.masks,
+                        smvk::terrain::BlocksPerAxis(meta),
+                        smvk::terrain::kMaskTileRes,
+                        src.maskPages,
+                        meta.resolution,
+                        src.ecotopeCollections};
+    PlacementSystem::LayerBinding layer;
+    layer.domainKind = DomainKind::Heightfield;
+    layer.programId = layer.program.graphSeed = CanopyConfig::Seed;
+    layer.program.nodeId = CanopyConfig::Node;
+    layer.program.instrs = {{FieldOp::EcotopeMask}};
+    layer.config.candidatesPerTile = cells;
+    layer.config.minScale = CanopyConfig::MinScale;
+    layer.config.maxScale = CanopyConfig::MaxScale;
+    for (size_t i = 0; i < src.ecotopeCollections->canopy.size(); ++i)
+        layer.prototypes.add(Prototype{});
+    auto rt = std::make_unique<PlacementWorldRuntime>();
+    rt->layer = &layer;
+    rt->hfield = &src.hfield;
+    rt->masks = &masks;
+    rt->canopy = true;
+    rt->fieldMode = PlacementFieldMode::Combined;
+    rt->tileSize = CanopyConfig::TileSize(meta);
+    rt->harvestStride = CanopyConfig::Stride(meta);
+    rt->haloMeters = WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
+    rt->maskChannel = 1;
+    rt->maxInstancesPerTile = cells;
+    rt->slotBudget = tiles;
+    rt->viewBudget = 1;
+    PlacementScatterPrograms head;
+    PlacementPass out;
+    PlacementPassDesc desc{};
+    desc.maxTiles = 2 * tiles;
+    desc.maxInstancesPerTile = cells;
+    if (rt->tileSize != 1000.f || readFile(headPath) != readFile(kPlacementHfTileCsPath) ||
+        readFile(headPath) == readFile(kPlacementCanopyCsPath) ||
+        !head.Ensure(rm, nullptr, headPath) || !rt->Create(rm, rg) || !rt->scatter.fieldsCanopy ||
+        !out.Ensure(rm, rg, desc))
+        return false;
+    const glm::vec4 interest{5000.f, 3000.f, 13000.f, 11000.f};
+    host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, &interest, 1, {}); });
+    if (rt->fieldDispatches != tiles || rt->fieldFallbacks || rt->fieldFlagsSeen != 224u) {
+        std::fprintf(stderr,
+                     "canopy coverage %llu/%u, fallback %llu\n",
+                     (unsigned long long)rt->fieldDispatches,
+                     tiles,
+                     (unsigned long long)rt->fieldFallbacks);
+        return false;
+    }
+    // Private outputs for each arm and tile. A slot is next written at
+    // least fourteen frames later, well beyond its in-flight lifetime.
+    std::vector<PlacementScatterPush> pushes(2 * tiles);
+    unsigned standTiles = 0;
+    for (unsigned i = 0; i < tiles; ++i) {
+        const auto& at = rt->active[i];
+        if (!at.published || at.slot != int32_t(i) || at.data.eco.channels != 1)
+            return false;
+        const bool stands = !at.data.stands.empty();
+        standTiles += stands;
+        for (unsigned arm = 0; arm < 2; ++arm) {
+            unsigned slot = arm * tiles + i;
+            auto& push = pushes[slot];
+            BuildScatterPush(layer,
+                             at.key.tile,
+                             out.TileInstancesAddress(rm, slot),
+                             out.TileCountAddress(rm, slot),
+                             at.params.Address(rm),
+                             push);
+            push.flags = 4u | (stands ? 16u : 0u) | (arm ? rt->fieldFlagsSeen : 0u);
+        }
+    }
+
+    // One arm per frame, alternating order across pairs. Time the entire
+    // eight-tile batch to include parallelism without summing pass timers.
+    const char* names[] = {"IslandHead", "IslandCanopy"};
+    auto armAt = [](unsigned f) { return (f ^ (f / 2)) & 1u; };
+    double times[samples + 1][2]{};
+    unsigned retired = 0;
+    bool sawActivation = false;
+    constexpr unsigned total = 2 * (samples + 1);
+    for (unsigned f = 0; f < total + smvk::limits::MaxFramesInFlight && retired < total; ++f) {
+        const auto arm = armAt(f);
+        const auto first = (f / 2 % batches) * fieldBatch;
+        const auto slot = arm * tiles + first;
+        for (unsigned j = 0; j < fieldBatch; ++j)
+            out.ClearTile(rm, slot + j);
+        host.RunFrame([&](smvk::RenderGraph& g) {
+            std::vector<smvk::LogicalBufferHandle> reads{rt->program.instrsL};
+            for (unsigned j = 0; j < fieldBatch; ++j) {
+                const auto& at = rt->active[first + j];
+                reads.push_back(at.hf.heightsL);
+                reads.push_back(at.eco.weightsL);
+                if (j)
+                    reads.push_back(at.params.logical);
+            }
+            auto& pass = PlacementScatterPrograms::AddScatterPass(
+                g, out, slot, reads, rt->active[first].params.logical, names[arm]);
+            smvk::BufferSyncRequest rw{};
+            rw.barrierMasks.accessMask =
+                smvk::AccessFlags::ShaderRead | smvk::AccessFlags::ShaderWrite;
+            rw.barrierMasks.stageMask = smvk::PipelineStageBit_Compute;
+            for (unsigned j = 1; j < fieldBatch; ++j) {
+                pass.AddBufferHint(out.instanceLogicals[slot + j], rw);
+                pass.AddBufferHint(out.countLogicals[slot + j], rw);
+            }
+            auto& data = g.PassFrameData<FieldBatchFrame>(pass);
+            data.program = arm ? &rt->scatter.fieldsProgram : &head.hfProgram;
+            data.pushes = &pushes[slot];
+            pass.SetRecordFn(&RecordFieldBatch);
+        });
+        auto timers = host.swap->GetRetiredGpuTimings().passes;
+        if (timers.empty())
+            continue;
+        if (!sawActivation && timers.size() == tiles && !retired) {
+            sawActivation = std::all_of(timers.begin(), timers.end(), [](const auto& timer) {
+                return timer.name == "PlacementCanopyMask" && timer.valid && timer.milliseconds > 0;
+            });
+            if (!sawActivation)
+                return false;
+            continue;
+        }
+        const unsigned expected = armAt(retired);
+        if (!sawActivation || timers.size() != 1 || timers[0].name != names[expected] ||
+            !timers[0].valid || !(timers[0].milliseconds > 0)) {
+            std::fprintf(stderr,
+                         "canopy timing mismatch %u got %s (%zu)\n",
+                         retired,
+                         timers[0].name.c_str(),
+                         timers.size());
+            return false;
+        }
+        times[retired / 2][expected] = timers[0].milliseconds / fieldBatch;
+        ++retired;
+    }
+    if (retired != total)
+        return false;
+
+    // customB holds tint here, not the candidate index. Compare the entire
+    // multiset of 56-byte records, so even low-ID collisions are unambiguous.
+    uint32_t survivors = 0, painted = 0, speciesMask = 0, graded = 0;
+    float maxRootError = 0;
+    for (unsigned i = 0; i < tiles; ++i) {
+        const auto& at = rt->active[i];
+        std::vector<RenderInstance> ref, measured, live;
+        auto download = [&](PlacementPass& pass, unsigned slot, auto& rows) {
+            uint32_t overflow = 1;
+            const auto count = pass.DownloadTile(rm, slot, rows, cells, &overflow);
+            if (overflow || count > cells || count != rows.size())
+                return false;
+            std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+                return std::memcmp(&a, &b, sizeof(a)) < 0;
+            });
+            return true;
+        };
+        if (!download(out, i, ref) || !download(out, i + tiles, measured) ||
+            !download(rt->pass, i, live))
+            return false;
+        for (const auto* rows : {&live, &measured}) {
+            if (ref.size() != rows->size()) {
+                std::fprintf(stderr,
+                             "canopy (%d,%d) HEAD %zu candidate %zu\n",
+                             at.key.tile.x,
+                             at.key.tile.z,
+                             ref.size(),
+                             rows->size());
+                return false;
+            }
+            for (size_t j = 0; j < ref.size(); ++j) {
+                const auto* a = reinterpret_cast<const unsigned char*>(&ref[j]);
+                const auto* b = reinterpret_cast<const unsigned char*>(&(*rows)[j]);
+                const auto offset = std::mismatch(a, a + sizeof(RenderInstance), b).first - a;
+                if (offset != sizeof(RenderInstance)) {
+                    std::fprintf(stderr,
+                                 "canopy (%d,%d) row %zu byte %zu ID %08x/%08x\n",
+                                 at.key.tile.x,
+                                 at.key.tile.z,
+                                 j,
+                                 size_t(offset),
+                                 ref[j].stableLow,
+                                 (*rows)[j].stableLow);
+                    return false;
+                }
+            }
+        }
+        // Independently harvest all four source planes for the gameplay
+        // query. Include candidates whose jitter rounds onto the upper edge.
+        WorldTileData source;
+        const auto tile = at.key.tile;
+        if (!BuildWorldTileDomain(src.hfield,
+                                  masks,
+                                  rt->tileSize,
+                                  tile.x,
+                                  tile.z,
+                                  rt->haloMeters,
+                                  source,
+                                  rt->harvestStride) ||
+            source.eco.channels != 4)
+            return false;
+        const TrunkShape shapes[8]{};
+        std::vector<TreeCylinder> trees;
+        QueryCanopy(source,
+                    tile,
+                    shapes,
+                    source.domain.extentMin,
+                    source.domain.extentMax + glm::vec2(1.f),
+                    trees);
+        if (trees.size() != live.size()) {
+            std::fprintf(stderr,
+                         "canopy (%d,%d) CPU %zu GPU %zu\n",
+                         tile.x,
+                         tile.z,
+                         trees.size(),
+                         live.size());
+            return false;
+        }
+        // Low ID alone can collide. XZ disambiguates the actual cells.
+        std::sort(trees.begin(), trees.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.id.w[0], a.root.x, a.root.z) <
+                   std::tie(b.id.w[0], b.root.x, b.root.z);
+        });
+        std::sort(live.begin(), live.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.stableLow, a.position.x, a.position.z) <
+                   std::tie(b.stableLow, b.position.x, b.position.z);
+        });
+        for (size_t j = 0; j < live.size(); ++j) {
+            const auto& tree = live[j];
+            const auto& cpu = trees[j];
+            // The native shader can contract the height interpolation.
+            // Bound the gameplay contact to half a millimetre. GPU-to-GPU
+            // comparison above is exact even for the height and root grade.
+            const float dy = std::abs(cpu.root.y - (tree.position.y - .45f * tree.scale.x));
+            maxRootError = std::max(maxRootError, dy);
+            if (cpu.id.w[0] != tree.stableLow || cpu.species != tree.prototypeId ||
+                tree.prototypeId >= 8 || cpu.root.x != tree.position.x ||
+                cpu.root.z != tree.position.z || cpu.scale != tree.scale.x || !(dy < .0005f)) {
+                std::fprintf(stderr,
+                             "canopy (%d,%d) CPU/GPU %08x/%08x species %u/%u "
+                             "delta X %.9g Y %.9g Z %.9g scale %.9g\n",
+                             tile.x,
+                             tile.z,
+                             cpu.id.w[0],
+                             tree.stableLow,
+                             cpu.species,
+                             tree.prototypeId,
+                             cpu.root.x - tree.position.x,
+                             dy,
+                             cpu.root.z - tree.position.z,
+                             cpu.scale - tree.scale.x);
+                return false;
+            }
+            ++survivors;
+            painted += bool(tree.customB & (1u << 16));
+            graded += tree.rootGrade != 0;
+            speciesMask |= 1u << tree.prototypeId;
+        }
+    }
+    std::fprintf(stderr, "canopy CPU trunks=%u max root error=%.9g m\n", survivors, maxRootError);
+    std::printf("CANOPY_WORK %u %u %u %u %u %u %u %u\n",
+                tiles,
+                cells,
+                survivors,
+                standTiles,
+                painted,
+                graded,
+                speciesMask,
+                fieldBatch);
+    for (unsigned i = 0; i <= samples; ++i)
+        std::printf("CANOPY_GPU %u %.9f %.9f\n", i, times[i][0], times[i][1]);
+    out.Destroy(rg);
+    rt->Destroy(rg);
+    return survivors && graded && speciesMask == 255u && (!standTiles || painted);
+}
+
 // Run the actual heightfield kernels in one device and command stream.
 // The comparison module is the unmodified shader from a separate HEAD build.
 // Each arm has private output per flight. Only one arm runs per frame.
@@ -942,14 +1240,16 @@ bool BenchmarkFields(GpuHost& host,
 
 int main(int argc, char** argv) {
     const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
+    const bool canopyBench = argc == 4 && !std::strcmp(argv[1], "--bench-canopy");
     const bool island = argc == 5 && !std::strcmp(argv[3], "island");
     const bool bench = (island || (argc == 4 && (!std::strcmp(argv[3], "sparse") ||
                                                  !std::strcmp(argv[3], "dense") ||
                                                  !std::strcmp(argv[3], "small")))) &&
                        !std::strcmp(argv[1], "--bench-fields");
-    if (argc != 1 && !bench && !strictReplay) {
+    if (argc != 1 && !bench && !strictReplay && !canopyBench) {
         std::fprintf(stderr,
-                     "Usage: PlacementGpuTests [--strict-replay | --bench-fields HEAD.spv "
+                     "Usage: PlacementGpuTests [--strict-replay | --bench-canopy HEAD.spv PAK | "
+                     "--bench-fields HEAD.spv "
                      "sparse|dense|small|island PAK]\n");
         return 64;
     }
@@ -979,12 +1279,16 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "[place-gpu] stage: ResourceManager + swapchain...\n");
     smvk::ResourceManager rm(window);
     smvk::Swapchain swap(
-        rm, window, bench ? smvk::PresentMode::Immediate : smvk::PresentMode::Fifo);
+        rm, window, bench || canopyBench ? smvk::PresentMode::Immediate : smvk::PresentMode::Fifo);
     auto rgPtr = std::make_unique<smvk::RenderGraph>(rm);
     smvk::RenderGraph& rg = *rgPtr;
     GpuHost host{window, &rm, &swap, &rg};
     std::fprintf(stderr, "[place-gpu] stage: host up\n");
 
+    if (canopyBench) {
+        Check(BenchmarkCanopy(host, argv[2], argv[3]), "gpu.canopy-benchmark");
+        return g_failures ? 1 : 0;
+    }
     if (bench) {
         Check(BenchmarkFields(host,
                               argv[2],
@@ -2599,7 +2903,8 @@ int main(int argc, char** argv) {
         rt->crownTops[1] = 5.f;
         rt->viewBudget = 2;
         Check(rt->Create(rm, rg) && !rt->crownLogical.empty(), "gpu.canopy-fog-buffer");
-        Check(rt->scatter.fieldsModule.empty(), "gpu.canopy-skips-fields-module");
+        Check(!rt->scatter.fieldsModule.empty() && rt->scatter.fieldsCanopy,
+              "gpu.canopy-loads-specialized-module");
         // Resolve two different terrain selections from the same resident
         // instances. Poison odd west-edge vertices that collapse at the seam.
         TestGround surface{};
@@ -2755,6 +3060,26 @@ int main(int argc, char** argv) {
             break;
         }
         Check(compared, "gpu.canopy-cpu-trunk-parity");
+        Check(rt->fieldDispatches && !rt->fieldFallbacks && rt->fieldFlagsSeen == 224u,
+              "gpu.canopy-specialized-dispatch");
+        auto resolved = lb;
+        resolved.ecotope = &rt->active.front().data.eco;
+        auto eligible = [&](PlacementFieldMode mode) {
+            return rt->program.HeightfieldFlags(mode, resolved, true, Forest::Side * Forest::Side);
+        };
+        Check(eligible(PlacementFieldMode::Combined) == 224u &&
+                  !eligible(PlacementFieldMode::Baseline) &&
+                  !eligible(PlacementFieldMode::Schedule) &&
+                  !eligible(PlacementFieldMode::DirectMask),
+              "gpu.canopy-mode-gate");
+        resolved.config.minSpacing = 1.f;
+        Check(!eligible(PlacementFieldMode::Combined), "gpu.canopy-no-constraints");
+        resolved.config.minSpacing = 0.f;
+        resolved.ecotope = &oracleData.eco;
+        Check(!eligible(PlacementFieldMode::Combined), "gpu.canopy-refuse-unmapped-mask");
+        resolved.ecotope = &rt->active.front().data.eco;
+        --resolved.config.candidatesPerTile;
+        Check(!eligible(PlacementFieldMode::Combined), "gpu.canopy-wrong-lattice");
         // Paint two exclusive species and an overlapping interior band.
         // Compare the actual single-plane GPU upload against the four-plane
         // collision query. Tile (0,0) is terrain block (1,1) in this world.
@@ -2840,6 +3165,24 @@ int main(int argc, char** argv) {
             break;
         }
         Check(cleared, "gpu.canopy-fog-repaint-clears-height");
+        // Inverting the empty mask must switch back to the interpreter.
+        // A stale specialized dispatch would emit zero trees.
+        const auto before = rt->fieldDispatches;
+        lb.program.instrs.push_back({.op = FieldOp::Invert, .a = 0});
+        lb.program.acceptIndex = 1;
+        host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, interest, 1, deps2); });
+        bool fellBack = false;
+        for (const auto& tile : rt->active) {
+            if (!tile.published)
+                continue;
+            std::vector<RenderInstance> rows;
+            uint32_t lost = 1;
+            const auto cells = lb.config.candidatesPerTile;
+            fellBack = rt->pass.DownloadTile(rm, tile.slot, rows, cells, &lost) == cells && !lost;
+            break;
+        }
+        Check(fellBack && rt->fieldFallbacks && rt->fieldDispatches == before,
+              "gpu.canopy-edit-falls-back");
         rt->Destroy(rg);
     }
 

@@ -134,7 +134,13 @@ inline float2 PlacementHeightfieldYaw(float yaw) {
 // There is no dependency on GPU append order or on the camera position.
 inline float2 CanopyXZ(uint4 id, uint index, uint side, float2 lo, float2 hi) {
     PLACE_PRECISE float2 jitter = PlacementRandom02(id, PLACEMENT_CH_POSITION);
+#if defined(__cplusplus) || defined(PLACEMENT_CANOPY_MASK)
+    // Share the rounded reciprocal. A single rounded division can move a
+    // tree across a density bin on the island's 192-cell lattice.
+    PLACE_PRECISE float2 uv = (float2(index % side, index / side) + jitter) * (1.f / float(side));
+#else
     PLACE_PRECISE float2 uv = (float2(index % side, index / side) + jitter) / float(side);
+#endif
     PLACE_PRECISE float2 position = lo + uv * (hi - lo);
     return position;
 }

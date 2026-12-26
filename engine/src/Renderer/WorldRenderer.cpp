@@ -15527,6 +15527,17 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
     // see GpuStageTimer): last retired frame's per-stage ms (1-frame
     // lag), EMA copies for the UI, and --bench accumulation for the
     // [perf] split (a stage that never ran stays invalid, not zero).
+    // A recorded pass count alone cannot show whether a field permutation
+    // reached the GPU. Report completed canopy dispatches from existing
+    // timestamps, outside the default path. Never sum overlapping durations.
+    if (m_swapchain && m_headlessPins.placementFields == PlacementFieldMode::Combined) {
+        unsigned retired = 0;
+        for (const auto& timer : m_swapchain->GetRetiredGpuTimings().passes)
+            if (timer.valid && timer.name == "PlacementCanopyMask" && timer.milliseconds > 0)
+                ++retired;
+        if (retired)
+            std::fprintf(stderr, "[PlacementFields] canopy GPU retired=%u\n", retired);
+    }
     m_stageGpuTimingsSupported =
         m_swapchain &&
         m_swapchain->GetGpuStageTimings(m_stageGpuMs, m_stageGpuValid, smvk::kGpuStageCount);

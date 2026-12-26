@@ -3586,6 +3586,24 @@ static void TestCanopyAnchor() {
         return data;
     };
     constexpr uint32_t stand = (76u << 24) | 7u;
+    // A non-power-of-two texel pitch puts cell 5499 on opposite sides
+    // of a density bin for reciprocal multiply and single-step division.
+    // The gameplay lookup must find the tree emitted by the GPU.
+    {
+        auto stripe = forest(7, stand);
+        auto& mask = stripe.eco;
+        mask.width = mask.height = 129;
+        mask.origin = stripe.domain.extentMin;
+        mask.spacing = glm::vec2(7.8125f);
+        mask.weights.resize(mask.width * mask.height);
+        for (size_t i = 0; i < mask.weights.size(); ++i)
+            mask.weights[i] = float((i % mask.width) & 1u);
+        std::vector<TreeCylinder> hits;
+        const TrunkShape shape[] = {{.3f, 10.f}};
+        QueryCanopy(stripe, {7, 0, 0}, shape, {7645, 146}, {7646, 147}, hits);
+        Check(hits.size() == 1 && hits[0].id.w[0] == 0xa03bcbfbu,
+              "canopy.anchor-reciprocal-density-boundary");
+    }
     auto left = forest(-1, stand);
     auto right = forest(0, stand);
     const CanopyAnchor sample{{0, 62, 500}, 1u, 76u, 94u, 35.f};

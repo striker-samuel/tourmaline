@@ -33,6 +33,7 @@ struct PlacementScatterPush
 
 GPU_PUSH(PlacementScatterPush, pc);
 
+#ifndef PLACEMENT_CANOPY_MASK
 // One tile-local R32F field, generated on activation only. A single
 // compute PSO covers the raster and scatter dispatches.
 [[vk::binding(2, 0)]] RWTexture2D<float> splineFields[];
@@ -62,6 +63,8 @@ void RasterBand(uint i)
     splineFields[pc.fieldImage][xy] = 1.0f - smoothstep(0.5f, 1.0f, sqrt(best) / radius);
 }
 
+#endif
+
 [numthreads(64, 1, 1)]
 void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
@@ -69,15 +72,28 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (i >= pc.candidateCount)
         return;
 
+#ifndef PLACEMENT_CANOPY_MASK
     [branch] if ((pc.flags & 1u) != 0u)
     {
         RasterBand(i);
         return;
     }
+#endif
     uint4 id = PlacementMakeStableID(pc.seedLo, pc.seedHi, pc.nodeId,
         pc.tile, 0, i);
 
     // ---- Heightfield sample (mirrors HeightfieldDomain::sample). ----
+#ifdef PLACEMENT_CANOPY_MASK
+    // Host admission proves a single remapped density plane, the 192^2
+    // canopy lattice and no spline. Preserve the native sampler arithmetic.
+    const bool canopy = true;
+    const uint flags = 0u;
+    const float tangentYaw = 0.f;
+    float2 loXZ = float2(pc.prm.Get().extMinX, pc.prm.Get().extMinZ);
+    float2 hiXZ = float2(pc.prm.Get().extMaxX, pc.prm.Get().extMaxZ);
+    float2 xz = CanopyXZ(id, i, 192u, loXZ, hiXZ);
+    float x = xz.x, z = xz.y;
+#else
     float2 j = PlacementRandom02(id, PLACEMENT_CH_POSITION);
     bool canopy = (pc.flags & 4u) != 0;
     float2 loXZ = float2(pc.prm.Get().extMinX, pc.prm.Get().extMinZ);
@@ -131,6 +147,8 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     float3 nrm = PlacementHfNormal(pc.prm.Get(), x, z);
     float3 p = float3(x, y, z);
 
+#endif
+
     // ---- THE PROGRAM + accept (PR02: the actual graph SSA). ----
     PlacementEcoMask eco;
     eco.weights = pc.prm.Get().eco;
@@ -141,6 +159,9 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     eco.oz = pc.prm.Get().ecoOZ;
     eco.sx = pc.prm.Get().ecoSX;
     eco.sz = pc.prm.Get().ecoSZ;
+#ifdef PLACEMENT_CANOPY_MASK
+    bool keep = CanopyAccept(id, PlacementSampleEcoMask(eco, 0u, x, z));
+#else
     float d = PlacementEvaluateField(pc.prm.Get().instrs,
         pc.prm.Get().instrCount, pc.prm.Get().acceptIndex,
         p, nrm, pc.seedLo, pc.seedHi, eco);
@@ -155,6 +176,7 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     bool keep = (q >= 1.0f) || (PlacementRandom01(id, PLACEMENT_CH_DENSITY) < q);
     if (canopy)
         keep = CanopyAccept(id, d);
+#endif
     // Every rejected cell also overwrites its previous tenant on slot reuse.
     if (!keep) {
         if ((pc.flags & 8u) != 0u)
@@ -162,6 +184,13 @@ void mainCS(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         return;
     }
 
+#ifdef PLACEMENT_CANOPY_MASK
+    // A surviving tree needs both the terrain height and the root grade.
+    // Rejected cells need neither. Share all subsequent canopy outputs.
+    float y = PlacementHfHeight(pc.prm.Get(), x, z);
+    float3 nrm = PlacementHfNormal(pc.prm.Get(), x, z);
+    float3 p = float3(x, y, z);
+#endif
     // ---- Prototype + transform (own channels). ----
     float rv = PlacementRandom01(id, PLACEMENT_CH_VARIANT);
     uint proto = PlacementScatterProto(rv, pc.prm.Get());

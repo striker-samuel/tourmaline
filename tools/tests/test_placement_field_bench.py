@@ -29,6 +29,31 @@ class PlacementBenchTests(unittest.TestCase):
         self.assertEqual(combined["gain_vs_head"]["bootstrap95"], [50, 50])
         self.assertEqual(report["cpu_replay"]["scheduled"]["median_ms"], 40)
 
+    def test_real_canopy(self):
+        log = "\n".join([
+            "CANOPY_WORK 64 36864 251213 32 251202 251213 255 8",
+            "CANOPY_GPU 0 999 999",
+            *(f"CANOPY_GPU {i} 0.004 0.001" for i in range(1, 201)),
+            "PASS gpu.canopy-benchmark",
+        ])
+        run = bench.parse_samples(log, canopy=True)
+        result = bench.summarize([run] * 5, canopy=True)
+        self.assertEqual(result["candidates"], 2359296)
+        self.assertEqual(result["accepted"], 251213)
+        self.assertNotIn("cpu_replay", result)
+        arm = result["scatter"]["canopy"]
+        self.assertEqual(arm["samples"], 1000)
+        self.assertAlmostEqual(arm["ns_per_candidate"], 1000 / 36864)
+        self.assertEqual(arm["gain_vs_head"]["bootstrap95"], [75, 75])
+        for old, new in (("PASS", "FAIL"), ("GPU 51", "GPU 53"), ("0.004", "inf"),
+                         ("255", "127"), (" 32 ", " 0 "), ("251202", "251214"),
+                         (" 64 ", " 63 "), (" 8\n", " 0\n"), ("0.001", "0")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                bench.parse_samples(log.replace(old, new), canopy=True)
+        changed = bench.parse_samples(log.replace("251202", "251203"), canopy=True)
+        with self.assertRaises(ValueError):
+            bench.summarize([run, changed], canopy=True)
+
     def test_preserve_previous_run(self):
         with tempfile.TemporaryDirectory() as output:
             result = Path(output) / "result.json"

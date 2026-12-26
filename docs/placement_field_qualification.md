@@ -1,5 +1,10 @@
 # Placement field qualification on Windows
 
+This report records the ordinary heightfield pilot at `c6d1b307b`. Its island
+measurements used the original canopy shader and a separate single-prototype
+control. See the [subsequent canopy qualification](placement_canopy_qualification.md)
+for the actual eight-species path, a newer HEAD and tests with volumetrics off.
+
 The production interpreter stays enabled by default. PR 453 provides CPU replay,
 a field scheduler and an opt-in single-mask pilot. The pilot has an independent
 shader module so its extra branches and arithmetic carry no shader cost on the
@@ -329,11 +334,11 @@ and p99 was 15.5111 / 15.3549 ms.
 Worst frames were 18.2235 / 18.2245 ms.
 Separate priming runs had medians of 13.6276 / 13.9590 ms.
 
-## Decision
+## Decision for the original pilot
 
 Keep the existing shader enabled. To roll back a field experiment, remove
-`TOURMALINE_PLACEMENT_FIELDS` or pin it to `baseline` and restart. A canopy
-workload cannot demonstrate a field rollout win. The island field window
+`TOURMALINE_PLACEMENT_FIELDS` or pin it to `baseline` and restart. In this revision the
+canopy used the baseline shader in both builds. The island field window
 clears the 10% scatter threshold, but p95 activation savings are unproven,
 the resident performance gate is unresolved, and the active Bistro image
 exceeds the one-level tolerance against HEAD. The results support an

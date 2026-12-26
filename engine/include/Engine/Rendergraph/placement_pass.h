@@ -438,11 +438,25 @@ struct PlacementProgramGpu {
                               bool canopy,
                               uint32_t capacity,
                               PlacementFieldBudget budget = {}) const {
-        if (mode == PlacementFieldMode::Baseline || !Valid() || canopy || layer.spline ||
+        if (mode == PlacementFieldMode::Baseline || !Valid() || layer.spline ||
             layer.domainKind != DomainKind::Heightfield ||
             layer.config.candidatesPerTile > capacity || instrCount > budget.instructions ||
             layer.prototypes.size() > 8 || !fieldPlan.Fits(budget))
             return 0;
+        // The canopy permutation keeps native placement math and the full
+        // stand, crown, tint and root outputs. It only implements the joint
+        // optimization on a single density plane. Check the resolved tile
+        // here, including after a graph or mask-channel edit.
+        if (canopy) {
+            if (mode != PlacementFieldMode::Combined || instrCount != 1 || !fieldPlan.NeedsMask() ||
+                fieldPlan.Steps()[0].op.params[0] != 0.f || !layer.ecotope ||
+                layer.ecotope->channels != 1 || layer.prototypes.empty() ||
+                layer.config.candidatesPerTile != CanopyConfig::Side * CanopyConfig::Side ||
+                layer.config.minSpacing != 0.f)
+                return 0;
+            static_assert(CanopyConfig::Side == 192);
+            return kDeferHeight | kDeferNormal | kDirectMask;
+        }
         uint32_t flags = 0;
         if (mode == PlacementFieldMode::Schedule || mode == PlacementFieldMode::Combined) {
             if (!fieldPlan.NeedsHeight())
@@ -1772,11 +1786,15 @@ struct PlacementScatterPrograms {
 
     // Load only for a requested field experiment. The original module stays
     // resident for ineligible graphs and for rollback after a layer edit.
-    bool EnsureFields(smvk::ResourceManager& ctx) {
+    bool fieldsCanopy = false;
+    bool EnsureFields(smvk::ResourceManager& ctx, bool canopy = false) {
+        if (!fieldsModule.empty() && fieldsCanopy != canopy)
+            return false;
         if (fieldsModule.empty()) {
             try {
-                fieldsModule = ctx.CreateShaderModule(readFile(kPlacementHfFieldsCsPath),
-                                                      "placementHfFieldsCS");
+                fieldsModule = ctx.CreateShaderModule(
+                    readFile(canopy ? kPlacementCanopyCsPath : kPlacementHfFieldsCsPath),
+                    canopy ? "placementCanopyMaskCS" : "placementHfFieldsCS");
             } catch (...) {
                 return false;
             }
@@ -1785,6 +1803,7 @@ struct PlacementScatterPrograms {
                 return false;
             }
         }
+        fieldsCanopy = canopy;
         smvk::Shader cs{
             .module = fieldsModule, .entryPoint = "mainCS", .stage = smvk::ShaderStage::Compute};
         fieldsProgram = {.shaders = {cs}, .shaderCount = 1};
@@ -1836,6 +1855,7 @@ struct PlacementScatterPrograms {
         pointProgram = smvk::ShaderProgram();
         fieldsProgram = smvk::ShaderProgram();
         fieldsModule = {};
+        fieldsCanopy = false;
         meshModule = {};
         hfModule = {};
         pointModule = {};
@@ -1856,9 +1876,12 @@ struct PlacementScatterPrograms {
         any |= SwapShaderModule(
             ctx, kPlacementPointTileCsPath, "placementPointTileCS", pointModule, retired);
         if (!fieldsModule.empty() &&
-            SwapShaderModule(
-                ctx, kPlacementHfFieldsCsPath, "placementHfFieldsCS", fieldsModule, retired)) {
-            EnsureFields(ctx);
+            SwapShaderModule(ctx,
+                             fieldsCanopy ? kPlacementCanopyCsPath : kPlacementHfFieldsCsPath,
+                             fieldsCanopy ? "placementCanopyMaskCS" : "placementHfFieldsCS",
+                             fieldsModule,
+                             retired)) {
+            EnsureFields(ctx, fieldsCanopy);
             any = true;
         }
         if (!any)
@@ -2701,8 +2724,9 @@ struct PlacementWorldRuntime {
             return false;
         if (!scatter.Ensure(ctx))
             return false;
-        if (!canopy && !layer->spline && fieldMode != PlacementFieldMode::Baseline &&
-            !scatter.EnsureFields(ctx))
+        if (!layer->spline && fieldMode != PlacementFieldMode::Baseline &&
+            (!canopy || fieldMode == PlacementFieldMode::Combined) &&
+            !scatter.EnsureFields(ctx, canopy))
             std::fprintf(stderr, "[Placement] field shader unavailable, using baseline\n");
         if (!cullPrograms.Ensure(ctx))
             return false;
@@ -2807,10 +2831,11 @@ struct PlacementWorldRuntime {
     void Destroy(smvk::RenderGraph& rg) {
         if (fieldDispatches || fieldFallbacks)
             std::fprintf(stderr,
-                         "[PlacementFields] dispatched=%llu fallback=%llu flags=0x%x\n",
+                         "[PlacementFields] dispatched=%llu fallback=%llu flags=0x%x canopy=%u\n",
                          static_cast<unsigned long long>(fieldDispatches),
                          static_cast<unsigned long long>(fieldFallbacks),
-                         fieldFlagsSeen);
+                         fieldFlagsSeen,
+                         unsigned(scatter.fieldsCanopy));
         fieldDispatches = fieldFallbacks = 0;
         fieldFlagsSeen = 0;
         for (auto& a : active)
@@ -3596,7 +3621,7 @@ struct PlacementWorldRuntime {
             if (hasStands)
                 push.flags |= 16u;
             const auto fieldFlags =
-                scatter.fieldsModule.empty()
+                scatter.fieldsModule.empty() || scatter.fieldsCanopy != canopy
                     ? 0u
                     : program.HeightfieldFlags(
                           fieldMode, tileLayer, canopy, pass.desc.maxInstancesPerTile, fieldBudget);
@@ -3616,7 +3641,7 @@ struct PlacementWorldRuntime {
                 uint32_t(slot),
                 {at.hf.heightsL, at.eco.weightsL, program.instrsL},
                 at.params.logical,
-                "PlacementWorldScatter");
+                canopy && fieldFlags ? "PlacementCanopyMask" : "PlacementWorldScatter");
             if (!at.field.logical.empty())
                 at.field.Hint(eval, false);
             if (!crownLogical.empty()) {
