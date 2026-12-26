@@ -339,6 +339,16 @@ void TestAssetDatabase() {
     std::string gotPath;
     Check(adb.PathForGuid(guid, gotPath) && fs::path(gotPath) == fs::path(asset.generic_string()),
           "assetdb.path.for.guid");
+    int64_t cursor = 0;
+    AssetRecord match;
+    Check(adb.FindNext("MoDeL", cursor, match) && cursor > 0 && match.guid == guid,
+          "assetdb.query.kind");
+    Check(adb.FindNext("model", cursor, match) && cursor == 0 && match.guid.empty(),
+          "assetdb.query.end");
+    Check(adb.FindNext(guid, cursor, match) && match.guid == guid, "assetdb.query.guid");
+    cursor = 0;
+    Check(adb.FindNext("%", cursor, match) && cursor == 0 && match.guid.empty(),
+          "assetdb.query.literal");
     // Move + rename (Explorer-side): stale path misses, rescan
     // re-points the row, PathForGuid heals.
     const fs::path moved = fs::path(proj) / "content/models/villain.gltf";
@@ -617,8 +627,7 @@ void TestStore() {
               "store.reset.failed-keeps-row");
         Check(store.ResetClass("texture", err), "store.reset.class");
         Check(!store.Get("texture", "models/x/tex.png", got, err), "store.reset.cleared");
-        Check(!std::filesystem::exists(pak),
-              "store.reset.pak.gone");
+        Check(!std::filesystem::exists(pak), "store.reset.pak.gone");
         std::string cerr;
         Check(db.Count(cerr) == 0, "store.reset.registry.empty");
     }

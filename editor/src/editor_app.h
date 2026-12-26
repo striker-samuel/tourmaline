@@ -600,6 +600,7 @@ class EditorApp : public tour::App {
         uint64_t topology = UINT64_MAX, transforms = 0, geometry = 0;
     };
     mutable PickBounds m_pickBounds;
+    std::optional<PickHit> PickRay(glm::vec3 origin, glm::vec3 dir) const;
     const std::vector<PickBounds::Entry>& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
@@ -2564,6 +2565,8 @@ class EditorApp : public tour::App {
     void PumpTcp();
     tcp::Result RunTcpAction(const tcp::Action& action);
     const char* TcpStroke(const tcp::Action& action);
+    tcp::Result TcpInspect(const tcp::Action& action);
+    void ToolHistory(bool redo, Tool tool);
     tour::RunConfig m_runConfig;
     // Creates the project tree when the marker is missing, then opens
     // it (an existing project dir just opens).

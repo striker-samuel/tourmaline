@@ -44,6 +44,30 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
+constexpr std::array<Text, 8>
+    strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
+constexpr std::array<Text, 14> views{"current",
+                                     "lit",
+                                     "unlit",
+                                     "matcap",
+                                     "meshlets",
+                                     "cascades",
+                                     "lods",
+                                     "colors",
+                                     "uv0",
+                                     "uv1",
+                                     "pom",
+                                     "baked",
+                                     "flat_uv0",
+                                     "flat_uv1"};
+constexpr std::array<Text, 4> histories{"focus", "tour", "scatter", "channels"};
+template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& options, T& out) {
+    auto it = std::find(options.begin(), options.end(), text);
+    if (it == options.end())
+        return false;
+    out = T(it - options.begin());
+    return true;
+}
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
     if (rest.starts_with("auth ")) {
@@ -52,7 +76,7 @@ Request control(Text rest, Text token, bool& authorized) {
     }
     if (!authorized)
         return {"v2 error denied\n", {}};
-    std::array<Text, 6> args{};
+    std::array<Text, 8> args{};
     size_t n = 0;
     for (;;) {
         auto sep = rest.find(' ');
@@ -68,32 +92,78 @@ Request control(Text rest, Text token, bool& authorized) {
         return {{}, a};
     if (n < 2 || !number(args[1], a.scene) || !a.scene)
         return {bad, {}};
-    if (n == 3 && (args[0] == "select" || args[0] == "toggle" || args[0] == "range")) {
-        if (!number(args[2], a.node) || a.node == UINT32_MAX)
-            return {bad, {}};
-        a.verb = args[0] == "toggle"  ? Verb::Toggle
-                 : args[0] == "range" ? Verb::Range
-                                      : Verb::Select;
-    } else if (n == 2 && args[0] == "clear")
-        a.verb = Verb::Clear;
-    else if (n == 2 && args[0] == "undo")
-        a.verb = Verb::Undo;
-    else if (n == 2 && args[0] == "redo")
-        a.verb = Verb::Redo;
-    else if (n == 3 && args[0] == "tool") {
-        a.verb = Verb::Tool;
-        const auto it = std::find(tools.begin(), tools.end(), args[2]);
-        if (it >= tools.end() - 1)
-            return {bad, {}};
-        a.tool = Tool(it - tools.begin());
-    } else if (n == 6 && (args[0] == "stroke" || args[0] == "paint")) {
-        a.verb = args[0] == "stroke" ? Verb::Stroke : Verb::Paint;
-        for (size_t i = 0; i < 4; ++i) {
-            auto& v = a.points[i];
-            if (!number(args[i + 2], v) || !std::isfinite(v) ||
-                (a.verb == Verb::Stroke && (v < 0 || v >= 1)))
-                return {bad, {}};
+    const auto node = [&] { return n >= 3 && number(args[2], a.node) && a.node != UINT32_MAX; };
+    const auto coords = [&](size_t first, size_t count, bool uv = false) {
+        if (n != first + count || count > a.points.size())
+            return false;
+        for (size_t i = 0; i < count; ++i) {
+            float& v = a.points[i];
+            if (!number(args[first + i], v) || !std::isfinite(v) || (uv && (v < 0 || v >= 1)))
+                return false;
         }
+        return true;
+    };
+    const auto cmd = args[0];
+    if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "transform")) {
+        if (!node())
+            return {bad, {}};
+        a.verb = cmd == "transform" ? Verb::Transform
+                 : cmd == "toggle"  ? Verb::Toggle
+                 : cmd == "range"   ? Verb::Range
+                                    : Verb::Select;
+    } else if (cmd == "translate" || cmd == "rotate" || cmd == "scale") {
+        if (!node() || !coords(3, 3))
+            return {bad, {}};
+        a.verb = cmd == "translate" ? Verb::Translate
+                 : cmd == "rotate"  ? Verb::Rotate
+                                    : Verb::Scale;
+    } else if (n == 2 && cmd == "clear") {
+        a.verb = Verb::Clear;
+    } else if ((cmd == "undo" || cmd == "redo") && (n == 2 || n == 3)) {
+        if (n == 3 && !choice(args[2], histories, a.history))
+            return {bad, {}};
+        a.verb = cmd == "undo" ? Verb::Undo : Verb::Redo;
+    } else if (n == 3 && cmd == "tool") {
+        a.verb = Verb::Tool;
+        if (!choice(args[2], tools, a.tool) || a.tool == Tool::Other)
+            return {bad, {}};
+    } else if (cmd == "stroke" || cmd == "paint") {
+        a.verb = cmd == "stroke" ? Verb::Stroke : Verb::Paint;
+        const bool typed = n != 6;
+        if (typed && (n < 3 || !choice(args[2], strokes, a.stroke)))
+            return {bad, {}};
+        const bool dab = a.stroke == Stroke::Dab;
+        if (!coords(typed ? 3 : 2, dab ? 2 : 4, a.verb == Verb::Stroke))
+            return {bad, {}};
+        if (dab) {
+            a.points[2] = a.points[0];
+            a.points[3] = a.points[1];
+        }
+    } else if (cmd == "ray" && coords(2, 2, true)) {
+        a.verb = Verb::Ray;
+    } else if (cmd == "trace" && coords(2, 6)) {
+        a.verb = Verb::Trace;
+        if (a.points[3] == 0 && a.points[4] == 0 && a.points[5] == 0)
+            return {bad, {}};
+    } else if (cmd == "region" && coords(2, 4)) {
+        a.verb = Verb::Region;
+        if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
+            a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
+            return {bad, {}};
+    } else if (cmd == "view" && (n == 2 || n == 3)) {
+        a.verb = Verb::View;
+        if (n == 3 && (!choice(args[2], views, a.view) || a.view > View::Baked))
+            return {bad, {}};
+    } else if (cmd == "asset" && n == 4) {
+        if (!number(args[2], a.cursor) || a.cursor < 0 || args[3].size() >= a.term.size() ||
+            !std::all_of(
+                args[3].begin(),
+                args[3].end(),
+                [](char c) { return c > 32 && c < 127 && c != '/' && c != '\\'; }))
+            return {bad, {}};
+        a.verb = Verb::Asset;
+        if (args[3] != "*")
+            std::copy(args[3].begin(), args[3].end(), a.term.begin());
     } else
         return {bad, {}};
     return {{}, a};
@@ -139,11 +209,84 @@ Request decode(Text line, const Sample& sample, Time now, Text token, bool& auth
         return {statusLine(sample, now), {}};
     return {"v1 error unknown_command\n", {}};
 }
+namespace {
+std::string decimal(float x) {
+    char buf[32];
+    auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), x);
+    return ec == std::errc{} ? std::string(buf, p) : "invalid";
+}
+std::string vec(Triple t) {
+    return decimal(t[0]) + "," + decimal(t[1]) + "," + decimal(t[2]);
+}
+std::string surface(Hit h) {
+    if (h.surface == Surface::Miss)
+        return "miss";
+    if (h.surface == Surface::Terrain)
+        return "terrain";
+    return (h.surface == Surface::Mesh ? "mesh:" : "bounds:") + std::to_string(h.node);
+}
+std::string field(Text text, size_t limit, bool& truncated) {
+    constexpr char digits[] = "0123456789ABCDEF";
+    std::string result;
+    for (unsigned char c : text) {
+        const bool quote = c <= 32 || c >= 127 || c == '%' || c == '=';
+        if (result.size() + (quote ? 3 : 1) > limit) {
+            truncated = true;
+            break;
+        }
+        if (quote) {
+            result += '%';
+            result += digits[c >> 4];
+            result += digits[c & 15];
+        } else
+            result += char(c);
+    }
+    return result;
+}
+} // namespace
 std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
-    return "v2 ok scene=" + std::to_string(r.scene) +
-           " selected_nodes=" + std::to_string(r.selected) +
+    std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* t = std::get_if<TransformInfo>(&r.data))
+        return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
+               " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";
+    if (auto* ray = std::get_if<RayInfo>(&r.data))
+        return prefix + " hit=" + surface(ray->hit) +
+               (ray->hit.surface == Surface::Miss
+                    ? ""
+                    : " point=" + vec(ray->point) + " distance=" + decimal(ray->distance)) +
+               "\n";
+    if (auto* region = std::get_if<RegionInfo>(&r.data)) {
+        auto line =
+            prefix + " view=" + std::string(views[size_t(region->view)]) + " grid=3x3 hits=";
+        for (size_t i = 0; i < region->samples.size(); ++i) {
+            if (i)
+                line += ',';
+            line += surface(region->samples[i]);
+        }
+        return line + "\n";
+    }
+    if (auto* v = std::get_if<ViewInfo>(&r.data)) {
+        return prefix + " view=" + std::string(views[size_t(v->view)]) +
+               " viewport=" + std::to_string(v->width) + "x" + std::to_string(v->height) +
+               " bloom=" + std::to_string(v->bloom) + " ssr=" + std::to_string(v->ssr) +
+               " dof=" + std::to_string(v->dof) + " blur=" + std::to_string(v->blur) +
+               " auto_exposure=" + std::to_string(v->autoExposure) +
+               " ao=" + std::to_string(v->ao) + " aa=" + std::to_string(v->aa) +
+               " tonemap=" + std::to_string(v->tonemap) + " ev=" + decimal(v->exposureEv) + "\n";
+    }
+    if (auto* asset = std::get_if<AssetInfo>(&r.data)) {
+        auto line = prefix + " next=" + std::to_string(asset->next);
+        if (!asset->guid[0])
+            return line + " guid=none\n";
+        bool cut = asset->truncated;
+        auto kind = field(asset->kind.data(), 24, cut);
+        auto name = field(asset->name.data(), 100, cut);
+        return line + " guid=" + asset->guid.data() + " kind=" + kind + " name=" + name +
+               " truncated=" + std::to_string(cut) + "\n";
+    }
+    return prefix + " selected_nodes=" + std::to_string(r.selected) +
            " primary=" + (r.primary == UINT32_MAX ? "none" : std::to_string(r.primary)) +
            " tool=" + std::string(tools[size_t(r.tool)]) + " tour_undo=" + std::to_string(r.undo) +
            " tour_redo=" + std::to_string(r.redo) + " heights=" + std::to_string(r.heights) +

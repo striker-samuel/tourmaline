@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace editor::tcp {
 using Clock = std::chrono::steady_clock;
@@ -25,14 +26,92 @@ struct Status {
     size_t selected = 0;
 };
 
-enum class Verb { State, Select, Toggle, Range, Clear, Tool, Stroke, Paint, Undo, Redo };
+enum class Verb {
+    State,
+    Select,
+    Toggle,
+    Range,
+    Clear,
+    Tool,
+    Stroke,
+    Paint,
+    Undo,
+    Redo,
+    Transform,
+    Translate,
+    Rotate,
+    Scale,
+    Ray,
+    Trace,
+    Region,
+    Asset,
+    View
+};
+enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
+enum class View {
+    Current,
+    Lit,
+    Unlit,
+    MatCap,
+    Meshlets,
+    Cascades,
+    Lods,
+    Colors,
+    Uv0,
+    Uv1,
+    Pom,
+    Baked,
+    FlatUv0,
+    FlatUv1
+};
+enum class History { Focus, Tour, Scatter, Channels };
 enum class Tool { Select, Sculpt, Scatter, Channels, Other };
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
     uint32_t node = UINT32_MAX;
     Tool tool = Tool::Select;
-    std::array<float, 4> points{};
+    std::array<float, 6> points{};
+    Stroke stroke = Stroke::Line;
+    View view = View::Current;
+    History history = History::Focus;
+    int64_t cursor = 0;
+    std::array<char, 65> term{};
+};
+
+using Triple = std::array<float, 3>;
+struct TransformInfo {
+    uint32_t node;
+    Triple translation, rotation, scale;
+};
+enum class Surface { Miss, Terrain, Mesh, Bounds };
+struct Hit {
+    Surface surface = Surface::Miss;
+    uint32_t node = UINT32_MAX;
+};
+struct RayInfo {
+    Hit hit;
+    Triple point{};
+    float distance = 0;
+};
+struct RegionInfo {
+    View view;
+    std::array<Hit, 9> samples{};
+};
+struct ViewInfo {
+    View view;
+    int width, height;
+    bool bloom, ssr, dof, blur, autoExposure;
+    int ao, aa;
+    uint32_t tonemap;
+    float exposureEv;
+};
+struct AssetInfo {
+    int64_t next = 0;
+    std::array<char, 33> guid{};
+    std::array<char, 25> kind{};
+    std::array<char, 101> name{};
+    bool truncated = false;
 };
 
 struct Result {
@@ -43,6 +122,7 @@ struct Result {
     size_t selected = 0, undo = 0, redo = 0;
     size_t heights = 0, stamps = 0, masks = 0;
     bool tourDirty = false;
+    std::variant<std::monostate, TransformInfo, RayInfo, RegionInfo, ViewInfo, AssetInfo> data{};
 };
 
 // One worker, one bounded action slot. Only the editor thread calls this

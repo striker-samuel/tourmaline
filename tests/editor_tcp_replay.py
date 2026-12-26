@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Optional GPU regression. Use a disposable project and a camera facing terrain."""
 import argparse
+import math
 import os
 from pathlib import Path
 import re
@@ -20,7 +21,7 @@ def verify(client, token, counts, args):
         reply = client.request("v2 " + line)
         if not reply.startswith("v2 ok "):
             raise RuntimeError(f"{line} failed with {reply}")
-        values = dict(re.findall(r"(\w+)=(\w+)", reply))
+        values = dict(pair.split("=", 1) for pair in reply.split()[2:])
         for key, value in expected.items():
             if values.get(key) != str(value):
                 raise RuntimeError(f"{line} expected {key}={value}, received {reply}")
@@ -53,6 +54,63 @@ def verify(client, token, counts, args):
             for verb, value in (("undo", before), ("redo", after), ("undo", before)):
                 expect(f"{verb} {scene}", **{field: value})
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
+
+
+    # Queries are direct, with no synthetic camera or selection manipulation.
+    settings = expect(f"view {scene}", view="matcap")
+    assert all(key in settings for key in ("viewport", "ssr", "ao", "aa", "tonemap"))
+    print("Scene settings", settings, flush=True)
+    expect(f"view {scene} unlit", view="unlit")
+    center = expect(f"ray {scene} .5 .5")
+    start = time.perf_counter()
+    region = expect(f"region {scene} .25 .25 .75 .75", view="unlit", grid="3x3")
+    hits = region["hits"].split(",")
+    assert len(hits) == 9 and hits[4] == center["hit"], (center, hits)
+    print("Region", hits, "round trip ms", round((time.perf_counter() - start)*1000, 2), flush=True)
+    expect(f"view {scene} matcap", view="matcap")
+    if args.paint:
+        x, z = args.paint[:2]
+        hit = expect(f"trace {scene} {x} 50000 {z} 0 -1 0")
+        assert hit["hit"] != "miss" and float(hit["distance"]) > 0
+        print("World trace", hit, flush=True)
+        for stroke in ("dab", "lower", "raise"):
+            expect(f"tool {scene} sculpt")
+            coords = f"{x} {z}" if stroke == "dab" else " ".join(map(str, args.paint))
+            assert int(expect(f"paint {scene} {stroke} {coords}")["heights"]) > 0
+            expect(f"undo {scene} tour", heights=0)
+        expect(f"tool {scene} select")
+    if args.nodes:
+        node = args.nodes[-1]
+        def transform():
+            return expect(f"transform {scene} {node}")
+        def check(actual, reference):
+            for attr in ("t", "r", "s"):
+                for x, y in zip(actual[attr].split(","), reference[attr].split(","), strict=True):
+                    assert math.isclose(float(x), float(y), rel_tol=1e-4, abs_tol=.001), (actual, reference)
+        original = transform()
+        for verb, attr, value in (("translate", "t", "1 2 3"), ("rotate", "r", "5 15 10"),
+                                  ("scale", "s", "1.25 1.25 1.25")):
+            edited = expect(f"{verb} {scene} {node} {value}")
+            check(edited, dict(edited, **{attr: value.replace(" ", ",")}))
+            expect(f"undo {scene} tour")
+            check(transform(), original)
+            expect(f"redo {scene} tour")
+            check(transform(), edited)
+            expect(f"undo {scene} tour")
+            check(transform(), original)
+        print("TRS and scoped history OK", flush=True)
+    if args.asset:
+        cursor = "0"
+        for _ in range(128):
+            row = expect(f"asset {scene} {cursor} {args.asset}")
+            if row["guid"] != "none":
+                assert re.fullmatch(r"[a-f0-9]{32}", row["guid"])
+                print("Registry", row, flush=True)
+                break
+            cursor = row["next"]
+            assert cursor != "0", "asset not registered"
+        else:
+            raise RuntimeError("no matching asset within scan budget")
 
 
 def run(args, prefs):
@@ -98,6 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("project_copy", type=Path)
     parser.add_argument("scene", type=Path)
     parser.add_argument("log", type=Path, help="new file for the editor log")
+    parser.add_argument("--asset", help="expected registry match for a literal term")
     parser.add_argument("--nodes", type=int, nargs=2)
     parser.add_argument("--range-end", type=int, nargs=2, metavar=("NODE", "COUNT"))
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))

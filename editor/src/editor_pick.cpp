@@ -163,6 +163,10 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     glm::vec3 origin;
     const glm::mat4 viewProj = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)].viewProj;
     const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, viewProj, origin);
+    return PickRay(origin, dir);
+}
+
+std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin, glm::vec3 dir) const {
     const glm::vec3 inv(1.0f / dir.x, 1.0f / dir.y, 1.0f / dir.z);
 
     PickHit best{};

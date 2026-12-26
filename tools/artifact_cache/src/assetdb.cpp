@@ -710,6 +710,39 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
     return true;
 }
 
+bool AssetDatabase::FindNext(const std::string& term, int64_t& cursor, AssetRecord& out) {
+    out = {};
+    if (!m_impl || !m_impl->db || cursor < 0)
+        return false;
+    try {
+        SQLite::Statement q(
+            *m_impl->db,
+            "SELECT rowid, guid, path, kind, size, mtime, "
+            "instr(lower(path),lower(?1)) OR instr(lower(kind),lower(?1)) OR guid=?1 "
+            "FROM assets WHERE rowid>?2 ORDER BY rowid LIMIT 128");
+        q.bind(1, term);
+        q.bind(2, cursor);
+        for (int i = 0; i < 128; ++i) {
+            if (!q.executeStep()) {
+                cursor = 0;
+                break;
+            }
+            cursor = q.getColumn(0).getInt64();
+            if (!q.getColumn(6).getInt())
+                continue;
+            out.guid = q.getColumn(1).getString();
+            out.path = q.getColumn(2).getString();
+            out.kind = q.getColumn(3).getString();
+            out.size = q.getColumn(4).getInt64();
+            out.mtime = q.getColumn(5).getInt64();
+            break;
+        }
+        return true;
+    } catch (const SQLite::Exception&) {
+        return false;
+    }
+}
+
 bool AssetDatabase::All(std::vector<AssetRecord>& out, std::string& err) {
     out.clear();
     if (!m_impl || !m_impl->db) {

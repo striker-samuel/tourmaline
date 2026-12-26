@@ -34,6 +34,21 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         return "not_ready";
     if (m_tool == Tool::Scatter && !m_placement.preview.ok)
         return "not_ready";
+    // Explicit sculpt operations are scoped to this transaction, just as
+    // the pen eraser overrides a tip without changing the saved preset.
+    struct RestoreOp {
+        int& op;
+        int original;
+        ~RestoreOp() {
+            op = original;
+        }
+    } restore{m_paintOp, m_paintOp};
+    if (a.stroke >= tcp::Stroke::Raise) {
+        if (m_tool != Tool::Sculpt)
+            return "wrong_tool";
+        m_paintOp = int(a.stroke) - int(tcp::Stroke::Raise);
+    }
+    const bool eraser = a.stroke == tcp::Stroke::Erase;
     const auto& p = a.points;
     const auto& field = m_world->terrainSource.hfield;
     if (a.verb == tcp::Verb::Paint) {
@@ -48,7 +63,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
             if (i && p[0] == p[2] && p[1] == p[3])
                 break;
             const auto h = smvk::terrain::SampleHeight(field, p[i], p[i + 1]);
-            m_interaction->apply(*this, {{p[i], h, p[i + 1]}, 1.f, 1.f, false});
+            m_interaction->apply(*this, {{p[i], h, p[i + 1]}, 1.f, 1.f, eraser});
         }
         FinishMapStroke();
     } else {
@@ -57,6 +72,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
             return "no_viewport";
         BrushPointerInput pointer{};
         pointer.inViewport = true;
+        pointer.eraser = eraser;
         // Preflight both contacts before starting the transaction.
         for (size_t i : {0u, 2u}) {
             glm::vec3 hit;
@@ -92,15 +108,17 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
               ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))
             return {"busy"};
     }
+    if (a.node != UINT32_MAX) {
+        if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
+            (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
+            return {"invalid_node"};
+    }
     switch (a.verb) {
     case Verb::State:
         break;
     case Verb::Select:
     case Verb::Toggle:
     case Verb::Range:
-        if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
-            (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
-            return {"invalid_node"};
         if (a.verb == Verb::Toggle)
             ToggleSelection(a.node);
         else if (a.verb == Verb::Range) {
@@ -153,11 +171,20 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             return {err};
         break;
     case Verb::Undo:
-        ModalUndo();
-        break;
     case Verb::Redo:
-        ModalRedo();
+        if (a.history == tcp::History::Focus) {
+            a.verb == Verb::Redo ? ModalRedo() : ModalUndo();
+        } else {
+            if (a.history == tcp::History::Channels && !m_ecotopes.bound(m_landscape.directory))
+                return {"not_ready"};
+            const auto target = a.history == tcp::History::Scatter    ? Tool::Scatter
+                                : a.history == tcp::History::Channels ? Tool::Channels
+                                                                      : Tool::Select;
+            ToolHistory(a.verb == Verb::Redo, target);
+        }
         break;
+    default:
+        return TcpInspect(a);
     }
     tcp::Result result;
     result.scene = m_tcpScene;

@@ -75,7 +75,57 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(action("v2 stroke 1 dab .125 .75").action->points[3] == .75f);
+    assert(action("v2 paint 1 lower -1 -2 5 6").action->stroke == Stroke::Lower);
+    assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
+    assert(action("v2 undo 1 scatter").action->history == History::Scatter);
+    assert(action("v2 redo 1 channels").action->history == History::Channels);
+    assert(action("v2 transform 1 4").action->node == 4);
+    assert(action("v2 rotate 1 4 -90 0 90").action->points[2] == 90);
+    assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
+    assert(action("v2 scale 1 4 2 2 2").action->verb == Verb::Scale);
+    assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
+    assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
+    assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
+    assert(action("v2 view 1").action->view == View::Current);
+    assert(action("v2 view 1 matcap").action->view == View::MatCap);
+    assert(action("v2 asset 1 123 snow").action->cursor == 123);
+    for (auto invalid : {"v2 view 1 foo",
+                         "v2 undo 1 all",
+                         "v2 region 1 .6 0 .4 .8",
+                         "v2 trace 1 0 0 0 0 0 0",
+                         "v2 ray 1 .5 nan",
+                         "v2 asset 2 0 ../foo",
+                         "v2 asset 1 -1 x",
+                         "v2 paint 2 dab 0 1 2 3",
+                         "v2 stroke 1 line .4 .2",
+                         "v2 paint 2 nothing 0 1 2 3",
+                         "v2 translate 1 4 0 0 inf",
+                         "v2 scale 1 4 1 2 3 4",
+                         "v2 rotate 1 1e4 0 0 2"})
+        assert(!action(invalid).action);
     assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
+    assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
+}
+
+void queries() {
+    Result r{.scene = UINT64_MAX};
+    auto& asset = r.data.emplace<AssetInfo>();
+    asset.next = INT64_MAX;
+    std::fill_n(asset.guid.data(), 32, 'a');
+    std::fill_n(asset.kind.data(), 24, 'x');
+    std::fill_n(asset.name.data(), 100, '\n');
+    const auto line = format(r);
+    assert(line.size() <= maxReply && line.find('\n') == line.size() - 1);
+    assert(line.find("name=%0A") != std::string::npos && line.ends_with(" truncated=1\n"));
+    auto& region = r.data.emplace<RegionInfo>();
+    region.view = View::Cascades;
+    region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
+    assert(format(r).size() <= maxReply);
+    r.data = RayInfo{};
+    assert(format(r).ends_with(" hit=miss\n"));
+    r.data = TransformInfo{3, {1, 2, 3}, {.5f, -3, 90}, {1, 1, 1}};
+    assert(format(r).ends_with(" node=3 t=1,2,3 r=0.5,-3,90 s=1,1,1\n"));
 }
 
 bool feed(Client& c, Bridge& b, std::string_view bytes, Time now = start) {
@@ -222,6 +272,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     protocol();
+    queries();
     framing();
     actions();
     lifetime();

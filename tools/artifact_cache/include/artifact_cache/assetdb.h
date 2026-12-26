@@ -159,6 +159,9 @@ class AssetDatabase {
     // stored path. `path` stays the STORED form (project-relative or
     // absolute) — resolve for display/opening via ResolvePath.
     bool All(std::vector<AssetRecord>& out, std::string& err);
+    // Inspect at most 128 registry entries per call, without touching files.
+    // Resume after the returned cursor, zero means end of this scan.
+    bool FindNext(const std::string& term, int64_t& cursor, AssetRecord& out);
     // Absolute path for a STORED row path ({} when the db is closed).
     // No existence requirement (the browser marks missing rows).
     std::string ResolvePath(const std::string& storedPath) const;

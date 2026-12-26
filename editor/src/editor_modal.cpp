@@ -642,48 +642,27 @@ void EditorApp::ModalToggleVisibility() {
 void EditorApp::ModalUndo() {
     if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
-    if (m_ecotopes.undo())
-        return;
-    if (m_mapSceneFocused && m_tool != Tool::Scatter) {
-        Undo();
-        return;
-    }
-    if (m_tool == Tool::Channels) {
-        if (auto* doc = m_ecotopes.bound(m_landscape.directory))
-            doc->undo();
-        return;
-    }
-    if (m_tool == Tool::Scatter) {
-        if (m_placement.undo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        return;
-    }
-    Undo();
+    if (!m_ecotopes.undo())
+        ToolHistory(false, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }
 void EditorApp::ModalRedo() {
     if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
-    if (m_ecotopes.redo())
-        return;
-    if (m_mapSceneFocused && m_tool != Tool::Scatter) {
-        Redo();
-        return;
-    }
-    if (m_tool == Tool::Channels) {
+    if (!m_ecotopes.redo())
+        ToolHistory(true, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
+}
+void EditorApp::ToolHistory(bool redo, Tool tool) {
+    if (tool == Tool::Channels) {
         if (auto* doc = m_ecotopes.bound(m_landscape.directory))
-            doc->redo();
-        return;
-    }
-    if (m_tool == Tool::Scatter) {
-        if (m_placement.redo()) {
+            redo ? doc->redo() : doc->undo();
+    } else if (tool == Tool::Scatter) {
+        if (redo ? m_placement.redo() : m_placement.undo()) {
             MarkPlacementDirty();
             AutosaveTour();
         }
-        return;
+    } else {
+        redo ? Redo() : Undo();
     }
-    Redo();
 }
 void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();

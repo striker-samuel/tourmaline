@@ -50,16 +50,31 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
-    for name in ("select", "toggle", "range", "clear", "tool", "stroke", "paint", "undo", "redo"):
+    nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
+    counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "region": 4}
+    for name in (*nodes, "clear", "tool", "stroke", "paint", "undo", "redo", "view", "asset",
+                 "ray", "trace", "region"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
-        if name in ("select", "toggle", "range"):
+        if name in nodes:
             cmd.add_argument("node", type=int)
+        if name in counts:
+            cmd.add_argument("points", type=float, nargs=counts[name])
         elif name == "tool":
-            cmd.add_argument("tool", choices=("select", "sculpt", "scatter", "channels"))
+            cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
-            cmd.add_argument("points", type=float, nargs=4,
+            cmd.add_argument("--type", dest="mode", choices=("line", "dab", "erase", "raise",
+                             "lower", "flatten", "smooth", "rake"), default="line")
+            cmd.add_argument("points", type=float, nargs="+",
                              help="start and end in normalized viewport UV or map XZ metres")
+        elif name in ("undo", "redo"):
+            cmd.add_argument("mode", nargs="?", choices=("focus", "tour", "scatter", "channels"))
+        elif name == "view":
+            cmd.add_argument("mode", nargs="?", choices=("lit", "unlit", "matcap", "meshlets",
+                             "cascades", "lods", "colors", "uv0", "uv1", "pom", "baked"))
+        elif name == "asset":
+            cmd.add_argument("term", help="literal term or * for all")
+            cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
     try:
         with Client(args.port) as client:
@@ -72,8 +87,15 @@ def main():
                     fields.append(str(args.scene))
                 if hasattr(args, "node"):
                     fields.append(str(args.node))
-                if hasattr(args, "tool"):
-                    fields.append(args.tool)
+                if getattr(args, "mode", None):
+                    fields.append(args.mode)
+                if args.command == "asset":
+                    if not re.fullmatch(r"[!-~]{1,64}", args.term):
+                        parser.error("use a single ASCII search token")
+                    fields.extend((str(args.cursor), args.term))
+                if args.command in ("stroke", "paint"):
+                    if len(args.points) != (2 if args.mode == "dab" else 4):
+                        parser.error("dab requires two coordinates, other strokes require four")
                 if hasattr(args, "points"):
                     fields.extend(map(str, args.points))
                 reply = client.request(" ".join(fields))

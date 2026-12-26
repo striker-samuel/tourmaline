@@ -69,6 +69,43 @@ live editor slots and can change on structural edits.
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
 
+### Typed strokes and direct queries
+
+Insert a stroke type after the scene generation, for example
+`v2 paint 3 lower -415 -8801 -375 -8801`. The CLI uses
+`python tools/editor_tcp.py 49321 paint 3 --type lower -415 -8801 -375 -8801`.
+The default `line` delegates spacing to the brush. `dab` takes just one
+coordinate pair. `erase` applies the pen eraser behavior. Sculpt also
+accepts `raise`, `lower`, `flatten`, `smooth` and `rake` as one-stroke
+overrides without changing the preset.
+
+| v2 command | Behavior |
+| --- | --- |
+| `transform S N` | Read local translation, Euler angles in degrees and scale. |
+| `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
+| `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
+| `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
+| `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
+| `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
+| `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
+| `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
+| `asset S CURSOR TERM` | Scan up to 128 project registry rows for one literal path or kind substring or exact GUID. Use a single printable ASCII token of up to 64 bytes or `*` for all. |
+
+Ray results use `terrain`, `mesh:N`, `bounds:N` or `miss`. These CPU tests
+combine the editable heightfield with visible static mesh picks. A mesh
+without retained geometry uses its bounds. The samples do not test texture
+alpha, procedural GPU vegetation or the final depth buffer. Thin objects
+can fall between rays. Use `region` for orientation and individual rays for
+precise targeting.
+
+Start asset searches at cursor zero. Repeat with the returned `next` while
+nonzero, including when a scan returns `guid=none`. Use the GUID for identity.
+The kind and basename are percent-encoded display labels. Check `truncated`
+before using a label. Restart scans after registry changes. The CLI takes
+the term first and an optional `--cursor`. No request runs a disk rescan.
+
+### Scheduling
+
 Actions run on the editor thread at a frame boundary. Only one request
 can occupy the action slot. `busy` can also mean an active gesture,
 dialog or text field. Wait for channel loading after `not_ready`. Recheck
@@ -90,10 +127,10 @@ in the actual editor, use a fresh project copy with reachable terrain and a
 scatter domain, a fresh log filename and the shared pipeline cache.
 
 ```sh
-python tests/editor_tcp_replay.py <Editor> <project-copy> <scene.tour> <new-log> --nodes 55 56 --range-end 60 3 --paint -415 -8801 -375 -8801
+python tests/editor_tcp_replay.py <Editor> <project-copy> <scene.tour> <new-log> --nodes 55 56 --range-end 60 3 --paint -415 -8801 -375 -8801 --asset Trees_Octahedral
 ```
 
-Replace the example node IDs, expected range size and map coordinates for
+Replace the example nodes, expected range size, asset term and map coordinates for
 your scene or omit those checks. The hidden run uses private preferences,
 discards on exit and first injects brush pointer input. It then repeats
 the gestures through a real authenticated socket on the same document.

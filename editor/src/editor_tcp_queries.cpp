@@ -1,0 +1,234 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#include "editor_app.h"
+#include "editor_transform_trs.h"
+#include <Engine/Renderer/mesh.h>
+#include <algorithm>
+#include <cmath>
+
+namespace editor {
+namespace {
+tcp::Triple xyz(glm::vec3 v) {
+    return {v.x, v.y, v.z};
+}
+
+tcp::View viewName(ViewMode mode) {
+    using tcp::View;
+    switch (mode) {
+    case ViewMode::Lit:
+        return View::Lit;
+    case ViewMode::Unlit:
+        return View::Unlit;
+    case ViewMode::MatCap:
+        return View::MatCap;
+    case ViewMode::Meshlets:
+        return View::Meshlets;
+    case ViewMode::Cascades:
+        return View::Cascades;
+    case ViewMode::Lods:
+        return View::Lods;
+    case ViewMode::VertexColors:
+        return View::Colors;
+    case ViewMode::Uv0:
+        return View::Uv0;
+    case ViewMode::Uv1:
+        return View::Uv1;
+    case ViewMode::Pom:
+        return View::Pom;
+    case ViewMode::Baked:
+        return View::Baked;
+    case ViewMode::FlatUv0:
+        return View::FlatUv0;
+    case ViewMode::FlatUv1:
+        return View::FlatUv1;
+    }
+    return View::Current;
+}
+
+template <size_t N> bool copyLabel(std::array<char, N>& dst, std::string_view text) {
+    const auto count = std::min(text.size(), N - 1);
+    std::copy_n(text.begin(), count, dst.begin());
+    dst[count] = 0;
+    return count < text.size();
+}
+} // namespace
+
+// Queries run at the same document boundary as edits. Only owned, bounded
+// values go back to the socket worker, never a world pointer or asset path.
+tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
+    using tcp::Verb;
+    using tcp::View;
+    const auto& p = a.points;
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    if (a.verb == Verb::Asset) {
+        smvk::cache::AssetRecord record;
+        auto& info = result.data.emplace<tcp::AssetInfo>();
+        info.next = a.cursor;
+        if (!m_assetDb.FindNext(a.term.data(), info.next, record))
+            return {"registry_unavailable"};
+        if (!record.guid.empty()) {
+            if (!smvk::cache::IsValidAssetGuid(record.guid))
+                return {"invalid_asset"};
+            copyLabel(info.guid, record.guid);
+            info.truncated = copyLabel(info.kind, record.kind);
+            const auto leaf = record.path.find_last_of("/\\");
+            info.truncated |= copyLabel(
+                info.name,
+                std::string_view(record.path).substr(leaf == std::string::npos ? 0 : leaf + 1));
+        }
+        return result;
+    }
+    if (a.verb == Verb::Transform || a.verb == Verb::Translate || a.verb == Verb::Rotate ||
+        a.verb == Verb::Scale) {
+        const auto& scene = m_world->m_hierarchy;
+        glm::vec3 t, r, s;
+        ReadLocalTRS(a.node, t, r, s);
+        if (a.verb != Verb::Transform) {
+            const glm::vec3 value{p[0], p[1], p[2]};
+            EditCmd cmd{};
+            cmd.node = a.node;
+            cmd.beforeMat = scene.localTransform[a.node];
+            cmd.afterVec = value;
+            if (a.verb == Verb::Translate) {
+                t = value;
+                cmd.verb = EditVerb::Translate;
+            } else if (a.verb == Verb::Rotate) {
+                r = value;
+                cmd.verb = EditVerb::Rotate;
+            } else {
+                if (glm::any(glm::lessThan(glm::abs(value), glm::vec3(1e-6f))))
+                    return {"singular_scale"};
+                s = value;
+                cmd.verb = EditVerb::Scale;
+            }
+            if (!transform::Finite(t) || !transform::Finite(r) || !transform::Finite(s) ||
+                !transform::Finite(LocalMatrixFromTRS(t, r, s)))
+                return {"invalid_transform"};
+            Do(std::move(cmd));
+            ReadLocalTRS(a.node, t, r, s);
+        }
+        result.data = tcp::TransformInfo{a.node, xyz(t), xyz(r), xyz(s)};
+        return result;
+    }
+    const auto& vp = m_viewports[0];
+    const auto& rect = vp.rect;
+    if (a.verb == Verb::View) {
+        // Most keyboard commands address the hovered view. Script coordinates
+        // always refer to the primary view, without changing user focus.
+        struct Restore {
+            int& active;
+            int saved;
+            ~Restore() {
+                active = saved;
+            }
+        } restore{m_activeVp, m_activeVp};
+        m_activeVp = 0;
+        switch (a.view) {
+        case View::Current:
+            break;
+        case View::Lit:
+            ModalViewLit();
+            break;
+        case View::Baked:
+            ModalViewBaked();
+            break;
+        case View::Unlit:
+            ModalViewUnlit();
+            break;
+        case View::MatCap:
+            ModalViewMatCap();
+            break;
+        case View::Meshlets:
+            ModalViewMeshlets();
+            break;
+        case View::Cascades:
+            ModalViewCascades();
+            break;
+        case View::Lods:
+            ModalViewLods();
+            break;
+        case View::Colors:
+            ModalViewVertexColors();
+            break;
+        case View::Uv0:
+            ModalViewUv0();
+            break;
+        case View::Uv1:
+            ModalViewLmUv();
+            break;
+        case View::Pom:
+            ModalViewPom();
+            break;
+        default:
+            return {"invalid_view"};
+        }
+        const auto& look = RenderLook();
+        result.data = tcp::ViewInfo{viewName(vp.viewMode),
+                                    int(rect.w),
+                                    int(rect.h),
+                                    look.bloomEnabled,
+                                    look.ssrEnabled,
+                                    look.dofEnabled,
+                                    look.motionBlurEnabled,
+                                    look.autoExposure,
+                                    look.aoMode,
+                                    look.aaMode,
+                                    look.tonemapMode,
+                                    look.exposureEvBias};
+        return result;
+    }
+
+    const auto trace = [&](glm::vec3 origin, glm::vec3 dir) {
+        tcp::RayInfo ray;
+        const auto mesh = PickRay(origin, dir);
+        glm::vec3 point;
+        if (m_landscape.loaded() &&
+            SceneTerrain::intersect(
+                m_world->terrainSource.hfield, origin, dir, mesh ? mesh->t : FLT_MAX, point)) {
+            ray.hit.surface = tcp::Surface::Terrain;
+            ray.point = xyz(point);
+            ray.distance = glm::distance(origin, point);
+        } else if (mesh) {
+            auto* up = NodeMeshUpload(mesh->node);
+            ray.hit = {up && !up->vertices.empty() ? tcp::Surface::Mesh : tcp::Surface::Bounds,
+                       mesh->node};
+            ray.point = xyz(origin + dir * mesh->t);
+            ray.distance = mesh->t;
+        }
+        return ray;
+    };
+    if (a.verb == Verb::Trace) {
+        glm::vec3 origin{p[0], p[1], p[2]}, dir{p[3], p[4], p[5]};
+        const auto length = glm::length(dir);
+        if (!std::isfinite(length) || length < 1.e-10f || !std::isfinite(glm::length(origin)))
+            return {"invalid_ray"};
+        result.data = trace(origin, dir / length);
+        return result;
+    }
+    if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || vp.viewMode == ViewMode::FlatUv0 ||
+        vp.viewMode == ViewMode::FlatUv1)
+        return {"no_viewport"};
+    const smvk::Extent2D extent{uint32_t(rect.w), uint32_t(rect.h)};
+    const auto screen = [&](float u, float v) {
+        glm::vec3 origin;
+        const auto dir = MouseRay(u * rect.w, v * rect.h, extent, vp.viewProj, origin);
+        if (!transform::Finite(origin) || !transform::Finite(dir))
+            return tcp::RayInfo{};
+        return trace(origin, dir);
+    };
+    if (a.verb == Verb::Ray) {
+        result.data = screen(p[0], p[1]);
+    } else if (a.verb == Verb::Region) {
+        auto& info = result.data.emplace<tcp::RegionInfo>();
+        info.view = viewName(vp.viewMode);
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 3; ++x)
+                info.samples[3 * y + x] = screen(std::lerp(p[0], p[2], (x + .5f) / 3),
+                                                 std::lerp(p[1], p[3], (y + .5f) / 3))
+                                              .hit;
+    } else
+        return {"bad_request"};
+    return result;
+}
+} // namespace editor
