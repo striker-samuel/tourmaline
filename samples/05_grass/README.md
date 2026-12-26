@@ -58,13 +58,10 @@ full-radius coverage.
 `InvalidateGpuPlacementTerrain()` increments the terrain dependency
 revision on edits.
 
-The integration is intentionally feature-off until configured, and
-the stock GfxFilter and GPU-scene diagnostic paths are unchanged.
-The new Main renderer consumption is diagnostic-unlit only. Its visible scratch
-is separated by frame in flight. Complete
-lit-material binding, motion-vector/prepass/shadow submissions,
-authoritative double-world camera transforms, GPU-scene LOD
-transitions and streaming budgets remain future work.
+This sample drives the unlit draw directly. WorldRenderer also supports
+textured placement with a surface material, depth and directional shadow
+passes, and batched canopy drawing. See [GPU placement in App](../../docs/gpu_placement.md)
+for pak inputs, runtime registration, field modes and fallback diagnostics.
 
 ## Validation before treating it as a benchmark
 
