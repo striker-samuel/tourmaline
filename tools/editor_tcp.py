@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Query or control a running, explicitly enabled Tourmaline Editor over loopback."""
+import argparse
+import os
+import re
+import socket
+import sys
+
+
+class Client:
+    """One local session. An interrupted edit is never automatically retried."""
+
+    def __init__(self, port, timeout=7):
+        if not 1 <= port <= 65535:
+            raise ValueError("use the bound port from the editor launch")
+        self.socket = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        self.stream = self.socket.makefile("rb")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.close()
+        self.socket.close()
+
+    def request(self, line):
+        if not re.fullmatch(r"[ -~]{1,128}", line):
+            raise ValueError("expected one printable ASCII request of up to 128 bytes")
+        self.socket.sendall(line.encode("ascii") + b"\n")
+        data = self.stream.readline(257)
+        if len(data) > 256 or not data.endswith(b"\n"):
+            raise OSError("missing or oversized editor reply")
+        reply = data[:-1].decode("ascii")
+        if not reply.startswith((line[:2] + " ok ", "v1 error ", "v2 error ")):
+            raise OSError("unexpected editor reply")
+        return reply
+
+    def authenticate(self, token):
+        if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
+            raise ValueError("set TOURMALINE_EDITOR_TCP_TOKEN to the session key")
+        if self.request("v2 auth " + token) != "v2 ok authenticated":
+            raise PermissionError("actions disabled or authentication failed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", type=int)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("ping", "status", "state"):
+        sub.add_parser(name)
+    for name in ("select", "toggle", "range", "clear", "tool", "stroke", "paint", "undo", "redo"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("scene", type=int, help="scene generation reported by state")
+        if name in ("select", "toggle", "range"):
+            cmd.add_argument("node", type=int)
+        elif name == "tool":
+            cmd.add_argument("tool", choices=("select", "sculpt", "scatter", "channels"))
+        elif name in ("stroke", "paint"):
+            cmd.add_argument("points", type=float, nargs=4,
+                             help="start and end in normalized viewport UV or map XZ metres")
+    args = parser.parse_args()
+    try:
+        with Client(args.port) as client:
+            if args.command in ("ping", "status"):
+                reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
+            else:
+                client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                fields = ["v2", args.command]
+                if args.command != "state":
+                    fields.append(str(args.scene))
+                if hasattr(args, "node"):
+                    fields.append(str(args.node))
+                if hasattr(args, "tool"):
+                    fields.append(args.tool)
+                if hasattr(args, "points"):
+                    fields.extend(map(str, args.points))
+                reply = client.request(" ".join(fields))
+            print(reply)
+            return int(" error " in reply)
+    except (OSError, ValueError) as exc:
+        print(f"editor_tcp: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

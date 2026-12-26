@@ -1,0 +1,182 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#include "editor_app.h"
+#include <algorithm>
+
+namespace editor {
+void EditorApp::PumpTcp() {
+    if (m_tcp.failed()) {
+        m_tcp.stop();
+        m_tcpConfig.port.reset();
+        Log("Editor TCP worker stopped unexpectedly.");
+        return;
+    }
+    std::optional<tcp::Result> result;
+    if (const auto action = m_tcp.take()) {
+        try {
+            result = RunTcpAction(*action);
+        } catch (const std::exception& e) {
+            if (m_interaction)
+                CancelGesture();
+            Log(std::string("Editor TCP action failed: ") + e.what());
+            result = tcp::Result{"action_failed"};
+        }
+    }
+    m_tcp.publish({m_tourDirty, m_selection.size()}, result);
+}
+
+// One complete transaction per request. Never leave a mouse button or
+// brush held across requests, even if the client vanishes.
+const char* EditorApp::TcpStroke(const tcp::Action& a) {
+    if (!BrushActive() || !BrushOnLandscape())
+        return "no_brush";
+    if (m_tool == Tool::Channels && !m_ecotopes.bound(m_landscape.directory))
+        return "not_ready";
+    if (m_tool == Tool::Scatter && !m_placement.preview.ok)
+        return "not_ready";
+    const auto& p = a.points;
+    const auto& field = m_world->terrainSource.hfield;
+    if (a.verb == tcp::Verb::Paint) {
+        const auto& m = field.meta;
+        for (size_t i : {0u, 2u})
+            if (p[i] < m.originX || p[i] > m.originX + m.worldSize || p[i + 1] < m.originZ ||
+                p[i + 1] > m.originZ + m.worldSize)
+                return "outside_map";
+        BeginBrush(m_tool, UINT32_MAX);
+        m_mapPainting = true;
+        for (size_t i : {0u, 2u}) {
+            if (i && p[0] == p[2] && p[1] == p[3])
+                break;
+            const auto h = smvk::terrain::SampleHeight(field, p[i], p[i + 1]);
+            m_interaction->apply(*this, {{p[i], h, p[i + 1]}, 1.f, 1.f, false});
+        }
+        FinishMapStroke();
+    } else {
+        const auto& rect = m_viewports[0].rect;
+        if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1)
+            return "no_viewport";
+        BrushPointerInput pointer{};
+        pointer.inViewport = true;
+        // Preflight both contacts before starting the transaction.
+        for (size_t i : {0u, 2u}) {
+            glm::vec3 hit;
+            if (!BrushHit(0, p[i] * rect.w, p[i + 1] * rect.h, hit))
+                return "miss";
+        }
+        for (size_t i : {0u, 2u}) {
+            pointer.x = p[i] * rect.w;
+            pointer.y = p[i + 1] * rect.h;
+            pointer.screenX = rect.x + pointer.x;
+            pointer.screenY = rect.y + pointer.y;
+            pointer.pressed = pointer.held = i == 0;
+            pointer.released = i != 0;
+            ApplyBrushInput(pointer, true);
+        }
+    }
+    return nullptr;
+}
+
+tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
+    using tcp::Verb;
+    if (!m_world || m_replayingTour || m_replay.cycles)
+        return {"not_ready"};
+    if (a.verb != Verb::State) {
+        if (a.scene != m_tcpScene)
+            return {"stale_scene"};
+        const auto* doc = m_ecotopes.bound(m_landscape.directory);
+        if (m_dialogUp || m_gameSession.Active() || m_pending.active || m_gizmoDragging ||
+            m_transposeDrag || m_volumeBrushStage || m_volumeBrushDragging || m_vpBoxDragging ||
+            m_mapPainting || m_brushPressed || m_interaction || (doc && doc->drawing()) ||
+            (m_imgui &&
+             (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown() ||
+              ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))
+            return {"busy"};
+    }
+    switch (a.verb) {
+    case Verb::State:
+        break;
+    case Verb::Select:
+    case Verb::Toggle:
+    case Verb::Range:
+        if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
+            (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
+            return {"invalid_node"};
+        if (a.verb == Verb::Toggle)
+            ToggleSelection(a.node);
+        else if (a.verb == Verb::Range) {
+            if (!m_showOutlinerPanel)
+                return {"not_visible"};
+            // A topology edit can invalidate last frame's visible order.
+            m_outliner.update(m_world->m_hierarchy,
+                              m_world->gpuSceneTopologyRevision,
+                              m_deletedNodes,
+                              m_disabledRefRoots,
+                              m_filterBuf,
+                              m_revealNode);
+            const auto& order = m_outliner.order;
+            if (m_outliner.searching() ||
+                std::find(order.begin(), order.end(), a.node) == order.end() ||
+                std::find(order.begin(), order.end(), m_selected) == order.end())
+                return {"not_visible"};
+            SelectRange(a.node);
+        } else
+            SetSelection(a.node);
+        m_revealNode = m_selected;
+        break;
+    case Verb::Clear:
+        ClearSelection();
+        m_revealNode = UINT32_MAX;
+        break;
+    case Verb::Tool:
+        if (a.tool != tcp::Tool::Select && !m_landscape.loaded())
+            return {"no_terrain"};
+        switch (a.tool) {
+        case tcp::Tool::Select:
+            ActivateTool(Tool::Select);
+            break;
+        case tcp::Tool::Sculpt:
+            ActivateTool(Tool::Sculpt);
+            break;
+        case tcp::Tool::Scatter:
+            ActivateTool(Tool::Scatter);
+            break;
+        case tcp::Tool::Channels:
+            ActivateTool(Tool::Channels);
+            break;
+        default:
+            return {"unknown_tool"};
+        }
+        break;
+    case Verb::Stroke:
+    case Verb::Paint:
+        if (const auto* err = TcpStroke(a))
+            return {err};
+        break;
+    case Verb::Undo:
+        ModalUndo();
+        break;
+    case Verb::Redo:
+        ModalRedo();
+        break;
+    }
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    result.selected = m_selection.size();
+    result.primary = m_selected;
+    result.tool = m_tool == Tool::Select     ? tcp::Tool::Select
+                  : m_tool == Tool::Sculpt   ? tcp::Tool::Sculpt
+                  : m_tool == Tool::Scatter  ? tcp::Tool::Scatter
+                  : m_tool == Tool::Channels ? tcp::Tool::Channels
+                                             : tcp::Tool::Other;
+    result.undo = UndoDepth();
+    result.redo = RedoDepth();
+    result.heights = m_landscape.edited.size();
+    if (const auto it = m_placement.paintStamps.find(m_placement.active);
+        it != m_placement.paintStamps.end())
+        result.stamps = it->second.size();
+    if (const auto* doc = m_ecotopes.bound(m_landscape.directory))
+        result.masks = doc->dirtyCount();
+    result.tourDirty = m_tourDirty;
+    return result;
+}
+} // namespace editor

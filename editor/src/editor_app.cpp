@@ -429,11 +429,24 @@ bool EditorApp::Initialize() {
         }
     }
 
+    if (m_tcpConfig.port) {
+        std::string error;
+        if (!m_tcp.start(m_tcpConfig, error)) {
+            std::cerr << "Editor TCP startup failed: " << error << "\n";
+            m_discardOnExit = true;
+            return false;
+        }
+        std::fill(m_tcpConfig.token.begin(), m_tcpConfig.token.end(), '\0');
+        m_tcpConfig.token.clear();
+        std::fprintf(stderr, "TOURMALINE_EDITOR_TCP v1 127.0.0.1 %u\n", unsigned(m_tcp.port()));
+        std::fflush(stderr);
+    }
     Log("Tourmaline Editor ready. File > Open scene... to load a scene.");
     return true;
 }
 
 void EditorApp::Shutdown() {
+    m_tcp.stop();
     StopGamePlay(); // game state dies before authored scene
     EndBrush(m_discardOnExit ? tour::brush::StrokeEnd::Cancel : tour::brush::StrokeEnd::Commit);
     // Flush the working tour to the project .tour on exit (per-edit
@@ -693,6 +706,7 @@ void EditorApp::CloseScene() {
         SaveTour();
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
+    ++m_tcpScene;
     m_world.reset();
     // The material-page thumbnails' bindings reference the cluster's
     // texture views — the pool dies with the world (see TextureThumb).
@@ -853,6 +867,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // the prefab boundary applies unsaved source poses to the new world.
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
+    ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
     tour::WorldPage& cluster = m_world->LoadPage(*m_context);
     // CPU geometry mirror (the editor's picking/UV/placement source):
@@ -2289,6 +2304,8 @@ void EditorApp::DrawFrame() {
         PollCookProcess();
         PollBakeProcess();
     }
+    if (m_tcpConfig.port)
+        PumpTcp();
 }
 
 void EditorApp::Log(const std::string& s) {

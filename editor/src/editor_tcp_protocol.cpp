@@ -145,8 +145,8 @@ std::string format(const Result& r) {
     return "v2 ok scene=" + std::to_string(r.scene) +
            " selected_nodes=" + std::to_string(r.selected) +
            " primary=" + (r.primary == UINT32_MAX ? "none" : std::to_string(r.primary)) +
-           " tool=" + std::string(tools[size_t(r.tool)]) + " undo=" + std::to_string(r.undo) +
-           " redo=" + std::to_string(r.redo) + " heights=" + std::to_string(r.heights) +
+           " tool=" + std::string(tools[size_t(r.tool)]) + " tour_undo=" + std::to_string(r.undo) +
+           " tour_redo=" + std::to_string(r.redo) + " heights=" + std::to_string(r.heights) +
            " stamps=" + std::to_string(r.stamps) + " masks=" + std::to_string(r.masks) +
            " tour_dirty=" + std::to_string(r.tourDirty) + "\n";
 }

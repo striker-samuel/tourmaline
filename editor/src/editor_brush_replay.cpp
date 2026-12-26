@@ -5,6 +5,7 @@
 #include "editor_brush_trace.h"
 
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +16,14 @@ namespace editor {
 bool EditorApp::ConfigureBrushReplay(const char* text) {
     if (!text || !*text)
         return true;
+    // "tcp" runs the pointer test first, then gives the authenticated
+    // test client the remaining hidden frames on the same document.
+    m_replay.tcpFollowup = std::string_view(text) == "tcp";
+    if (m_replay.tcpFollowup) {
+        if (m_tcpConfig.token.empty())
+            return false;
+        text = "1";
+    }
     const auto* end = text + std::strlen(text);
     int n = 0;
     const auto parsed = std::from_chars(text, end, n);
@@ -52,6 +61,13 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
     constexpr const char* names[] = {"sculpt", "scatter", "channels"};
     if (m_replay.step == 3) {
         m_replay.passed = m_replay.failures == 0;
+        if (m_replay.passed && m_replay.tcpFollowup) {
+            ActivateTool(Tool::Select);
+            m_replay.cycles = 0;
+            std::fprintf(stderr, "[BrushReplay] PASS ready for TCP\n");
+            std::fflush(stderr);
+            return true;
+        }
         return stop(m_replay.passed ? "PASS" : "FAILED");
     }
     auto& run = m_replay;
@@ -93,17 +109,20 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
     const int cycle = (tick - 20) / 70;
     if (i == 0)
         run.before = count();
-    if (i <= 24) {
+    // TCP strokes use the two endpoints. The active brush owns spacing.
+    const int last = run.tcpFollowup ? 1 : 24;
+    if (i <= last) {
         const auto& rect = m_viewports[0].rect;
-        const float u = i / 24.f;
-        pointer.x = (.3f + .4f * u) * rect.w;
-        pointer.y = (.51f + .025f * (cycle % 4) + .08f * u) * rect.h;
+        const float u = float(i) / last;
+        const float offset = .025f * (cycle % 4);
+        pointer.x = std::lerp(.3f, .7f, u) * rect.w;
+        pointer.y = (offset + std::lerp(.51f, .59f, u)) * rect.h;
         pointer.screenX = rect.x + pointer.x;
         pointer.screenY = rect.y + pointer.y;
         pointer.inViewport = true;
         pointer.pressed = i == 0;
-        pointer.held = i < 24;
-        pointer.released = i == 24;
+        pointer.held = i < last;
+        pointer.released = i == last;
     }
     if (i == 32 || i == 48) {
         if (i == 32)

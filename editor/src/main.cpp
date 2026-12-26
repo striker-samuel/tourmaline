@@ -370,7 +370,11 @@ void PrintUsage(const char* prog) {
     std::cout
         << "Usage: " << (prog ? prog : "Editor")
         << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-           " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]\n"
+           " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]"
+           " [--editor-tcp PORT [--editor-tcp-actions]]\n"
+        << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
+        << "  --editor-tcp-actions requires TOURMALINE_EDITOR_TCP_TOKEN (64 lowercase hex "
+           "digits).\n"
         << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
         << "  --unlit starts the primary viewport in fast editing mode (F2).\n"
         << "  --display selects a connected display by number, starting at 1.\n"
@@ -449,6 +453,8 @@ int main(int argc, const char* argv[]) {
     const char* scenePath = nullptr;
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
+    editor::tcp::Config tcp;
+    bool tcpActions = false;
     bool strict = false;
     bool fullscreen = false, unlit = false;
     std::optional<tour::TerrainMatCap::Finish> matCap;
@@ -479,6 +485,15 @@ int main(int argc, const char* argv[]) {
             outPak = argv[++i];
         } else if (std::strncmp(a, "--out-pak=", 10) == 0) {
             outPak = a + 10;
+        } else if (std::strcmp(a, "--editor-tcp") == 0 ||
+                   std::strncmp(a, "--editor-tcp=", 13) == 0) {
+            const char* port = a[12] == '=' ? a + 13 : (i + 1 < argc ? argv[++i] : "");
+            if (!tcp.parsePort(port)) {
+                PrintUsage(argv[0]);
+                return EXIT_FAILURE;
+            }
+        } else if (std::strcmp(a, "--editor-tcp-actions") == 0 && !tcpActions) {
+            tcpActions = true;
         } else if (std::strcmp(a, "--unlit") == 0) {
             unlit = true;
             matCap.reset();
@@ -525,7 +540,20 @@ int main(int argc, const char* argv[]) {
     // never picks a project itself — the launcher (EditorLauncher.exe)
     // owns selection (recents + New/Browse) and spawns this exe with
     // --project. The old in-editor blocking modal is gone with the flow.
-    if (!projectDir) {
+    if (tcpActions) {
+        const auto* key = std::getenv("TOURMALINE_EDITOR_TCP_TOKEN");
+        if (!key || !tcp.setToken(key)) {
+            PrintUsage(argv[0]);
+            return EXIT_FAILURE;
+        }
+        // Child processes launched from Editor must not inherit the control key.
+#ifdef _WIN32
+        _putenv_s("TOURMALINE_EDITOR_TCP_TOKEN", "");
+#else
+        unsetenv("TOURMALINE_EDITOR_TCP_TOKEN");
+#endif
+    }
+    if (!projectDir || !*projectDir) {
         std::cerr << "Editor: no project (--project <dir> required; the "
                      "EditorLauncher picks one)\n";
         PrintUsage(argv[0]);
@@ -576,12 +604,14 @@ int main(int argc, const char* argv[]) {
     }
 
     editor::EditorApp app;
+    app.ConfigureTcp(std::move(tcp));
     if (unlit || matCap)
         app.StartEditingView(matCap);
     app.SetFullscreen(fullscreen);
     app.SetStartupDisplay(display);
     if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {
-        std::cerr << "Brush replay requires 1..1000 cycles and TOURMALINE_EDITOR_PREFS_DIR.\n";
+        std::cerr << "Brush replay requires TOURMALINE_EDITOR_PREFS_DIR and 1..1000 cycles "
+                     "or 'tcp' with authenticated editor actions.\n";
         return EXIT_FAILURE;
     }
 #ifdef _WIN32

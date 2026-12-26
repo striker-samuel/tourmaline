@@ -6,6 +6,7 @@
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
 #include "editor_outliner.h"
+#include "editor_tcp.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
@@ -407,6 +408,9 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    void ConfigureTcp(tcp::Config config) {
+        m_tcpConfig = std::move(config);
+    }
     bool ConfigureBrushReplay(const char* count);
     bool BrushReplaySucceeded() const {
         return !m_replay.cycles || m_replay.passed;
@@ -666,7 +670,7 @@ class EditorApp : public tour::App {
     bool ReplayBrush(BrushPointerInput& pointer);
     struct {
         int cycles{}, step{}, tick{}, wait{}, failures{};
-        bool passed{};
+        bool passed{}, tcpFollowup{};
         size_t before{}, after{};
         bool restored{};
     } m_replay;
@@ -2554,6 +2558,12 @@ class EditorApp : public tour::App {
     // CLI before Run; Initialize opens it (a failed open fails the
     // launch — the editor cannot run project-less).
     std::string m_bootProject;
+    tcp::Config m_tcpConfig;
+    tcp::Endpoint m_tcp;
+    uint64_t m_tcpScene = 1;
+    void PumpTcp();
+    tcp::Result RunTcpAction(const tcp::Action& action);
+    const char* TcpStroke(const tcp::Action& action);
     tour::RunConfig m_runConfig;
     // Creates the project tree when the marker is missing, then opens
     // it (an existing project dir just opens).

@@ -1,0 +1,110 @@
+# Copyright (c) 2026 Samuel Martin
+# SPDX-License-Identifier: MIT
+"""Optional GPU regression. Use a disposable project and a camera facing terrain."""
+import argparse
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from editor_tcp import Client
+
+
+def verify(client, token, counts, args):
+    def expect(line, **expected):
+        reply = client.request("v2 " + line)
+        if not reply.startswith("v2 ok "):
+            raise RuntimeError(f"{line} failed with {reply}")
+        values = dict(re.findall(r"(\w+)=(\w+)", reply))
+        for key, value in expected.items():
+            if values.get(key) != str(value):
+                raise RuntimeError(f"{line} expected {key}={value}, received {reply}")
+        return values
+
+    assert client.request("v1 ping") == "v1 ok pong"
+    assert client.request("v2 state") == "v2 error denied"
+    client.authenticate(token)
+    scene = expect("state")["scene"]
+    assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
+    if args.nodes:
+        a, b = args.nodes
+        expect(f"select {scene} {a}", selected_nodes=1, primary=a)
+        expect(f"toggle {scene} {b}", selected_nodes=2, primary=b)
+        assert "selected_nodes=2" in client.request("v1 editor.status")
+        if args.range_end:
+            node, size = args.range_end
+            expect(f"range {scene} {node}", selected_nodes=size, primary=node)
+        expect(f"clear {scene}", selected_nodes=0)
+    gestures = [("stroke", ".3 .51 .7 .59")]
+    if args.paint:
+        gestures.append(("paint", " ".join(map(str, args.paint))))
+    for method, points in gestures:
+        for tool, field in (("sculpt", "heights"), ("scatter", "stamps"), ("channels", "masks")):
+            before = expect(f"tool {scene} {tool}", tool=tool)[field]
+            after = expect(f"{method} {scene} {points}")[field]
+            assert int(after) > int(before), (tool, before, after)
+            if method == "stroke":
+                assert after == counts[tool], (tool, after, counts)
+            for verb, value in (("undo", before), ("redo", after), ("undo", before)):
+                expect(f"{verb} {scene}", **{field: value})
+            print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
+
+
+def run(args, prefs):
+    key = secrets.token_hex(32)
+    env = dict(os.environ, TOURMALINE_EDITOR_PREFS_DIR=prefs, TOURMALINE_EDITOR_BRUSH_REPLAY="tcp",
+               TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
+    env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
+    env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
+    exe = args.exe.resolve()
+    cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
+           "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
+    # Redirect both streams to a fresh log. Never leave a full pipe behind.
+    with args.log.open("xb") as log, subprocess.Popen(
+            cmd, cwd=exe.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as editor:
+        try:
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                text = args.log.read_text(encoding="utf-8", errors="replace")
+                if "[BrushReplay] PASS ready for TCP" in text:
+                    break
+                if editor.poll() is not None:
+                    raise RuntimeError(f"replay stopped early, see {args.log}")
+                time.sleep(.1)
+            else:
+                raise TimeoutError("pointer replay did not complete")
+            port, = re.findall(r"TOURMALINE_EDITOR_TCP v1 127\.0\.0\.1 (\d+)", text)
+            counts = dict(re.findall(r"tool=(\w+) cycle=0 before=0 after=(\d+) restored=0 ok", text))
+            assert len(counts) == 3, counts
+            print("Pointer replay", counts, flush=True)
+            with Client(int(port)) as client:
+                verify(client, key, counts, args)
+            if editor.wait(timeout=180):
+                raise RuntimeError(f"editor exit failed, see {args.log}")
+        finally:
+            if editor.poll() is None:
+                editor.terminate()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("project_copy", type=Path)
+    parser.add_argument("scene", type=Path)
+    parser.add_argument("log", type=Path, help="new file for the editor log")
+    parser.add_argument("--nodes", type=int, nargs=2)
+    parser.add_argument("--range-end", type=int, nargs=2, metavar=("NODE", "COUNT"))
+    parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    options = parser.parse_args()
+    if options.range_end and not options.nodes:
+        parser.error("--range-end requires --nodes")
+    if not __debug__:
+        parser.error("run without -O so checks are enabled")
+    with tempfile.TemporaryDirectory(prefix="editor-tcp-") as directory:
+        run(options, directory)
