@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// Placement instanced-path vertex shader: draws GPU-resident placement
-// instances via DrawIndexedIndirect, one command per (tile, prototype)
-// bin — the PR03 GPU-visible chain (cull -> prefix -> scatter ->
-// drawbuild writes the visible-index list + the commands' dynamic
-// halves; the CPU only coarse-culls whole tiles and records the
-// indirect draws).
+// Placement instanced-path vertex shader. Per-tile commands index the
+// visible list directly. Batched canopy commands also encode the row
+// of the flight's table in the upper bits of firstInstance.
 //
 //   - INSTANCE FETCH: visible[SV_InstanceID] -> the SOURCE slot ->
 //     the 56-byte instance. SV_InstanceID includes the indirect
@@ -35,6 +32,7 @@
 #include "vertex_pack.hlsli"
 #include "placement_common.hlsli"
 #include "placement_cull.hlsli"
+#include "placement_batch.hlsli"
 #include "gpu_platform.hlsli"
 #include "double_float.hlsli"
 #include "vegetation_wind.hlsli"
@@ -202,11 +200,22 @@ VSOut mainVS(VSIn IN)
     // THE CHAIN FETCH: visible slot -> source instance. No per-instance
     // test on the hot path — the cull kernel already decided (the
     // degenerate-collapse waste of the pre-chain VS is gone).
-    uint slot = pcPV.visible.Get().v[idx];
+    uint slot;
+    PlacementRenderInstance inst;
+    uint64_t roots = pcPV.ground;
+    [branch] if (pcPV.cullFlags & PLACEMENT_BATCH_DRAW) {
+        uint row = idx >> PLACEMENT_ROW_SHIFT;
+        ShadowTile tile = GPU_PTR_READ(ShadowTile)(pcPV.ground + uint64_t(row) * PLACEMENT_TILE_BYTES).Get();
+        slot = GPU_PTR_READ(BatchIndices)(tile.visible).Get().v[idx & ((1u << PLACEMENT_ROW_SHIFT) - 1)];
+        inst = GPU_PTR_READ(PlacementInstanceBuffer)(tile.instances).Get().items[slot & 65535u];
+        roots = tile.roots;
+    } else {
+        slot = pcPV.visible.Get().v[idx];
+        inst = pcPV.instances.Get().items[slot & 65535u];
+    }
     uint source = slot & 65535u;
     float fadeCode = -1.f - float(slot >> 16u);
-    PlacementRenderInstance inst = pcPV.instances.Get().items[source];
-    inst.position.y = PlacementRootY(pcPV.ground, source, inst.position.y);
+    inst.position.y = PlacementRootY(roots, source, inst.position.y);
     OUT.placementId = uint2(inst.prototypeId, inst.stableLow);
 
     // DEBUG compare switch (PLACEMENT_CULL_DEBUG_RETEST): the legacy

@@ -18,6 +18,7 @@
 #include <Engine/Placement/baked_placement_pak.h>
 #include <Engine/Placement/baked_placement_runtime.h>
 #include <Engine/Placement/placement_cache.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/placement_domain.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Placement/placement_eval.h>
@@ -2788,6 +2789,31 @@ void TestWorldBridge() {
     // The bridge derives texel = gBlock/tileRes from the META, so give
     // the meta the matching gBlock (production: 256/256).
     field.meta.gBlock = 8.0f;
+    {
+        // Four 4 m generation tiles per side. Other painted channels
+        // cannot activate the canopy. A corner texel reaches the three
+        // neighboring tiles through the bilinear sampling halo.
+        auto pixels = sTiles;
+        tour::WorldMaskGrid density{&pixels, 2, sRes};
+        std::vector<glm::vec4> rects;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) && rects.size() == 16 &&
+                  rects.front() == glm::vec4(-8, -8, -4, -4) &&
+                  rects.back() == glm::vec4(4, 4, 8, 8),
+              "place.canopy-full-negative-origin");
+        for (auto& tile : pixels)
+            for (size_t i = 1; i < tile.size(); i += 4)
+                tile[i] = 0;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) && rects.empty(),
+              "place.canopy-full-skip-zero-density");
+        pixels[3][1] = 255;
+        Check(tour::CollectCanopyTiles(field.meta, density, 0.f, rects) &&
+                  rects ==
+                      std::vector<glm::vec4>{
+                          {-4, -4, 0, 0}, {0, -4, 4, 0}, {-4, 0, 0, 4}, {0, 0, 4, 4}},
+              "place.canopy-full-cross-mask-halo");
+        Check(!tour::CollectCanopyTiles(field.meta, {}, 0.f, rects) && rects.empty(),
+              "place.canopy-full-invalid-source");
+    }
     ::tour::EcotopeMaskData eco;
     Check(::tour::HarvestWorldEcotope(
               field.meta, grid, glm::vec2(-2.0f, 0.0f), glm::vec2(4.0f, 6.0f), eco),

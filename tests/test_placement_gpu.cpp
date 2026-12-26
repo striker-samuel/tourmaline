@@ -4500,6 +4500,127 @@ int main(int argc, char** argv) {
             rt->seasonal[1] = {};
             Check(rt->SeedIndirect(rm, rg, 0, seeds2, 3) && checkSeason(0.f, 6),
                   "gpu.placement-season-clear-cached-ranges");
+
+            // Recreate with an octahedral LOD and two residents in three
+            // slots. Check both material streams and all five auxiliary
+            // slices, then reject the entire previous camera list.
+            rt->Destroy(rg);
+            rt->octahedralMaterial = 1;
+            rt->batchCanopy = true;
+            tour::PlacementIndirectCmd lods[9]{};
+            for (size_t i = 0; i < 9; ++i) {
+                lods[i] = seeds2[i % 3];
+                lods[i].firstIndex += uint32_t(i) * 12;
+            }
+            Check(rt->Create(rm, rg) && rt->vis.empty() && rt->shadowSets.empty() &&
+                      !rt->SeedIndirect(rm, rg, 0, lods, 8) && rt->SeedIndirect(rm, rg, 0, lods, 9),
+                  "gpu.canopy-batch-recreate");
+            auto checkBatch = [&](uint32_t viewIndex, glm::vec3 origin, bool distant) {
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    rt->BeginFrame(rm, g, &pair, 1, deps);
+                    const auto views = rm.GetBufferDeviceAddress(drawSlab);
+                    rt->RecordCullChain(
+                        rm, g, 0, drawSlabL, views, viewIndex, origin, tour::kPlacementCullFrustum);
+                    Check(rt->RecordAuxiliaryCulls(rm, g, 0, drawSlabL, views, 2, 4, origin, 0),
+                          "gpu.canopy-batch-aux");
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                const auto& camera = rt->cameraBatches.at(0);
+                const auto& aux = rt->shadowBatches.at(0);
+                rt->CheckPackedDraws(rm, camera, 1, false);
+                rt->CheckPackedDraws(rm, aux, 1, true);
+                uint32_t draws[2]{}, reflected[2]{};
+                if (camera.tiles.size() != 2 || aux.tiles.size() != 2 ||
+                    !rm.DownloadDataFromBuffer(camera.packed, draws, sizeof(draws)) ||
+                    !rm.DownloadDataFromBuffer(
+                        aux.packed, reflected, sizeof(reflected), 4 * aux.viewStride))
+                    return false;
+                return reflected[distant] > 0 && !reflected[!distant] &&
+                       (viewIndex ? !draws[0] && !draws[1]
+                                  : std::memcmp(draws, reflected, sizeof(draws)) == 0);
+            };
+            Check(checkBatch(0, eye, false), "gpu.canopy-batch-near");
+            Check(checkBatch(0, eye + glm::vec3(1000, 0, 0), true), "gpu.canopy-batch-far");
+            Check(checkBatch(1, eye, false), "gpu.canopy-batch-empty-rewrites-count");
+
+            // One projected pixel per world meter, independently of position.
+            // Compare the size gate with the actual scattered instance scales.
+            smvk::RenderView testView{};
+            testView.m_viewProjectionMatrix = glm::mat4(1.f / 256.f);
+            testView.m_viewProjectionMatrix[3] = {0, 0, .5f, 1};
+            testView.m_renderTargetSize = {512, 512, 1.f / 512.f, 1.f / 512.f};
+            testView.m_renderViewFlags = smvk::RenderViewFlagBit_MainView;
+            auto vp = rm.CreateBuffer(sizeof(testView), smvk::BufferType_Storage, "tile camera");
+            auto pyramid = rm.CreateBuffer(sizeof(float), smvk::BufferType_Storage, "tile ridge");
+            auto vpL = rg.AddExternalBuffer(vp, "tile camera");
+            auto pyramidL = rg.AddExternalBuffer(pyramid, "tile ridge");
+            uint32_t liveCount = 0, tallCount = 0;
+            for (auto& range : rt->prototypeY)
+                range = {-.125f, .125f};
+            for (size_t i = 0; i < rt->active.size(); ++i) {
+                if (!rt->active[i].published)
+                    continue;
+                std::vector<tour::RenderInstance> trees;
+                liveCount += rt->pass.DownloadTile(rm, uint32_t(i), trees, rt->maxInstancesPerTile);
+                for (const auto& tree : trees)
+                    tallCount += .25f * tree.scale.x >= .45f;
+            }
+            Check(tallCount && tallCount < liveCount, "gpu.canopy-height-straddles-threshold");
+            auto hullProbe = [&](float z, float threshold, uint32_t verdict, uint32_t expected) {
+                rt->minHeightPixels = threshold;
+                rm.UploadDataToBuffer(vp,
+                                      &testView,
+                                      sizeof(testView),
+                                      smvk::PipelineStageBit_Compute,
+                                      smvk::AccessFlags::ShaderRead);
+                rm.UploadDataToBuffer(pyramid,
+                                      &z,
+                                      sizeof(z),
+                                      smvk::PipelineStageBit_Compute,
+                                      smvk::AccessFlags::ShaderRead);
+                host.RunFrame([&](smvk::RenderGraph& g) {
+                    rt->RecordCullChain(rm,
+                                        g,
+                                        0,
+                                        vpL,
+                                        rm.GetBufferDeviceAddress(vp),
+                                        0,
+                                        eye,
+                                        tour::kPlacementCullFrustum,
+                                        pyramidL,
+                                        rm.GetBufferDeviceAddress(pyramid),
+                                        tour::PlacementHizInfo(1, 1, 1),
+                                        60);
+                });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+                const auto& camera = rt->cameraBatches[0];
+                glm::uvec4 results[2]{};
+                tour::PlacementIndirectCmd commands[2 * tour::PlacementWorldRuntime::BatchBins]{};
+                if (!rm.DownloadDataFromBuffer(
+                        camera.raw, results, sizeof(results), camera.verdictOffset) ||
+                    !rm.DownloadDataFromBuffer(camera.raw, commands, sizeof(commands)))
+                    return false;
+                uint32_t drawn = 0;
+                for (unsigned i = 0; i < 2; ++i) {
+                    if (results[i].x != verdict)
+                        return false;
+                    for (unsigned j = 0; j < 9; ++j)
+                        drawn += commands[i * rt->BatchBins + j].instanceCount;
+                }
+                return drawn == expected;
+            };
+            Check(hullProbe(0.f, 0.f, 0, liveCount), "gpu.canopy-hull-sky");
+            Check(hullProbe(0.f, .45f, 0, tallCount), "gpu.canopy-projected-height-cutoff");
+            Check(hullProbe(.95f, 0.f, 2, 0), "gpu.canopy-hull-behind-ridge");
+            testView.m_viewProjectionMatrix[2].z = 0.f;
+            testView.m_viewProjectionMatrix[3].z = 1.f;
+            Check(hullProbe(.95f, .45f, 0, liveCount), "gpu.canopy-hull-near-plane-keeps");
+            testView.m_viewPlanes[0] = {0, 1, 0, -10000};
+            Check(hullProbe(0.f, 0.f, 1, 0), "gpu.canopy-hull-vertical-plane");
+            rg.FreeBuffer(vpL);
+            rg.FreeBuffer(pyramidL);
         }
         rt->Destroy(rg);
     }

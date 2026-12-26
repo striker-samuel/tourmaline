@@ -858,6 +858,10 @@ RunConfig RunConfig::Parse() {
         c.nightProbes.clear();
     }
     c.bistroLiveDetail = EnvBoolAtoi(Get("TOURMALINE_BISTRO_LIVE_DETAIL"));
+    if (Get("TOURMALINE_CANOPY_MIN_PIXELS"))
+        c.canopyMinPixels = nonnegative("TOURMALINE_CANOPY_MIN_PIXELS");
+    c.canopyFull = EnvBoolAtoi(Get("TOURMALINE_CANOPY_FULL"));
+    c.canopyBatch = ToInt(Get("TOURMALINE_CANOPY_BATCH"), 1) != 0;
     c.placementDiag = EnvBoolAtoi(Get("TOURMALINE_PLACEMENT_DIAG"));
     if ((v = Get("TOURMALINE_PLACEMENT_FIELDS"))) {
         const auto mode = Trimmed(v);
@@ -1043,6 +1047,9 @@ void RunConfig::Log() const {
         std::fprintf(stderr, " DETAIL_RADIUS=%g", *detailRadius);
     if (bistroLiveDetail)
         std::fprintf(stderr, " BISTRO_LIVE_DETAIL=1");
+    if (canopyFull || !canopyBatch)
+        std::fprintf(
+            stderr, " CANOPY_FULL=%u CANOPY_BATCH=%u", unsigned(canopyFull), unsigned(canopyBatch));
     if (placementFields)
         for (const auto& entry : fieldModes)
             if (entry.mode == *placementFields)
@@ -1184,6 +1191,9 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CULL_DUMP",
         "TOURMALINE_TERRAIN_HFSHADOW",
         "TOURMALINE_CANOPY_FOG",
+        "TOURMALINE_CANOPY_MIN_PIXELS",
+        "TOURMALINE_CANOPY_FULL",
+        "TOURMALINE_CANOPY_BATCH",
         "TOURMALINE_TERRAIN_RELIEF",
         "TOURMALINE_TERRAIN_GRASS",
         "TOURMALINE_TERRAIN_GRASS_ALPHA_SIZE",

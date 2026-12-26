@@ -22,6 +22,14 @@ struct CanopyConfig {
     }
 };
 
+// Enumerate the absolute generation grid once, including the same mask
+// halo and global stride lattice as BuildWorldTileDomain. A zero window
+// contributes no trees even when a candidate samples across a tile border.
+bool CollectCanopyTiles(const smvk::terrain::TerrainMeta& meta,
+                        const WorldMaskGrid& masks,
+                        float haloMeters,
+                        std::vector<glm::vec4>& rects);
+
 // Rigid, vertical and fixed in world space. Only the foliage bends in wind.
 struct TrunkShape {
     float radius, height;

@@ -1,6 +1,7 @@
 # Authoritative engine shader permutations. Format: source|suffix|DEFINE[|DEFINE...]
 # CMake and the runtime hot-reload table are both generated from this file.
 hzb_spd.cs.hlsl|.min|HZB_REDUCE_MAX=0
+placement_shadow.cs.hlsl|.batch|PLACEMENT_BATCH=1
 placement_hf_tile.cs.hlsl|.canopy|PLACEMENT_CANOPY_MASK=1
 default_lit.frag.hlsl|.sg5|SG_LM_LOBE_COUNT=5
 default_lit.frag.hlsl|.sg6|SG_LM_LOBE_COUNT=6

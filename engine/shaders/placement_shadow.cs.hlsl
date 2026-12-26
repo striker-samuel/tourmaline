@@ -1,23 +1,26 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// One workgroup per tile and sun cascade or reflected view. The verdict mask
-// and prototype counters live only inside the group (12 KiB at maximum
-// tile size). Only visible indices and complete indirect commands survive.
+// One workgroup per tile and camera, sun cascade or reflected view.
+// The visibility mask and prototype counters stay in workgroup memory.
 #define PLACEMENT_INSTANCED_PASS
 #include "common.hlsli"
+#ifdef PLACEMENT_BATCH
+#include "gfxfilter.hlsli"
+#endif
 #include "placement_cull.hlsli"
-
-#define PLACEMENT_AUX_VIEWS 5
+#include "placement_batch.hlsli"
+#ifdef PLACEMENT_BATCH
+#include "placement_hiz.hlsli"
+#define BIN_COUNT PLACEMENT_BATCH_BINS
+#define SHADOW_THREADS 256
+#else
+#define BIN_COUNT PLACEMENT_MAX_PROTOS
 #define SHADOW_THREADS 128
-struct ShadowIndices { uint v[2 * PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_TILE_INSTANCES]; };
-struct ShadowCommands { PlacementIndirectCmd c[PLACEMENT_AUX_VIEWS * PLACEMENT_MAX_PROTOS]; };
+#endif
+struct ShadowCommands { PlacementIndirectCmd c[5 * PLACEMENT_MAX_PROTOS]; };
 
 // Mirrors PlacementWorldRuntime::ShadowTile and ShadowPush.
-struct ShadowTile {
-    uint64_t instances, count, visible, indirect, alive, roots;
-    float4 canopyBounds;
-};
 struct ShadowPush {
     uint64_t tiles;
     GPU_PTR_READ(RenderViewBuffer) renderViews;
@@ -27,11 +30,19 @@ struct ShadowPush {
     uint viewBase, cascadeCount, mirrorView, flags;
     float snowLine, contactReach;
     float2 contactEye;
+#ifdef PLACEMENT_BATCH
+    GPU_PTR_READ(HzbBuffer) hiz;
+    uint hizInfo;
+    float padding;
+    uint64_t verdicts;
+    float4 prototypeY[4]; // two min/max pairs per vector
+    float minHeightPixels;
+#endif
 };
 GPU_PUSH(ShadowPush, pc);
 
 groupshared uint mask[PLACEMENT_MAX_TILE_INSTANCES / PLACEMENT_MASK_BITS];
-groupshared uint bins[PLACEMENT_MAX_PROTOS];
+groupshared uint bins[BIN_COUNT];
 groupshared uint crownTier[PLACEMENT_CROWN_BINS];
 
 // Intersect the expanded tile column with this view's half-spaces.
@@ -54,19 +65,123 @@ bool ShadowColumnVisible(uint view, float4 canopyBounds)
     return lo <= hi;
 }
 
+#ifdef PLACEMENT_BATCH
+groupshared uint tileVerdict;
+groupshared uint tiny;
+struct TileVerdict { uint code, live, tinyCount, pad; };
+struct RootRange { uint low, high; };
+
+// Project the unpadded authored height after scale and grounding. Canopy
+// rotations are yaw only. Shadows have their own texel and caster policy.
+bool BelowHeightThreshold(uint view, PlacementRenderInstance inst)
+{
+    if (pc.minHeightPixels <= 0.f || inst.prototypeId >= 8u)
+        return false;
+    RenderView v = pc.renderViews.Get().views[view];
+    if ((v.m_renderViewFlags & RENDERVIEW_FLAG_SHADOW_CASCADE) || any(v.m_renderTargetSize.xy <= 0.f))
+        return false;
+    float4 pair = pc.prototypeY[inst.prototypeId >> 1u];
+    float2 y = ((inst.prototypeId & 1u) ? pair.zw : pair.xy) * inst.scale.x;
+    if (!(y.y > y.x))
+        return false;
+    float4 a = mul(v.m_viewProjectionMatrix, float4(inst.position + float3(0, y.x, 0), 1));
+    float4 b = mul(v.m_viewProjectionMatrix, float4(inst.position + float3(0, y.y, 0), 1));
+    if (!(min(a.w, b.w) > 1.e-6f) || a.z >= a.w || b.z >= b.w)
+        return false;
+    float2 pixels = (b.xy / b.w - a.xy / a.w) * (.5f * v.m_renderTargetSize.xy);
+    return dot(pixels, pixels) < pc.minHeightPixels * pc.minHeightPixels;
+}
+
+float RootHeight(uint key)
+{
+    return asfloat(key ^ ((key & 0x80000000u) ? 0x80000000u : 0xffffffffu));
+}
+
+// One conservative hull per resident tile, including the paint halo's
+// terrain samples, any displaced roots and all rotated, scaled prototypes.
+// 0 keeps the tile, 1 rejects it by frustum, 2 by current terrain depth.
+uint ClassifyTile(ShadowTile tile, uint view)
+{
+    if (tile.canopyBounds.z <= 0.f)
+        return 0;
+    float2 y = tile.heightRange;
+    if (tile.resolvedRange) {
+        RootRange range = GPU_PTR_READ(RootRange)(tile.resolvedRange).Get();
+        y.x = min(y.x, RootHeight(range.low));
+        y.y = max(y.y, RootHeight(range.high));
+    }
+    if (!all(isfinite(y)) || y.x > y.y)
+        return 0;
+    float3 center = float3(tile.canopyBounds.x, (y.x + y.y) * .5f, tile.canopyBounds.y);
+    float3 halfSize = float3(tile.canopyBounds.z, (y.y - y.x) * .5f + pc.padding,
+                             tile.canopyBounds.w) + .05f;
+    if (pc.flags & PLACEMENT_CULL_FRUSTUM) {
+        [unroll] for (uint i = 0; i < 6; ++i) {
+            float4 plane = pc.renderViews.Get().views[view].m_viewPlanes[i];
+            if (dot(plane.xyz, center) + plane.w + dot(abs(plane.xyz), halfSize) < 0.f)
+                return 1;
+        }
+    }
+    if (!pc.hizInfo)
+        return 0;
+    GfxHzbCtx ctx;
+    ctx.viewProj = pc.renderViews.Get().views[view].m_viewProjectionMatrix;
+    ctx.eye = pc.camPos;
+    ctx.width = pc.hizInfo & 0x3fffu;
+    ctx.height = (pc.hizInfo >> 14u) & 0x3fffu;
+    ctx.mips = pc.hizInfo >> 28u;
+    ctx.hzb = pc.hiz;
+
+    // Perspective ratios on a convex box with positive w attain their
+    // extrema at corners. Keep near-plane crossings and invalid projections.
+    float2 lo = 1.f, hi = -1.f;
+    float nearest = 0.f;
+    [unroll] for (uint corner = 0; corner < 8; ++corner) {
+        float3 side = float3(corner & 1u, (corner >> 1u) & 1u, corner >> 2u) * 2.f - 1.f;
+        float4 clip = mul(ctx.viewProj, float4(center + side * halfSize, 1.f));
+        if (!(clip.w > 1.e-6f) || clip.z >= clip.w || !all(isfinite(clip)))
+            return 0;
+        float3 ndc = clip.xyz / clip.w;
+        lo = min(lo, ndc.xy);
+        hi = max(hi, ndc.xy);
+        nearest = max(nearest, ndc.z);
+    }
+    if (any(hi < lo) || nearest <= 0.f)
+        return 0;
+    float2 size = float2(ctx.width, ctx.height);
+    BoundProjection projected;
+    projected.testable = projected.onTarget = true;
+    projected.rect.xy = max(0.f, (lo * .5f + .5f) * size - GFX_CULL_GUARD_PX);
+    projected.rect.zw = min(size, (hi * .5f + .5f) * size + GFX_CULL_GUARD_PX);
+    projected.dNear = nearest;
+    return BoundHzbOccluded(projected, ctx) ? 2 : 0;
+}
+#endif
+
 [numthreads(SHADOW_THREADS, 1, 1)]
 void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    ShadowTile tile = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(group.x) * 64u).Get();
+    ShadowTile tile = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(group.x) * PLACEMENT_TILE_BYTES).Get();
     const float4 canopyBounds = tile.canopyBounds;
     const uint capacity = GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get().capacity;
     uint live = min(GPU_PTR_READ(PlacementCountBuffer)(tile.count).Get().count, capacity);
     const uint slice = group.y;
     const uint view = slice < pc.cascadeCount ? pc.viewBase + slice : pc.mirrorView;
     // A rejected slice must still clear all its indirect commands.
+#ifdef PLACEMENT_BATCH
+    if (lane == 0) {
+        tileVerdict = live ? ClassifyTile(tile, view) : 0;
+        tiny = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint beforeTileTest = live;
+    if (tileVerdict)
+        live = 0;
+#else
     if (live && canopyBounds.z > 0. && (pc.flags & PLACEMENT_CULL_FRUSTUM)
         && !ShadowColumnVisible(view, canopyBounds))
         live = 0;
+#endif
     for (uint word = lane; word < (live + 31) / 32; word += SHADOW_THREADS)
         mask[word] = 0;
     if (lane < PLACEMENT_CROWN_BINS)
@@ -86,6 +201,16 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         const PlacementProtoRow row = pc.protoTable.Get().rows[draws.x];
         if (PlacementInstanceVisible(pc.renderViews, view, pc.flags,
                                      row, pc.camPos, inst)) {
+#ifdef PLACEMENT_BATCH
+            if (BelowHeightThreshold(view, inst)) {
+                if (pc.verdicts)
+                    InterlockedAdd(tiny, 1u);
+                continue;
+            }
+            if (pc.hizInfo && row.bounds.w > 0.0f &&
+                PlacementOccluded(pc.renderViews, view, pc.camPos, pc.hizInfo, pc.hiz, row, inst))
+                continue;
+#endif
             InterlockedOr(mask[slot / 32], 1u << (slot % 32));
             if (draws.x < PLACEMENT_CROWN_BINS && (row.seasonal.x || draws.z)) {
                 uint tier = PlacementCrownTier(inst, pc.snowLine, pc.contactReach, pc.contactEye);
@@ -102,6 +227,15 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // Convert counts to append cursors. Rewrite zero-count commands too,
     // so a newly empty cascade cannot replay last frame's residents.
     if (lane == 0) {
+#ifdef PLACEMENT_BATCH
+        if (pc.verdicts) {
+            uint64_t dest = pc.verdicts + (group.y * PLACEMENT_BATCH_ROWS + group.x) * 16u;
+            GPU_PTR_WRITE(TileVerdict)(dest).Get().code = tileVerdict;
+            GPU_PTR_WRITE(TileVerdict)(dest).Get().live = beforeTileTest;
+            GPU_PTR_WRITE(TileVerdict)(dest).Get().tinyCount = tiny;
+            GPU_PTR_WRITE(TileVerdict)(dest).Get().pad = 0;
+        }
+#endif
         uint offset = 0;
         for (uint proto = 0; proto < pc.protoCount; ++proto) {
             const PlacementProtoRow row = pc.protoTable.Get().rows[proto];
@@ -113,7 +247,12 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             cmd.vertexOffset = row.vertexOffset;
             cmd.firstInstance = offset;
             cmd.instanceCount = bins[proto];
-            GPU_PTR_WRITE(ShadowCommands)(tile.indirect).Get().c[slice * PLACEMENT_MAX_PROTOS + proto] = cmd;
+#ifdef PLACEMENT_BATCH
+            cmd.firstInstance += (group.x << PLACEMENT_ROW_SHIFT) + slice * capacity * 2u;
+            GPU_PTR_WRITE(BatchCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;
+#else
+            GPU_PTR_WRITE(ShadowCommands)(tile.indirect).Get().c[slice * BIN_COUNT + proto] = cmd;
+#endif
             bins[proto] = offset;
             offset += cmd.instanceCount;
         }
@@ -131,7 +270,7 @@ void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             if (j == 0 || draws.z) {
                 uint index;
                 InterlockedAdd(bins[draws[j]], 1u, index);
-                GPU_PTR_WRITE(ShadowIndices)(tile.visible).Get().v[slice * stride + index]
+                GPU_PTR_WRITE(BatchIndices)(tile.visible).Get().v[slice * stride + index]
                     = PlacementVisibleSlot(slot, draws.z, j);
             }
         }

@@ -1582,6 +1582,69 @@
       "frames": 600
     },
     {
+      "id": "island-canopy-stress",
+      "label": "Forest Descent, full island canopy",
+      "subsystem": "placement",
+      "notes": "Fly at 200 m/s. Require all painted canopy tiles, both batched culls and packed draws. GI and volumetrics disabled.",
+      "source_args": [
+        "--pak",
+        "ForestDescent-gi.pak"
+      ],
+      "app_args": [
+        "--no-dlss",
+        "--bench_move",
+        "200"
+      ],
+      "camera": {
+        "position": [
+          9523.47,
+          433.36,
+          6694.55
+        ],
+        "forward": [
+          -0.901,
+          -0.035,
+          -0.398
+        ]
+      },
+      "environment": {
+        "TOURMALINE_MEM_TEXTURE_MB": "1280",
+        "TOURMALINE_GPU_SCENE_MIN_PIXELS": "0.45",
+        "TOURMALINE_GPU_SCENE_SCOPED_BARRIERS": "1",
+        "TOURMALINE_STREAMING": "1",
+        "TOURMALINE_AA": "smaat2x",
+        "TOURMALINE_AO": "ssao",
+        "TOURMALINE_SSR": "1",
+        "TOURMALINE_DAY_SECONDS": "120",
+        "TOURMALINE_GODRAYS": "1",
+        "TOURMALINE_LENS_FLARE": "1.0",
+        "TOURMALINE_VOLUMETRIC": "0",
+        "TOURMALINE_AUTO_EXPOSURE": "1",
+        "TOURMALINE_TERRAIN_HFSHADOW": "full",
+        "TOURMALINE_CONTACT_SHADOWS": "1",
+        "TOURMALINE_CONTACT_SHADOWS_THICKNESS": "0.18",
+        "TOURMALINE_CONTACT_SHADOWS_STEPS": "24",
+        "TOURMALINE_CAM_POS": "9523.47,433.36,6694.55",
+        "TOURMALINE_CAM_FWD": "-0.901,-0.035,-0.398",
+        "TOURMALINE_GI": "0",
+        "TOURMALINE_DDGI": "0",
+        "TOURMALINE_SSGI": "0",
+        "TOURMALINE_GI_VOLUMES": "0",
+        "TOURMALINE_LIGHTMAP": "0",
+        "TOURMALINE_PROBE_PREMIX": "0",
+        "TOURMALINE_GI_INTENSITY": "0",
+        "TOURMALINE_SDSM": "0",
+        "TOURMALINE_CANOPY_MIN_PIXELS": "0.45",
+        "TOURMALINE_CANOPY_FULL": "1",
+        "TOURMALINE_CANOPY_BATCH": "1",
+        "TOURMALINE_PLACEMENT_FIELDS": "combined",
+        "TOURMALINE_RNG_SEED": "453",
+        "TOURMALINE_BENCH_OUTPUT": "3840x2160",
+        "TOURMALINE_RENDER_SCALE": "0.75"
+      },
+      "frames": 600
+    },
+    {
       "id": "island-flight",
       "label": "Forest Descent island, GI flight",
       "subsystem": "placement",

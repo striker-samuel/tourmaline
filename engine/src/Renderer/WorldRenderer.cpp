@@ -885,13 +885,23 @@ bool WorldRenderer::AddGpuPlacementRuntime(tour::PlacementWorldRuntime& runtime,
     if (m_placementAttached || m_bindingCount >= MaxPlacementLayers || seeds.empty() ||
         seeds.size() > m_placementBindings.front().seeds.size() || !(interestRadius > 0) ||
         !std::isfinite(interestRadius) || !runtime.slotBudget ||
-        runtime.slotBudget > MaxPlacementTiles || (runtime.canopy && surfaceMaterial == UINT32_MAX))
+        (runtime.canopy && surfaceMaterial == UINT32_MAX))
         return false;
-    uint32_t slots = runtime.slotBudget;
+    // Keep the existing per-tile resource budget for ordinary layers.
+    // Only one full-grid canopy can use the separate batched allocation.
+    const bool full = runtime.fullCanopy && runtime.batchCanopy;
+    if (runtime.slotBudget > (full ? runtime.BatchRows : MaxPlacementTiles))
+        return false;
+    uint32_t slots = full ? 0u : runtime.slotBudget;
     for (const auto& layer : PlacementLayers()) {
         if (layer.runtime == &runtime)
             return false;
-        slots += layer.runtime->slotBudget;
+        if (layer.runtime->fullCanopy) {
+            if (full)
+                return false;
+        } else {
+            slots += layer.runtime->slotBudget;
+        }
     }
     if (slots > MaxPlacementTiles)
         return false;
@@ -981,6 +991,7 @@ void WorldRenderer::LoadTerrainPlacement() {
                 const auto extent = geo.aabbMax - geo.aabbMin;
                 projection.species[i] =
                     glm::vec2(extent.x * extent.z, extent.y * .5f * (extent.x + extent.z));
+                rt.prototypeY[layer.prototypes.size()] = {geo.aabbMin.y, geo.aabbMax.y};
                 rt.crownTops[layer.prototypes.size()] = geo.aabbMax.y;
                 tour::Prototype prototype{};
                 prototype.boundsMin = geo.aabbMin - glm::vec3(.5f);
@@ -1020,12 +1031,27 @@ void WorldRenderer::LoadTerrainPlacement() {
         rt.harvestStride = CanopyConfig::Stride(meta);
         rt.haloMeters = tour::WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
         const auto side = uint32_t(std::ceil(meta.worldSize / rt.tileSize));
-        rt.slotBudget = std::min(64u, side * side);
+        rt.minHeightPixels = m_headlessPins.canopyMinPixels;
+        rt.fullCanopy = m_headlessPins.canopyFull;
+        rt.slotBudget = rt.fullCanopy ? rt.BatchRows : std::min(64u, side * side);
+        rt.batchCanopy = lods && m_headlessPins.canopyBatch &&
+                         smvk::CountedIndirectLimit() >= rt.slotBudget * 16;
+        if (rt.fullCanopy && !rt.batchCanopy)
+            throw std::runtime_error("full canopy requires counted indirect LOD batching");
+        if (rt.fullCanopy && rt.stampCrowns)
+            std::fprintf(stderr, "[Placement] full canopy skips 8-bit fog crown stamps\n");
+        std::fprintf(stderr,
+                     "[CanopyBatch] active=%u slots=%u bins=%u minHeightPixels=%.3f\n",
+                     unsigned(rt.batchCanopy),
+                     rt.slotBudget,
+                     unsigned(drawCount),
+                     rt.minHeightPixels);
         rt.maxInstancesPerTile = layer.config.candidatesPerTile;
         rt.castDirectionalShadows = true;
         if (!AddGpuPlacementRuntime(rt,
                                     std::span(seeds).first(drawCount),
-                                    side <= 8 ? meta.worldSize : rt.tileSize * 3.45f,
+                                    (rt.fullCanopy || side <= 8) ? meta.worldSize
+                                                                 : rt.tileSize * 3.45f,
                                     material)) {
             std::cerr << "[Placement] canopy exceeds placement budget\n";
             return;
@@ -1968,13 +1994,14 @@ bool WorldRenderer::onAttach() {
         m_evsmSoftness = std::max(0.0f, (float)std::atof(softEnv));
     }
     // SDSM (sample-distribution cascade fitting) override for A/B
-    // captures (TOURMALINE_SDSM=0 forces the fixed split range).
+    // captures (TOURMALINE_SDSM=1 opts into adaptive splits).
     if (const char* sdsmEnv = std::getenv("TOURMALINE_SDSM")) {
         if (std::atoi(sdsmEnv) == 0)
             m_sdsmEnabled = false;
         else
             m_sdsmEnabled = true;
     }
+    std::fprintf(stderr, "[Shadows] SDSM=%s\n", m_sdsmEnabled ? "on" : "off");
     // Hardware KHR ray-query sun shadows override (TOURMALINE_RAYTRACED_SHADOWS=1):
     // the headless/impostor-test path; the UI checkbox is the interactive one.
     // Requires a ray-query device — the renderer still gates on
@@ -3302,6 +3329,8 @@ bool WorldRenderer::onAttach() {
     // renderer still owns Vulkan resources and records view-specific
     // culling after the RenderView slab is built.
     m_placementAttached = true;
+    if (m_headlessPins.placementDiag && m_swapchain)
+        m_swapchain->SetDetailedGpuPassTiming(true);
     for (auto& binding : PlacementLayers()) {
         binding.provider.SetCommitCallback(
             [this, &binding](const glm::vec4* rects, size_t rectCount, uint64_t frameIndex) {
@@ -15532,11 +15561,32 @@ void WorldRenderer::RenderLayerInto(const ElementFrame& frame) {
     // timestamps, outside the default path. Never sum overlapping durations.
     if (m_swapchain && m_headlessPins.placementFields == PlacementFieldMode::Combined) {
         unsigned retired = 0;
-        for (const auto& timer : m_swapchain->GetRetiredGpuTimings().passes)
-            if (timer.valid && timer.name == "PlacementCanopyMask" && timer.milliseconds > 0)
+        for (const auto& timer : m_swapchain->GetRetiredGpuTimings().passes) {
+            if (!timer.valid || !(timer.milliseconds > 0))
+                continue;
+            if (timer.name == "PlacementCanopyMask")
                 ++retired;
+            if (m_frameCounter == 60 && timer.name.starts_with("Canopy"))
+                std::fprintf(stderr,
+                             "[CanopyBatch] GPU retired %s %.6f ms\n",
+                             timer.name.c_str(),
+                             timer.milliseconds);
+        }
         if (retired)
             std::fprintf(stderr, "[PlacementFields] canopy GPU retired=%u\n", retired);
+    }
+    if (m_headlessPins.placementDiag && m_swapchain && m_frameCounter % 30 == 0) {
+        for (const auto& timer : m_swapchain->GetRetiredGpuTimings().passes) {
+            if (timer.valid &&
+                (timer.name.starts_with("Placement") || timer.name.starts_with("Canopy") ||
+                 timer.name.starts_with("ShadowCascade") || timer.name == "Main" ||
+                 timer.name == "PlanarReflectionCapture"))
+                std::fprintf(stderr,
+                             "[CanopyProfile] %llu %s %.6f ms\n",
+                             (unsigned long long)m_frameCounter,
+                             timer.name.c_str(),
+                             timer.milliseconds);
+        }
     }
     m_stageGpuTimingsSupported =
         m_swapchain &&
@@ -23092,15 +23142,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         const uint32_t cascades =
             cascadeViewsValid && rt.castDirectionalShadows ? NUM_CASCADES : 0u;
         const bool mirror = waterMirror && internalPlanarCapture && rt.reflectWater;
-        if ((cascades || mirror) && rt.RecordAuxiliaryCulls(*m_context,
-                                                            *m_rendergraph,
-                                                            fb.frameIndex,
-                                                            m_gpuPlacementViewLogical,
-                                                            renderViewsAddress,
-                                                            cascadeViewBase,
-                                                            cascades,
-                                                            m_cameraPositioner.cameraPosition_,
-                                                            mirror ? planarView : UINT32_MAX)) {
+        if ((cascades || mirror) &&
+            rt.RecordAuxiliaryCulls(*m_context,
+                                    *m_rendergraph,
+                                    fb.frameIndex,
+                                    m_gpuPlacementViewLogical,
+                                    renderViewsAddress,
+                                    cascadeViewBase,
+                                    cascades,
+                                    m_cameraPositioner.cameraPosition_,
+                                    mirror ? planarView : UINT32_MAX,
+                                    m_headlessPins.placementDiag ? m_frameCounter : 0)) {
             binding.casts = cascades > 0;
             binding.mirrorSlice = mirror ? cascades : UINT32_MAX;
             placementCasters |= binding.casts;

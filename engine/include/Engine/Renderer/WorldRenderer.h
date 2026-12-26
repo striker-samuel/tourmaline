@@ -391,7 +391,7 @@ struct RenderQualityConfig {
     // Directional cascades.
     uint32_t cascadeResolution = 1024; // 512/1024/2048/4096
     float cascadeLambda = 0.8f;
-    bool sdsmEnabled = true;
+    bool sdsmEnabled = false;        // stable cascade splits by default, including open worlds
     float cascadeMaxDistance = 0.0f; // 0 = automatic, up to 1200 m
     float cascadeDepthBiasScale = 1.0f;
     float cascadeNormalBiasScale = 1.0f;
@@ -4756,7 +4756,7 @@ class WorldRenderer : public IRenderer {
     static_assert(sizeof(SdsmGroupStats) == kSdsmGroupBytes,
                   "SDSM group stats must mirror the HLSL SdsmGroupStats (264 bytes)");
     // Raw measured range (from the last completed stats readback).
-    bool m_sdsmEnabled = true;     // TOURMALINE_SDSM=0/1 override at init; UI toggle
+    bool m_sdsmEnabled = false;    // TOURMALINE_SDSM=0/1 override at init; UI toggle
     bool m_sdsmStatsValid = false; // a completed readback exists
     float m_sdsmMin = 0.0f;        // measured true min/max view depth
     float m_sdsmMax = 0.0f;

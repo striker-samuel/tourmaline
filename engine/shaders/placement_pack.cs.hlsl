@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+// One workgroup per material and view. Stable compaction preserves tile
+// and prototype order, including both sides of each LOD transition.
+#define PLACEMENT_INSTANCED_PASS
+#include "common.hlsli"
+#include "placement_cull.hlsli"
+#include "placement_batch.hlsli"
+
+struct PackPush {
+    uint64_t tiles, outputBase;
+    uint rows, bins, viewStride, capacity;
+};
+GPU_PUSH(PackPush, pc);
+struct DrawCounts { uint count[2]; };
+struct DrawStream { PlacementIndirectCmd cmds[16 * PLACEMENT_BATCH_ROWS]; };
+groupshared uint offsets[PLACEMENT_BATCH_ROWS];
+
+[numthreads(PLACEMENT_BATCH_ROWS, 1, 1)]
+void mainCS(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    uint solid = pc.bins / 3u * 2u;
+    uint start = group.x ? solid : 0u;
+    uint end = group.x ? pc.bins : solid;
+    uint64_t base = pc.outputBase + group.y * pc.viewStride;
+    uint64_t src = 0;
+    uint mask = 0;
+    if (lane < pc.rows) {
+        src = GPU_PTR_READ(ShadowTile)(pc.tiles + uint64_t(lane) * PLACEMENT_TILE_BYTES).Get().indirect;
+        for (uint i = start; i < end; ++i) {
+            PlacementIndirectCmd cmd = GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + i];
+            if (cmd.indexCount && cmd.instanceCount)
+                mask |= 1u << i;
+        }
+    }
+    offsets[lane] = countbits(mask);
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0) {
+        uint total = 0;
+        for (uint i = 0; i < pc.rows; ++i) {
+            uint n = offsets[i];
+            offsets[i] = total;
+            total += n;
+        }
+        GPU_PTR_WRITE(DrawCounts)(base).Get().count[group.x] = total;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint cursor = offsets[lane];
+    uint64_t dst = base + 16u + start * pc.capacity * 20u;
+    while (mask) {
+        uint bin = firstbitlow(mask);
+        GPU_PTR_WRITE(DrawStream)(dst).Get().cmds[cursor++] =
+            GPU_PTR_READ(BatchCommands)(src).Get().c[group.y * PLACEMENT_BATCH_BINS + bin];
+        mask &= mask - 1u;
+    }
+}

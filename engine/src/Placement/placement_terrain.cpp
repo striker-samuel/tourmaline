@@ -631,6 +631,40 @@ bool BuildWorldTileDomain(const smvk::terrain::TerrainHField& field,
     return true;
 }
 
+bool CollectCanopyTiles(const smvk::terrain::TerrainMeta& meta,
+                        const WorldMaskGrid& masks,
+                        float haloMeters,
+                        std::vector<glm::vec4>& rects) {
+    rects.clear();
+    const float size = CanopyConfig::TileSize(meta);
+    if (!masks.Valid() || !(meta.gBlock > 0) || !(size > 0) || !meta.hRes ||
+        !(meta.worldSize > 0) || !std::isfinite(meta.worldSize) || !std::isfinite(meta.originX) ||
+        !std::isfinite(meta.originZ))
+        return false;
+    const auto stride = CanopyConfig::Stride(meta);
+    const float texel = meta.gBlock / float(masks.tileRes);
+    const auto halo = haloMeters > 0 ? uint32_t(std::ceil(haloMeters / texel)) : 1u;
+    const int x0 = int(std::floor(meta.originX / size));
+    const int z0 = int(std::floor(meta.originZ / size));
+    const int x1 = int(std::ceil((meta.originX + meta.worldSize) / size));
+    const int z1 = int(std::ceil((meta.originZ + meta.worldSize) / size));
+    for (int z = z0; z < z1; ++z) {
+        for (int x = x0; x < x1; ++x) {
+            const glm::vec2 lo(float(x) * size, float(z) * size);
+            EcotopeMaskData mask;
+            if (!HarvestWorldEcotope(
+                    meta, masks, lo, lo + size, mask, std::max(halo, stride), stride, 1)) {
+                rects.clear();
+                return false;
+            }
+            if (std::any_of(
+                    mask.weights.begin(), mask.weights.end(), [](float v) { return v > 0; }))
+                rects.emplace_back(lo, lo + size);
+        }
+    }
+    return true;
+}
+
 // The collision query and source anchors use the same cell, density and
 // stand lookup. Neither path depends on append order or on GPU readback.
 template <typename Visitor>

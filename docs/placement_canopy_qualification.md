@@ -1,5 +1,7 @@
 # Island canopy qualification
 
+For the later resident renderer, see [full-island culling and frame timings](placement_resident_canopy.md).
+
 The opt-in `combined` placement mode now evaluates the Forest Descent canopy.
 Its density test uses the same jittered cell and quantization as the original
 shader. Rejected cells skip terrain height and normal sampling. Survivors run

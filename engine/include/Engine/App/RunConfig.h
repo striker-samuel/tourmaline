@@ -253,6 +253,9 @@ struct RunConfig {
     std::optional<float> detailRadius;                 // metres, camera-centered detail provider
     bool bistroLiveDetail = false;                     // host's opt-in packed Bistro adapter
     std::optional<PlacementFieldMode> placementFields; // optional launch override
+    float canopyMinPixels = 0.45f;                     // projected tree height in the render target
+    bool canopyFull = false;                           // stress all painted terrain tiles
+    bool canopyBatch = true;                           // resident culling and draw batching
     bool placementDiag = false;       // sampled camera bin readback, diagnostic only
     bool bistroTerrain = false;       // GPU scatter over the 40 km test scene
     std::string probeSweep;           // offline capture plan for a rendered static world
