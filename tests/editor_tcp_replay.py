@@ -61,6 +61,15 @@ def verify(client, token, counts, args):
     print("Scene settings", settings, flush=True)
     assert settings["terrain"] in ("ecotope", "density", "coverage")
     overlay = expect(f"pixels {scene} .25 .25 .75 .75", terrain=settings["terrain"])
+    expect(f"view {scene} lods", view="lods")
+    for _ in range(4):
+        expect("state")
+    lod_overlay = expect(f"pixels {scene} .25 .25 .75 .75", view="lods", terrain="lods")
+    assert lod_overlay["mean"] != overlay["mean"]
+    expect(f"view {scene} matcap", view="matcap")
+    for _ in range(4):
+        expect("state")
+    expect(f"pixels {scene} .25 .25 .75 .75", view="matcap", terrain=settings["terrain"])
     expect(f"tool {scene} select")
     expect(f"view {scene} unlit", view="unlit")
     center = expect(f"ray {scene} .5 .5")
@@ -70,7 +79,7 @@ def verify(client, token, counts, args):
     assert len(hits) == 9 and hits[4] == center["hit"], (center, hits)
     print("Region", hits, "round trip ms", round((time.perf_counter() - start)*1000, 2), flush=True)
     means = {}
-    for mode, layer in (("unlit", "albedo"), ("lods", "none"), ("matcap", "matcap")):
+    for mode, layer in (("unlit", "albedo"), ("lods", "lods"), ("matcap", "matcap")):
         expect(f"view {scene} {mode}", view=mode)
         # Allow the editor to settle its render extent on a mode change.
         for _ in range(4):
@@ -81,7 +90,10 @@ def verify(client, token, counts, args):
                                   for key in ("min", "mean", "max")), strict=True):
             assert 0 <= lo <= mean <= hi <= 255
         print("Pixels", sample, flush=True)
-    assert len({means["unlit"], means["matcap"], overlay["mean"]}) == 3
+    assert len({*means.values(), overlay["mean"]}) == 4
+    # The replay camera looks down at terrain. The legacy mesh-only
+    # viewport produced almost completely black pixels in this region.
+    assert sum(map(float, means["lods"].split(","))) > 20, means
     if args.paint:
         x, z = args.paint[:2]
         hit = expect(f"trace {scene} {x} 50000 {z} 0 -1 0")

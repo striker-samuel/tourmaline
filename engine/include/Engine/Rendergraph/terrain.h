@@ -116,7 +116,15 @@ struct TerrainGeometry {
 };
 
 enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
-enum class TerrainChannelView : uint32_t { Material, Ecotope, Density, Coverage, Albedo, MatCap };
+enum class TerrainChannelView : uint32_t {
+    Material,
+    Ecotope,
+    Density,
+    Coverage,
+    Albedo,
+    MatCap,
+    Lods
+};
 
 // Analytic material capture for relief inspection. View-space light angle
 // is clockwise from the top of the viewport. Slope gain affects shading only.

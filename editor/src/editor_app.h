@@ -1839,7 +1839,8 @@ class EditorApp : public tour::App {
             ViewMode::Lit,
             ViewMode::Baked,
             ViewMode::Unlit,
-            ViewMode::MatCap);
+            ViewMode::MatCap,
+            ViewMode::Lods);
     }
     bool LiveViewActive() const {
         return LiveViewViewport() >= 0;

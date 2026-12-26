@@ -339,7 +339,16 @@ VSOut mainVS(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
     // terrain grid, leaving density and the shadow response per pixel.
     // Always include vertices on the unpainted side of a stand boundary.
     OUT.crownArea = 0.f;
-    [branch] if (pcT.surfaceMode > 1u)
+    // F5 exits before canopy shading, so its patch-constant index can
+    // share this varying. Refined leaves draw 16x16 children. Otherwise
+    // the span is 1, 2, 4 or 8 cells. A zero span draws a whole root.
+    [branch] if (((pcT.reliefSettings.x >> 8u) & 255u) == 6u)
+    {
+        uint span = (leaf.grid >> 8u) & 255u;
+        OUT.crownArea.x = (leaf.grid & TERRAIN_REFINED) ? 0.f
+                        : 1.f + float(firstbithigh(span ? span : 8u));
+    }
+    else if (pcT.surfaceMode > 1u)
     {
         float2 fallback = float2(pcT.surfaceMode & 65535u, pcT.surfaceMode >> 16u) / 256.f;
         OUT.crownArea = StandCrownArea(pcT.frameUniforms.Get().canopyGround, world.xz, fallback);

@@ -17,6 +17,7 @@
 #include "light.hlsli"
 #include "common.hlsli"
 #include "surface_debug.hlsli"
+#include "gpu_scene_palette.hlsli"
 #include "cloud_layers.hlsli"
 #include "environment.hlsli"
 #include "canopy_lighting.hlsli"
@@ -258,6 +259,12 @@ float4 mainPS(VSOut IN, out float4 aoTerm : SV_Target1, out float4 envSpec : SV_
         ClipTerrain(IN.color);
         float4 mask = saturate(IN.color);
         float3 normal = normalize(IN.normal);
+        if (channel == 6u)
+        {
+            float3 color = LodPaletteColor(uint(round(IN.crownArea.x)));
+            float relief = .62f + .38f * saturate(dot(normal, normalize(float3(.45f, .8f, .35f))));
+            return float4(color * relief / max(pcT.frameUniforms.Get().exposure, 1.e-6f), 1.f);
+        }
         if (channel == 5u)
         {
             FrameUniforms frame = pcT.frameUniforms.Get();

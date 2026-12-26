@@ -17,7 +17,8 @@ constexpr int SelectLivePreviewViewport(int count,
                                         Mode lit,
                                         Mode baked,
                                         Mode unlit,
-                                        Mode matCap) {
+                                        Mode matCap,
+                                        Mode lods) {
     if (count <= 0)
         return -1;
     if (active >= 0 && active < count && modeAt(active) == baked)
@@ -26,7 +27,7 @@ constexpr int SelectLivePreviewViewport(int count,
         if (modeAt(vp) == baked)
             return vp;
     const auto primary = modeAt(0);
-    return primary == lit || primary == unlit || primary == matCap ? 0 : -1;
+    return primary == lit || primary == unlit || primary == matCap || primary == lods ? 0 : -1;
 }
 
 } // namespace editor

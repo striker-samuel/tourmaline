@@ -2834,13 +2834,13 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     }
     if (wantLive && m_wysiwyg) {
         const bool matCap = m_viewports[liveVp].viewMode == ViewMode::MatCap;
-        const bool unlit = matCap || m_viewports[liveVp].viewMode == ViewMode::Unlit;
+        const bool lods = m_viewports[liveVp].viewMode == ViewMode::Lods;
+        const bool unlit = matCap || lods || m_viewports[liveVp].viewMode == ViewMode::Unlit;
         const auto passes = unlit ? m_litPasses.UnlitEditing(m_unlitDetail) : m_litPasses;
         if (unlit != m_previewUnlit || (unlit && m_previewScale != m_unlitScale) ||
             passes.terrainDetail != m_wysiwyg->Passes().terrainDetail) {
             m_previewUnlit = unlit;
             m_wysiwyg->Passes() = passes;
-            m_wysiwyg->SetDebugView(unlit ? tour::ViewMode::Unlit : tour::ViewMode::Lit);
             ApplyPreviewQuality();
             if (brush_trace::enabled())
                 std::fprintf(stderr,
@@ -2855,11 +2855,17 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
                              passes.particles,
                              passes.proceduralPlacement);
         }
+        // F5 shares the editing pass set with Unlit and MatCap. A switch
+        // between these modes need not rebuild the quality settings.
+        m_wysiwyg->SetDebugView(lods    ? tour::ViewMode::Lods
+                                : unlit ? tour::ViewMode::Unlit
+                                        : tour::ViewMode::Lit);
         using View = tour::TerrainChannelView;
         constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
         const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&
                           m_ecotopes.bound(m_landscape.directory);
-        const View view = show     ? views[m_ecotopes.previewChannel()]
+        const View view = lods     ? View::Lods
+                          : show   ? views[m_ecotopes.previewChannel()]
                           : matCap ? View::MatCap
                           : unlit  ? View::Albedo
                                    : View::Material;

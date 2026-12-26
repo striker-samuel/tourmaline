@@ -43,6 +43,7 @@
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/Profile/profile.h>
+#include <Engine/Rendergraph/terrain_quadtree.h>
 
 #include <Engine/Asset/spriteset.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath (staged export scripts)
@@ -256,6 +257,32 @@ void EditorApp::DrawPreviewSettings() {
         mode = ViewMode::Unlit;
     if (ImGui::RadioButton("MatCap", mode == ViewMode::MatCap))
         ModalViewMatCap();
+    ImGui::SameLine();
+    if (ImGui::RadioButton("LODs", mode == ViewMode::Lods))
+        mode = ViewMode::Lods;
+    ImGui::SetItemTooltip("F5   Show mesh LODs and terrain grid spacing.");
+    if (mode == ViewMode::Lods && m_world && m_landscape.loaded()) {
+        if (LiveViewViewport() == 0) {
+            namespace lod = tour::terrain_lod;
+            // Match LodPaletteColor in gpu_scene_palette.hlsli. These are
+            // nominal triangle grid steps, independent of source resolution.
+            constexpr ImVec4 colors[] = {{.20f, .90f, .30f, 1},
+                                         {.95f, .85f, .20f, 1},
+                                         {1, .55f, .15f, 1},
+                                         {1, .20f, .20f, 1},
+                                         {1, .20f, 1, 1}};
+            static_assert(std::size(colors) == lod::Depth + 2);
+            const float finest = m_world->terrainSource.hfield.meta.gBlock / (lod::Side - 1);
+            ImGui::SeparatorText("Terrain grid");
+            for (unsigned i = 0; i < std::size(colors); ++i) {
+                const float step = i == 0 ? finest / lod::Quads : finest * (1u << (i - 1));
+                ImGui::TextColored(colors[i], "LOD %u", i);
+                ImGui::SameLine();
+                ImGui::Text("%.3g m", step);
+            }
+        } else
+            ImGui::TextDisabled("Baked view has the live terrain.");
+    }
     if (mode == ViewMode::MatCap) {
         ImGui::PushItemWidth(125.f);
         int finish = int(m_matCap.finish);
@@ -2282,7 +2309,7 @@ void EditorApp::DrawMenuBar() {
                 "Shadow cascade coverage", "F4", ActiveViewMode() == ViewMode::Cascades))
             ActiveViewMode() = ViewMode::Cascades;
         if (ImGui::MenuItem("LODs", "F5", ActiveViewMode() == ViewMode::Lods))
-            ActiveViewMode() = ViewMode::Lods;
+            ModalViewLods();
         if (ImGui::MenuItem("Vertex colors", "F6", ActiveViewMode() == ViewMode::VertexColors))
             ActiveViewMode() = ViewMode::VertexColors;
         if (ImGui::MenuItem("Parallax (POM)", "F11", ActiveViewMode() == ViewMode::Pom))
@@ -2765,7 +2792,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         ImGui::SetCursorScreenPos({x + 12.f, y});
         const auto mode = m_viewports[0].viewMode;
         char label[80];
-        if (mode == ViewMode::Unlit || mode == ViewMode::MatCap)
+        if (mode == ViewMode::Unlit || mode == ViewMode::MatCap || mode == ViewMode::Lods)
             std::snprintf(
                 label, sizeof(label), "%s   %.0f%%", ViewModeName(mode), m_unlitScale * 100.f);
         else

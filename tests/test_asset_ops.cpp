@@ -520,7 +520,7 @@ void TestOutlinerRows() {
 }
 
 void TestLiveBakedPreviewRouting() {
-    enum class Mode { Lit, Baked, Unlit, MatCap };
+    enum class Mode { Lit, Baked, Unlit, MatCap, Lods, Helper };
     const Mode normal[4] = {Mode::Lit, Mode::Unlit, Mode::Unlit, Mode::Unlit};
     const auto selected = [](const Mode* modes, int count, int active) {
         return editor::SelectLivePreviewViewport(
@@ -530,7 +530,8 @@ void TestLiveBakedPreviewRouting() {
             Mode::Lit,
             Mode::Baked,
             Mode::Unlit,
-            Mode::MatCap);
+            Mode::MatCap,
+            Mode::Lods);
     };
     Check(selected(normal, 1, 0) == 0, "preview.single.lit-hosts");
     Check(selected(normal, 4, 3) == 0, "preview.quad.lit-stays-in-0");
@@ -548,6 +549,12 @@ void TestLiveBakedPreviewRouting() {
     Check(selected(sculpt, 2, 1) == 0, "preview.matcap-keeps-landscape");
     const Mode bake[2] = {Mode::MatCap, Mode::Baked};
     Check(selected(bake, 2, 0) == 1, "preview.matcap-yields-to-baked");
+    const Mode lods[2] = {Mode::Lods, Mode::Helper};
+    Check(selected(lods, 2, 1) == 0, "preview.lods-keeps-landscape");
+    const Mode lodBake[2] = {Mode::Lods, Mode::Baked};
+    Check(selected(lodBake, 2, 0) == 1, "preview.lods-yields-to-baked");
+    const Mode helper[2] = {Mode::Helper, Mode::Lods};
+    Check(selected(helper, 2, 1) == -1, "preview.lods-helper-stays-lightweight");
     Check(selected(normal, 0, 0) == -1, "preview.zero-views");
 }
 

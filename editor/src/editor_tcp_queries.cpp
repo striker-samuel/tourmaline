@@ -135,6 +135,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return "albedo";
         case Layer::MatCap:
             return "matcap";
+        case Layer::Lods:
+            return "lods";
         }
         return "none";
     };

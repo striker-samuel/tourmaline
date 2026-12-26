@@ -453,7 +453,8 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   layout Single or Quad 2×2; hovered viewport is ACTIVE (input/gizmo/shadows/framing).
   `ViewMode` is per-viewport (F-keys act on active). The shared live-preview policy
   prioritizes the active F8 viewport, then another F8 viewport, then viewport 0
-  when it is Lit. The full renderer uses perspective cameras; orthographic views
+  in Lit, Unlit, MatCap or LODs. F5 colors the selected terrain patches and mesh
+  detail levels. The full renderer uses perspective cameras. Orthographic views
   remain on editor-native rendering. Central rect = window minus the docks/tool tabs.
 
 ### 7.2 Scene loading flows
@@ -500,7 +501,7 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 | Paths | `editor_paths.cpp` | Unified source/tour/ref/URI/cook/atlas view; live relink = undoable slot reassign + `path.remap.*`; copy-fix is cook-safe |
 | Cook/Run | `editor_cook.cpp` | `CookToPak` snapshots the coalesced tour for the cook worker. `CookFeed` displays progress. Run the cooked output with App using `--pak` or `--project`. |
 | LM inspect/export | `editor_lmexport.cpp` | `.sglm` atlas inspection and offscreen unwrapped PNG export; F8 now uses the full renderer's baked-GI debug rather than the retired lightmap-only shader |
-| Live preview | `editor_render.cpp`, `editor_live_preview_policy.h` | One inlined `WorldRenderer`: viewport 0 Lit by default or the chosen F8 baked view; propagates current selection and draws subtree bounds in the full renderer |
+| Live preview | `editor_render.cpp`, `editor_live_preview_policy.h` | One inline `WorldRenderer` serves the selected F8 baked view or the primary Lit, Unlit, MatCap or LOD view and draws selection bounds |
 | Asset browser | `editor_ui.cpp`, `editor_asset_inspect.h`, `editor_asset_browser_nav.h` | Typed inspectors for recognized asset formats; fallback file/directory metadata and bounded, read-only UTF-8 preview for other entries; hide internal cubemap/GI-cook artifacts from browser tiles and collections (not from disk or cooking) |
 | Branding/prefs/dialogs | `editor_branding.cpp`, `editor_native_dialog.cpp` | Tourmaline gem + generated logo (chrome only); native open/save; prefs auto-save on shutdown/close |
 

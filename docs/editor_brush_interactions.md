@@ -4,6 +4,20 @@ A brush describes a footprint and a gesture. A target decides what the
 gesture means, who may edit it, and how changes reach the world. The same
 tip can carve a heightfield, paint a placement mask or mix palette entries.
 
+## Inspect the terrain
+
+Press **F5** over the primary viewport to see the selected terrain geometry
+while sculpting. Open **Terrain shading** or the toolbar preview menu for
+the color key and grid spacing in metres. Green marks displaced subcells,
+yellow marks the finest regular patches, then orange, red and magenta mark
+progressively coarser patches. A full fallback block is also magenta.
+The key describes the nominal spacing between rendered vertices. The
+sculpt panel reports the spacing of editable height samples separately.
+
+F5 takes priority over channel overlays. **F2** restores Unlit editing and
+**Shift+F2** restores MatCap. A baked viewport keeps priority for the single
+live renderer, so close it or change its mode to inspect the primary terrain.
+
 ## Use the existing interfaces
 
 1. **Resolve a contact.** The viewport supplies a world hit and pressure.

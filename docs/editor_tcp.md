@@ -109,6 +109,8 @@ before ImGui composition. Values are stored display codes in [0,255].
 Both `view` and `pixels` report the rendered `terrain` layer. During world
 channel painting the ecotope, density or coverage overlay takes precedence
 over albedo or MatCap. Switch to `tool S select` to see the base layer.
+The primary F5 view (`view S lods`) shows the actual terrain patch grid
+alongside mesh LODs. It reports `terrain=lods` even during channel painting.
 A view change can report `pending` until the next render. A debug viewport
 that omits live terrain reports `none`.
 The normalized rectangle refers to the same viewport as `region`. A live
