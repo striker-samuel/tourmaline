@@ -150,19 +150,6 @@ process failure/timeout, bad exports preserving the previous publication,
 and a real fake-Python-executable child, without Maya or Blender installed.
 The Tests GitHub workflow runs them on Linux and Windows.
 
-## Shared registry boundary
-
-The existing `tools/shared_asset_repository.py` stores **immutable source
-revisions** and **published product representations** independently of
-the editor's derived/packed content IDs. This first integration
-publishes the glTF **locally into the project**, where the content
-server can observe it. It does **not** upload the `.ma` source or
-the glTF product to the shared NAS automatically. Linking it to the
-shared product-publish API requires a known source asset ID and source
-revision (see `AssetClient.publish_product` in
-`tools/maya/tourmaline_asset_cache.py`), plus policy for when an
-authoring source becomes a new revision.
-
 ## Verification
 
 ```sh

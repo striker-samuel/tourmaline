@@ -35,7 +35,6 @@
 
 #include <Engine/Asset/spriteset.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath (staged export scripts)
-#include <SDL3/SDL_misc.h>       // SDL_OpenURL: launch the local asset history UI
 #include <imgui.h>
 #include <imgui_impl_vulkan.h> // ImGui_ImplVulkan_AddTexture (TextureThumb)
 #include <imgui_internal.h>    // DockBuilder: initial workspace graph + user reset

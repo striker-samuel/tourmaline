@@ -525,13 +525,8 @@ TOURMALINE_SHADER_SWAP=20 frame-safety pin — 0.00% differing pixels),
   duplicates, legacy fallback committed. **Identity migration and editor
   verification remain.**
 
-## #189 — [Audit 08] asset repository transport (partial)
-- STATUS: integrated onto per-user ACL-enabled master. **Real TLS
-  gateway validation still required.**
-- (Merge note: this PR's `_ALLOWED_ACTIONS` guard is what makes
-  `source.write`/`product.write` fail closed — #181's test expected it
-  but #181's own implementation lacked it; the failing assertion only
-  passed once this PR landed.)
+## #189 — [Audit 08] asset repository transport (retired)
+- The source history service was retired. Gateway validation no longer applies.
 
 ## #190 — [Audit 09] transactional publication (partial; status corrected)
 - STATUS: unique staging, publish lock, corrupted-dedup refusal,

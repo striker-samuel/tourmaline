@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,60 +21,49 @@ class SetupWizardTests(unittest.TestCase):
         self.exe = self.root / "Project.exe"
         self.exe.write_bytes(b"native CLI placeholder")
 
-    def fake_project(self, name, destination, project_exe=None):
-        target = Path(destination)
-        target.mkdir(parents=True, exist_ok=True)
-        (target / "content").mkdir(exist_ok=True)
-        (target / "project.tourproj").write_text("guid=native-owned\n")
-        return target
+    def test_project_only_by_default_and_with_legacy_flag(self):
+        for extra in ([], ["--mode", "none"]):
+            with self.subTest(extra=extra), patch.object(
+                    setup_wizard, "create_project", return_value=self.project) as create:
+                args = ["--name", "Demo", "--path", str(self.project),
+                        "--project-exe", str(self.exe)]
+                self.assertEqual(setup_wizard.main(args + extra), 0)
+                create.assert_called_once_with("Demo", str(self.project), str(self.exe))
 
-    def test_project_only_does_not_install_asset_services(self):
-        with patch.object(setup_wizard, "create_project", self.fake_project), \
-                patch.object(setup_wizard, "configure_host") as host:
-            result = setup_wizard.setup("Demo", self.project, "none",
-                                        project_exe=self.exe)
-        self.assertEqual(result["mode"], "none")
-        host.assert_not_called()
-        self.assertTrue((self.project / "project.tourproj").is_file())
+    def test_native_init_creates_project_scaffold(self):
+        def native_init(command, **kwargs):
+            self.assertEqual(command[1:], ["init", "--project", str(self.project.resolve()),
+                                           "--name", "Demo"])
+            self.project.mkdir()
+            (self.project / "project.tourproj").write_text("guid=native-owned\n")
+            return subprocess.CompletedProcess(command, 0, stdout="")
 
-    def test_remote_requires_https_and_validates_before_creating_project(self):
-        with patch.object(setup_wizard, "create_project") as creator:
-            with self.assertRaisesRegex(ValueError, "HTTPS"):
-                setup_wizard.setup("Demo", self.project, "remote",
-                                   url="http://nas.local:8765", token="x"*32)
-            creator.assert_not_called()
-        with patch.object(setup_wizard, "validate_remote", return_value=2), \
-                patch.object(setup_wizard, "create_project", self.fake_project), \
-                patch.object(setup_wizard, "configure_client", return_value=self.root/"client.json") as config:
-            result = setup_wizard.setup("Demo", self.project, "remote",
-                                        url="https://assets.example.lan",
-                                        token="secure-individual-user-token-123456")
-        self.assertEqual(result["mode"], "remote")
-        self.assertTrue(config.called)
-        self.assertFalse((self.project / "server.json").exists())
-
-    def test_failed_remote_validation_does_not_create_project(self):
-        with patch.object(setup_wizard, "validate_remote", side_effect=OSError("offline")), \
-                patch.object(setup_wizard, "create_project") as creator:
-            with self.assertRaisesRegex(OSError, "offline"):
-                setup_wizard.setup("Demo", self.project, "remote",
-                                   url="https://nas.example", token="x"*32)
-            creator.assert_not_called()
-
-    def test_local_creates_host_and_client_configuration(self):
-        with patch.object(setup_wizard, "create_project", self.fake_project), \
-                patch.object(setup_wizard, "configure_host",
-                             return_value=(self.root/"history"/"server.json", "local-token")) as host, \
-                patch.object(setup_wizard, "configure_client",
-                             return_value=self.root/"client.json") as client, \
-                patch.object(setup_wizard, "run_detached") as run:
-            result = setup_wizard.setup("Demo", self.project, "local",
-                                        project_exe=self.exe, port=8877)
-        self.assertEqual(result["endpoint"], "http://127.0.0.1:8877")
-        self.assertTrue(result["started"])
-        self.assertEqual(host.call_args.kwargs["port"], 8877)
-        self.assertEqual(client.call_args.args[1], "local-token")
+        with patch.object(subprocess, "run", side_effect=native_init) as run:
+            project = setup_wizard.create_project("Demo", self.project, self.exe)
         run.assert_called_once()
+        self.assertEqual(project, self.project.resolve())
+        self.assertTrue((project / "content").is_dir())
+        for name in ("project.tourproj", "game.tourrecipe", "README.md", ".gitignore"):
+            self.assertTrue((project / name).is_file(), name)
+
+    def test_terminal_only_prompts_for_project_settings(self):
+        with patch("builtins.input", side_effect=["Demo", str(self.project), ""]), patch.object(
+                setup_wizard, "create_project", return_value=self.project) as create:
+            self.assertEqual(setup_wizard.main(["--terminal"]), 0)
+            create.assert_called_once_with("Demo", str(self.project), None)
+
+    def test_retired_modes_fail_before_project_creation(self):
+        for mode in ("local", "remote"):
+            with self.subTest(mode=mode), patch.object(setup_wizard, "create_project") as create, \
+                    self.assertRaises(SystemExit) as error:
+                setup_wizard.main(["--name", "Demo", "--path", str(self.project), "--mode", mode])
+            self.assertEqual(error.exception.code, 2)
+            create.assert_not_called()
+
+    def test_missing_native_tool_leaves_destination_untouched(self):
+        with self.assertRaisesRegex(setup_wizard.project_init.InitError, "executable"):
+            setup_wizard.create_project("Demo", self.project, self.root / "missing.exe")
+        self.assertFalse(self.project.exists())
 
 
 if __name__ == "__main__":
