@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../editor/src/editor_commands.h"
 #include <Engine/App/world_page.h>
 #include <Engine/Asset/tour.h>
 #include <Engine/Renderer/gpu_scene_hlod_fusion.h>
@@ -1774,6 +1775,76 @@ void TestGiVolumeVerbs() {
 // (legacy tolerance), a garbage node fails with an honest node error
 // (never the terrain-ref misattribution), and a REAL out-of-range
 // terrain ref still reports the terrain error.
+void TestEditorMapOwnership() {
+    tour::Doc input;
+    std::string err;
+    Check(tour::LoadTourFromString(
+              "createTransform -root -name First -t 1 2 3 0 0 0 -s 4 5 6;\n"
+              "createTransform -root -name Second -t 12 3 4 0 39 0 -s 8 9 10;\n"
+              "setEnvVolume -ref 0 -t 10 5 0.1;\nsetSchema -ref 0 -at 46106 -t 0;\n"
+              "setEnvVolume -ref 1 -t 20 9 0.2;\nsetSchema -ref 1 -at 46106 -t 2;\n",
+              input,
+              err),
+          "map.parse");
+    std::vector<editor::EditCmd> creates;
+    for (const auto& tc : input.commands) {
+        if (tc.verb == tour::Verb::CreateTransform)
+            creates.emplace_back().ReadTransformCreate(tc, UINT32_MAX);
+        else
+            creates.at(tc.node & ~tour::kCreateTransformRefBase).transformComponents.push_back(tc);
+    }
+    Check(creates.size() == 2, "map.creates");
+    if (creates.size() != 2)
+        return;
+    for (size_t first : {0u, 1u}) {
+        tour::Doc saved;
+        tour::TransformHierarchy live;
+        addNode(live, -1, 0);
+        uint32_t ordinal = 0;
+        for (size_t i = first; i < creates.size(); ++i) {
+            auto& edit = creates[i];
+            auto& out = saved.commands.emplace_back();
+            const auto parent = edit.TransformParent(0, 1);
+            Check(parent == -1, "map.editor-independent-root");
+            editor::EditCmd::WriteTransformParent(out, parent, 0, "shell");
+            out.text = edit.afterText;
+            out.vec = edit.afterVec;
+            out.vec4 = edit.vec4;
+            out.svec = edit.svec;
+            edit.node = uint32_t(addNode(live, parent, 0));
+            for (const auto& component : edit.transformComponents)
+                Check(tour::ApplyTransformComponent(live, edit.node, component),
+                      "map.live-component");
+            edit.EmitTransformComponents(saved, ordinal++, &live);
+        }
+        tour::Doc roundTrip;
+        Check(tour::SaveTour(TempTour(), saved, err) && tour::LoadTour(TempTour(), roundTrip, err),
+              "map.save-reload");
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        page->SetOfflineMode(true);
+        auto& scene = page->m_hierarchy;
+        const auto shell = addNode(scene, -1, 0);
+        scene.localTransform[shell] = glm::scale(glm::mat4(1), glm::vec3(3));
+        std::vector<uint32_t> owners;
+        Check(tour::ApplyTourToCluster(*page, roundTrip, nullptr, &err, true, nullptr, &owners) &&
+                  owners.size() == 2 - first,
+              "map.cook-after-delete");
+        if (owners.empty())
+            continue;
+        const auto n = owners.back();
+        const auto* schema = FindSchemaAssoc(scene, n);
+        const auto* volume = FindEnvVolume(scene, n);
+        float index = 0;
+        if (schema && schema->values.size() >= sizeof(float))
+            std::memcpy(&index, schema->values.data(), sizeof(float));
+        Check(scene.hierarchy[n].parent < 0 && scene.localTransform[n][3].x == 12 && schema &&
+                  schema->schemaId == 46106 && index == 2 && volume &&
+                  volume->volume.priority == 20 && volume->volume.blendRadius == 9 &&
+                  scene.tables.envVolumes.size() == owners.size(),
+              "map.surviving-pose-and-components");
+    }
+}
+
 void TestCreateParentSentinel() {
     auto cluster = std::make_unique<tour::WorldPage>(nullptr);
     cluster->SetOfflineMode(true);
@@ -5119,6 +5190,7 @@ int main() {
     TestGiVolumePrecisionRoundTrip();
     TestGiVolumeVerbs();
     TestCubemapVerbs();
+    TestEditorMapOwnership();
     TestCreateParentSentinel();
     TestRootReference();
     TestReferenceGuid();

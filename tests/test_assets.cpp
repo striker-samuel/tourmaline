@@ -36,7 +36,6 @@
 #include <Engine/Asset/mesh_preparation_policy.h>
 #include <Engine/Asset/meshlet.h>
 #include <Engine/Asset/pak.h>
-#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Asset/pak_pager.h>
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/tour.h>
@@ -46,6 +45,7 @@
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/Vfs/vfs.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/platform.h> // readFile (exe-relative shader loads)
 
 namespace {
@@ -275,11 +275,14 @@ void TestShapePakBlobs() {
     {
         ::tour::PakWriter multi;
         using Kind = ::tour::PakAssetKind;
-        Check(multi.AddBlob(Kind::IndependentWorlds, ::tour::kIndependentWorldsPath,
-                            std::vector<uint8_t>{1}), "world.marker");
+        Check(multi.AddBlob(
+                  Kind::IndependentWorlds, ::tour::kIndependentWorldsPath, std::vector<uint8_t>{1}),
+              "world.marker");
         for (const char* name : {"Forest", "Castle"})
-            Check(multi.AddBlob(Kind::ShapePlacements, ::tour::ScenePlacementPath(name),
-                                std::vector<uint8_t>{uint8_t(name[0])}), "world.placement");
+            Check(multi.AddBlob(Kind::ShapePlacements,
+                                ::tour::ScenePlacementPath(name),
+                                std::vector<uint8_t>{uint8_t(name[0])}),
+                  "world.placement");
         const auto data = multi.Finalize();
         auto worlds = ::tour::PakReader::Open(std::span<const uint8_t>(data), error);
         Check(worlds && ::tour::HasIndependentWorlds(*worlds) &&
@@ -3955,6 +3958,115 @@ void TestMultiSceneSerialize() {
         Check(scenes[0].nodes == 2 && scenes[1].nodes == 2, "multiscene.list.nodes");
         Check(scenes[0].tocPath == "<cluster-local>#scene", "multiscene.list.toc0");
         Check(scenes[1].tocPath == "<cluster-local>#scene.1", "multiscene.list.toc1");
+    }
+    // Two variants of the same material URI must follow their scene even
+    // when the recipe order changes. The third world has no bake bindings.
+    for (bool reverse : {false, true}) {
+        auto red = makeScene("m#shared", "m#sharedMat", "Red");
+        auto blue = makeScene("m#shared", "m#sharedMat", "Blue");
+        auto empty = makeScene("m#shared", "m#sharedMat", "Empty");
+        empty->independentWorldStem = tour::SceneBakeStem("Empty");
+        const auto prepare = [](tour::WorldPage& page, std::string name, float r, int count) {
+            page.independentWorldStem = tour::SceneBakeStem(name);
+            page.materials.get(page.materials.getHandle(0))->values.diffuse.r = r;
+            page.RegisterGiBinding(tour::GiBinding::Kind::Cubemap, name);
+            for (int i = 0; i < count; ++i)
+                page.RegisterGiBinding(tour::GiBinding::Kind::GiVolume,
+                                       "gi/" + name + std::to_string(i) + ".givolume");
+        };
+        prepare(*red, "Red", 1.f, 8);
+        prepare(*blue, "Blue", 0.f, 1);
+        std::vector<const tour::WorldPage*> pages{red.get(), blue.get(), empty.get()};
+        std::vector<std::string> names{"Red", "Blue", "Empty"};
+        if (reverse) {
+            std::swap(pages[0], pages[1]);
+            std::swap(names[0], names[1]);
+        }
+        tour::PakWriter w;
+        w.AddBlob(tour::PakAssetKind::IndependentWorlds,
+                  tour::kIndependentWorldsPath,
+                  std::vector<uint8_t>{1});
+        // A shared capture endpoint belongs to both worlds. A foreign
+        // volume and a foreign DDGI page must never reach the selected page.
+        const std::string shared = "gi/cubemaps/shared.ktx2";
+        const std::vector<uint8_t> bytes{1, 2, 3};
+        const auto addBake = [&](const std::string& path) {
+            Check(w.AddBlob(tour::PakAssetKind::Texture,
+                            path,
+                            tour::BuildTexturePayload(path, -1, -1, -1, -1, bytes)),
+                  "independent.bake-payload");
+        };
+        addBake(shared);
+        for (auto* page : {red.get(), blue.get()}) {
+            const auto& stem = page->independentWorldStem;
+            const auto& volume = page->giBindings[1].name;
+            addBake(volume);
+            addBake("gi/" + stem + ".ddgipage");
+            std::vector<uint8_t> paths(volume.begin(), volume.end());
+            paths.push_back(0);
+            paths.insert(paths.end(), shared.begin(), shared.end());
+            paths.push_back(0);
+            w.AddBlob(tour::PakAssetKind::Plan, tour::GiRegistryPath(stem), std::move(paths));
+        }
+        Check(SerializeClusters(pages, names, w, nullptr, &err), "independent.serialize");
+        const auto image = w.Finalize();
+        const auto pak = tour::PakReader::Open(std::span<const uint8_t>(image), err);
+        Check(pak.has_value(), "independent.open");
+        if (!pak)
+            continue;
+        const auto materials = pak->BlobsOfKind(tour::PakAssetKind::Material);
+        const auto entries = pak->BlobsOfKind(tour::PakAssetKind::Scene);
+        Check(pak->BlobsOfKind(tour::PakAssetKind::Mesh).size() == 1 && materials.size() == 3 &&
+                  entries.size() == 3,
+              "independent.shared-mesh");
+        std::vector<tour::WorldPageMaterialHandle> handles;
+        for (size_t i = 0; i < materials.size(); ++i)
+            handles.push_back(empty->materials.getHandle(0));
+        for (size_t i = 1; i < handles.size(); ++i)
+            handles[i] = empty->CreateMaterial(tour::MaterialCreateInfo{});
+        SceneLinkMaps links{};
+        links.materials = &handles;
+        for (size_t i = 0; i < entries.size() && i < names.size(); ++i) {
+            tour::TransformHierarchy scene;
+            std::string name;
+            Check(ParseSceneBlob(pak->Payload(*entries[i]), scene, name, &links, err) &&
+                      name == names[i],
+                  "independent.scene");
+            const auto* draw = FindMaterial(scene, 1);
+            Check(draw && draw->material < materials.size(), "independent.draw");
+            if (draw && draw->material < materials.size()) {
+                const auto* entry = materials[draw->material];
+                const auto data = pak->Payload(*entry);
+                const std::string uri = "m#sharedMat";
+                tour::MaterialValues values{};
+                if (data.size() >= 4 + uri.size() + sizeof(values))
+                    std::memcpy(&values, data.data() + 4 + uri.size(), sizeof(values));
+                Check(entry->path == pages[i]->independentWorldStem + "/" + uri &&
+                          data.size() >= 4 + uri.size() + sizeof(values) &&
+                          std::memcmp(data.data() + 4, uri.data(), uri.size()) == 0 &&
+                          values.diffuse.r == (name == "Blue" ? 0.f : 1.f),
+                      "independent.color");
+            }
+            auto loaded = std::make_unique<tour::WorldPage>(nullptr);
+            loaded->SetOfflineMode(true);
+            Check(LoadPageBakes(*loaded, *pak, uint32_t(i), err), "independent.load-bakes");
+            const auto& bindings = loaded->giBindings;
+            if (name == "Empty") {
+                Check(bindings.empty() && !loaded->FindBakePayload(shared) &&
+                          !loaded->FindBakePayload("gi/Red0.givolume"),
+                      "independent.no-bakes");
+                continue;
+            }
+            const auto& other = pages[1 - i]->independentWorldStem;
+            Check(bindings.size() == (name == "Red" ? 9 : 2) && bindings[0].name == name &&
+                      bindings[1].name == "gi/" + name + "0.givolume" &&
+                      loaded->FindBakePayload(bindings[1].name) &&
+                      loaded->FindBakePayload(shared) &&
+                      !loaded->FindBakePayload(pages[1 - i]->giBindings[1].name) &&
+                      loaded->FindBakePayload("gi/" + loaded->independentWorldStem + ".ddgipage") &&
+                      !loaded->FindBakePayload("gi/" + other + ".ddgipage"),
+                  "independent.bakes");
+        }
     }
     // Named GI bake files round-trip through one Gi blob (union across
     // scenes; parse needs no cluster). The dither flag rides along so

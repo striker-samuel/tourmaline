@@ -22,6 +22,14 @@ int main(int argc, char** argv) {
     std::ifstream file(argv[1]);
     assert(file);
     const auto r = Registry::Parse(file);
+    const auto parse = [](const std::string& ini) {
+        return Registry::ParseBytes(std::vector<uint8_t>(ini.begin(), ini.end()));
+    };
+    const auto first = parse("[gi.Static]\nsource=pages\n");
+    const auto second = parse("[gi.Static]\nsource=live\n");
+    assert(first.source == "memory" && first.digest.starts_with("fnv1a64:"));
+    assert(first.digest != second.digest);
+    assert(first.digest == parse("[gi.Static]\nsource=pages\n").digest);
     const auto& balanced = r.quality.at(r.active);
     const auto& high = r.quality.at(Registry::Next(r.qualityCycle, r.active));
     assert(high.gi == balanced.gi);
@@ -44,7 +52,8 @@ int main(int argc, char** argv) {
     const std::string ini = "[gi.Packed]\nsource=hybrid\n";
     std::vector<uint8_t> bytes(ini.begin(), ini.end());
     assert(Registry::ParseBytes(bytes).gi.at("Packed").source == Registry::GiSource::Hybrid);
-    for (auto corrupt : {std::vector<uint8_t>{}, std::vector<uint8_t>{0}, std::vector<uint8_t>{'X'}}) {
+    for (auto corrupt :
+         {std::vector<uint8_t>{}, std::vector<uint8_t>{0}, std::vector<uint8_t>{'X'}}) {
         try {
             (void)Registry::ParseBytes(corrupt);
             assert(false && "bad settings page accepted");

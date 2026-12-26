@@ -301,6 +301,8 @@ enum class AmbientMode : int {
 // so AmbientModeFromQuality clamps at Ddgi — DdgiBaked is UI-only and never
 // a legacy quality value.
 inline constexpr AmbientMode AmbientModeFromQuality(int value) {
+    if (value == 1) // retired lightmaps-only setting
+        return AmbientMode::Baked;
     return static_cast<AmbientMode>(std::clamp(value, 0, int(AmbientMode::Ddgi)));
 }
 inline const char* AmbientModeName(AmbientMode m) {
@@ -2395,7 +2397,10 @@ class WorldRenderer : public IRenderer {
 #endif
 
     void SetAmbientMode(AmbientMode m) {
-        m_ambientMode = AmbientModeFromQuality(int(m));
+        m_ambientMode = m;
+    }
+    AmbientMode GetAmbientMode() const {
+        return m_ambientMode;
     }
     void SetAaMode(AaMode m) {
         m_aaMode = m;
@@ -5941,7 +5946,9 @@ class WorldRenderer : public IRenderer {
         return m_ddgiBakeEnabled;
     }
     bool BakeBusy() const {
-        return m_ddgiBakePendingDownload.has_value() || (m_ddgiBakeEnabled && BakePendingCount());
+        // An armed auto-bake needs a ray scene before it has any registered pages.
+        return (m_ddgiBakeAuto && !m_ddgiBakeAutoStarted) ||
+               m_ddgiBakePendingDownload.has_value() || (m_ddgiBakeEnabled && BakePendingCount());
     }
     void SetBakeIterations(uint32_t iterations) {
         const uint32_t count = std::clamp(iterations, 1u, UINT32_MAX / gi::SolarKeyCount);

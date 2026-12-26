@@ -577,11 +577,11 @@ void Document::dab(glm::vec2 center, const Brush& b) {
                     // world's foundation bindings; an unbound source paints
                     // no biome (never invent a row index).
                     if (ecotopes.foundation[0] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[0]] = 255.f * c.meadow;
+                        goal.w[ecotopes.foundation[0]] += 255.f * c.meadow;
                     if (ecotopes.foundation[1] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[1]] = 255.f * c.heath;
+                        goal.w[ecotopes.foundation[1]] += 255.f * c.heath;
                     if (ecotopes.foundation[2] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[2]] = 255.f * c.wetland;
+                        goal.w[ecotopes.foundation[2]] += 255.f * c.wetland;
                 }
             }
             const float falloff =

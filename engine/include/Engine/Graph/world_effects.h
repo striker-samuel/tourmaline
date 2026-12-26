@@ -97,7 +97,9 @@ struct WorldEffects {
                          "exposureMin",
                          "exposureMax"})
             light.erase(key);
-        auto& env = scene.defaultEnvironment;
+        // Preserve the resolved skybox look while still applying map post effects.
+        SceneEnv fallback;
+        auto& env = scene.environment.skyboxAtmosphere ? fallback : scene.defaultEnvironment;
         env.fogQuality = 2;
         env.volumetricSteps = 56;
         env.volumetricMaxDistance = 1450.f;
@@ -105,6 +107,8 @@ struct WorldEffects {
         ApplyAtmosphere(env, light, &settings);
         // Keep the authored sun through bind-time light election. The scene
         // resolver seeds volumetrics and exposure only for authored environments.
+        if (scene.environment.skyboxAtmosphere)
+            return;
         scene.environment = env;
         scene.envAuthored = true;
     }

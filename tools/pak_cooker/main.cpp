@@ -2001,7 +2001,8 @@ int Run(const PakArgs& c) {
                     c = char(std::tolower(static_cast<unsigned char>(c)));
                 if (src.size() >= 5 && src.compare(src.size() - 5, 5, ".tour") == 0) {
                     tool::err() << "Tour rejected: "
-                                << (ref.root ? "the ROOT reference" : "reference '" + ref.name + "'")
+                                << (ref.root ? "the ROOT reference"
+                                             : "reference '" + ref.name + "'")
                                 << " names another scene ('" << ref.source
                                 << "') — paks cook ONE flat scene;"
                                    " reference the model artifact (.geometry)"
@@ -2061,7 +2062,8 @@ int Run(const PakArgs& c) {
                 // Names are authoring-only and absent from pak blobs. Only omit
                 // them for name-independent tours: commands/overrides can use
                 // names for verification, renaming or regex addressing.
-                cluster->m_hierarchy.namesStripped = tour.commands.empty() && tour.overrides.empty();
+                cluster->m_hierarchy.namesStripped =
+                    tour.commands.empty() && tour.overrides.empty();
                 cluster->m_hierarchy.skipGpuSceneChangeJournal = true;
                 addNode(cluster->m_hierarchy, -1, 0); // empty scene root
                 // Partitioned-family part clusters (P1): appended beside the main
@@ -2120,16 +2122,16 @@ int Run(const PakArgs& c) {
                     if (hp.empty() || !fs::exists(hp, ec))
                         hp = fs::path(ta.path);
                     if (!fs::exists(hp, ec)) {
-                        tool::err() << "Tour textureAsset not found: '" << ta.path
-                                    << "' (under --content-dir '" << args.contentDir
-                                    << "', then as-is)\n";
+                        tool::err()
+                            << "Tour textureAsset not found: '" << ta.path
+                            << "' (under --content-dir '" << args.contentDir << "', then as-is)\n";
                         return 1;
                     }
                     std::string imErr;
                     if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr)
                             .empty()) {
-                        tool::err() << "Tour textureAsset import failed: '" << ta.path << "': " << imErr
-                                    << "\n";
+                        tool::err() << "Tour textureAsset import failed: '" << ta.path
+                                    << "': " << imErr << "\n";
                         return 1;
                     }
                 }
@@ -2163,9 +2165,9 @@ int Run(const PakArgs& c) {
                     if (hp.empty() || !fs::exists(hp, ec))
                         hp = fs::path(ma.path);
                     if (!fs::exists(hp, ec)) {
-                        tool::err() << "Tour materialAsset not found: '" << ma.path
-                                    << "' (under --content-dir '" << args.contentDir
-                                    << "', then as-is)\n";
+                        tool::err()
+                            << "Tour materialAsset not found: '" << ma.path
+                            << "' (under --content-dir '" << args.contentDir << "', then as-is)\n";
                         return 1;
                     }
                     std::string imErr;
@@ -2204,8 +2206,9 @@ int Run(const PakArgs& c) {
                     cluster->independentWorldStem = tour::SceneBakeStem(sceneNames.back());
                 scenePages.push_back(std::move(cluster));
                 for (size_t pi = 0; pi < partPages.size(); ++pi) {
-                    sceneNames.push_back(pi < partNames.size() ? partNames[pi]
-                                                               : ("scene_part" + std::to_string(pi)));
+                    sceneNames.push_back(pi < partNames.size()
+                                             ? partNames[pi]
+                                             : ("scene_part" + std::to_string(pi)));
                     scenePages.push_back(std::move(partPages[pi]));
                 }
             }
@@ -2571,6 +2574,7 @@ int Run(const PakArgs& c) {
     }
 
     std::vector<std::pair<std::string, std::vector<uint8_t>>> giBlobs;
+    std::map<std::string, std::vector<uint8_t>> worldBakePaths;
     for (const auto& world : args.worlds)
         if (!world.ddgiPages.empty() &&
             !StageDdgiPages(world.ddgiPages, tour::SceneBakeStem(world.name), giBlobs))
@@ -2641,6 +2645,13 @@ int Run(const PakArgs& c) {
             auto embedGi = [&](const std::string& vfsPath, const char* what) -> bool {
                 if (vfsPath.empty())
                     return false;
+                // Record membership even when two worlds share the same bytes.
+                // Keep canonical paths for catalog reads and manifest references.
+                if (independent) {
+                    auto& paths = worldBakePaths[gateCluster->independentWorldStem];
+                    paths.insert(paths.end(), vfsPath.begin(), vfsPath.end());
+                    paths.push_back(0);
+                }
                 if (!embeddedGi.insert(vfsPath).second)
                     return true; // already embedded: the dedup no-op
                 std::vector<uint8_t> bytes = ReadLooseBakeFile(args.contentDir, vfsPath);
@@ -2692,8 +2703,8 @@ int Run(const PakArgs& c) {
                                    "pre-invalidation bake)");
                     else if (fresh != def.bakeInputHash)
                         gateRefuse("the GI volume '" + def.bakeSource + "'",
-                                   "the scene changed since the bake; recorded=" + def.bakeInputHash +
-                                       " fresh=" + fresh + "; gate " +
+                                   "the scene changed since the bake; recorded=" +
+                                       def.bakeInputHash + " fresh=" + fresh + "; gate " +
                                        diagParts(*gateCluster, ensureGrid()));
                     else if (embedGi(def.bakeSource, "GI-volume bake"))
                         for (auto& sc : ownedPages)
@@ -2710,8 +2721,9 @@ int Run(const PakArgs& c) {
                     } else {
                         std::string mErr;
                         std::vector<smvk::CubemapManifestEntry> rows;
-                        const std::string_view text(reinterpret_cast<const char*>(manifestBytes.data()),
-                                                    manifestBytes.size());
+                        const std::string_view text(
+                            reinterpret_cast<const char*>(manifestBytes.data()),
+                            manifestBytes.size());
                         if (!smvk::CubemapManifestParse(text, rows, mErr)) {
                             gateRefuse("the capture set '" + manifestVfs + "'",
                                        "manifest rejected: " + mErr);
@@ -2724,8 +2736,9 @@ int Run(const PakArgs& c) {
                             const std::vector<uint8_t> reachBytes =
                                 ReadLooseBakeFile(args.contentDir, reachVfs);
                             tour::CaptureReachFile reach;
-                            if (reachBytes.empty() ||
-                                !tour::ParseCaptureReach(reachBytes.data(), reachBytes.size(), reach)) {
+                            if (reachBytes.empty() || !tour::ParseCaptureReach(reachBytes.data(),
+                                                                               reachBytes.size(),
+                                                                               reach)) {
                                 gateRefuse("the capture set '" + manifestVfs + "'",
                                            "the .reach sidecar is missing or "
                                            "unreadable");
@@ -2748,8 +2761,9 @@ int Run(const PakArgs& c) {
                                 std::string folded = cfgHash.radianceHash;
                                 for (const auto& row : rows)
                                     row.AppendToBakeFold(folded);
-                                const bool setFresh = !sn.giCapturesHash.empty() &&
-                                                      tour::BakeInputHash(folded) == sn.giCapturesHash;
+                                const bool setFresh =
+                                    !sn.giCapturesHash.empty() &&
+                                    tour::BakeInputHash(folded) == sn.giCapturesHash;
                                 if (!setFresh) {
                                     // Match the cooker's whole-scene fold for GPU-rendered faces.
                                     tour::BakeCellGrid renderedGrid;
@@ -2808,8 +2822,9 @@ int Run(const PakArgs& c) {
                                             continue;
                                         for (uint8_t key = 0; key < row.KeyCount(); ++key)
                                             if (!embedGi(row.KeyPath(key), "cubemap capture")) {
-                                                gateRefuse("the capture '" + row.vfsPath + "'",
-                                                           "a required cubemap endpoint is missing");
+                                                gateRefuse(
+                                                    "the capture '" + row.vfsPath + "'",
+                                                    "a required cubemap endpoint is missing");
                                                 return 1;
                                             }
                                     }
@@ -2817,8 +2832,8 @@ int Run(const PakArgs& c) {
                                         sc->RegisterGiBinding(tour::GiBinding::Kind::Cubemap,
                                                               manifestVfs);
                                     tool::out()
-                                        << "Registered + embedded capture set '" << manifestVfs << "' ("
-                                        << rows.size() << " captures, gate-verified"
+                                        << "Registered + embedded capture set '" << manifestVfs
+                                        << "' (" << rows.size() << " captures, gate-verified"
                                         << (setFresh ? " via the set fold" : " per-row") << ")\n";
                                 }
                             }
@@ -3057,9 +3072,9 @@ int Run(const PakArgs& c) {
             bool stringTail = false;
             for (const auto& field : schema->fields) {
                 using Type = smvk::SchemaFieldType;
-                if (stringTail ||
-                    (field.type != Type::F32 && field.type != Type::Vec2 && field.type != Type::Vec3 &&
-                     field.type != Type::Vec4 && field.type != Type::Str)) {
+                if (stringTail || (field.type != Type::F32 && field.type != Type::Vec2 &&
+                                   field.type != Type::Vec3 && field.type != Type::Vec4 &&
+                                   field.type != Type::Str)) {
                     tool::err() << "unsupported setSchema field " << field.name << "\n";
                     return 1;
                 }
@@ -3067,7 +3082,8 @@ int Run(const PakArgs& c) {
                 if (!stringTail)
                     bytes += size_t(field.stride) * field.count;
             }
-            if (stringTail != command.flag || bytes != command.schemaFields.size() * sizeof(float)) {
+            if (stringTail != command.flag ||
+                bytes != command.schemaFields.size() * sizeof(float)) {
                 tool::err() << "setSchema layout mismatch for " << schema->name << "\n";
                 return 1;
             }
@@ -3077,11 +3093,18 @@ int Run(const PakArgs& c) {
         tool::err() << "Cannot open output: " << beginErr << std::endl;
         return 1;
     }
-    if (independent &&
-        !writer.AddBlob(tour::PakAssetKind::IndependentWorlds, tour::kIndependentWorldsPath,
-                        std::vector<uint8_t>{1})) {
+    if (independent && !writer.AddBlob(tour::PakAssetKind::IndependentWorlds,
+                                       tour::kIndependentWorldsPath,
+                                       std::vector<uint8_t>{1})) {
         tool::err() << "Cannot mark independent worlds\n";
         return 1;
+    }
+    for (auto& [stem, paths] : worldBakePaths) {
+        if (!writer.AddBlob(
+                tour::PakAssetKind::Plan, tour::GiRegistryPath(stem), std::move(paths))) {
+            tool::err() << "Cannot write bake ownership for " << stem << "\n";
+            return 1;
+        }
     }
     smvk::WorldPageSerializeStats stats;
 
@@ -3331,9 +3354,8 @@ int Run(const PakArgs& c) {
                 tool::err() << "Invalid " << vfsPath << ": " << e.what() << std::endl;
                 return 1;
             }
-            if (!writer.AddBlob(tour::PakAssetKind::Settings,
-                                tour::kPakSettingsPath,
-                                std::move(*bytes))) {
+            if (!writer.AddBlob(
+                    tour::PakAssetKind::Settings, tour::kPakSettingsPath, std::move(*bytes))) {
                 tool::err() << "Cannot pack " << vfsPath << std::endl;
                 return 1;
             }

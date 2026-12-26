@@ -66,6 +66,15 @@ The exporter records the cooked launch identity (`--pak` with an optional `--sce
 
 During a scenario replay, the harness clears inherited `TOURMALINE_*` variables, applies the catalog pins, then applies any explicit repeated `--env TOURMALINE_NAME=value` overrides. It validates the scenario ID, its source flags, the scene files relative to the binary's working directory, and basic catalog structure before launch. `--scenario` cannot be combined with `--pak` or `--project`. The `--catalog` option selects a different JSON file; the default is the tracked catalog. On Linux, use the corresponding built `Benchmark` path and executable name (without `.exe`).
 
+## Settings and comparisons
+
+Benchmark logs a `[Settings] resolved` JSON record after the renderer
+applies presets and startup overrides. The harness stores the selected
+source, content digest, quality and GI presets, and effective settings
+in `result.json`. It checks repeats at each resolution separately.
+A changed INI file at the same path invalidates the comparison. Record
+fresh baselines for results that predate this metadata.
+
 ## Optimized benchmarking
 
 ```powershell

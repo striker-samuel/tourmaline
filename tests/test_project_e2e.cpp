@@ -53,14 +53,16 @@
 #include "ProjectRuntime.h"
 #include "ProjectScenes.h"
 
-#include <Engine/App/world_page.h>
 #include <Engine/App/world.h>
+#include <Engine/App/world_page.h>
 #include <Engine/Asset/appmanifest.h>
-#include <project_pipeline/project_catalog.h>
+#include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/Scene/node_schema.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Vfs/vfs.h>
+#include <project_pipeline/project_catalog.h>
 
 namespace {
 
@@ -301,6 +303,118 @@ int main(int argc, char** argv) {
                   "e2e.retry-after-locked-release");
         }
 #endif
+
+        // An independent world, a typed map node and a skybox. No loose
+        // mounts: the same identity must work before and after adoption.
+        const auto recipe = [&](const std::string& world) {
+            std::ofstream(clean / "game.tourrecipe")
+                << "recipe 1\nentry content/scenes/game.tour\nbake gi off\nbake cubemaps off\n"
+                   "[pak game]\noutput game.pak\nworld "
+                << world
+                << " content/scenes/game.tour\n"
+                   "include content/blue.skybox\ninclude content/settings.ini\n";
+        };
+        recipe("Red");
+        const auto sky = clean / "content/blue.skybox";
+        const auto settings = clean / "content/settings.ini";
+        const auto schema = clean / "content/maps.nodeschema";
+        std::ofstream(sky) << R"({"skyColor":[0,0,1]})";
+        const auto writeSettings = [&](const std::string& active) {
+            std::ifstream input(root / "config/settings.ini");
+            std::ofstream output(settings);
+            std::string line;
+            while (std::getline(input, line))
+                output << (line.starts_with("active = ") ? "active = " + active : line) << "\n";
+        };
+        writeSettings("Balanced");
+        std::ofstream(schema) << "schema Ecotope 46106\nattr index f32\n";
+        std::ofstream(scene)
+            << "reference -root -n 0 -source \"content/models/game/game.geometry\" -name "
+               "\"ROOT\";\n"
+               "createTransform -root -name \"Box\" -t 0 0 0 0 0 0 -s 1 1 1;\n"
+               "setSchema -ref 0 -at 46106 -t 2;\n"
+               "editorSet -k \"env.default.skyboxUri\" -v \"content/blue.skybox\";\n";
+        const int worldBuild = run("build" + args);
+        if (worldBuild != 0)
+            std::cerr << std::ifstream(logPath).rdbuf();
+        Check(worldBuild == 0, "e2e.world-schema-build");
+        {
+            std::string err;
+            auto session = app::ProjectRuntime::Load(release.string(), err);
+            Check(session.has_value(), "e2e.world-session");
+            if (session) {
+                const auto reads = [&] {
+                    const auto source = ReadFileBytes(sky);
+                    for (const auto& row : session->Registry().Records())
+                        if (row.kind == smvk::kCatalogKindSkybox)
+                            return !source.empty() && session->ReadAsset(row.id, err) == source &&
+                                   session->ReadAssetByPath(row.kind, row.path, err) == source &&
+                                   session->ReadAssetPath(row.path, err) == source;
+                    return false;
+                };
+                Check(reads(), "e2e.skybox-pager");
+                auto backend = session->OpenPak(session->ManifestPakName(0), err);
+                Check(backend && reads(), "e2e.skybox-adopted");
+                if (backend) {
+                    const auto& reader = backend->Reader();
+                    const auto* reg =
+                        reader.Find(tour::PakAssetKind::Schema, smvk::kPakSchemaRegistryPath);
+                    std::vector<smvk::NodeSchema> layouts;
+                    Check(reg &&
+                              smvk::ParseSchemaRegistryBlob(reader.Payload(*reg), layouts, err) &&
+                              layouts.size() == 1 && layouts[0].id == 46106,
+                          "e2e.map-schema-layout");
+                    const auto entries = reader.BlobsOfKind(tour::PakAssetKind::Scene);
+                    tour::TransformHierarchy hierarchy;
+                    std::string name;
+                    float value = 0;
+                    if (entries.size() == 1 &&
+                        smvk::ParseSceneBlob(
+                            reader.Payload(*entries[0]), hierarchy, name, nullptr, err) &&
+                        hierarchy.tables.schemaAssocs.size() == 1) {
+                        const auto& row = hierarchy.tables.schemaAssocs[0];
+                        if (row.schemaId == 46106 && row.values.size() >= sizeof(value))
+                            std::memcpy(&value, row.values.data(), sizeof(value));
+                    }
+                    Check(value == 2.f, "e2e.map-schema-value");
+                }
+            }
+        }
+        const auto depfile = clean / "game.d";
+        const auto ids = "ids" + args + " --pak-dir \"" + (clean / "build").string() +
+                         "\" --deps \"" + depfile.string() + "\"";
+        const auto contains = [](const fs::path& file, const char* text) {
+            const auto bytes = ReadFileBytes(file);
+            return std::string(bytes.begin(), bytes.end()).find(text) != std::string::npos;
+        };
+        const auto stale = [&] {
+            return run(ids) == 0 && contains(header, "state=stale") && run(ids) == 0 &&
+                   contains(header, "state=stale");
+        };
+        Check(run(ids) == 0 && contains(header, "state=verified") &&
+                  contains(depfile, "settings.ini") && contains(depfile, "maps.nodeschema"),
+              "e2e.non-catalog-dependencies");
+        writeSettings("Performance");
+        Check(stale(), "e2e.settings-edit-stays-stale");
+        Check(run("build" + args) == 0 && contains(header, "state=verified"),
+              "e2e.settings-recook");
+        recipe("Maroon");
+        Check(stale(), "e2e.rename-stays-stale");
+        Check(run("build" + args) == 0 && contains(header, "state=verified"), "e2e.rename-recook");
+        std::ofstream(clean / "game.tourrecipe")
+            << "recipe 1\nentry content/scenes/game.tour\nbake gi off\nbake cubemaps off\n"
+               "[pak game]\noutput game.pak\nscene content/scenes/game.tour\n"
+               "include content/blue.skybox\n[pak defaults]\noutput defaults.pak\n"
+               "include content/settings.ini\n";
+        Check(run("build" + args) == 0 && run(ids) == 0 && !contains(header, "state=missing") &&
+                  !contains(header, "state=stale"),
+              "e2e.scene-schema-and-settings-only-package");
+        writeSettings("Balanced");
+        Check(stale() && contains(header, "state=verified") && !contains(header, "state=missing"),
+              "e2e.settings-only-package-stale-in-isolation");
+        Check(run("build" + args) == 0, "e2e.settings-only-recook");
+        std::ofstream(schema) << "schema Ecotope 46106\nattr index vec3\n";
+        Check(stale() && run("build" + args) == 1, "e2e.schema-mismatched-layout");
     }
     const fs::path proj = tmp / "project";
     fs::copy(sample, proj, fs::copy_options::recursive, ec);
@@ -448,7 +562,8 @@ int main(int argc, char** argv) {
     const auto settings = app::LoadSessionSettings(rt.Registry(), true);
     Check(settings.giCycle == std::vector<std::string>{"Packed"} &&
               settings.gi.contains("Packed") &&
-              settings.gi.at("Packed").source == tour::SettingsRegistry::GiSource::Pages,
+              settings.gi.at("Packed").source == tour::SettingsRegistry::GiSource::Pages &&
+              settings.source.starts_with("pak:") && settings.digest.starts_with("fnv1a64:"),
           "e2e.pak-only-settings");
     Check(!rt.Registry().Records().empty() && !rt.Manifest().paks.empty(),
           "e2e.release-pointer-loads-records");

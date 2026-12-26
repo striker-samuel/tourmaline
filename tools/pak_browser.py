@@ -46,6 +46,7 @@ KINDS = {
     41: "Texture",
     42: "Shader",
     43: "SpriteSet",
+    44: "Skybox",
     60: "Light",
     61: "Camera",
     62: "Decal",
@@ -70,7 +71,7 @@ KIND_BY_NAME = {name: kind for kind, name in KINDS.items()}
 # engine/src/Asset/pak.cpp's blob-kind list).
 VFS_KINDS = frozenset(KIND_BY_NAME[name] for name in (
     "Texture", "Sound", "Shader", "AudioGraph", "SpriteSet", "StateMachine",
-    "NavMesh", "Sdf", "Shape", "Anim"))
+    "NavMesh", "Sdf", "Shape", "Anim", "Skybox"))
 # Catalog wire kinds share the pak numbering; only these kinds carry IDs.
 CATALOG_KINDS = {
     0: "nil",
@@ -80,6 +81,7 @@ CATALOG_KINDS = {
     41: "texture",
     42: "shader",
     43: "spriteset",
+    44: "skybox",
     63: "gi",
     100: "sound",
     101: "audiograph",

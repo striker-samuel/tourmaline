@@ -150,6 +150,9 @@ for incremental updates only.
 `SetBakeOutputDir` or `TOURMALINE_DDGI_BAKE` also requests disk output
 as `<x>_<y>_<z>.ddgipage` and `ddgimanifest`. The loader reads
 `gi/<scene>.ddgimanifest` and its listed paths from world bake payloads.
+On a ray-query device the fixed bake requests its own tracing work, even
+with a pages-only display preset. You can leave `TOURMALINE_DDGI` unset.
+An explicit baked-only device pin conflicts with baking and fails at startup.
 To package a fixed-light bake, run the GPU baker on the original cooked
 pak. Use a fresh directory, a fixed clock and enough frames to converge
 all pages. For a 16-page Sponza scene at 16 iterations, 600 frames suffice.

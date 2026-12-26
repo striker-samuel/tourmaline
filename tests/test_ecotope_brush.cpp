@@ -177,6 +177,31 @@ void indexedPaint(const fs::path& dir) {
     d.stroke(p, brush);
     d.finish();
     check(!d.dirtyCount(), "unavailable preset row cannot overwrite paint");
+    fresh.ecotopes.foundation = {1, 1, EcotopeTable::Unbound};
+    brush.channels.first = brush.channels.second = -1;
+    brush.channels.wetland = 0;
+    for (float meadow : {1.f, .5f}) {
+        brush.channels.meadow = meadow;
+        brush.channels.heath = 1 - meadow;
+        fresh.stroke(p, brush);
+        fresh.finish();
+        check(fresh.painted(p).Total() == 255 && fresh.painted(p).index[0] == 1 &&
+                  fresh.sample(p).r == 255,
+              "shared foundation weights accumulate");
+        fresh.undo();
+        check(fresh.painted(p) == mix, "undo shared foundation stroke");
+    }
+    fresh.redo();
+    fresh.save();
+    Document shared;
+    shared.load(dir);
+    check(shared.painted(p) == fresh.painted(p) && shared.sample(p).r == 255,
+          "shared bindings survive save");
+    shared.ecotopes.foundation = {0, 1, EcotopeTable::Unbound};
+    shared.stroke(p, brush);
+    shared.finish();
+    check(shared.painted(p).Total() == 255 && std::abs(int(shared.sample(p).r) - 128) <= 1,
+          "distinct foundation rows retain their split");
     auto bytes = EcotopeTable::Read(dir);
     const auto reject = [&](auto bad) {
         try {

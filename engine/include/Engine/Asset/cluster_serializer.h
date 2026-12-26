@@ -157,9 +157,18 @@ bool ParseGiRegistryBlob(std::span<const uint8_t> payload,
                          std::vector<::tour::GiBinding>& out,
                          std::string& err);
 
+// Populate a fresh page with the selected scene's GI bindings and owned
+// payloads. The same CPU path is used by the full cluster loader.
+bool LoadPageBakes(::tour::WorldPage& page,
+                   const ::tour::PakReader& reader,
+                   uint32_t sceneIndex,
+                   std::string& err,
+                   const std::shared_ptr<const ::tour::PakImage>& imagePin = {});
+
 // Lists the scenes of a parsed pak in index order (names may be empty;
 // old single-scene paks report one unnamed entry). No cluster is built.
-std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader, std::string* err = nullptr);
+std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader,
+                                        std::string* err = nullptr);
 
 // Cross-pak texture resolution hook (the multi-pak recipe build): a
 // material's texture URI with NO blob in this pak names a texture a
@@ -171,7 +180,8 @@ std::vector<PakSceneInfo> ListPakScenes(const ::tour::PakReader& reader, std::st
 // empty (the historical behavior). This is what makes pak.h's interop
 // contract — materials in one pak referencing textures stored in
 // another via plain VFS paths — true at load time.
-using ExternalTextureResolver = std::function<TextureHandle(::tour::WorldPage&, const std::string& uri)>;
+using ExternalTextureResolver =
+    std::function<TextureHandle(::tour::WorldPage&, const std::string& uri)>;
 
 // Rebuilds a ::tour::WorldPage from a parsed pak: textures (parallel from embedded
 // .ktx2 bytes) -> materials (texture URIs re-resolved) -> meshes (GPU

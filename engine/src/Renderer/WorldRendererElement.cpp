@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
+#include <nlohmann/json.hpp>
 
 // The bench-turn yaw composes a world-space rotation quat directly.
 #include <glm/gtc/quaternion.hpp>
@@ -68,6 +69,28 @@ bool WorldRendererElement::onAttach() {
             m_renderer.m_ambientMode = AmbientModeFromQuality(q.giMode);
         }
     }
+    // Capture the registry that actually won, after startup pins and scene
+    // loaders. A path alone is insufficient to reproduce a benchmark.
+    const nlohmann::json settings = {{"source", m_registry.source},
+                                     {"digest", m_registry.digest},
+                                     {"quality", m_qualityPreset},
+                                     {"gi", m_giPreset},
+                                     {"effective",
+                                      {{"ambient", int(m_renderer.m_ambientMode)},
+                                       {"ddgi_policy", int(m_renderer.ActiveDdgiPolicy())},
+                                       {"live_ddgi", m_renderer.LiveDdgiRequested()},
+                                       {"intensity", m_renderer.m_giIntensity},
+                                       {"lightmaps", m_renderer.m_lmEnabled},
+                                       {"probes", m_renderer.m_regEnabled},
+                                       {"volumes", m_renderer.m_giVolumesEnabled},
+                                       {"shadow_resolution", m_renderer.m_cascadeResolution},
+                                       {"shadow_distance", m_renderer.m_cascadeMaxDistance},
+                                       {"contact_shadows", m_renderer.m_contactShadowsEnabled},
+                                       {"ray_traced_sun", m_renderer.m_rayTracedSunShadowsEnabled},
+                                       {"scale", m_renderer.m_renderScale},
+                                       {"ssr_steps", m_renderer.m_ssrSteps},
+                                       {"ssr_refine", m_renderer.m_ssrRefineSteps}}}};
+    std::fprintf(stderr, "[Settings] resolved %s\n", settings.dump(-1, ' ', true).c_str());
     // Only the standalone host creates an ImGui context. Embedded renderers
     // disable the UI pass to avoid replacing the editor's event hook.
     if (m_renderer.m_passes.ui) {

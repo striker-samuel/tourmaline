@@ -35,6 +35,7 @@
 
 #include <project_pipeline/build_pipeline.h>
 #include <project_pipeline/project.h>
+#include <project_pipeline/project_catalog.h>
 #include <project_pipeline/project_recipe.h>
 #include <project_pipeline/project_resource_path.h>
 #include <project_pipeline/recipe_resolver.h>
@@ -91,6 +92,7 @@ class EditorStageAdapter final : public smvk::project::StageAdapter {
         args.contentSet = a.contentSet;
         args.excludeVfsPaths = a.excludeVfs;
         args.soundIds = a.soundIds;
+        args.schemaFiles = a.schemaFiles;
         return paktool::Run(args);
     }
 };
@@ -544,7 +546,16 @@ void EditorApp::CookToPak(bool quickBakes, bool cubemapsOnly) {
                 if (pargs.levelName.empty())
                     pargs.levelName = pakStem;
                 tool::SetLineSink([&push](const std::string& line, bool err) { push(line, err); });
-                rc = paktool::Run(pargs);
+                std::vector<smvk::NodeSchema> layouts;
+                std::string schemaError;
+                if (!projectRoot.empty() &&
+                    !smvk::project::CollectNodeSchemas(
+                        projectRoot, layouts, schemaError, &pargs.schemaFiles)) {
+                    push("pak: " + schemaError);
+                    rc = 1;
+                } else {
+                    rc = paktool::Run(pargs);
+                }
                 tool::SetLineSink(nullptr);
                 r.ok = (rc == 0);
                 r.log += "pak: Pak exit=" + std::to_string(rc) + "\n";

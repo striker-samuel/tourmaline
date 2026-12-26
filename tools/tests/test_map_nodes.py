@@ -45,6 +45,19 @@ class MapNodesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 append_descent([], data, base)
 
+    def test_editor_save_after_first_zone_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edited.tour"
+            path.write_text('//Name: edited.tour\n//Last modified: today\n'
+                            'fileInfo -k "version" -v "1";\nuuid -n 0 -v abc;\n'
+                            'createTransform -root -name "Second" -t 12 3 4 0 39 0 -s 8 9 10;\n'
+                            'setEnvVolume -ref 0 -t 20 9 0.2;\nsetSchema -ref 0 -at 46106 -t 2;\n'
+                            'createNode -at exportSettings -p 0 -name "Export";\n'
+                            'setExportAttr -ref 0 -at lods -v on;\n', encoding="utf-8")
+            zone, = read_valley(path)["zones"]
+            self.assertEqual((zone["center"], zone["yaw"], zone["halfExtent"], zone["ecotope"]),
+                             ([12, 3, 4], 39, [8, 9, 10], "heath"))
+
     def test_invalid_ref(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "broken.tour"

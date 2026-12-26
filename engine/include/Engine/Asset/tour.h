@@ -724,6 +724,10 @@ bool LoadTourFromString(const std::string& text,
                         std::string& err,
                         std::vector<std::string>* warnings = nullptr);
 
+// Apply a resolved setSchema/setEnvVolume to its live transform. Apply
+// environment components after resolving the scene's default look.
+bool ApplyTransformComponent(TransformHierarchy& scene, uint32_t node, const Command& command);
+
 // Replay node/material commands onto a freshly imported cook WorldPage
 // (cluster-space ids apply directly). Runs BEFORE meshopt/LOD/bake so pool
 // indices match the import. Returns false on structural errors (bad node /

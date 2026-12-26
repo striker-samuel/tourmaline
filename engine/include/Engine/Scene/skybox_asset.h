@@ -14,14 +14,8 @@ namespace tour {
 // scene's SceneEnv — authored inline per scene — a SkyboxAsset is a named,
 // identity-bearing asset a scene or world references by URI
 // (SceneEnv::skyboxUri). It owns the full sky/sun/fog/volumetric look
-// (SceneEnv), the physical single-scattering profile (AtmosphereSettings),
-// and an optional panorama/cubemap backdrop for texture/image skies.
-//
-// When a scene's environment resolves a skyboxUri, the loaded SkyboxAsset
-// OVERRIDES the scene's inline env: its environment replaces the scene
-// look and its atmosphere replaces the renderer's scattering profile. The
-// panorama (when set) is sampled by the sky pass blended over the
-// procedural scattering by panoramaBlend.
+// (SceneEnv) and the physical single-scattering profile (AtmosphereSettings).
+// Image backdrops are unsupported by the procedural pass.
 struct SkyboxAsset {
     // Sky / sun / fog / volumetric look (reused wholesale — this is the
     // same block scenes author inline, made reusable). The nested
@@ -31,17 +25,11 @@ struct SkyboxAsset {
     // Physical single-scattering profile (rayleigh/mie/g/height scales/
     // aerial perspective). Sanitize() clamps to the authored ranges.
     AtmosphereSettings atmosphere{};
-    // Optional panorama / cubemap backdrop URI. Empty = pure procedural.
-    std::string panoramaUri;
-    // 0 = procedural scattering only, 1 = panorama only (linear blend).
-    float panoramaBlend = 0.0f;
 };
 
 // Parse a .skybox JSON object into a SkyboxAsset. Recognised keys:
 //   { any atmosphere setting ... }        -> environment (via ApplyAtmosphere)
 //   { "atmosphereScale": { ... } }        -> atmosphere (via ReadAtmosphereScale)
-//   { "panorama": "<uri>" }               -> panoramaUri
-//   { "panoramaBlend": <0..1> }           -> panoramaBlend
 // Throws std::runtime_error on unknown/invalid keys (same contract as the
 // atmosphere profile reader).
 inline SkyboxAsset ReadSkyboxAsset(const nlohmann::json& asset) {
@@ -52,17 +40,13 @@ inline SkyboxAsset ReadSkyboxAsset(const nlohmann::json& asset) {
     for (const auto& [key, value] : asset.items()) {
         if (key == "atmosphereScale") {
             out.atmosphere = ReadAtmosphereScale(asset);
-        } else if (key == "panorama") {
-            if (!value.is_string())
-                throw std::runtime_error("expected a string skybox panorama uri");
-            out.panoramaUri = value.get<std::string>();
-        } else if (key == "panoramaBlend") {
-            if (!value.is_number())
-                throw std::runtime_error("expected a numeric skybox panoramaBlend");
-            const float b = value.get<float>();
-            if (!std::isfinite(b) || b < 0.0f || b > 1.0f)
-                throw std::runtime_error("skybox panoramaBlend out of range");
-            out.panoramaBlend = b;
+        } else if (key == "panorama" || key == "panoramaBlend") {
+            // Accept only the inert defaults emitted by older writers.
+            if (key == "panorama" ? value != "" : value != 0)
+                throw std::runtime_error(
+                    "skybox panoramas are unsupported by the procedural sky pass");
+        } else if (key == "bloomIntensity" || key == "manualExposure") {
+            throw std::runtime_error(key + " belongs to scene render settings, not a skybox");
         } else {
             profile[key] = value; // atmosphere setting (validated by ApplyAtmosphere)
         }
@@ -75,6 +59,8 @@ inline SkyboxAsset ReadSkyboxAsset(const nlohmann::json& asset) {
         // fields it would also write are simply discarded.
         SceneRenderSettings scratch;
         ApplyAtmosphere(out.environment, profile, &scratch);
+        auto& env = out.environment;
+        env.fogQuality = env.volumetrics > 0 ? 2 : (env.fogDensity > 0 ? 1 : 0);
     }
     return out;
 }
@@ -95,19 +81,16 @@ inline nlohmann::json WriteSkyboxAsset(const SkyboxAsset& asset) {
     out["sunIntensity"] = e.sunIntensity;
     out["fogColor"] = rgb(e.fogColor);
     out["fogDensity"] = e.fogDensity;
-    if (e.volumetrics > 0.0f) {
-        out["density"] = e.volumetricDensity;
-        out["scattering"] = e.volumetrics;
-        out["heightBase"] = e.volumetricHeightBase;
-        out["heightFalloff"] = e.volumetricHeightFalloff;
-    }
+    out["density"] = e.volumetricDensity;
+    out["scattering"] = e.volumetrics;
+    out["heightBase"] = e.volumetricHeightBase;
+    out["heightFalloff"] = e.volumetricHeightFalloff;
+    out["anisotropy"] = e.volumetricAnisotropy;
+    out["sunScattering"] = e.volumetricSun;
     nlohmann::json air = nlohmann::json::object();
     for (const auto& p : AtmosphereParameters)
         air[p.key] = asset.atmosphere.*p.field;
     out["atmosphereScale"] = std::move(air);
-    if (!asset.panoramaUri.empty())
-        out["panorama"] = asset.panoramaUri;
-    out["panoramaBlend"] = asset.panoramaBlend;
     return out;
 }
 

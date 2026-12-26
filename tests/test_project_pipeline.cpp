@@ -729,13 +729,13 @@ void TestRecipeParsing() {
         const std::string spec =
             "recipe 1\nproject Demo\nentry B.tour\n[pak game]\noutput game.pak\n"
             "world Forest A.tour\nddgi-pages gi/forest\nworld Castle B.tour\n";
-        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) &&
-                  multi.paks.size() == 1 && multi.paks[0].worlds.size() == 2 &&
+        Check(smvk::project::ParseProjectRecipeText(spec, multi, error) && multi.paks.size() == 1 &&
+                  multi.paks[0].worlds.size() == 2 &&
                   multi.paks[0].worlds[0].ddgiPages == "gi/forest" &&
                   multi.paks[0].worlds[1].ddgiPages.empty() && multi.entry == "B.tour",
               "recipe.independent-worlds");
-        for (const auto* invalid : {"world Forest C.tour", "world C A.tour",
-                                    "ddgi-pages ../escape", "scene C.tour"})
+        for (const auto* invalid :
+             {"world Forest C.tour", "world C A.tour", "ddgi-pages ../escape", "scene C.tour"})
             Check(!smvk::project::ParseProjectRecipeText(spec + invalid, multi, error),
                   "recipe.invalid-world");
     }
@@ -1405,8 +1405,9 @@ void TestRecipeResolution() {
             "ddgi-pages bakes/inside\n";
         Check(smvk::project::ParseProjectRecipeText(spec, multi, diagnostic) &&
                   smvk::project::ResolveRecipe(project, multi, resolved, error) &&
-                  resolved.entryPak == "both" && resolved.entryScene == "content/scenes/props.tour" &&
-                  resolved.paks.size() == 1 && resolved.paks[0].worlds.size() == 2 &&
+                  resolved.entryPak == "both" &&
+                  resolved.entryScene == "content/scenes/props.tour" && resolved.paks.size() == 1 &&
+                  resolved.paks[0].worlds.size() == 2 &&
                   resolved.paks[0].worlds[1].ddgiPages == "bakes/inside" &&
                   resolved.paks[0].sceneArtifacts.size() == 2,
               "resolve.two-worlds-second-entry");
@@ -3415,6 +3416,33 @@ void TestProjectCatalog() {
               catalog.meshes[0].id >= 0x3000,
           "catalog.namespaces");
     // (the texture namespace fills from the include-claiming plan below)
+    {
+        auto worlds = plan;
+        auto& world = worlds.paks.front();
+        world.worlds.push_back({"Marsh", world.scene, "bakes"});
+        const auto dir = fs::path(project.root) / "bakes";
+        fs::create_directories(dir);
+        const auto page = dir / "c1_1_0_-1.ddgipage";
+        std::ofstream(dir / "ddgimanifest") << page.filename().string() << "\n";
+        std::ofstream(page) << "before";
+        const auto time = fs::last_write_time(page);
+        smvk::project::ProjectCatalog previous, changed;
+        std::vector<std::string> files;
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, previous, files, err) &&
+                  std::find(files.begin(), files.end(), page.generic_string()) != files.end() &&
+                  std::find(files.begin(), files.end(), (dir / "ddgimanifest").generic_string()) !=
+                      files.end(),
+              "catalog.ddgi-deps");
+        std::ofstream(page) << "edited";
+        fs::last_write_time(page, time);
+        Check(smvk::project::GenerateProjectCatalog(project, worlds, db, changed, files, err) &&
+                  previous.cookInputs != changed.cookInputs &&
+                  previous.entryScene == changed.entryScene,
+              "catalog.ddgi-backdated-page");
+        std::ofstream(dir / "ddgimanifest") << "../bad.ddgipage\n";
+        Check(!smvk::project::ListDdgiInputs(dir.generic_string(), files, err),
+              "catalog.ddgi-rejects-nested-path");
+    }
 
     smvk::project::GenerationStamp stamp;
     stamp.generation = 7;
@@ -4882,16 +4910,23 @@ void TestSkyboxAsset() {
         a.environment.fogDensity = 0.02f;
         a.atmosphere.rayleigh = 1.5f;
         a.atmosphere.mie = 2.0f;
-        a.panoramaUri = "content/sky/evening.hdr";
-        a.panoramaBlend = 0.4f;
+        a.environment.volumetricAnisotropy = -.4f;
+        a.environment.volumetricSun = 2.5f;
+        a.environment.volumetricDensity = .03f;
+        a.environment.volumetricHeightBase = 13.f;
+        a.environment.volumetricHeightFalloff = .002f;
         const tour::SkyboxAsset b = tour::ReadSkyboxAsset(tour::WriteSkyboxAsset(a));
         Check(glm::all(glm::equal(b.environment.skyColor, a.environment.skyColor)) &&
                   std::abs(b.environment.skyIntensity - a.environment.skyIntensity) < 1e-3f &&
                   std::abs(b.environment.sunElevation - a.environment.sunElevation) < 1e-3f &&
                   std::abs(b.environment.fogDensity - a.environment.fogDensity) < 1e-3f &&
                   b.atmosphere.rayleigh == a.atmosphere.rayleigh &&
-                  b.atmosphere.mie == a.atmosphere.mie && b.panoramaUri == a.panoramaUri &&
-                  std::abs(b.panoramaBlend - a.panoramaBlend) < 1e-3f,
+                  b.atmosphere.mie == a.atmosphere.mie &&
+                  b.environment.volumetricAnisotropy == -.4f &&
+                  b.environment.volumetricSun == 2.5f && b.environment.volumetricDensity == .03f &&
+                  b.environment.volumetricHeightBase == 13.f &&
+                  b.environment.volumetricHeightFalloff == .002f &&
+                  b.environment.volumetrics == 0 && b.environment.fogQuality == 1,
               "skybox.json-roundtrip");
     }
     // A malformed skybox refuses to parse (loud, never a silent default).
@@ -4903,6 +4938,17 @@ void TestSkyboxAsset() {
             threw = true;
         }
         Check(threw, "skybox.malformed-refused");
+        for (float blend : {0.f, 1.f}) {
+            bool refused = false;
+            try {
+                (void)tour::ReadSkyboxAsset({{"panorama", "sky.hdr"}, {"panoramaBlend", blend}});
+            } catch (const std::runtime_error& ex) {
+                refused = std::string(ex.what()).find("unsupported") != std::string::npos;
+            }
+            Check(refused, "skybox.unsupported-backdrop");
+        }
+        Check(tour::ReadSkyboxAsset({{"scattering", 1.f}}).environment.fogQuality == 2,
+              "skybox.scattering-selects-volumetric-tier");
     }
 }
 

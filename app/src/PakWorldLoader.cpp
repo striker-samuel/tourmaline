@@ -163,6 +163,37 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
         // the viewer-side freeze + on-load BVH rebuild.
         if (const char* lsf = std::getenv("TOURMALINE_LEGACY_STATIC_FALLBACK"))
             world.legacyStaticFallback = std::atoi(lsf) != 0;
+        // Resolve the source looks before folding pages. Rebuilding the
+        // merged world (including additive load/removal) must keep the sky.
+        const auto resolveSky = [&](tour::SceneEnv& look) {
+            if (look.skyboxUri.empty() || look.skyboxAtmosphere)
+                return;
+            std::string why;
+            auto bytes = session.ReadAssetByPath(smvk::kCatalogKindSkybox, look.skyboxUri, why);
+            if (!bytes || bytes->empty()) {
+                std::cerr << "[App] skybox '" << look.skyboxUri << "' unresolved: " << why << "\n";
+                return;
+            }
+            try {
+                auto sky = tour::ReadSkyboxAsset(nlohmann::json::parse(*bytes));
+                sky.environment.skyboxUri = look.skyboxUri;
+                sky.environment.skyboxAtmosphere = sky.atmosphere;
+                sky.environment.zonePriority = look.zonePriority;
+                look = std::move(sky.environment);
+            } catch (const std::exception& ex) {
+                std::cerr << "[App] skybox '" << look.skyboxUri
+                          << "' failed to parse: " << ex.what() << "\n";
+            }
+        };
+        for (auto& page : world.pages) {
+            if (!page)
+                continue;
+            auto& scene = page->m_hierarchy;
+            resolveSky(scene.environment);
+            resolveSky(scene.defaultEnvironment);
+            for (auto& row : scene.tables.envs)
+                resolveSky(row.environment);
+        }
         ApplyCookedStaticFlags(world, pakStem);
         world.ResolveAndFixup_pages();
     }
@@ -215,36 +246,6 @@ void PostLoadTail(tour::World& world, const std::string& pakStem, app::ProjectRu
                 break;
         }
         std::cerr << "[KD] skinned draw nodes: " << n << "\n";
-    }
-    // SKYBOX RESOLUTION (SceneEnv::skyboxUri -> the reusable .skybox
-    // asset): the scene's authored skybox URI names a .skybox blob in the
-    // content session. Load + parse it and OVERRIDE the scene's inline
-    // sky/sun/fog look (the resolved environment) and the physical
-    // scattering profile (the world effects' atmosphere). A missing or
-    // malformed skybox is a loud, soft failure — the inline env stands
-    // (the author sees the error and the scene still renders).
-    {
-        const std::string& uri = world.m_hierarchy.environment.skyboxUri;
-        if (!uri.empty()) {
-            std::string rErr;
-            std::optional<std::vector<uint8_t>> bytes =
-                session.ReadAssetByPath(smvk::kCatalogKindSkybox, uri, rErr);
-            if (!bytes || bytes->empty()) {
-                std::cerr << "[App] skybox '" << uri << "' unresolved: " << rErr << "\n";
-            } else {
-                try {
-                    tour::SkyboxAsset skybox = tour::ReadSkyboxAsset(nlohmann::json::parse(
-                        std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size())));
-                    skybox.environment.skyboxUri.clear(); // a definition never self-references
-                    world.m_hierarchy.environment = skybox.environment;
-                    if (world.terrainSource.effects)
-                        world.terrainSource.effects->atmosphere = skybox.atmosphere;
-                } catch (const std::exception& ex) {
-                    std::cerr << "[App] skybox '" << uri << "' failed to parse: " << ex.what()
-                              << "\n";
-                }
-            }
-        }
     }
 }
 
