@@ -152,10 +152,26 @@ struct EcotopeTable {
     // ECO2: source bindings, table, then runs of identical index/weight tuples, in tile order.
     // A tile with no paint is a single zero count, with no allocation on load.
     template <class GetTile>
-    std::vector<uint8_t> Encode(unsigned blocks, unsigned side, GetTile get) const {
+    std::vector<uint8_t> Encode(unsigned blocks,
+                                unsigned side,
+                                GetTile get,
+                                std::span<const uint8_t> previous = {},
+                                std::span<const uint8_t> dirty = {}) const {
         if (!Valid())
             throw std::runtime_error("Invalid ecotope palette");
+        // Preserve the validated run bytes of unchanged tiles. A reduced
+        // palette needs a full recheck of all indices before writing.
+        RunIndex reuse;
+        if (!previous.empty()) {
+            if (dirty.size() != size_t(blocks) * blocks)
+                throw std::runtime_error("Invalid ecotope edit grid");
+            const auto prior = Decode(previous, blocks, side, &reuse);
+            if (prior.rows.size() > rows.size())
+                reuse.clear();
+        }
         std::vector<uint8_t> out{'E', 'C', 'O', '2'};
+        if (!previous.empty())
+            out.reserve(previous.size() + 65536);
         auto u32 = [&](uint32_t v) {
             for (int i = 0; i < 4; ++i)
                 out.push_back(uint8_t(v >> (8 * i)));
@@ -172,6 +188,13 @@ struct EcotopeTable {
             out.push_back(row.wetland);
         }
         for (unsigned i = 0; i < blocks * blocks; ++i) {
+            if (!reuse.empty() && !dirty[i]) {
+                const auto runs = reuse[i];
+                u32(runs.empty() ? 0u : side * side);
+                if (!runs.empty())
+                    out.insert(out.end(), runs.begin(), runs.end());
+                continue;
+            }
             const Tile& t = get(i);
             if (t.empty() ||
                 std::none_of(t.begin(), t.end(), [](auto& m) { return m.Total() != 0; })) {
@@ -183,8 +206,9 @@ struct EcotopeTable {
             u32(uint32_t(t.size()));
             for (size_t a = 0, b; a < t.size(); a = b) {
                 const auto& m = t[a];
-                if (m.Total() > 255 || std::any_of(m.index.begin(), m.index.end(),
-                                                   [&](auto id) { return id >= rows.size(); }))
+                if (m.Total() > 255 || std::any_of(m.index.begin(), m.index.end(), [&](auto id) {
+                        return id >= rows.size();
+                    }))
                     throw std::runtime_error("Invalid ecotope paint");
                 for (b = a + 1; b < t.size() && t[b] == m; ++b) {
                 }

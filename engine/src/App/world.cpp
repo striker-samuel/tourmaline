@@ -123,6 +123,26 @@ void World::LoadBakedPlacements(const PakReader& reader) {
     }
 }
 
+void WorldEffects::BindTerrain(smvk::terrain::TerrainMeta& meta,
+                               worldchannels::WorldChannels& channels) {
+    ecotopes.ApplyMaterials(meta.palette);
+    if (wind && !worldchannels::WindChannel::Install(
+                    channels, meta.originX, meta.originZ, meta.worldSize, std::move(*wind)))
+        throw std::runtime_error("invalid world wind channel");
+    if (cloud && !worldchannels::CloudCoverChannel::Install(
+                     channels, meta.originX, meta.originZ, meta.worldSize, std::move(*cloud)))
+        throw std::runtime_error("invalid world cloud channel");
+    if (weather && !channels.Register(std::make_unique<worldchannels::WeatherChannel>(
+                       channels.World(),
+                       meta.worldSize,
+                       smvk::terrain::BlocksPerAxis(meta) * smvk::terrain::kMaskTileRes,
+                       *weather)))
+        throw std::runtime_error("invalid world weather channel");
+    // The installed channels now own the decoded grids.
+    wind.reset();
+    cloud.reset();
+}
+
 std::optional<glm::vec4> TerrainSource::SamplePalette(worldchannels::PaletteBank bank,
                                                       float x,
                                                       float z) const {
@@ -195,7 +215,9 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
     if (palette) {
         try {
             terrainSource.ecotopes = terrainSource.ecotopePaint.Load(
-                reader.Payload(*palette), nS, terrain::kMaskTileRes,
+                reader.Payload(*palette),
+                nS,
+                terrain::kMaskTileRes,
                 imagePin && imagePin->data() == reader.ImageData() ? imagePin : nullptr);
         } catch (const std::exception& e) {
             err = std::string("terrain/ecotopes: ") + e.what();
@@ -239,23 +261,9 @@ bool World::LoadTerrainFromPak(const PakReader& reader,
         try {
             auto fx =
                 std::make_shared<WorldEffects>(WorldEffects::Decode(reader.Payload(*effects)));
-            fx->ecotopes.ApplyMaterials(meta.palette);
             if (!channels)
                 channels = std::make_unique<worldchannels::WorldChannels>(1);
-            if (fx->wind &&
-                !worldchannels::WindChannel::Install(
-                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->wind)))
-                throw std::runtime_error("invalid world wind channel");
-            if (fx->cloud &&
-                !worldchannels::CloudCoverChannel::Install(
-                    *channels, meta.originX, meta.originZ, meta.worldSize, std::move(*fx->cloud)))
-                throw std::runtime_error("invalid world cloud channel");
-            if (fx->weather && !channels->Register(std::make_unique<worldchannels::WeatherChannel>(
-                                   channels->World(), meta.worldSize, nS * 256u, *fx->weather)))
-                throw std::runtime_error("invalid world weather channel");
-            // The installed channels now own the decoded grids.
-            fx->wind.reset();
-            fx->cloud.reset();
+            fx->BindTerrain(meta, *channels);
             terrainSource.effects = std::move(fx);
         } catch (const std::exception& e) {
             err = std::string("world.effects: ") + e.what();
@@ -2699,6 +2707,9 @@ void World::RebuildPsoBinOffsets() {
 }
 
 void World::RebuildDrawOrder() {
+    // Direct editor mesh edits can remove and restore the same number
+    // of rows and reorder pick candidates without a full scene resolve.
+    InvalidateMeshBounds();
     for (RenderItem& item : drawItems)
         item.psoClass = PsoClassFor(item);
     std::stable_sort(
@@ -3717,6 +3728,55 @@ bool World::AdoptCookedStaticBvh() {
     seed->cookedStaticBvhStateHash = 0;
     seed->cookedStaticBvhNodeCount = 0;
     return true;
+}
+
+World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
+    const auto& scene = m_hierarchy;
+    const auto& links = scene.hierarchy;
+    if (!IsLiveSlot(scene, root) || root >= scene.globalTransform.size())
+        return {};
+    auto& memo = subtreeMemo_;
+    if (memo.root == root && memo.topology == gpuSceneTopologyRevision &&
+        memo.transforms == scene.globalTransformRevision && memo.geometry == meshBoundsRevision &&
+        memo.nodes == links.size() && memo.meshes == scene.tables.meshes.size())
+        return memo.bounds;
+    memo = {{},
+            gpuSceneTopologyRevision,
+            scene.globalTransformRevision,
+            meshBoundsRevision,
+            links.size(),
+            scene.tables.meshes.size(),
+            root};
+
+    const auto& frame = scene.globalTransform[root];
+    const float det = glm::determinant(frame);
+    const bool invertible = std::isfinite(det) && std::abs(det) > 1e-9f;
+    const auto inverse = invertible ? glm::inverse(frame) : glm::mat4(1.f);
+    // One dense row lookup per descendant. No scene-wide membership table
+    // and no vector proportional to the number of siblings in a selection.
+    uint32_t n = root;
+    for (size_t visited = 0; n < links.size() && visited < links.size(); ++visited) {
+        const auto* row = FindMesh(scene, n);
+        const auto* mesh = row ? GetMesh(row->mesh) : nullptr;
+        if (mesh && n < scene.globalTransform.size()) {
+            const auto& g = mesh->geometry;
+            const Aabb box{g.aabbMin, g.aabbMax};
+            const auto& model = scene.globalTransform[n];
+            memo.bounds.world.expand(box.transformed(model));
+            if (invertible)
+                memo.bounds.local.expand(box.transformed(inverse * model));
+        }
+        if (links[n].firstChild >= 0) {
+            n = links[n].firstChild;
+            continue;
+        }
+        while (n < links.size() && n != root && links[n].nextSibling < 0)
+            n = links[n].parent;
+        if (n >= links.size() || n == root)
+            break;
+        n = links[n].nextSibling;
+    }
+    return memo.bounds;
 }
 
 ::tour::Aabb World::ComputeSceneBounds() const {

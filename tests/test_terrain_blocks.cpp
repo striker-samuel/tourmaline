@@ -595,6 +595,26 @@ int main() {
                 samples[j * Side + i].height = float(i + 2 * j);
         auto measure = [&] { return Measure(std::span<const Sample, Side * Side>{samples}); };
         Check(measure()[0].error == 0, "lod.planar");
+        auto live = measure();
+        const auto update = [&](unsigned x, unsigned z, float dy, uint32_t mask) {
+            auto& cell = samples[z * Side + x];
+            ChangedSamples dirty;
+            dirty.update(cell, {cell.height + dy, mask}, x, z);
+            Remeasure(live, std::span<const Sample, Side * Side>{samples}, dirty);
+            const auto full = measure();
+            for (size_t i = 0; i < live.size(); ++i)
+                Check(live[i].lo == full[i].lo && live[i].hi == full[i].hi &&
+                          live[i].error == full[i].error,
+                      "lod.partial-equals-full");
+            return !dirty.empty();
+        };
+        Check(!update(32, 32, 0, 0x7fffffffu), "lod.ignore-material-only-edits");
+        Check(update(32, 32, 0, 0xffffffffu) && live[0].error == 1, "lod.hole-intersection");
+        Check(update(32, 32, 0, 0) && !live[0].error, "lod.fill-hole");
+        Check(update(64, 64, 17, 0) && update(64, 64, -17, 0), "lod.undo-shared-peak");
+        Check(update(Side - 1, Side - 1, -12, 0) && update(Side - 1, Side - 1, 12, 0),
+              "lod.corner");
+
         samples[Side + 1].height += 30;
         const auto m = measure();
         Check(m[0].error == 30 && m[Index(0, 0, 2)].error == 30 && m[Index(4, 4, 4)].error == 0,

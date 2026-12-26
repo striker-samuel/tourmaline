@@ -2845,6 +2845,52 @@ int main(int argc, char** argv) {
             Check(n2 == oracle.size() && overflow2 == 0, "gpu.rt-idle-frame-stable");
         }
 
+        // Distinct tenants either side of world X=0. A small edit on the
+        // east side must leave the western tile and program revision alone.
+        if (foundSlot >= 0) {
+            const glm::vec4 pair[] = {{-8.f, 0.f, 8.f, 8.f}};
+            const auto update = [&] {
+                host.RunFrame([&](smvk::RenderGraph& g) { rt->BeginFrame(rm, g, pair, 1, deps); });
+                rm.FlushUploads();
+                rm.WaitForUploads();
+            };
+            update();
+            const auto generation = [&](int x) {
+                const auto* t = rt->system.findTile(lb.programId, {x, 0, 0});
+                return t ? t->generation : uint64_t{};
+            };
+            const auto oldWest = generation(-1), oldEast = generation(0);
+            const auto revision = rt->programRevision;
+            rt->InvalidateSourceWindow({5.f, 4.f}, {6.f, 5.f}, 1.f);
+            update();
+            Check(oldWest && oldEast && generation(-1) == oldWest && generation(0) > oldEast &&
+                      rt->programRevision == revision,
+                  "gpu.local-edit-reuses-neighbour-program");
+            const auto east = generation(0);
+            rt->InvalidateSourceWindow({1.f, 4.f}, {2.f, 5.f}, 1.f);
+            update();
+            Check(generation(-1) > oldWest && generation(0) > east,
+                  "gpu.shared-halo-invalidates-both");
+            const auto before = sTiles[3];
+            for (size_t i = 0; i < before.size(); i += 4)
+                sTiles[3][i] = 0;
+            const uint32_t mask[]{3};
+            rt->InvalidateMaskTiles(mask);
+            update();
+            std::vector<RenderInstance> rows;
+            uint32_t overflow = 1;
+            const auto count =
+                rt->pass.DownloadTile(rm, uint32_t(foundSlot), rows, 4096, &overflow);
+            Check(!overflow && count < oracle.size(), "gpu.local-mask-changes-resident-scatter");
+            sTiles[3] = before;
+            rt->InvalidateMaskTiles(mask);
+            update();
+            Check(rt->pass.DownloadTile(rm, uint32_t(foundSlot), rows, 4096, &overflow) ==
+                          oracle.size() &&
+                      !overflow && rt->programRevision == revision,
+                  "gpu.local-mask-undo-restores-count");
+        }
+
         // A terrain-edit tick (deps bump): the tile REGENERATES through
         // the runtime (a new scatter dispatch in the same frame).
         ::tour::DependencyVersions deps2;

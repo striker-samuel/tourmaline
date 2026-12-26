@@ -62,8 +62,13 @@ struct Slot {
     uint32_t flights = 0;
     UploadTicket upload;
     Metrics metrics;
+    // A CPU copy exists only for resident pages edited in this session.
+    // Both fenced flights can consume it. Never write into an async upload.
+    std::vector<Sample> painted;
+    uint64_t revision = 0;
+    HeightEdit dirtyHeights;
 };
-// Mutable masks never enter the background page decoder. Each fenced
+// Mutable heights and masks never enter the background page decoder. Each fenced
 // flight redirects only edited roots and resident leaves to its own
 // samples. An older asynchronous detail upload can then finish safely.
 struct EditedPage {
@@ -116,8 +121,8 @@ struct Runtime {
     std::vector<int> lookup;
     SurfaceLookup surface;
     uint64_t editSerial = 0;
-    std::vector<uint64_t> versions;
-    std::vector<Sample> paintScratch;
+    std::vector<uint64_t> versions, heightVersions, maskVersions;
+    std::vector<uint16_t> atlasScratch;
     uint64_t rootAddress = 0;
     uint32_t waterFirst = 0, waterCells = 0, shoreFirst = 0, rapidFirst = 0;
     uint64_t uploads = 0, replacements = 0;
@@ -134,28 +139,38 @@ struct Runtime {
     // Declared last so destruction joins the worker before releasing its data.
     std::jthread worker;
 
+    static uint32_t MaskAt(const smvk::terrain::MaskSet& masksIn,
+                           const smvk::terrain::TerrainMeta& meta,
+                           float x,
+                           float z) {
+        const auto c = smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x, z);
+        return uint32_t(c[0]) | (uint32_t(c[1]) << 8) | (uint32_t(c[2]) << 16) |
+               (uint32_t(c[3]) << 24);
+    }
+
     void Fill(uint32_t block,
               unsigned cells,
               Sample* out,
-              const smvk::terrain::MaskSet& masksIn) const {
-        const auto& meta = heights.meta;
+              const smvk::terrain::MaskSet& masksIn,
+              const smvk::terrain::TerrainHField& field) const {
+        const auto& meta = field.meta;
         const unsigned n = maskSet.tilesPerAxis;
         const float spacing = meta.gBlock / float(cells);
         for (unsigned j = 0; j <= cells; ++j) {
             const float z = meta.originZ + float((block / n) * cells + j) * spacing;
             for (unsigned i = 0; i <= cells; ++i) {
                 const float x = meta.originX + float((block % n) * cells + i) * spacing;
-                const auto c = smvk::terrain::SampleMaskBytes(masksIn, meta, meta.worldSize, x, z);
-                *out++ = {smvk::terrain::SampleHeight(heights, x, z),
-                          uint32_t(c[0]) | (uint32_t(c[1]) << 8) | (uint32_t(c[2]) << 16) |
-                              (uint32_t(c[3]) << 24)};
+                *out++ = {smvk::terrain::SampleHeight(field, x, z), MaskAt(masksIn, meta, x, z)};
             }
         }
     }
 
     // The table is also consumed by spatial water and planar reflections.
     // Unedited entries keep pointing at the immutable original buffer.
-    void UpdateRoots(ResourceManager& ctx, Flight& dst, const smvk::terrain::MaskSet& live) {
+    void UpdateRoots(ResourceManager& ctx,
+                     Flight& dst,
+                     const smvk::terrain::MaskSet& live,
+                     const smvk::terrain::TerrainHField& field) {
         rootAddress = ctx.GetBufferDeviceAddress(roots);
         const size_t table = coarse.size() * sizeof(Patch);
         const size_t stride = ((waterCells + 1) * (waterCells + 1) + 1) & ~size_t(1);
@@ -173,7 +188,7 @@ struct Runtime {
         rootAddress = ctx.GetBufferDeviceAddress(e.roots);
         if (e.revision == editSerial)
             return;
-        SMVK_PROFILE_SCOPE("Terrain_UpdateMaskRoots");
+        SMVK_PROFILE_SCOPE("Terrain_UpdateEditedRoots");
         std::array<Sample, (Quads + 1) * (Quads + 1) + 1> data{};
         bool tableChanged = !e.revision;
         for (uint32_t i = 0; i < versions.size(); ++i) {
@@ -182,7 +197,11 @@ struct Runtime {
             const size_t offset = table + i * stride * sizeof(Sample);
             tableChanged |= e.patches[i].address != rootAddress + offset;
             e.patches[i].address = rootAddress + offset;
-            Fill(i, waterCells, data.data(), live);
+            if (!heightVersions.empty() && heightVersions[i] > e.revision) {
+                e.patches[i].sphere = coarse[i].sphere;
+                tableChanged = true;
+            }
+            Fill(i, waterCells, data.data(), live, field);
             ctx.UploadDataToBuffer(e.roots,
                                    data.data(),
                                    stride * sizeof(Sample),
@@ -200,25 +219,95 @@ struct Runtime {
         e.revision = editSerial;
     }
 
+    void RefreshPage(Slot& slot,
+                     const smvk::terrain::MaskSet& live,
+                     const smvk::terrain::TerrainHField& field) {
+        const auto block = slot.block;
+        if (slot.revision == versions[block])
+            return;
+        SMVK_PROFILE_SCOPE("Terrain_UpdateEditedPage");
+        auto& page = slot.painted;
+        ChangedSamples dirty;
+        if (!slot.revision) {
+            page.resize(Side * Side);
+            Fill(block, Side - 1, page.data(), live, field);
+            dirty = {0, 0, Side, Side};
+        } else {
+            const auto& meta = field.meta;
+            const auto n = maskSet.tilesPerAxis;
+            const auto bx = block % n, bz = block / n;
+            const float stride = meta.gBlock / (Side - 1);
+            // Same coordinates as Fill. Only a neighbour's last edge or
+            // corner can depend on the newly painted mask tile.
+            const auto refresh = [&](ChangedSamples region, bool masksOnly) {
+                for (unsigned j = region.z0; j < region.z1; ++j) {
+                    const float z = meta.originZ + float(bz * (Side - 1) + j) * stride;
+                    for (unsigned i = region.x0; i < region.x1; ++i) {
+                        const float x = meta.originX + float(bx * (Side - 1) + i) * stride;
+                        auto& old = page[j * Side + i];
+                        auto next = old;
+                        if (masksOnly)
+                            next.mask = MaskAt(live, meta, x, z);
+                        else
+                            next.height = smvk::terrain::SampleHeight(field, x, z);
+                        dirty.update(old, next, i, j);
+                    }
+                }
+            };
+            if (!maskVersions.empty()) {
+                const auto changed = [&](unsigned id) { return maskVersions[id] > slot.revision; };
+                if (changed(block))
+                    refresh({0, 0, Side, Side}, true);
+                else {
+                    if (bx + 1 < n && changed(block + 1))
+                        refresh({Side - 1, 0, Side, Side}, true);
+                    if (bz + 1 < n && changed(block + n))
+                        refresh({0, Side - 1, Side, Side}, true);
+                    if (bx + 1 < n && bz + 1 < n && changed(block + n + 1))
+                        refresh({Side - 1, Side - 1, Side, Side}, true);
+                }
+            }
+            const auto& rect = slot.dirtyHeights;
+            if (!rect.empty()) {
+                // Invert the bilinear footprint. Include two source samples
+                // of margin to cover rounding and non-integral tile pitches.
+                const float ratio = (meta.hTileSize / float(meta.hRes)) / stride;
+                const auto edge = [&](float p, unsigned b) {
+                    return unsigned(
+                        std::clamp(p * ratio - float(b * (Side - 1)), 0.f, float(Side)));
+                };
+                refresh({edge(float(rect.x0) - 2, bx),
+                         edge(float(rect.z0) - 2, bz),
+                         edge(float(rect.x1) + 2, bx),
+                         edge(float(rect.z1) + 2, bz)},
+                        false);
+            }
+        }
+        Remeasure(slot.metrics, std::span<const Sample, Side * Side>{page}, dirty);
+        slot.dirtyHeights = {};
+        slot.revision = versions[block];
+    }
+
     uint64_t PageAddress(ResourceManager& ctx,
                          Flight& dst,
-                         const Slot& slot,
-                         const smvk::terrain::MaskSet& live) {
+                         Slot& slot,
+                         const smvk::terrain::MaskSet& live,
+                         const smvk::terrain::TerrainHField& field) {
         if (!dst.edits || !versions[slot.block])
             return ctx.GetBufferDeviceAddress(slot.gpu);
         auto& page = dst.edits->pages[&slot - slots.data()];
-        if (page.block != slot.block || page.revision != versions[slot.block]) {
+        const bool changed = page.block != slot.block || page.revision != versions[slot.block];
+        // Rebuild metrics even if this flight still has an up-to-date GPU
+        // buffer. The worker may have recycled the slot in the meantime.
+        RefreshPage(slot, live, field);
+        if (changed) {
             constexpr size_t bytes = Side * Side * sizeof(Sample);
             if (page.gpu.empty())
                 page.gpu = ctx.CreateBuffer(bytes, BufferType_Storage, "terrain painted detail");
             if (page.gpu.empty())
                 return 0;
-            SMVK_PROFILE_SCOPE("Terrain_UpdateMaskPage");
-            // Height metrics and the quadtree remain valid across mask edits.
-            paintScratch.resize(Side * Side);
-            Fill(slot.block, Side - 1, paintScratch.data(), live);
             ctx.UploadDataToBuffer(page.gpu,
-                                   paintScratch.data(),
+                                   slot.painted.data(),
                                    bytes,
                                    PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
                                    AccessFlags::ShaderRead);
@@ -250,7 +339,7 @@ struct Runtime {
                     Detail d{};
                     d.block = block;
                     d.samples.resize(Side * Side);
-                    Fill(block, Side - 1, d.samples.data(), maskSet);
+                    Fill(block, Side - 1, d.samples.data(), maskSet, heights);
                     d.metrics = Measure(std::span<const Sample, Side * Side>{d.samples});
                     built.push_back(std::move(d));
                 }
@@ -316,6 +405,8 @@ struct Runtime {
             it->upload = req.ticket;
             it->block = page.block;
             it->metrics = page.metrics;
+            it->revision = 0;
+            it->dirtyHeights = {};
         }
 
         std::lock_guard lock(mutex);
@@ -570,6 +661,109 @@ bool TerrainField::ReloadShaders(ResourceManager& ctx, std::vector<ShaderModuleH
 // ceiling in Engine/Graph/world_effects.h - keep all three in sync.
 inline constexpr float kMaxTerrainUpDisplacement = tour::terrain_lod::ReliefBound + 1.28f + 2.55f;
 
+// Shared by initial construction and incremental sculpt. Include the same
+// filtering footprint in both paths so picking, coast and LOD agree at seams.
+static void MeasureBlock(TerrainBlockInfo& info,
+                         const TerrainHField& hf,
+                         uint32_t gx,
+                         uint32_t gz,
+                         unsigned cells,
+                         int halo) {
+    const auto& meta = hf.meta;
+    const float pitch = meta.hTileSize / float(meta.hRes);
+    const float x = meta.originX + gx * meta.gBlock, z = meta.originZ + gz * meta.gBlock;
+    // Include the bilinear footprint. No streamed peak can escape the
+    // root AABB even while its detail page is absent.
+    float lo = 1e30f, hi = -1e30f;
+    const float texels = meta.gBlock / pitch;
+    info.waterMin.fill(std::numeric_limits<float>::infinity());
+    // A low sample can contribute to the next root-grid vertex and
+    // to the entire adjacent triangle, including at the coarsest LOD.
+    info.waterPad = pitch * halo + meta.gBlock / cells + 1.f;
+    for (int tz = int(std::floor(gz * texels)) - halo;
+         tz <= int(std::ceil((gz + 1) * texels)) + halo;
+         ++tz)
+        for (int tx = int(std::floor(gx * texels)) - halo;
+             tx <= int(std::ceil((gx + 1) * texels)) + halo;
+             ++tx) {
+            const float y = meta.baseY + GlobalH01At(hf, tx, tz) * meta.range;
+            lo = std::min(lo, y);
+            hi = std::max(hi, y);
+            const auto quarter = [&](float t) {
+                return std::clamp(int((t + .5f) * (4.f / texels)), 0, 3);
+            };
+            auto& waterMin =
+                info.waterMin[4 * quarter(tz - gz * texels) + quarter(tx - gx * texels)];
+            waterMin = std::min(waterMin, y - kSkirtDepth);
+        }
+    info.min = {x, lo - kSkirtDepth, z};
+    info.max = {x + meta.gBlock, hi, z + meta.gBlock};
+}
+
+static glm::vec4 BlockSphere(const TerrainBlockInfo& info) {
+    const glm::vec3 up(0, kMaxTerrainUpDisplacement, 0);
+    return {(info.max + info.min + up) * .5f, glm::length(info.max - info.min + up) * .5f};
+}
+
+bool TerrainField::UpdateHeights(ResourceManager& ctx,
+                                 const tour::TerrainSource& source,
+                                 tour::terrain_lod::HeightEdit rect) {
+    // Only owned, unpaged source terrain has a one-to-one editable atlas.
+    // Never edit a cooked occlusion pyramid or a baked mesh shadow atlas.
+    if (!valid || !detail || !source.hasTerrain || source.maskPages || !shadowHeightAtlas.empty() ||
+        !occlusionAtlas.empty() || heightAtlas.empty() ||
+        atlasRes != hfield.tilesPerAxis() * hfield.meta.hRes)
+        return false;
+    auto& rt = *detail;
+    const auto image = ctx.GetTextureImageHandle(heightAtlas);
+    if (image.empty() ||
+        !tour::terrain_lod::CopyHeightEdit(source.hfield, hfield, rect, rt.atlasScratch))
+        return false;
+    SMVK_PROFILE_SCOPE("Terrain_EditHeights");
+    ImageRegion3D region{};
+    region.offset = {int32_t(rect.x0), int32_t(rect.z0), 0};
+    region.extent = {rect.x1 - rect.x0, rect.z1 - rect.z0, 1};
+    ctx.UploadDataToImage3DRegion(image,
+                                  region,
+                                  rt.atlasScratch.data(),
+                                  rt.atlasScratch.size() * sizeof(uint16_t),
+                                  PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                  AccessFlags::ShaderRead);
+
+    rt.versions.resize(blocks.size());
+    rt.heightVersions.resize(blocks.size());
+    const uint64_t revision = ++rt.editSerial;
+    const auto& meta = hfield.meta;
+    const float texels = meta.gBlock / (meta.hTileSize / float(meta.hRes));
+    constexpr int halo = 2; // full-resolution atlas, same as BuildFromSource
+    boundsMin.y = std::numeric_limits<float>::infinity();
+    boundsMax.y = perimeterHigh = -boundsMin.y;
+    for (uint32_t i = 0; i < blocks.size(); ++i) {
+        auto& info = blocks[i];
+        const uint32_t gx = i % blocksPerAxis, gz = i / blocksPerAxis;
+        if (rect.touches(gx, gz, texels, halo)) {
+            MeasureBlock(info, hfield, gx, gz, rt.waterCells, halo);
+            rt.coarse[i].sphere = BlockSphere(info);
+            rt.versions[i] = rt.heightVersions[i] = revision;
+        }
+        // Reduce over cached bounds, including decreases to old extrema.
+        boundsMin.y = std::min(boundsMin.y, info.min.y);
+        boundsMax.y = std::max(boundsMax.y, info.max.y);
+        if (!gx || !gz || gx + 1 == blocksPerAxis || gz + 1 == blocksPerAxis)
+            perimeterHigh = std::max(perimeterHigh, info.max.y);
+    }
+    // A page outside the view may miss several edits before coming back.
+    // A newly streamed slot will be sampled in full on first use.
+    for (auto& slot : rt.slots) {
+        if (!slot.revision || slot.block >= rt.heightVersions.size() ||
+            rt.heightVersions[slot.block] != revision)
+            continue;
+        slot.dirtyHeights.include(rect.x0, rect.z0);
+        slot.dirtyHeights.include(rect.x1 - 1, rect.z1 - 1);
+    }
+    return true;
+}
+
 bool TerrainField::BuildFromSource(ResourceManager& ctx,
                                    const ::tour::TerrainSource& src,
                                    const TerrainDesc& d) {
@@ -659,53 +853,23 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
     float globalMinY = 1e30f;
     float globalMaxY = -1e30f;
     const auto& meta = hf.meta;
-    const float pitch = meta.hTileSize / float(meta.hRes);
     const int halo =
         1 + int(std::ceil(float(meta.hRes) / std::min(meta.hRes, 4096u / tilesPerAxis)));
     for (uint32_t i = 0; i < blocks.size(); ++i) {
         auto& info = blocks[i];
         const uint32_t gx = i % blocksPerAxis, gz = i / blocksPerAxis;
         const float x = meta.originX + gx * meta.gBlock, z = meta.originZ + gz * meta.gBlock;
-        rt.Fill(i, cells, samples.data() + size_t(i) * stride, rt.maskSet);
-        // Include the bilinear footprint. No streamed peak can escape the
-        // root AABB even while its detail page is absent.
-        float lo = 1e30f, hi = -1e30f;
-        const float texels = meta.gBlock / pitch;
-        info.waterMin.fill(std::numeric_limits<float>::infinity());
-        // A low sample can contribute to the next root-grid vertex and
-        // to the entire adjacent triangle, including at the coarsest LOD.
-        info.waterPad = pitch * halo + meta.gBlock / cells + 1.f;
-        for (int tz = int(std::floor(gz * texels)) - halo;
-             tz <= int(std::ceil((gz + 1) * texels)) + halo;
-             ++tz)
-            for (int tx = int(std::floor(gx * texels)) - halo;
-                 tx <= int(std::ceil((gx + 1) * texels)) + halo;
-                 ++tx) {
-                const float y = meta.baseY + GlobalH01At(hf, tx, tz) * meta.range;
-                lo = std::min(lo, y);
-                hi = std::max(hi, y);
-                const auto quarter = [&](float t) {
-                    return std::clamp(int((t + .5f) * (4.f / texels)), 0, 3);
-                };
-                auto& waterMin =
-                    info.waterMin[4 * quarter(tz - gz * texels) + quarter(tx - gx * texels)];
-                waterMin = std::min(waterMin, y - kSkirtDepth);
-            }
-        info.min = {x, lo - kSkirtDepth, z};
-        info.max = {x + meta.gBlock, hi, z + meta.gBlock};
+        rt.Fill(i, cells, samples.data() + size_t(i) * stride, rt.maskSet, hf);
+        MeasureBlock(info, hf, gx, gz, cells, halo);
         globalMinY = std::min(globalMinY, info.min.y);
         globalMaxY = std::max(globalMaxY, info.max.y);
         if (!gx || !gz || gx + 1 == blocksPerAxis || gz + 1 == blocksPerAxis)
-            perimeterHigh = std::max(perimeterHigh, hi);
-        rt.coarse.push_back(
-            {{x, z, meta.gBlock, 0},
-             address + sizeof(lod::Sample) * stride * i,
-             0,
-             row,
-             glm::vec4(
-                 (info.max + info.min + glm::vec3(0, kMaxTerrainUpDisplacement, 0)) * 0.5f,
-                 glm::length(info.max - info.min + glm::vec3(0, kMaxTerrainUpDisplacement, 0)) *
-                     0.5f)});
+            perimeterHigh = std::max(perimeterHigh, info.max.y);
+        rt.coarse.push_back({{x, z, meta.gBlock, 0},
+                             address + sizeof(lod::Sample) * stride * i,
+                             0,
+                             row,
+                             BlockSphere(info)});
     }
     boundsMin = {meta.originX, globalMinY, meta.originZ};
     boundsMax = {meta.originX + meta.worldSize, globalMaxY, meta.originZ + meta.worldSize};
@@ -759,6 +923,8 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
         ci.extent = Extent3D{atlasRes, atlasRes, 1};
         ci.format = Format::R16_UNorm;
         ci.mipLevels = 1;
+        // The editor updates this same atlas on the transfer queue between frames.
+        ci.concurrentCompute = !hf.pages && hf.meta.heightR16 && tileRes == hRes;
         ci.name = "terrain/height-atlas";
         heightAtlas = ctx.CreateTexture(ci, atlasPixels.data());
         if (heightAtlas.empty()) {
@@ -766,6 +932,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
             Destroy();
             return false;
         }
+        ci.concurrentCompute = false;
         atlasSlot = ctx.GetTextureBindlessIndex(heightAtlas);
         shadowHeightSlot = atlasSlot;
         if (src.shadowPages || !src.occlusionTiles.empty()) {
@@ -805,29 +972,7 @@ bool TerrainField::BuildFromSource(ResourceManager& ctx,
                          "[terrain] occlusion max pyramid upload failed;"
                          " falling back to terrain-only shadows\\n");
     }
-    if (src.ecotopeCollections && canopyArea) {
-        const auto map = canopyProjection.Bake(*src.ecotopeCollections, blocksPerAxis);
-        if (!map.rg.empty()) {
-            ImageCreateInfo ci{};
-            ci.type = ImageType::Image2D;
-            ci.extent = {map.width, map.width, 1};
-            ci.format = Format::RG8_UNorm;
-            ci.mipLevels = 1;
-            ci.name = "terrain/stand_cover";
-            rt.crownMap = ctx.CreateTexture(ci, map.rg.data());
-            if (!rt.crownMap.empty()) {
-                rt.crownSlot = ctx.GetTextureBindlessIndex(rt.crownMap);
-                rt.crownRange = map.range;
-                std::fprintf(stderr,
-                             "[terrain] canopy cover %ux%u RG8, range %.3f\n",
-                             map.width,
-                             map.width,
-                             map.range);
-            } else {
-                std::fprintf(stderr, "[terrain] canopy cover unavailable, using palette mean\n");
-            }
-        }
-    }
+    UpdateCanopyCover(ctx, src, {});
     // Root and page samples are also read by the placement cull kernels
     // through the selected patch addresses, including live paint uploads.
     ctx.UploadDataToBuffer(rt.samples,
@@ -1435,14 +1580,72 @@ void TerrainField::CullPatches(ResourceManager& ctx,
     pass.SetRecordFn(&lod::RecordCull);
 }
 
+void TerrainField::UpdateCanopyCover(ResourceManager& ctx,
+                                     const tour::TerrainSource& src,
+                                     std::span<const uint32_t> tiles) {
+    if (!detail || !src.ecotopeCollections || !canopyArea)
+        return;
+    auto& rt = *detail;
+    if (rt.crownMap.empty()) {
+        const auto map = canopyProjection.Bake(*src.ecotopeCollections, blocksPerAxis);
+        if (!map.rg.empty()) {
+            ImageCreateInfo ci{};
+            ci.type = ImageType::Image2D;
+            ci.extent = {map.width, map.width, 1};
+            ci.format = Format::RG8_UNorm;
+            ci.mipLevels = 1;
+            ci.name = "terrain/stand_cover";
+            rt.crownMap = ctx.CreateTexture(ci, map.rg.data());
+            if (!rt.crownMap.empty()) {
+                rt.crownSlot = ctx.GetTextureBindlessIndex(rt.crownMap);
+                rt.crownRange = map.range;
+                std::fprintf(stderr,
+                             "[terrain] canopy cover %ux%u RG8, range %.3f\n",
+                             map.width,
+                             map.width,
+                             map.range);
+            } else {
+                std::fprintf(stderr, "[terrain] canopy cover unavailable, using palette mean\n");
+            }
+        }
+        return;
+    }
+    const auto image = ctx.GetTextureImageHandle(rt.crownMap);
+    if (image.empty())
+        return;
+    for (auto tile : tiles) {
+        if (tile >= src.ecotopeCollections->tiles.size())
+            continue;
+        const auto map = canopyProjection.Bake(*src.ecotopeCollections, blocksPerAxis, tile);
+        if (map.rg.empty() || map.range != rt.crownRange)
+            continue;
+        ImageRegion3D region{};
+        region.offset = {int32_t((tile % blocksPerAxis) * map.width),
+                         int32_t((tile / blocksPerAxis) * map.width),
+                         0};
+        region.extent = {map.width, map.width, 1};
+        ctx.UploadDataToImage3DRegion(image,
+                                      region,
+                                      map.rg.data(),
+                                      map.rg.size(),
+                                      PipelineStageBit_AllGraphics | PipelineStageBit_Compute,
+                                      AccessFlags::ShaderRead);
+    }
+}
+
 void TerrainField::MarkMaskTiles(std::span<const uint32_t> tiles) {
     if (!detail || tiles.empty() || detail->maskSet.pages)
         return;
     auto& rt = *detail;
     rt.versions.resize(rt.coarse.size());
+    rt.maskVersions.resize(rt.coarse.size());
     const auto revision = ++rt.editSerial;
-    for (auto tile : tiles)
+    for (auto tile : tiles) {
+        if (tile >= rt.maskVersions.size())
+            continue;
+        rt.maskVersions[tile] = revision;
         tour::terrain_lod::MarkMaskEdit(rt.versions, blocksPerAxis, tile, revision);
+    }
 }
 
 void TerrainField::PreparePatches(ResourceManager& ctx,
@@ -1455,10 +1658,11 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                                   uint32_t flight,
                                   const glm::mat4* warm,
                                   const tour::WaterSettings& water,
-                                  uint64_t frameUniforms) {
-    geometry.ocean =
-        waterLevel && (water.plane == tour::WaterPlane::Ocean ||
-                       (water.plane == tour::WaterPlane::Auto && perimeterHigh < *waterLevel));
+                                  uint64_t frameUniforms,
+                                  bool showDetail) {
+    geometry.ocean = showDetail && waterLevel &&
+                     (water.plane == tour::WaterPlane::Ocean ||
+                      (water.plane == tour::WaterPlane::Auto && perimeterHigh < *waterLevel));
     namespace lod = tour::terrain_lod;
     if (!detail || flight >= smvk::limits::MaxFramesInFlight)
         return;
@@ -1545,7 +1749,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     auto& dst = rt.flights[flight];
     const MaskSet live{&source.masks, blocksPerAxis, kMaskTileRes, {}};
     if (rt.editSerial)
-        rt.UpdateRoots(ctx, dst, live);
+        rt.UpdateRoots(ctx, dst, live, hfield);
     const auto& coarse = dst.edits ? dst.edits->patches : rt.coarse;
     const float focal = height * 0.5f * glm::length(glm::vec3(vp[0][1], vp[1][1], vp[2][1]));
     const float unit = hfield.meta.gBlock / lod::Cells;
@@ -1554,11 +1758,12 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     glm::vec4 planes[6];
     ExtractFrustumPlanes(vp, planes);
     std::vector<lod::Tree> trees;
-    std::vector<lod::Slot*> resident;
+    std::vector<std::pair<lod::Slot*, uint64_t>> resident;
     std::vector<lod::Patch> patches;
     const bool needGround =
-        terrainDrift || (source.ecotopeCollections && !source.ecotopeCollections->canopy.empty()) ||
-        (riverSpray && water.riversEnabled && !water.Rivers().empty());
+        showDetail && (terrainDrift ||
+                       (source.ecotopeCollections && !source.ecotopeCollections->canopy.empty()) ||
+                       (riverSpray && water.riversEnabled && !water.Rivers().empty()));
     auto& surface = rt.surface;
     if (needGround)
         surface.Reset(blocks.size());
@@ -1602,7 +1807,9 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 continue;
             }
             rt.lookup[bi] = int(trees.size());
-            resident.push_back(bridge ? nullptr : &*it);
+            const auto address =
+                bridge ? coarse[bi].address : rt.PageAddress(ctx, dst, *it, live, hfield);
+            resident.emplace_back(bridge ? nullptr : &*it, address);
             auto& t = trees.emplace_back();
             t.block = bi;
             t.Select([&](unsigned x, unsigned z, unsigned span) {
@@ -1639,9 +1846,8 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     lod::Forest forest{blocksPerAxis, trees, rt.lookup};
     forest.Balance();
     for (auto& t : trees) {
-        auto* slot = resident[rt.lookup[t.block]];
+        const auto [slot, address] = resident[rt.lookup[t.block]];
         const auto& root = coarse[t.block];
-        auto address = slot ? rt.PageAddress(ctx, dst, *slot, live) : root.address;
         if (!address) {
             if (needGround)
                 surface.entries[t.block] = uint32_t(patches.size());
@@ -1687,7 +1893,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
                 surface.Set(t.block, x, z, span, first);
             // Grass addresses the original leaf, even when the first visible
             // subcell is not (0,0). Never multiply blade batches by subdivision.
-            if (first < patches.size() && grass && ecotopes && !grassVs.empty() &&
+            if (showDetail && first < patches.size() && grass && ecotopes && !grassVs.empty() &&
                 (!waterLevel || hi.y > *waterLevel))
                 AppendGrass(grassBatches,
                             farBatches,
@@ -1704,7 +1910,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     const auto groundBatches = uint32_t(grassBatches.size());
     const auto tail = std::min(farBatches.size(), GrassCapacity - grassBatches.size());
     grassBatches.insert(grassBatches.end(), farBatches.begin(), farBatches.begin() + tail);
-    const auto rivers = water.riversEnabled && waterProgram.shaderCount == 2
+    const auto rivers = showDetail && water.riversEnabled && waterProgram.shaderCount == 2
                             ? water.Rivers()
                             : std::span<const tour::RiverSegment>{};
     if (patches.empty()) {
@@ -2052,7 +2258,8 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
     tail.blockSize = hfield.meta.gBlock;
     tail.blocksPerAxis = blocksPerAxis;
     tail.invAtlasRes = 1.0f / static_cast<float>(atlasRes);
-    if (shoreline || (water && plane)) {
+    if (shoreline || (water && plane) ||
+        (waterLevel && channelView == tour::TerrainChannelView::Albedo)) {
         tail.waterLevel = *waterLevel;
     }
     // The pixel shader routes this slot to either the level ribbon or the
@@ -2224,7 +2431,11 @@ uint32_t TerrainField::RecordBlocks(CommandBuffer& cmd,
                 (pass == tour::TerrainPass::Main ? uint32_t(channelView) << 8u : 0u),
             detail->snowSlots,
             detail->overviewSlot | (detail->roadSlot << 16u),
-            pass == tour::TerrainPass::Main ? geometry.screenVisibility : UINT32_MAX};
+            // The MatCap inspection branch exits before lighting. Reuse its
+            // screen visibility word without changing the push constant ABI.
+            pass != tour::TerrainPass::Main                   ? UINT32_MAX
+            : channelView == tour::TerrainChannelView::MatCap ? matCap.Pack()
+                                                              : geometry.screenVisibility};
         cmd.PushConstants(0, sizeof(header), &header, ShaderStage::All);
         if (geometry.address) {
             if (indirect) {

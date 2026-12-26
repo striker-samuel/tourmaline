@@ -48,6 +48,11 @@ static void TestPlacementReplay() {
     if (!snapshot)
         return;
     auto reference = snapshot->Run();
+    std::vector<StableID> ids;
+    const auto direct = EvaluateTile(layer, tile, &ids);
+    Check(ids.size() == direct.size() &&
+              snapshot->EncodeReadback(direct.data(), direct.size(), 0) == reference.bytes,
+          "replay.live-heightfield-matches-reference-with-spacing-and-slope");
     Check(!reference.instances.empty() &&
               reference.bytes.size() == 20 + 64 * reference.instances.size() &&
               reference.bytes[4] == 254 && reference.bytes[7] == 255,

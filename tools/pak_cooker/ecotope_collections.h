@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <map>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 
 namespace terraincook {
@@ -120,12 +121,52 @@ struct CanopyMixtures {
     }
 };
 
+// Source preview keeps rule membership for future strokes, including rules
+// that currently have no matching pixels. No extra data goes into the pak.
+struct PlacementPlan {
+    struct Member {
+        uint32_t rule;
+        std::vector<uint32_t> assets;
+    };
+    CanopyMixtures mixtures;
+    std::vector<Member> members;
+    std::vector<std::vector<uint32_t>> byTile;
+
+    void Rebuild(EcotopeCollections& c, uint32_t id, uint32_t rows) const {
+        auto& t = c.tiles.at(id);
+        t.rows = rows;
+        t.rules.clear();
+        t.assets.clear();
+        for (auto index : byTile.at(id)) {
+            const auto& member = members[index];
+            if (c.rules[member.rule].rows & rows) {
+                t.rules.push_back(member.rule);
+                t.assets.insert(t.assets.end(), member.assets.begin(), member.assets.end());
+            }
+        }
+        Normalize(t);
+    }
+
+    static void Normalize(EcotopeCollections::Tile& t) {
+        for (auto* list : {&t.rules, &t.assets}) {
+            std::sort(list->begin(), list->end());
+            list->erase(std::unique(list->begin(), list->end()), list->end());
+        }
+    }
+};
+
 inline void ApplyEcotopeRules(EcotopeCollections& c,
                               const std::string& source,
                               size_t rowCount,
                               const std::map<std::string, EcotopePrototype>& prototypes,
-                              std::span<const EcotopeTable::Tile> paint = {}) {
+                              std::span<const EcotopeTable::Tile> paint = {},
+                              std::string_view contentPrefix = {},
+                              PlacementPlan* plan = nullptr) {
     CanopyMixtures mixes;
+    if (plan) {
+        *plan = {};
+        plan->byTile.resize(c.tiles.size());
+    }
     std::vector<uint32_t> allowed;
     std::istringstream input(source);
     std::string line;
@@ -168,6 +209,19 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
         if (c.rules.empty() || (op != "placed" && op != "scatter" && op != "canopy") ||
             (in >> trailing))
             throw std::runtime_error("invalid placement member " + line);
+        // Source references can be project-relative while the same rule set
+        // is content-relative. Prefer exact identities. Never guess by basename.
+        auto resolve = [&](std::string& uri) {
+            if (uri.empty() || contentPrefix.empty() || prototypes.contains(uri))
+                return;
+            std::string candidate(contentPrefix);
+            candidate += uri;
+            if (prototypes.contains(candidate))
+                uri = std::move(candidate);
+        };
+        resolve(key);
+        resolve(reduced);
+        resolve(octahedral);
         const auto it = prototypes.find(key);
         if (it == prototypes.end())
             throw std::runtime_error("unknown mesh prototype " + key);
@@ -185,7 +239,11 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
             allowed.push_back(c.rules.back().rows);
             c.canopy.push_back(*id);
         }
+        if (plan)
+            plan->members.push_back({uint32_t(c.rules.size() - 1), p.assets});
         auto include = [&](uint32_t tile) {
+            if (plan)
+                plan->byTile[tile].push_back(uint32_t(plan->members.size() - 1));
             auto& t = c.tiles[tile];
             if (t.rows & c.rules.back().rows) {
                 t.rules.push_back(uint32_t(c.rules.size() - 1));
@@ -212,6 +270,10 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
                 if (id == ids.end())
                     throw std::runtime_error("invalid canopy LOD " + uri);
                 palette.push_back(*id);
+                if (plan) {
+                    auto& assets = plan->members.back().assets;
+                    assets.insert(assets.end(), ids.begin(), ids.end());
+                }
                 for (auto& tile : c.tiles)
                     if (tile.rows & c.rules.back().rows)
                         tile.assets.insert(tile.assets.end(), ids.begin(), ids.end());
@@ -230,19 +292,22 @@ inline void ApplyEcotopeRules(EcotopeCollections& c,
     }
     if (!hasMember || c.rules.empty())
         throw std::runtime_error("missing rule or prototype");
+    if (plan)
+        plan->mixtures = mixes;
     for (auto& t : c.tiles)
-        for (auto* list : {&t.rules, &t.assets}) {
-            std::sort(list->begin(), list->end());
-            list->erase(std::unique(list->begin(), list->end()), list->end());
-        }
+        PlacementPlan::Normalize(t);
 }
 
-inline void CompactEcotopeAssets(EcotopeCollections& c) {
+inline void CompactEcotopeAssets(EcotopeCollections& c, PlacementPlan* plan = nullptr) {
     // Drop unrelated scene assets. Remap in ascending order to retain sorted tile IDs.
     std::vector<uint32_t> remap(c.assets.size(), UINT32_MAX);
     for (const auto& t : c.tiles)
         for (auto id : t.assets)
             remap[id] = 0;
+    if (plan)
+        for (const auto& member : plan->members)
+            for (auto id : member.assets)
+                remap[id] = 0;
     std::vector<EcotopeCollections::Asset> used;
     for (size_t i = 0; i < c.assets.size(); ++i)
         if (!remap[i]) {
@@ -250,6 +315,10 @@ inline void CompactEcotopeAssets(EcotopeCollections& c) {
             used.push_back(std::move(c.assets[i]));
         }
     c.assets.swap(used);
+    if (plan)
+        for (auto& member : plan->members)
+            for (auto& id : member.assets)
+                id = remap[id];
     for (auto* tier : {&c.canopy, &c.canopyReduced, &c.canopyOctahedral})
         for (auto& id : *tier) {
             if (remap[id] == UINT32_MAX)
@@ -266,7 +335,9 @@ inline void BuildEcotopeCollections(EcotopeCollections& c,
                                     const smvk::terrain::TerrainMeta& meta,
                                     size_t rowCount,
                                     const std::vector<const tour::WorldPage*>& pages,
-                                    std::span<const EcotopeTable::Tile> paint = {}) {
+                                    std::span<const EcotopeTable::Tile> paint = {},
+                                    std::string_view contentPrefix = {},
+                                    PlacementPlan* plan = nullptr) {
     using Kind = EcotopeCollections::Kind;
     std::map<std::pair<Kind, std::string>, uint32_t> ids;
     std::map<std::string, EcotopePrototype> prototypes;
@@ -352,7 +423,7 @@ inline void BuildEcotopeCollections(EcotopeCollections& c,
             std::sort(list->begin(), list->end());
             list->erase(std::unique(list->begin(), list->end()), list->end());
         }
-    ApplyEcotopeRules(c, source, rowCount, prototypes, paint);
-    CompactEcotopeAssets(c);
+    ApplyEcotopeRules(c, source, rowCount, prototypes, paint, contentPrefix, plan);
+    CompactEcotopeAssets(c, plan);
 }
 } // namespace terraincook

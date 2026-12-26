@@ -51,6 +51,20 @@ int main() {
     auto* h = channels.Get<wc::HeightfieldChannel>(100);
     auto* b = channels.Get<wc::BiomeChannel>(200);
     check(h && b, "typed lookup");
+    {
+        wc::WorldChannels existing(11), staged(11);
+        existing.Register(std::make_unique<wc::HeightfieldChannel>(height));
+        staged.Register(std::make_unique<wc::BiomeChannel>(dup));
+        auto* prior = existing.Find(height.id);
+        check(!existing.Adopt(staged) && staged.Count() == 1 && existing.Count() == 1,
+              "failed channel set adoption preserves both registries");
+        staged.Unregister(dup.id);
+        staged.Register(std::make_unique<wc::BiomeChannel>(biome));
+        auto* added = staged.Find(biome.id);
+        check(existing.Adopt(staged) && !staged.Count() && existing.Count() == 2 &&
+                  existing.Find(height.id) == prior && existing.Find(biome.name) == added,
+              "stage world effects without replacing existing providers");
+    }
     if (h && b) {
         check(h->SetTile({-1, 0}, {1, 2, 3, 4, 5, 6, 7, 8, 9}), "height tile resident");
         check(!h->SetTile({0, 0}, {1}), "invalid tile sample count rejected");

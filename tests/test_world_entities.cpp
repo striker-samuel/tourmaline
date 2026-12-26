@@ -70,6 +70,53 @@ bool WorldHasLightFrom(const tour::World& w, const tour::WorldPage* cluster) {
     return false;
 }
 
+void TestSelectionBounds() {
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    tour::World world;
+    auto& scene = world.m_hierarchy;
+    const auto root = tour::addNode(scene, -1, 0);
+    const auto group = tour::addNode(scene, root, 1);
+    const auto child = tour::addNode(scene, group, 2);
+    const auto sibling = tour::addNode(scene, root, 1);
+    const auto handle = page->staticMeshes.create(tour::StaticMesh{});
+    world.meshLocations.push_back({page.get(), handle});
+    auto* mesh = page->staticMeshes.get(handle);
+    Check(mesh && scene.globalTransform.size() == 4, "selection.fixture");
+    if (!mesh || scene.globalTransform.size() != 4)
+        return;
+    auto& g = mesh->geometry;
+    g.aabbMin = {-1, -2, -3};
+    g.aabbMax = {3, 4, 5};
+    tour::SetMesh(scene, child, 0);
+    tour::SetMesh(scene, sibling, 0);
+    const glm::mat4 frame{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {40, 0, 0, 1}};
+    const glm::mat4 shear{{-2, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 2, 0}, {0, 5, 0, 1}};
+    scene.globalTransform[group] = frame;
+    scene.globalTransform[child] = frame * shear;
+    scene.globalTransform[sibling][3].x = 1000;
+    auto bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.local.mn == glm::vec3(-8, 3, -6) && bounds.local.mx == glm::vec3(6, 9, 10),
+          "selection.local.mirrored-shear");
+    Check(bounds.world.mn == glm::vec3(31, -8, -6) && bounds.world.mx == glm::vec3(37, 6, 10),
+          "selection.oriented.excludes-sibling");
+    scene.globalTransform[child][3].x += 10;
+    ++scene.globalTransformRevision;
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.world.mn.x == 41 && bounds.local.mn.y == -7, "selection.after-transform");
+    g.aabbMax.y = 6;
+    world.InvalidateMeshBounds();
+    Check(world.ComputeSubtreeBounds(group).world.mn.x == 39, "selection.after-remesh");
+    scene.globalTransform[group][0] = glm::vec4(0);
+    ++scene.globalTransformRevision;
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.local.mn.x > bounds.local.mx.x && bounds.world.mn.x == 39,
+          "selection.singular.world-only");
+    tour::RemoveMesh(scene, child);
+    ++world.gpuSceneTopologyRevision;
+    bounds = world.ComputeSubtreeBounds(group);
+    Check(bounds.world.mn.x > bounds.world.mx.x, "selection.empty-after-delete");
+}
+
 void TestUnloadAndDynamicCluster() {
     tour::World w;
 
@@ -1770,6 +1817,7 @@ int main() {
     TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();
+    TestSelectionBounds();
     TestUnloadAndDynamicCluster();
     TestDecalEntities();
     TestAudioSourceEntities();

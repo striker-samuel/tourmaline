@@ -43,6 +43,9 @@ struct WorldRendererConfig {
     bool deferredShadows = true; // tiled/zBin deferred-shadow pipeline (H toggles at runtime)
     bool particles = true;       // GPU particle system (compute emitters + tiled-lit billboards)
 
+    bool proceduralPlacement = true; // streamed world placement layers
+    bool terrainDetail = true;       // surface scatter, water geometry and spray
+
     static WorldRendererConfig All() {
         return WorldRendererConfig{};
     }
@@ -73,6 +76,20 @@ struct WorldRendererConfig {
         c.smaa = false;
         c.deferredShadows = false;
         c.particles = false;
+        return c;
+    }
+
+    // A reversible frame policy for an attached renderer. Keep the scene
+    // geometry backend, visibility and ground, without lighting or post FX.
+    [[nodiscard]] WorldRendererConfig UnlitEditing(bool showDetail) const {
+        auto c = Minimal();
+        c.gfxFilter = gfxFilter;
+        c.gfxMesh = gfxMesh;
+        c.terrain = terrain;
+        c.ui = ui;
+        c.tonemap = tonemap;
+        c.proceduralPlacement = showDetail && proceduralPlacement;
+        c.terrainDetail = showDetail && terrainDetail;
         return c;
     }
 

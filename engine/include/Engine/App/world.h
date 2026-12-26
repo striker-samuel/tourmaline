@@ -1424,6 +1424,29 @@ struct World {
     // fit procedural content (e.g. the Forward+ demo light grid) to the
     // loaded scene. Empty (infinities) when the world holds no geometry.
     ::tour::Aabb ComputeSceneBounds() const;
+    // The gizmo, live outline and framing camera consume the same geometry.
+    // local is relative to the selected root, world is axis-aligned in the scene.
+    struct SubtreeBounds {
+        Aabb local = Aabb::empty(), world = Aabb::empty();
+    };
+    SubtreeBounds ComputeSubtreeBounds(uint32_t root) const;
+    // In-place replacement can change bounds without changing any mesh index.
+    void InvalidateMeshBounds() {
+        ++meshBoundsRevision;
+        sceneBoundsCacheValid_ = false;
+    }
+    uint64_t meshBoundsRevision = 0;
+
+  private:
+    struct BoundsMemo {
+        SubtreeBounds bounds;
+        uint64_t topology = 0, transforms = 0, geometry = 0;
+        size_t nodes = 0, meshes = 0;
+        uint32_t root = UINT32_MAX;
+    };
+    mutable BoundsMemo subtreeMemo_;
+
+  public:
     [[nodiscard]] bool HasStaticBvh() const {
         return staticBvhValid_ && !staticBvh_.nodes.empty() && !staticBvh_.primIndices.empty();
     }

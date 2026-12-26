@@ -5071,8 +5071,8 @@ void smvk::UploadStreamer::uploadImageRegions(ImageHandle imageHandle,
     Image* img = m_rm->images_.get(imageHandle);
     if (!img || img->vkImage == VK_NULL_HANDLE)
         return;
-    assert(img->type == ImageType::Image3D &&
-           "uploadImageRegions targets persistent 3D atlases (single mip/layer)");
+    assert((img->type == ImageType::Image3D || img->type == ImageType::Image2D) &&
+           "uploadImageRegions targets persistent 2D or 3D atlases");
     assert(img->mipLevels == 1 && img->arrayLayers == 1 &&
            "uploadImageRegions: single-mip, single-layer atlases only");
 
@@ -6740,10 +6740,8 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegions(ImageHandle image,
            "UploadDataToImage3DRegions: dead image handle");
     if (!img || img->vkImage == VK_NULL_HANDLE || !blob || copies == nullptr || copyCount == 0)
         return;
-    // Persistent 3D atlas contract: single mip/layer subresource (the
-    // whole-image 3D path asserts the same — see UploadDataToImage2D's
-    // 3D branch).
-    assert(img->type == ImageType::Image3D && "UploadDataToImage3DRegions: Image3D atlases only");
+    assert((img->type == ImageType::Image3D || img->type == ImageType::Image2D) &&
+           "UploadDataToImage3DRegions: 2D or 3D atlases only");
     assert(img->mipLevels == 1 && img->arrayLayers == 1 &&
            "UploadDataToImage3DRegions: single-mip, single-layer atlases only");
 
@@ -6888,32 +6886,24 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     // EVSM-style async resources: CONCURRENT graphics+compute avoids the
     // per-frame ownership ping-pong (events + barriers order the queues).
     uint32_t concurrentFamilies[3] = {};
-    if (ci.concurrentCompute && core_ && core_->indices.computeFamily &&
-        core_->indices.graphicsFamily &&
-        *core_->indices.computeFamily != *core_->indices.graphicsFamily) {
-        concurrentFamilies[0] = *core_->indices.graphicsFamily;
-        concurrentFamilies[1] = *core_->indices.computeFamily;
-        uint32_t familyCount = 2;
-        // The upload streamer copies into TransferDst images from the
-        // DEDICATED TRANSFER family (core_->indices.transferFamily - the
-        // streamer's queue is created on it): a CONCURRENT image shared
-        // with graphics+compute only would be accessed by a family it was
-        // NOT shared with. Include the transfer family when distinct.
-        if (core_->indices.transferFamily &&
-            *core_->indices.transferFamily != *core_->indices.graphicsFamily &&
-            *core_->indices.transferFamily != *core_->indices.computeFamily) {
-            concurrentFamilies[2] = *core_->indices.transferFamily;
-            familyCount = 3;
+    if (ci.concurrentCompute && core_ && core_->indices.graphicsFamily) {
+        // The transfer family may be distinct even on devices where graphics
+        // and compute share a family. Persistent atlases are written there.
+        const auto graphics = *core_->indices.graphicsFamily;
+        const auto compute = core_->indices.computeFamily.value_or(graphics);
+        const auto transfer = core_->indices.transferFamily.value_or(graphics);
+        uint32_t familyCount = 1;
+        concurrentFamilies[0] = graphics;
+        if (compute != graphics)
+            concurrentFamilies[familyCount++] = compute;
+        if (transfer != graphics && transfer != compute)
+            concurrentFamilies[familyCount++] = transfer;
+        if (familyCount > 1) {
+            vkCI.sharingMode = VK_SHARING_MODE_CONCURRENT;
+            vkCI.queueFamilyIndexCount = familyCount;
+            vkCI.pQueueFamilyIndices = concurrentFamilies;
+            image.isConcurrent = true;
         }
-        vkCI.sharingMode = VK_SHARING_MODE_CONCURRENT;
-        vkCI.queueFamilyIndexCount = familyCount;
-        vkCI.pQueueFamilyIndices = concurrentFamilies;
-        // Metadata MUST match the actual sharing mode (the old code never
-        // set it here - the upload streamer's cross-queue ownership
-        // decision keys on isConcurrent: a CONCURRENT image with a stale
-        // false flag got release/acquire barriers for families it was not
-        // shared with, an invalid barrier set).
-        image.isConcurrent = true;
     }
     vkCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -13257,8 +13247,7 @@ bool tour::App::InitializePlatform() {
                 frameBudget_ > 0 && !fullscreenRequested_ && benchWidth_ && benchHeight_;
             const int width_ = int(sizedBench ? benchWidth_ : smvk::limits::WindowDefaultWidth);
             const int height_ = int(sizedBench ? benchHeight_ : smvk::limits::WindowDefaultHeight);
-            // --fullscreen: exclusive fullscreen on the primary display (the passed
-            // size is ignored; SDL sizes the window to the display's current mode).
+            // Desktop fullscreen uses the display's current mode.
             // Otherwise the default resizable window.
             SDL_WindowFlags windowFlags = fullscreenRequested_
                                               ? (SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN)
@@ -13274,11 +13263,59 @@ bool tour::App::InitializePlatform() {
                 windowFlags |= SDL_WINDOW_HIDDEN;
                 std::fprintf(stderr, "[bench] hidden window, Vulkan presentation enabled\n");
             }
-            window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
+            if (windowPlacement_)
+                windowFlags |= SDL_WINDOW_HIDDEN;
+            if (startupDisplay_) {
+                // Choose the monitor before SDL creates the window. Moving a
+                // visible fullscreen window later can steal focus and trigger
+                // a second swapchain build on a different monitor.
+                int count = 0;
+                auto* displays = SDL_GetDisplays(&count);
+                const auto display = displays && count > 0 && startupDisplay_ <= uint32_t(count)
+                                         ? displays[startupDisplay_ - 1]
+                                         : 0;
+                SDL_free(displays);
+                if (!display) {
+                    std::cerr << "Requested display " << startupDisplay_ << " unavailable ("
+                              << count << " connected)\n";
+                    return false;
+                }
+                const auto position = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+                const auto props = SDL_CreateProperties();
+                if (!props)
+                    return false;
+                const bool ready =
+                    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Vulkan") &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width_) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height_) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, position) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, position) &&
+                    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, windowFlags);
+                window = ready ? SDL_CreateWindowWithProperties(props) : nullptr;
+                SDL_DestroyProperties(props);
+                if (window && SDL_GetDisplayForWindow(window) != display) {
+                    std::cerr << "Could not open on display " << startupDisplay_ << "\n";
+                    return false;
+                }
+                if (window)
+                    std::cerr << "[Window] display " << startupDisplay_ << " "
+                              << SDL_GetDisplayName(display)
+                              << (fullscreenRequested_ ? " fullscreen" : " windowed") << "\n";
+            } else {
+                window = SDL_CreateWindow("Vulkan", width_, height_, windowFlags);
+            }
 
             if (!window) {
                 std::cerr << "Failed to create SDL3 window: " << SDL_GetError() << "\n";
                 return false;
+            }
+            if (windowPlacement_) {
+                if (!windowPlacement_(window))
+                    return false;
+                if (!hidden && !SDL_ShowWindow(window)) {
+                    std::cerr << "Could not show placed window: " << SDL_GetError() << "\n";
+                    return false;
+                }
             }
             if (sizedBench) {
                 int w = 0, h = 0;
@@ -13291,7 +13328,7 @@ bool tour::App::InitializePlatform() {
             SDL_SetWindowTitle(window, /*ENGINE_NAME*/ "samuelmartin.1999@outlook.com");
             // Capture the mouse like the old GLFW_CURSOR_DISABLED default; scenes
             // that need a cursor (image viewers, editors) call SetRelativeMouseMode(false).
-            if (!hidden)
+            if (!hidden && !windowPlacement_)
                 SetRelativeMouseMode(true);
 
             // Audio: best-effort, never fatal. Mixer thread pins to the dedicated core.
@@ -16562,25 +16599,17 @@ bool InitBackend(ResourceManager& ctx, Swapchain& swapchain, const UiBackendDesc
         return false;
     }
 
-    VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 100},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 100},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 100},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 100},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 100},
-        {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 100},
-    };
+    // The pinned UI backend allocates one combined sampler per texture.
+    // Budget room for cached thumbnails, icons, tool views and bindings
+    // awaiting the in-flight render retirement queue.
+    constexpr uint32_t uiTextureCapacity = 2048;
+    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, uiTextureCapacity};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    poolInfo.maxSets = 100;
-    poolInfo.poolSizeCount = (uint32_t)(sizeof(poolSizes) / sizeof(poolSizes[0]));
-    poolInfo.pPoolSizes = poolSizes;
+    poolInfo.maxSets = uiTextureCapacity;
+    poolInfo.poolSizeCount = 1;
+    poolInfo.pPoolSizes = &poolSize;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
         std::fprintf(stderr, "[ui] vkCreateDescriptorPool failed\n");

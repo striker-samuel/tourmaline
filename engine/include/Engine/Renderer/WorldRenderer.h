@@ -3621,7 +3621,10 @@ class WorldRenderer : public IRenderer {
     // (World::LoadBakedPlacement, populated by the world loader). Creates a
     // runtime per cloud + wires it — no per-app placement code.
     void LoadBakedPlacementsFromWorld();
-    // Republish edited heights at the host update boundary (before frame acquisition).
+    // Republish the edited atlas rectangle before patch selection. A false
+    // result requires a full source refresh at the end of the gesture.
+    bool UpdateTerrainHeights(terrain_lod::HeightEdit rect);
+    // Rebuild after attachment or a source/layout change.
     bool RefreshTerrainSource();
     // Follow a reflective subject independently of cinematic camera cuts.
     // Passing nullopt restores camera-centered room priority.
@@ -3631,12 +3634,12 @@ class WorldRenderer : public IRenderer {
     void SetTerrainTracks(std::shared_ptr<TerrainTracks> tracks) {
         m_terrain.tracks = std::move(tracks);
     }
-    void InvalidateTerrainMasks(std::span<const uint32_t> tiles) {
-        m_terrain.MarkMaskTiles(tiles);
-        InvalidateGpuPlacementTerrain();
-    }
-    void SetTerrainChannelView(TerrainChannelView view) {
+    void InvalidateTerrainMasks(std::span<const uint32_t> tiles,
+                                std::span<const uint32_t> stands = {},
+                                bool membershipChanged = false);
+    void SetTerrainChannelView(TerrainChannelView view, TerrainMatCap matCap = {}) {
         m_terrain.channelView = view;
+        m_terrain.matCap = matCap;
     }
     // Invalidate placement only when the source tiles have already been updated.
     void InvalidateGpuPlacementTerrain() {

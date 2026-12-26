@@ -42,16 +42,22 @@ void reliefCache() {
     wm::Bounds bounds{{-200, -200}, {200, 200}};
     float level = 0.f;
     int width = 300;
-    const auto draw = [&](bool hit, bool immutable = true) {
+    const wm::Bounds stroke{{-8.f, -4.f}, {6.f, 8.f}};
+    bool painted = false;
+    bool raised = false;
+    const auto draw = [&](bool hit,
+                          bool immutable = true,
+                          bool local = false,
+                          wm::ReliefChange kind = wm::ReliefChange::Paint) {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({float(width), 240});
         ImGui::Begin("Relief", nullptr, ImGuiWindowFlags_NoDecoration);
         wm::Canvas canvas{state};
         int reads = 0, colors = 0;
-        const auto shade = [&](glm::vec2, glm::vec3 color, float) {
+        const auto shade = [&](glm::vec2 p, glm::vec3 color, float) {
             ++colors;
-            return color;
+            return painted && stroke.contains(p) ? glm::vec3(200.f, 25.f, 80.f) : color;
         };
         const auto interval = wm::relief(
             canvas,
@@ -61,12 +67,22 @@ void reliefCache() {
             level,
             [&](glm::vec2 p) {
                 ++reads;
-                return p.x * .2f;
+                return p.x * .2f + (raised && stroke.contains(p) ? 50.f : 0.f);
             },
             [&](glm::vec2 p, glm::vec3 color) { return shade(p, color, 0.f); },
             shade,
-            immutable ? &source : nullptr);
-        check((reads == 0) == hit && (!hit || colors == 0), "relief cache lookup");
+            immutable ? &source : nullptr,
+            local ? &stroke : nullptr,
+            kind);
+        if (local && hit && kind == wm::ReliefChange::Height) {
+            check(reads > 0 && size_t(reads) < state.heights.size() / 4 && colors > reads,
+                  "local sculpt refreshes samples and the gradient halo");
+        } else if (local && hit) {
+            check(reads == 0 && colors > 0 && size_t(colors) < state.colors.size() / 4,
+                  "local paint only recolors affected relief vertices");
+        } else {
+            check((reads == 0) == hit && (!hit || colors == 0), "relief cache lookup");
+        }
         check(state.heights.size() <= 161 * 161 && state.colors.size() <= 161 * 161,
               "only the visible relief grid is retained");
         check((interval > 0) == state.contours, "contours follow the live switch");
@@ -94,6 +110,41 @@ void reliefCache() {
     draw(false);
     state.ecotopes = true;
     draw(false);
+    const auto original = state.colors;
+    painted = true;
+    ++source.revision;
+    draw(true, true, true);
+    const auto partial = state.colors;
+    check(partial != original, "paint changes visible samples");
+    draw(false, false);
+    check(partial == state.colors, "bounded paint is pixel-identical to full relief");
+    draw(false);
+    ++source.heightPages;
+    draw(false, true, true);
+    painted = false;
+    ++source.revision;
+    draw(false);
+    check(state.colors == original, "undo invalidates the previously painted area");
+    state.contours = true;
+    draw(true);
+    const auto previous = state.contourSegments;
+    const auto oldTop = state.top;
+    check(state.contoursReady && !previous.empty(), "contours enabled on existing grid");
+    raised = true;
+    ++source.revision;
+    draw(true, true, true, wm::ReliefChange::Height);
+    const auto raisedColors = state.colors;
+    const auto raisedContours = state.contourSegments;
+    check(raisedContours != previous && state.top > oldTop, "sculpt moves contours");
+    draw(false, false);
+    check(state.contourSegments == raisedContours && state.colors == raisedColors,
+          "local sculpt matches full contours and shading");
+    draw(false);
+    raised = false;
+    ++source.revision;
+    draw(true, true, true, wm::ReliefChange::Height);
+    check(state.top == oldTop && state.colors == original && state.contourSegments == previous,
+          "undo restores interval, contour endpoints and shaded samples");
     state.view.pan({1, 0});
     draw(false);
     state.view.scale *= 2;

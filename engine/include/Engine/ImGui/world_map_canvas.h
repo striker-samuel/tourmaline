@@ -343,6 +343,8 @@ struct Canvas {
     }
 };
 
+enum class ReliefChange { Paint, Height };
+
 // Sample only the visible intersection. A shared vertex per sample bounds
 // the mesh to 161^2 vertices, even when zoomed into a single terrain tile.
 // The editor sees live stamps and neither host needs a preview descriptor.
@@ -355,7 +357,9 @@ float relief(const Canvas& c,
              Height height,
              Paint paint,
              WaterPaint waterPaint = nullptr,
-             const ReliefSource* source = nullptr) {
+             const ReliefSource* source = nullptr,
+             const Bounds* change = nullptr,
+             ReliefChange kind = ReliefChange::Paint) {
     if (!c.state.terrain && !c.state.contours)
         return 0;
     const auto visible = c.visible();
@@ -389,21 +393,42 @@ float relief(const Canvas& c,
                         c.state.terrain,
                         c.state.ecotopes};
     if (!source || cached != key) {
-        // Publish only after every read succeeds. A mutable/editor draw also
-        // invalidates any old key because it reuses the same scratch arrays.
+        // A local edit covers all changed samples since the last cached
+        // revision. Panning, resampling, or changing the source forces a
+        // full refresh. Invalidate before any reads that could throw.
+        glm::ivec2 first(0), last(nx, nz);
+        bool local = false;
+        if (source && cached && change) {
+            auto prior = key;
+            prior.source.revision = cached->source.revision;
+            local = *cached == prior;
+        }
         cached.reset();
-        h.resize(size_t(stride) * (nz + 1));
-        for (int z = 0; z <= nz; ++z)
-            for (int x = 0; x <= nx; ++x) {
-                const float y = height(point(x, z));
-                h[z * stride + x] = y;
-                bottom = (x || z) ? std::min(bottom, y) : y;
-                top = (x || z) ? std::max(top, y) : y;
-            }
+        if (local) {
+            const auto clipped = [&](glm::vec2 p) {
+                return glm::clamp((p - lo) / step, glm::vec2(0), glm::vec2(nx, nz));
+            };
+            first = glm::ivec2(glm::floor(clipped(change->lo)));
+            last = glm::ivec2(glm::ceil(clipped(change->hi)));
+        }
+        if (!local || kind == ReliefChange::Height) {
+            c.state.contoursReady = false;
+            h.resize(size_t(stride) * (nz + 1));
+            for (int z = first.y; z <= last.y; ++z)
+                for (int x = first.x; x <= last.x; ++x)
+                    h[z * stride + x] = height(point(x, z));
+            // An edit may remove the previous peak or lowest point.
+            const auto [mn, mx] = std::minmax_element(h.begin(), h.end());
+            bottom = *mn;
+            top = *mx;
+            // Color also depends on the centered height gradient.
+            first = glm::max(first - 1, glm::ivec2(0));
+            last = glm::min(last + 1, glm::ivec2(nx, nz));
+        }
         if (c.state.terrain) {
             colors.resize(h.size());
-            for (int z = 0; z <= nz; ++z)
-                for (int x = 0; x <= nx; ++x) {
+            for (int z = first.y; z <= last.y; ++z)
+                for (int x = first.x; x <= last.x; ++x) {
                     const int i = z * stride + x;
                     const float y = h[i];
                     const glm::vec2 p = point(x, z);
@@ -457,7 +482,9 @@ float relief(const Canvas& c,
             }
     }
     const float interval = division(std::max(.1f, (top - bottom) * .16f));
-    if (c.state.contours && top > bottom) {
+    auto& segments = c.state.contourSegments;
+    if (c.state.contours && top > bottom && !c.state.contoursReady) {
+        segments.clear();
         // Interpolate crossings on the same pair of triangles as the
         // relief. Bound dense/cliff work independently of the height span.
         int budget = 8192;
@@ -479,26 +506,29 @@ float relief(const Canvas& c,
                         continue;
                     for (int tri = 1; tri <= 2; ++tri) {
                         const int corners[] = {0, tri, tri + 1, 0};
-                        ImVec2 hits[2];
+                        glm::vec2 hits[2];
                         int n = 0;
                         for (int edge = 0; edge < 3; ++edge) {
                             const int a = corners[edge], b = corners[edge + 1];
                             if ((y[a] < level) != (y[b] < level))
-                                hits[n++] =
-                                    c.project(glm::mix(p[a], p[b], (level - y[a]) / (y[b] - y[a])));
+                                hits[n++] = glm::mix(p[a], p[b], (level - y[a]) / (y[b] - y[a]));
                         }
                         if (n == 2 && budget > 0) {
-                            dl->AddLine(hits[0],
-                                        hits[1],
-                                        c.state.terrain ? IM_COL32(19, 38, 33, 125)
-                                                        : IM_COL32(168, 196, 171, 150));
+                            segments.emplace_back(hits[0], hits[1]);
                             --budget;
                         }
                     }
                 }
             }
+        c.state.contoursReady = true;
     }
-    return c.state.contours && top > bottom ? interval : 0;
+    if (!c.state.contours || top <= bottom)
+        return 0;
+    const auto inkColor =
+        c.state.terrain ? IM_COL32(19, 38, 33, 125) : IM_COL32(168, 196, 171, 150);
+    for (const auto& pair : segments)
+        dl->AddLine(c.project({pair.x, pair.y}), c.project({pair.z, pair.w}), inkColor);
+    return interval;
 }
 
 } // namespace tour::worldmap

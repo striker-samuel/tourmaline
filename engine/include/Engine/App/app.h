@@ -184,7 +184,7 @@ class App {
     bool GetVrrEnabled() const {
         return m_vrrEnabled;
     }
-    // Exclusive fullscreen at startup (--fullscreen). Must be set before
+    // Desktop fullscreen at startup (--fullscreen). Must be set before
     // Initialize()/InitializePlatform() creates the SDL window — the flag is
     // applied to the window at creation.
     void SetFullscreen(bool enabled) {
@@ -192,6 +192,15 @@ class App {
     }
     bool GetFullscreen() const {
         return fullscreenRequested_;
+    }
+    // One-based SDL display order. Zero leaves placement to the OS.
+    void SetStartupDisplay(uint32_t display) {
+        startupDisplay_ = display;
+    }
+    // Place a hidden native window before its first show. Returning false
+    // aborts startup without exposing it on the wrong workspace.
+    void SetWindowPlacement(std::function<bool(SDL_Window*)> place) {
+        windowPlacement_ = std::move(place);
     }
     // True while the measured window runs (post warmup) — element-side
     // bench accounting (WorldRenderer's [perf] phase split) keys on it.
@@ -347,9 +356,11 @@ class App {
     bool benchHidden_ = false;
     bool diskPipelineCacheEnabled_ = true;
     bool fullscreenRequested_ = false; // SDL_WINDOW_FULLSCREEN at window creation
-    int frameBudget_ = 0;              // benchmark frame budget (0 = interactive)
-    int benchFrames_ = 0;              // measured frames (post warmup)
-    int benchWarmup_ = 0;              // warmup frames skipped from stats
+    uint32_t startupDisplay_ = 0;
+    std::function<bool(SDL_Window*)> windowPlacement_;
+    int frameBudget_ = 0; // benchmark frame budget (0 = interactive)
+    int benchFrames_ = 0; // measured frames (post warmup)
+    int benchWarmup_ = 0; // warmup frames skipped from stats
     double benchAccum_ = 0.0;
     // Drains the SDL queue through the input bridge into m_input; returns
     // false when quit requested. Also forwards raw events to the ImGui SDL3

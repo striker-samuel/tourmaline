@@ -295,6 +295,13 @@ void PlacementSystem::UpdateResidency(uint64_t programId,
         }
     }
 
+    // All requested dirty tiles have just received replacement tokens.
+    // Any remaining dirty entry is outside the interest set. Retire it
+    // now so it cannot retain an uncounted GPU slot or a removed canopy.
+    std::erase_if(tiles_, [programId](const auto& entry) {
+        return entry.first.programId == programId && entry.second.state == TileState::Dirty;
+    });
+
     // 2) LRU-touch every resident interest tile (never evict interests).
     for (const TileID& tile : wanted) {
         auto it = tiles_.find(TileKey{tile, programId});
@@ -519,7 +526,17 @@ static std::vector<RenderInstance> EvaluateTileImpl(const PlacementSystem::Layer
 std::vector<RenderInstance> EvaluateTile(const PlacementSystem::LayerBinding& layer,
                                          TileID tile,
                                          std::vector<StableID>* idsOut) {
-    return EvaluateTileImpl(layer, tile, idsOut, nullptr, PlacementReplay::Rotation::Native);
+    // A heightfield brush preview can regenerate several thousand samples
+    // per changed tile. Reuse the replay scheduler's scratch and defer terrain
+    // samples until acceptance when density needs only the paint mask.
+    // Keep the reference path for programs the scheduler cannot represent.
+    PlacementFieldPlan plan;
+    const bool schedule =
+        layer.domainKind == DomainKind::Heightfield && !layer.spline &&
+        plan.Compile(layer.program, layer.ecotope ? layer.ecotope->channels : 0) ==
+            PlacementFieldPlan::Error::None;
+    return EvaluateTileImpl(
+        layer, tile, idsOut, schedule ? &plan : nullptr, PlacementReplay::Rotation::Native);
 }
 
 std::optional<PlacementReplay> PlacementReplay::Capture(const PlacementSystem::LayerBinding& src,

@@ -340,7 +340,14 @@ int main() {
 
     {
         tour::AppFrameContext fc{};
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Clear,
+              "contract.unprimed-main-clears-depth");
+        fc.gpuSceneDepthPrimed = true;
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load, "contract.gpu-scene-primes-depth");
+        fc.gpuSceneDepthPrimed = false;
         fc.seedDepthPrimed = true;
+        Check(fc.DepthLoad() == smvk::AttachmentLoadOp::Load,
+              "contract.primary-prepass-loads-depth");
         Check(!fc.GbufferPrimed(), "contract.depth-only-seed-clears-receivers");
         fc.terrainGbufferPrimed = true;
         Check(fc.GbufferPrimed() && !fc.gpuSceneDepthPrimed,
@@ -430,6 +437,31 @@ int main() {
         Check(filtered.forwardPlusPrepass && filtered.gfxFilter && !filtered.forwardPlusCull &&
                   !filtered.motionVectors && !filtered.bloom && filtered.tonemap,
               "contract.framepass-filteronly");
+        auto attached = all;
+        attached.terrain = true;
+        attached.ui = false;
+        // MatCap shares the no-lighting plan and the contact visibility
+        // word. Its angle, slope exaggeration and finish match terrain.frag.
+        tour::TerrainMatCap clay;
+        const uint32_t packed = clay.Pack();
+        Check(uint32_t(tour::TerrainChannelView::MatCap) == 5 && (packed & 255) < 128 &&
+                  ((packed >> 8) & 255) > 128 && (packed >> 16) == 90,
+              "contract.matcap-top-left-gain");
+        clay.finish = tour::TerrainMatCap::Finish::Terracotta;
+        clay.angle = 90.f;
+        clay.relief = 12.f;
+        const uint32_t side = clay.Pack();
+        Check((side & 255) == 255 && ((side >> 16) & 255) == 240 && (side >> 24) == 2,
+              "contract.matcap-rotation-gain-clamp");
+        const auto edit = attached.UnlitEditing(false);
+        Check(edit.terrain && edit.gfxFilter && edit.gfxMesh && edit.tonemap && !edit.ui &&
+                  !edit.directionalShadows && !edit.spotShadows && !edit.forwardPlusCull &&
+                  !edit.motionVectors && !edit.dof && !edit.volumetric && !edit.ssr &&
+                  !edit.terrainDetail && !edit.proceduralPlacement && !edit.particles,
+              "contract.unlit-editing-keeps-ground-without-lighting");
+        Check(attached.UnlitEditing(true).proceduralPlacement && attached.directionalShadows &&
+                  attached.motionVectors && attached.terrainDetail,
+              "contract.unlit-editing-preserves-lit-settings");
         auto modified = tour::WorldRendererConfig::Minimal();
         modified.bloom = true;
         Check(!tour::WorldRendererConfig::Minimal().bloom && tour::WorldRendererConfig::All().bloom,

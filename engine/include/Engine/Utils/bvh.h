@@ -50,6 +50,19 @@ struct Aabb {
         mx = maxVec(mx, b.mx);
     }
 
+    // Affine transform of an axis-aligned box, including rotation, shear
+    // and mirrored scale. Each column contributes its absolute half-extent.
+    Aabb transformed(const glm::mat4& model) const {
+        if (mn.x > mx.x || mn.y > mx.y || mn.z > mx.z)
+            return empty();
+        const glm::vec3 c(model * glm::vec4(centroid(), 1.f));
+        const auto half = (mx - mn) * .5f;
+        const auto extent = glm::abs(glm::vec3(model[0])) * half.x +
+                            glm::abs(glm::vec3(model[1])) * half.y +
+                            glm::abs(glm::vec3(model[2])) * half.z;
+        return {c - extent, c + extent};
+    }
+
     glm::vec3 centroid() const {
         return {(mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f};
     }

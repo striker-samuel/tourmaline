@@ -152,14 +152,42 @@ constexpr unsigned Index(unsigned x, unsigned z, unsigned span) {
 }
 using Metrics = std::array<Node, Index(Cells - 1, Cells - 1, 1) + 1>;
 
+// Half-open sample bounds. Shared endpoints belong to both adjacent
+// nodes. A coverage edit crossing the clip threshold affects refinement
+// even when neither height nor material changed.
+struct ChangedSamples {
+    unsigned x0 = Side, z0 = Side, x1 = 0, z1 = 0;
+    bool empty() const {
+        return x0 >= x1 || z0 >= z1;
+    }
+    void include(unsigned x, unsigned z) {
+        x0 = std::min(x0, x);
+        z0 = std::min(z0, z);
+        x1 = std::max(x1, x + 1);
+        z1 = std::max(z1, z + 1);
+    }
+    void update(Sample& old, Sample sample, unsigned x, unsigned z) {
+        if (old.height != sample.height || ((old.mask ^ sample.mask) & 0x80000000u))
+            include(x, z);
+        old = sample;
+    }
+};
+
 // Compare against the actual triangle diagonal of BuildBlockIndices.
 // Measuring only an immediate child would miss peaks at finer resolutions.
-inline Metrics Measure(std::span<const Sample, Side * Side> samples) {
-    Metrics result{};
+inline void Remeasure(Metrics& result,
+                      std::span<const Sample, Side * Side> samples,
+                      ChangedSamples dirty) {
+    if (dirty.empty())
+        return;
     for (unsigned span = Cells; span; span /= 2)
         for (unsigned z = 0; z < Cells; z += span)
             for (unsigned x = 0; x < Cells; x += span) {
+                if (x * Quads >= dirty.x1 || z * Quads >= dirty.z1 ||
+                    (x + span) * Quads < dirty.x0 || (z + span) * Quads < dirty.z0)
+                    continue;
                 auto& node = result[Index(x, z, span)];
+                node.error = 0;
                 const auto* base = samples.data() + (z * Side + x) * Quads;
                 node.lo = node.hi = base->height;
                 for (unsigned j = 0; j <= Quads * span; ++j)
@@ -183,6 +211,10 @@ inline Metrics Measure(std::span<const Sample, Side * Side> samples) {
                             node.error = std::max(node.error, 1.0f);
                     }
             }
+}
+inline Metrics Measure(std::span<const Sample, Side * Side> samples) {
+    Metrics result{};
+    Remeasure(result, samples, {0, 0, Side, Side});
     return result;
 }
 

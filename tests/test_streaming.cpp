@@ -46,18 +46,21 @@ void Check(bool cond, const char* name) {
 void TestBiomePalette() {
     using namespace tour::worldchannels;
     EcotopeTable island;
-    island.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Snow", 0, 255},
-                   {"Coastal lime", 68, 0}, {"Copper foothills", 240, 0},
-                   {"Cedar belt", 0, 185}, {"Frost pine", 0, 255}};
+    island.rows = {{"Meadow", 0, 0},
+                   {"Heath", 255, 0},
+                   {"Snow", 0, 255},
+                   {"Coastal lime", 68, 0},
+                   {"Copper foothills", 240, 0},
+                   {"Cedar belt", 0, 185},
+                   {"Frost pine", 0, 255}};
     island.foundation = {0, 1, 2};
     const EcotopeTable::Tile paint{{{6}, {255}}};
     auto bytes = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
     Check(EcotopeTable::DecodeRows(bytes, 1, 1) == island,
           "biome order and names survive identical channel weights");
     bool restored = false;
-    auto decoded = EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) {
-        restored = tile == paint;
-    });
+    auto decoded =
+        EcotopeTable::Decode(bytes, 1, 1, [&](unsigned, auto tile) { restored = tile == paint; });
     Check(restored && decoded == island, "full decode retains biome paint");
     auto obsolete = bytes;
     obsolete[3] = '1';
@@ -78,9 +81,8 @@ void TestBiomePalette() {
     custom.rows.emplace_back("Ice", 0, 255);
     EcotopeTable::Tile split{{{0}, {255}}, {{1}, {255}}, {{1}, {255}}, {{0}, {77}}};
     const EcotopeTable::Tile empty;
-    auto packed = custom.Encode(2, 2, [&](unsigned i) -> const auto& {
-        return i == 3 ? split : empty;
-    });
+    auto packed =
+        custom.Encode(2, 2, [&](unsigned i) -> const auto& { return i == 3 ? split : empty; });
     Check(index.Load(packed, 2, 2) == custom && index.Sample(.1f, .1f).Total() == 0 &&
               index.Sample(.5f, .5f) == split[0] && index.Sample(.8f, .5f) == split[1] &&
               index.Sample(1, 1) == split[3] && index.Sample(-1, 0).Total() == 0,
@@ -98,8 +100,7 @@ void TestBiomePalette() {
     Check(row.SetName(longest) && !row.SetName(longest + "x") && row.Name() == longest,
           "accept 255 name bytes and reject overflow without truncation");
     const auto renamed = island.Encode(1, 1, [&](unsigned) -> const auto& { return paint; });
-    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island,
-          "round-trip a full-length biome name");
+    Check(EcotopeTable::DecodeRows(renamed, 1, 1) == island, "round-trip a full-length biome name");
     Check(!row.SetName("") && !row.SetName("bad\nname") &&
               !row.SetName(std::string_view("a\0b", 3)),
           "reject empty names, newlines and embedded nulls");
@@ -126,14 +127,15 @@ void TestEcotopeCollections() {
     using namespace tour::worldchannels;
     using Kind = EcotopeCollections::Kind;
     EcotopeTable table;
-    table.rows = {{"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0},
-                  {"Ash", 0, 0}, {"Ice", 0, 255}};
+    table.rows = {
+        {"Blue owner", 0, 255}, {"Other", 0, 0}, {"Ridge", 255, 0}, {"Ash", 0, 0}, {"Ice", 0, 255}};
     table.foundation = {1, 2, 0};
     const uint8_t mask[] = {0, 0, 255, 255};
     EcotopeTable::Tile paint{{{3, 4, 0, 0}, {128, 127, 0, 0}}};
     Check(terraincook::ContributingRows(mask, paint, table) == 24, "both painted IDs, no base");
     --paint[0].weight[0];
-    Check(terraincook::ContributingRows(mask, paint, table) == 25, "partial paint keeps mapped row");
+    Check(terraincook::ContributingRows(mask, paint, table) == 25,
+          "partial paint keeps mapped row");
     Check(terraincook::ContributingRows(mask, {}, table) == 1, "unpainted blue uses row zero");
 
     EcotopeCollections c;
@@ -217,11 +219,25 @@ void TestEcotopeCollections() {
                   areaAt(1, 0, 1.f, 4.f) && areaAt(0, 1, 3.f, 2.f) && areaAt(2, 0, 2.f, 3.f) &&
                   areaAt(33, 2, 2.f, 3.f) && areaAt(10, 32, 1.5f, 3.5f),
               "canopy projection tracks species, empty stands and unpainted blocks");
+        for (uint32_t id = 0; id < 4; ++id) {
+            const auto part = projection.Bake(roundtrip, 2, id);
+            bool matches = part.width == 32 && part.range == cover.range;
+            for (uint32_t row = 0; matches && row < part.width; ++row) {
+                auto src = part.rg.begin() + row * 64;
+                auto offset = ((id / 2 * 32 + row) * cover.width + id % 2 * 32) * 2;
+                matches &= std::equal(src, src + 64, cover.rg.begin() + offset);
+            }
+            Check(matches, "one painted cover tile is byte-identical to the full atlas");
+        }
+        Check(projection.Bake(roundtrip, 2, 4).rg.empty(), "reject out-of-range cover tile");
         roundtrip.tiles[2].stands.pop_back();
         Check(projection.Bake(roundtrip, 2).rg.empty(), "reject malformed stand dimensions");
         roundtrip.tiles[2].stands.clear();
         roundtrip.tiles[0].stands.clear();
         Check(projection.Bake(roundtrip, 2).rg.empty(), "no cover atlas for a uniform palette");
+        const auto erased = projection.Bake(roundtrip, 2, 0);
+        Check(erased.width == 32 && erased.rg[0] == 128 && erased.rg[1] == 191,
+              "erasing the last painted stand restores the palette mean");
         Check(rejects([&] { cook("canopyMix 3 80 1"); }) &&
                   rejects([&] { cook("canopyMix 3 80 1 4 7"); }) &&
                   rejects([&] { cook("canopyMix 3 80 8 0"); }) &&

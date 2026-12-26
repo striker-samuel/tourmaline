@@ -2428,6 +2428,37 @@ struct PlacementWorldRuntime {
     const WorldMaskGrid* masks = nullptr;                 // the world paint
     float tileSize = 64.0f;
     float haloMeters = 2.0f; // WorldTileHaloMeters(minSpacing, texel)
+    // A stroke changes a source window, not the placement program. The
+    // dependency version remains the full-source replacement mechanism.
+    // Invert the halo and global stride snap used by BuildWorldTileDomain.
+    void InvalidateSourceWindow(glm::vec2 lo, glm::vec2 hi, float pitch) {
+        if (!layer || !(pitch > 0) || !(tileSize > 0))
+            return;
+        const float stride = float(std::max(1u, harvestStride));
+        const float pad = (std::max(std::ceil(haloMeters / pitch), stride) + stride) * pitch;
+        system.InvalidateRegion(layer->programId, tileSize, lo, hi, pad);
+    }
+
+    void InvalidateMaskTiles(std::span<const uint32_t> changed) {
+        if (changed.empty() || !layer || !hfield || !masks || !masks->tileRes ||
+            !masks->tilesPerAxis || (!canopy && !ProgramUsesEcotopeMask(layer->program)))
+            return;
+        const auto& meta = hfield->meta;
+        const auto n = masks->tilesPerAxis;
+        const float pitch = meta.gBlock / float(masks->tileRes);
+        for (auto tile : changed) {
+            if (tile / n >= n)
+                continue;
+            const auto lo =
+                glm::vec2(meta.originX, meta.originZ) + glm::vec2(tile % n, tile / n) * meta.gBlock;
+            InvalidateSourceWindow(lo, lo + meta.gBlock, pitch);
+        }
+        // Density may create or erase an entire tile, even outside the
+        // previous canopy list. Heights cannot change that list.
+        if (fullCanopy)
+            coverageReady = false;
+    }
+
     uint32_t slotBudget = 8; // concurrent resident GPU tiles
     uint32_t viewBudget = 1; // per-view visible sets per tile
     uint32_t maxInstancesPerTile = kPlacementMaxTileInstances;

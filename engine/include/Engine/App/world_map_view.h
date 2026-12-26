@@ -102,6 +102,10 @@ struct State {
     std::vector<float> heights;
     std::vector<uint32_t> colors;
     std::optional<ReliefKey> reliefKey;
+    // World endpoints survive window moves. A new height grid or water
+    // level invalidates them. Color-only painting leaves them unchanged.
+    std::vector<glm::vec4> contourSegments;
+    bool contoursReady = false;
     float bottom = 0, top = 0;
 
     void mark(glm::vec2 p) {

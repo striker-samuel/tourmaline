@@ -216,7 +216,8 @@ enum class Verb : uint8_t {
     TerrainPaint,        // node = kCreateTerrainRefBase | k (k-th createTerrain);
                          // text = raise/lower/flatten/smooth/rake; vec4 =
                          // (worldX, worldZ, radius, flattenTarget); number =
-                         // strength (m for raise/lower/rake, 0..1 blend otherwise)
+                         // strength (m for raise/lower/rake, 0..1 blend otherwise).
+                         // flag continues the preceding stamp for editor undo.
     Delete,              // Maya delete: file-stable node identity —
                          // uuid PRIMARY (see SetUuid), name secondary,
                          // numeric id as legacy fallback/disambiguator:

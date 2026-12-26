@@ -39,12 +39,19 @@ struct CanopyProjection {
 
     // One bilinear RG8 lookup for the whole field. Average adjacent stands
     // on very large worlds to bound the resident image at 8 MiB.
-    Map Bake(const worldchannels::EcotopeCollections& c, uint32_t blocks) const {
+    // A changed source block uses exactly the same quantization and scale
+    // as the atlas, including fallback pixels on erasure of the last stand.
+    Map Bake(const worldchannels::EcotopeCollections& c,
+             uint32_t blocks,
+             uint32_t tile = UINT32_MAX) const {
+        const bool full = tile == UINT32_MAX;
         using C = worldchannels::EcotopeCollections;
         if (!blocks || blocks > 2048 || c.tiles.size() != size_t(blocks) * blocks || !count ||
             count > species.size() || count != c.canopy.size() ||
-            std::none_of(
-                c.tiles.begin(), c.tiles.end(), [](const auto& t) { return !t.stands.empty(); }))
+            (!full && tile >= c.tiles.size()) ||
+            (full && std::none_of(c.tiles.begin(), c.tiles.end(), [](const auto& t) {
+                 return !t.stands.empty();
+             })))
             return {};
         Map map;
         for (uint32_t i = 0; i < count; ++i)
@@ -54,11 +61,11 @@ struct CanopyProjection {
         uint32_t side = C::StandSide;
         while (blocks * side > 2048)
             side /= 2;
-        map.width = blocks * side;
+        map.width = full ? blocks * side : side;
         map.rg.resize(size_t(map.width) * map.width * 2);
         const uint32_t step = C::StandSide / side;
         const glm::vec2 fallback = Mean();
-        for (uint32_t b = 0; b < c.tiles.size(); ++b) {
+        for (uint32_t b = full ? 0 : tile; b < (full ? c.tiles.size() : tile + 1); ++b) {
             const auto& grid = c.tiles[b].stands;
             if (!grid.empty() && grid.size() != C::StandCount)
                 return {};
@@ -75,8 +82,8 @@ struct CanopyProjection {
                             }
                         area /= float(step * step);
                     }
-                    const uint32_t u = (b % blocks) * side + x;
-                    const uint32_t v = (b / blocks) * side + z;
+                    const uint32_t u = full ? (b % blocks) * side + x : x;
+                    const uint32_t v = full ? (b / blocks) * side + z : z;
                     const uint32_t dst = 2 * (v * map.width + u);
                     for (int k = 0; k < 2; ++k)
                         map.rg[dst + k] =

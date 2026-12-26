@@ -594,6 +594,24 @@ bool WorldRenderer::ReloadBuilderShaders() {
     return true;
 }
 
+bool WorldRenderer::UpdateTerrainHeights(terrain_lod::HeightEdit rect) {
+    if (!m_passes.terrain || !m_world || !m_context ||
+        !m_terrain.UpdateHeights(*m_context, m_world->terrainSource, rect))
+        return false;
+    const auto& field = m_world->terrainSource.hfield;
+    const auto& meta = field.meta;
+    const glm::vec2 origin(meta.originX, meta.originZ);
+    const float pitch = meta.hTileSize / float(meta.hRes);
+    const auto lo = origin + glm::vec2(rect.x0, rect.z0) * pitch;
+    const auto hi = origin + glm::vec2(rect.x1, rect.z1) * pitch;
+    for (auto& binding : PlacementLayers()) {
+        auto* runtime = binding.runtime;
+        if (runtime && runtime->hfield == &field)
+            runtime->InvalidateSourceWindow(lo, hi, pitch);
+    }
+    return true;
+}
+
 bool WorldRenderer::RefreshTerrainSource() {
     if (!m_passes.terrain || !m_world || !m_world->terrainSource.hasTerrain || !m_context ||
         !m_rendergraph || !m_terrain.valid)
@@ -1174,6 +1192,26 @@ struct WorldRenderer::EcotopeStream {
                   << " peakMiB=" << (peakBytes >> 20) << " fullMiB=" << (fullBytes >> 20) << '\n';
     }
 };
+
+void WorldRenderer::InvalidateTerrainMasks(std::span<const uint32_t> tiles,
+                                           std::span<const uint32_t> stands,
+                                           bool membershipChanged) {
+    m_terrain.MarkMaskTiles(tiles);
+    if (!stands.empty() && m_world && m_context)
+        m_terrain.UpdateCanopyCover(*m_context, m_world->terrainSource, stands);
+    if (membershipChanged && m_ecotopeStream) {
+        // Old refcounts refer to the previous member lists. Rebuild them
+        // even at a stationary camera, and discard obsolete prefetch hints.
+        m_ecotopeStream->residency = {};
+        m_ecotopeStream->registry = UINT64_MAX;
+    }
+    for (auto& binding : PlacementLayers()) {
+        auto* runtime = binding.runtime;
+        if (runtime && runtime->masks && m_world &&
+            runtime->masks->tiles == &m_world->terrainSource.masks)
+            runtime->InvalidateMaskTiles(tiles);
+    }
+}
 
 void WorldRenderer::UpdateEcotopeStreaming(const worldpartition::StreamingInterest& interest) {
     if (!m_world || !m_passes.terrain || !m_world->terrainSource.ecotopeCollections ||
@@ -18302,7 +18340,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             auto* rt = binding.runtime;
             if (!rt->hfield && m_terrain.valid)
                 rt->hfield = &m_terrain.hfield;
-            if (!rt->layer || !rt->hfield || !rt->masks) {
+            if (!m_passes.proceduralPlacement || !rt->layer || !rt->hfield || !rt->masks) {
                 binding.provider.SetFrameSource(false, glm::vec4(0));
                 continue;
             }
@@ -19970,7 +20008,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     smvk::PlanarReflectionSettings waterSettings{};
     const bool terrainActive = m_passes.terrain && m_terrainEnabled && m_terrain.valid;
     ProceduralFrame weather;
-    if (terrainActive && m_world->terrainSource.effects)
+    if (terrainActive && m_passes.worldEffects && m_world->terrainSource.effects)
         EvaluateWorldEffects(*m_world,
                              *m_world->terrainSource.effects,
                              frameData.cameraPos,
@@ -20011,7 +20049,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_terrain.SelectBlocks(m_terrainGeometry,
                                frameData.viewProj,
                                frameData.cameraPos,
-                               m_terrain.waterProgram.shaderCount == 2);
+                               m_passes.terrainDetail && m_terrain.waterProgram.shaderCount == 2);
         m_terrain.PreparePatches(*m_context,
                                  m_world->terrainSource,
                                  *m_rendergraph,
@@ -20022,7 +20060,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                  fb.frameIndex,
                                  warmTerrain ? &m_settings.warmup_.viewProjection : nullptr,
                                  m_settings.Water(),
-                                 frameUniformsAddress);
+                                 frameUniformsAddress,
+                                 m_passes.terrainDetail);
     }
     // Main already declares the patch input for vertex and fragment reads.
     // Publish the exact same flight lookup used for tree grounding, only
@@ -22615,7 +22654,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     m_gpuPlacementReady = false;
     for (auto& binding : PlacementLayers()) {
         binding.ready = false;
-        if (!binding.provider.CommittedThisFrame() ||
+        if (!m_passes.proceduralPlacement || !binding.provider.CommittedThisFrame() ||
             mainRenderView == smvk::RenderViewSet::kInvalidIndex)
             continue;
         if (m_gpuPlacementViewLogical.empty())
@@ -25499,8 +25538,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                       smvk::AttachmentLoadOp::Clear,
                       smvk::AttachmentStoreOp::Store,
                       smvk::ClearColor(clearRgb.x, clearRgb.y, clearRgb.z, 1.0f))
-            // Load Forward+ prepass depth. Main-only opaque draws (terrain,
-            // placements and mesh particles) extend it with nearer fragments.
+            // Preserve a current-frame camera prepass. Without one, Main
+            // owns the initial reversed-Z clear. Loading a recycled image
+            // here occludes newly sculpted ground with old geometry.
             // StoreOp MUST be Store, never DontCare: SSR/volumetric/DS
             // sample this depth AFTER Main, and a DontCare store makes
             // the contents undefined past the pass - the driver may
@@ -25510,7 +25550,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             // bug: Nsight's frame debugger hooks store ops to PRESERVE
             // attachment contents, hiding it under the profiler.
             .SetDepth(m_viewportResources.renderDepth.logicalView,
-                      smvk::AttachmentLoadOp::Load,
+                      fc.DepthLoad(),
                       smvk::AttachmentStoreOp::Store,
                       smvk::ClearDepthStencil(0, 0));
     }
@@ -25525,90 +25565,43 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         m_selectedNode < m_world->m_hierarchy.globalTransform.size() &&
         m_gfxRenderer.LineProgram().shaderCount == 2) {
         const glm::mat4 selectedFrame = m_world->m_hierarchy.globalTransform[m_selectedNode];
-        const float det = glm::determinant(selectedFrame);
-        if (std::isfinite(det) && std::abs(det) > 1e-9f) {
-            const glm::mat4 invFrame = glm::inverse(selectedFrame);
-            // Frame-local node membership and DFS stack: no hash buckets or
-            // heap growth while drawing the editor selection outline.
-            const size_t nodeCount = m_world->m_hierarchy.hierarchy.size();
-            auto& scratch = smvk::FrameArena();
-            auto* subtree = static_cast<uint8_t*>(scratch.Allocate(nodeCount, alignof(uint8_t)));
-            std::memset(subtree, 0, nodeCount);
-            auto* pending = static_cast<uint32_t*>(
-                scratch.Allocate(nodeCount * sizeof(uint32_t), alignof(uint32_t)));
-            size_t pendingCount = 0;
-            pending[pendingCount++] = m_selectedNode;
-            subtree[m_selectedNode] = 1;
-            while (pendingCount) {
-                const uint32_t node = pending[--pendingCount];
-                for (int child = m_world->m_hierarchy.hierarchy[node].firstChild; child != -1;) {
-                    const auto index = static_cast<size_t>(child);
-                    if (index >= nodeCount)
-                        break;
-                    const int next = m_world->m_hierarchy.hierarchy[index].nextSibling;
-                    if (!subtree[index]) {
-                        subtree[index] = 1;
-                        pending[pendingCount++] = static_cast<uint32_t>(index);
-                    }
-                    child = next;
-                }
+        const auto bounds = m_world->ComputeSubtreeBounds(m_selectedNode).local;
+        const auto& mn = bounds.mn;
+        const auto& mx = bounds.mx;
+        if (mn.x <= mx.x) {
+            glm::vec3 corners[8];
+            for (int k = 0; k < 8; ++k) {
+                const glm::vec3 local(
+                    (k & 1) ? mx.x : mn.x, (k & 2) ? mx.y : mn.y, (k & 4) ? mx.z : mn.z);
+                corners[k] = glm::vec3(selectedFrame * glm::vec4(local, 1.0f));
             }
-            glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-            bool hasMesh = false;
-            for (const auto& item : m_world->drawItems) {
-                if (item.node >= nodeCount || !subtree[item.node] ||
-                    item.node >= m_world->m_hierarchy.globalTransform.size())
-                    continue;
-                const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
-                if (!mesh)
-                    continue;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                for (int k = 0; k < 8; ++k) {
-                    const glm::vec3 corner(
-                        (k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                        (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                        (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-                    const glm::vec3 local = glm::vec3(invFrame * model * glm::vec4(corner, 1.0f));
-                    mn = glm::min(mn, local);
-                    mx = glm::max(mx, local);
-                    hasMesh = true;
-                }
+            static constexpr int edges[12][2] = {{0, 1},
+                                                 {2, 3},
+                                                 {4, 5},
+                                                 {6, 7},
+                                                 {0, 2},
+                                                 {1, 3},
+                                                 {4, 6},
+                                                 {5, 7},
+                                                 {0, 4},
+                                                 {1, 5},
+                                                 {2, 6},
+                                                 {3, 7}};
+            std::array<tour::DebugLineVertex, 24> lines{};
+            for (int e = 0; e < 12; ++e) {
+                lines[2 * e] = {corners[edges[e][0]]};
+                lines[2 * e + 1] = {corners[edges[e][1]]};
             }
-            if (hasMesh) {
-                glm::vec3 corners[8];
-                for (int k = 0; k < 8; ++k) {
-                    const glm::vec3 local(
-                        (k & 1) ? mx.x : mn.x, (k & 2) ? mx.y : mn.y, (k & 4) ? mx.z : mn.z);
-                    corners[k] = glm::vec3(selectedFrame * glm::vec4(local, 1.0f));
-                }
-                static constexpr int edges[12][2] = {{0, 1},
-                                                     {2, 3},
-                                                     {4, 5},
-                                                     {6, 7},
-                                                     {0, 2},
-                                                     {1, 3},
-                                                     {4, 6},
-                                                     {5, 7},
-                                                     {0, 4},
-                                                     {1, 5},
-                                                     {2, 6},
-                                                     {3, 7}};
-                std::array<tour::DebugLineVertex, 24> lines{};
-                for (int e = 0; e < 12; ++e) {
-                    lines[2 * e] = {corners[edges[e][0]]};
-                    lines[2 * e + 1] = {corners[edges[e][1]]};
-                }
-                if (m_selectionLineBuffer.empty())
-                    m_selectionLineBuffer = m_context->CreateBuffer(
-                        sizeof(lines), smvk::BufferType_Vertex, "live selection bounds");
-                if (!m_selectionLineBuffer.empty()) {
-                    m_context->UploadDataToBuffer(m_selectionLineBuffer,
-                                                  lines.data(),
-                                                  sizeof(lines),
-                                                  smvk::PipelineStageBit_Vertex,
-                                                  smvk::AccessFlags::VertexAttributeRead);
-                    selectionLineVerts = static_cast<uint32_t>(lines.size());
-                }
+            if (m_selectionLineBuffer.empty())
+                m_selectionLineBuffer = m_context->CreateBuffer(
+                    sizeof(lines), smvk::BufferType_Vertex, "live selection bounds");
+            if (!m_selectionLineBuffer.empty()) {
+                m_context->UploadDataToBuffer(m_selectionLineBuffer,
+                                              lines.data(),
+                                              sizeof(lines),
+                                              smvk::PipelineStageBit_Vertex,
+                                              smvk::AccessFlags::VertexAttributeRead);
+                selectionLineVerts = static_cast<uint32_t>(lines.size());
             }
         }
     }

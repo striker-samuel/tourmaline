@@ -122,6 +122,55 @@ int main() {
     }
     std::printf("[wf-gpu] stage: ResourceManager ctor...\n");
     smvk::ResourceManager rm(window);
+    // The editor updates single-mip height and canopy atlases on each stroke.
+    // Probe odd row pitches, overlaps and the far corner. Compare every texel
+    // after each transfer, including neighbors outside the changed rectangle.
+    for (auto format : {smvk::Format::R16_UNorm, smvk::Format::RG8_UNorm}) {
+        constexpr uint32_t width = 67, height = 35;
+        smvk::ImageCreateInfo ci{};
+        ci.type = smvk::ImageType::Image2D;
+        ci.extent = {width, height, 1};
+        ci.format = format;
+        ci.mipLevels = 1;
+        ci.usage |= smvk::ImageUsage::TransferSrc;
+        ci.name = "test/terrain_edits";
+        std::vector<uint16_t> expected(width * height), readback(width * height);
+        for (size_t i = 0; i < expected.size(); ++i)
+            expected[i] = uint16_t(i * 83);
+        auto atlas = rm.CreateTexture(ci, expected.data());
+        Check(!atlas.empty(), "gpu.terrain-edit-atlas");
+        if (atlas.empty())
+            continue;
+        const auto image = rm.GetTextureImageHandle(atlas);
+        auto paint = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t value) {
+            smvk::ImageRegion3D rect{};
+            rect.offset = {int32_t(x), int32_t(y), 0};
+            rect.extent = {w, h, 1};
+            std::vector<uint16_t> pixels(w * h);
+            for (uint32_t j = 0; j < h; ++j)
+                for (uint32_t i = 0; i < w; ++i)
+                    expected[(y + j) * width + x + i] = pixels[j * w + i] =
+                        uint16_t(value + i + 179 * j);
+            rm.UploadDataToImage3DRegion(image,
+                                         rect,
+                                         pixels.data(),
+                                         pixels.size() * sizeof(uint16_t),
+                                         smvk::PipelineStageBit_AllGraphics |
+                                             smvk::PipelineStageBit_Compute,
+                                         smvk::AccessFlags::ShaderRead);
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            Check(rm.DownloadDataFromImage(image,
+                                           smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                           readback.data(),
+                                           readback.size() * sizeof(uint16_t)) &&
+                      readback == expected,
+                  "gpu.terrain-edit-exact-rectangle");
+        };
+        paint(0, 0, 32, 32, 1000);
+        paint(27, 24, 11, 5, 6000);
+        paint(width - 1, height - 1, 1, 1, 12345);
+    }
     {
         using namespace tour::worldchannels;
         using Lane = ChannelTextures::Lane;

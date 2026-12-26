@@ -292,7 +292,9 @@ class ResourceManager {
                              PipelineStage dstStages,
                              AccessFlags dstAccess,
                              size_t src_offset);
-    // BATCHED partial upload into a persistent 3D image — the world-field
+    // Single-mip 2D and 3D atlases. For 2D set offset.z=0 and depth=1.
+    // Use concurrentCompute when updating images already sampled by other
+    // queues. Batched partial upload into a persistent image, the world-field
     // atlas pager's frame form (Engine/WorldFields): ONE packed blob +
     // a {srcOffset, region} table (ImageRegionCopy3D, smvk.h — the
     // BulkCopyBuffer pattern, image edition). One ring allocation, one

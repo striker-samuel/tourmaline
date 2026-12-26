@@ -206,6 +206,8 @@ void TerrainBrushStamp(TerrainGroupData& g,
     const float cz = (wz - hf.origin.z) / sp;
     const float r = std::max(radius / sp, 1e-4f);
     const float amount = std::clamp(strength, -1e6f, 1e6f);
+    const float center = tip.depth > 0 ? hf.sampleHeight(wx, wz) : 0;
+    const bool displace = op == TerrainBrushOp::Raise || op == TerrainBrushOp::Lower;
     // Smooth reads a pre-stamp snapshot so one stamp's result never
     // depends on its own writes (deterministic replay, safe undo boxes).
     std::vector<float> snapshot;
@@ -218,13 +220,17 @@ void TerrainBrushStamp(TerrainGroupData& g,
             const float dist = std::sqrt(dx * dx + dz * dz);
             if (dist >= r)
                 continue;
-            // Smoothstep falloff 1 -> 0 across the brush.
-            const float t = 1.0f - dist / r;
-            const float f = t * t * (3.0f - 2.0f * t) *
-                            sampler.weight(dx / r, dz / r, op == TerrainBrushOp::Rake);
+            float& h = hf.heights[(size_t)z * res + x];
+            const float f = sampler.influence(dist / r,
+                                              dx / r,
+                                              dz / r,
+                                              hf.origin.x + x * sp,
+                                              hf.origin.z + z * sp,
+                                              op == TerrainBrushOp::Rake,
+                                              displace) *
+                            sampler.depthMask(h - center);
             if (f == 0)
                 continue;
-            float& h = hf.heights[(size_t)z * res + x];
             switch (op) {
             case TerrainBrushOp::Raise:
                 h += amount * f;

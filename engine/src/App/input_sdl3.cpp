@@ -12,7 +12,7 @@
 namespace {
 
 #define TL_ASSERT_KEY(engineName, sdlName)                                                         \
-    static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,         \
+    static_assert(static_cast<uint16_t>(tour::Key::engineName) == SDL_SCANCODE_##sdlName,          \
                   "tour::Key::" #engineName " must match SDL_SCANCODE_" #sdlName)
 
 TL_ASSERT_KEY(A, A);
@@ -124,7 +124,7 @@ TL_ASSERT_KEY(RightSuper, RGUI);
 #undef TL_ASSERT_KEY
 
 #define TL_ASSERT_PAD_BUTTON(engineName, sdlName)                                                  \
-    static_assert(static_cast<int>(tour::GamepadButton::engineName) ==                            \
+    static_assert(static_cast<int>(tour::GamepadButton::engineName) ==                             \
                       SDL_GAMEPAD_BUTTON_##sdlName,                                                \
                   "tour::GamepadButton::" #engineName " must match SDL's layout")
 
@@ -158,7 +158,7 @@ TL_ASSERT_PAD_BUTTON(Misc6, MISC6);
 #undef TL_ASSERT_PAD_BUTTON
 
 #define TL_ASSERT_PAD_AXIS(engineName, sdlName)                                                    \
-    static_assert(static_cast<int>(tour::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,  \
+    static_assert(static_cast<int>(tour::GamepadAxis::engineName) == SDL_GAMEPAD_AXIS_##sdlName,   \
                   "tour::GamepadAxis::" #engineName " must match SDL's layout")
 
 TL_ASSERT_PAD_AXIS(LeftX, LEFTX);
@@ -229,11 +229,11 @@ bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
             out.text = src.text.text;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        out.type = tour::EventType::MouseButtonDown;
-        out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
-        return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        out.type = tour::EventType::MouseButtonUp;
+        out.type = src.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? tour::EventType::MouseButtonDown
+                                                           : tour::EventType::MouseButtonUp;
+        out.x = src.button.x;
+        out.y = src.button.y;
         out.mouseButton = static_cast<tour::MouseButton>(src.button.button);
         return true;
     case SDL_EVENT_MOUSE_MOTION:

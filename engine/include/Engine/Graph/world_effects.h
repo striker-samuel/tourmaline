@@ -9,6 +9,10 @@
 #include <Engine/WorldPartition/CloudCoverChannel.h>
 #include <Engine/WorldPartition/WeatherChannel.h>
 
+namespace smvk::terrain {
+struct TerrainMeta;
+}
+
 namespace tour {
 
 // Versioned world definition. Only referenced graph assets travel with
@@ -112,6 +116,10 @@ struct WorldEffects {
         scene.environment = env;
         scene.envAuthored = true;
     }
+
+    // Both source preview and packaged worlds transfer ownership of the
+    // decoded grids here. Apply the same palette and weather resolution.
+    void BindTerrain(smvk::terrain::TerrainMeta& meta, worldchannels::WorldChannels& channels);
 
     static WorldEffects Read(const nlohmann::json& map,
                              const std::function<ProceduralGraph(const std::string&)>& resolve) {

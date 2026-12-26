@@ -30,6 +30,7 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/rendergraph.h>
+#include <Engine/Rendergraph/terrain_height_edit.h>
 #include <Engine/Rendergraph/terrain_quadtree.h>
 #include <Engine/Scene/terrain_tracks.h>
 #include <Engine/Scene/water_settings.h>
@@ -37,6 +38,7 @@
 #include <Engine/platform.h>
 
 #include <glm/glm.hpp>
+#include <glm/packing.hpp>
 
 #include <array>
 #include <cstddef>
@@ -114,7 +116,25 @@ struct TerrainGeometry {
 };
 
 enum class TerrainPass { Main, Depth, Gbuffer, Reflection };
-enum class TerrainChannelView : uint32_t { Material, Ecotope, Density, Coverage };
+enum class TerrainChannelView : uint32_t { Material, Ecotope, Density, Coverage, Albedo, MatCap };
+
+// Analytic material capture for relief inspection. View-space light angle
+// is clockwise from the top of the viewport. Slope gain affects shading only.
+struct TerrainMatCap {
+    enum class Finish : uint8_t { Clay, Silver, Terracotta };
+    Finish finish = Finish::Clay;
+    float angle = -45.f;
+    float relief = 1.5f;
+
+    uint32_t Pack() const {
+        const float radians = glm::radians(angle);
+        // XY unit light direction, slope gain in 1/60 steps, finish ID.
+        return glm::packUnorm4x8(glm::vec4(.5f + .5f * glm::sin(radians),
+                                           .5f + .5f * glm::cos(radians),
+                                           glm::clamp(relief, .5f, 4.f) * (60.f / 255.f),
+                                           uint8_t(finish) / 255.f));
+    }
+};
 
 } // namespace tour
 
@@ -256,6 +276,7 @@ struct TerrainField {
     Holder<ShaderModuleHandle> grassVs;
     bool spatialWater = false; // interpolate existing root mask samples across water
     tour::TerrainChannelView channelView = tour::TerrainChannelView::Material;
+    tour::TerrainMatCap matCap;
     bool ecotopes = false; // R = heath, B = wetland, remainder = meadow
     Holder<ShaderModuleHandle> waterVsModule, waterPsModule;
     ShaderProgram waterProgram{};
@@ -318,6 +339,12 @@ struct TerrainField {
                      const glm::mat4& vp,
                      const glm::vec3& eye);
     // Notify on the render thread after editing resident mask tiles.
+    bool UpdateHeights(ResourceManager& ctx,
+                       const tour::TerrainSource& source,
+                       tour::terrain_lod::HeightEdit rect);
+    void UpdateCanopyCover(ResourceManager& ctx,
+                           const tour::TerrainSource& source,
+                           std::span<const uint32_t> tiles);
     void MarkMaskTiles(std::span<const uint32_t> tiles);
     void PreparePatches(ResourceManager& ctx,
                         const tour::TerrainSource& source,
@@ -329,7 +356,8 @@ struct TerrainField {
                         uint32_t flight,
                         const glm::mat4* warm,
                         const tour::WaterSettings& water,
-                        uint64_t frameUniforms);
+                        uint64_t frameUniforms,
+                        bool showDetail = true);
     uint32_t RecordBlocks(CommandBuffer& cmd,
                           const tour::TerrainGeometry& geometry,
                           tour::TerrainPass pass,

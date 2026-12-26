@@ -2151,6 +2151,9 @@ void TestTerrainVerbs() {
     c.terrainTip.alpha = image;
     doc.commands.push_back(c);
     c.terrainTip.angle = 45;
+    c.flag = true;
+    c.vec4.x = 18.123456f;
+    c.number = 0.12345678;
     doc.commands.push_back(c);
     const std::string scatterStamp = "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f');
     doc.editorSettings.emplace_back("place.paint.1.0", scatterStamp);
@@ -2161,6 +2164,13 @@ void TestTerrainVerbs() {
     Check(back.commands.size() == 5, "terrain tour command count");
     if (back.commands.size() != 5)
         return;
+    Check(back.commands[4].flag && !back.commands[3].flag && back.commands[4].vec4 == c.vec4 &&
+              back.commands[4].number == c.number,
+          "terrain stroke grouping and sub-metre stamp precision survive save");
+    tour::Doc invalid;
+    Check(!tour::LoadTourFromString(
+              "terrainPaint -continue -ref 0 -at raise -t 1 1 2 0 -v 1;\n", invalid, err),
+          "orphan terrain continuation rejected");
     const auto& tip = back.commands[4].terrainTip;
     Check(back.commands[3].text == "rake" && tip.teeth == 7 && tip.angle == 45 && tip.alpha &&
               tip.alpha == back.commands[3].terrainTip.alpha && tip.alpha->pixels == image->pixels,
@@ -4953,6 +4963,12 @@ void TestTerrainAsset() {
               restored.terrainWidth == 4096 && restored.terrainHeights == doc.terrainHeights &&
               restored.terrainHeights.size() == 2,
           "terrain asset round trip with R16 extremes");
+    doc.terrainHeights.clear();
+    for (uint32_t i = 0; i < 4096; ++i)
+        doc.terrainHeights.emplace_back(i * 4097, uint16_t(i * 17));
+    Check(SaveTour(path, doc, err) && LoadTour(path, restored, err) &&
+              restored.terrainHeights == doc.terrainHeights,
+          "multi-buffer sculpt recovery preserves all indices and values");
     std::remove(path.c_str());
     for (const char* bad : {"terrainAsset -guid ../escape -width 1;",
                             "terrainHeight -n 16777216 -v 1;",

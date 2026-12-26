@@ -235,9 +235,12 @@ static void WriteCommandLine(std::ostream& f,
     // float bits at SaveTour, so the pak's replayed-volume hash differed
     // from the first bake. Emit all GI-volume float operands with enough
     // digits to round-trip binary32 geometry and double scalar attributes.
+    // Terrain coordinates and strengths also need round-trip precision.
+    // Quantizing a single stamp changes the input of all later smooths.
     const auto previousPrecision = f.precision();
     if (c.verb == Verb::CreateGiVolume || c.verb == Verb::SetGiVolumeAttr ||
-        c.verb == Verb::SetCamAttr)
+        c.verb == Verb::SetCamAttr || c.verb == Verb::TerrainPaint ||
+        c.verb == Verb::CreateTerrain || (c.verb == Verb::CreateNode && c.nodeType == "terrain"))
         f << std::setprecision(std::numeric_limits<double>::max_digits10);
     f << indent;
     switch (c.verb) {
@@ -675,10 +678,10 @@ static void WriteCommandLine(std::ostream& f,
     case Verb::TerrainPaint: {
         // -t packs: worldX worldZ radius flattenTarget (4 values);
         // -v carries strength; -ref names the k-th createTerrain.
-        f << "terrainPaint -ref " << (c.node & ~kCreateTerrainRefBase) << " -at " << c.text
-          << " -t " << c.vec4.x << " " << c.vec4.y << " " << c.vec4.z << " " << c.vec4.w << " -v "
-          << c.number;
-        if (c.terrainTip.alpha || c.text == "rake")
+        f << "terrainPaint " << (c.flag ? "-continue " : "") << "-ref "
+          << (c.node & ~kCreateTerrainRefBase) << " -at " << c.text << " -t " << c.vec4.x << " "
+          << c.vec4.y << " " << c.vec4.z << " " << c.vec4.w << " -v " << c.number;
+        if (c.terrainTip.patterned() || c.text == "rake")
             f << " -pattern " << Quote(tips.encode(c.terrainTip));
         break;
     }
@@ -1219,8 +1222,30 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     }
     if (!doc.terrainGuid.empty()) {
         f << "terrainAsset -guid " << doc.terrainGuid << " -width " << doc.terrainWidth << " ;\n";
-        for (auto [index, height] : doc.terrainHeights)
-            f << "terrainHeight -n " << index << " -v " << height << " ;\n";
+        // A sculpt session can leave thousands of sparse overrides in each
+        // recovery save. Batch the original decimal records with bounded
+        // scratch space instead of formatting every token through iostreams.
+        if (!doc.terrainHeights.empty()) {
+            std::string batch;
+            batch.reserve(16384);
+            auto number = [&](uint32_t value) {
+                char digits[10]; // UINT32_MAX is ten decimal digits
+                auto end = std::to_chars(digits, digits + sizeof(digits), value).ptr;
+                batch.append(digits, end);
+            };
+            for (auto [index, height] : doc.terrainHeights) {
+                batch += "terrainHeight -n ";
+                number(index);
+                batch += " -v ";
+                number(height);
+                batch += " ;\n";
+                if (batch.size() >= 16384 - 40) {
+                    f.write(batch.data(), std::streamsize(batch.size()));
+                    batch.clear();
+                }
+            }
+            f.write(batch.data(), std::streamsize(batch.size()));
+        }
     }
 
     // GI-asset bindings (ordered; see GiAssetCmd): the scene's baked-GI
@@ -1385,6 +1410,9 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     // (The cook block is GONE: the export settings are the scene's
     // exportSettings NODE — createNode -at exportSettings + setExportAttr
     // commands above carry them.)
+    // A buffered write can fail at close (for example on a full disk).
+    // Only report success when the caller can publish a complete file.
+    f.close();
     if (!f.good()) {
         err = "write failed: " + path;
         return false;
@@ -1415,6 +1443,7 @@ struct Flags {
     uint32_t ref = 0; // createLight creation-order index
     std::string pattern;
     bool hasPattern = false;
+    bool continueStroke = false;
     bool enabled = true;
     bool hasEnabled = false;
     std::string source;
@@ -1515,6 +1544,9 @@ static bool ParseFlags(const std::vector<std::string>& toks,
             f.hasRoot = true;
             f.root = true;
             ++i;
+        } else if (k == "-continue" && toks.front() == "terrainPaint" && !f.continueStroke) {
+            f.continueStroke = true;
+            ++i;
         } else if (k == "-instance") {
             f.hasInstance = true;
             f.instance = true;
@@ -1526,7 +1558,8 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance" ||
+                       w == "-continue";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -1547,7 +1580,8 @@ static bool ParseFlags(const std::vector<std::string>& toks,
                        w == "-v" || w == "-s" || w == "-pattern" || w == "-enabled" ||
                        w == "-fingerprint" || w == "-ref" || w == "-uuid" || w == "-source" ||
                        w == "-name" || w == "-type" || w == "-root" || w == "-kind" ||
-                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance";
+                       w == "-hash" || w == "-loop" || w == "-namespace" || w == "-instance" ||
+                       w == "-continue";
             };
             while (i < toks.size() && !isFlag(toks[i])) {
                 std::string v = toks[i];
@@ -2919,6 +2953,13 @@ bool LoadTourFromString(const std::string& text,
             }
             c.verb = Verb::TerrainPaint;
             c.node = kCreateTerrainRefBase | fl.ref;
+            if (fl.continueStroke && (doc.commands.empty() || doc.commands.back().verb != c.verb ||
+                                      doc.commands.back().node != c.node)) {
+                err = "line " + std::to_string(lineNo) +
+                      ": terrain continuation needs a preceding stamp on the same group";
+                return false;
+            }
+            c.flag = fl.continueStroke;
             c.text = fl.at;
             c.vec4 = glm::vec4(float(v[0]), float(v[1]), float(v[2]), float(v[3]));
             c.number = strength;

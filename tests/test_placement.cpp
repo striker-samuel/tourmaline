@@ -2577,6 +2577,38 @@ void TestTerrainBrush() {
                   alpha->sample(0, 0) == .5f,
               "bilinear mask sampling");
     }
+    {
+        auto field = g;
+        auto at = [&](int x) -> float& { return field.heights.heights[32 * 65 + 32 + x]; };
+        brush::Tip tip;
+        tip.profile = brush::Profile::Crease;
+        TerrainBrushStamp(field, TerrainBrushOp::Lower, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == -1 && at(6) > 0 && at(10) == 0, "crease cuts a groove with raised banks");
+        Check(brush::TipSampler(tip).falloff(.6f) == 0, "unsigned destinations never reverse");
+        field = g;
+        tip.profile = brush::Profile::Plateau;
+        tip.depth = 2;
+        at(1) = -4;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == 1 && at(1) == -4, "depth mask protects the far side of the ledge");
+        tip.imbed = 5;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        Check(at(0) == 1 && at(1) == -3, "positive imbed moves the band down");
+        auto stripe = std::make_shared<brush::Alpha>();
+        for (int i = 0; i < stripe->side * stripe->side; ++i)
+            stripe->pixels[i] = i % stripe->side < stripe->side / 2 ? 0 : 255;
+        tip = {};
+        tip.texture = stripe;
+        tip.textureMeters = 8;
+        tip.textureMix = 1;
+        Check(stripe->repeat(-.25f, 0) == 1 && stripe->repeat(.25f, 0) == 0 &&
+                  stripe->repeat(0, 0) == .5f,
+              "texture wraps bilinearly at negative world coordinates");
+        field = g;
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 32, 32, 10, 1, 0, tip);
+        TerrainBrushStamp(field, TerrainBrushOp::Raise, 34, 32, 10, 1, 0, tip.oriented(0, 1));
+        Check(at(2) == 0 && at(-2) > 1, "overlapping rotated dabs share world texture coordinates");
+    }
     // Raise at center: center rises by strength, far samples untouched.
     ::tour::TerrainBrushStamp(g, ::tour::TerrainBrushOp::Raise, 32.0f, 32.0f, 4.0f, 1.0f, 0.0f);
     Check(g.heights.heights[32 * 65 + 32] == 1.0f, "place.brush.raise-center");
@@ -3034,6 +3066,12 @@ void TestWorldResidency() {
         Check(sysE.PublishActivation(::tour::TileKey{::tour::TileID{0, 0, 0}, 101}, genE),
               "place.res.edits-new-publish");
         Check(sysE.residentTileCount() == 1, "place.res.edits-resident");
+        sysE.InvalidateRegion(101, 64.f, {2, 2}, {4, 4}, 2.f);
+        sysE.UpdateResidency(101, 64.f, nullptr, 0, deps, 0, actsE);
+        Check(!sysE.findTile(101, {0, 0, 0}), "place.res.no-stale-slot-after-last-mask-erased");
+        sysE.UpdateResidency(101, 64.f, rectE, 1, deps, 1, actsE);
+        Check(actsE.size() == 1 && actsE[0].generation > genE && !actsE[0].regenerate,
+              "place.res.return-after-unseen-edit");
     }
 
     // Region invalidation + the neighbor HALO: a stamp at the exact
