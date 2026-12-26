@@ -7,9 +7,9 @@
 // (import-deterministic). Translation happens only at the save/load
 // boundary (CmdToTour / TourToCmd).
 
-#include <charconv>
 #include "editor_app.h"
 #include "editor_transform_trs.h"
+#include <charconv>
 
 #include <algorithm>
 #include <chrono>
@@ -2921,13 +2921,11 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
     if (!m_world)
         return;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    uint32_t parent = c.node2;
-    if (parent == UINT32_MAX || parent >= scene.hierarchy.size())
-        parent = DefaultCreateParent();
-    if (parent != UINT32_MAX && parent >= scene.hierarchy.size())
+    const int parent = c.TransformParent(DefaultCreateParent(), scene.hierarchy.size());
+    if (parent >= 0 && size_t(parent) >= scene.hierarchy.size())
         return;
-    const int level = (parent == UINT32_MAX) ? 0 : scene.hierarchy[parent].level + 1;
-    const int created = addNode(scene, parent == UINT32_MAX ? -1 : int(parent), level);
+    const int level = parent < 0 ? 0 : scene.hierarchy[parent].level + 1;
+    const int created = addNode(scene, parent, level);
     if (created < 0)
         return;
     c.node = uint32_t(created);
@@ -2947,6 +2945,9 @@ void EditorApp::ExecCreateTransform(EditCmd& c) {
     SelectCreatedNode(uint32_t(created));
     if (m_replayingTour)
         m_tourCreatedTransformNodes.push_back(uint32_t(created));
+    else
+        for (const auto& component : c.transformComponents)
+            tour::ApplyTransformComponent(scene, c.node, component);
     Log("Created transform '" + c.afterText + "' (#" + std::to_string(created) + ").");
 }
 
@@ -4600,10 +4601,10 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         }
         glm::vec3 t, r, s;
         app.ReadLocalTRS(created, t, r, s);
-        out.verb = tour::Verb::CreateNode;
-        out.nodeType = "transform";
-        out.node = uint32_t(pp);
-        out.parentRef = parentRefFor(liveParent);
+        EditCmd::WriteTransformParent(out,
+                                      app.m_world->m_hierarchy.hierarchy[created].parent,
+                                      uint32_t(pp),
+                                      parentRefFor(liveParent));
         out.text = ::tour::getNodeName(app.m_world->m_hierarchy, int(created));
         out.vec = t;
         out.vec4 = glm::vec4(r, 0.0f);
@@ -5687,6 +5688,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // everything. Structural commands never drop (same classes as
     // CoalesceHistory).
     const std::vector<size_t> kept = CoalescedSaveIndices();
+    uint32_t transformOrdinal = 0;
     for (size_t i : kept) {
         // Editor-created Delete targets (no cluster id: created lights,
         // terrain groups/tiles) never persist — their creates are
@@ -5716,6 +5718,8 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             continue;
         }
         doc.commands.push_back(std::move(tc));
+        if (m_history[i].verb == EditVerb::CreateTransform)
+            m_history[i].EmitTransformComponents(doc, transformOrdinal++, &scene);
         // A duplicate starts with a lens before its first property edit.
         // Emit that seed as ordinary attrs. Subsequent edits and reloaded
         // attrs already go through the normal SetCamAttr history path.
@@ -5829,7 +5833,11 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             ++oi;
         }
     }
-    doc.commands.insert(doc.commands.end(), m_orphanTourCmds.begin(), m_orphanTourCmds.end());
+    for (const auto& orphan : m_orphanTourCmds) {
+        auto& saved = doc.commands.emplace_back(orphan);
+        if (saved.verb == tour::Verb::SetSchema || saved.verb == tour::Verb::SetEnvVolume)
+            saved.node += transformOrdinal;
+    }
     SaveOverridesToDoc(doc);
     SaveEnvToDoc(doc);           // editor IBL / env nodes — never applied at cook
     SaveDefaultCameraToDoc(doc); // world default camera (typed ref field)
@@ -6091,21 +6099,17 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
     }
     case tour::Verb::CreateTransform: {
         uint32_t wp = UINT32_MAX;
-        if (!tc.parentRef.empty()) {
-            if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
-                return false;
-        } else {
-            wp = app.PageToWorld(tc.node);
-            if (wp == UINT32_MAX || wp >= app.m_world->m_hierarchy.hierarchy.size())
-                return false;
+        if (!tc.flag) {
+            if (!tc.parentRef.empty()) {
+                if (!tour::ResolveParentTarget(app.m_world->m_hierarchy, tc.parentRef, wp))
+                    return false;
+            } else {
+                wp = app.PageToWorld(tc.node);
+                if (wp == UINT32_MAX || wp >= app.m_world->m_hierarchy.hierarchy.size())
+                    return false;
+            }
         }
-        out.verb = EditVerb::CreateTransform;
-        out.node = UINT32_MAX; // assigned at forward execution
-        out.node2 = wp;        // parent (world)
-        out.afterText = tc.text;
-        out.afterVec = tc.vec;
-        out.vec4 = glm::vec4(tc.vec4.x, tc.vec4.y, tc.vec4.z, 0.0f);
-        out.svec = tc.svec;
+        out.ReadTransformCreate(tc, wp);
         return true;
     }
     case tour::Verb::CreateNode: {
@@ -6905,7 +6909,27 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     m_nextOverrideId = 1;
     m_orphanTourCmds.clear();
     size_t applied = 0;
+    std::vector<size_t> transformOwners;
+    std::unordered_map<uint32_t, uint32_t> orphanTransforms;
     for (auto& tc : doc.commands) {
+        if (tc.verb == tour::Verb::CreateTransform)
+            transformOwners.push_back(SIZE_MAX);
+        if (tc.verb == tour::Verb::SetSchema || tc.verb == tour::Verb::SetEnvVolume) {
+            const uint32_t k = tc.node & ~tour::kCreateTransformRefBase;
+            if (k < transformOwners.size() && transformOwners[k] < m_history.size()) {
+                m_history[transformOwners[k]].transformComponents.push_back(tc);
+                ++applied;
+            } else if (const auto it = orphanTransforms.find(k); it != orphanTransforms.end()) {
+                // Keep components with a create whose symbolic parent is
+                // currently unresolved. Store ordinals local to the orphan list.
+                auto& orphan = m_orphanTourCmds.emplace_back(tc);
+                orphan.node = tour::kCreateTransformRefBase | it->second;
+            } else {
+                // A dangling ordinal cannot be safely assigned to a future create.
+                Log("tour: missing transform owner for " + tour::Describe(tc));
+            }
+            continue;
+        }
         // `uuid` lines are structural persistence, not undoable edits:
         // apply the identity straight onto the live scene (no history
         // entry) so later deletes resolve through it. Maya setUuid
@@ -6927,11 +6951,16 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
             // KEEP the raw command as an orphan so the next save
             // re-emits it verbatim. A reload round-trip must never
             // erase edits.
+            if (tc.verb == tour::Verb::CreateTransform)
+                orphanTransforms.emplace(uint32_t(transformOwners.size() - 1),
+                                         uint32_t(orphanTransforms.size()));
             m_orphanTourCmds.push_back(tc);
             Log("tour: keeping unresolved command for later (" + tour::Describe(tc) + ").");
             continue;
         }
         ExecCmd(c, true);
+        if (tc.verb == tour::Verb::CreateTransform && c.node != UINT32_MAX)
+            transformOwners.back() = m_history.size();
         AppendHistory(std::move(c));
         ++applied;
     }
@@ -6948,6 +6977,14 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     m_tourDirty = false; // fresh replay matches its file
     LoadOverridesFromDoc(doc);
     LoadEnvFromDoc(doc); // editor IBL + env nodes (editorSet section)
+    for (size_t owner : transformOwners) {
+        if (owner >= m_history.size())
+            continue;
+        const auto& create = m_history[owner];
+        for (const auto& component : create.transformComponents)
+            if (!tour::ApplyTransformComponent(m_world->m_hierarchy, create.node, component))
+                Log("tour: cannot attach " + tour::Describe(component));
+    }
     if (!doc.terrainGuid.empty())
         BindTerrain(doc.terrainGuid, &doc);
     LoadDefaultCameraFromDoc(doc); // world default camera (typed ref field)

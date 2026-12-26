@@ -203,7 +203,7 @@ enum class PakAssetKind : uint32_t {
     // rides the node transform (scene-blob decal links), the blob carries
     // the look (texture URIs + material knobs).
     Decal = 62,
-    // Cooked GI registry: one blob per pak naming the GI bake payloads
+    // Cooked GI registry: one per independent world or shared partition set, naming the bakes
     // (probe volumes / lightmap atlases under content/gi/) the packed
     // scenes were cooked against. Invisible to the VFS backends (they only
     // serve Texture blobs); read via ParseGiRegistryBlob / ListPakScenes
@@ -280,7 +280,7 @@ enum class PakAssetKind : uint32_t {
     // invisible to the VFS backends.
     Identity = 142,
     IndependentWorlds = 143, // #independent-worlds: scenes are alternatives, never stream siblings
-    Settings = 144, // optional session defaults, stored at kPakSettingsPath
+    Settings = 144,          // optional session defaults, stored at kPakSettingsPath
 };
 
 // A real wire kind must be assigned explicitly (not Nil or a reserved gap).
@@ -353,6 +353,7 @@ inline constexpr PakAssetKind kPakVfsKinds[] = {PakAssetKind::Texture,
                                                 PakAssetKind::Shader,
                                                 PakAssetKind::AudioGraph,
                                                 PakAssetKind::SpriteSet,
+                                                PakAssetKind::Skybox,
                                                 PakAssetKind::StateMachine,
                                                 PakAssetKind::NavMesh,
                                                 PakAssetKind::Sdf,
@@ -896,6 +897,9 @@ class PakBackend final : public smvk::IVfsBackend {
 
 inline constexpr const char* kPakSettingsPath = "settings.ini";
 inline constexpr const char* kIndependentWorldsPath = "#independent-worlds";
+inline std::string GiRegistryPath(const std::string& worldStem) {
+    return worldStem.empty() ? "<cluster-local>#gi" : "#gi/" + worldStem;
+}
 inline bool HasIndependentWorlds(const PakReader& reader) {
     return reader.Find(PakAssetKind::IndependentWorlds, kIndependentWorldsPath) != nullptr;
 }

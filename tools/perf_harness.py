@@ -276,6 +276,19 @@ def command(args):
             "--present", "immediate", *args.app_arg]
 
 
+def resolved_settings(log):
+    """Use the host's decision after loose/pak precedence and startup overrides."""
+    rows = re.findall(r"^\[Settings\] resolved (.+)$", log, re.MULTILINE)
+    if len(rows) != 1:
+        raise ValueError("expected one resolved settings record from Benchmark")
+    settings = json.loads(rows[0])
+    if (not isinstance(settings, dict) or not settings.get("source") or
+            not settings.get("digest") or "quality" not in settings or "gi" not in settings or
+            not isinstance(settings.get("effective"), dict) or not settings["effective"]):
+        raise ValueError("incomplete resolved settings record from Benchmark")
+    return settings
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bench", "trace", "capture", "compare", "list", "cull", "snapshot"))
@@ -373,6 +386,8 @@ def main(argv=None):
             parser.error("comparison requires two uninstrumented bench results")
         if a.get("ok") is False or b.get("ok") is False or a.get("environment_checks", [{}])[-1].get("status") not in ("clean", None) or b.get("environment_checks", [{}])[-1].get("status") not in ("clean", None):
             parser.error("cannot compare invalid or contaminated benchmark results")
+        if not a.get("settings") or a.get("settings") != b.get("settings"):
+            parser.error("resolved settings missing or different. Record both runs with matching settings")
         if a.get("hardware_profile") != b.get("hardware_profile"):
             parser.error("hardware profiles differ; compare matching runs only")
         if a.get("frames") != b.get("frames") or a.get("app_args") != b.get("app_args") or a.get("environment") != b.get("environment") or a.get("source_args") != b.get("source_args") or a.get("scenario") != b.get("scenario"):
@@ -721,6 +736,22 @@ def main(argv=None):
             item = {"exit_code": rc, "log": name}
             if item_plan["resolution"]:
                 item["resolution"] = item_plan["resolution"]["label"]
+            if args.mode == "bench" and rc == 0:
+                try:
+                    settings = resolved_settings(log)
+                    item["settings"] = settings
+                    # Render scale can legitimately vary between sweep entries.
+                    # Registry selection must stay fixed throughout the sweep.
+                    records = report.setdefault("settings", {})
+                    label = item.get("resolution", "single")
+                    for previous in records.values():
+                        if any(settings[k] != previous[k] for k in ("source", "digest", "quality", "gi")):
+                            raise ValueError("settings registry changed during benchmark")
+                    if records.setdefault(label, settings) != settings:
+                        raise ValueError("effective settings changed between repeats")
+                except ValueError as exc:
+                    failed = True
+                    item["error"] = str(exc)
             if args.mode in ("bench", "cull"):
                 matches = PERF.findall(log)
                 sections = SECTIONS.findall(log)

@@ -89,6 +89,12 @@ the settings separately. The cooker validates the registry before writing
 it and checks the stored page again with `--verify on`. The source filename
 must be exactly `settings.ini`. Only one is allowed per pak. It becomes a
 Settings metadata page at `settings.ini` (kind 144) with no gameplay asset ID.
+
+Project builds record a per-package digest of cook inputs in the generated
+header metadata. Changing settings, world declarations, schema sources or
+listed bake pages makes the affected package stale on the next `ids`
+pass. Only a successful cook can restore its verified status. This applies
+to a settings-only package too.
 Ship the updated reader alongside these paks. Older readers reject unknown kinds.
 
 The standalone app picks one complete registry before renderer attachment.

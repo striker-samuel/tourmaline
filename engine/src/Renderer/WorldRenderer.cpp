@@ -3127,6 +3127,22 @@ bool WorldRenderer::onAttach() {
         if (std::isfinite(metres) && metres >= 0.0)
             m_mapStreamingRadius = metres;
     }
+    //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
+    //                                 register pages over the scene bounds,
+    //                                 enable the bake, and persist converged
+    //                                 pages to <dir> (".ddgipage" + manifest).
+    if (!m_headlessPins.ddgiSolarBakeDir.empty()) {
+        if (m_headlessPins.ddgiBakedOnly || !m_context->SupportsRayQueries())
+            throw std::runtime_error("Solar DDGI baking requires live hardware ray queries");
+        m_ddgiBakeOutputDir = m_headlessPins.ddgiSolarBakeDir;
+        m_ddgiSolarBake.emplace();
+        m_ddgiBakeAuto = true;
+    } else if (const char* e = std::getenv("TOURMALINE_DDGI_BAKE"); e && *e) {
+        if (m_headlessPins.ddgiBakedOnly || !m_context->SupportsRayQueries())
+            throw std::runtime_error("Fixed DDGI baking requires hardware ray queries");
+        m_ddgiBakeOutputDir = e;
+        m_ddgiBakeAuto = true;
+    }
     if (m_textureStreamingEnabled && !m_textureStreamer) {
         tour::TextureStreamerConfig streamCfg;
         streamCfg.budgetBytes = tour::config::Runtime().TextureWorkingSet();
@@ -3135,9 +3151,9 @@ bool WorldRenderer::onAttach() {
         streamCfg.maxUpgradesPerFrame = 4;
         streamCfg.maxDowngradesPerFrame = 8;
         streamCfg.evictCooldownFrames = 60;
-        streamCfg.preferFullCutouts = m_opacityMicromapsEnabled &&
-                                      m_context->SupportsOpacityMicromaps() &&
-                                      (m_rayTracedSunShadowsEnabled || LiveDdgiRequested());
+        streamCfg.preferFullCutouts =
+            m_opacityMicromapsEnabled && m_context->SupportsOpacityMicromaps() &&
+            (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() || BakeBusy());
         // RunConfig::texstreamMipBias (ApplyRunConfig ran before
         // attach): the scaling study's asset-quality pin.
         streamCfg.mipBias = m_texstreamMipBias;
@@ -3194,7 +3210,8 @@ bool WorldRenderer::onAttach() {
                 m_ambientMode = AmbientMode::All;
         }
         fx->ApplyLight(m_world->m_hierarchy);
-        SeedAtmosphere(fx->atmosphere);
+        if (!m_world->m_hierarchy.environment.skyboxAtmosphere)
+            SeedAtmosphere(fx->atmosphere);
         auto& clock = m_settings.TimeOfDay();
         if (!clock.enabled && fx->daySeconds > 0 && m_headlessPins.probeSweep.empty()) {
             clock.enabled = clock.playing = true;
@@ -3233,6 +3250,8 @@ bool WorldRenderer::onAttach() {
                      map.meshCount,
                      map.foamCount);
     }
+    if (const auto& sky = m_world->m_hierarchy.environment.skyboxAtmosphere)
+        SeedAtmosphere(*sky);
     LoadBakedPlacementsFromWorld();
     LoadTerrainPlacement();
     if (m_passes.volumetric && m_world->channels) {
@@ -3698,23 +3717,11 @@ bool WorldRenderer::onAttach() {
             m_ddgiRelocate = (std::strcmp(e, "0") != 0);
         if ((e = std::getenv("TOURMALINE_DDGI_FREEZE")))
             m_ddgiFreeze = (std::strcmp(e, "1") == 0);
-        //   TOURMALINE_DDGI_BAKE      <dir> = auto-bake the world on load:
-        //                                 register pages over the scene bounds,
-        //                                 enable the bake, and persist converged
-        //                                 pages to <dir> (".ddgipage" + manifest).
-        if (!m_headlessPins.ddgiSolarBakeDir.empty()) {
-            if (m_headlessPins.ddgiBakedOnly || !m_context->SupportsRayQueries())
-                throw std::runtime_error("Solar DDGI baking requires live hardware ray queries");
-            m_ddgiBakeOutputDir = m_headlessPins.ddgiSolarBakeDir;
-            m_ddgiSolarBake.emplace();
-            m_ddgiBakeAuto = true;
-            m_ambientMode = AmbientMode::Ddgi;
-        } else if ((e = std::getenv("TOURMALINE_DDGI_BAKE"))) {
-            m_ddgiBakeOutputDir = e;
-            m_ddgiBakeAuto = true;
-        }
     }
 
+    // Solar baking drives the live sun after all authored startup settings.
+    if (m_ddgiSolarBake)
+        m_ambientMode = AmbientMode::Ddgi;
     // Baked DDGI pages (interactive GPU bake output): immutable, fixed
     // world-space probe fields that carry DDGI-mode diffuse on non-RT
     // devices. Missing manifest is the normal state (no bake yet).
@@ -18466,7 +18473,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // (dynamic diffuse GI) shares the SAME TLAS for its probe ray
     // queries, so the build also runs when DDGI is enabled even without
     // ray-traced sun shadows.
-    const bool needRayScene = (m_rayTracedSunShadowsEnabled || LiveDdgiRequested()) &&
+    const bool needRayScene = (m_rayTracedSunShadowsEnabled || LiveDdgiRequested() || BakeBusy()) &&
                               m_context->SupportsRayQueries() && m_world;
     static const bool s_impostorEnabled = [] {
         const char* e = std::getenv("TOURMALINE_IMPOSTOR");
@@ -24966,19 +24973,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // READ hints are attached below after mainPass.
     // ---------------------------------------------------------------------
     bool ddgiRecorded = false;
-    if (ddgiWants && m_context->RayTracingWorldReady()) {
-        if (m_ddgiCachedWorld != m_world || m_ddgiFineSpacing != m_ddgiBuiltFineSpacing ||
-            m_ddgiBuiltCascadeCount != ddgiCount) {
-            m_ddgiCachedWorld = m_world;
-            RebuildDdgiVolumes(ddgiCount);
-        }
-        // Camera-following: snap the cascades to the camera + fit the coarse
-        // spacing to the measured far depth (before the passes read origins).
-        UpdateDdgiCascades(m_cameraPositioner.cameraPosition_);
-        // One trace + blend pair per volume; the shared write slot +
-        // update index ping-pong the double-buffered history across every
-        // volume (m_ddgiReset clears history on the first frame; a spacing
-        // change resets only that cascade via vol.resetPending).
+    if ((ddgiWants || BakeBusy()) && m_world && m_context && m_context->RayTracingWorldReady()) {
         const uint64_t rayMaterials = m_context->RayTracingMaterialAddress();
         // Static position/index monoblocks for the hardware-RT hit-normal
         // fetch (the same buffers the DDGI trace's TLAS references).
@@ -24986,35 +24981,49 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticVertexPosBuffer);
         const uint64_t indices =
             m_context->GetBufferDeviceAddress(smvk::staticVertexFmtHeap.m_staticIndexBuffer);
-        ddgiRecorded = DdgiActive() && rayMaterials && positions && indices;
-        for (auto& vol : m_ddgiVolumes) {
-            const bool volReset = m_ddgiReset || vol.resetPending;
-            // Apply the live quality knobs (UI/env) before the passes read
-            // the grid, so sliders take effect without a rebuild.
-            vol.grid.indirectScale = m_ddgiIndirectScale;
-            vol.grid.sunScale = m_ddgiSunScale;
-            vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
-            vol.grid.hysteresis = m_ddgiHysteresis;
-            vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
-            // Relocation + trace are TLAS-based.
-            if (!ddgiRecorded || !vol.AddPasses(*m_rendergraph,
-                                                frameUniformsAddress,
-                                                m_ddgiWriteSlot,
-                                                m_ddgiUpdateIndex,
-                                                volReset,
-                                                rayMaterials,
-                                                positions,
-                                                indices)) {
-                ddgiRecorded = false;
-                m_ddgiReset = true;
-                break;
+        if (ddgiWants) {
+            if (m_ddgiCachedWorld != m_world || m_ddgiFineSpacing != m_ddgiBuiltFineSpacing ||
+                m_ddgiBuiltCascadeCount != ddgiCount) {
+                m_ddgiCachedWorld = m_world;
+                RebuildDdgiVolumes(ddgiCount);
             }
-            vol.resetPending = false;
-        }
-        if (ddgiRecorded) {
-            m_ddgiWriteSlot ^= 1u;
-            ++m_ddgiUpdateIndex;
-            m_ddgiReset = false;
+            // Camera-following: snap the cascades to the camera + fit the coarse
+            // spacing to the measured far depth (before the passes read origins).
+            UpdateDdgiCascades(m_cameraPositioner.cameraPosition_);
+            // One trace + blend pair per volume; the shared write slot +
+            // update index ping-pong the double-buffered history across every
+            // volume (m_ddgiReset clears history on the first frame; a spacing
+            // change resets only that cascade via vol.resetPending).
+            ddgiRecorded = DdgiActive() && rayMaterials && positions && indices;
+            for (auto& vol : m_ddgiVolumes) {
+                const bool volReset = m_ddgiReset || vol.resetPending;
+                // Apply the live quality knobs (UI/env) before the passes read
+                // the grid, so sliders take effect without a rebuild.
+                vol.grid.indirectScale = m_ddgiIndirectScale;
+                vol.grid.sunScale = m_ddgiSunScale;
+                vol.grid.traceAll = m_ddgiTraceAll ? 1u : 0u;
+                vol.grid.hysteresis = m_ddgiHysteresis;
+                vol.grid.relocate = m_ddgiRelocate ? 1u : 0u;
+                // Relocation + trace are TLAS-based.
+                if (!ddgiRecorded || !vol.AddPasses(*m_rendergraph,
+                                                    frameUniformsAddress,
+                                                    m_ddgiWriteSlot,
+                                                    m_ddgiUpdateIndex,
+                                                    volReset,
+                                                    rayMaterials,
+                                                    positions,
+                                                    indices)) {
+                    ddgiRecorded = false;
+                    m_ddgiReset = true;
+                    break;
+                }
+                vol.resetPending = false;
+            }
+            if (ddgiRecorded) {
+                m_ddgiWriteSlot ^= 1u;
+                ++m_ddgiUpdateIndex;
+                m_ddgiReset = false;
+            }
         }
         // Auto-bake (TOURMALINE_DDGI_BAKE=<dir>): on the first frame, register
         // pages over the whole scene and start the bake; converged pages then

@@ -22,6 +22,7 @@
 
 // ::tour::SceneAudioSource (the ::tour::AudioSourceRow inline payload — the Delete
 // capture + the duplication source need the full authored value here).
+#include <Engine/Asset/tour.h>
 #include <Engine/Camera/physical_camera.h>
 #include <Engine/Scene/scene_payloads.h>
 
@@ -215,6 +216,66 @@ struct EditCmd {
     // CreateTransform local rotation (degrees) + scale. Also reused by
     // ... nothing else: dedicated so transform creates stay exact.
     glm::vec3 svec{1.0f, 1.0f, 1.0f};
+    // A transform owns its components across undo/redo and node renumbering.
+    bool transformRoot = false;
+    std::vector<tour::Command> transformComponents;
+    void ReadTransformCreate(const tour::Command& create, uint32_t parent) {
+        verb = EditVerb::CreateTransform;
+        node = UINT32_MAX;
+        transformRoot = create.flag;
+        node2 = parent;
+        afterText = create.text;
+        afterVec = create.vec;
+        vec4 = create.vec4;
+        svec = create.svec;
+    }
+    int TransformParent(uint32_t fallback, size_t count) const {
+        if (transformRoot)
+            return -1;
+        const auto parent = node2 < count ? node2 : fallback;
+        return parent == UINT32_MAX ? -1 : int(parent);
+    }
+    static void WriteTransformParent(tour::Command& out,
+                                     int liveParent,
+                                     uint32_t clusterParent,
+                                     const std::string& ref) {
+        out.verb = tour::Verb::CreateTransform;
+        out.flag = liveParent < 0;
+        out.node = out.flag ? 0 : clusterParent;
+        out.parentRef = out.flag ? "" : ref;
+    }
+    void EmitTransformComponents(tour::Doc& doc,
+                                 uint32_t ordinal,
+                                 const tour::TransformHierarchy* scene = nullptr) const {
+        for (auto component : transformComponents) {
+            if (scene && component.verb == tour::Verb::SetEnvVolume) {
+                const auto* volume = FindEnvVolume(*scene, node);
+                const auto* row = FindEnv(*scene, node);
+                if (!volume || !row)
+                    continue;
+                const auto& env = row->environment;
+                auto& fields = component.schemaFields;
+                const bool full = fields.size() == 14;
+                fields = {
+                    volume->volume.priority, volume->volume.blendRadius, env.volumetricDensity};
+                if (full)
+                    fields.insert(fields.end(),
+                                  {env.skyColor.r,
+                                   env.skyColor.g,
+                                   env.skyColor.b,
+                                   env.skyIntensity,
+                                   env.fogColor.r,
+                                   env.fogColor.g,
+                                   env.fogColor.b,
+                                   env.fogDensity,
+                                   env.volumetrics,
+                                   env.volumetricHeightBase,
+                                   env.volumetricHeightFalloff});
+            }
+            component.node = tour::kCreateTransformRefBase | ordinal;
+            doc.commands.push_back(std::move(component));
+        }
+    }
     // Before-state (exact inverse):
     std::string beforeText;
     glm::mat4 beforeMat{1.0f}; // transforms: full local matrix

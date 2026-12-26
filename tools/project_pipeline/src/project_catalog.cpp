@@ -304,6 +304,7 @@ void ParseHeaderMetadataText(const std::string& text, HeaderMetadata& out) {
             if (kw == "pak") {
                 PakFingerprint f;
                 f.file = valueOf("file");
+                f.owner = valueOf("owner");
                 lastAsset = nullptr;
                 lastPak = &out.paks[f.file];
                 *lastPak = std::move(f);
@@ -331,6 +332,8 @@ void ParseHeaderMetadataText(const std::string& text, HeaderMetadata& out) {
                     lastPak->hash = t.value;
                 else if (t.key == "state")
                     lastPak->state = t.value;
+                else if (t.key == "inputs")
+                    lastPak->inputs = t.value;
             }
         }
     }
@@ -394,7 +397,98 @@ bool AcquireAssetIdentity(smvk::cache::AssetDatabase& db,
     return true;
 }
 
+// Resolved declarations can change a pak without changing a single ID.
+// Length-prefix each value so consecutive names cannot alias one another.
+bool CollectCookInputs(const Project& project,
+                       const PlanPak& pak,
+                       ProjectCatalog& out,
+                       std::vector<std::string>& deps,
+                       std::string& err) {
+    std::string inputs;
+    const auto add = [&](const std::string& value) {
+        inputs += std::to_string(value.size()) + ":" + value;
+    };
+    const auto file = [&](const fs::path& path) {
+        const auto absolute = path.lexically_normal();
+        int64_t mtime;
+        uint64_t size;
+        std::string hash;
+        if (!FingerprintFile(absolute.generic_string(), mtime, size, hash, err))
+            return false;
+        add(absolute.lexically_relative(project.root).generic_string());
+        add(hash);
+        if (!hash.empty())
+            deps.push_back(absolute.generic_string());
+        return true;
+    };
+    const fs::path root(project.root);
+    add(pak.scene);
+    add(pak.bakeGi ? "gi" : "");
+    add(pak.bakeCubemaps ? "cubemaps" : "");
+    if (!pak.map.empty() && !file(root / pak.map))
+        return false;
+    for (const auto& world : pak.worlds) {
+        add("world");
+        add(world.name);
+        add(world.scene);
+        add(world.ddgiPages);
+        if (world.ddgiPages.empty())
+            continue;
+        std::vector<std::string> files;
+        if (!ListDdgiInputs((root / world.ddgiPages).generic_string(), files, err))
+            return false;
+        for (const auto& path : files)
+            if (!file(path))
+                return false;
+    }
+    for (const auto& asset : pak.assets) {
+        if (asset.kind == PlanAssetKind::Settings || asset.kind == PlanAssetKind::BakeFile) {
+            add(asset.kind == PlanAssetKind::Settings ? "settings" : "bake");
+            if (!file(root / asset.path))
+                return false;
+        }
+    }
+    if (!pak.scene.empty())
+        for (const auto& path : out.schemaFiles)
+            if (!file(path))
+                return false;
+    out.cookInputs[pak.id] = Hex64(Fnv(inputs.c_str()));
+    return true;
+}
+
 } // namespace
+
+bool ListDdgiInputs(const std::string& directory,
+                    std::vector<std::string>& files,
+                    std::string& err) {
+    const fs::path dir(directory);
+    const auto manifest = dir / "ddgimanifest";
+    files = {manifest.generic_string()};
+    std::error_code ec;
+    if (!fs::exists(manifest, ec) && !ec)
+        return true;
+    std::ifstream pages(manifest);
+    std::string name;
+    while (std::getline(pages, name)) {
+        if (!name.empty() && name.back() == '\r')
+            name.pop_back();
+        constexpr std::string_view suffix = ".ddgipage";
+        std::string_view cell(name);
+        if (cell.starts_with("c1_"))
+            cell.remove_prefix(3);
+        if (!cell.ends_with(suffix) || cell.size() > 35 + suffix.size() ||
+            cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size()) {
+            err = "Invalid DDGI page in " + directory;
+            return false;
+        }
+        files.push_back((dir / name).generic_string());
+    }
+    if (!pages.eof() || pages.bad()) {
+        err = "Unreadable DDGI manifest in " + directory;
+        return false;
+    }
+    return true;
+}
 
 bool GenerateProjectCatalog(const Project& project,
                             const BuildPlan& plan,
@@ -423,8 +517,13 @@ bool GenerateProjectCatalog(const Project& project,
         return false;
     }
     out.projectId = DeriveProjectId(project.guid);
-    for (const PlanPak& pak : plan.paks)
+    if (!CollectNodeSchemas(project.root, out.schemas, err, &out.schemaFiles))
+        return false;
+    for (const PlanPak& pak : plan.paks) {
         out.paks.emplace_back(pak.id, pak.output);
+        if (!CollectCookInputs(project, pak, out, contentDeps, err))
+            return false;
+    }
 
     // Every ensured (guid -> where it landed) for the tombstone sweep.
     std::set<std::string> liveGuids;
@@ -1414,12 +1513,17 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
     os << "//\n"
        << "// [paks]\n";
     for (const PakFingerprint& f : paks) {
-        os << "// pak file=" << q(f.file) << "\n"
+        os << "// pak file=" << q(f.file);
+        if (!f.owner.empty())
+            os << " owner=" << q(f.owner);
+        os << "\n"
            << "//   mtime_s=" << f.mtime << " size=" << f.size;
         if (!f.hash.empty())
             os << " hash=" << f.hash;
         if (!f.state.empty())
             os << " state=" << f.state;
+        if (!f.inputs.empty())
+            os << " inputs=" << f.inputs;
         os << "\n";
     }
     os << "//\n"
@@ -1500,7 +1604,8 @@ std::string ComputeCatalogContentHash(const ProjectCatalog& c) {
 
 bool CollectNodeSchemas(const std::string& projectRoot,
                         std::vector<NodeSchema>& out,
-                        std::string& err) {
+                        std::string& err,
+                        std::vector<std::string>* dependencies) {
     out.clear();
     // The project IS the content tree: every .nodeschema file under
     // the root is a project schema (recursive, deterministic walk).
@@ -1548,6 +1653,8 @@ bool CollectNodeSchemas(const std::string& projectRoot,
                   "' and '" + out[i].name + "') - schema ids are stable and unique";
             return false;
         }
+    if (dependencies)
+        dependencies->insert(dependencies->end(), files.begin(), files.end());
     return true;
 }
 
@@ -1864,6 +1971,19 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
     //    carry), decide the cook state.
     for (const auto& [pakId, outputFile] : catalog.paks) {
         PakFingerprint f;
+        f.owner = pakId;
+        // A metadata-only package has no #ids rows to join against. Only
+        // trust a prior cook's owner mapping while that exact file is in
+        // the selected manifest. Never infer ownership from a name prefix.
+        if (release && byPak[pakId].empty()) {
+            for (const auto& provider : release->ProviderInfos()) {
+                const auto old = prev.paks.find(provider.name);
+                if (provider.base && old != prev.paks.end() && old->second.owner == pakId) {
+                    f.file = provider.name;
+                    break;
+                }
+            }
+        }
         for (const AssetFingerprint* a : byPak[pakId]) {
             const auto it = pakFileByAssetId.find(a->id);
             if (it != pakFileByAssetId.end()) {
@@ -1900,7 +2020,12 @@ bool DiscoverPakFingerprints(const std::string& pakDir,
         // A catalog refresh can only preserve a successful cook's claim.
         // Comparing sources alone would turn a second stale refresh green.
         const auto old = prev.paks.find(f.file);
-        bool stale = old == prev.paks.end() || old->second.state != "verified" || f.hash.empty() ||
+        if (old != prev.paks.end())
+            f.inputs = old->second.inputs;
+        const auto current = catalog.cookInputs.find(pakId);
+        bool stale = (current != catalog.cookInputs.end() && current->second != f.inputs) ||
+                     old == prev.paks.end() || old->second.state != "verified" || f.hash.empty() ||
+                     (!old->second.owner.empty() && old->second.owner != pakId) ||
                      old->second.hash != f.hash || old->second.size != f.size ||
                      previousCounts[pakId] != byPak[pakId].size();
         for (const AssetFingerprint* a : byPak[pakId]) {

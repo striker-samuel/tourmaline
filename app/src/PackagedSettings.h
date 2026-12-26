@@ -34,7 +34,9 @@ inline tour::SettingsRegistry LoadSessionSettings(tour::ContentRegistry& registr
             if (page) {
                 try {
                     auto result = tour::SettingsRegistry::ParseBytes(page.bytes());
-                    std::fprintf(stderr, "[Settings] Loaded %s/settings.ini\n", provider.name.c_str());
+                    result.source = "pak:" + provider.name + "/settings.ini";
+                    std::fprintf(
+                        stderr, "[Settings] Loaded %s/settings.ini\n", provider.name.c_str());
                     return result;
                 } catch (const std::exception& e) {
                     error = e.what();

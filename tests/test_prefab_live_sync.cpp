@@ -6,6 +6,7 @@
 #include "../editor/src/editor_prefab_sync.h"
 #include "../editor/src/editor_secondary_view.h"
 #include "../editor/src/editor_world_session.h"
+#include <Engine/App/app.h>
 #include <cassert>
 #include <cmath>
 #include <glm/mat4x4.hpp>
@@ -36,6 +37,31 @@ static void CheckSecondaryQuality() {
     scene.renderScale = .75f;
     // A second TLAS publication invalidates descriptors already bound for the primary scene.
     static_assert(tour::AmbientModeFromQuality(7) == AmbientMode::Ddgi);
+    static_assert(tour::AmbientModeFromQuality(1) == AmbientMode::Baked);
+    tour::App host;
+    auto renderer = std::make_unique<tour::WorldRenderer>(host);
+    for (auto mode : {AmbientMode::All,
+                      AmbientMode::Probes,
+                      AmbientMode::SkyIbl,
+                      AmbientMode::Off,
+                      AmbientMode::Baked,
+                      AmbientMode::Ddgi,
+                      AmbientMode::DdgiBaked}) {
+        renderer->SetAmbientMode(mode);
+        CHECK(renderer->GetAmbientMode() == mode);
+    }
+    tour::RenderQualityConfig pagesOnly{};
+    tour::SettingsRegistry::Gi preset{};
+    preset.source = tour::SettingsRegistry::GiSource::Pages;
+    tour::ApplyGiPreset(pagesOnly, preset);
+    renderer->PushGiPreset(pagesOnly);
+    renderer->RegisterBakePage(0, 0, 0);
+    renderer->SetBakeEnabled(true);
+    CHECK(renderer->BakeBusy() && renderer->GetAmbientMode() == AmbientMode::All);
+    renderer->SetAmbientMode(AmbientMode::DdgiBaked);
+    CHECK(renderer->BakeBusy());
+    renderer->SetBakeEnabled(false);
+    CHECK(!renderer->BakeBusy());
     for (auto mode : {AmbientMode::Ddgi, AmbientMode::All}) {
         scene.giMode = int(mode);
         const auto preview = editor::SecondaryQuality(scene);

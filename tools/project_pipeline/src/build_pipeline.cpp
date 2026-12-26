@@ -321,6 +321,8 @@ class SubprocessStageAdapter final : public StageAdapter {
             args.push_back("--tour");
             args.push_back(a.tour);
         }
+        for (const auto& file : a.schemaFiles)
+            args.insert(args.end(), {"--schema", file});
         for (const auto& world : a.worlds) {
             args.insert(args.end(), {"--world", world.name, world.scene});
             if (!world.ddgiPages.empty())
@@ -704,30 +706,12 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
         }
         for (const auto& world : SceneInputs(pak.scene, pak.worlds)) {
             if (!world.ddgiPages.empty()) {
-                const auto dir = projectRoot / world.ddgiPages;
-                if (!remember(dir / "ddgimanifest"))
+                std::vector<std::string> files;
+                if (!ListDdgiInputs((projectRoot / world.ddgiPages).generic_string(), files, err))
                     return false;
-                std::ifstream pages(dir / "ddgimanifest");
-                std::string name;
-                while (std::getline(pages, name)) {
-                    if (!name.empty() && name.back() == '\r')
-                        name.pop_back();
-                    constexpr std::string_view suffix = ".ddgipage";
-                    std::string_view cell(name);
-                    if (cell.starts_with("c1_"))
-                        cell.remove_prefix(3);
-                    if (!cell.ends_with(suffix) || cell.size() > 35 + suffix.size() ||
-                        cell.find_first_not_of("-0123456789_") != cell.size() - suffix.size()) {
-                        err = "Invalid DDGI page in " + world.ddgiPages;
+                for (const auto& path : files)
+                    if (!remember(path))
                         return false;
-                    }
-                    if (!remember(dir / name))
-                        return false;
-                }
-                if (!pages.eof() || pages.bad()) {
-                    err = "Unreadable DDGI manifest in " + world.ddgiPages;
-                    return false;
-                }
             }
             if (!options.sceneSnapshot.empty()) {
                 // The editor owns and reads back its explicit writable snapshot.
@@ -815,8 +799,7 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
         smvk::cache::AssetDatabase db;
         if (!registryRoot.empty() && db.Open(registryRoot, project.root, err)) {
             std::vector<std::string> deps;
-            if (!GenerateProjectCatalog(project, plan, db, catalog, deps, err) ||
-                !CollectNodeSchemas(project.root, catalog.schemas, err)) {
+            if (!GenerateProjectCatalog(project, plan, db, catalog, deps, err)) {
                 err = "the pre-stage catalog failed: " + err;
                 return false;
             }
@@ -909,6 +892,7 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
             // an unresolved referenced path with a NON-empty table
             // fails the stage (never silently omit a sound).
             stage.soundIds = soundIds;
+            stage.schemaFiles = catalog.schemaFiles;
             // The cross-pak excludes: every VFS-addressable asset owned
             // by a DECLARED dependency pak is not embedded here — the
             // materials keep their refs, the runtime resolves them
@@ -1345,6 +1329,8 @@ bool ProjectBuildSession::Execute(const BuildPlan& plan,
                     return false;
                 }
                 f.state = "verified";
+                f.owner = plan.paks[i].id;
+                f.inputs = catalog.cookInputs.at(f.owner);
                 pakPrints.push_back(std::move(f));
             }
             std::string text;
@@ -1639,7 +1625,7 @@ bool BuildProject(const Project& project,
     {
         std::error_code mkEc;
         fs::create_directories(outPak.parent_path(), mkEc);
-        const std::vector<std::string> a = {
+        std::vector<std::string> a = {
             project.root,
             refSource,
             "--tour",
@@ -1649,6 +1635,12 @@ bool BuildProject(const Project& project,
             "--verify",
             "on",
         };
+        std::vector<NodeSchema> schemas;
+        std::vector<std::string> schemaFiles;
+        if (!CollectNodeSchemas(project.root, schemas, err, &schemaFiles))
+            return false;
+        for (const auto& file : schemaFiles)
+            a.insert(a.end(), {"--schema", file});
         const int rc = RunStage(StageExe("Pak").c_str(), a, err);
         if (rc != 0) {
             err = err.empty() ? ("the Pak stage failed (exit " + std::to_string(rc) +

@@ -12,8 +12,8 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
-#include <cstring>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -388,8 +388,8 @@ static void WriteCommandLine(std::ostream& f,
     }
     case Verb::SetSchema:
     case Verb::SetEnvVolume:
-        f << (c.verb == Verb::SetSchema ? "setSchema" : "setEnvVolume")
-          << " -ref " << (c.node & ~kCreateTransformRefBase);
+        f << (c.verb == Verb::SetSchema ? "setSchema" : "setEnvVolume") << " -ref "
+          << (c.node & ~kCreateTransformRefBase);
         if (c.verb == Verb::SetSchema) {
             f << " -at " << c.text;
             if (c.flag)
@@ -2706,9 +2706,8 @@ bool LoadTourFromString(const std::string& text,
             c.verb = Verb::SetUuid;
             c.node = fl.n;
             c.uuid = fl.v;
-        } else if (effVerb == "createTransform" &&
-                   (fl.hasRoot != (fl.hasP || fl.hasPStr)) && fl.hasName &&
-                   fl.t.size() >= 6 && fl.hasS && fl.svec.size() >= 3) {
+        } else if (effVerb == "createTransform" && (fl.hasRoot != (fl.hasP || fl.hasPStr)) &&
+                   fl.hasName && fl.t.size() >= 6 && fl.hasS && fl.svec.size() >= 3) {
             // -t packs: x y z rx ry rz (rotation in degrees); -s
             // packs: sx sy sz.
             double v[6] = {};
@@ -3322,10 +3321,10 @@ bool LoadTourFromString(const std::string& text,
             const bool schema = effVerb == "setSchema";
             uint32_t id = 0;
             if (!fl.hasRef || fl.ref >= kCreateTransformRefBase || fl.hasN || fl.hasUuid ||
-                fl.t.empty() || (schema && (!fl.hasAt || !ParseU32(fl.at, id) || !id ||
-                                           std::to_string(id) != fl.at)) ||
-                (!schema && (fl.hasAt || fl.hasV ||
-                             (fl.t.size() != 3 && fl.t.size() != 14)))) {
+                fl.t.empty() ||
+                (schema &&
+                 (!fl.hasAt || !ParseU32(fl.at, id) || !id || std::to_string(id) != fl.at)) ||
+                (!schema && (fl.hasAt || fl.hasV || (fl.t.size() != 3 && fl.t.size() != 14)))) {
                 err = "line " + std::to_string(lineNo) + ": invalid " + effVerb + " attachment";
                 return false;
             }
@@ -3344,11 +3343,12 @@ bool LoadTourFromString(const std::string& text,
                 c.schemaFields.push_back(float(v));
             }
             const auto& fields = c.schemaFields;
-            if (!schema && (fields[0] <= 0 || fields[1] <= 0 || fields[2] < 0 || fields[2] > 2 ||
-                            (fields.size() == 14 &&
-                             (fields[6] < 0 || fields[6] > 1e6f || fields[10] < 0 ||
-                              fields[10] > 1 || fields[11] < 0 || fields[11] > 4 ||
-                              std::abs(fields[12]) > 1e6f || fields[13] < 0 || fields[13] > 1e6f)))) {
+            if (!schema &&
+                (fields[0] <= 0 || fields[1] <= 0 || fields[2] < 0 || fields[2] > 2 ||
+                 (fields.size() == 14 &&
+                  (fields[6] < 0 || fields[6] > 1e6f || fields[10] < 0 || fields[10] > 1 ||
+                   fields[11] < 0 || fields[11] > 4 || std::abs(fields[12]) > 1e6f ||
+                   fields[13] < 0 || fields[13] > 1e6f)))) {
                 err = "line " + std::to_string(lineNo) + ": invalid environment volume";
                 return false;
             }
@@ -4210,6 +4210,47 @@ TourEnvBlocks ParseTourEnvBlocks(const Doc& doc) {
 }
 } // namespace
 
+bool ApplyTransformComponent(TransformHierarchy& scene, uint32_t node, const Command& c) {
+    if (node >= scene.hierarchy.size())
+        return false;
+    if (c.verb == Verb::SetEnvVolume) {
+        if (c.schemaFields.size() != 3 && c.schemaFields.size() != 14)
+            return false;
+        const auto& fields = c.schemaFields;
+        auto look = scene.defaultEnvironment;
+        EnvVolume volume{};
+        look.zonePriority = volume.priority = fields[0];
+        volume.blendRadius = fields[1];
+        look.volumetricDensity = fields[2];
+        if (fields.size() == 14) {
+            look.skyColor = {fields[3], fields[4], fields[5]};
+            look.skyIntensity = fields[6];
+            look.fogColor = {fields[7], fields[8], fields[9]};
+            look.fogDensity = fields[10];
+            look.volumetrics = fields[11];
+            look.volumetricHeightBase = fields[12];
+            look.volumetricHeightFalloff = fields[13];
+        }
+        return SetEnv(scene, node, look) && SetEnvVolume(scene, node, volume);
+    }
+    uint32_t id = 0;
+    if (c.verb != Verb::SetSchema || c.schemaFields.empty() || !ParseU32(c.text, id) || !id)
+        return false;
+    // NodeSchema layout for contiguous f32 fields and an optional final str.
+    const size_t bytes = c.schemaFields.size() * sizeof(float);
+    std::vector<uint8_t> block(bytes);
+    std::memcpy(block.data(), c.schemaFields.data(), bytes);
+    if (c.flag) {
+        const uint32_t size = uint32_t(c.name.size());
+        block.resize(bytes + sizeof(size));
+        std::memcpy(block.data() + bytes, &size, sizeof(size));
+        block.insert(block.end(), c.name.begin(), c.name.end());
+        while (block.size() % 4)
+            block.push_back(0);
+    }
+    return SetSchemaAssoc(scene, node, id, std::move(block));
+}
+
 bool ApplyTourToCluster(WorldPage& cluster,
                         const Doc& doc,
                         std::vector<std::string>* warnings,
@@ -4991,9 +5032,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         case Verb::SetSchema:
         case Verb::SetEnvVolume: {
             const uint32_t k = c.node & ~kCreateTransformRefBase;
-            uint32_t id = 0;
-            if (k >= createdTransforms.size() || c.schemaFields.empty() ||
-                (c.verb == Verb::SetSchema && (!ParseU32(c.text, id) || !id)) ||
+            if (k >= createdTransforms.size() ||
                 (c.verb == Verb::SetEnvVolume && c.schemaFields.size() != 3 &&
                  c.schemaFields.size() != 14)) {
                 if (err)
@@ -5007,19 +5046,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 environmentRefs.emplace_back(target, &c);
                 break;
             }
-            // NodeSchema layout for contiguous f32 fields and an optional final str.
-            const size_t bytes = c.schemaFields.size() * sizeof(float);
-            std::vector<uint8_t> block(bytes);
-            std::memcpy(block.data(), c.schemaFields.data(), bytes);
-            if (c.flag) {
-                const uint32_t size = uint32_t(c.name.size());
-                block.resize(bytes + sizeof(size));
-                std::memcpy(block.data() + bytes, &size, sizeof(size));
-                block.insert(block.end(), c.name.begin(), c.name.end());
-                while (block.size() % 4)
-                    block.push_back(0);
-            }
-            if (!SetSchemaAssoc(scene, target, id, std::move(block))) {
+            if (!ApplyTransformComponent(scene, target, c)) {
                 if (err)
                     *err = "tour: cannot attach schema " + c.text;
                 if (!failCmd(c))
@@ -6174,22 +6201,7 @@ bool ApplyTourToCluster(WorldPage& cluster,
         }
         // Resolve after the default look, just like explicit node environments.
         for (const auto& [node, command] : environmentRefs) {
-            const auto& fields = command->schemaFields;
-            auto look = scene.defaultEnvironment;
-            EnvVolume volume{};
-            look.zonePriority = volume.priority = fields[0];
-            volume.blendRadius = fields[1];
-            look.volumetricDensity = fields[2];
-            if (fields.size() == 14) {
-                look.skyColor = {fields[3], fields[4], fields[5]};
-                look.skyIntensity = fields[6];
-                look.fogColor = {fields[7], fields[8], fields[9]};
-                look.fogDensity = fields[10];
-                look.volumetrics = fields[11];
-                look.volumetricHeightBase = fields[12];
-                look.volumetricHeightFalloff = fields[13];
-            }
-            if (!SetEnv(scene, node, look) || !SetEnvVolume(scene, node, volume)) {
+            if (!ApplyTransformComponent(scene, node, *command)) {
                 if (err)
                     *err = "tour: cannot attach environment volume";
                 return false;

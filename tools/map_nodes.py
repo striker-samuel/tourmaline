@@ -69,8 +69,12 @@ def read_valley(path):
     """Read the terrain-paint subset of the checked-in valley scene by transform ref."""
     nodes, sites = [], []
     for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("//"):
+            continue
         t = shlex.split(line.strip().removesuffix(";"))
-        if not t or t[0] in ("reference", "editorSet", "//"):
+        if not t or t[0] in ("reference", "editorSet", "fileInfo", "uuid", "source", "setExportAttr"):
+            continue
+        if t[:3] == ["createNode", "-at", "exportSettings"]:
             continue
         if t[0] == "createTransform":
             pos = t.index("-t")

@@ -37,11 +37,8 @@
 #include "AssetStore.h"
 #include "AudioRuntime.h"
 #include "BistroValley.h"
-#include "DescentNodes.h"
-#include <Engine/Asset/tour.h>
-#include <Engine/Scene/node_schema.h>
-#include <Engine/Scene/atmosphere_profile.h>
 #include "DeployCheck.h"
+#include "DescentNodes.h"
 #include "Host.h"
 #include "MountainDescent.h"
 #include "PakPreload.h"
@@ -49,6 +46,9 @@
 #include "ProjectRuntime.h"
 #include "ProjectScenes.h"
 #include "Runtime.h"
+#include <Engine/Asset/tour.h>
+#include <Engine/Scene/atmosphere_profile.h>
+#include <Engine/Scene/node_schema.h>
 
 #include <Engine/Asset/asset_plan.h>
 
@@ -179,15 +179,18 @@ editorSet -k "render.bloomIntensity" -v "0.1";
     }
     const auto map = app::bistro::ReadValley(scene);
     Check(map.basalt && map.navigation && map.navigation->world == UINT64_MAX &&
-              !map.navigation->debug, "ecotope.map-and-navigation");
+              !map.navigation->debug,
+          "ecotope.map-and-navigation");
     auto config = nlohmann::json::parse(R"({"atmosphereScale":{"distanceScale":5,
         "heightScale":2,"mie":1.5,"referenceY":29,"aerialPerspective":1}})");
     const auto air = tour::ReadAtmosphereScale(config);
     Check(air.distanceScale == 5 && air.heightScale == 2 && air.mie == 1.5f &&
               air.referenceY == 29 && air.rayleigh == 1 && air.aerialPerspective == 1,
           "atmosphere.map-parameters");
-    for (const auto* bad : {R"({"aerialPerspective":5})", R"({"mie":-1})",
-                            R"({"heightScale":0})", R"({"misprint":1})"}) {
+    for (const auto* bad : {R"({"aerialPerspective":5})",
+                            R"({"mie":-1})",
+                            R"({"heightScale":0})",
+                            R"({"misprint":1})"}) {
         config["atmosphereScale"] = nlohmann::json::parse(bad);
         bool rejected = false;
         try {
@@ -260,12 +263,13 @@ void TestDescentStress() {
     Check(!tour::LoadTourFromString("setSchema -ref 0 -at 46101 -t nan;", doc, error),
           "map.nonfinite");
     Check(tour::LoadTourFromString("setSchema -ref 2 -at 46101 -t 1;", doc, error) &&
-              !tour::ApplyTourToCluster(*page, doc, nullptr, &error), "map.dangling-ref");
+              !tour::ApplyTourToCluster(*page, doc, nullptr, &error),
+          "map.dangling-ref");
     std::ifstream in(root / "benchmarks/maps.nodeschema");
     std::vector<smvk::NodeSchema> layouts;
     tour::PakWriter writer;
-    if (!smvk::ParseNodeSchemaFile(std::string(std::istreambuf_iterator<char>(in), {}),
-                                   layouts, error) ||
+    if (!smvk::ParseNodeSchemaFile(
+            std::string(std::istreambuf_iterator<char>(in), {}), layouts, error) ||
         !tour::LoadTour((root / "tests/fixtures/descent.tour").string(), doc, error) ||
         !tour::ApplyTourToCluster(*page, doc, nullptr, &error) ||
         !smvk::SerializeCluster(*page, writer, nullptr, &error, layouts.data(), layouts.size())) {
@@ -275,8 +279,8 @@ void TestDescentStress() {
     }
     const auto image = writer.Finalize();
     const auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
-    const auto* entry = reader ? reader->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene")
-                               : nullptr;
+    const auto* entry =
+        reader ? reader->Find(tour::PakAssetKind::Scene, "<cluster-local>#scene") : nullptr;
     tour::TransformHierarchy scene;
     std::string name;
     if (!entry || !smvk::ParseSceneBlob(reader->Payload(*entry), scene, name, nullptr, error)) {
@@ -287,7 +291,8 @@ void TestDescentStress() {
     std::reverse(scene.tables.schemaAssocs.begin(), scene.tables.schemaAssocs.end());
     const auto data = app::bistro::ReadDescent(scene);
     Check(data.balls.size() == 3 && data.reflectionSubject == 1 &&
-              data.camera.shots.at(0).offset.y == 4 && data.camera.alternateShots.at(0).offset.y == 12,
+              data.camera.shots.at(0).offset.y == 4 &&
+              data.camera.alternateShots.at(0).offset.y == 12,
           "descent.cooked-camera-and-bodies");
     scene.tables.schemaAssocs.front().values.push_back(0);
     bool rejected = false;
@@ -1252,6 +1257,10 @@ void TestProjectScenes() {
                                 lutPath, -1, -1, -1, -1, std::span<const uint8_t>(encodedPng))),
               "am.lut-packed-by-catalog-path");
         w.AddBlob(tour::PakAssetKind::Sound, wavPath, wav);
+        const std::string sky = R"({"skyIntensity":321,"atmosphereScale":{"mie":2.5}})";
+        w.AddBlob(tour::PakAssetKind::Skybox,
+                  "content/test.skybox",
+                  std::vector<uint8_t>(sky.begin(), sky.end()));
         // THE PER-PAK IDENTITY TABLE (the records the runtime reads —
         // the manifest's [ids] mirror is vestigial): the scene row
         // carries the cooked NAME (the id->scene join).
@@ -1414,6 +1423,22 @@ void TestProjectScenes() {
         Check(wavBytes && *wavBytes == wav && sErr.empty(), "pscenes.facade-reads-sound-bytes");
     }
 
+    {
+        auto world = WorldWithOneCluster(true, false);
+        auto& scene = world->pages.front()->m_hierarchy;
+        scene.envAuthored = true;
+        scene.environment.skyboxUri = scene.defaultEnvironment.skyboxUri = "content/test.skybox";
+        app::PostLoadTail(*world, "one", rt);
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto& merged = world->m_hierarchy;
+            Check(!world->terrainSource.effects && merged.environment.skyIntensity == 321 &&
+                      merged.defaultEnvironment.skyIntensity == 321 &&
+                      merged.environment.skyboxAtmosphere &&
+                      merged.environment.skyboxAtmosphere->mie == 2.5f,
+                  "skybox.mesh-only-rebuild");
+            world->ResolveAndFixup_pages();
+        }
+    }
     // The host can issue imperative audio calls before the first element
     // update. Drive the actual lazy session and mixer without a device.
     {

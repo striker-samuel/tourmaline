@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include <Engine/Asset/cluster_serializer.h>
-#include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/Renderer/gpu_scene_leaf_bake.h>
 #include <Engine/Scene/static_export.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -1005,8 +1006,6 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
         std::vector<::tour::WorldPageMaterialHandle> matHandles;
         const_cast<::tour::WorldPage&>(cluster).materials.forEachHandle(
             [&](::tour::WorldPageMaterialHandle h) { matHandles.push_back(h); });
-        std::vector<std::string> matUris;
-        matUris.reserve(matHandles.size());
 
         // Normal-slot texture URIs (see TexCookJob::forceLinear): collected
         // while the material blobs are written below, consumed by the texture
@@ -1031,14 +1030,18 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             std::string uri = cluster.GetMaterialUri(h).Str();
             if (uri.empty())
                 uri = "<cluster-local>#mat." + std::to_string(h.index());
-            matUris.push_back(uri);
-            auto idIt = matIdByUri.find(uri);
+            // Tour overrides mutate the material without changing the source URI.
+            // Keep the mesh family shared, but isolate each world's material variants.
+            const std::string key = cluster.independentWorldStem.empty()
+                                        ? uri
+                                        : cluster.independentWorldStem + "/" + uri;
+            auto idIt = matIdByUri.find(key);
             if (idIt != matIdByUri.end()) {
                 local.mat[h.index()] = idIt->second;
                 continue;
             }
             const uint32_t pakId = static_cast<uint32_t>(matIdByUri.size());
-            matIdByUri[uri] = pakId;
+            matIdByUri[key] = pakId;
             local.mat[h.index()] = pakId;
 
             const ::tour::Material* mat = const_cast<::tour::WorldPage&>(cluster).materials.get(h);
@@ -1080,7 +1083,7 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             // Never serialize a session-local RHI index as a portable slot.
             PutStr(blob, texUriForRhi(mat->values.textures2[1]));
 
-            if (!writer.AddBlob(::tour::PakAssetKind::Material, uri, std::move(blob)))
+            if (!writer.AddBlob(::tour::PakAssetKind::Material, key, std::move(blob)))
                 return fail("invalid material uri: " + uri);
         }
 
@@ -2130,38 +2133,35 @@ bool SerializeClusters(const std::vector<const ::tour::WorldPage*>& clusters,
             return fail("mesh plan blob rejected");
     }
 
-    // Cooked GI registry (pak-level, one blob): union of the clusters'
-    // named bake bindings, first-seen order. Loaders enforce one
-    // binding per kind for now (first wins + warn); the blob simply
-    // lists what the cook registered.
-    {
-        std::vector<::tour::GiBinding> unionBindings;
-        for (const ::tour::WorldPage* cp : clusters) {
-            for (const ::tour::GiBinding& b : cp->giBindings) {
-                if (b.name.empty())
-                    continue;
-                bool seen = false;
-                for (const ::tour::GiBinding& u : unionBindings)
-                    if (u.kind == b.kind && u.name == b.name) {
-                        seen = true;
-                        break;
-                    }
-                if (!seen)
-                    unionBindings.push_back(b);
-            }
+    // Partitions of one scene share their bindings. Independent worlds must
+    // select their registry before the renderer applies first-wins precedence.
+    std::map<std::string, std::vector<::tour::GiBinding>> registries;
+    for (const auto* page : clusters) {
+        auto& bindings = registries[page->independentWorldStem];
+        for (const auto& b : page->giBindings) {
+            if (!b.name.empty() &&
+                std::none_of(bindings.begin(), bindings.end(), [&](const auto& u) {
+                    return u.kind == b.kind && u.name == b.name;
+                }))
+                bindings.push_back(b);
         }
-        if (!unionBindings.empty()) {
-            std::vector<uint8_t> blob;
-            PutU32(blob, static_cast<uint32_t>(unionBindings.size()));
-            for (const ::tour::GiBinding& b : unionBindings) {
-                PutU32(blob, static_cast<uint32_t>(b.kind));
-                PutStr(blob, b.name);
-            }
-            if (!writer.AddBlob(::tour::PakAssetKind::Gi, "<cluster-local>#gi", std::move(blob)))
-                return fail("gi registry blob rejected");
-            if (stats)
-                stats->giBindings = static_cast<uint32_t>(unionBindings.size());
+    }
+    if (stats)
+        stats->giBindings = 0;
+    for (const auto& [stem, bindings] : registries) {
+        if (bindings.empty())
+            continue;
+        std::vector<uint8_t> blob;
+        PutU32(blob, static_cast<uint32_t>(bindings.size()));
+        for (const auto& b : bindings) {
+            PutU32(blob, static_cast<uint32_t>(b.kind));
+            PutStr(blob, b.name);
         }
+        if (!writer.AddBlob(
+                ::tour::PakAssetKind::Gi, ::tour::GiRegistryPath(stem), std::move(blob)))
+            return fail("gi registry blob rejected");
+        if (stats)
+            stats->giBindings += static_cast<uint32_t>(bindings.size());
     }
 
     if (stats) {
@@ -2286,8 +2286,8 @@ bool ParseSceneBlob(
         if (!c.ok || node >= nodeCount)
             return fail("bad scene material mapping");
         if (maps && maps->materials) {
-            if (pakId >= maps->materials->size())
-                return fail("bad scene material mapping");
+            if (pakId >= maps->materials->size() || (*maps->materials)[pakId].empty())
+                return fail("bad scene material mapping (foreign or unscoped variant, recook)");
             scene.tables.materials.push_back(
                 ::tour::MaterialRow{node, (*maps->materials)[pakId].index()});
         }
@@ -3039,6 +3039,94 @@ static std::vector<uint8_t> PeekSceneMeshPakIds(std::span<const uint8_t> payload
     return refs;
 }
 
+bool LoadPageBakes(::tour::WorldPage& page,
+                   const ::tour::PakReader& reader,
+                   uint32_t sceneIndex,
+                   std::string& err,
+                   const std::shared_ptr<const ::tour::PakImage>& imagePin) {
+    auto fail = [&](const std::string& reason) {
+        err = reason;
+        return false;
+    };
+    // --- Bake payloads (GI/cubemap content riding as Texture blobs) ------
+    // sggi/sgrv/givolume/manifests/sglm + cubemap manifests/KTX2s ALL under
+    // gi/ (the canonical bake-asset home — cubemaps at gi/cubemaps/<id>.*,
+    // the id-keyed capture-set paths): CLUSTER-OWNED payload bytes (the
+    // entity home — see ::tour::WorldPage::bakePayloads / ::tour::World::ReadBakeBytes),
+    // never RHI textures. Excluded from the texture passes below (the
+    // KTX decoder would fail the non-KTX ones anyway; the
+    // CubemapLibrary decodes the cubemap KTX2s itself, so the old
+    // double-decode dies too).
+    const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
+    if (::tour::HasIndependentWorlds(reader)) {
+        const auto scenes = ListPakScenes(reader, &err);
+        if (sceneIndex >= scenes.size() || scenes[sceneIndex].name.empty())
+            return fail("invalid independent world index or name");
+        page.independentWorldStem = ::tour::SceneBakeStem(scenes[sceneIndex].name);
+    }
+    const auto& stem = page.independentWorldStem;
+    if (!stem.empty() && reader.Find(::tour::PakAssetKind::Gi, ::tour::GiRegistryPath({})))
+        return fail("independent worlds with shared GI bindings require a recook");
+    if (const auto* registry =
+            reader.Find(::tour::PakAssetKind::Gi, ::tour::GiRegistryPath(stem))) {
+        std::string reason;
+        if (!ParseGiRegistryBlob(reader.Payload(*registry), page.giBindings, reason))
+            return fail("gi registry rejected: " + reason);
+    }
+    std::unordered_set<std::string> ownedBakes;
+    if (!stem.empty()) {
+        if (const auto* plan =
+                reader.Find(::tour::PakAssetKind::Plan, ::tour::GiRegistryPath(stem))) {
+            auto paths = reader.Payload(*plan);
+            while (!paths.empty()) {
+                const auto end = std::find(paths.begin(), paths.end(), uint8_t(0));
+                if (end == paths.end() || end == paths.begin())
+                    return fail("invalid world bake path list");
+                const size_t length = size_t(end - paths.begin());
+                ownedBakes.emplace(reinterpret_cast<const char*>(paths.data()), length);
+                paths = paths.subspan(length + 1);
+            }
+        }
+    }
+    const std::string worldPrefix = "gi/" + stem + ".";
+    bool bakeBorrowedAny = false;
+    for (const auto& entry : reader.Entries()) {
+        const auto* e = &entry;
+        if (e->kind != ::tour::PakAssetKind::Texture || !isBakePath(e->path))
+            continue;
+        // Filter before decompressing. DDGI uses scoped filenames, while
+        // captures and volumes keep the canonical paths inside their manifests.
+        if (!stem.empty()) {
+            const bool ddgi = e->path.ends_with(".ddgipage") || e->path.ends_with(".ddgimanifest");
+            if (ddgi ? !e->path.starts_with(worldPrefix) : !ownedBakes.contains(e->path))
+                continue;
+        }
+        ::tour::PakTexturePayload p;
+        const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
+        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p)) {
+            // Not a texture-envelope payload (foreign blob): skip.
+            continue;
+        }
+        if ((e->flags & ::tour::PakEntryFlag_Lz4) != 0 || !imagePin) {
+            // LZ4 entries decompress into the READER's cache (reader
+            // lifetime, not the pinned image) — and without an image pin
+            // there is nothing to borrow from: own a copy either way.
+            ::tour::WorldPage::BakePayload bp;
+            bp.owned.assign(p.ktxBytes.begin(), p.ktxBytes.end());
+            page.AddBakePayload(e->path, std::move(bp.owned));
+        } else {
+            // Uncompressed + pinned image: the payload span borrows the
+            // pak IMAGE — pin it on the cluster (same contract as the
+            // digest tails) and keep the span zero-copy.
+            page.AddBakePayloadBorrowed(e->path, p.ktxBytes);
+            bakeBorrowedAny = true;
+        }
+    }
+    if (bakeBorrowedAny)
+        page.PinPakImage(imagePin);
+    return true;
+}
+
 std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     ResourceManager& ctx,
     const ::tour::PakReader& reader,
@@ -3089,55 +3177,10 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     // contract; the streamer's demand upgrades borrow PAST this call —
     // those payloads stay pinned on the cluster below.
     const auto texEntries = reader.BlobsOfKind(::tour::PakAssetKind::Texture);
-    // --- Bake payloads (GI/cubemap content riding as Texture blobs) ------
-    // sggi/sgrv/givolume/manifests/sglm + cubemap manifests/KTX2s ALL under
-    // gi/ (the canonical bake-asset home — cubemaps at gi/cubemaps/<id>.*,
-    // the id-keyed capture-set paths): CLUSTER-OWNED payload bytes (the
-    // entity home — see ::tour::WorldPage::bakePayloads / ::tour::World::ReadBakeBytes),
-    // never RHI textures. Excluded from the texture passes below (the
-    // KTX decoder would fail the non-KTX ones anyway; the
-    // CubemapLibrary decodes the cubemap KTX2s itself, so the old
-    // double-decode dies too).
-    const auto isBakePath = [](const std::string& p) { return p.rfind("gi/", 0) == 0; };
-    if (::tour::HasIndependentWorlds(reader)) {
-        const auto scenes = ListPakScenes(reader, err);
-        if (sceneIndex >= scenes.size() || scenes[sceneIndex].name.empty())
-            return fail("invalid independent world index or name");
-        cluster->independentWorldStem = ::tour::SceneBakeStem(scenes[sceneIndex].name);
-    }
-    const std::string worldPrefix = "gi/" + cluster->independentWorldStem + ".";
-    bool bakeBorrowedAny = false;
-    for (const ::tour::PakTocEntry* e : texEntries) {
-        if (!isBakePath(e->path))
-            continue;
-        // Skip foreign pages before decompressing potentially large solar grids.
-        if (!cluster->independentWorldStem.empty() &&
-            (e->path.ends_with(".ddgipage") || e->path.ends_with(".ddgimanifest")) &&
-            !e->path.starts_with(worldPrefix))
-            continue;
-        ::tour::PakTexturePayload p;
-        const bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
-        if (!v4 && !::tour::ParseTexturePayload(reader.Payload(*e), p)) {
-            // Not a texture-envelope payload (foreign blob): skip.
-            continue;
-        }
-        if ((e->flags & ::tour::PakEntryFlag_Lz4) != 0 || !imagePin) {
-            // LZ4 entries decompress into the READER's cache (reader
-            // lifetime, not the pinned image) — and without an image pin
-            // there is nothing to borrow from: own a copy either way.
-            ::tour::WorldPage::BakePayload bp;
-            bp.owned.assign(p.ktxBytes.begin(), p.ktxBytes.end());
-            cluster->AddBakePayload(e->path, std::move(bp.owned));
-        } else {
-            // Uncompressed + pinned image: the payload span borrows the
-            // pak IMAGE — pin it on the cluster (same contract as the
-            // digest tails) and keep the span zero-copy.
-            cluster->AddBakePayloadBorrowed(e->path, p.ktxBytes);
-            bakeBorrowedAny = true;
-        }
-    }
-    if (bakeBorrowedAny)
-        cluster->PinPakImage(imagePin); // lvalue: shared copy, digest pass may still move
+    std::string bakeError;
+    if (!LoadPageBakes(*cluster, reader, sceneIndex, bakeError, imagePin))
+        return fail(bakeError);
+    const auto& stem = cluster->independentWorldStem;
 
     struct TexLoad {
         std::string uri; // full asset uri (== file part for textures)
@@ -3155,7 +3198,7 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
         // New paks store raw clips under ::tour::PakAssetKind::Anim instead.
         if (e->path.size() >= 5 && e->path.compare(e->path.size() - 5, 5, ".anim") == 0)
             continue;
-        if (isBakePath(e->path))
+        if (e->path.starts_with("gi/"))
             continue; // bake payload, harvested above
         ::tour::PakTexturePayload p;
         bool v4 = ::tour::ParseTexturePayloadV4(reader.Payload(*e), p);
@@ -3185,11 +3228,14 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     // upgrades. Payload bytes stay borrowed (pinned above).
     ParallelTextureStats digestStats;
     const auto matEntries = reader.BlobsOfKind(::tour::PakAssetKind::Material);
+    const std::string materialPrefix = stem.empty() ? "" : stem + "/";
     std::unordered_map<int, Holder<TextureHandle>> digestHolders;
     if (!digestLoads.empty()) {
         std::unordered_set<std::string> opacityInputs;
         if (streamer->GetConfig().preferFullCutouts) {
             for (const auto* e : matEntries) {
+                if (!e->path.starts_with(materialPrefix))
+                    continue;
                 Cursor c{reader.Payload(*e), 0};
                 const auto p = c.materialPrefix();
                 if (p.alpha != uint32_t(::tour::AlphaMode::Mask))
@@ -3286,6 +3332,12 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
     std::vector<::tour::WorldPageMaterialHandle> matByPakId;
     matByPakId.reserve(matEntries.size());
     for (const ::tour::PakTocEntry* e : matEntries) {
+        // Scene material indices are pak-wide. Retain the slot, but only
+        // register the selected world's variant under the source URI.
+        if (!e->path.starts_with(materialPrefix)) {
+            matByPakId.emplace_back();
+            continue;
+        }
         Cursor c{reader.Payload(*e), 0};
         // ::tour::Material blob, strict: the CURRENT ::tour::MaterialValues layout and
         // ALL trailing fields (texture URIs, castsShadows). Paks are
@@ -4018,17 +4070,6 @@ std::unique_ptr<::tour::WorldPage> DeserializeCluster(
             return fail("CreateDecal failed for: " + uri);
         cluster->RegisterDecalUri(uri, h);
         decalByPakId.push_back(h);
-    }
-
-    // --- Cooked GI registry (named bake files; 0..1 blobs, first wins) -----
-    for (const ::tour::PakTocEntry* e : reader.BlobsOfKind(::tour::PakAssetKind::Gi)) {
-        std::vector<::tour::GiBinding> bindings;
-        std::string gerr;
-        if (!ParseGiRegistryBlob(reader.Payload(*e), bindings, gerr))
-            return fail("gi registry rejected: " + gerr);
-        for (const ::tour::GiBinding& b : bindings)
-            cluster->RegisterGiBinding(b.kind, b.name);
-        break; // first registry wins; the writer emits one
     }
 
     // --- Scene (indexed; 0 = default) --------------------------------------

@@ -18,6 +18,18 @@ def oct_tap(x, y, n):
 
 
 class DdgiContractTests(unittest.TestCase):
+    def test_bake_work_is_independent_of_live_sampling(self):
+        renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
+        header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(encoding="utf-8")
+        busy = header.split("bool BakeBusy() const", 1)[1].split("}", 1)[0]
+        self.assertIn("m_ddgiBakeAuto && !m_ddgiBakeAutoStarted", busy)
+        self.assertIn("m_ddgiBakePendingDownload.has_value()", busy)
+        self.assertIn("LiveDdgiRequested() || BakeBusy()", renderer.split("const bool needRayScene =", 1)[1].split(";", 1)[0])
+        frame = renderer.split("if ((ddgiWants || BakeBusy())", 1)[1].split("UploadDdgiParams(", 1)[0]
+        self.assertIn("if (ddgiWants) {", frame)
+        self.assertIn("if (m_ddgiBakeAuto && !m_ddgiBakeAutoStarted)", frame)
+        self.assertIn("UpdateDdgiBake(frameUniformsAddress", frame)
+
     def test_filtered_probe_border_matches_manual_taps(self):
         # Scatter each blend invocation to its interior and border cells.
         # Compare with the independent manual gather, including diagonal taps.

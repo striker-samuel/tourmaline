@@ -96,6 +96,12 @@ graph escapes percent, newline and semicolon as `%25`, `%0A` and `%3B`.
 The sample host expects one course and one camera per active descent.
 Rolling settings retain the existing actor ordering and mesh lookup.
 
+Project builds automatically pass the project's sorted `.nodeschema`
+files to Pak. Direct Pak invocations still take explicit `--schema`
+arguments. When the editor saves, it keeps independent roots in world
+space and rewrites schema and volume references in the order of the
+surviving transforms.
+
 ## Acceptance checks
 
 - Run `python -m unittest discover -s tools/tests -p "test_map_nodes.py" -v`

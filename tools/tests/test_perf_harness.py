@@ -11,6 +11,10 @@ mod = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mod)
 
 
+SETTINGS = {"source": "defaults", "digest": "defaults", "quality": "", "gi": "",
+            "effective": {"scale": 1.0}}
+
+
 class HarnessTests(unittest.TestCase):
     def test_shared_content(self):
         with tempfile.TemporaryDirectory() as d:
@@ -48,7 +52,7 @@ class HarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             base = {"mode": "bench", "frames": 120, "app_args": [], "environment": {},
-                    "summary": {"median_ms": 10.0}}
+                    "settings": {"single": SETTINGS}, "summary": {"median_ms": 10.0}}
             candidate = dict(base, summary={"median_ms": 11.0})
             a, b = root / "base.json", root / "new.json"
             a.write_text(json.dumps(base))
@@ -148,6 +152,7 @@ class HarnessTests(unittest.TestCase):
             def result(medians):
                 return {"mode": "bench", "frames": 120, "app_args": [], "environment": {},
                         "scenario": "sponza-atrium", "source_args": ["--project", "x"],
+                        "settings": {label: SETTINGS for label in ("720p", "1080p", "1440p", "4k")},
                         "resolutions": [
                             {"label": lab, "summary": {"median_ms": ms}}
                             for lab, ms in zip(("720p", "1080p", "1440p", "4k"), medians)]}
@@ -192,13 +197,51 @@ class HarnessTests(unittest.TestCase):
                     effective = {k: v for k, v in kwargs["env"].items() if k.startswith("TOURMALINE_")}
                     self.assertEqual(effective, {"TOURMALINE_TERRAIN_WATER": "off"} if pins else {})
                     frames = cmd[cmd.index("--bench") + 1]
-                    return subprocess.CompletedProcess(cmd, 0, stdout=f"[perf] avg frame 5 ms over {frames} frames\n")
+                    log = "[Settings] resolved " + json.dumps(SETTINGS) + "\n"
+                    return subprocess.CompletedProcess(cmd, 0, stdout=log + f"[perf] avg frame 5 ms over {frames} frames\n")
                 with patch.object(mod.subprocess, "run", side_effect=run) as child:
                     self.assertEqual(mod.main(["bench", "--exe", str(exe), source, str(root / file),
                                                "--repeat", "1", "--output", str(out), *pins]), 0)
                     self.assertTrue(child.called)
                     result = json.loads((out / "result.json").read_text())
                     self.assertEqual(result["environment"], {"TOURMALINE_TERRAIN_WATER": "off"} if pins else {})
+
+    def test_settings_drift(self):
+        import subprocess
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(mod, "sample_environment", return_value={"status": "clean"}):
+            root = Path(tmp)
+            exe, pak = root / "Benchmark.exe", root / "a.pak"
+            exe.touch()
+            pak.touch()
+            ini = root / "settings.ini"
+            def run(cmd, **kwargs):
+                preset = (Path(kwargs["cwd"]) / "settings.ini").read_text()
+                row = dict(SETTINGS, source="loose:" + str(ini), quality=preset, digest="hash-" + preset)
+                frames = cmd[cmd.index("--bench") + 1]
+                log = "[Settings] resolved " + json.dumps(row) + "\n"
+                return subprocess.CompletedProcess(cmd, 0, stdout=log + f"[perf] avg frame 5 ms over {frames} frames\n")
+            results = []
+            with patch.object(mod.subprocess, "run", side_effect=run):
+                for preset in ("Performance", "High"):
+                    ini.write_text(preset)
+                    out = root / preset
+                    self.assertEqual(mod.main(["bench", "--exe", str(exe), "--pak", str(pak),
+                                               "--repeat", "1", "--output", str(out)]), 0)
+                    results.append(out / "result.json")
+            compare = ["compare", "--baseline", str(results[0]), "--candidate", str(results[1])]
+            with self.assertRaises(SystemExit):
+                mod.main(compare)
+            for key, changed in (("digest", "changed"), ("effective", {"scale": .5}),
+                                 ("source", "pak:game/settings.ini")):
+                candidate = json.loads(results[0].read_text())
+                candidate["settings"]["single"][key] = changed
+                results[1].write_text(json.dumps(candidate))
+                with self.assertRaises(SystemExit):
+                    mod.main(compare)
+            with self.assertRaises(ValueError):
+                mod.resolved_settings("[perf] avg frame 5 ms over 120 frames")
 
     def test_cull_baseline_compare(self):
         with tempfile.TemporaryDirectory() as directory:

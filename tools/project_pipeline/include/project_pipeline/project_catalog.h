@@ -132,8 +132,18 @@ struct ProjectCatalog {
     // A schema edit is catalog SEMANTICS — the content hash folds it
     // (a generation event, never a silent re-emit).
     std::vector<NodeSchema> schemas;
+    std::vector<std::string> schemaFiles;
+    // Cook-only inputs have no gameplay identity. Keep their digest out
+    // of the stable-ID catalog and compare it per published package.
+    std::map<std::string, std::string> cookInputs;
     uint64_t entryScene = 0; // the scenes:: namespace id (0 = none)
 };
+
+// Enumerate exactly the flat pages named by a DDGI manifest. A missing
+// manifest is allowed before a first bake. The build requires it on disk.
+bool ListDdgiInputs(const std::string& directory,
+                    std::vector<std::string>& files,
+                    std::string& err);
 
 // Collects + parses every .nodeschema file under the project's root
 // (recursive; the project IS the content tree) into `out`, id-sorted.
@@ -141,7 +151,8 @@ struct ProjectCatalog {
 // pass fails LOUDLY, never skips a schema.
 [[nodiscard]] bool CollectNodeSchemas(const std::string& projectRoot,
                                       std::vector<NodeSchema>& out,
-                                      std::string& err);
+                                      std::string& err,
+                                      std::vector<std::string>* dependencies = nullptr);
 
 // ---- THE COMPILED STATIC PLANS (Phase 6; the private header) --------
 // No matching cook yet. PlansPakCount = 0 refuses any deployed set.
@@ -214,8 +225,10 @@ struct PakFingerprint {
     std::string file; // the published (content-addressed) file name
     int64_t mtime = -1;
     uint64_t size = 0;
-    std::string hash;  // "fnv1a64:<16hex>"; empty when missing
-    std::string state; // verified | stale | missing
+    std::string hash;   // "fnv1a64:<16hex>"; empty when missing
+    std::string state;  // verified | stale | missing
+    std::string inputs; // digest at the last successful cook
+    std::string owner;  // recipe pak id, including metadata-only packages
 };
 
 // The previous header's EOF metadata (the generator's generation
