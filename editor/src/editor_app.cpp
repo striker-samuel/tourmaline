@@ -12,6 +12,7 @@
 #endif
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Memory/alloc_config.h>
 
@@ -434,11 +435,7 @@ bool EditorApp::Initialize() {
 
 void EditorApp::Shutdown() {
     StopGamePlay(); // game state dies before authored scene
-    if (!m_discardOnExit && m_brushPressed) {
-        FinishTerrainStroke();
-        if (m_scatterStrokeDirty)
-            AutosaveTour();
-    }
+    EndBrush(m_discardOnExit ? tour::brush::StrokeEnd::Cancel : tour::brush::StrokeEnd::Commit);
     // Flush the working tour to the project .tour on exit (per-edit
     // saves went to the %APPDATA% autosave) — same contract as
     // CloseScene, so closing the editor never loses edits. The explicit
@@ -677,6 +674,7 @@ bool EditorApp::OpenCacheDb() {
 }
 
 void EditorApp::CloseScene() {
+    EndBrush(tour::brush::StrokeEnd::Commit);
     RestoreIsolation();
     CancelReferenceRender();
     m_referenceHaveImage = false;
@@ -726,6 +724,7 @@ void EditorApp::CloseScene() {
     ClearNonDagSelection();
     m_imageFocus = UINT32_MAX;
     m_sourceSlots.clear();
+    m_placement.finishPaint(true);
     m_placement.paintStamps.clear();
     m_placement.graphs.clear();
     m_placement.active = 0;
@@ -745,13 +744,19 @@ void EditorApp::CloseScene() {
     m_landscape = {};
     m_terrainRefreshPending = false;
     m_tool = Tool::Select;
-    m_scatterStrokeDirty = m_brushPressed = false;
+    m_brushPressed = false;
     m_dragVp = -1;
     m_transposeDrag = 0;
     m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear();
     m_map = {};
+    m_mapSceneFocused = m_mapPainting = false;
+    m_brushPath.count = 0;
     m_worldMapGroup = UINT32_MAX;
+    m_outliner = {};
+    m_pickBounds = {};
+    m_multiPivot = {};
+    m_revealNode = UINT32_MAX;
     m_deletedNodes.clear();
     m_images.clear();
     m_nextImageId = 1;
@@ -1047,19 +1052,25 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_sglmPath.clear();
     ClearSglmLayers();
     m_sglmStatus = "no atlas loaded (glTF source has no bake)";
-    ClearTexPreview();
     m_selected = UINT32_MAX;
     ClearHistory();
     m_landscape = {};
     m_terrainRefreshPending = false;
     m_tool = Tool::Select;
-    m_scatterStrokeDirty = m_brushPressed = false;
+    m_placement.finishPaint(true);
+    m_brushPressed = false;
     m_dragVp = -1;
     m_transposeDrag = 0;
     m_transposeOwner = UINT32_MAX;
     m_terrainGroups.clear(); // fresh world: stale group grids die with it
     m_map = {};
+    m_mapSceneFocused = m_mapPainting = false;
+    m_brushPath.count = 0;
     m_worldMapGroup = UINT32_MAX;
+    m_outliner = {};
+    m_pickBounds = {};
+    m_multiPivot = {};
+    m_revealNode = UINT32_MAX;
     m_deletedNodes.clear(); // fresh world: deletes die with it
     m_images.clear();       // fresh world: image defs die with it
     m_nextImageId = 1;
@@ -1640,6 +1651,7 @@ void EditorApp::UploadSglmLayers() {
 }
 
 void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
+    brush_trace::Span stream(&brush_trace::Sample::streaming);
     if (!m_textureStreamingEnabled || !m_textureStreamer || !m_world)
         return;
     const uint32_t streamFrame = static_cast<uint32_t>(m_frameCounter);
@@ -1650,6 +1662,7 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
     // files no demand so Update() decays everything to the 1-mip floor.
     if ((m_frameCounter & 3u) == 0u && m_texMode == TexMode::Streaming &&
         !m_texHandleBySlot.empty()) {
+        brush_trace::Span demand(&brush_trace::Sample::demand);
         std::unordered_map<uint32_t, float> minDist;
         minDist.reserve(256);
         const glm::vec3 eye = EditorCamEye(ActiveCam());
@@ -1661,26 +1674,31 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
             if (it == minDist.end() || dist < it->second)
                 minDist[s] = dist;
         };
+        // A forest may reference the same material thousands of times.
+        // Reduce over live transforms first, preserving the original iterator
+        // flags, the one-metre floor and the minimum across shared textures.
+        std::vector<float> nearest(m_world->materialLocations.size(),
+                                   std::numeric_limits<float>::infinity());
         m_world->forEachRenderItem(
             tour::IteratorFlagBit_Renderable, [&](const tour::World::RenderItem& item) {
-                if (item.material == tour::World::kInvalidIndex)
+                if (item.material >= nearest.size())
                     return;
-                const tour::Material* mat = m_world->GetMaterial(item.material);
-                if (!mat)
-                    return;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                // The node origin can coincide with the camera while clipping.
-                // Avoid turning a near-zero heuristic distance into a mip-0
-                // request for every texture on the intersected object.
-                constexpr float kMinStreamingDistance = 1.0f;
-                const float dist =
-                    std::max(kMinStreamingDistance, glm::distance(eye, glm::vec3(model[3])));
-                note(mat->values.textures.x, dist);
-                note(mat->values.textures.y, dist);
-                note(mat->values.textures.z, dist);
-                note(mat->values.textures.w, dist);
-                note(mat->values.textures2.x, dist);
+                const auto& model = m_world->m_hierarchy.globalTransform[item.node];
+                const glm::vec3 d = eye - glm::vec3(model[3]);
+                float& min2 = nearest[item.material];
+                min2 = std::min(min2, glm::dot(d, d));
             });
+        for (uint32_t i = 0; i < nearest.size(); ++i) {
+            if (!std::isfinite(nearest[i]))
+                continue;
+            const auto* mat = static_cast<const tour::World&>(*m_world).GetMaterial(i);
+            if (!mat)
+                continue;
+            const float dist = std::max(1.0f, std::sqrt(nearest[i]));
+            const auto& t = mat->values.textures;
+            for (int slot : {t.x, t.y, t.z, t.w, mat->values.textures2.x})
+                note(slot, dist);
+        }
         // Per-entry chain shape for the mip math (fresh each demand tick;
         // entries only change on retarget, ~15 Hz scan over a few hundred).
         std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> chain;
@@ -1895,37 +1913,10 @@ void EditorApp::UpdateCamera(float dt) {
 bool EditorApp::SelectionBounds(glm::vec3& outCenter, float& outRadius) {
     if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size())
         return false;
-    // Union AABB over the selected subtree's mesh nodes (same union the
-    // gizmo highlight draws in editor_gizmo.cpp).
-    glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-    bool has = false;
-    std::vector<uint32_t> stack{m_selected};
-    while (!stack.empty()) {
-        const uint32_t n = stack.back();
-        stack.pop_back();
-        if (n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-             c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-            stack.push_back(uint32_t(c));
-        const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
-        if (!meshRow)
-            continue;
-        tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
-        if (!mesh)
-            continue;
-        const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
-        for (int k = 0; k < 8; ++k) {
-            const glm::vec3 corner((k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                                   (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                                   (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-            const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-            mn = glm::min(mn, w);
-            mx = glm::max(mx, w);
-            has = true;
-        }
-    }
-    if (!has) {
+    const auto bounds = m_world->ComputeSubtreeBounds(m_selected).world;
+    const auto& mn = bounds.mn;
+    const auto& mx = bounds.mx;
+    if (mx.x < mn.x) {
         // No mesh under the selection: pivot on the node origin.
         outCenter = glm::vec3(m_world->m_hierarchy.globalTransform[m_selected][3]);
         outRadius = 0.5f;
@@ -1969,43 +1960,40 @@ bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
         }
         return false;
     }
-    glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
-    bool has = false;
-    std::unordered_set<uint32_t> seen;
-    for (uint32_t root : m_selection) {
-        if (root >= m_world->m_hierarchy.hierarchy.size() || !seen.insert(root).second)
-            continue;
-        std::vector<uint32_t> stack{root};
-        while (!stack.empty()) {
-            const uint32_t n = stack.back();
-            stack.pop_back();
-            if (n >= m_world->m_hierarchy.hierarchy.size() || !seen.insert(n).second)
+    const auto& scene = m_world->m_hierarchy;
+    auto& pivot = m_multiPivot;
+    if (pivot.topology != m_world->gpuSceneTopologyRevision ||
+        pivot.geometry != m_world->meshBoundsRevision ||
+        pivot.transforms != scene.globalTransformRevision || pivot.roots != m_selection) {
+        // Overlapping selections share descendants. Mark on visit, including
+        // each root itself, and visit every mesh at most once.
+        std::vector<uint8_t> seen(scene.hierarchy.size());
+        std::vector<uint32_t> pending(m_selection);
+        pivot.bounds = tour::Aabb::empty();
+        while (!pending.empty()) {
+            const uint32_t n = pending.back();
+            pending.pop_back();
+            if (!tour::IsLiveSlot(scene, n) || seen[n])
                 continue;
-            for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-                 c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-                stack.push_back(uint32_t(c));
-            const ::tour::MeshRow* meshRow = FindMesh(m_world->m_hierarchy, n);
-            if (!meshRow)
-                continue;
-            tour::StaticMesh* mesh = m_world->GetMesh(meshRow->mesh);
-            if (!mesh)
-                continue;
-            const glm::mat4& model = m_world->m_hierarchy.globalTransform[n];
-            for (int k = 0; k < 8; ++k) {
-                const glm::vec3 corner(
-                    (k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                    (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                    (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-                const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-                mn = glm::min(mn, w);
-                mx = glm::max(mx, w);
-                has = true;
+            seen[n] = 1;
+            for (int c = scene.hierarchy[n].firstChild; c >= 0; c = scene.hierarchy[c].nextSibling)
+                pending.push_back(uint32_t(c));
+            const auto* row = FindMesh(scene, n);
+            const auto* mesh = row ? m_world->GetMesh(row->mesh) : nullptr;
+            if (mesh && n < scene.globalTransform.size()) {
+                const auto& g = mesh->geometry;
+                const tour::Aabb box{g.aabbMin, g.aabbMax};
+                pivot.bounds.expand(box.transformed(scene.globalTransform[n]));
             }
         }
+        pivot.roots = m_selection;
+        pivot.topology = m_world->gpuSceneTopologyRevision;
+        pivot.geometry = m_world->meshBoundsRevision;
+        pivot.transforms = scene.globalTransformRevision;
     }
-    if (!has)
+    if (pivot.bounds.mn.x > pivot.bounds.mx.x)
         return false;
-    outCenter = (mn + mx) * 0.5f;
+    outCenter = pivot.bounds.centroid();
     return true;
 }
 
@@ -2025,6 +2013,7 @@ void EditorApp::FrameAll() {
 }
 
 void EditorApp::DrawFrame() {
+    brush_trace::Frame brushFrame(m_frameCounter);
     // Optick: the editor frame's own orchestration split (update /
     // acquire / render / present / boundary wait / job pump) — the host
     // App::MainLoop owns the frame marker; these scopes break the
@@ -2213,15 +2202,34 @@ void EditorApp::DrawFrame() {
     smvk::Framebuffer fb{};
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Acquire", Optick::Color::SteelBlue);
+        brush_trace::Span acquire(&brush_trace::Sample::acquire);
+        if (brush_trace::level() >= 2 && !m_brushTimers) {
+            m_swapchain->SetDetailedGpuPassTiming(true);
+            m_brushTimers = true;
+        }
         fb = m_swapchain->AcquireFramebuffer();
     }
     {
+        if (fb.imageIndex >= 0 && brush_trace::current) {
+            const auto gpu = m_swapchain->GetRetiredGpuTimings();
+            brush_trace::current->retiredGpu = gpu.frameMs;
+            if (brush_trace::level() >= 2 && m_frameCounter % 60 == 0) {
+                for (const auto& pass : gpu.passes)
+                    if (pass.valid)
+                        std::fprintf(stderr,
+                                     "[BrushPass] retiredAt=%llu ms=%.4f %s\n",
+                                     static_cast<unsigned long long>(m_frameCounter),
+                                     pass.milliseconds,
+                                     pass.name.c_str());
+            }
+        }
         SMVK_PROFILE_RENDER("Editor_Render");
         if (fb.imageIndex >= 0)
             RenderFrame(fb);
     }
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Present", Optick::Color::SteelBlue);
+        brush_trace::Span present(&brush_trace::Sample::present);
         m_swapchain->EndAndPresentFramebuffer(fb);
         // ImGui's Vulkan backend owns independent swapchains for detached
         // tools. Render/present them after the main rendergraph submission.

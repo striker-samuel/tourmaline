@@ -2,11 +2,89 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
+#include "editor_sculpt_preview.h"
+#include <Engine/Profile/profile.h>
+#include <utility>
 
 namespace editor {
+// These operations bind to the document that owns each transaction. The
+// viewport and map only provide contacts, pressure and path discontinuities.
+const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
+    using tour::brush::StrokeEnd;
+    static SurfaceTargets targets;
+    static const bool registered = [] {
+        const bool sculpt = targets.Register(
+            "terrain.height",
+            "Sculpt",
+            {[](EditorApp& a, const BrushContact& c) {
+                 a.StampTerrainHit(a.m_strokeGroup,
+                                   {c.hit.x, c.hit.z},
+                                   a.m_paintLast,
+                                   c.strength,
+                                   c.radius,
+                                   c.eraser,
+                                   c.hit.y);
+             },
+             [](EditorApp& a) { a.m_paintLast = glm::vec2(-1e9f); },
+             [](EditorApp& a, StrokeEnd end) { a.FinishTerrainStroke(end == StrokeEnd::Cancel); }});
+        const bool scatter =
+            targets.Register("placement.scatter",
+                             "Scatter",
+                             {[](EditorApp& a, const BrushContact& c) {
+                                  a.StampScatterHit(c.hit, c.strength, c.radius, c.eraser);
+                              },
+                              [](EditorApp& a) { a.m_scatterPaintLast = glm::vec2(-1e9f); },
+                              [](EditorApp& a, StrokeEnd end) {
+                                  if (a.m_placement.finishPaint(end == StrokeEnd::Cancel) &&
+                                      end == StrokeEnd::Commit)
+                                      a.AutosaveTour();
+                              }});
+        const bool channels =
+            targets.Register("surface.masks",
+                             "World channels",
+                             {[](EditorApp& a, const BrushContact& c) {
+                                  SMVK_PROFILE_SCOPE("Editor_PaintWorldChannels");
+                                  a.m_landscape.samplePoint = {c.hit.x, c.hit.z};
+                                  a.m_ecotopes.paint(a.m_landscape.samplePoint,
+                                                     c.radius,
+                                                     c.strength,
+                                                     c.eraser,
+                                                     &a.m_world->terrainSource.hfield);
+                              },
+                              [](EditorApp& a) {
+                                  if (auto* doc = a.m_ecotopes.bound(a.m_landscape.directory))
+                                      doc->breakSegment();
+                              },
+                              [](EditorApp& a, StrokeEnd end) {
+                                  a.m_ecotopes.finishViewport(end == StrokeEnd::Cancel);
+                              }});
+        return sculpt && scatter && channels;
+    }();
+    assert(registered);
+    return targets;
+}
+
+void EditorApp::BeginBrush(Tool tool, uint32_t group) {
+    const char* key = tool == Tool::Channels  ? "surface.masks"
+                      : tool == Tool::Scatter ? "placement.scatter"
+                                              : "terrain.height";
+    m_interaction = &BrushTargets().Find(key)->impl;
+    m_strokeGroup = group;
+    m_interaction->gap(*this);
+}
+
+void EditorApp::EndBrush(tour::brush::StrokeEnd reason) {
+    if (m_interaction) {
+        const auto* active = std::exchange(m_interaction, nullptr);
+        active->finish(*this, reason);
+    }
+    m_mapPainting = m_brushPressed = false;
+}
+
 void EditorApp::CancelGesture() {
-    if (m_tool == Tool::Channels && m_brushPressed)
-        m_ecotopes.finishViewport(true);
+    m_brushPath.count = 0;
+    EndBrush(tour::brush::StrokeEnd::Cancel);
     if (m_world) {
         if (m_gizmoDragging) {
             WriteLocalTRS(m_selected, m_dragBaseT, m_dragBaseR, m_dragBaseS);
@@ -15,17 +93,11 @@ void EditorApp::CancelGesture() {
         }
         if (m_transposeDrag == 2 && m_transposeOwner == m_selected)
             WriteLocalTRS(m_selected, m_transposeBaseT, m_transposeBaseR, m_transposeBaseS);
-        for (auto [index, old] : m_landscape.before)
-            SceneTerrain::set(m_world->terrainSource.hfield, index, old);
-        m_landscape.before.clear();
     }
     if (m_transposeDrag) {
         m_transposeA = m_transposeStartA;
         m_transposeB = m_transposeStartB;
     }
-    if (m_scatterStrokeDirty && m_placement.undo())
-        MarkPlacementDirty();
-    m_scatterStrokeDirty = false;
     m_gizmoDragging = m_vpBoxDragging = m_volumeBrushDragging = m_brushPressed = false;
     m_volumeBrushStage = m_transposeDrag = 0;
     m_gizmoAxis = m_transposeHandle = m_dragVp = -1;
@@ -83,7 +155,32 @@ void EditorApp::ChooseTransform(GizmoMode mode) {
     m_gizmoMode = mode;
 }
 
+bool EditorApp::BrushOnLandscape() const {
+    if (!m_landscape.loaded())
+        return false;
+    if (m_tool == Tool::Scatter) {
+        const auto& preview = m_placement.preview;
+        return preview.domainKind == tour::DomainKind::Heightfield &&
+               preview.compiled.terrainBind == placement::kSceneTerrain;
+    }
+    return m_tool == Tool::Channels || !m_terrainGroups.contains(TerrainGroupOf(m_selected));
+}
+
+float EditorApp::BrushRadius(float radiusScale) const {
+    if (m_tool == Tool::Channels) {
+        const auto* doc = m_ecotopes.bound(m_landscape.directory);
+        return std::max(doc ? doc->pitch() : 0.f, m_ecotopes.radius() * radiusScale);
+    }
+    if (m_tool == Tool::Scatter)
+        return std::clamp(m_scatterBrushRadius * radiusScale, .5f, 256.f);
+    const float requested = m_paintRadius * radiusScale;
+    return BrushOnLandscape()
+               ? SceneTerrain::sculptRadius(m_world->terrainSource.hfield.meta, requested)
+               : requested;
+}
+
 bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
+    brush_trace::Span trace(&brush_trace::Sample::hit);
     if (!m_world)
         return false;
     if (m_tool == Tool::Channels &&
@@ -109,9 +206,7 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
         return t > 0;
     }
     const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
-    if (m_landscape.loaded() &&
-        (m_tool == Tool::Scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
-                                 : m_tool == Tool::Channels || group == m_terrainGroups.end()))
+    if (BrushOnLandscape())
         return SceneTerrain::intersect(m_world->terrainSource.hfield, origin, ray, FLT_MAX, point);
     const auto* field = m_tool == Tool::Scatter          ? &pv.terrainField
                         : group != m_terrainGroups.end() ? &group->second.data.heights
@@ -149,6 +244,7 @@ void EditorApp::DrawBrushSettings() {
         return;
     }
     const bool scatter = m_tool == Tool::Scatter;
+    DrawBrushPresetControls(scatter);
     if (!scatter && TerrainGroupOf(m_selected) == UINT32_MAX)
         ImGui::TextWrapped("%s",
                            m_landscape.loaded()
@@ -166,24 +262,45 @@ void EditorApp::DrawBrushSettings() {
             ImGui::SetNextItemWidth(-80);
             ImGui::DragFloat(label, &v, speed, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp);
         };
-    control("Radius", scatter ? m_scatterBrushRadius : m_paintRadius, .25f, .5f, 256.f, "%.1f m");
+    const bool terrain =
+        !scatter && m_landscape.loaded() && TerrainGroupOf(m_selected) == UINT32_MAX;
+    float minRadius = .5f;
+    if (terrain) {
+        const auto& meta = m_world->terrainSource.hfield.meta;
+        minRadius = SceneTerrain::sculptRadius(meta, minRadius);
+        if (ImGui::Button("Terrain shading"))
+            ImGui::OpenPopup("Shading");
+        if (ImGui::BeginPopup("Shading")) {
+            DrawPreviewSettings();
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", ViewModeName(m_viewports[0].viewMode));
+        brush::SampleToggle(m_showSculptSamples);
+        ImGui::TextDisabled("%.2f m/sample   %.2f cm height step",
+                            meta.hTileSize / meta.hRes,
+                            100.f * meta.range / 65535.f);
+        if (m_paintRadius < minRadius)
+            ImGui::TextDisabled("Effective radius %.1f m (terrain minimum)", minRadius);
+    }
+    control("Radius",
+            scatter ? m_scatterBrushRadius : m_paintRadius,
+            .25f,
+            minRadius,
+            std::max(256.f, minRadius),
+            "%.1f m");
     control("Strength",
             scatter ? m_scatterBrushStrength : m_paintStrength,
             .01f,
             .01f,
             scatter ? 1.f : 64.f,
-            "%.2f");
+            terrain && (m_paintOp < 2 || m_paintOp == 4) ? "%.2f m" : "%.2f");
     control("Spacing",
             scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing,
             .01f,
             .05f,
             2.f,
             "%.2f radius");
-    if (ImGui::CollapsingHeader("Brush tip, presets and pen pressure")) {
-        ImGui::Checkbox("Pressure affects strength", &m_penPressureToStrength);
-        ImGui::Checkbox("Pressure affects radius", &m_penPressureToRadius);
-        DrawBrushPresetControls(scatter);
-    }
     if (ImGui::Button("Done (Esc)"))
         ActivateTool(Tool::Select);
 }

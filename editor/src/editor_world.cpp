@@ -40,6 +40,8 @@ void EditorApp::ReparentNode(uint32_t node, uint32_t newParent) {
     const int before = scene.hierarchy[node].parent;
     tour::TourReparent(scene, node, newParent);
     if (scene.hierarchy[node].parent != before) {
+        m_outliner.invalidate();
+        m_world->InvalidateMeshBounds();
         ::tour::markAsChanged(scene, int(node));
         ::tour::recalculateGlobalTransforms(scene);
     }
@@ -135,7 +137,8 @@ const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* out
     if (!l)
         return nullptr;
     if (outAimWs &&
-        (l->type == ::tour::SceneLight::Type::Directional || l->type == ::tour::SceneLight::Type::Spot) &&
+        (l->type == ::tour::SceneLight::Type::Directional ||
+         l->type == ::tour::SceneLight::Type::Spot) &&
         node < scene.globalTransform.size()) {
         const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         const glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
@@ -212,8 +215,7 @@ void EditorApp::RebuildCookedLights() {
                 continue;
             const glm::vec3 toSun = -aimWs;
             m_cookedSunName = l->name.empty() ? ("node " + std::to_string(node)) : l->name;
-            tour::SceneEnv& env =
-                m_world->m_hierarchy.defaultEnvironment; // seed the scene default
+            tour::SceneEnv& env = m_world->m_hierarchy.defaultEnvironment; // seed the scene default
             env.sunAzimuth = glm::degrees(std::atan2(toSun.x, toSun.z));
             if (env.sunAzimuth < 0.0f)
                 env.sunAzimuth += 360.0f;

@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include "editor_ecotope.h"
+#include "editor_sculpt.h"
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Rendergraph/terrain_rivers.h>
 #include <Engine/Rendergraph/terrain_surfaces.h>
@@ -57,7 +59,38 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
                 throw std::runtime_error("unknown or duplicate terrain property " + word);
         }
         tour::TerrainSource source;
-        ecotope::LoadTerrainSource(fs::path(path).parent_path(), source.hfield, source.masks);
+        std::vector<const tour::WorldPage*> pages;
+        for (const auto& page : m_world->pages)
+            pages.push_back(page.get());
+        std::string placementError;
+        asset.placement = ecotope::LoadTerrainPreview(
+            asset.directory, source, pages, placementError, m_cook.contentDir);
+        if (!placementError.empty())
+            Log("Terrain placement preview unavailable: " + placementError);
+        std::unique_ptr<tour::worldchannels::WorldChannels> channels;
+        try {
+            // Assemble source bindings before replacing anything in the live world.
+            // A missing graph should leave the heightfield editable for repairs.
+            if (fs::exists(asset.directory / "world.effects")) {
+                channels = std::make_unique<tour::worldchannels::WorldChannels>(
+                    m_world->channels ? m_world->channels->World() : 1);
+                ecotope::LoadTerrainEffects(
+                    asset.directory, source, *channels, [&](const std::string& id) -> fs::path {
+                        const auto file = m_guidResolver.PathForGuid(id);
+                        std::string identity, err;
+                        if (file.empty() || fs::path(file).extension() != ".procedural" ||
+                            !smvk::cache::ReadAssetMeta(file, identity, err) || identity != id)
+                            throw std::runtime_error("unresolved procedural asset " + id);
+                        const auto rel = fs::relative(file, m_projectRoot);
+                        if (rel.empty() || *rel.begin() == "..")
+                            throw std::runtime_error("procedural asset outside project " + id);
+                        return file;
+                    });
+            }
+        } catch (const std::exception& e) {
+            channels.reset();
+            Log(std::string("Terrain effects preview unavailable: ") + e.what());
+        }
         if (!tour::terrain_surfaces::Read(asset.directory, source.surfaceMaps))
             throw std::runtime_error("invalid terrain surfaces.bin");
         std::vector<uint8_t> rivers;
@@ -99,13 +132,21 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
             helper.orthoHalfH = v[2] * .55f;
         }
         const float spacing = m.hTileSize / m.hRes;
-        m_paintRadius = std::max(8.f, 10 * spacing);
+        m_paintRadius = std::clamp(2.5f * spacing, 8.f, 128.f);
         m_scatterBrushRadius = std::min(256.f, m_paintRadius);
-        m_paintStrength = std::max(.5f, spacing);
+        m_paintStrength = std::clamp(.1f * spacing, .5f, 1.f);
         source.hasTerrain = true;
+        if (channels) {
+            if (!m_world->channels)
+                m_world->channels = std::move(channels);
+            else if (!m_world->channels->Adopt(*channels))
+                throw std::runtime_error("conflicting world effect channels");
+        }
         m_world->terrainSource = std::move(source);
         asset.ready = true;
         m_landscape = std::move(asset);
+        m_map = {};
+        m_worldMapGroup = UINT32_MAX;
         m_terrainRefreshPending = true;
         Log("Scene terrain: " + m_landscape.name + " (" + std::to_string(width) +
             " samples per axis)");
@@ -169,55 +210,48 @@ void EditorApp::SculptTerrain(glm::vec3 hit,
                               bool eraser,
                               const tour::brush::Tip& tip) {
     auto& field = m_world->terrainSource.hfield;
-    const auto& m = field.meta;
-    const float pitch = m.hTileSize / m.hRes;
-    const float radius = std::max(pitch * .8f, m_paintRadius * radiusScale);
-    const float strength = m_paintStrength * strengthScale;
-    const int op = eraser && m_paintOp < 2 ? 1 - m_paintOp : m_paintOp;
-    const int w = int(m_landscape.width);
-    const glm::vec2 c = (glm::vec2(hit.x, hit.z) - glm::vec2(m.originX, m.originZ)) / pitch - .5f;
-    const float r = radius / pitch;
-    const bool first = m_paintLast.x < -1e8f;
-    if (first)
+    if (m_paintLast.x < -1e8f)
         m_landscape.flatten = hit.y;
-    const tour::brush::TipSampler sampler(tip);
+    const brush::SculptDab dab{hit,
+                               SceneTerrain::sculptRadius(field.meta, m_paintRadius * radiusScale),
+                               m_paintStrength * strengthScale,
+                               m_paintOp,
+                               eraser,
+                               m_landscape.flatten,
+                               tip};
     std::vector<std::pair<uint32_t, uint16_t>> stamp;
-    auto height = [&](int x, int z) {
-        return m.baseY + m.range * smvk::terrain::GlobalH01At(field, x, z);
-    };
-    for (int z = std::max(0, int(c.y - r)); z <= std::min(w - 1, int(c.y + r)); ++z)
-        for (int x = std::max(0, int(c.x - r)); x <= std::min(w - 1, int(c.x + r)); ++x) {
-            const glm::vec2 offset = (glm::vec2(x, z) - c) / r;
-            const float distance = glm::length(offset);
-            if (distance >= 1)
-                continue;
-            const float weight = (1.f - glm::smoothstep(0.f, 1.f, distance)) *
-                                 sampler.weight(offset.x, offset.y, op == 4);
-            if (weight == 0)
-                continue;
-            float h = height(x, z);
-            if (op < 2 || op == 4)
-                h += (op == 0 || (op == 4 && eraser) ? 1.f : -1.f) * weight * strength;
-            else {
-                const float target = op == 2 ? m_landscape.flatten
-                                             : (height(x + 1, z) + height(x - 1, z) +
-                                                height(x, z + 1) + height(x, z - 1)) *
-                                                   .25f;
-                h = glm::mix(h, target, weight * std::min(1.f, strength));
-            }
-            stamp.emplace_back(
-                z * w + x,
-                uint16_t(std::lround(65535.f * std::clamp((h - m.baseY) / m.range, 0.f, 1.f))));
-        }
+    dab.visit(field, [&](const brush::SculptDab::Change& change) {
+        stamp.emplace_back(change.index, change.after);
+    });
     // Smooth samples the entire old neighborhood before modifying any texels.
     for (auto [index, value] : stamp) {
-        const auto old = SceneTerrain::set(field, index, value);
+        const auto old = m_landscape.paint(field, index, value);
         if (old != value)
             m_landscape.before.try_emplace(index, old);
     }
 }
 
-void EditorApp::FinishTerrainStroke() {
+void EditorApp::FinishTerrainStroke(bool cancel) {
+    if (!m_groupStroke.dabs.empty()) {
+        EditCmd cmd{};
+        cmd.verb = EditVerb::TerrainPaint;
+        cmd.node = m_strokeGroup;
+        cmd.groupStroke = std::exchange(m_groupStroke, {});
+        if (cancel)
+            ExecTerrainPaint(cmd, false);
+        else {
+            ShowVerbToast(cmd);
+            PushDone(std::move(cmd));
+        }
+        return;
+    }
+    if (cancel) {
+        if (m_world)
+            for (const auto& [index, original] : m_landscape.before)
+                m_landscape.paint(m_world->terrainSource.hfield, index, original);
+        m_landscape.before.clear();
+        return;
+    }
     if (m_landscape.before.empty())
         return;
     EditCmd cmd{};
@@ -236,23 +270,28 @@ void EditorApp::FinishTerrainStroke() {
     m_landscape.before.clear();
     if (cmd.landscapePatch.empty())
         return;
-    m_terrainRefreshPending = true;
+    if (brush_trace::current)
+        brush_trace::current->samples += cmd.landscapePatch.size();
     m_placement.preview.dirty = true;
     PushDone(std::move(cmd));
 }
 
 void EditorApp::ReplayTerrainStroke(const EditCmd& cmd, bool forward) {
+    if (auto* sample = brush_trace::current) {
+        sample->tool = "sculpt";
+        sample->action = forward ? "redo" : "undo";
+        sample->samples += cmd.landscapePatch.size();
+    }
     if (!m_landscape.loaded())
         return;
     for (const auto& item : cmd.landscapePatch) {
         const auto value = forward ? item.after : item.before;
-        SceneTerrain::set(m_world->terrainSource.hfield, item.index, value);
+        m_landscape.paint(m_world->terrainSource.hfield, item.index, value);
         if (forward || item.hadOverride)
             m_landscape.edited[item.index] = value;
         else
             m_landscape.edited.erase(item.index);
     }
-    m_terrainRefreshPending = true;
     m_placement.preview.dirty = true;
 }
 } // namespace editor

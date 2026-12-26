@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <Engine/App/input.h>
+#include <array>
+#include <cstddef>
+
+namespace editor {
+// A large jump must still deposit the final sample under the pointer.
+// Keep the usual remainder for short segments and cap only the work.
+struct StampSegment {
+    int count;
+    float step;
+    static StampSegment spacing(float distance, float interval, int limit) {
+        const float n = distance / interval;
+        if (n > limit)
+            return {limit, distance / limit};
+        return {int(n), interval};
+    }
+};
+
+// Input::beginFrame aggregates button states. Brushes also need the position at
+// each transition: an entire stroke can land between two rendered frames.
+struct BrushContact {
+    float x{}, y{}, pressure{1.f};
+    bool pen{}, eraser{}, pressed{}, released{}, navigating{};
+};
+
+struct BrushPath {
+    std::array<BrushContact, 64> points{};
+    size_t count{};
+
+    // App forwards the event before it updates Input.
+    void collect(const tour::Event& e, const tour::Input& input) {
+        using E = tour::EventType;
+        const auto& pen = input.pen();
+        BrushContact p{e.x, e.y};
+        switch (e.type) {
+        case E::MouseButtonDown:
+        case E::MouseButtonUp:
+        case E::MouseMotion:
+            if (pen.inProximity ||
+                (e.type == E::MouseMotion ? !input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_LEFT)
+                                          : e.mouseButton != tour::MouseButton::Left))
+                return;
+            p.pressed = e.type == E::MouseButtonDown;
+            p.released = e.type == E::MouseButtonUp;
+            break;
+        case E::PenAxis:
+            if (e.penAxis != tour::PenAxis::Pressure)
+                return;
+            [[fallthrough]];
+        case E::PenMotion:
+        case E::PenDown:
+        case E::PenUp:
+            p.pen = true;
+            p.pressed = e.type == E::PenDown;
+            p.released = e.type == E::PenUp;
+            if (!p.pressed && (!pen.down || pen.id != e.penId))
+                return;
+            p.eraser = p.pressed ? e.penEraser : pen.eraser;
+            p.pressure = e.type == E::PenAxis ? e.penValue : pen.pressure();
+            break;
+        default:
+            return;
+        }
+        p.navigating = input.isKeyHeld(tour::Key::LeftAlt) || input.isKeyHeld(tour::Key::RightAlt);
+        if (count && !p.pressed && !p.released) {
+            auto& prev = points[count - 1];
+            if (prev.pen == p.pen && !prev.released && prev.navigating == p.navigating &&
+                prev.x == p.x && prev.y == p.y) {
+                prev.pressure = p.pressure;
+                return;
+            }
+        }
+        if (count == points.size()) {
+            // Preserve every button edge and the latest sample even on a
+            // high-polling-rate mouse. World-space spacing interpolates gaps.
+            size_t kept = 0;
+            for (size_t i = 0; i < count; ++i)
+                if (points[i].pressed || points[i].released || (i & 1u) == 0)
+                    points[kept++] = points[i];
+            count = kept;
+            if (count == points.size()) {
+                // A burst of complete clicks: discard one entire pair.
+                size_t i = 0;
+                while (i + 1 < count && !(points[i].pressed && points[i + 1].released))
+                    ++i;
+                if (i + 1 == count)
+                    return;
+                for (; i + 2 < count; ++i)
+                    points[i] = points[i + 2];
+                count -= 2;
+            }
+        }
+        points[count++] = p;
+    }
+};
+} // namespace editor

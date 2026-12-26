@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "editor_brush_path.h"
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
+#include "editor_outliner.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
+#include <Engine/Placement/brush_interaction.h>
 #include <Engine/Scene/atmosphere_settings.h>
 // GltfEditor: inspect + cook glTF scenes with a .tour overlay.
 //
@@ -230,6 +233,7 @@ enum class ViewMode : int {
     Cascades = 9,     // shadow cascade coverage (F4)
     Lods = 10,        // LOD index by color (F5)
     Pom = 11,         // parallax occlusion mapping (F11)
+    MatCap = 12,      // view-space terrain relief (Shift+F2)
 };
 inline const char* ViewModeName(ViewMode m) {
     switch (m) {
@@ -255,6 +259,8 @@ inline const char* ViewModeName(ViewMode m) {
         return "Cascade coverage";
     case ViewMode::Lods:
         return "LODs";
+    case ViewMode::MatCap:
+        return "MatCap";
     case ViewMode::Pom:
         return "POM";
     }
@@ -401,6 +407,15 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    bool ConfigureBrushReplay(const char* count);
+    bool BrushReplaySucceeded() const {
+        return !m_replay.cycles || m_replay.passed;
+    }
+    void StartEditingView(std::optional<tour::TerrainMatCap::Finish> finish) {
+        m_viewports[0].viewMode = finish ? ViewMode::MatCap : ViewMode::Unlit;
+        if (finish)
+            m_matCap.finish = *finish;
+    }
     void SetOutPak(const std::string& p) {
         m_cook.outPak = p;
     }
@@ -572,6 +587,16 @@ class EditorApp : public tour::App {
         uint32_t node = UINT32_MAX;
         float t = 0.0f;
     };
+    struct PickBounds {
+        struct Entry {
+            uint32_t node, mesh;
+            tour::Aabb bounds;
+        };
+        std::vector<Entry> rows;
+        uint64_t topology = UINT64_MAX, transforms = 0, geometry = 0;
+    };
+    mutable PickBounds m_pickBounds;
+    const std::vector<PickBounds::Entry>& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
                                     float mouseY,
@@ -634,7 +659,17 @@ class EditorApp : public tour::App {
         bool inViewport = false;
         bool pressed = false, held = false, released = false;
     };
+    BrushPath m_brushPath;
+    void LocateBrushPointer(BrushPointerInput& out) const;
     BrushPointerInput GetBrushPointerInput() const;
+    void ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed);
+    bool ReplayBrush(BrushPointerInput& pointer);
+    struct {
+        int cycles{}, step{}, tick{}, wait{}, failures{};
+        bool passed{};
+        size_t before{}, after{};
+        bool restored{};
+    } m_replay;
     std::vector<EditorCam> m_editorCams; // Persp + Top + Side + Front defaults
     EditorViewport m_viewports[kMaxViewports];
     int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
@@ -690,6 +725,11 @@ class EditorApp : public tour::App {
     // m_selMode switches Mesh/Face/Vertex HIGHLIGHT (selection only, never
     // edits): Face stores (node, triangle), Vertex stores (node, vert).
     std::vector<uint32_t> m_selection;
+    struct MultiPivot {
+        std::vector<uint32_t> roots;
+        tour::Aabb bounds = tour::Aabb::empty();
+        uint64_t topology = 0, transforms = 0, geometry = 0;
+    } m_multiPivot;
     // Transient Isolate Select visibility; never serialized or undoable.
     IsolateVisibility m_isolateVisibility;
     void RestoreIsolation();
@@ -710,10 +750,7 @@ class EditorApp : public tour::App {
     void ToggleSelection(uint32_t node); // ctrl-click add/remove
     void SelectRange(uint32_t node);     // shift-click visible range
     void ClearSelection();
-    // Visible outliner row order this frame (DAG tree + filter rows;
-    // non-DAG rows excluded): shift-range addressing. Rebuilt every
-    // DrawSceneOutliner.
-    std::vector<uint32_t> m_outlinerOrder;
+    OutlinerRows m_outliner;
     void ClearSubSelection(); // clears face/vertex highlight only
     // World pseudo-selection: the Outliner's "World" entry (global render
     // settings) is NOT a hierarchy node — it never enters m_selection /
@@ -797,6 +834,7 @@ class EditorApp : public tour::App {
     void ModalModeLighting();
     void ModalViewLit();
     void ModalViewUnlit();
+    void ModalViewMatCap();
     // Toggle the live frame-time histogram (View menu only; F12 stays
     // unbound) — the shared profiler state + bottom strip (see
     // ::tour::profiler::SetFrameHistogramEnabled).
@@ -875,7 +913,7 @@ class EditorApp : public tour::App {
     // The toolbar shares actions with the command palette.
     void DrawToolTabs(ui::Rect bar);
     void DrawOutliner();
-    void DrawOutlinerNode(uint32_t node, const std::unordered_set<uint32_t>* expandSet = nullptr);
+    void DrawOutlinerNode(uint32_t node, bool filtering);
     void DrawInspector();
     void DrawComponentTable(); // scene-wide undoable component data grid
     bool m_showComponentTable = false;
@@ -885,26 +923,6 @@ class EditorApp : public tour::App {
     void DrawMaterialFocusPage();
     void DrawCameraSection(); // active viewport's editor camera settings
     void DrawLightmapPanel(); // .sglm atlas inspection (bake output)
-    // Diffuse (baseColor) texture thumbnail: CPU KTX2 decode of the
-    // material's textures.x slot, drawn as an ImDrawList mosaic over a
-    // checkerboard (no Vulkan/ImGui-texture interop needed). Tinted by
-    // the baseColor factor like the lit shader multiplies them.
-    struct TexPreview {
-        tour::WorldPage* cluster = nullptr;
-        int slot = -1;
-        size_t srcBytes = 0;
-        bool ok = false;
-        std::string uri;
-        std::string status;          // dims line or the reason there is no preview
-        uint32_t imgW = 0, imgH = 0; // decoded mip dims
-        uint32_t gridW = 0, gridH = 0;
-        std::vector<uint32_t> rgba; // gridW*gridH packed RGBA8 (sRGB bytes)
-    };
-    const TexPreview& ResolveDiffusePreview(uint32_t matWorld);
-    void DrawDiffusePreview(uint32_t matWorld, const glm::vec4& tint);
-    void ClearTexPreview() {
-        m_texPreview = TexPreview{};
-    }
     void DrawConsolePanel();
     void DrawInsetTag(); // UV inset label (the legend window is gone)
     void Log(const std::string& s);
@@ -1025,7 +1043,6 @@ class EditorApp : public tour::App {
     // Outliner helpers: disabled reference trees are not shown/read —
     // the placeholder row stays as the re-enable anchor.
     bool InDisabledRefSubtree(uint32_t node) const;
-    size_t RefSubtreeSizeForOutliner(uint32_t root) const;
     // ---- created terrain groups (live editor state) ----
     // One entry per created terrain group, keyed by the GROUP world id.
     // The global grid is authoritative: painting edits it, tile meshes
@@ -1052,8 +1069,8 @@ class EditorApp : public tour::App {
                              uint32_t z1);
     // TerrainPaint execution (ExecCmd cases): stamp + tile rebuild.
     // Forward captures the before-patch on first execution (redos reuse).
-    void ExecTerrainPaint(EditCmd& c, bool rebuild = true);
-    void ExecUnterrainPaint(EditCmd& c);
+    void ExecTerrainPaint(EditCmd& c, bool forward);
+    brush::GroupStroke m_groupStroke;
     // Creation-order index of a live created light (-1 when the node is
     // not a history create): the -ref value CmdToTour emits.
     int CreatedLightIndex(uint32_t worldNode) const;
@@ -1359,12 +1376,27 @@ class EditorApp : public tour::App {
     void ChooseTransform(GizmoMode mode);
     void DrawBrushSettings();
     void DrawTerrainHelpers(ImDrawList* dl);
+    bool BrushOnLandscape() const;
+    float BrushRadius(float radiusScale) const;
     bool BrushHit(int vp, float x, float y, glm::vec3& point) const;
     bool FocusTerrain(int vp, float x, float y, float nearest);
+    struct BrushContact {
+        glm::vec3 hit;
+        float strength, radius;
+        bool eraser;
+    };
+    using SurfaceInteraction = tour::brush::StrokeInteraction<EditorApp, BrushContact>;
+    using SurfaceTargets = tour::brush::Interactions<SurfaceInteraction>;
+    static const SurfaceTargets& BrushTargets();
+    const SurfaceInteraction* m_interaction = nullptr;
+    uint32_t m_strokeGroup = UINT32_MAX;
+    void BeginBrush(Tool tool, uint32_t group);
+    void EndBrush(tour::brush::StrokeEnd reason);
     void CancelGesture();
     bool m_brushPressed = false;
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
+    bool m_showSculptSamples = true;
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
@@ -1375,7 +1407,6 @@ class EditorApp : public tour::App {
     float m_scatterBrushStrength = 0.8f;
     float m_scatterBrushSpacing = 0.25f;
     glm::vec2 m_scatterPaintLast{-1e9f, -1e9f};
-    bool m_scatterStrokeDirty = false;
     bool PaintScatterAt(const glm::vec3& hit,
                         float strengthScale = 1.0f,
                         float radiusScale = 1.0f,
@@ -1388,6 +1419,7 @@ class EditorApp : public tour::App {
     // Shared .brushpreset asset picker for sculpting and PlacementGraph.
     void DrawBrushPresetControls(bool scatter);
     glm::vec2 m_paintLast{-1e9f, -1e9f}; // world XZ of last drag stamp
+    bool m_brushTimers = false;
     tour::brush::Tip m_terrainTip, m_scatterTip;
     void StampTerrainHit(uint32_t group,
                          glm::vec2 hit,
@@ -1799,11 +1831,23 @@ class EditorApp : public tour::App {
             m_activeVp,
             [this](int vp) { return m_viewports[vp].viewMode; },
             ViewMode::Lit,
-            ViewMode::Baked);
+            ViewMode::Baked,
+            ViewMode::Unlit,
+            ViewMode::MatCap);
     }
     bool LiveViewActive() const {
         return LiveViewViewport() >= 0;
     }
+    // F2 changes only session preview policy. Retain the attached
+    // renderer and its lit configuration across mode changes.
+    tour::WorldRendererConfig m_litPasses{};
+    tour::TerrainMatCap m_matCap;
+    bool m_unlitDetail = false;
+    float m_unlitScale = .75f;
+    bool m_previewUnlit = false;
+    float m_previewScale = 1.f;
+    void DrawPreviewSettings();
+    void ApplyPreviewQuality();
     bool m_wysiwygValid = false;           // onAttach succeeded (else the hint shows)
     tour::World* m_wysiwygWorld = nullptr; // relaunch witness (the world object swapped)
     std::string m_wysiwygSceneId;          // relaunch witness (the scene stem swapped)
@@ -1905,7 +1949,7 @@ class EditorApp : public tour::App {
     void LaunchWysiwyg();
     bool BindTerrain(const std::string& guid, const tour::Doc* scene = nullptr);
     void AttachTerrainAsset(const std::string& path);
-    void FinishTerrainStroke();
+    void FinishTerrainStroke(bool cancel = false);
     void SculptTerrain(glm::vec3 point,
                        float strengthScale,
                        float radiusScale,
@@ -2476,6 +2520,7 @@ class EditorApp : public tour::App {
     std::string m_pendingGltf; // --gltf path queued before Initialize
     std::string m_prefsPath;   // Documents/tourmalineEditor/editor.prefs
     std::string m_dockIniPath; // Layout persistence, separate from .tour
+    ImGuiID m_labelFontId = 0;
     // Scene id (the open scene's stem): names the gi/ bake files
     // the cooks/bakes write and the bake flows read back
     // (gi/<stem>.*, textures/cubemaps/<stem>.cubemanifest - see
@@ -2898,8 +2943,6 @@ class EditorApp : public tour::App {
     bool m_lmGpu = false;
     void UploadSglmLayers();
     void ClearSglmLayers();
-    // ---- diffuse preview cache (single entry; cleared on scene load) ----
-    TexPreview m_texPreview;
     // ---- importer data (see source_import's SourceImportImage): one row per
     // referenced image across the definition's imports (loaded AND failed),
     // collected by ApplySceneReferences. THE replacement for the old kept
@@ -3124,7 +3167,8 @@ class EditorApp : public tour::App {
     ecotope::Panel m_ecotopes;
     bool m_focusWorldMap = false, m_worldMapVisible = false;
     void ModalWorldMap();
-    glm::vec2 m_worldMapLastStamp{-1e9f};
+    bool m_mapPainting = false, m_mapSceneFocused = false;
+    void FinishMapStroke();
     void DrawWorldMapPanel();
     bool m_showOutlinerPanel = true;
     // The Reference panel does NOT autostart: it used to open as a
@@ -3579,15 +3623,17 @@ class EditorApp : public tour::App {
     void ExportMatBallPng();  // the post-submit readback + write
     bool QueueMaterialBallPreview(uint32_t matWorld, const std::string& pngPath);
     // ---- material editor texture thumbnails -------------------------------
-    // ImGui bindings for ENGINE textures (the cubeface pattern:
-    // GetTextureVkImageView + ImGui_ImplVulkan_AddTexture, cached by
-    // handle key). The bindings reference the cluster's texture views —
-    // DropTextureThumbs() releases them whenever the texture pool can
-    // churn (scene close/open, the tour relaunch).
-    ImTextureID TextureThumb(const smvk::TextureHandle& h);
+    // A streaming retarget replaces the backing view under a stable handle.
+    struct MaterialThumb {
+        smvk::TextureHandle texture{};
+        const void* view = nullptr;
+        ImTextureID id = 0;
+        uint32_t width = 0, height = 0;
+    };
+    MaterialThumb TextureThumb(smvk::TextureHandle texture);
+    void DrawDiffusePreview(const MaterialThumb& preview, const glm::vec4& tint);
     void DropTextureThumbs();
-    // (keyed entries; linear — the material page shows ~5 at a time)
-    std::vector<std::pair<uint64_t, ImTextureID>> m_matThumbs;
+    std::vector<MaterialThumb> m_matThumbs;
     // ---- asset browser SIDECAR thumbnails (the .material ball previews) --
     // The <file>.material.png sidecars rendered by the matball pass, shown
     // as the .material tiles' image. Cached by path + mtime (a refreshed

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "editor_group_stroke.h"
 #include "scene_terrain.h"
 #include <Engine/Placement/brush_tip.h>
 // Editor CRUD command stack (Maya-style): every scene edit is a command
@@ -58,11 +59,8 @@ enum class EditVerb : uint8_t {
                               // material idx; afterVec = local position (group origin
                               // corner); afterText = name. Post-creation edits address
                               // it via tour kCreateTerrainRefBase (CreatedTerrainIndex).
-    TerrainPaint,             // one height brush stamp on a created terrain group.
-                              // c.node = group world id; terrainOp = "raise"|"lower"|
-                              // "flatten"|"smooth"|"rake"; vec4 = (worldX, worldZ, radius,
-                              // flattenTarget); number = strength. Exact undo rides
-                              // the captured before-patch (terrainBefore + box).
+    TerrainPaint,             // One drag on a procedural group (groupStroke)
+                              // or the bound scene (landscapePatch).
     SetLightAttr,             // light property edit; c.node = light node (world),
                               // lightAttr selects the channel (see below)
     Delete,                   // remove an editor node from the LIVE scene (Maya
@@ -411,17 +409,11 @@ struct EditCmd {
     // (strings); before-state rides beforeNum / beforeFlag /
     // beforeText.
     std::string exportAttr;
-    // TerrainPaint payload: op name above; before-patch = the pre-stamp
-    // sample box (row-major, x-major within rows), captured at first
-    // forward execution and reused by undo. Box coords are inclusive
-    // global-grid sample indices.
+    // Scene assets keep sparse height changes. Created terrain groups
+    // keep the ordered procedural stamps for the next scene save.
     std::vector<TerrainChange> landscapePatch;
-    std::string terrainOp;
-    tour::brush::Tip terrainTip;
-    std::vector<float> terrainBefore;
+    brush::GroupStroke groupStroke;
     bool undoExpired = false;
-    uint32_t terrainBoxX0 = 0, terrainBoxZ0 = 0;
-    uint32_t terrainBoxW = 0, terrainBoxH = 0;
     // Delete payload: per-node scene-map links captured at first forward
     // execution — (node, hasMesh, mesh, hasMat, mat) quintuples (hasMesh/
     // hasMat 0/1; erased links read 0). Restored exactly by undo.
@@ -449,7 +441,8 @@ inline void ExpireUndo(EditCmd* history, size_t count) {
     if (count > kUndoLimit) {
         auto& old = history[count - kUndoLimit - 1];
         old.undoExpired = true;
-        std::vector<float>().swap(old.terrainBefore);
+        old.groupStroke.before.clear();
+        std::vector<TerrainChange>().swap(old.landscapePatch);
     }
 }
 inline size_t UndoableCount(const EditCmd* history, size_t cursor) {

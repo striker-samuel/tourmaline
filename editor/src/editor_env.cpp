@@ -1021,7 +1021,7 @@ void EditorApp::DrawRenderSettingsPanel() {
         // LaunchWysiwyg re-applies after every attach so relaunches
         // keep the session's choices).
         if (m_wysiwyg && m_wysiwygValid)
-            m_wysiwyg->PushRenderQuality(q);
+            ApplyPreviewQuality();
     }
     if (!m_world) {
         ImGui::Text("No scene - open a scene to author the look.");

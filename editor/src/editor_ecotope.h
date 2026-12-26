@@ -11,9 +11,24 @@
 
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
+
+namespace terraincook {
+struct PlacementPlan;
+}
+
+namespace tour {
+struct TerrainSource;
+struct WorldPage;
+namespace worldchannels {
+class WorldChannels;
+struct EcotopeCollections;
+} // namespace worldchannels
+} // namespace tour
 
 namespace editor::ecotope {
 using tour::worldchannels::EcotopeMix;
@@ -23,6 +38,25 @@ using tour::worldchannels::EcotopeTable;
 void LoadTerrainSource(const std::filesystem::path& directory,
                        smvk::terrain::TerrainHField& field,
                        std::vector<std::vector<uint8_t>>& masks);
+
+// Source-only renderer binding. Placement consumes live scene tables.
+// A broken optional rule set leaves the base terrain available for editing.
+struct PlacementPreview {
+    std::shared_ptr<terraincook::PlacementPlan> plan;
+    std::shared_ptr<tour::worldchannels::EcotopeCollections> collections;
+    std::vector<uint32_t> changedStands;
+    bool membershipChanged = false;
+};
+std::shared_ptr<PlacementPreview> LoadTerrainPreview(
+    const std::filesystem::path& directory,
+    tour::TerrainSource& source,
+    const std::vector<const tour::WorldPage*>& pages,
+    std::string& placementError,
+    const std::filesystem::path& contentDir);
+void LoadTerrainEffects(const std::filesystem::path& directory,
+                        tour::TerrainSource& source,
+                        tour::worldchannels::WorldChannels& channels,
+                        const std::function<std::filesystem::path(const std::string&)>& resolve);
 
 enum class Mode { Paint, Smooth, Restore };
 struct Brush {
@@ -53,7 +87,11 @@ class Document {
     Pixel sample(glm::vec2 p) const;
     EcotopeMix painted(glm::vec2 p) const;
     EcotopeTable ecotopes;
-    void stroke(glm::vec2 p, const Brush& brush);
+    // The viewport can supply the current sculpted surface. Source-map
+    // sessions use the full-resolution height tiles saved on disk.
+    void stroke(glm::vec2 p,
+                const Brush& brush,
+                const smvk::terrain::TerrainHField* surface = nullptr);
     // Keep one undo record when a viewport ray jumps over hidden ground.
     std::optional<glm::vec2> lastHit() const {
         return anchor;
@@ -75,11 +113,15 @@ class Document {
         return anchor.has_value() || !pending.empty();
     }
     size_t dirtyCount() const;
+    uint64_t previewRevision() const {
+        return serial;
+    }
     // Publish the latest dabs once per frame, independently of undo boundaries.
     size_t publish(std::vector<std::vector<uint8_t>>& masks,
                    const tour::worldchannels::ResolutionProfile& profile,
                    std::vector<uint64_t>& revisions,
-                   std::vector<uint32_t>& changed) const;
+                   std::vector<uint32_t>& changed,
+                   PlacementPreview* placement = nullptr) const;
     bool profileChanged() const {
         return resolution != meta.resolution || palette != meta.palette || ecotopes != savedTable;
     }
@@ -97,27 +139,32 @@ class Document {
             return paint.empty() ? EcotopeMix{} : paint[i];
         }
         uint64_t stamp(const EcotopeTable& table) const;
-        uint64_t revision = 0;
+        uint64_t revision = 0, paintRevision = 0;
     };
     struct Source {
         Tile live;
-        uint64_t saved = 0;
+        uint64_t saved = 0, savedPaint = 0;
+        bool dirty() const {
+            return live.revision != saved || live.paintRevision != savedPaint;
+        }
         uint64_t fingerprint = 0;
         Tile original;
         uint64_t savedStamp = 0;
     };
     using Edit = std::map<int, Tile>;
     int blocks = 0, heightWidth = 0;
-    uint64_t serial = 0, metaFingerprint = 0, ecotopeFingerprint = 0;
+    uint64_t serial = 0, metaFingerprint = 0;
+    std::vector<uint8_t> savedEcotopeBytes;
     EcotopeTable savedTable;
     std::vector<uint16_t> heights;
     std::vector<Source> tiles;
     std::deque<Edit> past, future;
     Edit pending;
     std::optional<glm::vec2> anchor;
+    editor::brush::MaskProgram program;
     float toNext = 0;
     void exchange(Edit& change);
-    void dab(glm::vec2 center, const Brush& brush);
+    void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
     int tile(int x, int z) const {
         return z / side * blocks + x / side;
     }

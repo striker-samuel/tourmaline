@@ -531,8 +531,12 @@ void EditorApp::DrawPlacementGraph() {
         ImGui::SameLine();
         ImGui::Checkbox("Overlay", &m_placement.showOverlay);
         ImGui::SameLine();
-        ImGui::Checkbox("Rejected", &m_placement.showRejected);
+        if (ImGui::Checkbox("Rejected", &m_placement.showRejected))
+            MarkPlacementDirty();
         DrawBrushPresetControls(true);
+        // Undo and redo replace the graph table. Do not retain a canvas
+        // pointer across either operation or a change of active graph.
+        doc = m_placement.current();
         if (doc) {
             bool paint = m_tool == Tool::Scatter;
             if (ImGui::Checkbox("Paint GPU instancer density", &paint))
@@ -551,10 +555,15 @@ void EditorApp::DrawPlacementGraph() {
             ImGui::SameLine();
             ImGui::Checkbox("Pen pressure to radius##scatter", &m_penPressureToRadius);
             if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
+                doc = m_placement.current();
                 MarkPlacementDirty();
                 AutosaveTour();
             }
             ImGui::SameLine();
+            if (!doc) {
+                ImGui::End();
+                return;
+            }
             auto& strokes = m_placement.paintStamps[m_placement.active];
             if (ImGui::Button("Clear scatter mask") && !strokes.empty()) {
                 m_placement.pushUndo();
@@ -784,6 +793,8 @@ void EditorApp::DrawPlacementGraph() {
                     doc->removeNode(nid);
                     m_placement.selected = -1;
                     MarkPlacementDirty();
+                    ImGui::EndPopup();
+                    break; // removing nid invalidates the range iterator
                 }
                 ImGui::EndPopup();
             }
@@ -907,15 +918,21 @@ void EditorApp::DrawPlacementGraph() {
                             pp.proto,
                             idb);
                 // Re-evaluate the field program at this point: per-node values.
-                ::tour::DomainSample s =
-                    (pv.domainKind == ::tour::DomainKind::Grid)
-                        ? pv.grid.sample(pp.id, pp.candidate)
-                        : (pv.domainKind == ::tour::DomainKind::Heightfield
-                               ? pv.terrainDom.sample(pp.id)
-                               : (pv.domainKind == ::tour::DomainKind::PointCloud
-                                      ? pv.pointCloud.sample(pp.candidate)
-                                      : ::tour::SampleMeshSurface(pv.mesh, pp.id)));
-                std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s);
+                ::tour::DomainSample s;
+                const auto* mask = pv.paint.mask.valid() ? &pv.paint.mask : nullptr;
+                if (const auto cell = pv.scatter.cells.find({pp.tile.x, pp.tile.z});
+                    pv.useScatterCells && cell != pv.scatter.cells.end()) {
+                    s = cell->second.domain().sample(pp.id);
+                    mask = &cell->second.paint.mask;
+                } else if (pv.domainKind == ::tour::DomainKind::Grid)
+                    s = pv.grid.sample(pp.id, pp.candidate);
+                else if (pv.domainKind == ::tour::DomainKind::Heightfield)
+                    s = pv.terrainDom.sample(pp.id);
+                else if (pv.domainKind == ::tour::DomainKind::PointCloud)
+                    s = pv.pointCloud.sample(pp.candidate);
+                else
+                    s = ::tour::SampleMeshSurface(pv.mesh, pp.id);
+                std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s, mask);
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -962,6 +979,11 @@ void EditorApp::DrawPlacementOverlay() {
     if (!m_placement.showOverlay)
         return;
     CheckSurfaceBrushPlacementChanges();
+    if (pv.useScatterCells && pv.scatter.limited && !m_placement.painting()) {
+        const auto& eye = ActiveCam().target;
+        if (pv.scatter.focus != SceneScatterPreview::key({eye.x, eye.z}))
+            pv.dirty = true;
+    }
     if (pv.dirty)
         RefreshPlacementPreview();
     if (!pv.ok)
@@ -1017,9 +1039,11 @@ void EditorApp::DrawPlacementOverlay() {
                     ImVec2(s.x - 1.5f, s.y - 1.5f), ImVec2(s.x + 1.5f, s.y + 1.5f), col);
             }
         }
-        // Scatter-rect bounds (ground rect + label): grid tile or terrain field.
+        // Scene paint follows the landscape. A flat box around one cached
+        // preview cell would incorrectly imply a boundary for the brush.
         if (pv.domainKind == ::tour::DomainKind::Grid ||
-            pv.domainKind == ::tour::DomainKind::Heightfield) {
+            (pv.domainKind == ::tour::DomainKind::Heightfield &&
+             pv.compiled.terrainBind != placement::kSceneTerrain)) {
             float x0, z0, x1, z1, y;
             if (pv.domainKind == ::tour::DomainKind::Grid) {
                 const ::tour::GridDomain& g = pv.grid;

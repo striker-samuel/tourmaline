@@ -19,8 +19,10 @@
 // passes render per-view-mode previews.)
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <stb_image_write.h>
 
 #include <algorithm>
 #include <cassert>
@@ -1026,12 +1028,10 @@ void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
             return;
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
             return; // live visibility overrides apply without a Resolve
-        if (selectedOnly && !IsSelected(item.node))
+        if (selectedOnly && (item.node != m_selected || !IsSelected(item.node)))
             return;
         const bool isMasked = (item.flags & tour::IteratorFlagBit_Masked) != 0;
         if (isMasked != maskedPhase)
-            return;
-        if (selectedOnly && item.node != m_selected)
             return;
         if (!shadowPass) {
             const tour::Material* mat = m_world->GetMaterial(item.material);
@@ -1085,6 +1085,7 @@ bool EditorApp::HasDrawItems() const {
 
 smvk::ShaderProgram& EditorApp::MainProgram(ViewMode m) {
     switch (m) {
+    case ViewMode::MatCap:
     case ViewMode::Unlit:
         return m_unlitProgram;
     case ViewMode::Uv0:
@@ -2027,6 +2028,65 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
     });
 }
 
+void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed) {
+    const float brushStrengthScale =
+        brushPointer.pen &&
+                (m_tool == Tool::Channels ? m_ecotopes.pressureStrength : m_penPressureToStrength)
+            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
+            : 1.0f;
+    const float brushRadiusScale =
+        brushPointer.pen &&
+                (m_tool == Tool::Channels ? m_ecotopes.pressureSize : m_penPressureToRadius)
+            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
+            : 1.0f;
+    if (auto* sample = brush_trace::current;
+        sample && (m_brushPressed || (brushPointer.pressed && brushAllowed))) {
+        sample->tool = m_tool == Tool::Channels  ? "channels"
+                       : m_tool == Tool::Scatter ? "scatter"
+                                                 : "sculpt";
+        sample->action = brushPointer.pressed                          ? "press"
+                         : brushPointer.released || !brushPointer.held ? "release"
+                                                                       : "drag";
+    }
+    if (brushPointer.pressed && brushAllowed) {
+        m_brushPressed = true;
+        m_dragVp = brushPointer.viewport;
+        BeginBrush(m_tool, TerrainGroupOf(m_selected));
+    }
+    glm::vec3 hit;
+    if (m_brushPressed && brushAllowed && m_dragVp == brushPointer.viewport &&
+        (brushPointer.held || brushPointer.pressed || brushPointer.released) &&
+        BrushHit(m_dragVp, brushPointer.x, brushPointer.y, hit)) {
+        brush_trace::Span stamp(&brush_trace::Sample::dab);
+        const glm::vec2 xz(hit.x, hit.z);
+        const auto& vp = m_viewports[m_dragVp];
+        if (BrushOnLandscape() &&
+            glm::length(glm::vec3(vp.viewProj[0][3], vp.viewProj[1][3], vp.viewProj[2][3])) > .5f) {
+            auto* doc =
+                m_tool == Tool::Channels ? m_ecotopes.bound(m_landscape.directory) : nullptr;
+            auto& previous = m_tool == Tool::Scatter ? m_scatterPaintLast : m_paintLast;
+            const auto last = doc ? doc->lastHit() : std::optional<glm::vec2>(previous);
+            if (last && last->x >= -1e8f &&
+                SceneTerrain::crossesRidge(m_world->terrainSource.hfield,
+                                           glm::vec3(vp.frame.cameraPos),
+                                           *last,
+                                           xz,
+                                           BrushRadius(brushRadiusScale))) {
+                m_interaction->gap(*this);
+            }
+        }
+        m_interaction->apply(*this,
+                             {hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser});
+    } else if (m_brushPressed) {
+        m_interaction->gap(*this);
+    }
+    if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
+        brush_trace::Span commit(&brush_trace::Sample::commit);
+        EndBrush(tour::brush::StrokeEnd::Commit);
+        m_dragVp = -1;
+    }
+}
+
 void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // Optick: the editor render frame — the two graph rounds + the
     // WYSIWYG world renderer between them each get their own scope
@@ -2117,29 +2177,10 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const bool insetActive = SecondViewActive() && m_vpLayout == 0 &&
                              InsetStrip(m_viewports[0].rect, insetXAbs).width != 0;
     const bool inInset = insetActive && m_activeVp == 0 && lmx >= float(insetXAbs) - vp.x;
-    const BrushPointerInput brushPointer = GetBrushPointerInput();
-    const EditorViewport& brushVp = m_viewports[brushPointer.viewport];
-    uint32_t brushInsetXAbs = 0;
-    const bool brushInsetActive = SecondViewActive() && m_vpLayout == 0 &&
-                                  InsetStrip(brushVp.rect, brushInsetXAbs).width != 0;
-    const bool brushInInset = brushInsetActive && brushPointer.viewport == 0 &&
-                              brushPointer.x >= float(brushInsetXAbs) - brushVp.rect.x;
-    const bool brushVisible = !m_uiMode || m_dockViewportVisible;
-    const bool penOverExposedViewport =
-        brushPointer.inViewport && (!m_uiMode || (m_dockViewportVisible && m_dockViewportHovered));
-    const bool brushUiEats =
-        brushPointer.pen ? (m_imgui && m_imgui->WantsCaptureMouse() && !penOverExposedViewport)
-                         : uiEats;
-    const bool brushAllowed =
-        brushVisible && brushPointer.inViewport && !brushInInset && !altNav && !brushUiEats;
-    const float brushStrengthScale =
-        brushPointer.pen && m_penPressureToStrength
-            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
-            : 1.0f;
-    const float brushRadiusScale =
-        brushPointer.pen && m_penPressureToRadius
-            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
-            : 1.0f;
+    BrushPointerInput brushPointer = GetBrushPointerInput();
+    const bool replay = ReplayBrush(brushPointer);
+    const size_t contacts = m_brushPath.count;
+    m_brushPath.count = 0;
     const bool continuingTransform = m_gizmoDragging || m_transposeDrag;
     // Three independent drags: width on the horizontal construction
     // plane, depth on the same plane, then height in screen space.
@@ -2231,70 +2272,34 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 }
             }
         }
-    } else if (BrushActive() && m_world) {
-        if (brushPointer.pressed && brushAllowed) {
-            m_brushPressed = true;
-            m_dragVp = brushPointer.viewport;
-            m_scatterPaintLast = m_paintLast = glm::vec2(-1e9f);
-        }
-        glm::vec3 hit;
-        if (m_brushPressed && brushAllowed && m_dragVp == brushPointer.viewport &&
-            (brushPointer.held || brushPointer.pressed) &&
-            BrushHit(m_dragVp, brushPointer.x, brushPointer.y, hit)) {
-            if (m_tool == Tool::Channels) {
-                m_landscape.samplePoint = {hit.x, hit.z};
-                // A tiny mouse delta across a silhouette can move the ray hit
-                // kilometres. Test long segments against the terrain before
-                // filling in the gap. A fast drag on visible ground stays continuous.
-                auto* doc = m_ecotopes.bound(m_landscape.directory);
-                const auto last = doc->lastHit();
-                const float radius = std::max(doc->pitch(), m_ecotopes.radius() * brushRadiusScale);
-                const auto& vp = m_viewports[m_dragVp];
-                if (last && glm::distance(*last, m_landscape.samplePoint) > 2 * radius &&
-                    glm::length(
-                        glm::vec3(vp.viewProj[0][3], vp.viewProj[1][3], vp.viewProj[2][3])) > .5f) {
-                    const auto mid = (*last + m_landscape.samplePoint) * .5f;
-                    const auto& field = m_world->terrainSource.hfield;
-                    const glm::vec3 eye(vp.frame.cameraPos);
-                    const glm::vec3 delta =
-                        glm::vec3(mid.x, smvk::terrain::SampleHeight(field, mid.x, mid.y), mid.y) -
-                        eye;
-                    const float distance = glm::length(delta);
-                    glm::vec3 blocker;
-                    if (distance > radius &&
-                        SceneTerrain::intersect(
-                            field, eye, delta / distance, distance - radius, blocker))
-                        doc->breakSegment();
-                }
-                SMVK_PROFILE_SCOPE("Editor_PaintWorldChannels");
-                m_ecotopes.paint(m_landscape.samplePoint,
-                                 brushRadiusScale,
-                                 brushStrengthScale,
-                                 brushPointer.eraser);
-            } else if (m_tool == Tool::Scatter) {
-                StampScatterHit(hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser);
-            } else {
-                const glm::vec2 xz(hit.x, hit.z);
-                StampTerrainHit(TerrainGroupOf(m_selected),
-                                xz,
-                                m_paintLast,
-                                brushStrengthScale,
-                                brushRadiusScale,
-                                brushPointer.eraser,
-                                hit.y);
+    } else if (BrushActive() && !m_mapPainting && m_world) {
+        auto apply = [&](const BrushPointerInput& p, bool navigating) {
+            const bool inset = insetActive && p.viewport == 0 && p.screenX >= float(insetXAbs);
+            const bool visible = !m_uiMode || m_dockViewportVisible;
+            const bool captured = !replay && m_imgui && m_imgui->WantsCaptureMouse() &&
+                                  !(m_uiMode && m_dockViewportHovered);
+            ApplyBrushInput(p, visible && p.inViewport && !inset && !navigating && !captured);
+        };
+        if (replay || !contacts) {
+            apply(brushPointer, altNav);
+        } else {
+            for (size_t i = 0; i < contacts; ++i) {
+                const auto& c = m_brushPath.points[i];
+                BrushPointerInput p{};
+                p.screenX = c.x;
+                p.screenY = c.y;
+                p.pen = c.pen;
+                p.pressure = c.pressure;
+                p.eraser = c.eraser;
+                p.pressed = c.pressed;
+                p.released = c.released;
+                p.held = !c.released;
+                LocateBrushPointer(p);
+                apply(p, c.navigating);
             }
-        } else if (m_brushPressed && m_tool == Tool::Sculpt) {
-            // Resume with a fresh dab instead of carving across a missed ray.
-            m_paintLast = glm::vec2(-1e9f);
-        }
-        if (m_brushPressed && (brushPointer.released || !brushPointer.held)) {
-            if (m_tool == Tool::Channels)
-                m_ecotopes.finishViewport(false);
-            FinishTerrainStroke();
-            if (m_scatterStrokeDirty)
-                AutosaveTour();
-            m_scatterStrokeDirty = m_brushPressed = false;
-            m_dragVp = -1;
+            // Losing proximity can end a pen stroke without a final PenUp.
+            if (m_brushPressed && !brushPointer.held)
+                ApplyBrushInput(brushPointer, false);
         }
     }
     // Rubber-band multiselect: press on empty space (no gizmo grab),
@@ -2550,6 +2555,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             // Optick: the ImGui build + record (NewFrame through the
             // composite + AddPass).
             SMVK_PROFILE_UI("Editor_UI");
+            brush_trace::Span uiTime(&brush_trace::Sample::ui);
             m_imgui->NewFrame(extent);
             DrawUI(extent);
             // The docked live viewport now draws the inline target as a
@@ -2636,6 +2642,14 @@ bool EditorApp::EnsureLegacyStageTarget(smvk::Extent2D extent) {
     return true;
 }
 
+void EditorApp::ApplyPreviewQuality() {
+    auto quality = m_renderQuality;
+    if (m_previewUnlit)
+        quality.renderScale = m_unlitScale;
+    m_wysiwyg->PushRenderQuality(quality);
+    m_previewScale = quality.renderScale;
+}
+
 void EditorApp::LaunchWysiwyg() {
     if (!m_world)
         return;
@@ -2682,7 +2696,9 @@ void EditorApp::LaunchWysiwyg() {
         // renderer options (the Render tab; see m_renderQuality)
         // win over the on-when-baked defaults, so push them AFTER
         // the attach (and again per panel edit).
-        m_wysiwyg->PushRenderQuality(m_renderQuality);
+        m_litPasses = m_wysiwyg->Passes();
+        m_previewUnlit = false;
+        ApplyPreviewQuality();
     } else {
         Log("Live view: renderer attach failed — see the console "
             "(the window shows a hint).");
@@ -2770,29 +2786,76 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
             std::vector<uint32_t> changed;
             SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
-            d->publish(
-                source.masks, source.hfield.meta.resolution, m_landscape.maskRevisions, changed);
+            brush_trace::Span publish(&brush_trace::Sample::masks);
+            auto* placement = m_landscape.placement.get();
+            d->publish(source.masks,
+                       source.hfield.meta.resolution,
+                       m_landscape.maskRevisions,
+                       changed,
+                       placement);
+            if (brush_trace::current)
+                brush_trace::current->tiles += changed.size();
             if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
                 !m_terrainRefreshPending)
-                m_wysiwyg->InvalidateTerrainMasks(changed);
+                m_wysiwyg->InvalidateTerrainMasks(
+                    changed,
+                    placement ? std::span<const uint32_t>(placement->changedStands)
+                              : std::span<const uint32_t>{},
+                    placement && placement->membershipChanged);
         }
     }
     if (wantLive) {
-        if (!m_wysiwyg || m_wysiwygWorld != m_world.get() || m_wysiwygSceneId != SceneIdForHost())
+        auto& dirty = m_landscape.dirtyHeights;
+        // Newly attached terrain also installs world effects and placement layers.
+        // Those attach once with the renderer. Ordinary sculpt edits stay local.
+        if (m_terrainRefreshPending || !m_wysiwyg || m_wysiwygWorld != m_world.get() ||
+            m_wysiwygSceneId != SceneIdForHost()) {
             LaunchWysiwyg();
-        else if (m_terrainRefreshPending) {
-            if (!m_wysiwyg->RefreshTerrainSource())
-                LaunchWysiwyg(); // first attachment also changes the pass configuration
-            m_terrainRefreshPending = false;
+            dirty = {};
+        } else if (!dirty.empty()) {
+            brush_trace::Span refresh(&brush_trace::Sample::heights);
+            if (m_wysiwyg->UpdateTerrainHeights(dirty)) {
+                dirty = {};
+            } else if (!m_brushPressed && !m_mapPainting) {
+                // Incompatible layouts keep the previous end-of-stroke fallback.
+                if (!m_wysiwyg->RefreshTerrainSource())
+                    LaunchWysiwyg();
+                dirty = {};
+            }
         }
     }
     if (wantLive && m_wysiwyg) {
+        const bool matCap = m_viewports[liveVp].viewMode == ViewMode::MatCap;
+        const bool unlit = matCap || m_viewports[liveVp].viewMode == ViewMode::Unlit;
+        const auto passes = unlit ? m_litPasses.UnlitEditing(m_unlitDetail) : m_litPasses;
+        if (unlit != m_previewUnlit || (unlit && m_previewScale != m_unlitScale) ||
+            passes.terrainDetail != m_wysiwyg->Passes().terrainDetail) {
+            m_previewUnlit = unlit;
+            m_wysiwyg->Passes() = passes;
+            m_wysiwyg->SetDebugView(unlit ? tour::ViewMode::Unlit : tour::ViewMode::Lit);
+            ApplyPreviewQuality();
+            if (brush_trace::enabled())
+                std::fprintf(stderr,
+                             "[EditorPreview] unlit=%d scale=%.2f detail=%d shadows=%d motion=%d "
+                             "volumetric=%d particles=%d placement=%d\n",
+                             unlit,
+                             m_previewScale,
+                             passes.terrainDetail,
+                             passes.directionalShadows,
+                             passes.motionVectors,
+                             passes.volumetric,
+                             passes.particles,
+                             passes.proceduralPlacement);
+        }
         using View = tour::TerrainChannelView;
         constexpr View views[] = {View::Ecotope, View::Density, View::Coverage};
         const bool show = m_tool == Tool::Channels && m_ecotopes.showOverlay &&
                           m_ecotopes.bound(m_landscape.directory);
-        m_wysiwyg->SetTerrainChannelView(show ? views[m_ecotopes.previewChannel()]
-                                              : View::Material);
+        const View view = show     ? views[m_ecotopes.previewChannel()]
+                          : matCap ? View::MatCap
+                          : unlit  ? View::Albedo
+                                   : View::Material;
+        m_wysiwyg->SetTerrainChannelView(view, m_matCap);
     }
     if (m_wysiwygGiReloadPending && !m_bakeRunning && m_wysiwyg) {
         // Bake completion: HOT-SWAP the GI volumes in the RUNNING
@@ -2852,16 +2915,17 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // black. Isolate baked contributions regardless of the Render
     // tab's ambient selection; restore session quality on exit.
     const bool baked = m_viewports[liveVp].viewMode == ViewMode::Baked;
-    m_wysiwyg->SetAmbientMode(
-        baked ? tour::AmbientMode::Baked
-              : tour::AmbientModeFromQuality(m_renderQuality.giMode));
+    m_wysiwyg->SetAmbientMode(m_previewUnlit ? tour::AmbientMode::Off
+                              : baked ? tour::AmbientMode::Baked
+                                      : tour::AmbientModeFromQuality(m_renderQuality.giMode));
     m_wysiwyg->SetGiDebug(baked ? 1 : 0);
 #if defined(DS_DEBUG_VIZ)
     // The DS visualizers are implemented inside the same lit shader as
     // the runtime viewer. Drive the borrowed-world renderer directly,
     // never fake tile counts in the editor's legacy preview path.
     // A baked-irradiance view takes precedence over diagnostics.
-    m_wysiwyg->SetDsDebugVisualization(baked ? tour::DsDebugViz::Off : m_dsTileVizMode,
+    m_wysiwyg->SetDsDebugVisualization((baked || m_previewUnlit) ? tour::DsDebugViz::Off
+                                                                 : m_dsTileVizMode,
                                        m_dsTileVizOverlay,
                                        m_dsTileVizCountCeil,
                                        m_dsTileVizLight);
@@ -2881,7 +2945,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     timing.shaderTimeSeconds = m_wysiwygShaderTime;
     timing.shaderDeltaSeconds = dt;
     timing.presentationDeltaSeconds = dt;
-    if (!m_wysiwyg->SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
+    if (!m_previewUnlit &&
+        !m_wysiwyg->SubmitParticleStep(std::clamp(dt, 0.0f, 1.0f / 30.0f),
                                        ++m_wysiwygParticleTick,
                                        m_wysiwyg->CameraPositioner().cameraPosition_))
         std::fprintf(stderr, "[Particles] preview simulation submission failed\n");
@@ -3008,6 +3073,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
 }
 
 void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) {
+    brush_trace::Span liveTime(&brush_trace::Sample::live);
     // TOURMALINE_LIVE_TRIANGLE=1 (the embed bisect — see
     // editor_app.h): the MINIMAL second graph — the triangle's
     // trivial pass into a persistent target, Executed + submitted
@@ -3059,6 +3125,52 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.layer = tour::LayerRect::Full();
     m_wysiwyg->RenderLayerInto(ef);
     m_renderedInlineView = m_wysiwyg->InlineTargetView();
+    // Optional pixel oracle for the isolated replay only. Never read back
+    // in the timed path. The first gesture on each tool has ample settle
+    // frames between edit, undo and redo for GPU publication.
+    if (m_replay.cycles && m_replay.step < 3 && !m_wysiwyg->InlineTargetImage().empty()) {
+        static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
+        const int tick = m_replay.tick;
+        if (directory && *directory && (tick == 19 || tick == 51 || tick == 59 || tick == 67)) {
+            const auto extent = m_wysiwyg->InlineTargetExtent();
+            const auto format = m_swapchain->GetSurfaceFormat();
+            const bool bgra =
+                format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
+            const bool rgba =
+                format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;
+            std::vector<uint8_t> pixels(size_t(extent.width) * extent.height * 4);
+            constexpr const char* tools[] = {"sculpt", "scatter", "channels"};
+            const char* phase = tick == 19   ? "before"
+                                : tick == 51 ? "after"
+                                : tick == 59 ? "undo"
+                                             : "redo";
+            const auto path = std::filesystem::path(directory) /
+                              (std::string(tools[m_replay.step]) + "-" + phase + ".png");
+            std::error_code ec;
+            bool ok = (bgra || rgba) && !std::filesystem::exists(path, ec) && !ec &&
+                      !pixels.empty() &&
+                      m_context->DownloadDataFromImage(m_wysiwyg->InlineTargetImage(),
+                                                       smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                                       pixels.data(),
+                                                       pixels.size());
+            if (ok) {
+                for (size_t i = 0; i < pixels.size(); i += 4) {
+                    if (bgra)
+                        std::swap(pixels[i], pixels[i + 2]);
+                    pixels[i + 3] = 255;
+                }
+                ok = stbi_write_png(path.string().c_str(),
+                                    extent.width,
+                                    extent.height,
+                                    4,
+                                    pixels.data(),
+                                    4 * extent.width) != 0;
+            }
+            std::fprintf(
+                stderr, "[BrushCapture] %s %s\n", ok ? "saved" : "FAILED", path.string().c_str());
+            m_replay.failures += !ok;
+        }
+    }
     // TOURMALINE_LIVE_DUMP=1 (diag, one-shot at frame>30): sync
     // readback of the inline target right after the world's Execute —
     // the "does the world's inline leg produce a real image" oracle.
@@ -3182,6 +3294,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
 // editor_app.h). Thin forwarding: the editor owns the state; the
 // element supplies the synchronized tick's phase boundaries.
 void WorldLayer::onUpdate(float dt) {
+    brush_trace::Update boundary;
     m_app->ApplyGamePlayRequest();
     m_app->m_gameSession.Tick(dt);
     m_app->UpdateWysiwygBoundary(dt);

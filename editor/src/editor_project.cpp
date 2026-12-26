@@ -645,6 +645,8 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
 }
 
 void EditorApp::OnInputEvent(const tour::Event& e) {
+    if (BrushActive())
+        m_brushPath.collect(e, m_input);
     // OS drag-and-drop (Windows Explorer -> the asset browser): collect
     // the FileDrop batch + the drop point (window coords; the LAST file's
     // point is the release point). The normalized event owns its path

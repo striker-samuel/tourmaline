@@ -15,6 +15,8 @@
 #include "editor_attr_ui.h"       // the attribute-widget stubs (attr::Bool/...)
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
+#include "editor_brush_trace.h"
+#include "editor_sculpt_preview.h"
 #include "modal_bindings.h"
 #include "ui/commands.h"
 #include "ui/dialogs/system_modal.h"
@@ -74,16 +76,32 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
     using namespace brush;
     ImGui::PushID(scatter ? "scatter_preset" : "terrain_preset");
     auto& tip = scatter ? m_scatterTip : m_terrainTip;
-    brush::DrawTipControls(tip, !scatter && m_paintOp == 4);
     char* nameBuf = scatter ? m_scatterPresetName : m_terrainPresetName;
-    ImGui::SeparatorText(scatter ? "Scatter brush presets" : "Terrain brush presets");
-    if (ImGui::BeginCombo("Brush preset", nameBuf)) {
-        for (const auto& path : Assets()) {
-            Preset p;
-            if (!Load(path, p) || p.kind != (scatter ? Kind::Scatter : Kind::Terrain))
-                continue;
-            if (ImGui::Selectable(p.name.c_str())) {
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##brushPreset", nameBuf, ImGuiComboFlags_HeightLarge)) {
+        const auto choices = Choices(scatter ? Kind::Scatter : Kind::Terrain, SDL_GetBasePath());
+        for (const auto& [name, p] : choices) {
+            ImGui::PushID(name.c_str());
+            const auto pos = ImGui::GetCursorScreenPos();
+            const auto row = std::max(32.f, ImGui::GetTextLineHeight());
+            const bool chosen = ImGui::Selectable("##choose", name == nameBuf, 0, ImVec2(0, row));
+            brush::DrawFootprint(p.tip,
+                                 p.radius,
+                                 !scatter && p.operation == 4,
+                                 !scatter && p.operation < 2,
+                                 16,
+                                 2,
+                                 0,
+                                 &pos);
+            ImGui::GetWindowDrawList()->AddText({pos.x + 32 + ImGui::GetStyle().ItemSpacing.x,
+                                                 pos.y + .5f * (row - ImGui::GetTextLineHeight())},
+                                                ImGui::GetColorU32(ImGuiCol_Text),
+                                                name.c_str());
+            ImGui::PopID();
+            if (chosen) {
                 tip = p.tip;
+                m_penPressureToStrength = p.pressureStrength;
+                m_penPressureToRadius = p.pressureRadius;
                 std::snprintf(nameBuf, 64, "%s", p.name.c_str());
                 if (scatter) {
                     m_scatterBrushRadius = p.radius;
@@ -115,7 +133,20 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         }
         ImGui::EndCombo();
     }
-    ImGui::InputText("Asset name", nameBuf, 64);
+    ImGui::SetItemTooltip("Brush preset. Select a tip or save your own under Pen and presets.");
+    brush::DrawTipControls(tip,
+                           !scatter && m_paintOp == 4,
+                           scatter ? m_scatterBrushRadius : m_paintRadius,
+                           !scatter,
+                           !scatter && m_paintOp < 2);
+    if (!ImGui::TreeNode("Pen and presets")) {
+        ImGui::PopID();
+        return;
+    }
+    ImGui::Checkbox("Pressure affects strength", &m_penPressureToStrength);
+    ImGui::Checkbox("Pressure affects radius", &m_penPressureToRadius);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##name", "Preset name", nameBuf, 64);
     if (scatter)
         ImGui::TextWrapped("Updates density, transform and spacing nodes.");
     if (ImGui::Button("Save brush preset")) {
@@ -127,6 +158,8 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         p.spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
         p.operation = scatter ? 0 : m_paintOp;
         p.tip = tip;
+        p.pressureStrength = m_penPressureToStrength;
+        p.pressureRadius = m_penPressureToRadius;
         if (scatter) {
             if (const auto* graph = m_placement.current()) {
                 for (const auto& [id, node] : graph->nodes) {
@@ -144,6 +177,7 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         Log(Save(p) ? "Saved brush preset asset: " + p.name
                     : "Brush preset save failed (check name and parameter ranges).");
     }
+    ImGui::TreePop();
     ImGui::PopID();
 }
 
@@ -204,15 +238,77 @@ void EditorApp::FinishDrag() {
     m_pending.cmd = EditCmd{};
 }
 
+void EditorApp::FinishMapStroke() {
+    if (!m_mapPainting)
+        return;
+    brush_trace::Span commit(&brush_trace::Sample::commit);
+    EndBrush(tour::brush::StrokeEnd::Commit);
+}
+
+void EditorApp::DrawPreviewSettings() {
+    auto& mode = m_viewports[0].viewMode;
+    if (ImGui::RadioButton("Lit", mode == ViewMode::Lit)) {
+        mode = ViewMode::Lit;
+        m_litView = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Unlit editing", mode == ViewMode::Unlit))
+        mode = ViewMode::Unlit;
+    if (ImGui::RadioButton("MatCap", mode == ViewMode::MatCap))
+        ModalViewMatCap();
+    if (mode == ViewMode::MatCap) {
+        ImGui::PushItemWidth(125.f);
+        int finish = int(m_matCap.finish);
+        if (ImGui::Combo("Finish", &finish, "Clay\0Silver\0Terracotta\0"))
+            m_matCap.finish = tour::TerrainMatCap::Finish(finish);
+        ImGui::SliderFloat("Light angle",
+                           &m_matCap.angle,
+                           -180.f,
+                           180.f,
+                           "%.0f deg",
+                           ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat(
+            "Relief", &m_matCap.relief, .5f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Exaggerate slopes in the preview. Heights stay unchanged.");
+        if (ImGui::SmallButton("Reset MatCap"))
+            m_matCap = {};
+        if (m_tool == Tool::Channels && m_ecotopes.showOverlay)
+            ImGui::TextDisabled("Channel overlay takes priority.");
+        ImGui::PopItemWidth();
+    }
+    ImGui::SeparatorText("Editing quality");
+    ImGui::Checkbox("Procedural detail", &m_unlitDetail);
+    ImGui::SetItemTooltip("Show streamed vegetation, surface scatter and water. Brush marks stay "
+                          "visible either way.");
+    ImGui::TextUnformatted("Render scale");
+    for (float scale : {.5f, .75f, 1.f}) {
+        if (scale > .5f)
+            ImGui::SameLine();
+        if (ImGui::RadioButton(scale == .5f    ? "50%"
+                               : scale == .75f ? "75%"
+                                               : "100%",
+                               m_unlitScale == scale))
+            m_unlitScale = scale;
+    }
+    ImGui::TextDisabled("Primary view. F1 restores light.");
+}
+
 // Editor world-map top view: world X is right, +Z is down. The base grid
 // uses the viewport grid at close range and metric divisions at world scale.
 void EditorApp::DrawWorldMapPanel() {
     const auto& stylus = m_input.pen();
     if (m_ecotopes.draw(ActiveCam().target,
                         stylus.inProximity ? stylus.pressure() : 1.f,
-                        m_penPressureToRadius,
-                        m_penPressureToStrength))
+                        true,
+                        true,
+                        m_landscape.directory,
+                        m_world && m_landscape.loaded() ? &m_world->terrainSource.hfield : nullptr,
+                        m_landscape.heightRevision)) {
+        FinishMapStroke();
         return;
+    }
+    m_mapSceneFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool landscape = m_world && m_landscape.loaded();
     std::vector<uint32_t> ids;
     if (m_world) {
         for (const auto& [id, g] : m_terrainGroups)
@@ -227,20 +323,31 @@ void EditorApp::DrawWorldMapPanel() {
         m_worldMapGroup = selected;
         m_map.view.scale = 0.f;
     }
-    if (!ids.empty() && !std::binary_search(ids.begin(), ids.end(), m_worldMapGroup)) {
-        m_worldMapGroup = ids.front();
-        m_map.view.scale = 0.f;
-    }
+    if (landscape)
+        ids.push_back(UINT32_MAX);
     const bool hasTerrain = !ids.empty();
     uint32_t group = hasTerrain ? m_worldMapGroup : UINT32_MAX;
+    if (hasTerrain && !std::binary_search(ids.begin(), ids.end(), group)) {
+        group = ids.front();
+        m_map.view.scale = 0.f;
+    }
     if (hasTerrain) {
-        if (ImGui::BeginCombo("Terrain group", std::to_string(group).c_str())) {
-            for (uint32_t id : ids)
-                if (ImGui::Selectable(std::to_string(id).c_str(), id == group))
-                    group = id;
-            ImGui::EndCombo();
+        const auto label = [&](uint32_t id) {
+            return id == UINT32_MAX ? m_landscape.name : std::to_string(id);
+        };
+        if (ids.size() > 1 || !landscape) {
+            if (ImGui::BeginCombo("Terrain group", label(group).c_str())) {
+                for (uint32_t id : ids)
+                    if (ImGui::Selectable(label(id).c_str(), id == group))
+                        group = id;
+                ImGui::EndCombo();
+            }
+        } else {
+            tour::worldmap::next(m_landscape.name.c_str());
+            ImGui::TextDisabled("%s", label(group).c_str());
         }
         if (group != m_worldMapGroup) {
+            FinishMapStroke();
             m_worldMapGroup = group;
             m_map.view.scale = 0.f;
             SetSelection(group);
@@ -250,16 +357,25 @@ void EditorApp::DrawWorldMapPanel() {
         m_map.view.scale = 0.f;
     }
 
-    const auto* data = hasTerrain ? &m_terrainGroups.at(group).data : nullptr;
+    const auto* field = landscape && group == UINT32_MAX ? &m_world->terrainSource.hfield : nullptr;
+    const auto* data = hasTerrain && !field ? &m_terrainGroups.at(group).data : nullptr;
     const auto* p = data ? &data->params : nullptr;
     const float cell = std::max(m_gridSize, 0.05f);
     const int extent = int(std::clamp<uint32_t>(m_gridExtent, 2, 512));
     const float gridRadius = float(extent) * cell;
     namespace wm = tour::worldmap;
-    const wm::Bounds bounds = p ? wm::Bounds{p->origin, p->origin + p->size}
-                                : wm::Bounds{glm::vec2(-gridRadius), glm::vec2(gridRadius)};
+    wm::Bounds bounds = p ? wm::Bounds{p->origin, p->origin + p->size}
+                          : wm::Bounds{glm::vec2(-gridRadius), glm::vec2(gridRadius)};
+    if (field) {
+        bounds.lo = {field->meta.originX, field->meta.originZ};
+        bounds.hi = bounds.lo + field->meta.worldSize;
+    }
     const auto height = [&](glm::vec2 at) -> std::optional<float> {
-        if (data && bounds.contains(at))
+        if (!bounds.contains(at))
+            return {};
+        if (field)
+            return smvk::terrain::SampleHeight(*field, at.x, at.y);
+        if (data)
             return data->heights.sampleHeight(at.x, at.y);
         return {};
     };
@@ -280,8 +396,10 @@ void EditorApp::DrawWorldMapPanel() {
         hasTerrain,
         true,
         [&] {
-            if (data)
+            if (hasTerrain)
                 ImGui::Checkbox("Terrain tiles", &m_map.tiles);
+            if (field && m_landscape.water)
+                ImGui::Checkbox("Water", &m_map.water);
             ImGui::Checkbox("Scene markers", &m_map.markers);
             wm::hint("Lights in gold, cameras in cyan, cubemaps in violet. Click to select.");
         },
@@ -292,22 +410,80 @@ void EditorApp::DrawWorldMapPanel() {
                 m_map.view.focus(wm::xz(camera.target));
             if (scene)
                 wm::zoneLocations(m_map, *scene, visible);
-        });
-    const bool sculpt = data && m_map.tool == wm::Tool::Sculpt;
-    if (sculpt) {
-        const char* names[] = {"Raise", "Lower", "Flatten", "Smooth", "Rake"};
-        ImGui::Combo("Brush", &m_paintOp, names, 5);
-        brush::DrawTipControls(m_terrainTip, m_paintOp == 4);
-        ImGui::DragFloat("Radius (m)", &m_paintRadius, 0.25f, 0.5f, 256.f);
-        ImGui::DragFloat("Strength", &m_paintStrength, 0.01f, 0.01f, 64.f);
+        },
+        field ? "Paint" : "Sculpt");
+    const bool paint = hasTerrain && m_map.tool == wm::Tool::Sculpt;
+    bool scatter = field && m_tool == Tool::Scatter;
+    if (paint) {
+        const char* names[] = {
+            "Raise", "Lower", "Flatten", "Smooth", "Rake", "Scatter", "Erase scatter"};
+        int op = scatter ? m_eraseScatter ? 6 : 5 : m_paintOp;
+        if (ImGui::Combo("Brush", &op, names, field ? 7 : 5)) {
+            FinishMapStroke();
+            scatter = op >= 5;
+            if (scatter)
+                m_eraseScatter = op == 6;
+            else
+                m_paintOp = op;
+            if (field)
+                ActivateTool(scatter ? Tool::Scatter : Tool::Sculpt);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Preset..."))
+            ImGui::OpenPopup("Map brush");
+        ImGui::SetNextWindowSizeConstraints({300, 0}, {360, 560});
+        if (ImGui::BeginPopup("Map brush")) {
+            DrawBrushPresetControls(scatter);
+            if (field && !scatter)
+                brush::SampleToggle(m_showSculptSamples);
+            ImGui::DragFloat("Spacing",
+                             scatter ? &m_scatterBrushSpacing : &m_paintStrokeSpacing,
+                             .01f,
+                             .05f,
+                             2.f,
+                             "%.2f radii",
+                             ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndPopup();
+        }
+        if (scatter) {
+            ImGui::DragFloat("Radius (m)", &m_scatterBrushRadius, .25f, .5f, 256.f);
+            ImGui::SliderFloat("Strength", &m_scatterBrushStrength, .01f, 1.f);
+        } else {
+            ImGui::DragFloat("Radius (m)", &m_paintRadius, .25f, .5f, 256.f);
+            ImGui::DragFloat("Strength", &m_paintStrength, .01f, .01f, 64.f);
+        }
     }
 
     wm::Canvas canvas{m_map};
-    if (!canvas.begin(bounds, eye))
+    if (!canvas.begin(bounds, eye)) {
+        FinishMapStroke();
         return;
+    }
     auto* draw = canvas.dl;
     float interval = 0;
-    if (data) {
+    if (field) {
+        wm::ReliefSource relief{};
+        relief.revision = m_landscape.heightRevision;
+        const auto& rect = m_landscape.mapHeights;
+        const float spacing = field->meta.hTileSize / float(field->meta.hRes);
+        // Include the bilinear footprint around the changed texel centers.
+        const wm::Bounds changed{bounds.lo + (glm::vec2(rect.x0, rect.z0) - 1.f) * spacing,
+                                 bounds.lo + (glm::vec2(rect.x1, rect.z1) + 1.f) * spacing};
+        interval = wm::relief(
+            canvas,
+            bounds,
+            field->meta.baseY,
+            field->meta.baseY + field->meta.range,
+            m_landscape.water,
+            [&](glm::vec2 at) { return smvk::terrain::SampleHeight(*field, at.x, at.y); },
+            [](glm::vec2, glm::vec3 color) { return color; },
+            nullptr,
+            &relief,
+            rect.empty() ? nullptr : &changed,
+            wm::ReliefChange::Height);
+        if (m_map.reliefKey && m_map.reliefKey->source.revision == relief.revision)
+            m_landscape.mapHeights = {};
+    } else if (data) {
         interval = wm::relief(
             canvas,
             bounds,
@@ -317,7 +493,22 @@ void EditorApp::DrawWorldMapPanel() {
             [&](glm::vec2 point) { return data->heights.sampleHeight(point.x, point.y); },
             [](glm::vec2, glm::vec3 color) { return color; });
     }
-    canvas.grid(cell, extent);
+    if (field)
+        canvas.grid();
+    else
+        canvas.grid(cell, extent);
+    if (field && m_map.tiles) {
+        const int n = int(std::round(field->meta.worldSize / field->meta.hTileSize));
+        for (int i = 0; i <= n; ++i) {
+            const float offset = i * field->meta.hTileSize;
+            draw->AddLine(canvas.project(bounds.lo + glm::vec2(offset, 0)),
+                          canvas.project({bounds.lo.x + offset, bounds.hi.y}),
+                          wm::gold);
+            draw->AddLine(canvas.project(bounds.lo + glm::vec2(0, offset)),
+                          canvas.project({bounds.hi.x, bounds.lo.y + offset}),
+                          wm::gold);
+        }
+    }
     if (data && m_map.tiles) {
         // Use the terrain's shared sample boundaries, including uneven splits.
         const float step = p->size / float(data->heights.width - 1);
@@ -390,23 +581,69 @@ void EditorApp::DrawWorldMapPanel() {
         penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
     const float mapStrengthScale =
         penOnMap && m_penPressureToStrength ? 0.05f + 0.95f * mapPressure : 1.0f;
-    if (canvas.hovered && sculpt && ground)
-        draw->AddCircle(wm::pixel(canvas.mouse),
-                        m_paintRadius * mapRadiusScale * m_map.view.scale,
-                        IM_COL32(141, 239, 157, 255),
-                        48,
-                        1.5f);
+    const float radius =
+        scatter ? BrushRadius(mapRadiusScale)
+        : field ? SceneTerrain::sculptRadius(field->meta, m_paintRadius * mapRadiusScale)
+                : m_paintRadius * mapRadiusScale;
+    const bool validDomain = !scatter || BrushOnLandscape();
+    if (paint && scatter && validDomain) {
+        if (m_placement.preview.dirty)
+            RefreshPlacementPreview();
+        const auto view = canvas.visible();
+        for (const auto& instance : m_placement.preview.accepted) {
+            const auto at = wm::xz(instance.p);
+            if (view.contains(at))
+                draw->AddCircleFilled(canvas.project(at), 1.8f, wm::gold, 6);
+        }
+    }
+    if (canvas.hovered && paint && ground && validDomain) {
+        const auto at = wm::pixel(canvas.mouse);
+        if (field && !scatter && m_showSculptSamples) {
+            brush::DrawSamples(
+                *draw,
+                *field,
+                {{cursor.x, *ground, cursor.y},
+                 radius,
+                 m_paintStrength * mapStrengthScale,
+                 m_paintOp,
+                 penOnMap && pen.eraser,
+                 m_landscape.flatten,
+                 m_terrainTip},
+                m_mapPainting ? m_paintLast : glm::vec2(-1e9f),
+                [&](glm::vec3 p) -> std::optional<ImVec2> { return canvas.project(wm::xz(p)); });
+        }
+        draw->AddCircle(at, radius * m_map.view.scale, wm::ink, 64, 3.f);
+        draw->AddCircle(at, radius * m_map.view.scale, scatter ? wm::mint : wm::paper, 64, 1.5f);
+    }
     char info[80]{};
-    if (bound)
+    if (paint && !validDomain)
+        std::snprintf(info, sizeof(info), "Bind the scatter graph to the scene terrain to paint.");
+    else if (bound)
         std::snprintf(info, sizeof(info), "Locked scene camera");
     else if (interval > 0)
         std::snprintf(info, sizeof(info), "Contours %g m", interval);
+    const bool released = m_mapPainting && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated();
     canvas.finish(eye, height, info);
-    if (data && ground && canvas.painting)
-        StampTerrainHit(
-            group, cursor, m_worldMapLastStamp, mapStrengthScale, mapRadiusScale, false);
-    else
-        m_worldMapLastStamp = glm::vec2(-1e9f);
+    if (paint && validDomain && ground && canvas.hovered && (canvas.painting || released) &&
+        !m_brushPressed && (m_mapPainting || ImGui::IsMouseClicked(0))) {
+        if (auto* sample = brush_trace::current) {
+            sample->tool = scatter ? "map-scatter" : "map-sculpt";
+            sample->action = released ? "release" : m_mapPainting ? "drag" : "press";
+        }
+        if (!m_mapPainting)
+            BeginBrush(scatter ? Tool::Scatter : Tool::Sculpt, group);
+        m_mapPainting = true;
+        brush_trace::Span dab(&brush_trace::Sample::dab);
+        m_interaction->apply(*this,
+                             {{cursor.x, *ground, cursor.y},
+                              mapStrengthScale,
+                              mapRadiusScale,
+                              penOnMap && pen.eraser});
+    } else if (m_mapPainting) {
+        m_interaction->gap(*this);
+    }
+    if (!ImGui::IsMouseDown(0) || !paint)
+        FinishMapStroke();
 }
 
 // ---- the live-view image lane (the offscreen scene RT) ----------
@@ -533,6 +770,15 @@ static void FitWorkspaceDocks(ImGuiID id, ImVec2 size, ImVec2 previous) {
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
+    // The pinned Vulkan backend waits for the graphics queue on every dirty
+    // font atlas upload. Pack the printable Latin label set together when the
+    // font size or DPI changes. Other scripts still load on demand.
+    if (auto* font = ImGui::GetFontBaked(); font && font->BakedId != m_labelFontId) {
+        for (ImWchar c = 0x20; c <= 0xff; ++c)
+            if (c < 0x7f || c >= 0xa0)
+                font->FindGlyphNoFallback(c);
+        m_labelFontId = font->BakedId;
+    }
     if (ImGui::BeginMainMenuBar()) {
         DrawMenuBar();
         ImGui::EndMainMenuBar();
@@ -843,6 +1089,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         // render rides the same pattern (dock it beside
         // Render/Material or tab it with them).
         m_worldMapVisible = false;
+        m_mapSceneFocused = false;
         if (m_showWorldMapPanel) {
             if (m_focusWorldMap || m_requestedPanel == "World Map")
                 ImGui::SetNextWindowFocus();
@@ -853,8 +1100,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 DrawWorldMapPanel();
             ImGui::End();
         }
-        if (!m_worldMapVisible || !m_showWorldMapPanel)
+        if (!m_worldMapVisible || !m_showWorldMapPanel) {
+            FinishMapStroke();
             m_ecotopes.deactivate();
+        }
         // Register dockable panels in a single place. Panel lifetime and
         // ImGui Begin/End ownership are managed by PanelRegistry.
         // NOTE (#155 merge): "Render Settings" is NOT a registry panel -
@@ -892,6 +1141,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                  [this] {
                      ImGui::MenuItem("Show Non-DAG", nullptr, &m_showNonDag);
                      ImGui::SetItemTooltip("Show image, material and editor camera rows.");
+                 },
+                 [this] {
+                     ImGui::InputTextWithHint(
+                         "##filter", "Search...", m_filterBuf, sizeof(m_filterBuf));
                  }},
                 {"Reference",
                  m_showReferencePanel,
@@ -1256,6 +1509,9 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         break;
     case PaletteAction::ViewLit:
         ModalViewLit();
+        break;
+    case PaletteAction::ViewMatCap:
+        ModalViewMatCap();
         break;
     case PaletteAction::ViewUnlit:
         ModalViewUnlit();
@@ -2002,8 +2258,15 @@ void EditorApp::DrawMenuBar() {
         // sky IBL, no bake). The latter two both ride the Lit frame;
         // the difference is the ambient source (SetAmbientMode All vs
         // SkyIbl, driven every frame with the debug views).
-        if (ImGui::MenuItem("Unlit (albedo)", "F2", ActiveViewMode() == ViewMode::Unlit))
-            ActiveViewMode() = ViewMode::Unlit;
+        if (ImGui::MenuItem("Unlit editing", "F2", ActiveViewMode() == ViewMode::Unlit))
+            ModalViewUnlit();
+        if (ImGui::MenuItem(
+                "Terrain MatCap", "Shift+F2", m_viewports[0].viewMode == ViewMode::MatCap))
+            ModalViewMatCap();
+        if (ImGui::BeginMenu("Viewport performance")) {
+            DrawPreviewSettings();
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem(
                 "Fully Lit (with GI)", "F1", ActiveViewMode() == ViewMode::Lit && m_litView == 0))
             ModalViewLit();
@@ -2498,6 +2761,22 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         }
     }
     const auto search = slots.search;
+    if (i == std::size(tools) && search.x - x >= 158.f) {
+        ImGui::SetCursorScreenPos({x + 12.f, y});
+        const auto mode = m_viewports[0].viewMode;
+        char label[80];
+        if (mode == ViewMode::Unlit || mode == ViewMode::MatCap)
+            std::snprintf(
+                label, sizeof(label), "%s   %.0f%%", ViewModeName(mode), m_unlitScale * 100.f);
+        else
+            std::snprintf(label, sizeof(label), "View   %s", ViewModeName(mode));
+        ImGui::SetNextItemWidth(138.f);
+        if (ImGui::BeginCombo("##preview", label, ImGuiComboFlags_HeightLargest)) {
+            DrawPreviewSettings();
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Primary viewport   F1 lit / F2 unlit editing");
+    }
     ImGui::SetCursorScreenPos({search.x, y});
     if (ImGui::InvisibleButton("##find_command", {search.w, 31}))
         m_commandPaletteRequest = true;

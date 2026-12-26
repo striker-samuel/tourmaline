@@ -27,8 +27,11 @@
 //   place.ui.open                              = 0|1
 // Node id allocation reuses freed ids (keeps files compact).
 
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -57,8 +60,7 @@ inline constexpr int kSceneTerrain = INT32_MAX;
 namespace detail {
 inline std::string FStr(float v) {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.6g", (double)v);
-    return buf;
+    return std::string(buf, std::to_chars(buf, std::end(buf), v).ptr);
 }
 inline float StrF(const std::string& s, float fb) {
     try {
@@ -143,6 +145,7 @@ std::vector<PinDef> NodeOutputs(NodeKind k);
 
 // ---- document -----------------------------------------------------------
 struct PNode {
+    bool operator==(const PNode&) const = default;
     uint32_t id = 0;
     NodeKind kind = NodeKind::Density;
     float pos[2] = {0, 0};      // canvas position
@@ -151,6 +154,7 @@ struct PNode {
     std::vector<std::string> s; // string params (uris, seed)
 };
 struct PLink {
+    bool operator==(const PLink&) const = default;
     uint32_t id = 0;
     uint32_t from = 0;   // node id
     std::string fromPin; // pin name ("out" for single-output nodes)
@@ -159,6 +163,7 @@ struct PLink {
 };
 
 struct GraphDoc {
+    bool operator==(const GraphDoc&) const = default;
     std::string name = "Scatter";
     std::map<uint32_t, PNode> nodes; // ordered: deterministic files
     std::map<uint32_t, PLink> links;
@@ -225,7 +230,7 @@ bool ValidateLoadedKnobs(PNode& node, std::string* repaired);
 bool ParseNode(const std::string& val, PNode& out, std::string* repaired = nullptr);
 std::string SerializeLink(const PLink& l);
 bool ParseLink(const std::string& val, PLink& out);
-std::string SerializeGraph(const GraphDoc& doc); // multi-line (undo snapshots)
+std::string SerializeGraph(const GraphDoc& doc); // multi-line graph serialization
 bool ParseGraph(const std::string& text, GraphDoc& out);
 
 // ---- compiler ------------------------------------------------------------
@@ -259,6 +264,7 @@ struct PreviewPoint {
     uint32_t proto = 0;
     uint32_t candidate = 0; // candidateIndex (recomputes the StableID)
     tour::StableID id;
+    tour::TileID tile{}; // scene-terrain preview domain used by the graph trace
 };
 // Sparse, deterministic world-space brush stamps for per-graph scatter masks.
 struct PaintStamp {
@@ -266,7 +272,60 @@ struct PaintStamp {
     float radius = 8.0f, opacity = 0.5f;
     bool erase = false;
     tour::brush::Tip tip;
+    bool operator==(const PaintStamp&) const = default;
 };
+struct ScatterMask {
+    tour::EcotopeMaskData mask;
+    // Returns the number of stamps rasterized on this update.
+    size_t update(const std::vector<PaintStamp>& stamps, glm::vec2 origin, glm::vec2 extent);
+
+  private:
+    std::vector<PaintStamp> applied;
+};
+// Source terrain edits are sparse. A growing rectangle would change every
+// random sample and dilute the existing density whenever a distant dab lands.
+struct SceneScatterPreview {
+    using Key = std::pair<int, int>;
+    static constexpr float CellSize = 128.f;
+    static constexpr size_t MaxCells = 16;
+    static Key key(glm::vec2 p) {
+        return {int(std::floor(p.x / CellSize)), int(std::floor(p.y / CellSize))};
+    }
+    struct Cell {
+        tour::HeightfieldData field;
+        ScatterMask paint;
+        std::vector<tour::RenderInstance> points;
+        std::vector<tour::StableID> ids;
+        std::vector<PreviewPoint> rejected;
+        tour::HeightfieldDomain domain() const {
+            return {&field, paint.mask.origin, paint.mask.origin + paint.mask.spacing * 255.f};
+        }
+    };
+    std::map<Key, Cell> cells;
+    Key focus{};
+    bool limited = false;
+    size_t rebuilt = 0;
+    bool update(const smvk::terrain::TerrainHField& world,
+                const std::vector<PaintStamp>& stamps,
+                glm::vec2 center,
+                const GraphDoc& graph,
+                tour::PlacementSystem::LayerBinding layer,
+                bool showRejected,
+                std::vector<PreviewPoint>& accepted,
+                std::vector<PreviewPoint>& rejected);
+
+  private:
+    // Keep references by index, never pointers into the growing live stroke.
+    std::vector<PaintStamp> indexed;
+    std::map<Key, std::vector<size_t>> bins;
+    glm::vec2 indexedOrigin{};
+    float indexedSize{};
+    std::optional<GraphDoc> previousGraph;
+    uint64_t previousSeed{};
+    uint32_t previousCount{};
+    bool previousRejected{};
+};
+
 struct PreviewCache {
     bool dirty = true;
     bool ok = false;
@@ -279,8 +338,10 @@ struct PreviewCache {
     tour::PlacementMeshData mesh;
     tour::PlacementPointCloudData pointCloud; // resolved world points
     tour::HeightfieldData terrainField;       // generated analytic terrain
-    tour::EcotopeMaskData paintMask;          // persistent while preview layer is registered
-    tour::HeightfieldDomain terrainDom;       // points at terrainField
+    SceneScatterPreview scatter;
+    bool useScatterCells = false;
+    ScatterMask paint;                  // persistent while preview layer is registered
+    tour::HeightfieldDomain terrainDom; // points at terrainField
     tour::DomainKind domainKind = tour::DomainKind::Grid;
     std::vector<PreviewPoint> accepted; // sorted (system order)
     std::vector<PreviewPoint> rejected; // capped sample
@@ -307,16 +368,40 @@ struct EditorDoc {
     int linkFrom = -1;       // link-drag source node (or -1)
     std::string linkFromPin; // link-drag source pin
     float pan[2] = {0, 0};
-    // undo: full-doc snapshots (cap 50)
-    std::vector<std::string> undoStack;
+    // History stays typed. Only persistence needs text. Neighboring
+    // snapshots share unchanged blocks of stamps and immutable brush alphas.
+    struct Snapshot {
+        using Block = std::vector<PaintStamp>;
+        std::map<uint64_t, GraphDoc> graphs;
+        std::map<uint64_t, std::vector<std::shared_ptr<const Block>>> paint;
+        uint64_t active, nextGraph;
+        bool operator==(const Snapshot&) const = default;
+    };
+    std::vector<Snapshot> undoStack;
     int undoPos = -1;
     void pushUndo();
+    // Pending stamps participate in live preview. Only release commits
+    // history, so cancelling a drag preserves both undo and redo branches.
+    bool appendPaint(PaintStamp stamp);
+    bool finishPaint(bool cancel);
     bool undo();
     bool redo();
     GraphDoc* current();
     const GraphDoc* current() const;
     uint64_t addGraph(const std::string& name);
     PreviewCache preview;
+    bool painting() const {
+        return stroke.has_value();
+    }
+
+  private:
+    struct Stroke {
+        uint64_t graph;
+        size_t first;
+    };
+    std::optional<Stroke> stroke;
+    Snapshot capture() const;
+    void restore(const Snapshot& snapshot);
 };
 
 } // namespace editor::placement

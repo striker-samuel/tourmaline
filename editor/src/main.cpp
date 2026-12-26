@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include <optional>
+#include <string_view>
 
 #include <Engine/Memory/memory.h>
 #include <Engine/Rendergraph/dlss.h>        // DlssSetStartupEnabled (Streamline never loads here)
@@ -9,6 +11,7 @@
 #include <Engine/Utils/shader_library.h>    // the engine shader mount (before the Live view)
 #include <Engine/debug_log.h>               // SetTraceEnabled (mute engine dashboards)
 
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,10 +33,49 @@
 // ---------------------------------------------------------------------------
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_video.h>
 #include <dbghelp.h>
+#include <shobjidl.h>
 #include <windows.h>
 
 namespace {
+
+// The launcher supplies the desktop's identity. Never switch desktops or
+// move another process's window. Fail closed if the target has gone away.
+bool PlaceOnDesktop(SDL_Window* window, const GUID& target) {
+    auto hwnd = static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    if (!hwnd)
+        return false;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init) && init != RPC_E_CHANGED_MODE)
+        return false;
+    IVirtualDesktopManager* manager = nullptr;
+    HRESULT result =
+        CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&manager));
+    if (SUCCEEDED(result)) {
+        result = manager->MoveWindowToDesktop(hwnd, target);
+        GUID actual{};
+        if (SUCCEEDED(result))
+            result = manager->GetWindowDesktopId(hwnd, &actual);
+        if (SUCCEEDED(result) && actual != target)
+            result = E_FAIL;
+        manager->Release();
+    }
+    if (SUCCEEDED(init))
+        CoUninitialize();
+    if (FAILED(result)) {
+        std::fprintf(stderr,
+                     "[Editor] Cannot open on requested desktop (0x%08lx)\n",
+                     static_cast<unsigned long>(result));
+        return false;
+    }
+    std::cerr << "[Editor] Verified virtual desktop before show\n";
+    SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+    return true;
+}
 
 FILE* g_crashLog = nullptr;
 
@@ -325,21 +367,26 @@ void InstallCrashHandler() {
 namespace {
 
 void PrintUsage(const char* prog) {
-    std::cout << "Usage: " << (prog ? prog : "Editor")
-              << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
-                 " [--content-dir <dir>] [--strict]\n"
-              << "  --project is REQUIRED: the editor never picks a project\n"
-              << "  itself — EditorLauncher.exe owns selection (recents +\n"
-              << "  New/Browse) and spawns this exe with --project.\n"
-              << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
-              << "  as the open dialog: .tour replays the authored scene,\n"
-              << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
-              << "  content and the editor is the importer). Cooked paks run\n"
-              << "  in the App (the editor is the WYSIWYG authoring tool;\n"
-              << "  pak opens are refused).\n"
-              << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
-              << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
-              << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
+    std::cout
+        << "Usage: " << (prog ? prog : "Editor")
+        << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
+           " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]\n"
+        << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
+        << "  --unlit starts the primary viewport in fast editing mode (F2).\n"
+        << "  --display selects a connected display by number, starting at 1.\n"
+        << "  --fullscreen fills that display at its current resolution.\n"
+        << "  --project is REQUIRED: the editor never picks a project\n"
+        << "  itself — EditorLauncher.exe owns selection (recents +\n"
+        << "  New/Browse) and spawns this exe with --project.\n"
+        << "  --scene opens any SOURCE scene at boot (the same dispatch\n"
+        << "  as the open dialog: .tour replays the authored scene,\n"
+        << "  .gltf/.glb runs the import funnel — glTF is import-only\n"
+        << "  content and the editor is the importer). Cooked paks run\n"
+        << "  in the App (the editor is the WYSIWYG authoring tool;\n"
+        << "  pak opens are refused).\n"
+        << "  --strict: resource-pool exhaustion ABORTS with a fatal\n"
+        << "  diagnostic instead of degrading silently (dev/diagnosis;\n"
+        << "  same as TOURMALINE_STRICT=1 — see AGENTS.md).\n";
 }
 
 } // namespace
@@ -403,6 +450,9 @@ int main(int argc, const char* argv[]) {
     const char* outPak = nullptr;
     const char* projectDir = nullptr;
     bool strict = false;
+    bool fullscreen = false, unlit = false;
+    std::optional<tour::TerrainMatCap::Finish> matCap;
+    uint32_t display = 0;
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         // --scene: the GENERIC source-scene open (any .tour or
@@ -429,6 +479,33 @@ int main(int argc, const char* argv[]) {
             outPak = argv[++i];
         } else if (std::strncmp(a, "--out-pak=", 10) == 0) {
             outPak = a + 10;
+        } else if (std::strcmp(a, "--unlit") == 0) {
+            unlit = true;
+            matCap.reset();
+        } else if (std::strcmp(a, "--matcap") == 0 || std::strncmp(a, "--matcap=", 9) == 0) {
+            using Finish = tour::TerrainMatCap::Finish;
+            const std::string_view choice = a[8] ? a + 9 : "clay";
+            if (choice == "clay")
+                matCap = Finish::Clay;
+            else if (choice == "silver")
+                matCap = Finish::Silver;
+            else if (choice == "terracotta")
+                matCap = Finish::Terracotta;
+            else {
+                std::cerr << "Expected clay, silver or terracotta for --matcap.\n";
+                return EXIT_FAILURE;
+            }
+            unlit = false;
+        } else if (std::strcmp(a, "--fullscreen") == 0) {
+            fullscreen = true;
+        } else if (std::strcmp(a, "--display") == 0 || std::strncmp(a, "--display=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const char* end = value + std::strlen(value);
+            const auto [last, error] = std::from_chars(value, end, display);
+            if (error != std::errc{} || last != end || !display) {
+                std::cerr << "--display requires a positive display number.\n";
+                return EXIT_FAILURE;
+            }
         } else if (std::strcmp(a, "--strict") == 0) {
             // STRICT RESOURCES (see AGENTS.md): resource-pool exhaustion
             // aborts with a fatal diagnostic instead of degrading
@@ -499,6 +576,24 @@ int main(int argc, const char* argv[]) {
     }
 
     editor::EditorApp app;
+    if (unlit || matCap)
+        app.StartEditingView(matCap);
+    app.SetFullscreen(fullscreen);
+    app.SetStartupDisplay(display);
+    if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {
+        std::cerr << "Brush replay requires 1..1000 cycles and TOURMALINE_EDITOR_PREFS_DIR.\n";
+        return EXIT_FAILURE;
+    }
+#ifdef _WIN32
+    if (const wchar_t* desktop = _wgetenv(L"TOURMALINE_EDITOR_DESKTOP_GUID"); desktop && *desktop) {
+        GUID target{};
+        if (FAILED(IIDFromString(desktop, &target)) || target == GUID_NULL) {
+            std::cerr << "Invalid TOURMALINE_EDITOR_DESKTOP_GUID.\n";
+            return EXIT_FAILURE;
+        }
+        app.SetWindowPlacement([target](SDL_Window* w) { return PlaceOnDesktop(w, target); });
+    }
+#endif
     // The REQUIRED project (checked above): the launcher's pick. Opens at
     // Initialize (replacing the old prefs auto-reopen + the modal).
     app.SetBootProject(projectDir, run);
@@ -516,7 +611,7 @@ int main(int argc, const char* argv[]) {
     if (outPak)
         app.SetOutPak(outPak);
     try {
-        if (!app.Run())
+        if (!app.Run() || !app.BrushReplaySucceeded())
             return EXIT_FAILURE;
     } catch (const std::exception& e) {
         std::cerr << "\nERROR: " << e.what() << std::endl;

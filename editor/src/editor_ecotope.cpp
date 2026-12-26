@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_ecotope.h"
+#include "../../tools/pak_cooker/ecotope_collections.h"
 #include "../../tools/pak_cooker/terrain_channels.h"
+#include <Engine/App/world.h>
+#include <Engine/Graph/world_effects.h>
 
 #include <algorithm>
 #include <bit>
@@ -31,6 +34,26 @@ std::vector<uint8_t> readFile(const fs::path& path) {
     if (!in.seekg(0).read(reinterpret_cast<char*>(data.data()), std::streamsize(n)))
         throw std::runtime_error("Cannot read " + path.filename().string());
     return data;
+}
+
+// Exact conflict and write verification without allocating a second copy
+// of the island's compressed paint on every density-only save.
+bool matchesFile(const fs::path& path, std::span<const uint8_t> data) {
+    if (data.empty())
+        return !fs::exists(path);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in || in.tellg() != std::streamoff(data.size()))
+        return false;
+    in.seekg(0);
+    std::array<uint8_t, 65536> chunk;
+    while (!data.empty()) {
+        const auto n = std::min(data.size(), chunk.size());
+        if (!in.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(n)) ||
+            std::memcmp(chunk.data(), data.data(), n))
+            return false;
+        data = data.subspan(n);
+    }
+    return true;
 }
 
 uint64_t fingerprint(const std::vector<uint8_t>& data) {
@@ -62,11 +85,19 @@ std::vector<Pixel> decode(const fs::path& path, int size, uint64_t* hash = nullp
 glm::vec4 weights(Pixel p) {
     return glm::vec4(p) / 255.f;
 }
-} // namespace
 
-void LoadTerrainSource(const fs::path& directory,
-                       smvk::terrain::TerrainHField& field,
-                       std::vector<std::vector<uint8_t>>& masks) {
+struct PlacementSource {
+    tour::worldchannels::EcotopeCollections collections;
+    std::vector<EcotopeTable::Tile> paint;
+    tour::worldchannels::EcotopePaint index;
+    EcotopeTable table;
+};
+
+void loadTiles(const fs::path& directory,
+               smvk::terrain::TerrainHField& field,
+               std::vector<std::vector<uint8_t>>& masks,
+               PlacementSource& source,
+               bool preview) {
     namespace t = smvk::terrain;
     const auto text = readFile(directory / "terrain.meta");
     std::string err;
@@ -76,16 +107,27 @@ void LoadTerrainSource(const fs::path& directory,
     const auto n = t::TilesPerAxis(m), blocks = t::BlocksPerAxis(m);
     if (blocks > 48 || n > 8 || !std::isfinite(m.baseY + m.range))
         throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
-    std::vector<EcotopeTable::Tile> paint(blocks * blocks);
-    EcotopeTable table;
-    if (const auto data = EcotopeTable::Read(directory); !data.empty())
+    auto& paint = source.paint;
+    auto& table = source.table;
+    paint.resize(blocks * blocks);
+    if (const auto data = EcotopeTable::Read(directory); !data.empty()) {
         table = EcotopeTable::Decode(
             data, blocks, side, [&](unsigned i, auto t) { paint[i] = std::move(t); });
+        if (preview)
+            source.index.Load(data, blocks, side);
+    }
+    auto& tiles = source.collections.tiles;
+    if (preview && fs::exists(directory / "ecotopes.placement"))
+        tiles.resize(blocks * blocks);
     const auto read = [&](std::string name, int size, bool height, unsigned tileId = 0) {
         auto pixels = decode(directory / (name + ".png"), size);
-        if (!height)
-            table.Apply({reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(Pixel)},
-                        paint[tileId]);
+        if (!height) {
+            std::span<uint8_t> rgba{reinterpret_cast<uint8_t*>(pixels.data()),
+                                    pixels.size() * sizeof(Pixel)};
+            if (!tiles.empty())
+                tiles[tileId].rows = terraincook::ContributingRows(rgba, paint[tileId], table);
+            table.Apply(rgba, paint[tileId]);
+        }
         const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(pixels.data()),
                                              pixels.size() * sizeof(Pixel));
         if (!height)
@@ -100,6 +142,69 @@ void LoadTerrainSource(const fs::path& directory,
     masks.resize(blocks * blocks);
     for (unsigned i = 0; i < blocks * blocks; ++i)
         masks[i] = read(t::STileName(i % blocks, i / blocks), side, false, i);
+}
+
+} // namespace
+
+void LoadTerrainSource(const fs::path& directory,
+                       smvk::terrain::TerrainHField& field,
+                       std::vector<std::vector<uint8_t>>& masks) {
+    PlacementSource source;
+    loadTiles(directory, field, masks, source, false);
+}
+
+std::shared_ptr<PlacementPreview> LoadTerrainPreview(
+    const fs::path& directory,
+    tour::TerrainSource& source,
+    const std::vector<const tour::WorldPage*>& pages,
+    std::string& placementError,
+    const fs::path& contentDir) {
+    placementError.clear();
+    PlacementSource data;
+    loadTiles(directory, source.hfield, source.masks, data, true);
+    source.ecotopes = std::move(data.table);
+    source.ecotopePaint = std::move(data.index);
+    source.ecotopeCollections.reset();
+    if (data.collections.tiles.empty())
+        return {};
+    try {
+        auto placement = std::make_shared<PlacementPreview>();
+        placement->plan = std::make_shared<terraincook::PlacementPlan>();
+        const auto text = readFile(directory / "ecotopes.placement");
+        terraincook::BuildEcotopeCollections(data.collections,
+                                             std::string(text.begin(), text.end()),
+                                             source.hfield.meta,
+                                             source.ecotopes.rows.size(),
+                                             pages,
+                                             data.paint,
+                                             (contentDir / "").generic_string(),
+                                             placement->plan.get());
+        placement->collections =
+            std::make_shared<tour::worldchannels::EcotopeCollections>(std::move(data.collections));
+        source.ecotopeCollections = placement->collections;
+        return placement;
+    } catch (const std::exception& e) {
+        placementError = e.what();
+        return {};
+    }
+}
+
+void LoadTerrainEffects(const fs::path& directory,
+                        tour::TerrainSource& source,
+                        tour::worldchannels::WorldChannels& channels,
+                        const std::function<fs::path(const std::string&)>& resolve) {
+    const auto path = directory / "world.effects";
+    if (!fs::exists(path))
+        return;
+    const auto text = readFile(path);
+    auto effects = std::make_shared<tour::WorldEffects>(
+        tour::WorldEffects::Read(nlohmann::json::parse(text), [&](const std::string& guid) {
+            return tour::ProceduralGraph::Load(resolve(guid));
+        }));
+    auto meta = source.hfield.meta;
+    effects->BindTerrain(meta, channels);
+    source.hfield.meta.palette = std::move(meta.palette);
+    source.effects = std::move(effects);
 }
 
 fs::path Document::mask(int id) const {
@@ -139,8 +244,8 @@ void Document::load(const fs::path& directory) {
                 }
         }
     tiles.resize(blocks * blocks);
-    const auto data = EcotopeTable::Read(root);
-    ecotopeFingerprint = fingerprint(data);
+    savedEcotopeBytes = EcotopeTable::Read(root);
+    const auto& data = savedEcotopeBytes;
     if (!data.empty())
         ecotopes = EcotopeTable::Decode(data, blocks, side, [&](unsigned i, auto t) {
             auto& live = tiles[i].live;
@@ -166,9 +271,15 @@ void Document::save() {
     if (!resolution.Valid())
         throw std::runtime_error("Invalid world resolution");
     std::vector<int> dirty;
+    std::vector<uint8_t> paintEdits(tiles.size());
+    bool savePaint = ecotopes != savedTable;
     for (int i = 0; i < int(tiles.size()); ++i) {
         const auto& t = tiles[i];
-        if (t.saved != t.live.revision) {
+        if (t.dirty()) {
+            if (t.savedPaint != t.live.paintRevision) {
+                paintEdits[i] = 1;
+                savePaint = true;
+            }
             if (fingerprint(readFile(mask(i))) != t.fingerprint)
                 throw std::runtime_error("Modified outside the editor: " +
                                          mask(i).filename().string());
@@ -177,7 +288,7 @@ void Document::save() {
     }
     if (!ecotopes.Valid())
         throw std::runtime_error("Invalid ecotope palette");
-    if (fingerprint(EcotopeTable::Read(root)) != ecotopeFingerprint)
+    if (!matchesFile(root / EcotopeTable::File, savedEcotopeBytes))
         throw std::runtime_error("Modified outside the editor: ecotopes.bin");
     if (resolution != meta.resolution || palette != meta.palette) {
         // Retain comments, source dimensions, spacing and line endings.
@@ -239,13 +350,13 @@ void Document::save() {
             throw;
         }
     }
-    if (ecotopes != savedTable ||
-        (!dirty.empty() && (fs::exists(root / EcotopeTable::File) ||
-                            std::any_of(tiles.begin(), tiles.end(), [](auto& t) {
-                                return !t.live.paint.empty();
-                            })))) {
-        const auto data = ecotopes.Encode(
-            blocks, side, [&](unsigned i) -> const auto& { return tiles[i].live.paint; });
+    if (savePaint) {
+        auto data = ecotopes.Encode(
+            blocks,
+            side,
+            [&](unsigned i) -> const auto& { return tiles[i].live.paint; },
+            savedEcotopeBytes,
+            paintEdits);
         const auto path = root / EcotopeTable::File;
         auto tmp = path;
         tmp += ".painting";
@@ -255,21 +366,13 @@ void Document::save() {
             std::ofstream out(tmp, std::ios::binary);
             out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
             out.close();
-            std::ifstream verify(tmp, std::ios::binary | std::ios::ate);
-            if (!out || verify.tellg() != std::streamoff(data.size()))
-                throw std::runtime_error("Cannot write ecotopes.bin");
-            std::array<uint8_t, 65536> chunk;
-            verify.seekg(0);
-            for (size_t offset = 0; offset < data.size(); offset += chunk.size()) {
-                const auto n = std::min(data.size() - offset, chunk.size());
-                if (!verify.read(reinterpret_cast<char*>(chunk.data()), std::streamsize(n)) ||
-                    !std::equal(chunk.begin(), chunk.begin() + n, data.begin() + offset))
-                    throw std::runtime_error("Cannot verify ecotopes.bin");
-            }
-            verify.close();
+            if (!out || !matchesFile(tmp, data))
+                throw std::runtime_error("Cannot verify ecotopes.bin");
             fs::rename(tmp, path);
-            ecotopeFingerprint = fingerprint(data);
+            savedEcotopeBytes = std::move(data);
             savedTable = ecotopes;
+            for (auto& t : tiles)
+                t.savedPaint = t.live.paintRevision;
         } catch (...) {
             std::error_code ec;
             fs::remove(tmp, ec);
@@ -359,8 +462,16 @@ Pixel Document::sample(glm::vec2 p) const {
 size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
                          const tour::worldchannels::ResolutionProfile& profile,
                          std::vector<uint64_t>& revisions,
-                         std::vector<uint32_t>& changed) const {
+                         std::vector<uint32_t>& changed,
+                         PlacementPreview* placement) const {
     changed.clear();
+    if (placement) {
+        placement->changedStands.clear();
+        placement->membershipChanged = false;
+        if (!placement->collections || !placement->plan ||
+            placement->collections->tiles.size() != tiles.size())
+            placement = nullptr;
+    }
     if (tiles.size() != masks.size() || !profile.Valid())
         return 0;
     // A freshly opened scene already contains the last saved masks. A
@@ -377,6 +488,26 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
             continue;
         const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
         std::span<const uint8_t> pixels(rgba, tile.pixels.size() * sizeof(Pixel));
+        // The renderer reads the same collection object during placement
+        // harvest. All jobs join before this pre-frame publication point.
+        if (placement) {
+            auto& c = *placement->collections;
+            auto& dst = c.tiles[i];
+            const auto& plan = *placement->plan;
+            const auto rows = terraincook::ContributingRows(pixels, tile.paint, ecotopes);
+            if (dst.rows != rows) {
+                auto oldAssets = std::move(dst.assets);
+                plan.Rebuild(c, uint32_t(i), rows);
+                placement->membershipChanged |= oldAssets != dst.assets;
+            }
+            if (plan.mixtures.active) {
+                std::vector<uint32_t> previous;
+                previous.swap(dst.stands);
+                plan.mixtures.Bake(dst, tile.paint);
+                if (previous != dst.stands)
+                    placement->changedStands.push_back(uint32_t(i));
+            }
+        }
         std::vector<uint8_t> resolved;
         if (!tile.paint.empty()) {
             resolved.assign(pixels.begin(), pixels.end());
@@ -391,11 +522,14 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
 }
 
 size_t Document::dirtyCount() const {
-    return std::count_if(
-        tiles.begin(), tiles.end(), [](const Source& t) { return t.live.revision != t.saved; });
+    return std::count_if(tiles.begin(), tiles.end(), [](const Source& t) { return t.dirty(); });
 }
 
 void Document::exchange(Edit& change) {
+    // Undo restores older tile revisions. The map cache needs an independent
+    // monotonic change signal even when a gesture is cancelled.
+    if (!change.empty())
+        ++serial;
     for (auto& [id, buffer] : change)
         std::swap(tiles[id].live, buffer);
 }
@@ -444,12 +578,14 @@ void Document::redo() {
     }
 }
 
-void Document::stroke(glm::vec2 p, const Brush& b) {
+void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainHField* surface) {
     // Keep a distance remainder across mouse events. Idle frames must not
     // accumulate opacity and a fast mouse must not skip the tile seam.
     const float step = std::max(pitch() * .5f, b.radius * std::clamp(b.spacing, .05f, .9f));
     if (!anchor) {
-        dab(p, b);
+        if (!program.bind(b.channels, ecotopes, b.mode == Mode::Paint))
+            return;
+        dab(p, b, surface);
         toNext = step;
     } else {
         const auto d = p - *anchor;
@@ -459,27 +595,27 @@ void Document::stroke(glm::vec2 p, const Brush& b) {
             Brush oriented = b;
             oriented.tip = b.tip.oriented(d.x, d.y);
             for (; toNext <= distance; toNext += step)
-                dab(*anchor + (toNext / distance) * d, oriented);
+                dab(*anchor + (toNext / distance) * d, oriented, surface);
             toNext -= distance;
         }
     }
     anchor = p;
 }
 
-void Document::dab(glm::vec2 center, const Brush& b) {
+void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::TerrainHField* surface) {
     const tour::brush::TipSampler sampler(b.tip);
-    const auto& c = b.channels;
-    if (!c.valid() ||
-        (b.mode == Mode::Paint && c.ecotope > 0 &&
-         (c.first >= int(ecotopes.rows.size()) || c.second >= int(ecotopes.rows.size()))))
-        return;
+    const auto& c = program.properties;
     const float radius = std::max(pitch(), b.radius);
     const int last = blocks * side - 1;
     const auto box = [&](glm::vec2 p) {
         return glm::ivec2(glm::clamp((p - origin()) / pitch(), 0.f, float(last)));
     };
     const auto lo = box(center - radius), hi = box(center + radius);
-    const float h = meta.hTileSize / hSide;
+    const auto sampleHeight = [&](glm::vec2 xz) {
+        return surface ? smvk::terrain::SampleHeight(*surface, xz.x, xz.y) : elevation(xz);
+    };
+    const float h = surface ? surface->meta.hTileSize / surface->meta.hRes : meta.hTileSize / hSide;
+    const float datum = b.tip.depth > 0 ? sampleHeight(center) : 0;
     const float rise = 2 * h * std::tan(glm::radians(std::min(b.slope, 89.99f)));
     struct Change {
         int x, z;
@@ -502,7 +638,8 @@ void Document::dab(glm::vec2 center, const Brush& b) {
             t.live.revision = revision;
         }
         t.live.pixels[index(x, z)] = value;
-        if (!t.live.paint.empty() || paint.Total()) {
+        if (t.live.mix(index(x, z)) != paint) {
+            t.live.paintRevision = revision;
             if (t.live.paint.empty())
                 t.live.paint.resize(side * side);
             t.live.paint[index(x, z)] = paint;
@@ -523,20 +660,40 @@ void Document::dab(glm::vec2 center, const Brush& b) {
             const float distance = glm::distance(p, center) / radius;
             if (distance >= 1.f)
                 continue;
-            if (b.filterHeight) {
-                const float y = elevation(p);
-                if (y < b.low || y > b.high)
+            float mask = 1;
+            if (b.filterHeight || b.tip.depth > 0) {
+                const float y = sampleHeight(p);
+                if (b.filterHeight && (y < b.low || y > b.high))
                     continue;
+                mask = sampler.depthMask(y - datum);
             }
+            const auto local = (p - center) / radius;
+            const float radial = b.hardness >= 1 ? 0.f : (distance - b.hardness) / (1 - b.hardness);
+            const float amount = glm::clamp(
+                b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y), 0.f, 1.f);
+            if (amount <= 0)
+                continue;
             if (b.filterSlope && b.slope < 90) {
-                const float dx = elevation(p + glm::vec2(h, 0)) - elevation(p - glm::vec2(h, 0));
-                const float dz = elevation(p + glm::vec2(0, h)) - elevation(p - glm::vec2(0, h));
+                const float dx =
+                    sampleHeight(p + glm::vec2(h, 0)) - sampleHeight(p - glm::vec2(h, 0));
+                const float dz =
+                    sampleHeight(p + glm::vec2(0, h)) - sampleHeight(p - glm::vec2(0, h));
                 if (dx * dx + dz * dz > rise * rise)
                     continue;
             }
             glm::vec4 target = weights(pixel);
-            target.g = c.densityTarget;
-            target.a = c.coverageTarget;
+            if (b.mode == Mode::Paint) {
+                // Saturate before applying flow. An invalid custom result
+                // leaves that lane untouched, including under mixed presets.
+                auto apply = [](tour::brush::ScalarOperation op, float old, float value) {
+                    const float result = op(old, value);
+                    return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
+                };
+                if (c.density > 0)
+                    target.g = apply(program.density, target.g, c.densityTarget);
+                if (c.coverage > 0)
+                    target.a = apply(program.coverage, target.a, c.coverageTarget);
+            }
             EcotopeTable::Weights goal;
             if (b.mode == Mode::Restore) {
                 const auto& original = tiles[tile(x, z)].original;
@@ -566,29 +723,8 @@ void Document::dab(glm::vec2 center, const Brush& b) {
                     for (auto& weight : goal.w)
                         weight /= n;
             } else if (c.ecotope > 0) {
-                if (c.first >= 0) {
-                    const float second = c.second >= 0 ? c.blend : 0.f;
-                    goal.w[c.first] = 255.f * (1 - second);
-                    if (c.second >= 0)
-                        goal.w[c.second] += 255.f * second;
-                } else {
-                    // Legacy source-channel paint (meadow/heath/wetland are
-                    // the base/red/blue source masks). Route through the
-                    // world's foundation bindings; an unbound source paints
-                    // no biome (never invent a row index).
-                    if (ecotopes.foundation[0] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[0]] += 255.f * c.meadow;
-                    if (ecotopes.foundation[1] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[1]] += 255.f * c.heath;
-                    if (ecotopes.foundation[2] != EcotopeTable::Unbound)
-                        goal.w[ecotopes.foundation[2]] += 255.f * c.wetland;
-                }
+                goal = program.destination(paint, ecotopes.rows.size());
             }
-            const float falloff =
-                b.hardness >= 1 ? 1.f : 1.f - glm::smoothstep(b.hardness, 1.f, distance);
-            const auto local = (p - center) / radius;
-            const float amount =
-                glm::clamp(b.flow * falloff * sampler.weight(local.x, local.y), 0.f, 1.f);
             const auto strength = glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;
             auto mix = glm::mix(weights(pixel), target, strength);
             Pixel out = pixel;

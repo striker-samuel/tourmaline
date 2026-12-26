@@ -512,11 +512,33 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
 
 ### 7.6 UI layout (docks)
 
-Menu bar (gem mark) → tool topbar tabs (Select/Transform/Terrain/Placement/Modes) →
-left Outliner (Scene/VFS tabs) + right Inspector (node/World/material/env/givolume/cubemap/
-overrides) + bottom dock (Overrides/Console) → central viewport(s) + viewport overlay
-(mode legend, Play bar, recovery/save/cook/terrain dialogs). Panels are siblings —
-never overlap the rendered view; splitters resize (`m_outlinerW/inspectorW/bottomDockH`).
+The [docking guide](editor_docking.md) describes the default workspace.
+The Outliner opens with search and the settings gear on one row. Use
+**Show Non-DAG** in the gear menu for images, materials and editor cameras.
+
+The Outliner displays bare node names in the `globals:` namespace, such as
+`globals:node0`. It keeps existing names such as `Island:Forest` intact.
+`globals:World` opens global render settings. These labels only affect display
+and search. They do not rename nodes in the project or change replay targets.
+An icon appears when the node type has one. Hidden nodes appear dimmed.
+
+Click an arrow to expand a branch. Click a name to select it, Ctrl-click
+to toggle and Shift-click to select a range in either direction, including
+rows beyond the screen. A viewport pick expands the ancestors and scrolls
+to the selected row. Search includes collapsed branches and works on the
+displayed name. Large results arrive progressively as the editor scans.
+
+For a mesh pick the editor rejects objects outside the cursor ray and uses
+the mesh’s existing meshlet bounds to skip groups of triangles. It tests
+the remaining triangles against the retained geometry. Meshes without a
+usable meshlet partition use the full triangle walk. If the editor has no
+CPU geometry for an object, it picks the world bounding box. Face and
+vertex picks always require retained geometry.
+
+The Inspector previews the currently resident diffuse texture over a checkerboard
+with the material tint applied. A streamed texture can sharpen as its finer mips
+arrive. Hover the preview to see its resident dimensions. A color swatch appears
+when there is no usable texture binding.
 
 ---
 

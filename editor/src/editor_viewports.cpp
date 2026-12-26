@@ -6,6 +6,7 @@
 // ImGui over the rendered viewports.
 
 #include "editor_app.h"
+#include "editor_sculpt_preview.h"
 
 #include <algorithm>
 #include <array>
@@ -184,6 +185,11 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     out.screenX = out.pen ? pen.x : float(m_input.getMouseX());
     out.screenY = out.pen ? pen.y : float(m_input.getMouseY());
 
+    LocateBrushPointer(out);
+    return out;
+}
+
+void EditorApp::LocateBrushPointer(BrushPointerInput& out) const {
     if (out.pen) {
         // A stylus can paint in any visible viewport, even if the mouse
         // pointer is parked over a different panel or viewport.
@@ -207,7 +213,6 @@ EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     const ViewportRect& rect = m_viewports[out.viewport].rect;
     out.x = out.screenX - rect.x;
     out.y = out.screenY - rect.y;
-    return out;
 }
 
 bool EditorApp::IsSelected(uint32_t node) const {
@@ -401,17 +406,17 @@ void EditorApp::SelectRange(uint32_t node) {
     ClearNonDagSelection();
     ClearSubSelection();
     if (node < m_world->m_hierarchy.hierarchy.size()) {
-        const auto it = std::find(m_outlinerOrder.begin(), m_outlinerOrder.end(), node);
-        const auto anchor = std::find(m_outlinerOrder.begin(), m_outlinerOrder.end(), m_selected);
-        if (it != m_outlinerOrder.end() && anchor != m_outlinerOrder.end() &&
+        const auto it = std::find(m_outliner.order.begin(), m_outliner.order.end(), node);
+        const auto anchor = std::find(m_outliner.order.begin(), m_outliner.order.end(), m_selected);
+        if (it != m_outliner.order.end() && anchor != m_outliner.order.end() &&
             m_selected != UINT32_MAX) {
-            size_t a = size_t(anchor - m_outlinerOrder.begin());
-            size_t b = size_t(it - m_outlinerOrder.begin());
+            size_t a = size_t(anchor - m_outliner.order.begin());
+            size_t b = size_t(it - m_outliner.order.begin());
             if (a > b)
                 std::swap(a, b);
             m_selection.clear();
             for (size_t i = a; i <= b; ++i)
-                m_selection.push_back(m_outlinerOrder[i]);
+                m_selection.push_back(m_outliner.order[i]);
             m_selected = node;
             return;
         }
@@ -462,25 +467,31 @@ void EditorApp::FinishBoxSelect() {
     const float y0 = std::min(m_vpBoxY0, m_vpBoxY1);
     const float y1 = std::max(m_vpBoxY0, m_vpBoxY1);
     const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
-    // A mesh node matches when its projected AABB intersects the box.
-    std::vector<uint32_t> hits;
-    const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
-                                                        tour::IteratorFlagBit_StaticVertexFmt);
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
-        if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
-            return;
-        const tour::StaticMesh* mesh = m_world->GetMesh(item.mesh);
+    if (!ext.width || !ext.height)
+        return;
+    // Reject against the four selection planes first. Preserve the exact
+    // projected-corner and behind-camera policy for the survivors.
+    const auto rows = glm::transpose(vp.viewProj);
+    const auto x = [&](float px) { return rows[0] - (2.f * px / ext.width - 1.f) * rows[3]; };
+    const auto y = [&](float py) { return rows[1] - (2.f * py / ext.height - 1.f) * rows[3]; };
+    const glm::vec4 planes[] = {x(x0), -x(x1), y(y0), -y(y1)};
+    const auto& scene = m_world->m_hierarchy;
+    auto matches = [&](const PickBounds::Entry& item) {
+        if (!tour::aabbInFrustum(planes, 4, item.bounds) ||
+            !tour::IsVisibleNode(scene, int(item.node)))
+            return false;
+        const auto* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
-            return;
-        const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
+            return false;
+        const auto clip = vp.viewProj * scene.globalTransform[item.node];
         float sx0 = FLT_MAX, sy0 = FLT_MAX, sx1 = -FLT_MAX, sy1 = -FLT_MAX;
         for (int k = 0; k < 8; ++k) {
             const glm::vec3 corner((k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
                                    (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
                                    (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-            const glm::vec4 c = vp.viewProj * model * glm::vec4(corner, 1.0f);
+            const glm::vec4 c = clip * glm::vec4(corner, 1.0f);
             if (c.w <= 1e-6f)
-                return; // behind the camera: skip
+                return false; // behind the camera: skip
             const float px = (c.x / c.w * 0.5f + 0.5f) * float(ext.width);
             const float py = (c.y / c.w * 0.5f + 0.5f) * float(ext.height);
             sx0 = std::min(sx0, px);
@@ -489,16 +500,23 @@ void EditorApp::FinishBoxSelect() {
             sy1 = std::max(sy1, py);
         }
         if (sx1 < x0 || sx0 > x1 || sy1 < y0 || sy0 > y1)
-            return;
-        hits.push_back(item.node);
-    });
+            return false;
+        return true;
+    };
     if (!m_vpBoxAdditive)
         m_selection.clear();
-    for (uint32_t n : hits)
-        if (!IsSelected(n))
-            m_selection.push_back(n);
-    // Primary: keep the previous primary when still selected, else first.
-    if (!IsSelected(m_selected))
+    std::vector<uint8_t> selected(scene.hierarchy.size());
+    for (auto node : m_selection)
+        if (node < selected.size())
+            selected[node] = 1;
+    for (const auto& item : PickCandidates()) {
+        if (item.node < selected.size() && !selected[item.node] && matches(item)) {
+            selected[item.node] = 1;
+            m_selection.push_back(item.node);
+        }
+    }
+    // Primary: keep the previous primary when still selected, else last.
+    if (m_selected >= selected.size() || !selected[m_selected])
         m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
     ClearSubSelection(); // box select is node-level (mesh mode)
     if (!m_selection.empty())
@@ -667,50 +685,74 @@ void EditorApp::DrawViewportChrome() {
             glm::vec3 center{};
             bool found = BrushHit(index, pointer.x, pointer.y, center);
             const float pressureRadius =
-                pointer.pen && m_penPressureToRadius ? .05f + .95f * pointer.pressure : 1.f;
+                pointer.pen &&
+                        (m_tool == Tool::Channels ? m_ecotopes.pressureSize : m_penPressureToRadius)
+                    ? .05f + .95f * pointer.pressure
+                    : 1.f;
             const bool scatter = m_tool == Tool::Scatter;
             const bool channels = m_tool == Tool::Channels;
             if (channels && found && (!m_uiMode || m_dockViewportHovered))
                 m_landscape.samplePoint = {center.x, center.z};
             const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
             const auto& pv = m_placement.preview;
-            const bool sceneField = m_landscape.loaded() &&
-                                    (scatter ? pv.compiled.terrainBind == placement::kSceneTerrain
-                                             : channels || group == m_terrainGroups.end());
+            const bool sceneField = BrushOnLandscape();
             const auto* field =
                 scatter
                     ? (pv.domainKind == tour::DomainKind::Heightfield ? &pv.terrainField : nullptr)
                     : (group != m_terrainGroups.end() ? &group->second.data.heights : nullptr);
-            float radius = (channels  ? m_ecotopes.radius()
-                            : scatter ? m_scatterBrushRadius
-                                      : m_paintRadius) *
-                           pressureRadius;
             if (found) {
                 dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
                                  OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
                                  true);
-                constexpr int segments = 40;
-                for (int k = 0; k < segments; ++k) {
-                    const float a = float(k) * (6.283185307f / segments);
-                    const float b = float(k + 1) * (6.283185307f / segments);
-                    glm::vec3 p = center + glm::vec3(std::cos(a) * radius, 0, std::sin(a) * radius);
-                    glm::vec3 q = center + glm::vec3(std::cos(b) * radius, 0, std::sin(b) * radius);
-                    if (sceneField) {
-                        const auto& f = m_world->terrainSource.hfield;
-                        p.y = smvk::terrain::SampleHeight(f, p.x, p.z);
-                        q.y = smvk::terrain::SampleHeight(f, q.x, q.z);
-                    } else if (field && field->width > 1) {
-                        p.y = field->sampleHeight(p.x, p.z);
-                        q.y = field->sampleHeight(q.x, q.z);
-                    }
-                    glm::vec4 clipP, clipQ;
-                    if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ))
-                        dl->AddLine(OverlayPx(clipP, rect),
-                                    OverlayPx(clipQ, rect),
-                                    channels  ? IM_COL32(48, 202, 247, 255)
+                const float radius = BrushRadius(pressureRadius);
+                // Reuse each height sample for both incident segments. Dense
+                // outlines stay legible on slopes and over mixed light/dark ground.
+                const ImU32 color = channels  ? IM_COL32(48, 202, 247, 255)
                                     : scatter ? IM_COL32(96, 235, 168, 235)
-                                              : IM_COL32(255, 190, 80, 235),
-                                    2.0f);
+                                              : IM_COL32(255, 190, 80, 235);
+                constexpr int segments = 96;
+                const auto edge = [&](int k) {
+                    const float a = float(k) * (6.283185307f / segments);
+                    auto p = center + glm::vec3(std::cos(a) * radius, 0, std::sin(a) * radius);
+                    if (sceneField)
+                        p.y = smvk::terrain::SampleHeight(m_world->terrainSource.hfield, p.x, p.z);
+                    else if (field && field->width > 1)
+                        p.y = field->sampleHeight(p.x, p.z);
+                    return p;
+                };
+                auto first = edge(0), p = first;
+                for (int k = 1; k <= segments; ++k) {
+                    const auto q = k == segments ? first : edge(k);
+                    glm::vec4 clipP, clipQ;
+                    if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ)) {
+                        const auto a = OverlayPx(clipP, rect), b = OverlayPx(clipQ, rect);
+                        dl->AddLine(a, b, IM_COL32(0, 0, 0, 145), 4.f);
+                        dl->AddLine(a, b, color, 2.f);
+                    }
+                    p = q;
+                }
+                if (sceneField && m_tool == Tool::Sculpt && m_showSculptSamples) {
+                    const float strength =
+                        m_paintStrength *
+                        (pointer.pen && m_penPressureToStrength
+                             ? .05f + .95f * std::clamp(pointer.pressure, 0.f, 1.f)
+                             : 1.f);
+                    brush::DrawSamples(*dl,
+                                       m_world->terrainSource.hfield,
+                                       {center,
+                                        radius,
+                                        strength,
+                                        m_paintOp,
+                                        pointer.eraser,
+                                        m_landscape.flatten,
+                                        m_terrainTip},
+                                       m_brushPressed ? m_paintLast : glm::vec2(-1e9f),
+                                       [&](glm::vec3 world) -> std::optional<ImVec2> {
+                                           const auto clip = brushVp.viewProj * glm::vec4(world, 1);
+                                           if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w)
+                                               return {};
+                                           return OverlayPx(clip, rect);
+                                       });
                 }
                 if (pointer.pen) {
                     const ImVec2 cursor = ImVec2(pointer.screenX + 14.0f, pointer.screenY + 10.0f);

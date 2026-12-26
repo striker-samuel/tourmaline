@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "../editor/src/editor_brush_path.h"
+#include "../editor/src/editor_sculpt.h"
 #include "../editor/src/scene_terrain.h"
 #include "../engine/src/Renderer/CloudNoise.h"
 #include "../tools/pak_cooker/terrain_channels.h"
@@ -137,6 +139,16 @@ int main() {
               "foreground mesh limits terrain picking");
         Check(!SceneTerrain::intersect(field, {-3000, 50, 0}, {0, -1, 0}, 1000, hit),
               "outside pick misses rather than clamping to edge");
+        const glm::vec3 eye(-900, 200, 0);
+        const glm::vec2 start(-500, 0), end(1500, 0);
+        Check(!SceneTerrain::crossesRidge(field, eye, start, end, 12),
+              "fast brush movement on visible ground stays continuous");
+        auto ridge = field;
+        for (int z = 62; z <= 66; ++z)
+            SceneTerrain::set(ridge, z * 128 + 52, 65535);
+        Check(SceneTerrain::crossesRidge(ridge, eye, start, end, 12) &&
+                  !SceneTerrain::crossesRidge(ridge, eye, start, end, 1100),
+              "landscape brushes break across a hidden valley unless footprints overlap");
         const auto old = SceneTerrain::set(field, 32, 65535);
         Check(old == 0 && Near(smvk::terrain::GlobalH01At(field, 32, 0), 1) &&
                   Near(smvk::terrain::GlobalH01At(field, 31, 0), 0),
@@ -144,6 +156,93 @@ int main() {
         Check(SceneTerrain::set(field, 32, old) == 65535 &&
                   Near(smvk::terrain::GlobalH01At(field, 32, 0), 0),
               "restoring a terrain stroke is exact");
+        // Cursor and writer share one non-mutating footprint. The edge
+        // samples here span four distinct R16 pages.
+        using editor::brush::SculptDab;
+        SculptDab dab{{0, -40, 0}, 32.f, 1.f, 0, false, 0, {}};
+        std::vector<SculptDab::Change> changes;
+        auto inspect = [&](const auto& source) {
+            changes.clear();
+            dab.visit(source, [&](auto change) { changes.push_back(change); });
+            return changes.size();
+        };
+        Check(inspect(field) == 4 && changes.front().index == 63 * 128 + 63 &&
+                  changes.back().index == 64 * 128 + 64 && changes.front().position.x == -16 &&
+                  changes.back().position.z == 16 &&
+                  changes.front().after > changes.front().before &&
+                  Near(smvk::terrain::GlobalH01At(field, 63, 63), 0),
+              "sculpt cursor predicts four raised samples without writing");
+        dab.strength = .001f;
+        Check(inspect(field) == 0, "sub-quantum pressure never advertises a change");
+        dab.strength = 1.f;
+        dab.eraser = true;
+        Check(inspect(field) == 0, "eraser saturates at the terrain floor");
+        dab.eraser = false;
+        dab.tip.depth = 1.f;
+        dab.tip.imbed = 1.1f;
+        Check(inspect(field) == 0, "depth mask excludes protected samples from cursor");
+        auto plateau = field;
+        for (int j = 60; j < 69; ++j)
+            for (int i = 60; i < 69; ++i)
+                SceneTerrain::set(plateau, j * 128 + i, 32768);
+        dab.hit = {16, 170, 16};
+        dab.radius = 64;
+        dab.operation = 1;
+        dab.tip = {};
+        dab.tip.profile = tour::brush::Profile::Crease;
+        inspect(plateau);
+        bool raised = false, lowered = false;
+        for (const auto& c : changes) {
+            raised |= c.after > c.before;
+            lowered |= c.after < c.before;
+        }
+        Check(raised && lowered, "crease preview distinguishes banks from the cut");
+        const auto jump = editor::StampSegment::spacing(930, .5f, 64);
+        const auto shortDrag = editor::StampSegment::spacing(2.6f, .5f, 64);
+        Check(jump.count == 64 && Near(jump.count * jump.step, 930) && shortDrag.count == 5 &&
+                  Near(shortDrag.step, .5f),
+              "bounded stroke reaches the cursor and short drags retain their remainder");
+        // Brush dabs straddling four tiles must update a contiguous R16
+        // region (including its unmodified interior) and nothing outside.
+        auto dst = field;
+        SceneTerrain scene;
+        scene.width = 128;
+        std::vector<uint16_t> upload;
+        using tour::terrain_lod::CopyHeightEdit;
+        using tour::terrain_lod::HeightEdit;
+        scene.paint(field, 31 * 128 + 31, 0);
+        Check(scene.dirtyHeights.empty(), "unchanged samples do not publish");
+        for (unsigned z = 31; z <= 32; ++z)
+            for (unsigned x = 31; x <= 33; ++x)
+                if (x != 32 || z != 31)
+                    scene.paint(field, z * 128 + x, uint16_t(1000 + z * 128 + x));
+        SceneTerrain::set(field, 32 * 128 + 34, 65535);
+        const auto dirty = scene.dirtyHeights;
+        Check(dirty.x0 == 31 && dirty.z0 == 31 && dirty.x1 == 34 && dirty.z1 == 33 &&
+                  CopyHeightEdit(field, dst, dirty, upload) &&
+                  upload == std::vector<uint16_t>({4999, 0, 5001, 5127, 5128, 5129}) &&
+                  Near(smvk::terrain::GlobalH01At(dst, 34, 32), 0),
+              "odd-width height update crosses tile corners and preserves neighboring samples");
+        scene.dirtyHeights = {};
+        scene.paint(field, 32 * 128 + 33, 0);
+        Check(CopyHeightEdit(field, dst, scene.dirtyHeights, upload) &&
+                  upload == std::vector<uint16_t>{0} &&
+                  Near(smvk::terrain::GlobalH01At(dst, 33, 32), 0) &&
+                  smvk::terrain::GlobalH01At(dst, 31, 31) > 0,
+              "single-sample undo publishes without erasing prior updates");
+        Check(!CopyHeightEdit(field, dst, {}, upload) &&
+                  !CopyHeightEdit(field, dst, {127, 0, 129, 1}, upload),
+              "empty or out-of-range updates are refused");
+        dst.meta.range *= 2.f;
+        Check(!CopyHeightEdit(field, dst, dirty, upload),
+              "changed height mapping requires rebuild");
+        const HeightEdit corner{102, 102, 103, 103};
+        Check(corner.touches(0, 0, 102.4f, 2) && corner.touches(1, 0, 102.4f, 2) &&
+                  corner.touches(0, 1, 102.4f, 2) && corner.touches(1, 1, 102.4f, 2) &&
+                  !corner.touches(2, 1, 102.4f, 2) &&
+                  HeightEdit{105, 50, 106, 51}.touches(0, 0, 102.4f, 2) &&
+                  !HeightEdit{106, 50, 107, 51}.touches(0, 0, 102.4f, 2),
+              "fractional block boundaries include the complete bilinear halo");
     }
     using namespace smvk::terrain;
 
@@ -1232,7 +1331,8 @@ int main() {
             tour::ProceduralFrame lifted;
             auto emit = [&] {
                 lifted.Clear();
-                Check(lifted.Append(drift, dune, {}, {}, unsigned(tour::worldchannels::PaletteKey::Red)) &&
+                Check(lifted.Append(
+                          drift, dune, {}, {}, unsigned(tour::worldchannels::PaletteKey::Red)) &&
                           lifted.spriteCount == 1,
                       "effects.drift-stable-row");
                 return lifted.sprites[0];

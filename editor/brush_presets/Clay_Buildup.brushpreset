@@ -1,0 +1,10 @@
+version=1
+kind=terrain
+name=Clay Buildup
+operation=0
+radius=35
+strength=0.58
+spacing=0.23
+pressureStrength=1
+pressureRadius=0
+tip=0 5 0.55 0 1 - v2 2 0.05 1 0 0 64 0.5 -

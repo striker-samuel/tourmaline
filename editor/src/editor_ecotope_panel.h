@@ -11,7 +11,13 @@ namespace editor::ecotope {
 class Panel {
   public:
     bool attach(std::unique_ptr<Document> source);
-    bool draw(glm::vec3& target, float pressure, bool pressureRadius, bool pressureFlow);
+    bool draw(glm::vec3& target,
+              float pressure,
+              bool pressureRadius,
+              bool pressureFlow,
+              const std::filesystem::path& scene = {},
+              const smvk::terrain::TerrainHField* surface = nullptr,
+              uint64_t heightRevision = 0);
     bool dirty() const {
         return doc && (doc->dirtyCount() || doc->profileChanged());
     }
@@ -27,7 +33,12 @@ class Panel {
     float radius() const {
         return brush.radius;
     }
-    void paint(glm::vec2 p, float radiusScale, float flowScale, bool restore);
+    void paint(glm::vec2 p,
+               float radiusScale,
+               float flowScale,
+               bool restore,
+               const smvk::terrain::TerrainHField* surface = nullptr);
+    bool pressureSize = true, pressureStrength = true;
     bool sampleOnClick = false;
     bool showOverlay = true;
     int previewChannel() const {
@@ -46,6 +57,11 @@ class Panel {
     tour::worldmap::State map;
     Brush brush;
     bool active = false, focus = false, suppress = false, picking = false;
+    bool showSource = false;
+    EcotopeTable displayedTable;
+    int displayedChannel = -1;
+    float displayedOpacity = 0;
+    bool displayedScene = false;
     float overlay = 0.85f, water = 0;
     char folder[1024]{};
     char presetName[128] = "Custom";

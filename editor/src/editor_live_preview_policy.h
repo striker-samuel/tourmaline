@@ -7,7 +7,7 @@
 // F8's baked-GI view needs that renderer (the editor's legacy atlas
 // shader cannot sample current baked probe/volume sources). Prefer the
 // active baked viewport, then another baked viewport, then viewport 0's
-// ordinary Lit view. All other modes remain editor-only.
+// Lit or editing view. Helpers never take over for an editing mode.
 namespace editor {
 
 template <typename Mode, typename ModeAt>
@@ -15,7 +15,9 @@ constexpr int SelectLivePreviewViewport(int count,
                                         int active,
                                         ModeAt modeAt,
                                         Mode lit,
-                                        Mode baked) {
+                                        Mode baked,
+                                        Mode unlit,
+                                        Mode matCap) {
     if (count <= 0)
         return -1;
     if (active >= 0 && active < count && modeAt(active) == baked)
@@ -23,7 +25,8 @@ constexpr int SelectLivePreviewViewport(int count,
     for (int vp = 0; vp < count; ++vp)
         if (modeAt(vp) == baked)
             return vp;
-    return modeAt(0) == lit ? 0 : -1;
+    const auto primary = modeAt(0);
+    return primary == lit || primary == unlit || primary == matCap ? 0 : -1;
 }
 
 } // namespace editor

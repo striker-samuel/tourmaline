@@ -62,8 +62,9 @@ void TestTypedGrid() {
         WriteKnob(node, "extent", editor::placement::Float2{21, 33});
         WriteKnob(node, "cells", editor::placement::Int2{9, 12});
         const auto cr = CompileGraph(doc, 1);
-        Check(cr.ok && cr.grid.origin == glm::vec3(3, 5, 7) && cr.grid.extent == glm::vec2(21, 33) &&
-                  cr.grid.cellsX == 9 && cr.grid.cellsZ == 12,
+        Check(cr.ok && cr.grid.origin == glm::vec3(3, 5, 7) &&
+                  cr.grid.extent == glm::vec2(21, 33) && cr.grid.cellsX == 9 &&
+                  cr.grid.cellsZ == 12,
               "pe.grid.typed-compilation");
         SetAttr(node, "cellsX", -1);
         Check(!CompileGraph(doc, 1).ok, "pe.grid.reject-invalid-storage");
@@ -329,7 +330,8 @@ void TestTerrain() {
     const PNode* tn = back.find(terr);
     Check(tn && tn->kind == NodeKind::Terrain, "pe.terrain.roundtrip-kind");
     CompileResult cr2 = CompileGraph(back, 11);
-    Check(cr2.ok && cr2.domainKind == ::tour::DomainKind::Heightfield, "pe.terrain.roundtrip-compiles");
+    Check(cr2.ok && cr2.domainKind == ::tour::DomainKind::Heightfield,
+          "pe.terrain.roundtrip-compiles");
 }
 
 void TestUndo() {
@@ -447,24 +449,239 @@ void TestSurfaceBrush() {
 
 void TestLongTerrainStroke() {
     using namespace editor;
+    tour::TerrainGroupData grid;
+    grid.params.origin = {-32, -32};
+    grid.params.size = 64;
+    grid.params.res = 65;
+    grid.params.height = 8;
+    grid.params.freq = .05f;
+    grid.tilesX = grid.tilesZ = 2;
+    grid.heights = tour::BuildTerrainHeights(grid.params);
+    const auto original = grid.heights.heights;
+    editor::brush::GroupStroke stroke;
+    using Op = tour::TerrainBrushOp;
+    for (int i = 0; i <= 320; ++i) {
+        const auto start = stroke.dabs.size();
+        stroke.dabs.push_back({i % 3 == 0 ? Op::Smooth : Op::Raise,
+                               {i * .2f - 32.f, i * .2f - 32.f, 3.25f, 0.f},
+                               .021f,
+                               {}});
+        stroke.apply(grid, start);
+    }
+    const auto result = grid.heights.heights;
+    size_t samples = 0;
+    for (const auto& [key, b] : stroke.before)
+        samples += b.samples.size();
+    Check(result != original && samples <= original.size(),
+          "overlapping stamps capture each original sample at most once");
+    stroke.restore(grid);
+    Check(grid.heights.heights == original, "whole-stroke undo across seams and partial edges");
+    stroke.apply(grid);
+    Check(grid.heights.heights == result, "whole-stroke redo preserves smooth order");
+    stroke.restore(grid);
+    editor::brush::GroupStroke decoded;
+    for (size_t i = 0; i < stroke.dabs.size(); ++i) {
+        tour::Command command;
+        stroke.write(command, i);
+        Check(command.flag == (i > 0) && decoded.read(command), "terrain dab continuation");
+    }
+    decoded.apply(grid);
+    Check(grid.heights.heights == result, "decoded stamps reconstruct the float grid");
+
     std::vector<EditCmd> log(1);
     log[0].verb = EditVerb::CreateTerrain;
     for (size_t i = 0; i < kUndoLimit + 2; ++i) {
         auto& cmd = log.emplace_back();
         cmd.verb = EditVerb::TerrainPaint;
-        cmd.terrainOp = "rake";
-        cmd.terrainBefore = {1};
+        cmd.groupStroke.dabs.push_back({tour::TerrainBrushOp::Rake, {}, 1, {}});
+        cmd.groupStroke.before[0].samples = {1};
+        cmd.landscapePatch.push_back({0, 0, 5, false});
         ExpireUndo(log.data(), log.size());
     }
-    Check(log.front().verb == EditVerb::CreateTerrain && log[1].terrainOp == "rake" &&
-              log[1].terrainBefore.empty() && !log.back().terrainBefore.empty(),
+    Check(log.front().verb == EditVerb::CreateTerrain &&
+              log[1].groupStroke.dabs[0].op == tour::TerrainBrushOp::Rake &&
+              log[1].groupStroke.before.empty() && !log.back().groupStroke.before.empty() &&
+              log[1].landscapePatch.empty() && !log.back().landscapePatch.empty(),
           "long stroke keeps create and stamps, releases expired patches");
     Check(UndoableCount(log.data(), log.size()) == kUndoLimit &&
               UndoableCount(log.data(), log.size() - kUndoLimit) == 0,
           "long stroke undo boundary");
 }
 
+void TestScatterGestures() {
+    EditorDoc ed;
+    const auto id = ed.addGraph("Paint");
+    Check(ed.appendPaint({1, 0}) && ed.appendPaint({2, 0}) && ed.finishPaint(false) &&
+              ed.paintStamps[id].size() == 2,
+          "pe.stroke.commit");
+    Check(ed.undo() && ed.paintStamps[id].empty(), "pe.stroke.undo");
+    Check(ed.appendPaint({3, 0}) && !ed.redo() && ed.finishPaint(true) &&
+              ed.paintStamps[id].empty(),
+          "pe.stroke.cancel");
+    Check(ed.redo() && ed.paintStamps[id].size() == 2 && ed.paintStamps[id][0].x == 1,
+          "pe.stroke.cancel-preserves-redo");
+    Check(ed.undo() && ed.appendPaint({5, 0}) && ed.finishPaint(false) && !ed.redo() &&
+              ed.paintStamps[id].size() == 1 && ed.paintStamps[id][0].x == 5,
+          "pe.stroke.branch-replaces-redo");
+    Check(!ed.finishPaint(false) && ed.undo() && ed.paintStamps[id].empty(),
+          "pe.stroke.noop-no-history");
+}
+
+void TestScatterHistory() {
+    EditorDoc ed;
+    const auto id = ed.addGraph("Large mask");
+    PaintStamp stamp{1, 2, 50, .33f};
+    stamp.tip.angle = -37.5f;
+    stamp.tip.alpha = std::make_shared<tour::brush::Alpha>();
+    for (int i = 0; i < 8192; ++i) {
+        stamp.x = float(i) * .013f;
+        ed.appendPaint(stamp);
+        if (i == 511 || i == 8190)
+            ed.finishPaint(false);
+    }
+    const auto expected = ed.paintStamps.at(id);
+    Check(!ed.appendPaint(stamp) && ed.finishPaint(false) && ed.undo() &&
+              ed.paintStamps.at(id).size() == 8191,
+          "pe.stroke.full-undo");
+    const auto& a = ed.undoStack[ed.undoPos].paint.at(id);
+    const auto& b = ed.undoStack[ed.undoPos + 1].paint.at(id);
+    Check(a.size() == 32 && a.front() == b.front() && a.back() != b.back(),
+          "pe.stroke.shared-history");
+    Check(ed.redo() && ed.paintStamps.at(id) == expected, "pe.stroke.full-redo");
+    ed.undo();
+    ed.pushUndo();
+    ed.current()->name = "Edited";
+    Check(!ed.redo() && ed.current()->name == "Edited", "pe.stroke.edit-after-undo");
+    for (int i = 0; i < 75; ++i) {
+        ed.pushUndo();
+        ed.current()->name = std::to_string(i);
+    }
+    int undos = 0;
+    while (ed.undo())
+        ++undos;
+    Check(undos == 49 && ed.current()->name == "25" && ed.undoStack.size() == 50,
+          "pe.stroke.bounded-history");
+}
+
+void TestScatterMask() {
+    ScatterMask cache;
+    std::vector<PaintStamp> stamps;
+    glm::vec2 origin(-80.f, -80.f), extent(160.f, 160.f);
+    auto compare = [&](size_t expected, const char* label) {
+        const auto count = cache.update(stamps, origin, extent);
+        ScatterMask fresh;
+        fresh.update(stamps, origin, extent);
+        Check(count == expected && cache.mask.weights == fresh.mask.weights, label);
+    };
+    compare(0, "pe.mask.empty");
+    stamps.push_back({2, 4, 25, .75f});
+    compare(1, "pe.mask.first");
+    stamps.push_back({3, 5, 23, .95f});
+    stamps.push_back({1, 3, 22, .45f, true});
+    compare(2, "pe.mask.saturate-and-erase");
+    Check(cache.mask.Sample(0, 2, 4) > .54f && cache.mask.Sample(0, 2, 4) < .57f,
+          "pe.mask.clamp-between-dabs");
+    compare(0, "pe.mask.unchanged");
+    origin.x += 3.f;
+    compare(3, "pe.mask.reproject-origin");
+    extent.y *= 2.f;
+    compare(3, "pe.mask.reproject-spacing");
+    stamps.pop_back();
+    compare(2, "pe.mask.undo");
+    stamps[0].tip.alpha = std::make_shared<tour::brush::Alpha>();
+    compare(2, "pe.mask.new-tip");
+    stamps[0].tip.invert = true;
+    compare(2, "pe.mask.invert");
+    stamps[1].x += 7.f;
+    compare(2, "pe.mask.branch-same-size");
+    stamps.clear();
+    compare(0, "pe.mask.clear");
+    Check(cache.mask.Sample(0, 2, 4) == 0.f, "pe.mask.no-residue");
+}
+
+void TestSceneScatter() {
+    smvk::terrain::TerrainHField terrain;
+    auto& m = terrain.meta;
+    m.baseY = -40;
+    m.range = 420;
+    m.worldSize = 4096;
+    m.originX = m.originZ = -2048;
+    m.hTileSize = 1024;
+    m.hRes = 32;
+    terrain.tiles.resize(16, std::vector<uint8_t>(32 * 32 * 4, 128));
+    PlacementSystem::LayerBinding layer;
+    layer.domainKind = DomainKind::Heightfield;
+    layer.config.candidatesPerTile = 4096;
+    layer.program.graphSeed = 1;
+    layer.program.nodeId = 1;
+    FieldInstr mask{};
+    mask.op = FieldOp::EcotopeMask;
+    layer.program.instrs = {mask};
+    std::vector<PaintStamp> stamps{{-64, -64, 25, 1}};
+    SceneScatterPreview preview;
+    GraphDoc graph;
+    BuildDefaultGraph(graph);
+    std::vector<PreviewPoint> accepted, rejected;
+    auto update = [&](glm::vec2 focus = {-64, -64}) {
+        return preview.update(terrain, stamps, focus, graph, layer, false, accepted, rejected);
+    };
+    Check(update() && !accepted.empty() && preview.rebuilt == 1, "pe.scene.first-mask");
+    auto first = accepted;
+    Check(update() && !preview.rebuilt, "pe.scene.reuse");
+    for (auto& [id, node] : graph.nodes)
+        if (node.kind == NodeKind::Density)
+            node.f[0] = std::nextafter(node.f[0], 2.f);
+    Check(update() && preview.rebuilt == 1, "pe.scene.graph-value-below-display-precision");
+    stamps[0].radius = 64;
+    Check(update() && preview.cells.size() == 1, "pe.scene.half-open-bin");
+    stamps[0] = {128, 128, 12, 1};
+    Check(update() && preview.cells.size() == 4 && !preview.cells.contains({-1, -1}),
+          "pe.scene.replace-same-length");
+    stamps[0] = {-64, -64, 25, 1};
+    Check(update() && preview.cells.size() == 1 && accepted.size() == first.size(),
+          "pe.scene.replace-original");
+    stamps.push_back({1600, 1600, 25, 1});
+    Check(update() && accepted.size() > first.size() && preview.rebuilt == 1,
+          "pe.scene.distant-stroke-rebuilds-only-new-cell");
+    auto same = [&](const PreviewPoint& a) {
+        return std::any_of(accepted.begin(), accepted.end(), [&](const PreviewPoint& b) {
+            return a.id == b.id && a.p == b.p;
+        });
+    };
+    Check(std::all_of(first.begin(), first.end(), same),
+          "pe.scene.distant-stroke-preserves-positions");
+    stamps.pop_back();
+    Check(update() && !preview.rebuilt && accepted.size() == first.size() &&
+              std::all_of(first.begin(), first.end(), same),
+          "pe.scene.undo-removes-only-distant");
+    stamps.push_back({0, -64, 25, 1});
+    layer.config.minSpacing = 3.f;
+    layer.program.graphSeed++;
+    Check(update() && preview.rebuilt == 2 && !accepted.empty(), "pe.scene.seam");
+    bool valid = true;
+    for (size_t i = 0; i < accepted.size(); ++i) {
+        const auto& a = accepted[i];
+        const auto& cell = preview.cells.at({a.tile.x, a.tile.z});
+        valid &= cell.domain().sample(a.id).p == a.p;
+        for (size_t j = 0; j < i; ++j)
+            valid &= glm::distance(a.p, accepted[j].p) >= 3.f;
+    }
+    Check(valid, "pe.scene.trace-and-min-spacing-across-seam");
+    for (int i = -15; i < 15; ++i)
+        stamps.push_back({128.f * i + 64, 64, 15, 1});
+    layer.config.candidatesPerTile = 128;
+    Check(update() && preview.limited && preview.cells.size() == SceneScatterPreview::MaxCells,
+          "pe.scene.bounded-cache");
+    Check(update({1840, 64}) && preview.cells.contains({14, 0}) &&
+              !preview.cells.contains({-1, -1}),
+          "pe.scene.move-preview-interest");
+}
+
 int main() {
+    TestSceneScatter();
+    TestScatterGestures();
+    TestScatterHistory();
+    TestScatterMask();
     TestLongTerrainStroke();
     TestTypedGrid();
     TestPaintedCloudGraphDomain();

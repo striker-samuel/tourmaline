@@ -8,6 +8,7 @@
 // boundary (CmdToTour / TourToCmd).
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include "editor_transform_trs.h"
 #include <charconv>
 
@@ -501,13 +502,12 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     case EditVerb::TerrainPaint: {
         if (!c.landscapePatch.empty())
             ReplayTerrainStroke(c, forward);
-        else if (forward)
-            ExecTerrainPaint(c);
         else
-            ExecUnterrainPaint(c);
+            ExecTerrainPaint(c, forward);
         break;
     }
     case EditVerb::Delete: {
+        m_outliner.invalidate();
         if (forward)
             ExecDelete(c);
         else
@@ -4617,12 +4617,10 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         const int k = app.CreatedTerrainIndex(c.node);
         if (k < 0)
             return false;
-        out.verb = tour::Verb::TerrainPaint;
+        if (c.groupStroke.dabs.empty())
+            return false;
         out.node = tour::kCreateTerrainRefBase | uint32_t(k);
-        out.text = c.terrainOp;
-        out.terrainTip = c.terrainTip;
-        out.vec4 = c.vec4;     // (worldX, worldZ, radius, target)
-        out.number = c.number; // strength
+        c.groupStroke.write(out, 0);
         return true;
     }
     case EditVerb::SetLightAttr: {
@@ -5198,9 +5196,16 @@ std::string EditorApp::AutosavePath() const {
     const char* appData = std::getenv("APPDATA");
     if (!appData || !*appData)
         appData = std::getenv("HOME");
-    if (!appData || !*appData)
+    // A private editing session must not offer, overwrite or clear another
+    // session's recovery file when both projects contain e.g. Main.tour.
+    const char* prefs = std::getenv("TOURMALINE_EDITOR_PREFS_DIR");
+    fs::path dir;
+    if (prefs && *prefs)
+        dir = fs::path(prefs) / "autosave";
+    else if (appData && *appData)
+        dir = fs::path(appData) / "tourmalineEditor" / "autosave";
+    else
         return {};
-    fs::path dir = fs::path(appData) / "tourmalineEditor" / "autosave";
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec)
@@ -5352,6 +5357,7 @@ void EditorApp::RecordEnvironmentChange() {
 }
 
 bool EditorApp::AutosaveTour() {
+    brush_trace::Span trace(&brush_trace::Sample::save);
     const bool bakeHandled = m_ddgiBakeEditHandled;
     m_ddgiBakeEditHandled = false;
     const std::string path = AutosavePath();
@@ -5367,9 +5373,28 @@ bool EditorApp::AutosaveTour() {
     // No-op when baking is off or no pages are registered.
     if (!bakeHandled && m_wysiwyg)
         m_wysiwyg->InvalidateBakeAll();
-    // Same doc as a real save, but the target stays untouched.
-    // The APPDATA autosave slot is external by design (allowExternal).
-    return SaveTourTo(path, false, true);
+    // Keep the last complete recovery file readable until its replacement
+    // has closed successfully. A sibling directory preserves the scene
+    // name in the header and keeps the rename on the same filesystem.
+    namespace fs = std::filesystem;
+    const fs::path target(path);
+    const auto pending = target.parent_path() / (".pending-" + tour::GenerateUuid());
+    std::error_code ec;
+    if (!fs::create_directory(pending, ec)) {
+        Log("Cannot stage recovery file: " + ec.message());
+        return false;
+    }
+    const auto staged = pending / target.filename();
+    const bool saved = SaveTourTo(staged.generic_string(), false, true);
+    if (saved)
+        fs::rename(staged, target, ec);
+    if (ec)
+        Log("Could not replace the recovery file: " + ec.message());
+    std::error_code ignored;
+    if (!saved || ec)
+        fs::remove(staged, ignored);
+    fs::remove(pending, ignored);
+    return saved && !ec;
 }
 
 std::string EditorApp::LatestTourPath(const std::string& tourPath) const {
@@ -5511,7 +5536,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // asset_export.h): project sessions and from-zero re-imports
         // agree on ONE identity (the project DB's guid is separate
         // bookkeeping, not the artifact identity).
-        std::string rootGuid = smvk::assets::SourceAssetGuid(m_gltfHostPath);
+        std::string rootGuid;
         {
             std::error_code mec;
             const std::filesystem::path gltfStem = std::filesystem::path(m_gltfHostPath).stem();
@@ -5537,6 +5562,11 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                 }
             }
         }
+        // The source identity requires reading the entire file. A registered
+        // geometry already supplied the authoritative identity above, including
+        // on recovery saves at the end of a brush stroke.
+        if (rootGuid.empty())
+            rootGuid = smvk::assets::SourceAssetGuid(m_gltfHostPath);
         tour::ReferenceCmd rootRef{};
         rootRef.root = true;
         rootRef.parent = 0;
@@ -5710,14 +5740,21 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // translation miss).
         if (m_history[i].verb == EditVerb::Parent && IsCreatedChild(*this, m_history[i].node))
             continue;
-        if (!m_history[i].landscapePatch.empty())
-            continue; // serialized once below
+        if (m_history[i].verb == EditVerb::TerrainPaint && m_history[i].node == UINT32_MAX)
+            continue; // scene height edits are serialized once, even after undo expiry
         tour::Command tc{};
         if (!CmdToTour(*this, m_history[i], tc)) {
             Log("tour: skipping unmapped command #" + std::to_string(i));
             continue;
         }
+        const uint32_t target = tc.node;
         doc.commands.push_back(std::move(tc));
+        const auto& stroke = m_history[i].groupStroke;
+        for (size_t d = 1; d < stroke.dabs.size(); ++d) {
+            auto& stamp = doc.commands.emplace_back();
+            stamp.node = target;
+            stroke.write(stamp, d);
+        }
         if (m_history[i].verb == EditVerb::CreateTransform)
             m_history[i].EmitTransformComponents(doc, transformOrdinal++, &scene);
         // A duplicate starts with a lens before its first property edit.
@@ -6349,11 +6386,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
             return false;
         out.verb = EditVerb::TerrainPaint;
         out.node = app.m_tourCreatedTerrainNodes[k]; // group world id
-        out.terrainOp = tc.text;
-        out.terrainTip = tc.terrainTip;
-        out.vec4 = tc.vec4;     // (worldX, worldZ, radius, target)
-        out.number = tc.number; // strength
-        return true;
+        return out.groupStroke.read(tc);
     }
     case tour::Verb::SetLightAttr: {
         uint32_t target = UINT32_MAX;
@@ -6911,7 +6944,8 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     size_t applied = 0;
     std::vector<size_t> transformOwners;
     std::unordered_map<uint32_t, uint32_t> orphanTransforms;
-    for (auto& tc : doc.commands) {
+    for (size_t index = 0; index < doc.commands.size(); ++index) {
+        auto& tc = doc.commands[index];
         if (tc.verb == tour::Verb::CreateTransform)
             transformOwners.push_back(SIZE_MAX);
         if (tc.verb == tour::Verb::SetSchema || tc.verb == tour::Verb::SetEnvVolume) {
@@ -6957,6 +6991,18 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
             m_orphanTourCmds.push_back(tc);
             Log("tour: keeping unresolved command for later (" + tour::Describe(tc) + ").");
             continue;
+        }
+        if (tc.verb == tour::Verb::TerrainPaint) {
+            // Cooked replay still sees individual stamps. The editor
+            // restores one history entry and rebuilds the touched tiles once.
+            while (index + 1 < doc.commands.size()) {
+                const auto& next = doc.commands[index + 1];
+                if (next.verb != tc.verb || !next.flag || next.node != tc.node ||
+                    !c.groupStroke.read(next))
+                    break;
+                ++index;
+                ++applied;
+            }
         }
         ExecCmd(c, true);
         if (tc.verb == tour::Verb::CreateTransform && c.node != UINT32_MAX)
@@ -7257,6 +7303,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
     std::vector<uint32_t> touched;
     tour::TerrainBrushTouchedTiles(
         x0, x1, z0, z1, g.data.heights.width, g.data.tilesX, g.data.tilesZ, touched);
+    m_world->InvalidateMeshBounds();
     bool ok = true;
     for (uint32_t packed : touched) {
         const uint32_t tx = packed & 0xFFFFu;
@@ -7430,43 +7477,19 @@ void EditorApp::ExecUncreateTerrain(EditCmd& c) {
         "): hidden, ids kept stable (pool entries retained).");
 }
 
-void EditorApp::ExecTerrainPaint(EditCmd& c, bool rebuild) {
+void EditorApp::ExecTerrainPaint(EditCmd& c, bool forward) {
     auto it = m_terrainGroups.find(c.node);
     if (it == m_terrainGroups.end() || it->second.deleted)
-        return; // deleted group: its tiles don't draw — stamps are moot
-    TerrainGroup& g = it->second;
-    tour::TerrainBrushOp op;
-    if (c.terrainOp == "raise")
-        op = tour::TerrainBrushOp::Raise;
-    else if (c.terrainOp == "lower")
-        op = tour::TerrainBrushOp::Lower;
-    else if (c.terrainOp == "flatten")
-        op = tour::TerrainBrushOp::Flatten;
-    else if (c.terrainOp == "smooth")
-        op = tour::TerrainBrushOp::Smooth;
-    else if (c.terrainOp == "rake")
-        op = tour::TerrainBrushOp::Rake;
+        return;
+    if (forward)
+        c.groupStroke.apply(it->second.data);
     else
-        return;
-    // Capture the before-patch once (first forward exec); redos reuse it.
-    if (c.terrainBefore.empty()) {
-        uint32_t x0, x1, z0, z1;
-        tour::TerrainBrushBox(g.data, c.vec4.x, c.vec4.y, c.vec4.z, x0, x1, z0, z1);
-        tour::TerrainCopyBox(g.data, x0, x1, z0, z1, c.terrainBefore, c.terrainBoxW, c.terrainBoxH);
-        c.terrainBoxX0 = x0;
-        c.terrainBoxZ0 = z0;
+        c.groupStroke.restore(it->second.data);
+    const auto& r = c.groupStroke.area;
+    if (!r.empty()) {
+        RebuildTerrainTiles(c.node, r.x0, r.x1 - 1, r.z0, r.z1 - 1);
+        MarkPlacementDirty();
     }
-    tour::TerrainBrushStamp(
-        g.data, op, c.vec4.x, c.vec4.y, c.vec4.z, float(c.number), c.vec4.w, c.terrainTip);
-    if (!rebuild)
-        return;
-    RebuildTerrainTiles(c.node,
-                        c.terrainBoxX0,
-                        c.terrainBoxX0 + c.terrainBoxW - 1,
-                        c.terrainBoxZ0,
-                        c.terrainBoxZ0 + c.terrainBoxH - 1);
-    // Painted terrain changed: bound placement graphs re-preview.
-    MarkPlacementDirty();
 }
 
 int EditorApp::AddTextureFromFile(const std::string& path) {
@@ -7711,25 +7734,6 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
         std::to_string(m_selected) + ".");
 }
 
-void EditorApp::ExecUnterrainPaint(EditCmd& c) {
-    auto it = m_terrainGroups.find(c.node);
-    if (it == m_terrainGroups.end() || c.terrainBefore.empty())
-        return;
-    TerrainGroup& g = it->second;
-    tour::TerrainWriteBox(g.data,
-                          c.terrainBoxX0,
-                          c.terrainBoxX0 + c.terrainBoxW - 1,
-                          c.terrainBoxZ0,
-                          c.terrainBoxZ0 + c.terrainBoxH - 1,
-                          c.terrainBefore,
-                          c.terrainBoxW);
-    RebuildTerrainTiles(c.node,
-                        c.terrainBoxX0,
-                        c.terrainBoxX0 + c.terrainBoxW - 1,
-                        c.terrainBoxZ0,
-                        c.terrainBoxZ0 + c.terrainBoxH - 1);
-}
-
 uint32_t EditorApp::EnsureDefaultMaterial() {
     if (!m_world || m_world->pages.empty() || !m_world->pages[0])
         return UINT32_MAX;
@@ -7778,7 +7782,10 @@ void EditorApp::StampTerrainHit(uint32_t group,
     const bool first = last.x < -1e8f;
     const glm::vec2 from = first ? hit : last;
     const glm::vec2 delta = hit - from;
-    const float radius = m_paintRadius * radiusScale;
+    const float requested = m_paintRadius * radiusScale;
+    const float radius =
+        landscape ? SceneTerrain::sculptRadius(m_world->terrainSource.hfield.meta, requested)
+                  : requested;
     const float spacing = std::max(radius * m_paintStrokeSpacing, .1f);
     const float distance = glm::length(delta);
     if (!first && distance < spacing)
@@ -7787,45 +7794,38 @@ void EditorApp::StampTerrainHit(uint32_t group,
     int op = std::clamp(m_paintOp, 0, 4);
     if (penEraser && op <= 1)
         op = 1 - op;
-    static const char* ops[] = {"raise", "lower", "flatten", "smooth", "rake"};
     const auto tip = m_terrainTip.oriented(delta.x, delta.y);
     // Bound the per-frame tile rebuild work on large pointer jumps.
-    const int count = first ? 1 : int(std::min(64.f, distance / spacing));
-    uint32_t x0 = UINT32_MAX, x1 = 0, z0 = UINT32_MAX, z1 = 0;
+    const auto segment = StampSegment::spacing(distance, spacing, 64);
+    const int count = first ? 1 : segment.count;
+    const auto start = m_groupStroke.dabs.size();
     for (int i = 1; i <= count; ++i) {
-        const auto p = first ? hit : from + delta * (i * spacing / distance);
+        const auto p = first ? hit : from + delta * (i * segment.step / distance);
         if (landscape) {
             // Scene assets keep a single height patch for the entire stroke.
             SculptTerrain({p.x, sceneHeight, p.y}, strengthScale, radiusScale, penEraser, tip);
             last = p;
             continue;
         }
-        EditCmd c{};
-        c.verb = EditVerb::TerrainPaint;
-        c.node = group;
-        c.terrainOp = ops[op];
-        c.terrainTip = tip;
-        c.vec4 = glm::vec4(
-            p.x, p.y, radius, op == 2 ? it->second.data.heights.sampleHeight(p.x, p.y) : 0.f);
-        c.number = double(m_paintStrength * strengthScale) * (penEraser && op == 4 ? -1 : 1);
-        // Preserve the undo patch per stamp, but rebuild the touched
-        // area and autosave just once per input sample.
-        ExecTerrainPaint(c, false);
-        x0 = std::min(x0, c.terrainBoxX0);
-        z0 = std::min(z0, c.terrainBoxZ0);
-        x1 = std::max(x1, c.terrainBoxX0 + c.terrainBoxW - 1);
-        z1 = std::max(z1, c.terrainBoxZ0 + c.terrainBoxH - 1);
-        AppendHistory(std::move(c));
+        // Flatten uses one sampled level even if a drag crosses a seam.
+        const float target = op != 2 ? 0.f
+                             : m_groupStroke.dabs.empty()
+                                 ? it->second.data.heights.sampleHeight(p.x, p.y)
+                                 : m_groupStroke.dabs.front().at.w;
+        m_groupStroke.dabs.push_back(
+            {tour::TerrainBrushOp(op),
+             {p.x, p.y, radius, target},
+             double(m_paintStrength * strengthScale) * (penEraser && op == 4 ? -1 : 1),
+             tip});
         last = p;
     }
-    if (landscape)
-        return;
-    RebuildTerrainTiles(group, x0, x1, z0, z1);
-    MarkPlacementDirty();
-    ShowVerbToast(m_history.back());
-    InvalidateBakeForEdit(m_history.back());
-    RecordSceneChange(m_history.back());
-    AutosaveTour();
+    if (!landscape) {
+        const auto r = m_groupStroke.apply(it->second.data, start);
+        if (!r.empty()) {
+            RebuildTerrainTiles(group, r.x0, r.x1 - 1, r.z0, r.z1 - 1);
+            MarkPlacementDirty();
+        }
+    }
 }
 
 } // namespace editor

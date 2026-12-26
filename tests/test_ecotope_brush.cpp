@@ -1,9 +1,13 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "editor_brush_path.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
+#include <Engine/App/world.h>
+#include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/world_map_canvas.h>
+#include <Engine/WorldPartition/EcotopeCollections.h>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -29,6 +33,51 @@ using Pixel = Document::Pixel;
 void check(bool pass, const char* label) {
     if (!pass)
         throw std::runtime_error(label);
+}
+
+void brushContacts() {
+    editor::BrushPath path;
+    tour::Input input;
+    using E = tour::EventType;
+    const auto feed = [&](E type, float x, float y, float pressure = 0.f) {
+        tour::Event e{};
+        e.type = type;
+        e.x = x;
+        e.y = y;
+        e.penId = 1;
+        e.penValue = pressure;
+        e.penEraser = type == E::PenDown;
+        path.collect(e, input);
+        input.onEvent(e);
+    };
+    feed(E::MouseMotion, 0, 0);
+    feed(E::MouseButtonDown, 11, 12);
+    feed(E::MouseMotion, 60, 200);
+    feed(E::MouseButtonUp, 120, 21);
+    feed(E::MouseMotion, 150, 51);
+    check(path.count == 3 && path.points[0].pressed && path.points[0].x == 11 &&
+              path.points[1].y == 200 && path.points[2].released && path.points[2].x == 120,
+          "sub-frame drag preserves start, bend and release without hover");
+    path.count = 0;
+    feed(E::MouseButtonDown, 12, 21);
+    for (int i = 0; i < 2048; ++i)
+        feed(E::MouseMotion, float(i), 22);
+    feed(E::MouseButtonUp, 2048, 24);
+    check(path.count <= path.points.size() && path.points[0].pressed &&
+              path.points[path.count - 1].released && path.points[path.count - 1].y == 24,
+          "subsampling preserves both ends");
+    path.count = 0;
+    feed(E::PenProximityIn, 0, 0);
+    feed(E::PenDown, 1, 2);
+    feed(E::MouseButtonDown, 1, 2);
+    feed(E::PenAxis, 1, 2, .5f);
+    feed(E::PenMotion, 20, 7);
+    feed(E::MouseMotion, 20, 7);
+    feed(E::PenUp, 40, 4);
+    feed(E::MouseButtonUp, 40, 4);
+    check(path.count == 3 && path.points[0].pressure == .5f && path.points[1].eraser &&
+              path.points[2].pressure == .5f && path.points[2].released && path.points[2].eraser,
+          "pen pressure and eraser at lift without synthetic mouse double stamping");
 }
 
 void fixture(const fs::path& dir) {
@@ -169,6 +218,80 @@ void indexedPaint(const fs::path& dir) {
     std::vector<std::vector<uint8_t>> source;
     LoadTerrainSource(dir, terrain, source);
     check(masks == source, "cold editor preview matches incremental tile uploads");
+    // A project may nest content under a named directory. Verify the source
+    // scene, its painted identities and all three canopy tiers without a pak.
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& scene = page->m_hierarchy;
+    const auto root = addNode(scene, -1, 0);
+    for (const char* uri : {"art/oak", "art/reduced", "art/oct"}) {
+        tour::MeshData triangle;
+        triangle.vertices.resize(3);
+        triangle.vertices[1].pos = {1, 0, 0};
+        triangle.vertices[2].pos = {0, 1, 0};
+        triangle.indices = {0, 1, 2};
+        triangle.aabbMin = {0, 0, 0};
+        triangle.aabbMax = {1, 1, 0};
+        auto h = page->UploadMesh(triangle);
+        page->RegisterMeshUri(uri, h);
+        SetMesh(scene, addNode(scene, root, 1), h.index());
+    }
+    std::ofstream(dir / "ecotopes.placement") << "ecotopes1\nrule grove 3\n"
+                                                 "canopy oak reduced art/oct\ncanopyMix 3 100 1\n";
+    tour::TerrainSource preview;
+    std::string warning;
+    auto placement = LoadTerrainPreview(dir, preview, {page.get()}, warning, "art");
+    check(warning.empty() && preview.ecotopeCollections && preview.masks == masks &&
+              preview.ecotopes == d.ecotopes &&
+              preview.ecotopePaint.Sample((p.x + 256.f) / 512.f, (p.y + 256.f) / 512.f) == mix,
+          "preview retains source identities");
+    const auto& c = *preview.ecotopeCollections;
+    check(c.tiles.size() == 4 && !c.tiles.front().stands.empty() && c.tiles.back().stands.empty() &&
+              c.canopy.size() == 1 && c.assets[c.canopy.front()].uri == "art/oak" &&
+              c.assets[c.canopyReduced.at(0)].uri == "art/reduced" &&
+              c.assets[c.canopyOctahedral.at(0)].uri == "art/oct",
+          "preview binds live mesh URIs");
+    std::ofstream(dir / "world.effects") << R"({
+        "version":2,
+        "ecotopes":{"cliff":{"assets":"powder","mask":"altitude"}},
+        "assetPalettes":{"powder":{"altitudeLine":1650}},
+        "clouds":{"coverage":[[0,128],[255,128]],"convection":[[255,0],[128,0]]},
+        "wind":{"grid":[[[0,5],[0,5]],[[0,5],[0,5]]]},
+        "procedurals":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]})";
+    const auto graph = dir / "moved.procedural";
+    std::ofstream(graph) << R"({"version":1,"nodes":[
+        {"id":1,"type":"WaveSpray","xy":[0,0],"values":{"rate":450,"swell":1.75}},
+        {"id":2,"type":"GpuSprites","xy":[200,0]}],
+        "links":[[1,1,2,"source"]]})";
+    tour::worldchannels::WorldChannels channels(7);
+    LoadTerrainEffects(dir, preview, channels, [&](const std::string& id) {
+        check(id == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "resolve graph by registry ID");
+        return graph;
+    });
+    check(channels.Count() == 2 && preview.effects &&
+              preview.effects->ecotopes.procedurals.size() == 1 && !preview.effects->wind &&
+              !preview.effects->cloud,
+          "source effects transfer grids to the live world");
+    auto updatePlacement = [&] {
+        return d.publish(preview.masks, d.resolution, revisions, changed, placement.get());
+    };
+    const auto stands = c.tiles[0].stands;
+    const auto assets = c.tiles[0].assets;
+    d.undo();
+    check(updatePlacement() == 1 && placement->membershipChanged && c.tiles[0].assets.empty() &&
+              placement->changedStands == std::vector<uint32_t>{0} && c.tiles[0].stands.empty(),
+          "removing the final painted row clears the stand and asset demand");
+    d.redo();
+    check(updatePlacement() == 1 && placement->membershipChanged && c.tiles[0].assets == assets &&
+              c.tiles[0].stands == stands,
+          "redo restores precise membership and tree mixture");
+    check(updatePlacement() == 0 && !placement->membershipChanged &&
+              placement->changedStands.empty(),
+          "unchanged tiles do not republish canopy");
+    tour::TerrainSource missing;
+    LoadTerrainPreview(dir, missing, {}, warning, "art");
+    check(!warning.empty() && !missing.ecotopeCollections && missing.masks == masks,
+          "unresolved prototype leaves ground editable");
     d.undo();
     check(!d.painted(p).Total() && publish() == 1, "undo across palette edits");
     d.redo();
@@ -177,6 +300,78 @@ void indexedPaint(const fs::path& dir) {
     d.stroke(p, brush);
     d.finish();
     check(!d.dirtyCount(), "unavailable preset row cannot overwrite paint");
+    Brush sampled;
+    sampled.radius = 8;
+    sampled.flow = sampled.hardness = 1;
+    const EcotopeMix four{{4, 3, 0, 2}, {90, 60, 42, 18}};
+    sampled.channels.useSample(four);
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == four && d.painted(p).Total() == 210,
+          "preserve all four picked ordinals and unpainted source weight");
+    sampled.channels.useRows(1);
+    sampled.channels.ecotopeOp = "underpaint";
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == four, "fifth row cannot evict existing paint in underpaint");
+    sampled.channels.useRows(3);
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{3, 4, 0, 2}, {105, 90, 42, 18}},
+          "four occupied slots can still accept weight on an existing row");
+    d.undo();
+    check(d.painted(p) == four, "underpaint undo restores original weights");
+    sampled.channels.ecotopeOp = "remove";
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{4, 0, 2, 0}, {90, 42, 18, 0}},
+          "erase one row without redistributing the others");
+    sampled.channels.ecotopeOp = "underpaint";
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{3, 4, 0, 2}, {105, 90, 42, 18}},
+          "underpaint fills just the source remainder");
+    d.undo();
+    d.undo();
+    check(d.painted(p) == four, "row operations undo exactly");
+    d.undo();
+    check(d.painted(p) == mix && !d.dirtyCount(), "sample undo restores source");
+    check(editor::brush::PaletteMasks().Register(
+              "test.invalid",
+              "Invalid row",
+              [](const EcotopeMix&, EcotopeTable::Weights& target) noexcept { target.w[31] = 9; }),
+          "register compiled palette operation");
+    sampled.channels.ecotopeOp = "test.invalid";
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == mix && !d.dirtyCount(), "invalid operation result never enters table");
+    Brush scalar;
+    scalar.radius = 8;
+    scalar.flow = scalar.hardness = 1;
+    scalar.channels.ecotope = 0;
+    scalar.channels.density = scalar.channels.coverage = 1;
+    scalar.channels.densityOp = "add";
+    scalar.channels.coverageOp = "subtract";
+    scalar.channels.densityTarget = 30.f / 255;
+    scalar.channels.coverageTarget = 40.f / 255;
+    const auto original = d.sample(p);
+    d.stroke(p, scalar);
+    d.finish();
+    check(d.sample(p).g == original.g + 30 && d.sample(p).a == original.a - 40 &&
+              d.painted(p) == mix,
+          "independent typed scalar operations preserve the palette");
+    d.undo();
+    check(!d.dirtyCount() && d.sample(p) == original, "mixed scalar edit is one transaction");
+    scalar.channels.densityOp = "invalid";
+    d.stroke(p, scalar);
+    d.finish();
+    check(!d.dirtyCount(), "unresolved operations reject the whole stroke");
+    scalar.channels.densityOp = "set";
+    scalar.tip.texture = std::make_shared<tour::brush::Alpha>();
+    scalar.tip.textureMix = 1;
+    d.stroke(p, scalar);
+    d.finish();
+    check(!d.dirtyCount(), "black world texture protects all paint targets");
     fresh.ecotopes.foundation = {1, 1, EcotopeTable::Unbound};
     brush.channels.first = brush.channels.second = -1;
     brush.channels.wetland = 0;
@@ -272,6 +467,25 @@ void test(const fs::path& dir) {
     check(!d.dirtyCount(), "clean on save");
     Document loaded;
     loaded.load(dir);
+    {
+        const auto tableBytes = EcotopeTable::Read(dir);
+        const auto interrupted = dir / "ecotopes.bin.painting";
+        std::ofstream(interrupted) << "unrelated pending palette write";
+        Brush density;
+        density.channels.ecotope = 0;
+        density.channels.density = 1;
+        density.channels.densityTarget = 1;
+        loaded.stroke({-120, -120}, density);
+        loaded.finish();
+        check(loaded.dirtyCount() == 1, "density changes one source tile");
+        loaded.save();
+        check(!loaded.dirtyCount() && fs::exists(interrupted) &&
+                  EcotopeTable::Read(dir) == tableBytes,
+              "density-only save leaves the palette file untouched");
+        fs::remove(interrupted);
+        loaded.undo();
+        loaded.save();
+    }
     check(loaded.sample({1, -1}) == Pixel(0, 77, 255, 255), "reopen");
     d.undo();
     check(d.dirtyCount() == 4, "undo past save");
@@ -303,6 +517,25 @@ void test(const fs::path& dir) {
     d.stroke({2, 1}, b);
     d.finish();
     check(!d.dirtyCount(), "height rejection");
+    {
+        smvk::terrain::TerrainHField live;
+        live.meta = d.meta;
+        live.meta.heightR16 = true;
+        live.meta.hRes = 512;
+        live.tiles.emplace_back(live.meta.HeightBytes(), uint8_t(3)); // flat at 771 m
+        auto filtered = b;
+        filtered.filterSlope = true;
+        filtered.slope = 10;
+        d.stroke({2, 1}, filtered, &live);
+        d.stroke({6, 1}, filtered, &live);
+        check(d.dirtyCount() > 0 && d.sample({6, 1}).r > 0,
+              "viewport filters see sculpted elevation and slope across interpolated dabs");
+        d.cancel();
+        check(!d.dirtyCount(), "cancelling filtered viewport paint restores the source");
+        d.stroke({2, 1}, filtered);
+        d.finish();
+        check(!d.dirtyCount(), "standalone source painting keeps disk elevation");
+    }
     b.filterHeight = false;
     d.stroke({2, 1}, b);
     const auto mix = d.sample({2, 1});
@@ -381,6 +614,7 @@ void test(const fs::path& dir) {
 } // namespace
 
 int main(int argc, char** argv) {
+    brushContacts();
     // Optional read-only check for a developer's real terrain source.
     if (argc == 2) {
         Document d;

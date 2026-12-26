@@ -20,6 +20,54 @@
 #include <utility>
 
 namespace editor::placement {
+// Only replay new dabs while the world-to-mask transform and the existing
+// prefix are identical. Equal lengths alone are not proof after undo, graph
+// switching or tip changes. Preserve sequential clamping for erase strokes.
+size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
+                           glm::vec2 origin,
+                           glm::vec2 extent) {
+    const glm::vec2 spacing(extent.x > 0 ? extent.x / 255.f : 1.f / 255.f,
+                            extent.y > 0 ? extent.y / 255.f : 1.f / 255.f);
+    if (mask.origin != origin || mask.spacing != spacing || !mask.valid() ||
+        applied.size() > stamps.size() ||
+        !std::equal(applied.begin(), applied.end(), stamps.begin())) {
+        mask.width = mask.height = 256;
+        mask.channels = 1;
+        mask.origin = origin;
+        mask.spacing = spacing;
+        mask.weights.assign(size_t(mask.width) * mask.height, 0.f);
+        applied.clear();
+    }
+    const size_t start = applied.size();
+    for (size_t i = start; i < stamps.size(); ++i) {
+        const auto& stamp = stamps[i];
+        const tour::brush::TipSampler sampler(stamp.tip);
+        const float cx = (stamp.x - origin.x) / mask.spacing.x;
+        const float cz = (stamp.z - origin.y) / mask.spacing.y;
+        const float rx = stamp.radius / mask.spacing.x;
+        const float rz = stamp.radius / mask.spacing.y;
+        const int x0 = std::max(0, int(std::floor(cx - rx)));
+        const int x1 = std::min(255, int(std::ceil(cx + rx)));
+        const int z0 = std::max(0, int(std::floor(cz - rz)));
+        const int z1 = std::min(255, int(std::ceil(cz + rz)));
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) {
+                const float dx = (float(x) - cx) * mask.spacing.x;
+                const float dz = (float(z) - cz) * mask.spacing.y;
+                const float dist = std::sqrt(dx * dx + dz * dz) / stamp.radius;
+                const float w = stamp.opacity * sampler.influence(dist,
+                                                                  dx / stamp.radius,
+                                                                  dz / stamp.radius,
+                                                                  origin.x + x * mask.spacing.x,
+                                                                  origin.y + z * mask.spacing.y);
+                float& value = mask.weights[size_t(z) * mask.width + size_t(x)];
+                value = std::clamp(value + (stamp.erase ? -w : w), 0.0f, 1.0f);
+            }
+    }
+    applied.insert(applied.end(), stamps.begin() + start, stamps.end());
+    return stamps.size() - start;
+}
+
 namespace {
 
 using namespace tour;
@@ -27,6 +75,150 @@ using namespace detail;
 namespace dg = editor::dg;
 
 } // namespace
+
+bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
+                                 const std::vector<PaintStamp>& stamps,
+                                 glm::vec2 center,
+                                 const GraphDoc& graph,
+                                 tour::PlacementSystem::LayerBinding layer,
+                                 bool showRejected,
+                                 std::vector<PreviewPoint>& accepted,
+                                 std::vector<PreviewPoint>& rejected) {
+    accepted.clear();
+    rejected.clear();
+    rebuilt = 0;
+    focus = key(center);
+    const auto n = layer.config.candidatesPerTile;
+    if (!world.valid() || !n || n > 65536)
+        return false;
+    if (previousGraph != graph || previousSeed != layer.program.graphSeed || previousCount != n ||
+        previousRejected != showRejected) {
+        cells.clear();
+        previousGraph = graph;
+        previousSeed = layer.program.graphSeed;
+        previousCount = n;
+        previousRejected = showRejected;
+    }
+    const auto& meta = world.meta;
+    const glm::vec2 origin(meta.originX, meta.originZ);
+    // Appends need only bin the new stamps. Rebuild on undo, branch,
+    // a different terrain rectangle, or a switch to unrelated paint.
+    if (origin != indexedOrigin || meta.worldSize != indexedSize ||
+        stamps.size() < indexed.size() ||
+        !std::equal(indexed.begin(), indexed.end(), stamps.begin())) {
+        bins.clear();
+        indexed.clear();
+    }
+    indexedOrigin = origin;
+    indexedSize = meta.worldSize;
+    for (size_t i = indexed.size(); i < stamps.size(); ++i) {
+        const auto& s = stamps[i];
+        if (!std::isfinite(s.x) || !std::isfinite(s.z) || !(s.radius > 0 && s.radius <= 256))
+            continue;
+        const glm::vec2 p(s.x, s.z);
+        const auto lo = glm::max(origin, p - s.radius);
+        const auto hi = glm::min(origin + meta.worldSize, p + s.radius);
+        if (hi.x <= lo.x || hi.y <= lo.y)
+            continue;
+        const auto a = key(lo);
+        // A footprint ending exactly at the boundary contributes zero
+        // weight beyond it. Do not spend a preview slot on an empty cell.
+        const Key b{int(std::ceil(hi.x / CellSize)) - 1, int(std::ceil(hi.y / CellSize)) - 1};
+        for (int z = a.second; z <= b.second; ++z)
+            for (int x = a.first; x <= b.first; ++x) {
+                const auto base = glm::vec2(x, z) * CellSize;
+                const auto delta =
+                    p - glm::clamp(p,
+                                   glm::max(origin, base),
+                                   glm::min(origin + meta.worldSize, base + CellSize));
+                if (glm::dot(delta, delta) < s.radius * s.radius)
+                    bins[{x, z}].push_back(i);
+            }
+    }
+    indexed.insert(indexed.end(), stamps.begin() + indexed.size(), stamps.end());
+    limited = bins.size() > MaxCells;
+    std::vector<Key> order;
+    order.reserve(bins.size());
+    for (const auto& [id, _] : bins)
+        order.push_back(id);
+    if (limited) {
+        // Bound preview memory only. All stamps remain in the document.
+        const auto distance = [&](Key k) {
+            double x = double(k.first) - focus.first, z = double(k.second) - focus.second;
+            return x * x + z * z;
+        };
+        std::partial_sort(order.begin(), order.begin() + MaxCells, order.end(), [&](Key a, Key b) {
+            return std::pair{distance(a), a} < std::pair{distance(b), b};
+        });
+        order.resize(MaxCells);
+        std::sort(order.begin(), order.end());
+    }
+    std::erase_if(cells, [&](const auto& entry) {
+        return !std::binary_search(order.begin(), order.end(), entry.first);
+    });
+    const float spacing = layer.config.minSpacing;
+    layer.config.minSpacing = 0; // one shared spacing filter across cell seams
+    std::vector<tour::RenderInstance> all;
+    std::vector<tour::StableID> ids;
+    std::vector<tour::TileID> owners;
+    std::vector<PaintStamp> local;
+    for (const auto& id : order) {
+        const auto& indices = bins.at(id);
+        auto& cell = cells[id];
+        const glm::vec2 base = glm::vec2(id.first, id.second) * CellSize;
+        const glm::vec2 lo = glm::max(origin, base);
+        const glm::vec2 hi = glm::min(origin + meta.worldSize, base + CellSize);
+        if (hi.x <= lo.x || hi.y <= lo.y)
+            continue;
+        tour::HeightfieldData heights;
+        if (!tour::HarvestWorldHeightfield(world, lo, hi, 1, heights))
+            return false;
+        local.clear();
+        for (size_t i : indices)
+            local.push_back(stamps[i]);
+        const tour::TileID tile{id.first, 0, id.second};
+        const auto offset = uint32_t(owners.size()) * n;
+        owners.push_back(tile);
+        if (cell.paint.update(local, lo, hi - lo) || cell.field.heights != heights.heights ||
+            cell.field.origin != heights.origin || cell.field.spacing != heights.spacing) {
+            ++rebuilt;
+            cell.field = std::move(heights);
+            const auto domain = cell.domain();
+            layer.heightfield = &domain;
+            layer.ecotope = &cell.paint.mask;
+            cell.points = tour::EvaluateTile(layer, tile, &cell.ids);
+            cell.rejected.clear();
+            const auto& program = layer.program;
+            for (uint32_t i = 0; showRejected && i < n && cell.rejected.size() < 1500; ++i) {
+                auto stable = tour::MakeStableID(program.graphSeed, program.nodeId, tile, 0, i);
+                const auto s = domain.sample(stable);
+                const auto values = tour::EvaluateProgram(program, s, layer.ecotope);
+                if (!tour::AcceptCandidate(
+                        values[program.acceptIndex], stable, layer.config.densityScale))
+                    cell.rejected.push_back({s.p, 0, i, stable, tile});
+            }
+            layer.heightfield = nullptr;
+            layer.ecotope = nullptr;
+        }
+        // Keep the originating cell through the common spacing and sort.
+        for (auto point : cell.points) {
+            point.customB += offset;
+            all.push_back(point);
+        }
+        ids.insert(ids.end(), cell.ids.begin(), cell.ids.end());
+        const size_t count = std::min(cell.rejected.size(), size_t(1500) - rejected.size());
+        rejected.insert(rejected.end(), cell.rejected.begin(), cell.rejected.begin() + count);
+    }
+    if (spacing > 0 && all.size() > 1)
+        tour::ApplyMinDistance(all, ids, spacing, {});
+    tour::SortInstancesForDraw(all, ids);
+    for (size_t i = 0; i < all.size(); ++i) {
+        const auto& p = all[i];
+        accepted.push_back(
+            {p.position, p.prototypeId, p.customB % n, ids[i], owners[p.customB / n]});
+    }
+    return true;
+}
 
 // ---- names / pins -----------------------------------------------------------
 // The DG registry (editor_placement_dg.cpp) is the single source of
@@ -623,8 +815,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         topology.nodes.emplace(id, std::move(n));
     }
     for (const auto& [id, link] : doc.links)
-        topology.links.emplace(
-            id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
+        topology.links.emplace(id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
     const auto validated = ::tour::Validate(topology);
     if (!validated.ok) {
         r.error = "placement graph: " + validated.error;
@@ -838,11 +1029,56 @@ uint64_t EditorDoc::addGraph(const std::string& name) {
     active = id;
     return id;
 }
-namespace {
-std::string SerializeSnapshot(const EditorDoc& doc);
+EditorDoc::Snapshot EditorDoc::capture() const {
+    Snapshot snap{graphs, {}, active, nextGraph};
+    const Snapshot* old =
+        undoPos >= 0 && size_t(undoPos) < undoStack.size() ? &undoStack[undoPos] : nullptr;
+    constexpr size_t blockSize = 256;
+    for (const auto& [id, stamps] : paintStamps) {
+        // On release the pending suffix is already visible to the preview.
+        // Leave it out of the undo state without mutating the live vector.
+        const size_t count = stroke && stroke->graph == id ? stroke->first : stamps.size();
+        if (!count)
+            continue;
+        auto& dst = snap.paint[id];
+        const auto* src = old && old->paint.contains(id) ? &old->paint.at(id) : nullptr;
+        for (size_t i = 0; i < count; i += blockSize) {
+            const auto first = stamps.begin() + i;
+            const auto end = stamps.begin() + std::min(count, i + blockSize);
+            if (src && dst.size() < src->size()) {
+                const auto& prior = (*src)[dst.size()];
+                if (std::equal(first, end, prior->begin(), prior->end())) {
+                    dst.push_back(prior);
+                    continue;
+                }
+            }
+            dst.push_back(std::make_shared<const Snapshot::Block>(first, end));
+        }
+    }
+    return snap;
 }
+
+void EditorDoc::restore(const Snapshot& snap) {
+    graphs = snap.graphs;
+    paintStamps.clear();
+    for (const auto& [id, blocks] : snap.paint) {
+        auto& dst = paintStamps[id];
+        size_t count = 0;
+        for (const auto& block : blocks)
+            count += block->size();
+        dst.reserve(count);
+        for (const auto& block : blocks)
+            dst.insert(dst.end(), block->begin(), block->end());
+    }
+    active = snap.active;
+    nextGraph = snap.nextGraph;
+    preview.dirty = true;
+    selected = selectedLink = linkFrom = -1;
+    linkFromPin.clear();
+}
+
 void EditorDoc::pushUndo() {
-    std::string snap = SerializeSnapshot(*this);
+    auto snap = capture();
     // Widget activation can call pushUndo before the user changes anything;
     // keep the redo branch intact for that no-op case. A real branch is
     // discarded here when its before-state differs from the current entry.
@@ -857,168 +1093,60 @@ void EditorDoc::pushUndo() {
     }
     undoPos = (int)undoStack.size() - 1;
 }
-namespace {
-std::string SnapshotFloat(float value) {
-    char buffer[48];
-    std::snprintf(buffer, sizeof(buffer), "%.9g", (double)value);
-    return buffer;
-}
 
-std::string SerializeSnapshot(const EditorDoc& doc) {
-    std::string snap;
-    for (const auto& [gid, graph] : doc.graphs) {
-        snap += "G " + std::to_string(gid) + " " + graph.name + "\n";
-        snap += SerializeGraph(graph);
-    }
-    snap += "A " + std::to_string(doc.active) + "\n";
-    tour::brush::TipStream tips;
-    for (const auto& [gid, stamps] : doc.paintStamps)
-        for (const PaintStamp& stamp : stamps)
-            snap += "T " + std::to_string(gid) + " " + SnapshotFloat(stamp.x) + " " +
-                    SnapshotFloat(stamp.z) + " " + SnapshotFloat(stamp.radius) + " " +
-                    SnapshotFloat(stamp.opacity) + " " + (stamp.erase ? "1" : "0") +
-                    (stamp.tip.alpha ? " " + tips.encode(stamp.tip) : "") + "\n";
-    return snap;
-}
-
-// Restores snapshot text (G/A envelope, graph blocks and T paint stamps)
-// into the full placement document. Returns false on corrupt input and
-// leaves outputs untouched.
-bool RestoreSnapshot(const std::string& snap,
-                     std::map<uint64_t, GraphDoc>& graphs,
-                     std::map<uint64_t, std::vector<PaintStamp>>& paintStamps,
-                     uint64_t& active,
-                     uint64_t& nextGraph) {
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t act = 0;
-    bool hasActive = false;
-    tour::brush::TipStream tips;
-    std::istringstream in(snap);
-    std::string line, block;
-    uint64_t gid = 0;
-    bool inGraph = false;
-    auto flush = [&]() -> bool {
-        if (!inGraph)
-            return true;
-        GraphDoc d;
-        if (!ParseGraph(block, d))
-            return false;
-        g[gid] = std::move(d);
-        block.clear();
-        inGraph = false;
-        return true;
-    };
-    while (std::getline(in, line)) {
-        if (line.rfind("G ", 0) == 0) {
-            if (!flush())
-                return false;
-            std::istringstream h(line.substr(2));
-            if (!(h >> gid))
-                return false;
-            std::string nm;
-            std::getline(h, nm);
-            while (!nm.empty() && nm.front() == ' ')
-                nm.erase(nm.begin());
-            block = "N " + nm + "\n"; // ParseGraph expects the N-name line
-            inGraph = true;
-        } else if (line.rfind("A ", 0) == 0) {
-            if (!flush())
-                return false;
-            try {
-                act = std::stoull(line.substr(2));
-            } catch (...) {
-                return false;
-            }
-            hasActive = true;
-        } else if (line.rfind("T ", 0) == 0) {
-            if (!flush())
-                return false;
-            std::istringstream row(line.substr(2));
-            uint64_t gid = 0;
-            PaintStamp stamp;
-            int erase = 0;
-            if (!(row >> gid >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
-                (erase != 0 && erase != 1))
-                return false;
-            std::string pattern;
-            if (std::getline(row >> std::ws, pattern) && !tips.decode(pattern, stamp.tip))
-                return false;
-            stamp.erase = erase != 0;
-            stamps[gid].push_back(stamp);
-        } else if (inGraph && !line.empty()) {
-            block += line + "\n";
-        }
-    }
-    if (!flush())
+bool EditorDoc::appendPaint(PaintStamp stamp) {
+    if (!current() || (stroke && stroke->graph != active))
         return false;
-    if (!hasActive)
+    auto& stamps = paintStamps[active];
+    if (stamps.size() >= 8192)
         return false;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = g.contains(act) ? act : (g.empty() ? 0 : g.begin()->first);
-    uint64_t mx = 0;
-    for (const auto& [id, d] : graphs)
-        mx = std::max(mx, id);
-    nextGraph = mx + 1;
+    if (!stroke)
+        stroke = Stroke{active, stamps.size()};
+    stamps.push_back(std::move(stamp));
+    preview.dirty = true;
     return true;
 }
-} // namespace
-bool EditorDoc::undo() {
-    if (undoStack.empty()) {
-        undoStack.push_back(SerializeSnapshot(*this));
-        undoPos = 0;
+
+bool EditorDoc::finishPaint(bool cancel) {
+    if (!stroke)
+        return false;
+    const auto [graph, first] = *stroke;
+    auto it = paintStamps.find(graph);
+    if (it == paintStamps.end() || it->second.size() <= first) {
+        stroke.reset();
         return false;
     }
-
-    // pushUndo() is called before each edit, so the live post-edit state is
-    // not in the stack yet. Capture it here as the redo state, then restore
-    // the immediately preceding snapshot.
-    const std::string current = SerializeSnapshot(*this);
-    if (undoPos < 0 || undoPos >= (int)undoStack.size())
-        undoPos = (int)undoStack.size() - 1;
-    if (undoStack[(size_t)undoPos] != current) {
-        undoStack.resize((size_t)(undoPos + 1));
-        undoStack.push_back(current);
-        if (undoStack.size() > 50) {
-            undoStack.erase(undoStack.begin());
-            --undoPos;
-        }
-        undoPos = (int)undoStack.size() - 1;
+    if (cancel) {
+        it->second.resize(first);
+        preview.dirty = true;
+    } else {
+        pushUndo();
+        undoStack.resize(size_t(undoPos + 1));
     }
+    stroke.reset();
+    return true;
+}
+
+bool EditorDoc::undo() {
+    if (stroke)
+        return false;
+    // Capture the current state for redo if the edit has just finished.
+    pushUndo();
     if (undoPos <= 0)
         return false;
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos - 1)], g, stamps, a, ng))
-        return false;
-    --undoPos;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = a;
-    nextGraph = ng;
-    preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
+    restore(undoStack[--undoPos]);
     return true;
 }
+
 bool EditorDoc::redo() {
-    if (undoPos + 1 >= (int)undoStack.size())
+    if (stroke || undoPos < 0 || size_t(undoPos + 1) >= undoStack.size())
         return false;
-    std::map<uint64_t, GraphDoc> g;
-    std::map<uint64_t, std::vector<PaintStamp>> stamps;
-    uint64_t a = 0, ng = nextGraph;
-    if (!RestoreSnapshot(undoStack[(size_t)(undoPos + 1)], g, stamps, a, ng))
+    // An edit that followed a no-op pushUndo has diverged from history.
+    if (capture() != undoStack[undoPos]) {
+        undoStack.resize(size_t(undoPos + 1));
         return false;
-    ++undoPos;
-    graphs = g;
-    paintStamps = std::move(stamps);
-    active = a;
-    nextGraph = ng;
-    preview.dirty = true;
-    selected = -1;
-    selectedLink = -1;
+    }
+    restore(undoStack[++undoPos]);
     return true;
 }
 

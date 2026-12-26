@@ -106,8 +106,9 @@ void EditorApp::DisplaceCreatedUnderRef(size_t refIdx) {
     if (ph == UINT32_MAX)
         return;
     auto underRef = [&](uint32_t n) {
-        for (int a = (n < m_world->m_hierarchy.hierarchy.size()) ? m_world->m_hierarchy.hierarchy[n].parent
-                                                           : -1;
+        for (int a = (n < m_world->m_hierarchy.hierarchy.size())
+                         ? m_world->m_hierarchy.hierarchy[n].parent
+                         : -1;
              a >= 0 && size_t(a) < m_world->m_hierarchy.hierarchy.size();
              a = m_world->m_hierarchy.hierarchy[size_t(a)].parent)
             if (uint32_t(a) == ph)
@@ -191,7 +192,8 @@ void EditorApp::RestoreRefPlaceholders(size_t refIdx) {
     bool any = false;
     for (uint32_t n = 0; n < uint32_t(m_world->m_hierarchy.hierarchy.size()); ++n) {
         uint32_t origParent = UINT32_MAX;
-        if (!ParseRefPlaceholder(refName, ::tour::getNodeName(m_world->m_hierarchy, int(n)), origParent))
+        if (!ParseRefPlaceholder(
+                refName, ::tour::getNodeName(m_world->m_hierarchy, int(n)), origParent))
             continue;
         if (origParent >= m_world->m_hierarchy.hierarchy.size()) {
             Log("Reference '" + refName + "': placeholder #" + std::to_string(n) +
@@ -225,6 +227,7 @@ void EditorApp::RestoreRefPlaceholders(size_t refIdx) {
 }
 
 void EditorApp::RebuildDisabledRefHides() {
+    m_outliner.invalidate();
     m_disabledRefRoots.clear();
     if (!m_world)
         return;

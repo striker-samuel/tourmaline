@@ -26,6 +26,8 @@
 #include "editor_asset_inspect.h"
 #include "editor_asset_ops.h"
 #include "editor_live_preview_policy.h"
+#include "editor_outliner.h"
+#include "editor_pick_meshlets.h"
 #include "editor_watch_routes.h"
 
 namespace {
@@ -418,12 +420,117 @@ void TestAssetInspectorFallback() {
     fs::remove_all(dir, ec);
 }
 
+void TestMeshletPicks() {
+    smvk::CookedMeshlets mesh;
+    mesh.meshlets.resize(2);
+    mesh.triangles = {0, 1, 2, 2, 0, 1};
+    mesh.vertices = {0, 1, 2, 4, 5, 3};
+    mesh.maxLocalVertex = 5;
+    for (uint32_t i = 0; i < 2; ++i) {
+        auto& m = mesh.meshlets[i];
+        m.vertexOffset = m.triangleOffset = 3 * i;
+        m.vertexCount = 3;
+        m.triangleCount = 1;
+        m.boundCenter = {20.f * i, 0.f, 0.f};
+        m.boundRadius = 1.f;
+    }
+    glm::mat4 model(1.f);
+    model[0].x = -2.f;
+    model[1].x = 1.f;
+    model[3].x = 50.f;
+    std::vector<uint32_t> indices;
+    auto visit = [&] {
+        indices.clear();
+        return editor::picking::VisitMeshlets(
+            mesh,
+            6,
+            6,
+            model,
+            [](const tour::Aabb& box) {
+                // In the second sphere's sheared projection. Using the largest
+                // axis scale alone would miss this grazing ray.
+                return box.mn.x <= 12.2f && box.mx.x >= 12.2f;
+            },
+            [&](uint32_t a, uint32_t b, uint32_t c) { indices.insert(indices.end(), {a, b, c}); });
+    };
+    Check(visit() && indices == std::vector<uint32_t>{3, 4, 5}, "pick.meshlets.shear.and.remap");
+    mesh.meshlets[0].boundRadius = 0;
+    Check(visit() && indices.size() == 6, "pick.meshlets.no.valid.bound");
+    mesh.triangles[3] = 3;
+    Check(!visit(), "pick.meshlets.invalid.local.index");
+    mesh.triangles[3] = 2;
+    mesh.vertices[3] = 6;
+    Check(!visit(), "pick.meshlets.invalid.vertex");
+    mesh.vertices[3] = 4;
+    mesh.meshlets[1].triangleOffset = 0;
+    Check(!visit(), "pick.meshlets.invalid.offset");
+    mesh.meshlets[1].triangleOffset = 3;
+    mesh.meshlets[1].vertexOffset = UINT32_MAX;
+    Check(!visit(), "pick.meshlets.invalid.range");
+    mesh.meshlets.pop_back();
+    Check(!visit(), "pick.meshlets.partial");
+}
+
+void TestOutlinerRows() {
+    tour::TransformHierarchy scene;
+    const auto node = [&](int p, int depth, const char* name) {
+        const int n = tour::addNode(scene, p, depth, false);
+        tour::setNodeName(scene, n, name, false);
+        return uint32_t(n);
+    };
+    const auto root = node(-1, 0, "node0");
+    const auto group = node(root, 1, "Island:Forest");
+    const auto child = node(group, 2, "Oak");
+    const auto sibling = node(root, 1, "Grass");
+    const auto other = node(-1, 0, "Tools");
+    editor::OutlinerRows rows;
+    using Order = std::vector<uint32_t>;
+    rows.update(scene, 0, {}, {}, "", UINT32_MAX);
+    Check(rows.order == Order{root, other}, "outliner.collapsed");
+    rows.update(scene, 0, {}, {}, "", group);
+    Check(rows.order == Order{root, group, sibling, other}, "outliner.reveal.only.parents");
+    rows.update(scene, 0, {}, {}, "", child);
+    Check(rows.order == Order{root, group, child, sibling, other}, "outliner.reveal.deep");
+    std::string scratch;
+    Check(editor::OutlinerName(scene, root, scratch) == "globals:node0" &&
+              editor::OutlinerName(scene, group, scratch) == "Island:Forest" &&
+              tour::getNodeName(scene, int(root)) == "node0",
+          "outliner.display.namespace");
+    rows.update(scene, 0, {}, {}, "GLoBaLS:o", UINT32_MAX);
+    Check(rows.order == Order{child}, "outliner.namespace.search");
+    rows.invalidate();
+    rows.update(scene, 0, {}, {group}, "oak", UINT32_MAX);
+    Check(rows.order.empty(), "outliner.disabled.subtree");
+    rows.update(scene, 0, {sibling}, {group}, "", UINT32_MAX);
+    Check(rows.order == Order{root, group, other}, "outliner.disabled.placeholder");
+    rows.setOpen(scene, group, false);
+    rows.update(scene, 0, {}, {}, "", UINT32_MAX);
+    Check(rows.order == Order{root, group, sibling, other}, "outliner.collapse");
+    tour::setNodeName(scene, int(group), "Island:Birch", false);
+    rows.update(scene, 0, {}, {}, "birch", UINT32_MAX);
+    tour::setNodeName(scene, int(group), "Island:Pine", false);
+    rows.update(scene, 0, {}, {}, "birch", UINT32_MAX);
+    Check(rows.order.empty(), "outliner.rename.invalidates.search");
+    for (int i = 0; i < 2050; ++i)
+        node(-1, 0, "prefab:Stone");
+    rows.update(scene, 0, {}, {}, "stone", UINT32_MAX, std::chrono::milliseconds(0));
+    Check(rows.searching() && !rows.order.empty(), "outliner.partial");
+    rows.update(scene, 0, {}, {}, "pine", UINT32_MAX, std::chrono::seconds(1));
+    Check(!rows.searching() && rows.order == Order{group}, "outliner.cancel.partial.search");
+}
+
 void TestLiveBakedPreviewRouting() {
-    enum class Mode { Lit, Baked, Unlit };
+    enum class Mode { Lit, Baked, Unlit, MatCap };
     const Mode normal[4] = {Mode::Lit, Mode::Unlit, Mode::Unlit, Mode::Unlit};
     const auto selected = [](const Mode* modes, int count, int active) {
         return editor::SelectLivePreviewViewport(
-            count, active, [&](int vp) { return modes[vp]; }, Mode::Lit, Mode::Baked);
+            count,
+            active,
+            [&](int vp) { return modes[vp]; },
+            Mode::Lit,
+            Mode::Baked,
+            Mode::Unlit,
+            Mode::MatCap);
     };
     Check(selected(normal, 1, 0) == 0, "preview.single.lit-hosts");
     Check(selected(normal, 4, 3) == 0, "preview.quad.lit-stays-in-0");
@@ -431,11 +538,16 @@ void TestLiveBakedPreviewRouting() {
     Check(selected(activeBaked, 4, 2) == 2, "preview.quad.active-baked-hosts");
     Check(selected(activeBaked, 4, 1) == 2, "preview.quad.inactive-baked-stays-hosted");
     const Mode noLit[4] = {Mode::Unlit, Mode::Unlit, Mode::Unlit, Mode::Unlit};
-    Check(selected(noLit, 1, 0) == -1, "preview.unlit-uses-editor-path");
+    Check(selected(noLit, 1, 0) == 0, "preview.unlit-preserves-scene-terrain");
+    Check(selected(noLit, 4, 2) == 0, "preview.unlit-helpers-do-not-take-over");
     const Mode noLitBaked[4] = {Mode::Unlit, Mode::Baked, Mode::Unlit, Mode::Unlit};
     Check(selected(noLitBaked, 4, 1) == 1, "preview.baked-without-lit-hosts");
     const Mode twoBaked[4] = {Mode::Baked, Mode::Baked, Mode::Unlit, Mode::Unlit};
     Check(selected(twoBaked, 4, 1) == 1, "preview.multiple-baked-prefers-active");
+    const Mode sculpt[2] = {Mode::MatCap, Mode::Unlit};
+    Check(selected(sculpt, 2, 1) == 0, "preview.matcap-keeps-landscape");
+    const Mode bake[2] = {Mode::MatCap, Mode::Baked};
+    Check(selected(bake, 2, 0) == 1, "preview.matcap-yields-to-baked");
     Check(selected(normal, 0, 0) == -1, "preview.zero-views");
 }
 
@@ -497,6 +609,8 @@ int main() {
     TestAssetInspectorFallback();
     TestAssetBrowserHiddenArtifacts();
     TestLiveBakedPreviewRouting();
+    TestMeshletPicks();
+    TestOutlinerRows();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
     return g_failures == 0 ? 0 : 1;
 }

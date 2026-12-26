@@ -48,6 +48,19 @@ for panel in ("Outliner", "Reference", "Assets", "Console",
               "Overrides", "Inspector", "Material", "Tool Settings"):
     assert registered.count(panel) == 1, panel
 assert "Render Settings" not in registered
+outliner = (src / "ui" / "panels" / "outliner_panel.cpp").read_text(encoding="utf-8")
+panel_header = (src / "ui" / "panel_registry.h").read_text(encoding="utf-8")
+assert '"Hierarchy"' not in panel_header and "InputTextWithHint" in registry
+assert "%zu nodes" not in outliner and " [locator]" not in outliner
+assert "globals:World" in outliner
+assert "ImGuiListClipper" in outliner and "IncludeItemByIndex" in outliner
+# Mesh selection must never decode a whole source image or immediately
+# free a descriptor referenced by in-flight preview draw data.
+thumbs = (src / "ui" / "panels" / "material_panel.cpp").read_text(encoding="utf-8")
+inspector = (src / "ui" / "inspector" / "inspector_shared.cpp").read_text(encoding="utf-8")
+assert "ktxTexture2_CreateFromMemory" not in thumbs + inspector
+assert "RetireUserTexture" in thumbs and "ImGui_ImplVulkan_RemoveTexture(" not in thumbs
+assert "maxMaterialThumbs" in thumbs and "GetTextureVkImageView" in thumbs
 options = main.split('ImGui::Begin("Options"', 1)[1].split('ImGui::EndTabBar()', 1)[0]
 assert 'BeginTabItem("Rendering")' in options and 'DrawRenderSettingsPanel()' in options
 

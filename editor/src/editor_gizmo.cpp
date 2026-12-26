@@ -14,7 +14,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <unordered_set>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -742,9 +741,9 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // frame, then the 8 corners transform back through it (raw
             // locals — no import artifact).
             const glm::mat4 frame = m_world->m_hierarchy.globalTransform[m_selected];
-            const glm::mat4 invFrame = glm::inverse(frame);
-            bool has = false;
-            glm::vec3 mn(FLT_MAX), mx(-FLT_MAX);
+            const auto bounds = m_world->ComputeSubtreeBounds(m_selected);
+            const auto& mn = bounds.local.mn;
+            const auto& mx = bounds.local.mx;
             // [SELBOX] dev trace (TOURMALINE_SELBOX_TRACE=1): the box-vs-mesh
             // rotation diagnostic — prints the OBB's world corner extents +
             // the frame basis next to the subtree cloud's RAW world AABB.
@@ -752,42 +751,9 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // the other axes crossed) = the frame/AABB basis bug class.
             static const bool selboxTrace = std::getenv("TOURMALINE_SELBOX_TRACE") != nullptr;
             static int selboxPrints = 0;
-            glm::vec3 wMn(FLT_MAX), wMx(-FLT_MAX);
-            std::vector<uint32_t> stack{m_selected};
-            std::unordered_set<uint32_t> inSubtree;
-            while (!stack.empty()) {
-                const uint32_t n = stack.back();
-                stack.pop_back();
-                if (n >= m_world->m_hierarchy.hierarchy.size() || !inSubtree.insert(n).second)
-                    continue;
-                for (int c = m_world->m_hierarchy.hierarchy[n].firstChild; c != -1;
-                     c = m_world->m_hierarchy.hierarchy[c].nextSibling)
-                    stack.push_back((uint32_t)c);
-            }
-            for (const auto& item : m_world->drawItems) {
-                if (!inSubtree.contains(item.node))
-                    continue;
-                tour::StaticMesh* m = m_world->GetMesh(item.mesh);
-                if (!m)
-                    continue;
-                const glm::mat4& model = m_world->m_hierarchy.globalTransform[item.node];
-                for (int k = 0; k < 8; ++k) {
-                    const glm::vec3 corner((k & 1) ? m->geometry.aabbMax.x : m->geometry.aabbMin.x,
-                                           (k & 2) ? m->geometry.aabbMax.y : m->geometry.aabbMin.y,
-                                           (k & 4) ? m->geometry.aabbMax.z : m->geometry.aabbMin.z);
-                    const glm::vec3 w = glm::vec3(model * glm::vec4(corner, 1.0f));
-                    if (selboxTrace) {
-                        wMn = glm::min(wMn, w);
-                        wMx = glm::max(wMx, w);
-                    }
-                    // Frame-local: min/max in the node's own coordinates.
-                    const glm::vec3 q = glm::vec3(invFrame * glm::vec4(w, 1.0f));
-                    mn = glm::min(mn, q);
-                    mx = glm::max(mx, q);
-                    has = true;
-                }
-            }
-            if (has) {
+            const auto& wMn = bounds.world.mn;
+            const auto& wMx = bounds.world.mx;
+            if (mn.x <= mx.x) {
                 // The frame's box corners back to world (bit-encoded:
                 // k&1 = x, k&2 = y, k&4 = z — AddBoxCorners' layout).
                 glm::vec3 c[8];

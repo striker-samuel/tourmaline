@@ -128,7 +128,7 @@ tourmaline_assert_no_vulkan_import(Editor)
 if(WIN32)
     # main.cpp crash stack writer (SymFromAddr/SymGetLineFromAddr64);
     # the Linux counterpart uses glibc's execinfo backtrace (in libc).
-    target_link_libraries(Editor PRIVATE Dbghelp)
+    target_link_libraries(Editor PRIVATE Dbghelp ole32 uuid)
 endif()
 
 set_target_properties(Editor PROPERTIES

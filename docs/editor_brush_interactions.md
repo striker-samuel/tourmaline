@@ -1,0 +1,119 @@
+# Editor brush interactions
+
+A brush describes a footprint and a gesture. A target decides what the
+gesture means, who may edit it, and how changes reach the world. The same
+tip can carve a heightfield, paint a placement mask or mix palette entries.
+
+## Use the existing interfaces
+
+1. **Resolve a contact.** The viewport supplies a world hit and pressure.
+   The map supplies the corresponding XZ and ground height. A miss or an
+   occluding ridge breaks interpolation. The next valid point starts another
+   segment in the same gesture.
+2. **Choose the document on press.** `EditorApp::BrushTargets` binds a
+   compiled `StrokeInteraction<EditorApp, BrushContact>` by key. Its
+   callbacks apply a contact, break a segment and finish with Commit or
+   Cancel. Both scene views use these interactions. The Ecotopes tab edits
+   the same channel document directly.
+3. **Choose the operation by meaning.** `editor::brush::MaskProgram`
+   validates the preset and binds operations at segment start. It stores a
+   copy of the properties, compiled palette weights and typed callbacks.
+   No string lookup runs per texel. Editing a property never exposes its
+   memory offset to an asset.
+4. **Publish through the owner.** The terrain patch, scatter graph and
+   source mask tiles each own different undo records. A shared control
+   changes the next stroke. There is no separate map copy of the world.
+
+| Target | Value and legal operation | Storage and live update |
+| --- | --- | --- |
+| `terrain.height` | Metres. Raise, lower, flatten, smooth or rake. Signed tips can raise banks while cutting a crease. | An attached terrain stores sparse R16 overrides. Dirty samples update the atlas, page bounds and intersecting placement windows. Procedural groups use terrain commands. |
+| `placement.scatter` | Graph-local density. Deposit or erase coverage. | The graph owns its stroke history. The CPU preview evaluates active cells and draws an overlay. |
+| `surface.ecotope` | Weighted palette IDs. Blend, remove selected contributors or fill remaining weight. | Up to four explicit indices per texel. Unspent weight comes from the source. Palette changes can also affect placement membership. |
+| `placement.density` | Normalized scalar. Set, add, subtract, multiply, min or max. | Green source lane. Published at the channel's configured resolution. |
+| `terrain.coverage` | Normalized scalar with the same operations. A value below 0.5 cuts a hole. | Alpha source lane. Coverage changes invalidate terrain hole metrics. |
+
+### Add a scalar operation
+
+Register compiled behavior once during setup, before inspecting any presets.
+A registration fails for a duplicate key, invalid key, empty label or null
+callback. Keep the table alive for every bound segment. Finish registration
+before any worker reads it.
+
+```cpp
+#include "editor_brush_presets.h"
+
+bool RegisterProjectBrushes() {
+    return editor::brush::ScalarMasks().Register(
+        "project.inverse", "Invert",
+        [](float current, float) noexcept { return 1.f - current; });
+}
+```
+
+The operation appears in the scalar operation menus. Select it for density
+and save the preset. The resulting property is
+`placement.density.op=project.inverse`. The callback computes the desired
+destination. The brush clamps it to [0,1] and applies flow, falloff, pressure
+and channel weight once. A zero weight locks that lane even for Smooth or
+Restore. Invalid numeric results leave the lane alone. Loading the preset
+on a host without that key fails before applying any properties.
+
+### Add a palette operation
+
+Use `editor::brush::PaletteMasks()` instead. The callback receives the
+current `EcotopeMix` and a mutable `EcotopeTable::Weights` destination.
+Each slot addresses a row. Its weight is in [0,255] and the sum cannot
+exceed 255. The caller applies the brush strength and reduces to four
+contributors. An invalid result falls back to the current weights.
+A scalar operator cannot be selected as a palette operation.
+
+`surface.ecotope.op` selects `blend`, `remove` or `underpaint`. A manually
+authored pair uses `ecotopeIndices=3 5 0.25`. An eyedropper sample can use
+`ecotopeMix=4 90 3 60 0 42 2 18` for four index-weight pairs, leaving
+45/255 for the local source. These two forms are mutually exclusive.
+Underpaint fills only the source remainder. It skips an ecotope sample
+if the combined blend needs more than four rows. Existing contributors
+keep their weights and other enabled channels can still paint.
+Presets contain data and stable keys. They never contain executable code.
+
+## Extending the target set
+
+Consider the following as design guidance. The table above lists implemented
+targets. An extension needs a writable source document, coordinates, a
+unit, a legal operation set, a dirty region, undo and persistence. A runtime
+channel's `ValueKind` identifies storage. Its meaning determines which
+interactions are valid. Check the owning world, domain, semantic identifier,
+actual provider type, edit permission and residency before offering a tool.
+
+| Candidate | Suitable interaction | Boundary |
+| --- | --- | --- |
+| Wind | Vector stroke along the path, intensity and direction controls | Blend components in physical space. Opposite winds can cancel. |
+| Weather | Discrete profile assignment with scalar influence | Profile IDs are categorical. Never interpolate IDs or temperatures as wind. |
+| Material layers and wetness | Normalized weights, redistribution under locked layers | Write the authored mask and keep the packed GPU representation derived. |
+| Roads and rivers | Spline width, grade and bank handles, or distance-field masks | The spline owns edits. Rebuild affected raster tiles. |
+| Object properties | A typed getter and setter on eligible selection handles, with a value range and units | Validate handles and capture the old value once per object. |
+| Navigation | Authored cost and exclusion masks | Rebuild walkability. Keep generated navigation geometry read-only. |
+| Fog and particle emitters | Volume contact or projected density field, with a depth range | Explicitly choose a 3D slice or volume before changing depth samples. |
+| Probes and streaming | Inclusion masks or density goals | Invalidate derived caches. Never paint resident descriptors, acceleration structures or streaming state. |
+
+`WorldChannels` describes runtime providers. The terrain editor uses the
+source document because it owns the editable pixels and the save contract.
+A new provider does not become editable just by registering it. A new
+interaction type can use its own `tour::brush::Interactions<T>` and compiled
+callbacks without adding alternatives to every other brush.
+
+## Reproduce an isolated diagnostic
+
+Build the Editor with Ninja. Use a disposable project copy, a private
+`TOURMALINE_EDITOR_PREFS_DIR` and the shared Vulkan pipeline cache. Set
+`TOURMALINE_EDITOR_BRUSH_REPLAY` to a positive cycle count and
+`TOURMALINE_EDITOR_BRUSH_TRACE=2` for pass samples. Opening a scene with
+a reachable landscape and a scatter graph runs the hidden replay. It checks
+edit counts across undo, redo and undo for each tool.
+
+For pixel comparisons, set `TOURMALINE_EDITOR_BRUSH_CAPTURE` to an existing
+empty directory in a separate run. Captures read the primary viewport
+before ImGui composition. Compare before with undo and after with redo.
+Scatter marks are editor overlays and must be tested separately. Exclude
+capture runs from timing results. The trace's CPU work estimate subtracts
+acquire and present from frame time. Report the viewport extent separately
+from the window size.

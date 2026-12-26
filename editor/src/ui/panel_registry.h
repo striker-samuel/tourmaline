@@ -4,6 +4,7 @@
 
 #include "ui/editor_context.h"
 #include "ui/layout.h"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <imgui.h>
@@ -20,6 +21,7 @@ class PanelRegistry {
         bool& visible;
         std::function<void(EditorContext&)> draw;
         std::function<void()> settings{};
+        std::function<void()> header{};
     };
 
     static void DrawAll(EditorContext& context,
@@ -44,10 +46,11 @@ class PanelRegistry {
                             0,
                             ui::Widget({},
                                        [&](ui::Rect r) {
-                                           if (panel.settings) {
+                                           if (panel.header) {
                                                ImGui::SetCursorScreenPos({r.x, r.y});
-                                               ImGui::AlignTextToFramePadding();
-                                               ImGui::TextDisabled("Hierarchy");
+                                               ImGui::SetNextItemWidth(std::max(
+                                                   1.f, r.w - ImGui::GetStyle().ItemSpacing.x));
+                                               panel.header();
                                            }
                                        }),
                             ui::Widget({side, side}, [&](ui::Rect gear) {

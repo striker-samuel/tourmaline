@@ -5,10 +5,12 @@
 // extraction, live preview). Model/compiler live in editor_placement.cpp.
 
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include "editor_placement.h"
 #include <Engine/Placement/brush_tip_io.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -243,24 +245,19 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
     GraphDoc* graph = m_placement.current();
     if (!graph || !m_placement.preview.compiled.ok)
         return false;
-    auto& strokes = m_placement.paintStamps[m_placement.active];
-    if (strokes.size() >= 8192) {
-        Log("Scatter paint: stroke cap reached.");
+    if (!m_placement.appendPaint(PaintStamp{
+            hit.x,
+            hit.z,
+            BrushRadius(radiusScale),
+            std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
+            m_eraseScatter || penEraser,
+            m_scatterPaintLast.x < -1e8f ? m_scatterTip
+                                         : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x,
+                                                                 hit.z - m_scatterPaintLast.y)})) {
+        if (m_scatterPaintLast.x < -1e8f)
+            Log("Scatter paint: stroke cap reached or active graph changed.");
         return false;
     }
-    if (m_scatterPaintLast.x < -1e8f)
-        m_placement.pushUndo(); // one history item per continuous brush stroke
-    strokes.push_back(PaintStamp{
-        hit.x,
-        hit.z,
-        std::clamp(m_scatterBrushRadius * radiusScale, 0.5f, 256.0f),
-        std::clamp(m_scatterBrushStrength * strengthScale, 0.0f, 1.0f),
-        m_eraseScatter || penEraser,
-        m_scatterPaintLast.x < -1e8f
-            ? m_scatterTip
-            : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x, hit.z - m_scatterPaintLast.y)});
-    m_scatterStrokeDirty = true;
-    MarkPlacementDirty();
     return true;
 }
 
@@ -269,8 +266,7 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
                                 float radiusScale,
                                 bool eraser) {
     const glm::vec2 xz(hit.x, hit.z);
-    const float spacing =
-        std::max(m_scatterBrushRadius * radiusScale * m_scatterBrushSpacing, 0.1f);
+    const float spacing = std::max(BrushRadius(radiusScale) * m_scatterBrushSpacing, 0.1f);
     if (m_scatterPaintLast.x < -1e8f) {
         if (PaintScatterAt(hit, strengthScale, radiusScale, eraser))
             m_scatterPaintLast = xz;
@@ -278,9 +274,9 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
     }
     const glm::vec3 previous(m_scatterPaintLast.x, hit.y, m_scatterPaintLast.y);
     const float distance = glm::length(glm::vec2(hit.x, hit.z) - m_scatterPaintLast);
-    const uint32_t steps = std::min(uint32_t(std::floor(distance / spacing)), 512u);
-    for (uint32_t step = 1; step <= steps; ++step) {
-        const float t = std::min(float(step) * spacing / distance, 1.0f);
+    const auto segment = StampSegment::spacing(distance, spacing, 512);
+    for (int step = 1; step <= segment.count; ++step) {
+        const float t = std::min(float(step) * segment.step / distance, 1.0f);
         const glm::vec3 stamp = glm::mix(previous, hit, t);
         if (!PaintScatterAt(stamp, strengthScale, radiusScale, eraser))
             break;
@@ -288,45 +284,11 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
     }
 }
 
-// Rebuild a bounded per-graph mask using compact world-space stamps.
-static void BuildScatterPaintMask(tour::EcotopeMaskData& mask,
-                                  const std::vector<PaintStamp>& stamps,
-                                  glm::vec2 origin,
-                                  glm::vec2 extent) {
-    mask.width = mask.height = 256;
-    mask.channels = 1;
-    mask.origin = origin;
-    mask.spacing = glm::max(extent, glm::vec2(1.0f)) / 255.0f;
-    mask.weights.assign(size_t(mask.width) * mask.height, 0.0f);
-    for (const auto& stamp : stamps) {
-        const tour::brush::TipSampler sampler(stamp.tip);
-        const float cx = (stamp.x - origin.x) / mask.spacing.x;
-        const float cz = (stamp.z - origin.y) / mask.spacing.y;
-        const float rx = stamp.radius / mask.spacing.x;
-        const float rz = stamp.radius / mask.spacing.y;
-        const int x0 = std::max(0, int(std::floor(cx - rx)));
-        const int x1 = std::min(255, int(std::ceil(cx + rx)));
-        const int z0 = std::max(0, int(std::floor(cz - rz)));
-        const int z1 = std::min(255, int(std::ceil(cz + rz)));
-        for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) {
-                const float dx = (float(x) - cx) * mask.spacing.x;
-                const float dz = (float(z) - cz) * mask.spacing.y;
-                const float t =
-                    std::clamp(1.0f - std::sqrt(dx * dx + dz * dz) / std::max(stamp.radius, 0.001f),
-                               0.0f,
-                               1.0f);
-                const float w = stamp.opacity * t * t * (3.0f - 2.0f * t) *
-                                sampler.weight(dx / stamp.radius, dz / stamp.radius);
-                float& value = mask.weights[size_t(z) * mask.width + size_t(x)];
-                value = std::clamp(value + (stamp.erase ? -w : w), 0.0f, 1.0f);
-            }
-    }
-}
-
 void EditorApp::RefreshPlacementPreview() {
+    brush_trace::Span trace(&brush_trace::Sample::preview);
     using namespace tour;
     PreviewCache& pv = m_placement.preview;
+    pv.useScatterCells = false;
     pv.error.clear();
     pv.stats.clear();
     pv.accepted.clear();
@@ -354,11 +316,21 @@ void EditorApp::RefreshPlacementPreview() {
     lb.prototypes = cr.prototypes;
     lb.config = cr.config;
     lb.domainKind = cr.domainKind;
-    ::tour::GridDomain gridStorage;
-    ::tour::PlacementMeshData meshStorage;
+    bool usesPaintMask = false;
+    for (const auto& instr : cr.program.instrs)
+        if (instr.op == tour::FieldOp::EcotopeMask)
+            usesPaintMask = true;
+    // Undoing a first stroke hides its cells but keeps the bounded cache
+    // for redo. The next update rechecks graph, stamps and height samples.
+    if (!usesPaintMask || cr.terrainBind != kSceneTerrain)
+        pv.scatter = {};
+    // Registered layer bindings borrow their domains. Build directly in
+    // the preview cache so the bindings remain live after this call.
+    auto& gridStorage = pv.grid;
+    auto& meshStorage = pv.mesh;
+    auto& terrainStorage = pv.terrainField;
+    auto& terrainDom = pv.terrainDom;
     ::tour::PlacementPointCloudData pointCloudStorage;
-    ::tour::HeightfieldData terrainStorage;
-    ::tour::HeightfieldDomain terrainDom;
     if (cr.domainKind == ::tour::DomainKind::Grid) {
         gridStorage = cr.grid;
         lb.grid = &gridStorage;
@@ -367,18 +339,49 @@ void EditorApp::RefreshPlacementPreview() {
         // (a copy — paints mark the preview dirty for a rebuild).
         bool live = false;
         if (cr.terrainBind == kSceneTerrain) {
-            // Harvest only the painted window. A dense mask of the full
-            // world would shrink an individual brush stamp below one texel.
             const auto& focus = ActiveCam().target;
             glm::vec2 lo(focus.x, focus.z), hi = lo;
             const auto& stamps = m_placement.paintStamps[m_placement.active];
-            if (!stamps.empty()) {
-                lo = hi = glm::vec2(stamps.back().x, stamps.back().z);
-                for (const auto& stamp : stamps) {
-                    const glm::vec2 p(stamp.x, stamp.z);
-                    lo = glm::min(lo, p - stamp.radius);
-                    hi = glm::max(hi, p + stamp.radius);
+            if (m_landscape.loaded() && usesPaintMask && !stamps.empty()) {
+                const auto n = std::min(cr.config.candidatesPerTile, m_placement.previewCap);
+                lb.config.candidatesPerTile = n;
+                const auto center =
+                    m_placement.painting() ? glm::vec2(stamps.back().x, stamps.back().z) : lo;
+                auto& preview = pv.scatter;
+                pv.ok = preview.update(m_world->terrainSource.hfield,
+                                       stamps,
+                                       center,
+                                       *g,
+                                       lb,
+                                       m_placement.showRejected,
+                                       pv.accepted,
+                                       pv.rejected);
+                pv.dirty = false;
+                if (!pv.ok) {
+                    pv.error = "Scatter preview needs valid terrain tiles.";
+                    return;
                 }
+                pv.domainKind = cr.domainKind;
+                pv.useScatterCells = true;
+                pv.candidateTotal = n * uint32_t(preview.cells.size());
+                pv.genMs =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
+                        .count();
+                char text[192];
+                std::snprintf(text,
+                              sizeof(text),
+                              "%u candidates, %zu accepted, %zu tiles (%zu updated), %.2f ms",
+                              pv.candidateTotal,
+                              pv.accepted.size(),
+                              preview.cells.size(),
+                              preview.rebuilt,
+                              pv.genMs);
+                pv.stats = text;
+                if (preview.limited)
+                    pv.stats += "  [nearest 16 painted tiles]";
+                if (n < cr.config.candidatesPerTile)
+                    pv.stats += "  [per-tile preview cap]";
+                return;
             }
             if (!m_landscape.loaded() ||
                 !HarvestWorldHeightfield(
@@ -411,9 +414,6 @@ void EditorApp::RefreshPlacementPreview() {
             glm::vec2(float(terrainStorage.width - 1) * terrainStorage.spacing.x,
                       float(terrainStorage.height - 1) * terrainStorage.spacing.y);
         lb.heightfield = &terrainDom;
-        pv.terrainField = terrainStorage;
-        pv.terrainDom = terrainDom;
-        pv.terrainDom.field = &pv.terrainField; // re-point at the cache copy
     } else if (cr.domainKind == ::tour::DomainKind::PointCloud) {
         std::string error;
         if (!BuildPlacementPointCloud(cr.pointStroke, pointCloudStorage, error)) {
@@ -442,10 +442,6 @@ void EditorApp::RefreshPlacementPreview() {
     }
     // The same mask that compiles as EcotopeMask for GPU placement also
     // feeds the CPU oracle and the rejected-candidate preview.
-    bool usesPaintMask = false;
-    for (const auto& instr : cr.program.instrs)
-        if (instr.op == tour::FieldOp::EcotopeMask)
-            usesPaintMask = true;
     if (usesPaintMask) {
         glm::vec2 origin(0.0f), extent(64.0f);
         if (cr.domainKind == ::tour::DomainKind::Grid) {
@@ -454,7 +450,8 @@ void EditorApp::RefreshPlacementPreview() {
         } else if (cr.domainKind == ::tour::DomainKind::Heightfield) {
             origin = pv.terrainDom.extentMin;
             extent = pv.terrainDom.extentMax - origin;
-        } else if (!meshStorage.positions.empty()) {
+        } else if (cr.domainKind == ::tour::DomainKind::MeshSurface &&
+                   !meshStorage.positions.empty()) {
             glm::vec2 lo(meshStorage.positions[0].x, meshStorage.positions[0].z);
             glm::vec2 hi = lo;
             for (const auto& pos : meshStorage.positions) {
@@ -466,9 +463,8 @@ void EditorApp::RefreshPlacementPreview() {
         }
         const auto it = m_placement.paintStamps.find(m_placement.active);
         static const std::vector<PaintStamp> empty;
-        BuildScatterPaintMask(
-            pv.paintMask, it != m_placement.paintStamps.end() ? it->second : empty, origin, extent);
-        lb.ecotope = &pv.paintMask;
+        pv.paint.update(it != m_placement.paintStamps.end() ? it->second : empty, origin, extent);
+        lb.ecotope = &pv.paint.mask;
     }
     const uint32_t want = cr.config.candidatesPerTile;
     const uint32_t n = std::min(want, m_placement.previewCap);
@@ -485,7 +481,7 @@ void EditorApp::RefreshPlacementPreview() {
     }
     // Rejected overlay sample (accept stage only, no constraint; capped).
     uint32_t shown = 0;
-    for (uint32_t i = 0; i < n && shown < 1500; ++i) {
+    for (uint32_t i = 0; m_placement.showRejected && i < n && shown < 1500; ++i) {
         ::tour::StableID id = ::tour::MakeStableID(
             cr.program.graphSeed, cr.program.nodeId, ::tour::TileID{0, 0, 0}, 0, i);
         ::tour::DomainSample s = (cr.domainKind == ::tour::DomainKind::Grid)
@@ -501,8 +497,6 @@ void EditorApp::RefreshPlacementPreview() {
             ++shown;
         }
     }
-    pv.grid = gridStorage;
-    pv.mesh = meshStorage;
     pv.domainKind = cr.domainKind;
     const auto t1 = std::chrono::steady_clock::now();
     pv.genMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -548,7 +542,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
         for (const auto& [nid, n] : g.nodes) {
             put(base + ".node." + std::to_string(nid), SerializeNode(n));
             char pb[64];
-            std::snprintf(pb, sizeof(pb), "%.6g %.6g", (double)n.pos[0], (double)n.pos[1]);
+            std::snprintf(pb, sizeof(pb), "%.9g %.9g", (double)n.pos[0], (double)n.pos[1]);
             put(base + ".pos." + std::to_string(nid), pb);
         }
         for (const auto& [lid, l] : g.links)
@@ -559,17 +553,22 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
         const std::string base = "place.paint." + std::to_string(gid) + ".";
         for (size_t i = 0; i < stamps.size(); ++i) {
             const PaintStamp& stamp = stamps[i];
+            // Thousands of these rows are written on every stroke release.
+            // Shortest round-trip floats keep the same text grammar without
+            // locale-sensitive printf conversions or precision loss.
             char value[128];
-            std::snprintf(value,
-                          sizeof(value),
-                          "%.9g %.9g %.9g %.9g %d",
-                          (double)stamp.x,
-                          (double)stamp.z,
-                          (double)stamp.radius,
-                          (double)stamp.opacity,
-                          stamp.erase ? 1 : 0);
-            put(base + std::to_string(i),
-                stamp.tip.alpha ? value + (" " + tips.encode(stamp.tip)) : std::string(value));
+            auto* next = value;
+            for (float v : {stamp.x, stamp.z, stamp.radius, stamp.opacity}) {
+                next = std::to_chars(next, std::end(value), v).ptr;
+                *next++ = ' ';
+            }
+            *next++ = stamp.erase ? '1' : '0';
+            auto& row =
+                doc.editorSettings.emplace_back(base + std::to_string(i), std::string(value, next));
+            if (stamp.tip.patterned()) {
+                row.second += ' ';
+                row.second += tips.encode(stamp.tip);
+            }
         }
     }
     SaveSurfaceBrushToDoc(doc);
@@ -578,6 +577,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
 }
 
 void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
+    m_placement.finishPaint(true);
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

@@ -166,7 +166,6 @@ int EditorApp::RelinkTextureLive(const SourceImportImage& rec, const std::string
     }
     // The persistent half: the input plug on the source asset.
     WriteTexturePlug(rec.source, rec.uri, newPath);
-    ClearTexPreview();
     Log("Path editor: relinked '" + rec.uri + "' -> '" + newPath + "' (" + std::to_string(touched) +
         " slot(s), pool " + std::to_string(pool) + "; plug saved to '" + rec.source + ".meta').");
     return pool;

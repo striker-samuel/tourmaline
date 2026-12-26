@@ -301,6 +301,12 @@ void EditorApp::UpdateModalInput() {
         {::tour::TOUR_KEY_1, 0, kScopeGlobal, &EditorApp::ModalModeLayout, "mode: LAYOUT", "1"},
         {::tour::TOUR_KEY_2, 0, kScopeGlobal, &EditorApp::ModalModeLighting, "mode: LIGHTING", "2"},
         {::tour::TOUR_KEY_F1, 0, kScopeGlobal, &EditorApp::ModalViewLit, "view: lit", "F1"},
+        {::tour::TOUR_KEY_F2,
+         kModalShift,
+         kScopeGlobal,
+         &EditorApp::ModalViewMatCap,
+         "view: terrain MatCap",
+         "Shift+F2"},
         {::tour::TOUR_KEY_F2, 0, kScopeGlobal, &EditorApp::ModalViewUnlit, "view: unlit", "F2"},
         {::tour::TOUR_KEY_F3,
          0,
@@ -478,6 +484,12 @@ void EditorApp::ModalViewUnlit() {
     ActiveViewMode() = ViewMode::Unlit;
 }
 
+void EditorApp::ModalViewMatCap() {
+    // Only the primary viewport can host live terrain. Don't send the
+    // request to a helper, which only draws editor geometry.
+    m_viewports[0].viewMode = ViewMode::MatCap;
+}
+
 void EditorApp::ModalFrameHistogramToggle() {
     // View menu only (F12 stays unbound). Toggles the shared profiler
     // state; the bottom strip draws at the end of DrawUI.
@@ -628,8 +640,14 @@ void EditorApp::ModalToggleVisibility() {
 }
 
 void EditorApp::ModalUndo() {
-    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+    if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_ecotopes.undo())
+        return;
+    if (m_mapSceneFocused && m_tool != Tool::Scatter) {
+        Undo();
+        return;
+    }
     if (m_tool == Tool::Channels) {
         if (auto* doc = m_ecotopes.bound(m_landscape.directory))
             doc->undo();
@@ -642,12 +660,17 @@ void EditorApp::ModalUndo() {
         }
         return;
     }
-    if (m_tool == Tool::Sculpt || !m_ecotopes.undo())
-        Undo();
+    Undo();
 }
 void EditorApp::ModalRedo() {
-    if (m_brushPressed || m_gizmoDragging || m_transposeDrag)
+    if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_ecotopes.redo())
+        return;
+    if (m_mapSceneFocused && m_tool != Tool::Scatter) {
+        Redo();
+        return;
+    }
     if (m_tool == Tool::Channels) {
         if (auto* doc = m_ecotopes.bound(m_landscape.directory))
             doc->redo();
@@ -660,15 +683,14 @@ void EditorApp::ModalRedo() {
         }
         return;
     }
-    if (m_tool == Tool::Sculpt || !m_ecotopes.redo())
-        Redo();
+    Redo();
 }
 void EditorApp::ModalExportProject() {
     OpenProjectExportWindow();
 }
 void EditorApp::ModalSave() {
-    if (m_ecotopes.focused() ||
-        (m_tool == Tool::Channels && m_ecotopes.bound(m_landscape.directory))) {
+    if (m_ecotopes.focused() || (!m_mapSceneFocused && m_tool == Tool::Channels &&
+                                 m_ecotopes.bound(m_landscape.directory))) {
         m_ecotopes.save();
         return;
     }
@@ -685,7 +707,9 @@ void EditorApp::ModalEscape() {
     if (TaskWindowBlocking() || m_selRadialOpen ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
         return;
-    if (m_transposeDrag || m_gizmoDragging || m_vpBoxDragging || m_brushPressed) {
+    if (m_ecotopes.cancel())
+        return;
+    if (m_mapPainting || m_transposeDrag || m_gizmoDragging || m_vpBoxDragging || m_brushPressed) {
         CancelGesture();
         return;
     }
@@ -693,8 +717,6 @@ void EditorApp::ModalEscape() {
         ActivateTool(Tool::Select);
         return;
     }
-    if (m_ecotopes.cancel())
-        return;
     if (m_tourDirty || m_ecotopes.dirty())
         m_showExitPrompt = true;
     else

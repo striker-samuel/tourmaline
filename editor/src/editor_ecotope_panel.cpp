@@ -4,6 +4,7 @@
 #include "editor_ecotope_panel.h"
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
+#include "editor_brush_trace.h"
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
@@ -142,16 +143,18 @@ void Panel::pick(glm::vec2 p) {
     c.heath = sample.r / total;
     c.wetland = sample.b / total;
     c.meadow = std::max(0.f, 1 - c.heath - c.wetland);
-    const auto mix = doc->painted(p);
-    c.first = mix.weight[0] ? int(mix.index[0]) : -1;
-    c.second = mix.weight[1] ? int(mix.index[1]) : -1;
-    c.blend = mix.weight[1] ? float(mix.weight[1]) / (mix.weight[0] + mix.weight[1]) : 0.f;
+    c.useSample(doc->painted(p));
+    c.densityOp = c.coverageOp = "set";
     c.densityTarget = sample.g / 255.f;
     c.coverageTarget = sample.a / 255.f;
     brush.mode = Mode::Paint;
 }
 
-void Panel::paint(glm::vec2 p, float radiusScale, float flowScale, bool restore) {
+void Panel::paint(glm::vec2 p,
+                  float radiusScale,
+                  float flowScale,
+                  bool restore,
+                  const smvk::terrain::TerrainHField* surface) {
     if (!doc)
         return;
     if (sampleOnClick) {
@@ -170,7 +173,7 @@ void Panel::paint(glm::vec2 p, float radiusScale, float flowScale, bool restore)
         applied.mode = Mode::Smooth;
     if (restore || ImGui::GetIO().KeyCtrl)
         applied.mode = Mode::Restore;
-    doc->stroke(p, applied);
+    doc->stroke(p, applied, surface);
 }
 
 void Panel::finishViewport(bool cancel) {
@@ -181,6 +184,20 @@ void Panel::finishViewport(bool cancel) {
             doc->finish();
     }
     suppress = false;
+}
+
+template <class Operations>
+static void DrawChannelOperation(const char* label, std::string& id, const Operations& operations) {
+    const auto* op = operations.Find(id);
+    if (ImGui::BeginCombo(label, op ? op->label.c_str() : "Unavailable")) {
+        for (const auto& [key, entry] : operations.Entries()) {
+            ImGui::PushID(key.c_str());
+            if (ImGui::Selectable(entry.label.c_str(), key == id))
+                id = key;
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
 }
 
 void Panel::channelControls(glm::vec2 p) {
@@ -294,10 +311,14 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat(
         "Spacing", &brush.spacing, .05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
+    editor::brush::DrawTipControls(brush.tip, false, brush.radius, true, false, brush.hardness);
     if (c.ecotope > 0)
         ecotopeControls();
     if (brush.mode == Mode::Paint && enabled == 1) {
         if (previewMode != 0) {
+            DrawChannelOperation("Operation",
+                                 previewMode == 1 ? c.densityOp : c.coverageOp,
+                                 editor::brush::ScalarMasks());
             ImGui::SliderFloat("Target",
                                previewMode == 1 ? &c.densityTarget : &c.coverageTarget,
                                0,
@@ -334,7 +355,21 @@ void Panel::channelControls(glm::vec2 p) {
 void Panel::ecotopeControls() {
     auto& rows = doc->ecotopes.rows;
     auto& c = brush.channels;
+    DrawChannelOperation("Row operation", c.ecotopeOp, editor::brush::PaletteMasks());
+    if (c.picked) {
+        ImGui::TextDisabled("Sampled mix");
+        for (size_t i = 0; i < c.picked->index.size(); ++i) {
+            const size_t id = c.picked->index[i];
+            if (c.picked->weight[i])
+                ImGui::TextWrapped("%u%%  %s",
+                                   unsigned(std::lround(c.picked->weight[i] / 2.55f)),
+                                   id < rows.size() ? rows[id].Name() : "Missing row");
+        }
+        ImGui::TextDisabled("%.1f%% source retained", (255u - c.picked->Total()) / 2.55f);
+    }
     auto label = [&](int i) {
+        if (c.picked && i < 0)
+            return std::string("Sampled mix");
         if (i < 0)
             return std::string("Foundation mix");
         return std::to_string(i) + "  " + (i < int(rows.size()) ? rows[i].Name() : "Missing row");
@@ -344,6 +379,7 @@ void Panel::ecotopeControls() {
             for (int i = 0; i < int(rows.size()); ++i) {
                 ImGui::PushID(i);
                 if (ImGui::Selectable(label(i).c_str(), i == id)) {
+                    c.picked.reset();
                     id = i;
                     brush.mode = Mode::Paint;
                     map.tool = wm::Tool::Sculpt;
@@ -366,7 +402,7 @@ void Panel::ecotopeControls() {
             ImGui::SliderFloat("Blend", &c.blend, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         }
     }
-    if (c.first >= int(rows.size()) || c.second >= int(rows.size()))
+    if (!c.hasRows(rows.size()))
         ImGui::TextWrapped(
             "This preset uses an unavailable palette row. Choose a valid index to paint.");
     if (!ImGui::TreeNode("Ecotope table"))
@@ -382,7 +418,7 @@ void Panel::ecotopeControls() {
             ImGui::Text("%d", i);
             ImGui::TableNextColumn();
             if (ImGui::Selectable(rows[i].Name(), i == c.first)) {
-                c.first = i;
+                c.useRows(i);
                 brush.mode = Mode::Paint;
                 map.tool = wm::Tool::Sculpt;
                 picking = sampleOnClick = false;
@@ -415,10 +451,8 @@ void Panel::ecotopeControls() {
     }
     ImGui::BeginDisabled(rows.size() >= EcotopeTable::Capacity);
     if (ImGui::Button("Add ecotope")) {
-        c.first = int(rows.size());
+        c.useRows(int(rows.size()));
         rows.push_back({"Ecotope " + std::to_string(c.first), 0, 0});
-        c.second = -1;
-        c.blend = 0;
     }
     ImGui::EndDisabled();
     if (c.first >= 0 && c.first < int(rows.size())) {
@@ -446,23 +480,15 @@ void Panel::ecotopeControls() {
 void Panel::presets() {
     namespace assets = editor::brush;
     if (ImGui::BeginCombo("Brush preset", presetName)) {
-        std::map<std::string, assets::Preset> choices;
-        const auto scan = [&](const std::filesystem::path& dir) {
-            for (const auto& path : assets::Assets(dir)) {
-                assets::Preset p;
-                if (assets::Load(path, p) && p.kind == assets::Kind::WorldChannels)
-                    choices[p.name] = p;
-            }
-        };
-        if (const char* base = SDL_GetBasePath())
-            scan(std::filesystem::u8path(base) / "brush_defaults");
-        scan(assets::Directory());
+        const auto choices = assets::Choices(assets::Kind::WorldChannels, SDL_GetBasePath());
         for (const auto& [name, p] : choices) {
             if (ImGui::Selectable(name.c_str())) {
                 std::snprintf(presetName, sizeof(presetName), "%s", name.c_str());
                 brush.mode = Mode(p.operation);
                 brush.channels = p.channels;
                 brush.tip = p.tip;
+                pressureSize = p.pressureRadius;
+                pressureStrength = p.pressureStrength;
                 sampleOnClick = false;
                 brush.radius = std::max(doc->pitch(), p.radius);
                 brush.flow = p.strength;
@@ -480,6 +506,8 @@ void Panel::presets() {
         ImGui::EndCombo();
     }
     if (ImGui::TreeNode("World channel weights and targets")) {
+        ImGui::Checkbox("Pressure affects strength", &pressureStrength);
+        ImGui::Checkbox("Pressure affects radius", &pressureSize);
         auto& c = brush.channels;
         auto knob = [](const char* name, float& value) {
             ImGui::SliderFloat(name, &value, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
@@ -487,8 +515,7 @@ void Panel::presets() {
         ImGui::SeparatorText("surface.ecotope");
         knob("Ecotope weight", c.ecotope);
         if (ImGui::Button("Mix foundation rows")) {
-            c.first = c.second = -1;
-            c.blend = 0;
+            c.useRows();
         }
         glm::vec3 w(c.meadow, c.heath, c.wetland);
         const char* labels[] = {"Base", "Red", "Blue"};
@@ -501,7 +528,7 @@ void Panel::presets() {
                 w[j] = (1 - amount) * (sum > 0 ? w[j] / sum : .5f);
                 w[k] = std::max(0.f, 1 - amount - w[j]);
                 w[i] = amount;
-                c.first = c.second = -1;
+                c.useRows();
                 c.meadow = w[0];
                 c.heath = w[1];
                 c.wetland = w[2];
@@ -511,9 +538,11 @@ void Panel::presets() {
             }
         }
         ImGui::SeparatorText("placement.density");
+        DrawChannelOperation("Density op", c.densityOp, assets::ScalarMasks());
         knob("Density weight", c.density);
         knob("Density target", c.densityTarget);
         ImGui::SeparatorText("terrain.coverage");
+        DrawChannelOperation("Coverage op", c.coverageOp, assets::ScalarMasks());
         knob("Coverage weight", c.coverage);
         knob("Solid target", c.coverageTarget);
         ImGui::TextWrapped("Zero weight locks a channel. Coverage below 0.5 cuts holes. "
@@ -527,6 +556,8 @@ void Panel::presets() {
             p.operation = int(brush.mode);
             p.channels = brush.channels;
             p.tip = brush.tip;
+            p.pressureRadius = pressureSize;
+            p.pressureStrength = pressureStrength;
             p.hardness = brush.hardness;
             p.radius = brush.radius;
             p.strength = brush.flow;
@@ -642,7 +673,7 @@ void Panel::controls() {
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;
     presets();
-    ImGui::Combo("Overlay channel",
+    ImGui::Combo("Overlay",
                  &overlayChannel,
                  "Ecotope\0Placement density\0Coverage\0Deep "
                  "water\0Shallows\0Soil\0Grass\0Moisture\0Fertility\0Traction\0Warmth\0");
@@ -682,7 +713,7 @@ void Panel::controls() {
                        "%.2f",
                        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Flow", &brush.flow, 0.01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    editor::brush::DrawTipControls(brush.tip, false);
+    editor::brush::DrawTipControls(brush.tip, false, brush.radius, true, false, brush.hardness);
     ImGui::SliderFloat("Hardness", &brush.hardness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::TreeNode("Spacing, terrain filters and overlay")) {
         ImGui::SliderFloat(
@@ -708,13 +739,19 @@ void Panel::controls() {
     ImGui::PopItemWidth();
 }
 
-bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pressureFlow) {
+bool Panel::draw(glm::vec3& target,
+                 float pressure,
+                 bool pressureRadius,
+                 bool pressureFlow,
+                 const std::filesystem::path& scene,
+                 const smvk::terrain::TerrainHField* surface,
+                 uint64_t heightRevision) {
     if (wm::toggle("Scene", !active))
         active = false;
     wm::next("Ecotopes *");
     if (wm::toggle(dirty() ? "Ecotopes *" : "Ecotopes", active))
         active = true;
-    wm::hint("Edit world channel weights and resolution in a terrain.meta source folder.");
+    wm::hint("Paint channel weights on the scene terrain or open a separate terrain source.");
     if (!active) {
         deactivate();
         return false;
@@ -722,27 +759,56 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
     focus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     ImGui::PushID("ecotopeSource");
     poll();
-    ImGui::BeginDisabled(dirty() || loading.valid());
-    ImGui::SetNextItemWidth(-135.f);
-    if (ImGui::InputTextWithHint("##directory",
-                                 "Terrain source folder",
-                                 folder,
-                                 sizeof(folder),
-                                 ImGuiInputTextFlags_EnterReturnsTrue) &&
-        folder[0])
-        open();
-    ImGui::SameLine();
-    if (ImGui::Button("Browse")) {
-        std::string picked;
-        if (NativePickFolder(picked) && !picked.empty()) {
-            std::snprintf(folder, sizeof(folder), "%s", picked.c_str());
-            open();
+    // Opening the map first must find the same source as painting in 3D.
+    // Keep an explicitly opened standalone source until the user switches it.
+    if (!scene.empty() && !bound(scene) && !loading.valid() && !dirty()) {
+        if (!doc && requested != scene) {
+            bindScene(scene);
+        } else {
+            wm::next("Use scene terrain");
+            if (ImGui::Button("Use scene terrain")) {
+                requested.clear();
+                bindScene(scene);
+            }
         }
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Open") && folder[0])
-        open();
-    ImGui::EndDisabled();
+    const bool sceneBound = !scene.empty() && bound(scene);
+    if (!sceneBound)
+        surface = nullptr;
+    if (doc) {
+        wm::next("Source");
+        if (wm::toggle("Source", showSource))
+            showSource = !showSource;
+        const auto label = doc->root.filename().u8string();
+        wm::next("Terrain");
+        ImGui::TextDisabled(
+            "%s%s", reinterpret_cast<const char*>(label.c_str()), sceneBound ? "  (scene)" : "");
+        const auto path = doc->root.u8string();
+        ImGui::SetItemTooltip("%s", reinterpret_cast<const char*>(path.c_str()));
+    }
+    if (!doc || showSource) {
+        ImGui::BeginDisabled(dirty() || loading.valid());
+        ImGui::SetNextItemWidth(-135.f);
+        if (ImGui::InputTextWithHint("##directory",
+                                     "Terrain source folder",
+                                     folder,
+                                     sizeof(folder),
+                                     ImGuiInputTextFlags_EnterReturnsTrue) &&
+            folder[0])
+            open();
+        ImGui::SameLine();
+        if (ImGui::Button("Browse")) {
+            std::string picked;
+            if (NativePickFolder(picked) && !picked.empty()) {
+                std::snprintf(folder, sizeof(folder), "%s", picked.c_str());
+                open();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Open") && folder[0])
+            open();
+        ImGui::EndDisabled();
+    }
     if (!message.empty())
         ImGui::TextWrapped("%s", message.c_str());
     if (!doc || loading.valid()) {
@@ -753,18 +819,32 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         ImGui::PopID();
         return true;
     }
-    const auto path = doc->root.u8string();
-    ImGui::TextDisabled("%s", reinterpret_cast<const char*>(path.c_str()));
-    // Keep room for the canvas when the property editors are expanded.
-    const float h = std::max(90.f, ImGui::GetContentRegionAvail().y * .48f);
-    if (ImGui::BeginChild("Brush settings", ImVec2(0, h)))
+    // Give the full island the panel height on a wide dock. Stack only
+    // when the controls would crowd the canvas out of a narrow panel.
+    const auto avail = ImGui::GetContentRegionAvail();
+    const float sidebar = 21.f * ImGui::GetFontSize();
+    const bool wide = avail.x >= sidebar * 2.1f;
+    const auto start = ImGui::GetCursorPos();
+    if (ImGui::BeginChild("Brush settings",
+                          wide ? ImVec2(sidebar, 0) : ImVec2(0, std::max(90.f, avail.y * .38f)))) {
+        ImGui::PushItemWidth(-114.f);
         controls();
+        ImGui::PopItemWidth();
+    }
     ImGui::EndChild();
     if (!doc) {
         ImGui::PopID();
         return true;
     }
+    const float indent = sidebar + ImGui::GetStyle().ItemSpacing.x;
+    if (wide) {
+        ImGui::SetCursorPos(start);
+        ImGui::Indent(indent);
+    }
     auto& d = *doc;
+    const auto elevation = [&](glm::vec2 at) {
+        return surface ? smvk::terrain::SampleHeight(*surface, at.x, at.y) : d.elevation(at);
+    };
     const wm::Bounds bounds{d.origin(), d.origin() + d.meta.worldSize};
     const auto eye = wm::xz(target);
     wm::toolbar(
@@ -784,6 +864,8 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         "Paint");
     wm::Canvas canvas{map};
     if (!canvas.begin(bounds, eye)) {
+        if (wide)
+            ImGui::Unindent(indent);
         d.finish();
         ImGui::PopID();
         return true;
@@ -792,22 +874,27 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
     const auto& io = ImGui::GetIO();
     const bool inside = canvas.hovered && bounds.contains(p);
     if (canvas.click && inside)
-        target = {p.x, d.elevation(p), p.y};
+        target = {p.x, elevation(p), p.y};
     // Undo/redo may arrive between a release and the next press.
     // Suppress only the remainder of the old gesture.
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;
     Brush applied = brush;
     pressure = std::clamp(pressure, 0.f, 1.f);
-    if (pressureRadius)
+    if (pressureRadius && pressureSize)
         applied.radius = std::max(d.pitch(), applied.radius * (.05f + .95f * pressure));
-    if (pressureFlow)
-        applied.flow *= pressure;
+    if (pressureFlow && pressureStrength)
+        applied.flow *= .05f + .95f * pressure;
     if (io.KeyShift)
         applied.mode = Mode::Smooth;
     if (io.KeyCtrl)
         applied.mode = Mode::Restore;
-    if (inside && canvas.painting && !suppress) {
+    std::optional<wm::Bounds> paintChange;
+    // ImGui no longer reports IsMouseDown on the release frame. Include
+    // the endpoint of a fast drag and finish one transaction on release.
+    const bool released = d.drawing() && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated() &&
+                          map.tool == wm::Tool::Sculpt;
+    if (inside && (canvas.painting || released) && !suppress) {
         if (picking || io.KeyAlt) {
             d.finish();
             pick(p);
@@ -816,17 +903,44 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         } else {
             if (!d.drawing())
                 message.clear();
-            d.stroke(p, applied);
+            if (auto* sample = brush_trace::current) {
+                sample->tool = "map-channels";
+                sample->action = released ? "release" : d.drawing() ? "drag" : "press";
+            }
+            brush_trace::Span dab(&brush_trace::Sample::dab);
+            if (map.reliefKey && map.reliefKey->source.revision == d.previewRevision()) {
+                // Include every interpolated dab and the entire sampled texel.
+                const auto from = d.lastHit().value_or(p);
+                const float pad = applied.radius + d.pitch();
+                paintChange = wm::Bounds{glm::min(from, p) - pad, glm::max(from, p) + pad};
+            }
+            d.stroke(p, applied, surface);
         }
-    } else
+    } else if (d.drawing() && !inside && ImGui::IsMouseDown(0)) {
+        d.breakSegment();
+    }
+    if (!ImGui::IsMouseDown(0) || suppress)
         d.finish();
+    if (displayedTable != d.ecotopes || displayedChannel != overlayChannel ||
+        displayedOpacity != overlay || displayedScene != (surface != nullptr)) {
+        displayedTable = d.ecotopes;
+        displayedChannel = overlayChannel;
+        displayedOpacity = overlay;
+        displayedScene = surface != nullptr;
+        map.reliefKey.reset();
+    }
+    wm::ReliefSource relief{};
+    relief.heightPages = surface ? heightRevision : 0;
+    relief.revision = d.previewRevision();
+    relief.palette = d.palette;
+    relief.channels = d.resolution;
     wm::relief(
         canvas,
         bounds,
         d.meta.baseY,
         d.meta.baseY + d.meta.range,
         water,
-        [&](glm::vec2 point) { return d.elevation(point); },
+        elevation,
         [&](glm::vec2 point, glm::vec3 base) {
             const auto t = d.sample(point);
             if (overlayChannel >= 3) {
@@ -855,7 +969,9 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         [&](glm::vec2 point, glm::vec3 base, float depth) {
             const auto t = d.sample(point);
             return tour::ui::MapWaterColor(d.palette, glm::vec2(t.r, t.b) / 255.f, depth, base);
-        });
+        },
+        &relief,
+        paintChange ? &*paintChange : nullptr);
     canvas.grid();
     if (map.tiles) {
         const int n = int(smvk::terrain::BlocksPerAxis(d.meta));
@@ -907,9 +1023,11 @@ bool Panel::draw(glm::vec3& target, float pressure, bool pressureRadius, bool pr
         [&](glm::vec2 point) -> std::optional<float> {
             if (!bounds.contains(point))
                 return {};
-            return d.elevation(point);
+            return elevation(point);
         },
         info);
+    if (wide)
+        ImGui::Unindent(indent);
     ImGui::PopID();
     return true;
 }

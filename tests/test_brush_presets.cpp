@@ -69,6 +69,16 @@ int main() {
     eco.kind = Kind::WorldChannels;
     eco.name = "Mixed grass";
     eco.channels.meadow = .2f;
+    auto& operations = ScalarMasks();
+    const auto* add = operations.Find("add");
+    assert(add && !operations.Register("add", "Duplicate", add->impl));
+    assert(!operations.Register("null", "Broken", nullptr));
+    assert(!operations.Register("bad=key", "Broken", add->impl));
+    assert(operations.Register(
+        "project.inverse", "Invert", [](float old, float) noexcept { return 1.f - old; }));
+    assert(operations.Find("add") == add);
+    eco.channels.densityOp = "project.inverse";
+    eco.channels.coverageOp = "subtract";
     eco.channels.density = .45f;
     eco.channels.densityTarget = .65f;
     eco.channels.heath = 0.25f;
@@ -88,8 +98,40 @@ int main() {
     assert(parsed.channels.density == .45f && parsed.channels.densityTarget == .65f);
     assert(parsed.channels.first == 7 && parsed.channels.second == 2 &&
            parsed.channels.blend == .6f);
+    assert(parsed.channels.densityOp == "project.inverse" &&
+           parsed.channels.coverageOp == "subtract");
+    auto unknownOp = encoded.str();
+    unknownOp.replace(unknownOp.find("project.inverse"), 15, "missing");
+    std::stringstream missingOp(unknownOp);
+    assert(!Read(missingOp, parsed) && parsed.channels.densityOp == "project.inverse");
     std::stringstream duplicateIndices(encoded.str() + "ecotopeIndices=0 1 0.1\n");
     assert(!Read(duplicateIndices, parsed));
+    Preset sample = eco;
+    sample.channels.useSample(EcotopeMix{{3, 5, 1, 4}, {111, 58, 31, 16}});
+    sample.channels.ecotopeOp = "underpaint";
+    std::stringstream sampled;
+    Write(sampled, sample);
+    assert(Read(sampled, parsed) && parsed.channels.picked == sample.channels.picked &&
+           parsed.channels.ecotopeOp == "underpaint" && parsed.channels.first == -1);
+    auto reject = [&](std::string value) {
+        auto body = sampled.str();
+        auto pos = body.find("ecotopeMix=");
+        assert(pos != std::string::npos);
+        body.replace(pos, body.find('\n', pos) - pos, "ecotopeMix=" + value);
+        std::istringstream bad(body);
+        assert(!Read(bad, parsed) && parsed.channels.picked == sample.channels.picked);
+    };
+    reject("32 1 5 1 1 1 4 1");
+    reject("0 255 5 2 1 1 4 1");
+    reject("1 2 3 4");
+    reject("-1 1 5 1 1 1 4 1");
+    reject("1 2 3 4 5 6 7 8 extra");
+    std::istringstream mixedIds(sampled.str() + "ecotopeIndices=3 -1 0\n");
+    assert(!Read(mixedIds, parsed));
+    auto scalarInPalette = sampled.str();
+    scalarInPalette.replace(scalarInPalette.find("underpaint"), 10, "multiply");
+    std::istringstream badOperation(scalarInPalette);
+    assert(!Read(badOperation, parsed));
     eco.channels.meadow = .8f;
     std::stringstream invalidMix;
     Write(invalidMix, eco);
@@ -108,5 +150,41 @@ int main() {
             ++ecology;
     }
     assert(ecology >= 3);
+    const auto sculpt = Choices(Kind::Terrain, nullptr, assets);
+    const auto& clay = sculpt.at("Clay Buildup");
+    const auto& dam = sculpt.at("Dam Standard");
+    const auto& soft = sculpt.at("Soft Round");
+    using namespace tour::brush;
+    assert(clay.tip.stencil == Stencil::Square && !clay.pressureRadius && clay.pressureStrength);
+    assert(TipSampler(clay.tip).weight(0, .82f) == 0);
+    assert(dam.operation == 1 && TipSampler(dam.tip).falloff(.6f, true) < 0);
+    assert(soft.tip.profile == Profile::Bell && soft.operation == 0);
+    assert(TipSampler(soft.tip).falloff(.5f) < TipSampler(clay.tip).falloff(.5f));
+    Preset custom = dam;
+    auto image = std::make_shared<Alpha>();
+    image->pixels[0] = 241;
+    custom.tip.alpha = image;
+    custom.tip.texture = std::make_shared<Alpha>();
+    custom.tip.textureMeters = 72;
+    custom.tip.textureMix = .75f;
+    custom.tip.depth = 1.5f;
+    custom.tip.imbed = -.25f;
+    std::stringstream images;
+    Write(images, custom);
+    assert(Read(images, parsed) && parsed.tip.alpha->pixels == image->pixels &&
+           parsed.tip.texture->pixels == custom.tip.texture->pixels &&
+           parsed.tip.textureMeters == 72 && parsed.tip.textureMix == .75f &&
+           parsed.tip.depth == 1.5f && parsed.tip.imbed == -.25f && !parsed.pressureRadius);
+    TipStream writer, reader;
+    const auto first = writer.encode(custom.tip);
+    const auto next = writer.encode(custom.tip);
+    assert(first.size() > 16000 && next.size() < 128);
+    Tip a, b;
+    assert(!reader.decode(next, a) && reader.decode(first, a));
+    assert(!reader.decode("0 5 0.5 0 1 - v2 257 0 0 0 0 32 .5 -", b));
+    assert(!reader.decode("0 5 0.5 0 1 - v2 0 0 0 0 0 0 .5 -", b));
+    assert(!reader.decode(first.substr(0, first.size() - 1), b));
+    assert(reader.decode(next, b) && b.alpha == a.alpha && b.texture == a.texture);
+    assert(!reader.decode(first + " junk", b) && b == a);
     return 0;
 }
