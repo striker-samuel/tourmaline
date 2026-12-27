@@ -171,6 +171,30 @@ void panelGesture(const fs::path& dir) {
     panel.paint({-50, 60}, 1, 1, false);
     panel.finishViewport(true);
     check(!panel.dirty(), "viewport cancel restores touched tiles");
+    check(bound->maxBrushRadius() == 256, "shared map and inspector radius limit");
+    const glm::vec2 contact{-50, 60};
+    const auto original = bound->sample(contact);
+    panel.paintOnly(1);
+    auto& tip = panel.liveBrush();
+    tip.flow = tip.hardness = 1.f;
+    tip.channels.densityTarget = .8f;
+    panel.paint(contact, 1, 1, false);
+    panel.finishViewport(false);
+    const auto painted = bound->sample(contact);
+    check(panel.previewChannel() == 1 && painted.g == 204 && original.g != 204 &&
+              painted.r == original.r && painted.b == original.b && painted.a == original.a,
+          "density only preserves the other three lanes");
+    panel.paintOnly(2);
+    tip.channels.coverageTarget = .75f;
+    panel.paint(contact, 1, 1, false);
+    panel.finishViewport(false);
+    const auto coverage = bound->sample(contact);
+    check(coverage.a == 191 && coverage.g == painted.g && coverage.r == painted.r &&
+              coverage.b == painted.b,
+          "coverage only preserves the other three lanes");
+    check(panel.undo() && bound->sample(contact) == painted && panel.undo() &&
+              bound->sample(contact) == original && !panel.dirty(),
+          "independent channel edits roll back in order");
     ImGui::End();
     ImGui::Render();
     ImGui::DestroyContext();

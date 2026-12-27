@@ -64,8 +64,9 @@ def main():
         elif name == "ecotope":
             cmd.add_argument("index", type=int)
         elif name == "brush":
-            cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit"))
-            cmd.add_argument("value", type=float, nargs="?")
+            cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
+                             "layer", "flow", "hardness", "target"))
+            cmd.add_argument("value", nargs="?")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
@@ -84,6 +85,15 @@ def main():
     args = parser.parse_args()
     if args.command == "brush" and (args.mode is None) != (args.value is None):
         parser.error("brush takes either no settings or one setting and its value")
+    if args.command == "brush" and args.value is not None:
+        if args.mode == "layer":
+            if args.value not in ("ecotope", "density", "coverage"):
+                parser.error("layer must be ecotope, density or coverage")
+        else:
+            try:
+                args.value = float(args.value)
+            except ValueError:
+                parser.error("brush setting requires a number")
     try:
         with Client(args.port) as client:
             if args.command in ("ping", "status"):

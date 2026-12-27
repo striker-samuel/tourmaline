@@ -30,6 +30,10 @@ class Panel {
     }
     bool bindScene(const std::filesystem::path& directory);
     void channelControls(glm::vec2 point);
+    void paintOnly(int layer);
+    Brush& liveBrush() {
+        return brush;
+    }
     float radius() const {
         return brush.radius;
     }

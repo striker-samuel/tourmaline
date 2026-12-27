@@ -65,10 +65,76 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Brush && m_tool == Tool::Channels) {
+        using tcp::BrushSetting;
+        using tcp::Channel;
+        const auto* doc = m_ecotopes.bound(m_landscape.directory);
+        if (!doc || !BrushOnLandscape())
+            return {"not_ready"};
+        auto& b = m_ecotopes.liveBrush();
+        auto& c = b.channels;
+        const auto layer = [&] {
+            if ((c.ecotope > 0) + (c.density > 0) + (c.coverage > 0) != 1)
+                return Channel::Mix;
+            return c.ecotope > 0   ? Channel::Ecotope
+                   : c.density > 0 ? Channel::Density
+                                   : Channel::Coverage;
+        };
+        const auto target = [&]() -> float* {
+            return layer() == Channel::Density    ? &c.densityTarget
+                   : layer() == Channel::Coverage ? &c.coverageTarget
+                                                  : nullptr;
+        };
+        switch (a.setting) {
+        case BrushSetting::Current:
+            break;
+        case BrushSetting::Radius:
+            if (p[0] < doc->pitch() || p[0] > doc->maxBrushRadius())
+                return {"bad_request"};
+            b.radius = p[0];
+            break;
+        case BrushSetting::Layer:
+            m_ecotopes.paintOnly(int(a.channel));
+            break;
+        case BrushSetting::Flow:
+            b.flow = p[0];
+            break;
+        case BrushSetting::Spacing:
+            if (p[0] > .9f)
+                return {"bad_request"};
+            b.spacing = p[0];
+            break;
+        case BrushSetting::Hardness:
+            b.hardness = p[0];
+            break;
+        case BrushSetting::Target:
+            if (!target() || b.mode != ecotope::Mode::Paint)
+                return {"wrong_channel"};
+            *target() = p[0];
+            break;
+        default:
+            return {"wrong_tool"};
+        }
+        const auto mode = b.mode == ecotope::Mode::Paint    ? "paint"
+                          : b.mode == ecotope::Mode::Smooth ? "smooth"
+                                                            : "restore";
+        result.data = tcp::ChannelInfo{layer(),
+                                       b.radius,
+                                       b.flow,
+                                       b.hardness,
+                                       b.spacing,
+                                       doc->pitch(),
+                                       doc->maxBrushRadius(),
+                                       target() ? std::optional(*target()) : std::nullopt,
+                                       mode};
+        return result;
+    }
     if (a.verb == Verb::Brush) {
         const bool scatter = m_tool == Tool::Scatter;
         if ((!scatter && m_tool != Tool::Sculpt) || !BrushOnLandscape())
             return {"no_brush"};
+        if (a.setting == tcp::BrushSetting::Radius && (p[0] < .5f || p[0] > 256))
+            return {"bad_request"};
         if (scatter && a.setting == tcp::BrushSetting::Fit)
             return {"wrong_tool"};
         if (scatter && a.setting == tcp::BrushSetting::Strength && p[0] > 1)
@@ -91,6 +157,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         case tcp::BrushSetting::Fit:
             m_fitSculptGrid = p[0] != 0;
             break;
+        default:
+            return {"wrong_tool"};
         }
         if (scatter) {
             auto& info = result.data.emplace<tcp::BrushInfo>();

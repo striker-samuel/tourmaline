@@ -81,6 +81,11 @@ void protocol() {
     assert(action("v2 brush 7 radius 256").action->setting == BrushSetting::Radius);
     assert(action("v2 brush 7 strength .01").action->points[0] == .01f);
     assert(action("v2 brush 7 spacing 2").action->setting == BrushSetting::Spacing);
+    assert(action("v2 brush 7 layer density").action->channel == Channel::Density);
+    assert(action("v2 brush 7 layer coverage").action->channel == Channel::Coverage);
+    assert(action("v2 brush 7 target .6").action->setting == BrushSetting::Target);
+    assert(action("v2 brush 7 flow 1").action->setting == BrushSetting::Flow);
+    assert(action("v2 brush 7 hardness 0").action->setting == BrushSetting::Hardness);
     assert(action("v2 brush 7 fit 0").action->setting == BrushSetting::Fit);
     assert(action("v2 stroke 1 dab .125 .75").action->points[3] == .75f);
     assert(action("v2 paint 1 lower -1 -2 5 6").action->stroke == Stroke::Lower);
@@ -109,8 +114,13 @@ void protocol() {
     for (auto invalid : {"v2 view 1 foo",
                          "v2 undo 1 all",
                          "v2 brush 7 radius",
-                         "v2 brush 7 radius 257",
-                         "v2 brush 7 radius .4999",
+                         "v2 brush 7 radius 40001",
+                         "v2 brush 7 radius 0",
+                         "v2 brush 7 layer mix",
+                         "v2 brush 7 layer invalid",
+                         "v2 brush 7 flow 0",
+                         "v2 brush 7 target 1.1",
+                         "v2 brush 7 hardness -.1",
                          "v2 brush 7 strength nan",
                          "v2 brush 7 strength 0",
                          "v2 brush 7 strength 65",
@@ -167,6 +177,9 @@ void queries() {
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};
     assert(format(r).ends_with(" radius=3 effective=14 strength=0.125 spacing=0.5 pitch=10 "
                                "quantum=0.0625 fit=1 limited=0\n"));
+    r.data = ChannelInfo{Channel::Density, 320, 1, .5f, .25f, 2, 512, 0, "paint"};
+    assert(format(r).ends_with(" tool=channels layer=density mode=paint radius=320 flow=1 "
+                               "hardness=0.5 spacing=0.25 pitch=2 max_radius=512 target=0\n"));
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, true};

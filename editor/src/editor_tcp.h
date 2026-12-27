@@ -53,7 +53,8 @@ enum class Verb {
     Render,
     View
 };
-enum class BrushSetting { Current, Radius, Strength, Spacing, Fit };
+enum class BrushSetting { Current, Radius, Strength, Spacing, Fit, Layer, Flow, Hardness, Target };
+enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
 enum class View {
     Current,
@@ -81,6 +82,7 @@ struct Action {
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
     BrushSetting setting = BrushSetting::Current;
+    Channel channel = Channel::Ecotope;
     View view = View::Current;
     History history = History::Focus;
     int64_t cursor = 0;
@@ -92,6 +94,12 @@ struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;
     bool fit, limited;
     bool scatter = false;
+};
+struct ChannelInfo {
+    Channel layer;
+    float radius, flow, hardness, spacing, pitch, maxRadius;
+    std::optional<float> target;
+    const char* mode;
 };
 struct ScatterInfo {
     int x, z;
@@ -174,6 +182,7 @@ struct Result {
     bool tourDirty = false;
     std::variant<std::monostate,
                  BrushInfo,
+                 ChannelInfo,
                  ScatterInfo,
                  TransformInfo,
                  RayInfo,

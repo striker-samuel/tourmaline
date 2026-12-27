@@ -200,6 +200,17 @@ static void DrawChannelOperation(const char* label, std::string& id, const Opera
     }
 }
 
+void Panel::paintOnly(int layer) {
+    if (layer < 0 || layer > 2)
+        return;
+    previewMode = layer;
+    auto& c = brush.channels;
+    c.ecotope = float(layer == 0);
+    c.density = float(layer == 1);
+    c.coverage = float(layer == 2);
+    sampleOnClick = picking = false;
+}
+
 void Panel::channelControls(glm::vec2 p) {
     if (!doc)
         return;
@@ -218,13 +229,8 @@ void Panel::channelControls(glm::vec2 p) {
     if (ImGui::BeginCombo("##channel", names[previewMode])) {
         ImGui::SeparatorText("Paint only");
         for (int i = 0; i < 3; ++i) {
-            if (ImGui::Selectable(names[i], enabled == 1 && previewMode == i)) {
-                previewMode = i;
-                c.ecotope = float(i == 0);
-                c.density = float(i == 1);
-                c.coverage = float(i == 2);
-                sampleOnClick = false;
-            }
+            if (ImGui::Selectable(names[i], enabled == 1 && previewMode == i))
+                paintOnly(i);
         }
         if (enabled > 1) {
             ImGui::SeparatorText("Preview weighted mix");
@@ -304,7 +310,7 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::SliderFloat("Radius",
                        &brush.radius,
                        doc->pitch(),
-                       std::min(doc->meta.worldSize, doc->pitch() * 256.f),
+                       doc->maxBrushRadius(),
                        "%.1f m",
                        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Flow", &brush.flow, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -490,7 +496,7 @@ void Panel::presets() {
                 pressureSize = p.pressureRadius;
                 pressureStrength = p.pressureStrength;
                 sampleOnClick = false;
-                brush.radius = std::max(doc->pitch(), p.radius);
+                brush.radius = std::clamp(p.radius, doc->pitch(), doc->maxBrushRadius());
                 brush.flow = p.strength;
                 brush.spacing = p.spacing;
                 brush.hardness = p.hardness;
@@ -709,7 +715,7 @@ void Panel::controls() {
     ImGui::SliderFloat("Radius (m)",
                        &brush.radius,
                        pitch,
-                       std::max(2 * pitch, std::min(500.f, pitch * 128)),
+                       d.maxBrushRadius(),
                        "%.2f",
                        ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Flow", &brush.flow, 0.01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);

@@ -9,6 +9,7 @@
 #include <Engine/Rendergraph/terrain_pack.h>
 #include <Engine/WorldPartition/EcotopeTable.h>
 
+#include <algorithm>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -82,6 +83,9 @@ class Document {
     }
     float pitch() const {
         return meta.gBlock / side;
+    }
+    float maxBrushRadius() const {
+        return std::min({meta.worldSize, pitch() * 256.f, 40000.f});
     }
     float elevation(glm::vec2 p) const;
     Pixel sample(glm::vec2 p) const;

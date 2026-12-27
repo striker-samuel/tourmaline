@@ -44,7 +44,16 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
-constexpr std::array<Text, 5> settings{"current", "radius", "strength", "spacing", "fit"};
+constexpr std::array<Text, 9> settings{"current",
+                                       "radius",
+                                       "strength",
+                                       "spacing",
+                                       "fit",
+                                       "layer",
+                                       "flow",
+                                       "hardness",
+                                       "target"};
+constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
 constexpr std::array<Text, 14> views{"current",
@@ -131,11 +140,20 @@ Request control(Text rest, Text token, bool& authorized) {
     } else if (cmd == "brush" && (n == 2 || n == 4)) {
         a.verb = Verb::Brush;
         if (n == 4) {
-            if (!choice(args[2], settings, a.setting) || !coords(3, 1))
+            if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
+                return {bad, {}};
+            if (a.setting == BrushSetting::Layer) {
+                if (!choice(args[3], layers, a.channel) || a.channel == Channel::Mix)
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (!coords(3, 1))
                 return {bad, {}};
             const float value = a.points[0];
-            if (a.setting == BrushSetting::Current ||
-                (a.setting == BrushSetting::Radius && (value < .5f || value > 256)) ||
+            if ((a.setting == BrushSetting::Radius && (value <= 0 || value > 40000)) ||
+                (a.setting == BrushSetting::Flow && (value < .01f || value > 1)) ||
+                ((a.setting == BrushSetting::Hardness || a.setting == BrushSetting::Target) &&
+                 (value < 0 || value > 1)) ||
                 (a.setting == BrushSetting::Strength && (value < .01f || value > 64)) ||
                 (a.setting == BrushSetting::Spacing && (value < .05f || value > 2)) ||
                 (a.setting == BrushSetting::Fit && value != 0 && value != 1))
@@ -270,6 +288,13 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* c = std::get_if<ChannelInfo>(&r.data)) {
+        return prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +
+               " mode=" + c->mode + " radius=" + decimal(c->radius) + " flow=" + decimal(c->flow) +
+               " hardness=" + decimal(c->hardness) + " spacing=" + decimal(c->spacing) +
+               " pitch=" + decimal(c->pitch) + " max_radius=" + decimal(c->maxRadius) +
+               (c->target ? " target=" + decimal(*c->target) : "") + "\n";
+    }
     if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
         auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
         if (s->outsidePreview)

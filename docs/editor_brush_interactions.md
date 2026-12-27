@@ -39,6 +39,14 @@ force, alpha, depth mask and texture. **Show affected samples** previews
 the changes after rounding when zoomed in. Gold dots rise and cyan dots
 fall. Smooth and Flatten can leave already level ground unchanged.
 
+## World channel radius
+
+The World Map and the viewport share a brush and one size range. The
+minimum is one source mask sample spacing. The maximum is 256 spacings,
+bounded by the map width and the 40 km preset limit. Selecting a preset
+fits its radius to the active map. Source spacing is independent of the
+resolution used to publish the painted channels to the GPU.
+
 ## Check scatter density
 
 Hover over the landscape with Scatter active. The World Map and the

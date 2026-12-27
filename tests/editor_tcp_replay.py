@@ -176,6 +176,38 @@ def verify(client, token, counts, contacts, args):
         assert expect(brush) == default
         print("Scatter mask dab, erase, undo and restore OK", added, flush=True)
         expect(f"tool {scene} select")
+        expect(f"tool {scene} channels")
+        initial = expect(brush, tool="channels", mode="paint", layer="ecotope")
+        assert client.request(f"v2 {brush} target .7") == "v2 error wrong_channel"
+        assert client.request(f"v2 {brush} spacing 1") == "v2 error bad_request"
+        assert client.request(f"v2 {brush} radius {float(initial['pitch']) * .5}") == "v2 error bad_request"
+        assert expect(brush) == initial
+        expect(brush + " radius " + initial["max_radius"])
+        expect(brush + " radius " + initial["radius"])
+        expect(brush + " flow 1", flow=1)
+        expect(brush + " hardness 1", hardness=1)
+        expect(brush + " spacing .25", spacing=0.25)
+        probe = f"terrain {scene} {x} {z}"
+        original = expect(probe)
+        rgba = original["rgba"].split(",")
+        snapshots = [original]
+        for layer, lane, target, byte in (("density", 1, .8, 204), ("coverage", 3, .75, 191)):
+            active = expect(f"{brush} layer {layer}", layer=layer)
+            if int(rgba[lane]) == byte:
+                target, byte = 1, 255
+            expect(f"{brush} target {target}", target=target)
+            expect(f"paint {scene} dab {x} {z}")
+            rgba[lane] = str(byte)
+            snapshots.append(expect(probe, rgba=",".join(rgba), mix=original["mix"]))
+            expect(f"{brush} target {active['target']}")
+        for old in reversed(snapshots[:-1]):
+            expect(f"undo {scene} channels")
+            assert expect(probe) == old
+        for setting in ("layer", "flow", "hardness", "spacing"):
+            expect(f"{brush} {setting} {initial[setting]}")
+        assert expect(brush) == initial
+        print("Isolated channels and undo OK", [s["rgba"] for s in snapshots], flush=True)
+        expect(f"tool {scene} select")
     if args.sample_corner:
         # Coarse R16 fixture with a known four-sample junction and an unmasked tip.
         x, z = args.sample_corner
@@ -184,6 +216,8 @@ def verify(client, token, counts, contacts, args):
         initial = expect(f"tool {scene} sculpt", heights=0)
         query = f"brush {scene}"
         saved = expect(query)
+        assert client.request(f"v2 {query} radius 257") == "v2 error bad_request"
+        assert client.request(f"v2 {query} radius .4999") == "v2 error bad_request"
         expect(query + " radius 3", radius=3)
         expect(query + " strength .12")
         expect(query + " spacing .25", spacing=0.25)
