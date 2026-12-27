@@ -54,6 +54,7 @@ void protocol() {
 
     const auto action = [&](std::string_view s) { return decode(s, {}, start, key, authorized); };
     assert(!action("v2 clear 1").action && !authorized);
+    assert(!action("v2 brush 1 fit 1").action && !authorized);
     assert(!action("v2 auth invalid").action && !authorized);
     assert(action("v2 auth " + key).reply == "v2 ok authenticated\n" && authorized);
     for (auto bad : {"v2 clear 0",
@@ -76,6 +77,11 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(action("v2 brush 7").action->setting == BrushSetting::Current);
+    assert(action("v2 brush 7 radius 256").action->setting == BrushSetting::Radius);
+    assert(action("v2 brush 7 strength .01").action->points[0] == .01f);
+    assert(action("v2 brush 7 spacing 2").action->setting == BrushSetting::Spacing);
+    assert(action("v2 brush 7 fit 0").action->setting == BrushSetting::Fit);
     assert(action("v2 stroke 1 dab .125 .75").action->points[3] == .75f);
     assert(action("v2 paint 1 lower -1 -2 5 6").action->stroke == Stroke::Lower);
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
@@ -100,6 +106,17 @@ void protocol() {
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
     for (auto invalid : {"v2 view 1 foo",
                          "v2 undo 1 all",
+                         "v2 brush 7 radius",
+                         "v2 brush 7 radius 257",
+                         "v2 brush 7 radius .4999",
+                         "v2 brush 7 strength nan",
+                         "v2 brush 7 strength 0",
+                         "v2 brush 7 strength 65",
+                         "v2 brush 7 spacing .04",
+                         "v2 brush 7 spacing 2.1",
+                         "v2 brush 7 fit .5",
+                         "v2 brush 7 current 0",
+                         "v2 brush 7 fit 1 1",
                          "v2 region 1 .6 0 .4 .8",
                          "v2 trace 1 0 0 0 0 0 0",
                          "v2 ray 1 .5 nan",
@@ -141,6 +158,13 @@ void pixels() {
 }
 void queries() {
     Result r{.scene = UINT64_MAX};
+    assert(format(r).find(" changed=") == std::string::npos);
+    r.changed = 0;
+    assert(format(r).ends_with(" changed=0\n"));
+    r.changed.reset();
+    r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};
+    assert(format(r).ends_with(" radius=3 effective=14 strength=0.125 spacing=0.5 pitch=10 "
+                               "quantum=0.0625 fit=1 limited=0\n"));
     auto& asset = r.data.emplace<AssetInfo>();
     asset.next = INT64_MAX;
     std::fill_n(asset.guid.data(), 32, 'a');

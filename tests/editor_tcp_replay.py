@@ -53,7 +53,10 @@ def verify(client, token, counts, contacts, args):
                 x, z = (u, v) if method == "stroke" else args.paint[:2]
                 probe = f"terrain {scene} {x} {z}"
                 original = expect(probe)
-            after = expect(f"{method} {scene} {points}")[field]
+            reply = expect(f"{method} {scene} {points}")
+            after = reply[field]
+            if tool == "sculpt":
+                assert reply["changed"] == after, reply
             if check_point:
                 changed = expect(probe)
                 if tool == "sculpt":
@@ -144,6 +147,31 @@ def verify(client, token, counts, contacts, args):
             coords = f"{x} {z}" if stroke == "dab" else " ".join(map(str, args.paint))
             assert int(expect(f"paint {scene} {stroke} {coords}")["heights"]) > 0
             expect(f"undo {scene} tour", heights=0)
+        expect(f"tool {scene} select")
+    if args.sample_corner:
+        # Coarse R16 fixture with a known four-sample junction and an unmasked tip.
+        x, z = args.sample_corner
+        expect(f"tool {scene} select")
+        assert client.request(f"v2 brush {scene}") == "v2 error no_brush"
+        initial = expect(f"tool {scene} sculpt", heights=0)
+        query = f"brush {scene}"
+        saved = expect(query)
+        expect(query + " radius 3", radius=3)
+        expect(query + " strength .12")
+        expect(query + " spacing .25", spacing=0.25)
+        small = expect(query + " fit 0", fit=0)
+        dab = f"paint {scene} raise {x} {z} {x} {z}"
+        expect(dab, changed=0, tour_undo=initial["tour_undo"], heights=0)
+        fitted = expect(query + " fit 1", fit=1, radius=3, limited=0)
+        assert float(small["effective"]) < float(fitted["effective"])
+        touched = expect(dab, changed=4, heights=4)
+        expect(query + " strength .01")
+        expect(dab, changed=0, heights=4, tour_undo=touched["tour_undo"])
+        expect(f"undo {scene} tour", heights=0, tour_undo=initial["tour_undo"])
+        for setting in ("radius", "strength", "spacing", "fit"):
+            expect(f"{query} {setting} {saved[setting]}")
+        assert expect(query) == saved
+        print("Corner", small, fitted, "changed 0/4/0, undo and restore OK", flush=True)
         expect(f"tool {scene} select")
     if args.nodes:
         node = args.nodes[-1]
@@ -242,6 +270,8 @@ if __name__ == "__main__":
     parser.add_argument("--asset", help="expected registry match for a literal term")
     parser.add_argument("--nodes", type=int, nargs=2)
     parser.add_argument("--range-end", type=int, nargs=2, metavar=("NODE", "COUNT"))
+    parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
+                        help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
     options = parser.parse_args()
     if options.range_end and not options.nodes:

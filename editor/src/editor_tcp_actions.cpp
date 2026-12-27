@@ -198,6 +198,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     result.undo = UndoDepth();
     result.redo = RedoDepth();
     result.heights = m_landscape.edited.size();
+    if ((a.verb == Verb::Stroke || a.verb == Verb::Paint) && m_tool == Tool::Sculpt)
+        result.changed = m_landscape.lastStrokeSamples;
     if (const auto it = m_placement.paintStamps.find(m_placement.active);
         it != m_placement.paintStamps.end())
         result.stamps = it->second.size();

@@ -33,6 +33,7 @@ enum class Verb {
     Range,
     Clear,
     Tool,
+    Brush,
     Stroke,
     Paint,
     Undo,
@@ -51,6 +52,7 @@ enum class Verb {
     Render,
     View
 };
+enum class BrushSetting { Current, Radius, Strength, Spacing, Fit };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
 enum class View {
     Current,
@@ -77,6 +79,7 @@ struct Action {
     Tool tool = Tool::Select;
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
+    BrushSetting setting = BrushSetting::Current;
     View view = View::Current;
     History history = History::Focus;
     int64_t cursor = 0;
@@ -84,6 +87,10 @@ struct Action {
 };
 
 using Triple = std::array<float, 3>;
+struct BrushInfo {
+    float radius, effective, strength, spacing, pitch, quantum;
+    bool fit, limited;
+};
 struct TransformInfo {
     uint32_t node;
     Triple translation, rotation, scale;
@@ -158,6 +165,7 @@ struct Result {
     size_t heights = 0, stamps = 0, masks = 0;
     bool tourDirty = false;
     std::variant<std::monostate,
+                 BrushInfo,
                  TransformInfo,
                  RayInfo,
                  TerrainInfo,
@@ -168,6 +176,7 @@ struct Result {
                  PixelInfo,
                  AssetInfo>
         data{};
+    std::optional<size_t> changed{};
 };
 
 // One worker, one bounded action slot. Only the editor thread calls this

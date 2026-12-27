@@ -44,6 +44,7 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
+constexpr std::array<Text, 5> settings{"current", "radius", "strength", "spacing", "fit"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
 constexpr std::array<Text, 14> views{"current",
@@ -127,6 +128,19 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Tool;
         if (!choice(args[2], tools, a.tool) || a.tool == Tool::Other)
             return {bad, {}};
+    } else if (cmd == "brush" && (n == 2 || n == 4)) {
+        a.verb = Verb::Brush;
+        if (n == 4) {
+            if (!choice(args[2], settings, a.setting) || !coords(3, 1))
+                return {bad, {}};
+            const float value = a.points[0];
+            if (a.setting == BrushSetting::Current ||
+                (a.setting == BrushSetting::Radius && (value < .5f || value > 256)) ||
+                (a.setting == BrushSetting::Strength && (value < .01f || value > 64)) ||
+                (a.setting == BrushSetting::Spacing && (value < .05f || value > 2)) ||
+                (a.setting == BrushSetting::Fit && value != 0 && value != 1))
+                return {bad, {}};
+        }
     } else if (cmd == "stroke" || cmd == "paint") {
         a.verb = cmd == "stroke" ? Verb::Stroke : Verb::Paint;
         const bool typed = n != 6;
@@ -254,6 +268,11 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* b = std::get_if<BrushInfo>(&r.data))
+        return prefix + " radius=" + decimal(b->radius) + " effective=" + decimal(b->effective) +
+               " strength=" + decimal(b->strength) + " spacing=" + decimal(b->spacing) +
+               " pitch=" + decimal(b->pitch) + " quantum=" + decimal(b->quantum) +
+               " fit=" + std::to_string(b->fit) + " limited=" + std::to_string(b->limited) + "\n";
     if (auto* px = std::get_if<PixelInfo>(&r.data))
         return prefix + " frame=" + std::to_string(px->frame) +
                " view=" + std::string(views[size_t(px->view)]) + " terrain=" + px->terrain +
@@ -354,7 +373,8 @@ std::string format(const Result& r) {
            " tool=" + std::string(tools[size_t(r.tool)]) + " tour_undo=" + std::to_string(r.undo) +
            " tour_redo=" + std::to_string(r.redo) + " heights=" + std::to_string(r.heights) +
            " stamps=" + std::to_string(r.stamps) + " masks=" + std::to_string(r.masks) +
-           " tour_dirty=" + std::to_string(r.tourDirty) + "\n";
+           " tour_dirty=" + std::to_string(r.tourDirty) +
+           (r.changed ? " changed=" + std::to_string(*r.changed) : "") + "\n";
 }
 
 Sample Bridge::read() {

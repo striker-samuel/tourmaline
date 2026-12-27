@@ -53,7 +53,7 @@ def main():
     nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
     counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6,
               "terrain": 2, "region": 4, "pixels": 4}
-    for name in (*nodes, "clear", "tool", "stroke", "paint", "undo", "redo", "view", "render", "asset",
+    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "asset",
                  "ray", "trace", "terrain", "ecotope", "region", "pixels"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -63,6 +63,9 @@ def main():
             cmd.add_argument("points", type=float, nargs=counts[name])
         elif name == "ecotope":
             cmd.add_argument("index", type=int)
+        elif name == "brush":
+            cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit"))
+            cmd.add_argument("value", type=float, nargs="?")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
@@ -79,6 +82,8 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "brush" and (args.mode is None) != (args.value is None):
+        parser.error("brush takes either no settings or one setting and its value")
     try:
         with Client(args.port) as client:
             if args.command in ("ping", "status"):
@@ -92,6 +97,8 @@ def main():
                     fields.append(str(args.node))
                 if getattr(args, "mode", None):
                     fields.append(args.mode)
+                if args.command == "brush" and args.value is not None:
+                    fields.append(str(args.value))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
                 if args.command == "asset":

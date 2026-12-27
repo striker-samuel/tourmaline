@@ -74,6 +74,8 @@ live editor slots and can change on structural edits.
 | `state` | Read scene generation, selection, tool, tour undo and redo depths, edited height entries, active scatter stamps, dirty masks and tour dirty bit. |
 | `select S N`, `toggle S N`, `range S N`, `clear S` | Use Outliner selection handlers. Range needs a visible anchor and target in the completed Outliner order. |
 | `tool S NAME` | Activate select, sculpt, scatter or channels with current settings. Scatter can initialize a graph as it does in the UI. |
+| `brush S` | Read the active scene sculpt brush at full pressure. Returns requested `radius`, `effective` radius, `strength`, `spacing`, sample `pitch`, height `quantum`, `fit` and `limited`. Lengths are metres. |
+| `brush S SETTING VALUE` | Change one live setting and return the same fields. Accepts `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii) or `fit` (0 or 1). Requires the landscape sculpt tool. |
 | `stroke S U0 V0 U1 V1` | Press then release on the primary landscape viewport. Coordinates start at the top left and lie in [0,1). Both hits must land on terrain. |
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
@@ -87,6 +89,18 @@ The default `line` delegates spacing to the brush. `dab` takes just one
 coordinate pair. `erase` applies the pen eraser behavior. Sculpt also
 accepts `raise`, `lower`, `flatten`, `smooth` and `rake` as one-stroke
 overrides without changing the preset.
+
+Run `python tools/editor_tcp.py 49321 brush 3 strength .12` to change the
+same control as the inspector. Brush settings are session edits. They do
+not create undo entries or rewrite the preset. The effective radius uses
+the current operation. A one-stroke rake override can need a larger tip.
+See [grid fitting](editor_brush_interactions.md#sculpt-on-a-coarse-grid).
+
+For scene sculpting, both `stroke` and `paint` report `changed`, the number
+of distinct heights that differ at the end of this gesture. A successful
+contact can return `changed=0` after rounding or masking. **Skip undo in
+that case** or it could revert an earlier edit. The `heights` field counts
+all overrides in the document, including entries edited previously.
 
 | v2 command | Behavior |
 | --- | --- |

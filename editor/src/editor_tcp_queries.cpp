@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_sculpt.h"
 #include "editor_tcp_pixels.h"
 #include "editor_transform_trs.h"
 #include <Engine/Renderer/Renderer.h>
@@ -64,6 +65,40 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Brush) {
+        if (m_tool != Tool::Sculpt || !BrushOnLandscape())
+            return {"no_brush"};
+        switch (a.setting) {
+        case tcp::BrushSetting::Current:
+            break;
+        case tcp::BrushSetting::Radius:
+            m_paintRadius = p[0];
+            break;
+        case tcp::BrushSetting::Strength:
+            m_paintStrength = p[0];
+            break;
+        case tcp::BrushSetting::Spacing:
+            m_paintStrokeSpacing = p[0];
+            break;
+        case tcp::BrushSetting::Fit:
+            m_fitSculptGrid = p[0] != 0;
+            break;
+        }
+        const brush::SculptGrid grid(m_world->terrainSource.hfield.meta,
+                                     m_paintRadius,
+                                     m_terrainTip,
+                                     m_paintOp,
+                                     m_fitSculptGrid);
+        result.data = tcp::BrushInfo{m_paintRadius,
+                                     grid.radius,
+                                     m_paintStrength,
+                                     m_paintStrokeSpacing,
+                                     grid.pitch,
+                                     grid.quantum,
+                                     m_fitSculptGrid,
+                                     grid.limited};
+        return result;
+    }
     if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
