@@ -75,7 +75,8 @@ live editor slots and can change on structural edits.
 
 | Command | Behavior |
 | --- | --- |
-| `state` | Read scene generation, selection, tool, tour undo and redo depths, edited height entries, active scatter stamps, dirty masks and tour dirty bit. |
+| `state` | Read scene generation, selection, active Inspector page, tool, tour undo and redo depths, edited height entries, active scatter stamps, dirty masks and tour dirty bit. |
+| `select S world` | Select the Outliner's global World settings. Returns `inspector=world`, `primary=none` and zero selected nodes. |
 | `select S N`, `toggle S N`, `range S N`, `clear S` | Use Outliner selection handlers. Range needs a visible anchor and target in the completed Outliner order. |
 | `tool S NAME` | Activate select, sculpt, scatter or channels with current settings. Scatter can initialize a graph as it does in the UI. |
 | `brush S` | Read the live settings for Sculpt, Scatter or World Channels. |
@@ -182,6 +183,11 @@ python tools/editor_tcp.py 49321 terrain 3 -336.875 -8801
 
 With Channels active, run `python tools/editor_tcp.py 49321 brush 3 history`.
 The counts `undo` and `redo` cover completed World Channels gestures.
+The `inspector` field in `state` and selection replies identifies the active
+page (`none`, `world`, `node`, `material` or `asset`) even when the panel is
+collapsed. Picking a scene node or dragging a rectangle over meshes returns
+to the node page. A Shift-drag over empty space leaves the current page alone.
+
 The `state` command reports the tour stack separately. Check the history
 after undo to see how much can be redone before starting another stroke.
 

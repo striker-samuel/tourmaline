@@ -151,8 +151,10 @@ Request control(Text rest, Text token, bool& authorized) {
         return true;
     };
     const auto cmd = args[0];
-    if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
-                   cmd == "transform" || cmd == "matrix")) {
+    if (n == 3 && cmd == "select" && args[2] == "world") {
+        a.verb = Verb::SelectWorld;
+    } else if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
+                          cmd == "transform" || cmd == "matrix")) {
         if (!node())
             return {bad, {}};
         a.verb = cmd == "node"        ? Verb::Node
@@ -786,10 +788,10 @@ std::string format(const Result& r) {
     }
     return prefix + " selected_nodes=" + std::to_string(r.selected) +
            " primary=" + (r.primary == UINT32_MAX ? "none" : std::to_string(r.primary)) +
-           " tool=" + std::string(tools[size_t(r.tool)]) + " tour_undo=" + std::to_string(r.undo) +
-           " tour_redo=" + std::to_string(r.redo) + " heights=" + std::to_string(r.heights) +
-           " stamps=" + std::to_string(r.stamps) + " masks=" + std::to_string(r.masks) +
-           " tour_dirty=" + std::to_string(r.tourDirty) +
+           " inspector=" + r.inspector + " tool=" + std::string(tools[size_t(r.tool)]) +
+           " tour_undo=" + std::to_string(r.undo) + " tour_redo=" + std::to_string(r.redo) +
+           " heights=" + std::to_string(r.heights) + " stamps=" + std::to_string(r.stamps) +
+           " masks=" + std::to_string(r.masks) + " tour_dirty=" + std::to_string(r.tourDirty) +
            (r.changed ? " changed=" + std::to_string(*r.changed) : "") + "\n";
 }
 

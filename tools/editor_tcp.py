@@ -195,7 +195,10 @@ def main():
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
-        if name in nodes:
+        if name == "select":
+            cmd.add_argument("node", metavar="NODE|world",
+                             type=lambda value: value if value == "world" else int(value))
+        elif name in nodes:
             cmd.add_argument("node", type=int)
         if name == "box":
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")

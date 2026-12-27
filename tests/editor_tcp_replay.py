@@ -225,7 +225,12 @@ def verify(client, token, counts, contacts, args):
 
     if args.nodes:
         a, b = args.nodes
-        expect(f"select {scene} {a}", selected_nodes=1, primary=a)
+        world_page = expect(f"select {scene} world", selected_nodes=0, primary="none",
+                            inspector="world")
+        assert expect("state") == world_page
+        assert client.request(f"v2 range {scene} {a}") == "v2 error not_visible"
+        assert expect("state") == world_page
+        expect(f"select {scene} {a}", selected_nodes=1, primary=a, inspector="node")
         selected = expect("state")
         detail = expect(f"node {scene} {a}", node=a, selected=1)
         assert detail["name"] and detail["visible"] in ("0", "1")
@@ -233,12 +238,12 @@ def verify(client, token, counts, contacts, args):
         assert client.request(f"v2 node {scene} 4294967294") == "v2 error invalid_node"
         assert expect("state") == selected
         print("Outliner", detail, flush=True)
-        expect(f"toggle {scene} {b}", selected_nodes=2, primary=b)
+        expect(f"toggle {scene} {b}", selected_nodes=2, primary=b, inspector="node")
         assert "selected_nodes=2" in client.request("v1 editor.status")
         if args.range_end:
             node, size = args.range_end
-            expect(f"range {scene} {node}", selected_nodes=size, primary=node)
-        expect(f"clear {scene}", selected_nodes=0)
+            expect(f"range {scene} {node}", selected_nodes=size, primary=node, inspector="node")
+        expect(f"clear {scene}", selected_nodes=0, inspector="none")
 
     def reproject(point, uv, view, extent):
         pos = expect(f"project {scene} {point}", view=view, clip="inside")
@@ -497,8 +502,9 @@ def verify(client, token, counts, contacts, args):
         expect(f"box {scene} {len(first)} {left}", total=len(first), nodes="none", next=0)
         assert client.request(f"v2 box {scene} {len(first)+1} {left}") == "v2 error invalid_cursor"
         assert expect("state") == initial
+        expect(f"select {scene} world", inspector="world")
         replace = expect(f"marquee {scene} replace {left}", selected_nodes=len(first),
-                         primary=first[-1])
+                         primary=first[-1], inspector="node")
         print("Marquee replace", replace["primary"], *first, flush=True)
         picked = expect(f"node {scene} {first[-1]}", mesh=1, selected=1, node=first[-1])
         print("Picked", picked, flush=True)
@@ -1028,8 +1034,9 @@ def verify(client, token, counts, contacts, args):
         expect(f"box {scene} {total} {rect}", total=total, nodes="none", next=0)
         assert client.request(f"v2 box {scene} {total+1} {rect}") == "v2 error invalid_cursor"
         assert expect("state") == initial
+        expect(f"select {scene} world", selected_nodes=0, primary="none", inspector="world")
         changed = expect(f"marquee {scene} replace {rect}", selected_nodes=total,
-                         primary=tail["nodes"])
+                         primary=tail["nodes"], inspector="node")
         assert expect(f"marquee {scene} add {rect}") == changed
         assert expect(f"clear {scene}") == initial
         print("Overview", total, changed["primary"], first["nodes"], flush=True)

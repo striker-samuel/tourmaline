@@ -21,13 +21,13 @@ void EditorApp::ClearNonDagSelection() {
 }
 
 void EditorApp::SelectNonDag(NonDagKind kind, uint32_t index) {
-    // Single selection, mutually exclusive with node/World picks
-    // (SetSelection fans out to the non-DAG clear first).
-    SetSelection(UINT32_MAX);
+    const bool material =
+        kind == NonDagKind::Material && m_world && index < m_world->materialLocations.size();
+    ClearSelection(material ? InspectorPage::Material : InspectorPage::Empty);
     m_nonDagSel.valid = true;
     m_nonDagSel.kind = kind;
     m_nonDagSel.index = index;
-    if (kind == NonDagKind::Material && m_world && index < m_world->materialLocations.size()) {
+    if (material) {
         m_matEditorSel = index;
         if (m_materialFocus != index) {
             if (m_materialFocus != UINT32_MAX)

@@ -6,6 +6,7 @@
 // ImGui over the rendered viewports.
 
 #include "editor_app.h"
+#include "editor_asset_browser_nav.h"
 #include "editor_brush_outline.h"
 #include "editor_project_box.h"
 #include "editor_sculpt_preview.h"
@@ -221,13 +222,21 @@ bool EditorApp::IsSelected(uint32_t node) const {
     return std::find(m_selection.begin(), m_selection.end(), node) != m_selection.end();
 }
 
-void EditorApp::SetSelection(uint32_t node) {
-    m_worldSelected = false;
+// Every route into the scene selection must retire the previous inspector
+// target. Otherwise a marquee can change the gizmo while the inspector
+// still edits the World or a material. Keep Back for material-to-material travel.
+void EditorApp::ResetInspectorFocus(InspectorPage next) {
+    m_worldSelected = next == InspectorPage::World;
     ClearNonDagSelection();
-    // Node selection supersedes the ASSET-BROWSER selection (the
-    // read-only asset inspector page shows only while an asset tile is
-    // the current selection).
-    m_assetsSel.clear();
+    ClearAssetBrowserSelection(m_assetsSel, m_assetsSelSet, m_assetsAnchor);
+    if (next != InspectorPage::Material) {
+        m_materialFocus = UINT32_MAX;
+        m_materialTrail.clear();
+    }
+}
+
+void EditorApp::SetSelection(uint32_t node) {
+    ResetInspectorFocus(InspectorPage::Node);
     m_selection.clear();
     if (node != UINT32_MAX) {
         m_selection.push_back(node);
@@ -373,10 +382,11 @@ void EditorApp::DrawSelectionRadial() {
 }
 
 void EditorApp::AddToSelection(uint32_t node) {
-    if (node == UINT32_MAX || IsSelected(node))
+    if (node == UINT32_MAX)
         return;
-    m_worldSelected = false;
-    ClearNonDagSelection();
+    ResetInspectorFocus(InspectorPage::Node);
+    if (IsSelected(node))
+        return;
     m_selection.push_back(node);
     m_selected = node; // newest = primary
 }
@@ -384,14 +394,13 @@ void EditorApp::AddToSelection(uint32_t node) {
 void EditorApp::ToggleSelection(uint32_t node) {
     if (node == UINT32_MAX)
         return;
+    ResetInspectorFocus(InspectorPage::Node);
     auto it = std::find(m_selection.begin(), m_selection.end(), node);
     if (it != m_selection.end()) {
         m_selection.erase(it);
         if (m_selected == node)
             m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
     } else {
-        m_worldSelected = false;
-        ClearNonDagSelection();
         m_selection.push_back(node);
         m_selected = node;
     }
@@ -401,8 +410,7 @@ void EditorApp::SelectRange(uint32_t node) {
     // Shift-click: contiguous VISIBLE range between the primary and the
     // clicked row (outliner order); falls back to single select when the
     // anchor is gone (deleted/collapsed away).
-    m_worldSelected = false;
-    ClearNonDagSelection();
+    ResetInspectorFocus(InspectorPage::Node);
     ClearSubSelection();
     if (node < m_world->m_hierarchy.hierarchy.size()) {
         const auto it = std::find(m_outliner.order.begin(), m_outliner.order.end(), node);
@@ -423,24 +431,15 @@ void EditorApp::SelectRange(uint32_t node) {
     SetSelection(node);
 }
 
-void EditorApp::ClearSelection() {
-    m_worldSelected = false;
-    ClearNonDagSelection();
-    m_assetsSel.clear(); // node/world selection supersedes the asset page
+void EditorApp::ClearSelection(InspectorPage next) {
+    ResetInspectorFocus(next);
     m_selection.clear();
     m_selected = UINT32_MAX;
     ClearSubSelection();
 }
 
 void EditorApp::SelectWorldNode() {
-    // Pseudo-selection (see m_worldSelected): clears the node selection
-    // without touching the hierarchy. m_selected stays UINT32_MAX so
-    // every consumer keeps its existing no-selection behavior.
-    m_selection.clear();
-    m_selected = UINT32_MAX;
-    ClearSubSelection();
-    ClearNonDagSelection();
-    m_worldSelected = true;
+    ClearSelection(InspectorPage::World);
 }
 
 uint32_t EditorApp::FindSunNode() const {
@@ -499,6 +498,8 @@ void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
     if (vp.rect.w < 1 || vp.rect.h < 1)
         return;
     const auto hits = CollectBoxNodes(vp, start, end);
+    if (!additive || !hits.empty())
+        ResetInspectorFocus(InspectorPage::Node);
     if (!additive || m_selection.empty())
         m_selection.assign(hits.begin(), hits.end());
     else if (!hits.empty() &&

@@ -88,6 +88,8 @@ class EditorClientTests(unittest.TestCase):
             ("spin 3 0 1 0 -45", "v2 spin 3 0.0 1.0 0.0 -45.0"),
             ("resize 3 1.5", "v2 resize 3 1.5"),
             ("view 3", "v2 view 3"),
+            ("select 3 0", "v2 select 3 0"),
+            ("select 3 world", "v2 select 3 world"),
             ("node 3 0", "v2 node 3 0"),
             ("render 3", "v2 render 3"),
             ("rayscene 3", "v2 rayscene 3"),

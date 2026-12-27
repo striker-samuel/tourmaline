@@ -149,6 +149,10 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     switch (a.verb) {
     case Verb::State:
         break;
+    case Verb::SelectWorld:
+        SelectWorldNode();
+        m_revealNode = UINT32_MAX;
+        break;
     case Verb::Select:
     case Verb::Toggle:
     case Verb::Range:
@@ -267,6 +271,22 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     result.scene = m_tcpScene;
     result.selected = m_selection.size();
     result.primary = m_selected;
+    switch (ActiveInspectorPage()) {
+    case InspectorPage::Empty:
+        break;
+    case InspectorPage::Node:
+        result.inspector = "node";
+        break;
+    case InspectorPage::World:
+        result.inspector = "world";
+        break;
+    case InspectorPage::Asset:
+        result.inspector = "asset";
+        break;
+    case InspectorPage::Material:
+        result.inspector = "material";
+        break;
+    }
     result.tool = m_tool == Tool::Select     ? tcp::Tool::Select
                   : m_tool == Tool::Sculpt   ? tcp::Tool::Sculpt
                   : m_tool == Tool::Scatter  ? tcp::Tool::Scatter

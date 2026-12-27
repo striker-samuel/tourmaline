@@ -73,6 +73,11 @@ void protocol() {
     assert(action("v2 stroke 1 .1 .1 .8 .9").action->verb == Verb::Stroke);
     assert(action("v2 tool 1 channels").action->tool == Tool::Channels);
     assert(action("v2 select 1 0").action->node == 0);
+    assert(action("v2 select 1 world").action->verb == Verb::SelectWorld);
+    assert(!action("v2 toggle 1 world").action);
+    assert(!action("v2 select 1 world 0").action);
+    assert(format(Result{.scene = 1, .inspector = "world"})
+               .find("selected_nodes=0 primary=none inspector=world ") != std::string::npos);
     assert(action("v2 range 1 233").action->node == 233);
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);

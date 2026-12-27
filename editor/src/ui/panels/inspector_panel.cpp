@@ -58,10 +58,23 @@
 #endif
 
 namespace editor {
+EditorApp::InspectorPage EditorApp::ActiveInspectorPage() const {
+    if (m_world && m_materialFocus != UINT32_MAX)
+        return InspectorPage::Material;
+    if (!m_assetsSel.empty())
+        return InspectorPage::Asset;
+    if (m_worldSelected)
+        return InspectorPage::World;
+    if (m_world && m_selected < m_world->m_hierarchy.hierarchy.size())
+        return InspectorPage::Node;
+    return InspectorPage::Empty;
+}
+
 void EditorApp::DrawInspector() {
     SetupDefaultCameras();
+    const auto page = ActiveInspectorPage();
     // Material focus page: the Inspector is "traveling" in a material.
-    if (m_world && m_materialFocus != UINT32_MAX) {
+    if (page == InspectorPage::Material) {
         DrawMaterialFocusPage();
         return;
     }
@@ -70,7 +83,7 @@ void EditorApp::DrawInspector() {
     // scenes — Unity-style). A .texture click opens the TEXTURE-ASSET
     // page: its import settings ARE the authoring (editable for LDR
     // sources; a KTX2 source pre-decided them — read-only).
-    if (!m_assetsSel.empty()) {
+    if (page == InspectorPage::Asset) {
         const auto kind = std::filesystem::is_directory(m_assetsSel)
                               ? BrowserInspectorKind::Generic
                               : ClassifyBrowserInspector(m_assetsSel);
@@ -83,12 +96,11 @@ void EditorApp::DrawInspector() {
         return;
     }
     // World pseudo-node page (global render settings, not a scene node).
-    if (m_worldSelected) {
+    if (page == InspectorPage::World) {
         DrawWorldPanel();
         return;
     }
-    if (!m_world || m_selected == UINT32_MAX ||
-        m_selected >= m_world->m_hierarchy.hierarchy.size()) {
+    if (page == InspectorPage::Empty) {
         ImGui::TextDisabled("Nothing selected.");
         ImGui::TextWrapped(
             "Click a mesh in the viewport or pick a node in the outliner. "

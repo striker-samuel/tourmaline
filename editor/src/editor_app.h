@@ -757,7 +757,10 @@ class EditorApp : public tour::App {
     void AddToSelection(uint32_t node);
     void ToggleSelection(uint32_t node); // ctrl-click add/remove
     void SelectRange(uint32_t node);     // shift-click visible range
-    void ClearSelection();
+    enum class InspectorPage { Empty, World, Node, Asset, Material };
+    InspectorPage ActiveInspectorPage() const;
+    void ResetInspectorFocus(InspectorPage next);
+    void ClearSelection(InspectorPage next = InspectorPage::Empty);
     OutlinerRows m_outliner;
     void ClearSubSelection(); // clears face/vertex highlight only
     // World pseudo-selection: the Outliner's "World" entry (global render

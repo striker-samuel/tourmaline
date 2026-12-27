@@ -29,6 +29,7 @@ struct Status {
 enum class Verb {
     State,
     Select,
+    SelectWorld,
     Toggle,
     Range,
     Clear,
@@ -340,6 +341,7 @@ struct Result {
     size_t selected = 0, undo = 0, redo = 0;
     size_t heights = 0, stamps = 0, masks = 0;
     bool tourDirty = false;
+    const char* inspector = "none"; // static page identifiers only
     std::variant<std::monostate,
                  BrushInfo,
                  PresetInfo,

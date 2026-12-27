@@ -2911,9 +2911,7 @@ void EditorApp::DuplicateSelection() {
     // The creates each auto-selected themselves; make the BATCH the
     // selection (mirrors SetSelection's invariants: world page off,
     // non-DAG/asset selections cleared, primary = the newest).
-    m_worldSelected = false;
-    ClearNonDagSelection();
-    m_assetsSel.clear();
+    ResetInspectorFocus(InspectorPage::Node);
     m_selection = created;
     m_selected = created.back();
     if (skippedMesh + skippedTerrain + skippedRef > 0)
