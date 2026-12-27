@@ -433,6 +433,13 @@ static void WriteCommandLine(std::ostream& f,
             f << " -p " << Quote(c.parentRef);
         else
             f << " -p " << c.node2;
+        if (c.parentLocal) {
+            f << " -type \"affine\" -t"
+              << std::setprecision(std::numeric_limits<double>::max_digits10);
+            for (int col = 0; col < 4; ++col)
+                for (int row = 0; row < 3; ++row)
+                    f << ' ' << (*c.parentLocal)[col][row];
+        }
         break;
     case Verb::CreateLight: {
         // -t packs position + every scalar: x y z intensity range
@@ -2731,6 +2738,23 @@ bool LoadTourFromString(const std::string& text,
             c.node2 = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
                 c.parentRef = fl.pStr;
+            if (fl.hasType || !fl.t.empty()) {
+                if (fl.type != "affine" || fl.t.size() != 12) {
+                    err = "line " + std::to_string(lineNo) + ": expected 12 affine parent values";
+                    return false;
+                }
+                glm::dmat4 local(1.0);
+                for (int i = 0; i < 12; ++i) {
+                    double value;
+                    if (!ParseDouble(fl.t[i], value) || !std::isfinite(value) ||
+                        std::abs(value) > std::numeric_limits<float>::max()) {
+                        err = "line " + std::to_string(lineNo) + ": bad affine parent value";
+                        return false;
+                    }
+                    local[i / 3][i % 3] = value;
+                }
+                c.parentLocal = std::make_shared<const glm::dmat4>(local);
+            }
         } else if (effVerb == "delete" && (fl.hasN || fl.hasName || fl.hasUuid)) {
             // Maya delete: drop the node's live-scene links. Ids stay
             // stable; resources are not reclaimed. Addressing is
@@ -4420,6 +4444,9 @@ bool ApplyTourToCluster(WorldPage& cluster,
         parent = target;
         return true;
     };
+    // An absolute parent-local matrix supersedes earlier TRS edits, but later
+    // component edits still apply in the transform pass.
+    std::unordered_map<uint32_t, const Command*> rebased;
     for (const Command& c : doc.commands) {
         if (!ValidCommandNodeName(c)) {
             if (err)
@@ -4612,6 +4639,17 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             TourReparent(scene, target, newParent);
+            if (c.parentLocal) {
+                if (scene.hierarchy[target].parent != int(newParent) ||
+                    !SetLocalTransform(scene, MakeNodeHandle(scene, target), *c.parentLocal)) {
+                    if (err)
+                        *err = "tour: cannot apply affine parent";
+                    if (!failCmd(c))
+                        return false;
+                    break;
+                }
+                rebased[target] = &c;
+            }
             break;
         }
         case Verb::Delete: {
@@ -5954,6 +5992,8 @@ bool ApplyTourToCluster(WorldPage& cluster,
                     return false;
                 break;
             }
+            if (auto it = rebased.find(target); it != rebased.end() && &c < it->second)
+                continue;
             Triple& t = triples[target];
             if (c.verb == Verb::SetTranslate) {
                 t.hasT = true;

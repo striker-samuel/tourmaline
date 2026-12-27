@@ -70,6 +70,7 @@
 // compatibility = edit compatibility across versions).
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -536,6 +537,9 @@ struct Command {
                                       // "image")
     brush::Tip terrainTip;
     std::vector<float> schemaFields;
+    // parent -type "affine" -t <four columns of xyz>. Optional absolute local
+    // basis and position after a world-preserving move, including any shear.
+    std::shared_ptr<const glm::dmat4> parentLocal;
 };
 
 // SetLightAttr addressing for lights created by an earlier CreateLight

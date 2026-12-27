@@ -463,6 +463,49 @@ void TestReparent() {
           "reject retired source and destination slots");
 }
 
+void TestAffineParent() {
+    auto page = std::make_unique<tour::WorldPage>(nullptr);
+    page->SetOfflineMode(true);
+    auto& s = page->m_hierarchy;
+    addNode(s, -1, 0);
+    addNode(s, 0, 1);
+    addNode(s, 0, 1);
+    s.localTransform[1][3].x = 10;
+    tour::Doc doc, back;
+    std::string err;
+    Check(tour::LoadTourFromString(
+              "setAttr -n 2 -at translate -t 90 90 90;\n"
+              "parent -n 2 -p 1 -type \"affine\" -t -1 .25 0 0 2 0 0 0 1 8000.0000001234 5 6;\n",
+              doc,
+              err) &&
+              tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err),
+          "affine parent roundtrip");
+    Check(back.commands.size() == 2 && back.commands[1].parentLocal &&
+              (*back.commands[1].parentLocal)[3].x == 8000.0000001234,
+          "affine parent keeps sub-float position");
+    Check(tour::ApplyTourToCluster(*page, back, nullptr, &err) && s.hierarchy[2].parent == 1 &&
+              s.localTransform[2][0] == glm::vec4(-1, .25f, 0, 0) &&
+              s.localTransformDouble[2][3].x == 8000.0000001234 &&
+              s.globalTransform[2][3].x == 8010.f,
+          "affine parent keeps shear and overrides earlier translation");
+    tour::Command after{};
+    after.verb = tour::Verb::SetTranslate;
+    after.node = 2;
+    after.vec = {2, 3, 4};
+    back.commands.push_back(after);
+    Check(tour::ApplyTourToCluster(*page, back, nullptr, &err) &&
+              s.localTransform[2][3] == glm::vec4(2, 3, 4, 1) && s.localTransform[2][0].y == .25f,
+          "subsequent component edit follows affine parent");
+    for (auto line : {"parent -n 2 -p 1 -type affine -t 1 0 0;",
+                      "parent -n 2 -p 1 -type affine -t 1 0 0 0 1 0 0 0 1 nan 0 0;",
+                      "parent -n 2 -p 1 -type affine -t 1 0 0 0 1 0 0 0 1 1e99 0 0;"}) {
+        tour::Doc invalid;
+        Check(!tour::LoadTourFromString(line, invalid, err), "invalid affine parent rejected");
+    }
+    std::error_code ec;
+    std::filesystem::remove(TempTour(), ec);
+}
+
 void TestReplay() {
     // GPU-free offline cluster with a hand-built scene (no import needed).
     // NOTE: heap-allocated — ::tour::WorldPage embeds multi-MB pool arrays and must
@@ -5274,6 +5317,7 @@ int main() {
     TestTourFormat();
     TestUnknownVerbSkipped();
     TestReparent();
+    TestAffineParent();
     TestDelete();
     TestDeleteAddressing();
     TestLogicalNodeTargets();

@@ -387,6 +387,26 @@ void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
     scene.nodeFreeList.push_back(node);
 }
 
+static void PrepareDoubleTransforms(TransformHierarchy& scene) {
+    const size_t count = scene.localTransform.size();
+    const size_t oldLocal = scene.localTransformDouble.size();
+    const size_t oldGlobal = scene.globalTransformDouble.size();
+    const size_t oldShadow = scene.localTransformFloatShadow.size();
+    if (oldLocal == count && oldGlobal == count && oldShadow == count)
+        return;
+    scene.localTransformDouble.resize(count);
+    scene.globalTransformDouble.resize(count);
+    scene.localTransformFloatShadow.resize(count);
+    for (size_t i = std::min({oldLocal, oldGlobal, oldShadow}); i < count; ++i) {
+        if (i >= oldLocal)
+            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
+        if (i >= oldGlobal)
+            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
+        if (i >= oldShadow)
+            scene.localTransformFloatShadow[i] = scene.localTransform[i];
+    }
+}
+
 bool SetLocalTransform(TransformHierarchy& scene,
                        ::tour::NodeHandle handle,
                        const glm::mat4& transform) {
@@ -406,23 +426,7 @@ bool SetLocalTransform(TransformHierarchy& scene,
     const uint32_t slot = ::tour::NodeHandleSlot(handle);
     if (slot >= scene.localTransform.size())
         return false;
-    // Repair partially populated legacy arrays without destroying the
-    // precision of already-authoritative double entries.
-    const size_t count = scene.localTransform.size();
-    const size_t oldLocal = scene.localTransformDouble.size();
-    const size_t oldGlobal = scene.globalTransformDouble.size();
-    const size_t oldShadow = scene.localTransformFloatShadow.size();
-    scene.localTransformDouble.resize(count);
-    scene.globalTransformDouble.resize(count);
-    scene.localTransformFloatShadow.resize(count);
-    for (size_t i = 0; i < count; ++i) {
-        if (i >= oldLocal)
-            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
-        if (i >= oldGlobal)
-            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
-        if (i >= oldShadow)
-            scene.localTransformFloatShadow[i] = scene.localTransform[i];
-    }
+    PrepareDoubleTransforms(scene);
     scene.localTransformDouble[slot] = transform;
     scene.localTransform[slot] = glm::mat4(transform);
     scene.localTransformFloatShadow[slot] = scene.localTransform[slot];
@@ -548,26 +552,6 @@ static void QueueGpuSceneGlobalChange(TransformHierarchy& scene, uint32_t node) 
         return;
     scene.gpuSceneGlobalQueued[node] = 1;
     scene.gpuSceneGlobalChanges.push_back(node);
-}
-
-static void PrepareDoubleTransforms(TransformHierarchy& scene) {
-    const size_t count = scene.localTransform.size();
-    const size_t oldLocal = scene.localTransformDouble.size();
-    const size_t oldGlobal = scene.globalTransformDouble.size();
-    const size_t oldShadow = scene.localTransformFloatShadow.size();
-    if (oldLocal == count && oldGlobal == count && oldShadow == count)
-        return;
-    scene.localTransformDouble.resize(count);
-    scene.globalTransformDouble.resize(count);
-    scene.localTransformFloatShadow.resize(count);
-    for (size_t i = 0; i < count; ++i) {
-        if (i >= oldLocal)
-            scene.localTransformDouble[i] = glm::dmat4(scene.localTransform[i]);
-        if (i >= oldGlobal)
-            scene.globalTransformDouble[i] = glm::dmat4(scene.globalTransform[i]);
-        if (i >= oldShadow)
-            scene.localTransformFloatShadow[i] = scene.localTransform[i];
-    }
 }
 
 // CPU scene globals deliberately compose in float32; double storage and
