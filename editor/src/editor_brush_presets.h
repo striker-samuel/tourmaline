@@ -33,12 +33,12 @@ enum class Kind { Terrain, Scatter, WorldChannels };
 // operations here at startup, before loading presets.
 struct MaskOperations : tour::brush::Interactions<tour::brush::ScalarOperation> {
     MaskOperations() {
-        Register("set", "Set", [](float, float t) noexcept { return t; });
-        Register("add", "Add", [](float v, float t) noexcept { return v + t; });
-        Register("subtract", "Subtract", [](float v, float t) noexcept { return v - t; });
-        Register("multiply", "Multiply", [](float v, float t) noexcept { return v * t; });
-        Register("min", "Minimum", [](float v, float t) noexcept { return std::min(v, t); });
-        Register("max", "Maximum", [](float v, float t) noexcept { return std::max(v, t); });
+        Register("set", "Set", [](float, float t) noexcept { return t; }, true);
+        Register("add", "Add", [](float v, float t) noexcept { return v + t; }, true);
+        Register("subtract", "Subtract", [](float v, float t) noexcept { return v - t; }, true);
+        Register("multiply", "Multiply", [](float v, float t) noexcept { return v * t; }, true);
+        Register("min", "Minimum", [](float v, float t) noexcept { return std::min(v, t); }, true);
+        Register("max", "Maximum", [](float v, float t) noexcept { return std::max(v, t); }, true);
     }
 };
 inline MaskOperations& ScalarMasks() {
@@ -55,33 +55,36 @@ using PaletteWeights = EcotopeTable::Weights;
 using PaletteOperation = void (*)(const EcotopeMix& current, PaletteWeights& target) noexcept;
 struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
     PaletteOperations() {
-        Register("blend", "Blend", [](const EcotopeMix&, PaletteWeights&) noexcept {});
-        Register("remove",
-                 "Remove selected rows",
-                 [](const EcotopeMix& current, PaletteWeights& target) noexcept {
-                     PaletteWeights rest;
-                     for (size_t i = 0; i < current.index.size(); ++i)
-                         if (target.w[current.index[i]] == 0.f)
-                             rest.w[current.index[i]] += current.weight[i];
-                     target = rest;
-                 });
-        Register("underpaint",
-                 "Fill unpainted weight",
-                 [](const EcotopeMix& current, PaletteWeights& target) noexcept {
-                     const float free = (255u - current.Total()) / 255.f;
-                     for (float& w : target.w)
-                         w *= free;
-                     target.Add(current, 1.f);
-                     // Pack reduces five contributors to four by redistributing
-                     // their weights. Underpaint must never evict existing paint
-                     // or change the ratio of a selected blend to make it fit.
-                     if (std::count_if(target.w.begin(), target.w.end(), [](float v) {
-                             return v > 0.f;
-                         }) > 4) {
-                         target = {};
-                         target.Add(current, 1.f);
-                     }
-                 });
+        Register("blend", "Blend", [](const EcotopeMix&, PaletteWeights&) noexcept {}, true);
+        Register(
+            "remove",
+            "Remove selected rows",
+            [](const EcotopeMix& current, PaletteWeights& target) noexcept {
+                PaletteWeights rest;
+                for (size_t i = 0; i < current.index.size(); ++i)
+                    if (target.w[current.index[i]] == 0.f)
+                        rest.w[current.index[i]] += current.weight[i];
+                target = rest;
+            },
+            true);
+        Register(
+            "underpaint",
+            "Fill unpainted weight",
+            [](const EcotopeMix& current, PaletteWeights& target) noexcept {
+                const float free = (255u - current.Total()) / 255.f;
+                for (float& w : target.w)
+                    w *= free;
+                target.Add(current, 1.f);
+                // Pack reduces five contributors to four by redistributing
+                // their weights. Underpaint must never evict existing paint
+                // or change the ratio of a selected blend to make it fit.
+                if (std::count_if(
+                        target.w.begin(), target.w.end(), [](float v) { return v > 0.f; }) > 4) {
+                    target = {};
+                    target.Add(current, 1.f);
+                }
+            },
+            true);
     }
 };
 inline PaletteOperations& PaletteMasks() {
@@ -146,6 +149,7 @@ struct WorldPaint {
 struct MaskProgram {
     WorldPaint properties;
     PaletteOperation palette{};
+    bool previewable = false;
     PaletteWeights selected{};
     tour::brush::ScalarOperation density{}, coverage{};
 
@@ -156,6 +160,9 @@ struct MaskProgram {
         if (!d || !a || !e || !p.valuesValid() ||
             (painting && p.ecotope > 0 && !p.hasRows(rows.rows.size())))
             return false;
+        previewable = !painting ||
+                      ((p.density == 0 || d->previewable) && (p.coverage == 0 || a->previewable) &&
+                       (p.ecotope == 0 || e->previewable));
         properties = p;
         palette = e->impl;
         density = d->impl;

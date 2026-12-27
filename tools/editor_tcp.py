@@ -287,8 +287,8 @@ def main():
         elif name == "footprint":
             cmd.add_argument("--type", dest="mode", choices=("dab", "erase", "raise", "lower",
                              "flatten", "smooth", "rake"), default="dab")
-            cmd.add_argument("x", type=float, help="World Map X in metres for a sculpt dab")
-            cmd.add_argument("z", type=float, help="World Map Z in metres for a sculpt dab")
+            cmd.add_argument("x", type=float, help="World Map X in metres for a sculpt or World Channels dab")
+            cmd.add_argument("z", type=float, help="World Map Z in metres for a sculpt or World Channels dab")
             cmd.add_argument("--pressure", type=float, default=1.0)
         elif name in ("stroke", "paint"):
             cmd.add_argument("--type", dest="mode", choices=("line", "dab", "erase", "raise",

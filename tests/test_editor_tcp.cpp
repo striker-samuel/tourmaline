@@ -706,6 +706,20 @@ void queries() {
     std::fill_n(operation.key.begin(), 64, 'x');
     std::fill_n(operation.label.begin(), 64, ' ');
     assert(format(r).size() <= maxReply && format(r).ends_with(" truncated=1\n"));
+    r.data = ChannelFootprint{40000,
+                              66049,
+                              9,
+                              66049,
+                              66049,
+                              66049,
+                              33025,
+                              33024,
+                              {255, 255, 255, 255},
+                              {31, 30, 29, 28},
+                              {100, 100, 50, 5}};
+    assert(format(r).size() <= maxReply);
+    assert(format(r).ends_with(
+        " holes=33025 filled=33024 rgba=255,255,255,255 mix=31:100,30:100,29:50,28:5\n"));
     r.data = ChannelTest{-2.5f, 4, 17, 33.5f, false, true};
     assert(format(r).ends_with(
         " cell_x=-2.5 cell_z=4 height=17 degrees=33.5 height_blocked=0 slope_blocked=1\n"));

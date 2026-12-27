@@ -770,6 +770,41 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             z > m.originZ + m.worldSize)
             return {"outside_map"};
         if (a.verb == Verb::Footprint) {
+            if (m_tool == Tool::Channels) {
+                if (!doc || !BrushOnLandscape())
+                    return {"not_ready"};
+                if (a.stroke != tcp::Stroke::Dab && a.stroke != tcp::Stroke::Erase &&
+                    a.stroke != tcp::Stroke::Smooth)
+                    return {"wrong_tool"};
+                if (doc->drawing() || m_ecotopes.pickingSample())
+                    return {"busy"};
+                const auto scale = TipPressure(p[2]);
+                const auto brush = m_ecotopes.liveBrush().applied(doc->pitch(),
+                                                                  scale.radius,
+                                                                  scale.strength,
+                                                                  a.stroke == tcp::Stroke::Smooth,
+                                                                  a.stroke == tcp::Stroke::Erase);
+                const auto v = doc->footprint({x, z}, brush, &f);
+                using State = ecotope::DabPreview::State;
+                if (v.state == State::TooLarge)
+                    return {"footprint_too_large"};
+                if (v.state == State::Unsupported)
+                    return {"no_preview"};
+                if (v.state != State::Ready)
+                    return {"invalid_brush"};
+                result.data = tcp::ChannelFootprint{v.radius,
+                                                    v.changed,
+                                                    v.tiles,
+                                                    v.ecotope,
+                                                    v.density,
+                                                    v.coverage,
+                                                    v.holes,
+                                                    v.filled,
+                                                    {v.pixel.r, v.pixel.g, v.pixel.b, v.pixel.a},
+                                                    v.mix.index,
+                                                    v.mix.weight};
+                return result;
+            }
             if (m_tool != Tool::Sculpt || !BrushOnLandscape())
                 return {"no_brush"};
             const auto scale = TipPressure(p[2]);

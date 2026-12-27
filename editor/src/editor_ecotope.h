@@ -70,6 +70,20 @@ struct Brush {
     float radius = 45, hardness = 0.55f, flow = 0.35f, spacing = 0.22f;
     float low = -10000, high = 10000, slope = 90;
     bool filterHeight = false, filterSlope = false;
+    Brush applied(float pitch,
+                  float radiusScale,
+                  float flowScale,
+                  bool smooth,
+                  bool restore) const {
+        auto result = *this;
+        result.radius = std::max(pitch, radius * radiusScale);
+        result.flow *= flowScale;
+        if (smooth)
+            result.mode = Mode::Smooth;
+        if (restore)
+            result.mode = Mode::Restore;
+        return result;
+    }
 };
 
 // The terrain limits apply to individual mask texels. This readout does
@@ -81,6 +95,18 @@ struct FilterSample {
     bool blocked() const {
         return heightBlocked || slopeBlocked;
     }
+    void label(char* text, size_t size) const;
+};
+
+// One hypothetical contact. Changes count source texels even if two
+// palette indices happen to resolve to the same rendered colour.
+struct DabPreview {
+    enum class State { Ready, Invalid, TooLarge, Unsupported };
+    State state = State::Invalid;
+    float radius{};
+    unsigned changed{}, tiles{}, ecotope{}, density{}, coverage{}, holes{}, filled{};
+    glm::u8vec4 pixel{};
+    EcotopeMix mix{};
     void label(char* text, size_t size) const;
 };
 
@@ -109,6 +135,9 @@ class Document {
         const Brush& brush,
         const smvk::terrain::TerrainHField* surface = nullptr) const;
     EcotopeMix painted(glm::vec2 p) const;
+    DabPreview footprint(glm::vec2 center,
+                         const Brush& brush,
+                         const smvk::terrain::TerrainHField* surface = nullptr) const;
     EcotopeTable ecotopes;
     // The viewport can supply the current sculpted surface. Source-map
     // sessions use the full-resolution height tiles saved on disk.
@@ -256,6 +285,12 @@ class Document {
     Tile& editTile(int id, uint64_t revision, uint64_t pixels, uint64_t paint);
     void paintRun(std::span<const glm::vec2> centers, const Brush& brush);
     void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
+    template <class Put>
+    void visitDab(glm::vec2 center,
+                  const Brush& brush,
+                  const smvk::terrain::TerrainHField* surface,
+                  const editor::brush::MaskProgram& bound,
+                  Put put) const;
     int tile(int x, int z) const {
         return z / side * blocks + x / side;
     }

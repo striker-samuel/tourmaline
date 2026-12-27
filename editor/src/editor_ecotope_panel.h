@@ -70,7 +70,7 @@ class Panel {
     bool selectOperation(Surface channel, std::string_view key);
     bool setElevation(float low, float high);
     bool setSlope(float degrees);
-    bool showOverlay = true;
+    bool showOverlay = true, showDab = false;
     int previewChannel() const {
         return previewMode;
     }

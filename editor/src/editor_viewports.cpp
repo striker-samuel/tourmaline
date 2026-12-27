@@ -772,11 +772,13 @@ void EditorApp::DrawViewportChrome() {
                                            return OverlayPx(clip, rect);
                                        });
                 }
+                float statusY = rect.y + rect.h - 36;
                 const auto status = [&](const auto& sample, ImU32 tint) {
                     char label[96];
                     sample.label(label, sizeof(label));
                     const auto size = ImGui::CalcTextSize(label);
-                    const auto pos = OverlayScreenPx(rect.x + 12, rect.y + rect.h - 36);
+                    const auto pos = OverlayScreenPx(rect.x + 12, statusY);
+                    statusY -= size.y + 8;
                     dl->AddRectFilled({pos.x - 5, pos.y - 3},
                                       {pos.x + size.x + 5, pos.y + size.y + 3},
                                       IM_COL32(0, 0, 0, 165),
@@ -789,6 +791,18 @@ void EditorApp::DrawViewportChrome() {
                 } else if (channels && sceneField && !m_ecotopes.pickingSample()) {
                     const auto& b = m_ecotopes.liveBrush();
                     const auto* doc = m_ecotopes.bound(m_landscape.directory);
+                    if (doc && m_ecotopes.showDab && !doc->drawing() && !pointer.held &&
+                        !pointer.released) {
+                        const auto& io = ImGui::GetIO();
+                        const auto applied = b.applied(doc->pitch(),
+                                                       pressureRadius,
+                                                       pressureStrength,
+                                                       io.KeyShift,
+                                                       pointer.eraser || io.KeyCtrl);
+                        const auto preview = doc->footprint(
+                            {center.x, center.z}, applied, &m_world->terrainSource.hfield);
+                        status(preview, preview.holes ? IM_COL32(255, 190, 80, 255) : color);
+                    }
                     if (doc && (b.filterHeight || b.filterSlope)) {
                         if (const auto cell = doc->filterAt(
                                 {center.x, center.z}, b, &m_world->terrainSource.hfield))

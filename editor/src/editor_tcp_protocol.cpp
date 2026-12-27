@@ -879,6 +879,17 @@ std::string format(const Result& r) {
         return prefix + " target=" + vec(f->target) + " distance=" + decimal(f->distance) +
                " far=" + decimal(f->farClip) + " projection=" +
                (f->ortho ? "ortho half_height=" + decimal(f->halfHeight) : "perspective") + "\n";
+    if (auto* f = std::get_if<ChannelFootprint>(&r.data)) {
+        auto line =
+            prefix + " radius=" + decimal(f->radius) + " predicted=" + std::to_string(f->changed) +
+            " tiles=" + std::to_string(f->tiles) + " ecotope=" + std::to_string(f->ecotope) +
+            " density=" + std::to_string(f->density) + " coverage=" + std::to_string(f->coverage) +
+            " holes=" + std::to_string(f->holes) + " filled=" + std::to_string(f->filled) +
+            " rgba=";
+        for (size_t i = 0; i < f->mask.size(); ++i)
+            line += (i ? "," : "") + std::to_string(f->mask[i]);
+        return line + " mix=" + rowMix(f->index, f->weight) + "\n";
+    }
     if (auto* f = std::get_if<FootprintInfo>(&r.data)) {
         const auto count = f->raised + f->lowered;
         auto line = prefix + " radius=" + decimal(f->radius) +

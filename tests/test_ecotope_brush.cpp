@@ -573,6 +573,76 @@ void wideBrush(const fs::path& dir) {
     line.channels.ecotope = 0;
     line.channels.density = 1;
     line.channels.densityTarget = .8f;
+    {
+        auto checkDab = [&](Brush tip, glm::vec2 p) {
+            auto& doc = wide.doc;
+            const auto v = doc.previewRevision();
+            const auto history = doc.history();
+            const auto old = doc.sample(p);
+            const auto rows = doc.painted(p);
+            const auto forecast = doc.footprint(p, tip);
+            check(
+                forecast.state == DabPreview::State::Ready && !doc.drawing() &&
+                    doc.sample(p) == old && doc.painted(p) == rows && doc.previewRevision() == v &&
+                    doc.history().undo == history.undo && doc.history().redo == history.redo,
+                "read-only brush footprint leaves the source, publish revision and history intact");
+            auto diff = [&](int x, int z) {
+                const auto point = doc.origin() + (glm::vec2(x, z) + .5f) * doc.pitch();
+                return std::pair(doc.sample(point), doc.painted(point));
+            };
+            std::vector<std::pair<Document::Pixel, EcotopeMix>> before;
+            const int size = 2 * Document::side;
+            for (int z = 0; z < size; ++z)
+                for (int x = 0; x < size; ++x)
+                    before.push_back(diff(x, z));
+            doc.stroke(p, tip);
+            doc.finish();
+            unsigned changed = 0, density = 0, coverage = 0, ecotope = 0, holes = 0, filled = 0;
+            for (int z = 0; z < size; ++z)
+                for (int x = 0; x < size; ++x) {
+                    const auto [pixel, painted] = diff(x, z);
+                    const auto& [prior, mix] = before[z * size + x];
+                    changed += pixel != prior || mix != painted;
+                    density += prior.g != pixel.g;
+                    coverage += prior.a != pixel.a;
+                    ecotope += prior.r != pixel.r || prior.b != pixel.b || mix != painted;
+                    holes += prior.a >= 128 && pixel.a < 128;
+                    filled += prior.a < 128 && pixel.a >= 128;
+                }
+            check(forecast.changed == changed && forecast.tiles == doc.lastStrokeTiles() &&
+                      forecast.pixel == doc.sample(p) && forecast.mix == doc.painted(p) &&
+                      forecast.density == density && forecast.coverage == coverage &&
+                      forecast.ecotope == ecotope && forecast.holes == holes &&
+                      forecast.filled == filled,
+                  "predicted dab matches the changed cells, channels, holes and tile history");
+            return forecast;
+        };
+        auto tip = line;
+        tip.hardness = tip.flow = 1;
+        tip.channels.coverage = tip.channels.ecotope = 1;
+        tip.channels.useRows(1);
+        tip.channels.coverageTarget = .1f;
+        const auto cut = checkDab(tip, {0, 0});
+        check(cut.tiles == 4 && cut.holes > 0, "wide preview crosses four tiles and cuts holes");
+        tip.mode = Mode::Smooth;
+        checkDab(tip, {70, 70});
+        tip.mode = Mode::Restore;
+        check(checkDab(tip, {0, 0}).filled > 0, "restore preview counts filled holes");
+        while (wide.doc.canUndo())
+            wide.doc.undo();
+        tip.mode = Mode::Paint;
+        tip.radius = 129.f * wide.doc.pitch();
+        check(wide.doc.footprint({0, 0}, tip).state == DabPreview::State::TooLarge,
+              "oversized previews never report a partial count");
+        tip.radius = 10;
+        tip.channels.ecotopeOp = "test.serial";
+        check(wide.doc.footprint({0, 0}, tip).state == DabPreview::State::Unsupported,
+              "project callbacks with side effects are not used in previews");
+        tip.channels.ecotope = 0;
+        checkDab(tip, wide.doc.origin());
+        if (wide.doc.canUndo())
+            wide.doc.undo();
+    }
     const auto revision = wide.doc.previewRevision();
     for (int i = 0; i <= 12; ++i) {
         const float x = -191.5f + 25.f * i;

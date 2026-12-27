@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +29,7 @@ using Pixel = Document::Pixel;
 static_assert(sizeof(Pixel) == 4);
 constexpr int hSide = smvk::terrain::kHeightTileRes;
 constexpr int side = Document::side;
+constexpr int maxMaskTilesPerAxis = 48;
 
 std::vector<uint8_t> readFile(const fs::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -174,7 +176,7 @@ void loadTiles(const fs::path& directory,
     if (!t::ParseTerrainMetaText({reinterpret_cast<const char*>(text.data()), text.size()}, m, err))
         throw std::runtime_error(err);
     const auto n = t::TilesPerAxis(m), blocks = t::BlocksPerAxis(m);
-    if (blocks > 48 || n > 8 || !std::isfinite(m.baseY + m.range))
+    if (blocks > maxMaskTilesPerAxis || n > 8 || !std::isfinite(m.baseY + m.range))
         throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
     auto& paint = source.paint;
     auto& table = source.table;
@@ -1063,21 +1065,6 @@ void FilterSample::label(char* text, size_t size) const {
 }
 
 void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::TerrainHField* surface) {
-    const tour::brush::TipSampler sampler(b.tip);
-    const auto& c = program.properties;
-    const float radius = std::max(pitch(), b.radius);
-    const int last = blocks * side - 1;
-    const auto box = [&](glm::vec2 p) {
-        return glm::ivec2(glm::clamp((p - origin()) / pitch(), 0.f, float(last)));
-    };
-    const auto lo = box(center - radius), hi = box(center + radius);
-    const TerrainFilter filter{*this, b, surface};
-    const float datum = b.tip.depth > 0 ? filter.height(center) : 0;
-    struct Change {
-        int x, z;
-        Pixel value;
-        EcotopeMix paint;
-    };
     // One snapshot per gesture, but a fresh version for every dab. A fast
     // drag may touch the same tile in many successive rendered frames.
     const uint64_t revision = ++serial;
@@ -1098,6 +1085,107 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                 if (paint.weight[k])
                     dst.used |= 1u << paint.index[k];
         }
+    };
+    visitDab(center, b, surface, program, put);
+}
+
+void DabPreview::label(char* text, size_t size) const {
+    if (state != State::Ready) {
+        const auto* message = state == State::TooLarge
+                                  ? "Dab preview limited to 128 cells in radius"
+                              : state == State::Unsupported ? "Operation has no preview"
+                                                            : "Check brush weights and rows";
+        std::snprintf(text, size, "%s", message);
+    } else if (holes || filled) {
+        std::snprintf(text,
+                      size,
+                      "Dab   %u cells   %u tiles   Holes cut %u   Filled %u",
+                      changed,
+                      tiles,
+                      holes,
+                      filled);
+    } else {
+        std::snprintf(text,
+                      size,
+                      "Dab   %u cells   Ecotope %u   Density %u   Coverage %u",
+                      changed,
+                      ecotope,
+                      density,
+                      coverage);
+    }
+}
+
+DabPreview Document::footprint(glm::vec2 center,
+                               const Brush& b,
+                               const smvk::terrain::TerrainHField* surface) const {
+    DabPreview result;
+    const auto first = origin(), last = first + meta.worldSize;
+    if (!blocks || drawing() || !std::isfinite(b.radius) ||
+        !(center.x >= first.x && center.y >= first.y && center.x <= last.x && center.y <= last.y))
+        return result;
+    result.radius = std::max(pitch(), b.radius);
+    // Keep an interactive query bounded to a 257 x 257 scan. Larger
+    // editing brushes still work and never report partial counts.
+    if (result.radius > 128 * pitch()) {
+        result.state = DabPreview::State::TooLarge;
+        return result;
+    }
+    editor::brush::MaskProgram bound;
+    if (!bound.bind(b.channels, ecotopes, b.mode == Mode::Paint))
+        return result;
+    if (!bound.previewable) {
+        result.state = DabPreview::State::Unsupported;
+        return result;
+    }
+    result.state = DabPreview::State::Ready;
+    result.pixel = sample(center);
+    result.mix = painted(center);
+    const auto at =
+        glm::ivec2(glm::clamp((center - first) / pitch(), 0.f, float(blocks * side - 1)));
+    std::bitset<maxMaskTilesPerAxis * maxMaskTilesPerAxis> touched;
+    visitDab(center, b, surface, bound, [&](int x, int z, Pixel value, const EcotopeMix& paint) {
+        const auto id = tile(x, z);
+        const auto& live = tiles[id].live;
+        const auto i = index(x, z);
+        const auto prior = live.pixels[i];
+        touched.set(id);
+        ++result.changed;
+        result.ecotope += prior.r != value.r || prior.b != value.b || live.mix(i) != paint;
+        result.density += prior.g != value.g;
+        result.coverage += prior.a != value.a;
+        result.holes += prior.a >= 128 && value.a < 128;
+        result.filled += prior.a < 128 && value.a >= 128;
+        if (x == at.x && z == at.y) {
+            result.pixel = ecotopes.Resolve(value, paint);
+            result.mix = paint;
+        }
+    });
+    result.tiles = unsigned(touched.count());
+    return result;
+}
+
+// Both consumers see quantized writes in row order. Only the paint
+// consumer captures history, edits tiles and advances the revision.
+template <class Put>
+void Document::visitDab(glm::vec2 center,
+                        const Brush& b,
+                        const smvk::terrain::TerrainHField* surface,
+                        const editor::brush::MaskProgram& bound,
+                        Put put) const {
+    const tour::brush::TipSampler sampler(b.tip);
+    const auto& c = bound.properties;
+    const float radius = std::max(pitch(), b.radius);
+    const int last = blocks * side - 1;
+    const auto box = [&](glm::vec2 p) {
+        return glm::ivec2(glm::clamp((p - origin()) / pitch(), 0.f, float(last)));
+    };
+    const auto lo = box(center - radius), hi = box(center + radius);
+    const TerrainFilter filter{*this, b, surface};
+    const float datum = b.tip.depth > 0 ? filter.height(center) : 0;
+    struct Change {
+        int x, z;
+        Pixel value;
+        EcotopeMix paint;
     };
     // A project callback can have editor-thread affinity. Restrict
     // parallel evaluation to built-in blend/set or neighborhood reads.
@@ -1151,9 +1239,9 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                         return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
                     };
                     if (c.density > 0)
-                        target.g = apply(program.density, target.g, c.densityTarget);
+                        target.g = apply(bound.density, target.g, c.densityTarget);
                     if (c.coverage > 0)
-                        target.a = apply(program.coverage, target.a, c.coverageTarget);
+                        target.a = apply(bound.coverage, target.a, c.coverageTarget);
                 }
                 EcotopeTable::Weights goal;
                 auto basePixel = pixel;
@@ -1192,7 +1280,7 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                         for (auto& weight : goal.w)
                             weight /= n;
                 } else if (c.ecotope > 0) {
-                    goal = program.destination(paint, ecotopes.rows.size());
+                    goal = bound.destination(paint, ecotopes.rows.size());
                 }
                 const auto strength =
                     glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;

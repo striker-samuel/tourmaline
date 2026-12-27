@@ -83,7 +83,7 @@ live editor slots and can change on structural edits.
 | `brush S history` | Read World Channels undo and redo depths, snapshot sizes and Restore storage. |
 | `brush S SETTING VALUE` | Change one live setting and return the updated brush. See the table below for units and bounds. |
 | `stroke S U0 V0 U1 V1` | Press then release on the primary landscape viewport. Coordinates start at the top left and lie in [0,1). Both hits must land on terrain. |
-| `footprint S TYPE X Z PRESSURE` | Predict one World Map sculpt dab using the active tip. Leaves terrain, brush and history untouched. |
+| `footprint S TYPE X Z PRESSURE` | Predict one Sculpt or World Channels dab using the active tip. Leaves terrain, brush and history untouched. |
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
 
@@ -370,6 +370,39 @@ contact can depend on previous edits and the direction of travel. This
 query does not reserve the scene between commands. A radius above 128
 height sample spacings returns `footprint_too_large` to bound work on the
 UI thread. The limit applies only to this query.
+
+### Preview a World Channels dab
+
+Turn on **Preview dab** in the World Map or viewport panel and hover
+before pressing. The readout counts changed mask cells. When a brush
+would cut or fill terrain holes it shows those counts as a warning.
+The checkbox starts off and only affects the display. The authenticated
+`footprint` query works independently of it.
+
+```sh
+python tools/editor_tcp.py 49321 tool 3 channels
+python tools/editor_tcp.py 49321 brush 3 layer coverage
+python tools/editor_tcp.py 49321 brush 3 op coverage set
+python tools/editor_tcp.py 49321 brush 3 target .25
+python tools/editor_tcp.py 49321 footprint 3 -415 -8801 --pressure 1
+```
+
+With World Channels active, use `dab`, `smooth` or `erase` for one contact.
+The effective `radius` includes pressure. `predicted` counts changed source
+cells once. `ecotope`, `density` and `coverage` count changes by channel,
+so the same cell can appear in more than one count. `holes` and `filled`
+count crossings below and back up to coverage byte 128. Compare `tiles`
+with `changed` after applying the same contact. `rgba` and `mix` predict
+the resolved bytes and raw row weights at the cell under the pointer.
+Use `terrain` to check them after painting. A brush can affect neighbours
+even when the centre stays unchanged.
+
+Previews leave the mask, undo stacks and publication revision alone.
+They return `footprint_too_large` above 128 mask cell spacings in radius.
+Brushes still paint at their full supported size. Project interactions
+default to `no_preview`. Only register an operation with the fourth
+argument `true` if it is deterministic and safe to evaluate repeatedly
+without side effects. A zero-weight channel never requires a callback.
 
 ### Brush results
 

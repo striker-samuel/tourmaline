@@ -183,13 +183,9 @@ void Panel::paint(glm::vec2 p,
         return;
     if (!doc->drawing())
         message.clear();
-    auto applied = brush;
-    applied.radius = std::max(doc->pitch(), brush.radius * radiusScale);
-    applied.flow *= flowScale;
-    if (ImGui::GetIO().KeyShift)
-        applied.mode = Mode::Smooth;
-    if (restore || ImGui::GetIO().KeyCtrl)
-        applied.mode = Mode::Restore;
+    const auto& io = ImGui::GetIO();
+    const auto applied =
+        brush.applied(doc->pitch(), radiusScale, flowScale, io.KeyShift, restore || io.KeyCtrl);
     doc->stroke(p, applied, surface);
 }
 
@@ -379,6 +375,9 @@ void Panel::channelSelector(bool viewport) {
 }
 
 void Panel::channelTargets() {
+    ImGui::Checkbox("Preview dab", &showDab);
+    ImGui::SetItemTooltip(
+        "Hover to count changed mask cells before painting. Includes holes cut or filled.");
     auto& c = brush.channels;
     if (c.ecotope > 0)
         ecotopeControls();
@@ -1041,16 +1040,10 @@ bool Panel::draw(glm::vec3& target,
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;
     auto tip = [&](tour::ui::PenSample sample) {
-        auto applied = brush;
         const auto scales = BrushPressure::scales(
             sample.pressure, pressureFlow && pressureStrength, pressureRadius && pressureSize);
-        applied.radius = std::max(d.pitch(), applied.radius * scales.radius);
-        applied.flow *= scales.strength;
-        if (io.KeyShift)
-            applied.mode = Mode::Smooth;
-        if (sample.eraser || io.KeyCtrl)
-            applied.mode = Mode::Restore;
-        return applied;
+        return brush.applied(
+            d.pitch(), scales.radius, scales.strength, io.KeyShift, sample.eraser || io.KeyCtrl);
     };
     std::optional<wm::Bounds> paintChange;
     // ImGui no longer reports IsMouseDown on the release frame. Include
@@ -1216,7 +1209,17 @@ bool Panel::draw(glm::vec3& target,
         if (map.tool == wm::Tool::Sculpt) {
             const auto applied = tip({pressure});
             const float radius = applied.radius * map.view.scale;
-            if (!sampling && (applied.filterHeight || applied.filterSlope) && canvas.size.y > 150) {
+            const bool limits = applied.filterHeight || applied.filterSlope;
+            if (showDab && !sampling && !d.drawing() && !released && canvas.size.y > 175) {
+                const auto preview = d.footprint(p, applied, surface);
+                char label[96];
+                preview.label(label, sizeof(label));
+                const auto y =
+                    23 + 2 * ImGui::GetFontSize() + (limits ? 8 + ImGui::GetFontSize() : 0);
+                canvas.tag(
+                    canvas.pos + glm::vec2(7, y), label, preview.holes ? wm::gold : wm::mint);
+            }
+            if (!sampling && limits && canvas.size.y > 150) {
                 if (const auto cell = d.filterAt(p, applied, surface)) {
                     char label[96];
                     cell->label(label, sizeof(label));

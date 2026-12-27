@@ -369,6 +369,11 @@ struct ScreenInfo {
     bool mesh{};
     std::optional<std::array<float, 4>> rect;
 };
+struct ChannelFootprint {
+    float radius{};
+    uint32_t changed{}, tiles{}, ecotope{}, density{}, coverage{}, holes{}, filled{};
+    std::array<uint8_t, 4> mask{}, index{}, weight{};
+};
 struct FootprintInfo {
     float radius{};
     uint32_t raised{}, lowered{};
@@ -514,6 +519,7 @@ struct Result {
                  ProjectionInfo,
                  ScreenInfo,
                  FootprintInfo,
+                 ChannelFootprint,
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,

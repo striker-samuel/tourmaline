@@ -18,17 +18,21 @@ template <class Interaction> class Interactions {
     struct Entry {
         std::string label;
         Interaction impl;
+        bool previewable;
     };
     Interactions() = default;
     Interactions(const Interactions&) = delete;
     Interactions& operator=(const Interactions&) = delete;
 
-    bool Register(std::string key, std::string label, Interaction impl) {
+    // A preview may run repeatedly without an edit. Opt in only when
+    // evaluation is deterministic and has no observable side effects.
+    bool Register(std::string key, std::string label, Interaction impl, bool previewable = false) {
         if (key.empty() || label.empty() || !impl ||
             key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
                                   "0123456789._-") != std::string::npos)
             return false;
-        return entries.try_emplace(std::move(key), std::move(label), std::move(impl)).second;
+        return entries.try_emplace(std::move(key), std::move(label), std::move(impl), previewable)
+            .second;
     }
     const Entry* Find(std::string_view key) const {
         auto it = entries.find(key);

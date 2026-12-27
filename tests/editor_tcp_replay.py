@@ -72,6 +72,26 @@ def check_pixels(expect, directory, scene, tool, phase):
     return values
 
 
+def check_mask_dab(expect, scene, x, z, pressure=1, operation="dab"):
+    point = f"{x:.9g},{z:.9g},{pressure:g}"
+    state = expect("state")
+    history = f"brush {scene} history"
+    undo = expect(history)
+    sample = f"terrain {scene} {x:.9g} {z:.9g}"
+    before = expect(sample)
+    forecast = expect(f"footprint {scene} {operation} {point.replace(',', ' ')}")
+    assert expect(history) == undo and expect(sample) == before and expect("state") == state
+    counts = [int(forecast[k]) for k in ("ecotope", "density", "coverage")]
+    assert max(counts) <= int(forecast["predicted"]) <= sum(counts)
+    assert int(forecast["holes"]) + int(forecast["filled"]) <= counts[2]
+    contacts = point if operation == "dab" else f"{point} {point}"
+    expect(f"paint {scene} {operation} path {contacts}", changed=forecast["tiles"])
+    expect(sample, rgba=forecast["rgba"], mix=forecast["mix"])
+    expect(history, undo=int(undo["undo"]) + int(int(forecast["tiles"]) > 0))
+    print("Channel footprint", point, operation, forecast, flush=True)
+    return forecast
+
+
 def check_presets(client, expect, scene, path):
     """Use the shipped presets on a disposable map with editable terrain and a placement graph."""
     cmd = f"brush {scene}"
@@ -186,6 +206,16 @@ def check_presets(client, expect, scene, path):
                 compare_dab(i, "dab")
             for operation in ("erase", "raise", "lower", "flatten", "smooth", "rake"):
                 compare_dab(0, operation)
+        elif tool == "channels":
+            for contact in path:
+                forecast = check_mask_dab(expect, scene, *contact)
+                if int(forecast["tiles"]):
+                    expect(f"undo {scene} channels")
+                assert expect(f"{cmd} tip") == tip
+            check_mask_dab(expect, scene, *path[0], operation="erase")
+            smooth = check_mask_dab(expect, scene, *path[0], operation="smooth")
+            if int(smooth["tiles"]):
+                expect(f"undo {scene} channels")
         else:
             assert client.request(f"v2 footprint {scene} dab {path[0][0]} {path[0][1]} 1") == "v2 error no_brush"
         gesture(names[0], tip, custom=True)
@@ -1042,14 +1072,26 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                                         ("coverage", "multiply", "98,3,73,191")):
                 expect(f"{brush} layer {lane}")
                 expect(f"{brush} op {lane} {key}", active=1, key=key)
-                expect(f"paint {scene} dab {x} {z}")
+                check_mask_dab(expect, scene, x, z)
                 expect(probe, rgba=expected, mix=original["mix"])
                 expect(f"undo {scene} channels")
                 assert expect(probe) == original
+            expect(brush + " targets .2 .25")
+            cut = check_mask_dab(expect, scene, x, z)
+            filled = check_mask_dab(expect, scene, x, z, operation="erase")
+            assert int(cut["holes"]) > 0 and filled["filled"] == cut["holes"]
+            assert expect(probe) == original
+            expect(f"undo {scene} channels")
+            expect(f"undo {scene} channels")
+            expect(brush + " targets .2 .75")
             expect(brush + " layer ecotope")
             expect(brush + " op ecotope underpaint", key="underpaint")
             expect(brush + " weights 1 1 1")
-            expect(f"paint {scene} dab {x} {z}")
+            assert client.request(f"v2 footprint {scene} raise {x} {z} 1") == "v2 error wrong_tool"
+            expect(brush + " radius " + initial["max_radius"])
+            assert client.request(f"v2 footprint {scene} dab {x} {z} 1") == "v2 error footprint_too_large"
+            expect(brush + " radius " + initial["radius"])
+            check_mask_dab(expect, scene, x, z)
             mixed = expect(probe, rgba="24,54,54,191", mix="0:155,5:75,4:25")
             expect(brush + " history", undo=1)
             expect(f"undo {scene} channels")
@@ -1087,6 +1129,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 print("World Channels cell", cell, flush=True)
                 expect(f"{brush} elevation {lo} {lo}", height=1, high=lo)
                 expect(test, height_blocked=1, slope_blocked=0)
+                expect(f"footprint {scene} dab {x} {z} 1", predicted=0, tiles=0, rgba=original["rgba"])
                 expect(f"paint {scene} dab {x} {z}", changed=0)
                 assert expect(probe) == original and expect(brush + " history") == history
                 expect(brush + " slope 0", height=1, slope=1, degrees=0)
