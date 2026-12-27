@@ -42,6 +42,14 @@ finally:
 
 @unittest.skipIf(island is None, "Install NumPy, OpenCV and SciPy for the optional island tools")
 class IslandPopulationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Roads and tree generation load sibling tools lazily. A focused
+        # run must not rely on other test modules importing them first.
+        imports = patch.object(sys, "path", [str(TOOLS)] + sys.path)
+        imports.start()
+        cls.addClassCleanup(imports.stop)
+
     route = dict(origin=[0, 0, 0], lateral=[0, 0, 0], spacing=500, length=1000)
 
     def test_canopy_tests_mesh_faces_and_leaves_gaps_between_pillars(self):
@@ -1598,6 +1606,17 @@ class IslandPopulationTests(unittest.TestCase):
             self.assertGreater(dots[0], .998)
             self.assertTrue(dots[0] > dots[1] > dots[2] > normal[1])
         np.testing.assert_allclose(island.talus_grade([0., 0.], .20), [0., 0.])
+
+    def test_grass_seats_the_referenced_roots_and_preserves_existing_sink(self):
+        # A tuft whose pivot touches the bed can still be floating at its
+        # downhill end. The unused vertex would mask this gap.
+        v = np.array([[0., 0., 1.], [0., 0., 2.], [0., 1., 1.], [0., -1., 0.]])
+        shape = v, np.array([0, 1, 2])
+        rot = island.bed_rotation(np.pi/2, (0., 0.))
+        def bed(p):
+            return 5. - .1*p[:, 0]
+        self.assertAlmostEqual(island.seat_grass(shape, (0., 5., 0.), (2., 1., 2.), rot, bed), 4.78)
+        self.assertAlmostEqual(island.seat_grass(shape, (0., 4.7, 0.), (2., 1., 2.), rot, bed), 4.7)
 
     def test_tilted_logs_and_stumps_keep_ground_contact(self):
         rotation = island.bed_rotation(0., (.25, 0.))

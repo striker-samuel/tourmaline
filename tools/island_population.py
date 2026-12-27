@@ -1638,8 +1638,8 @@ def bed_rotation(yaw, grade):
     return [-k*(gz*c+gx*s), math.cos(half)*s, k*(gx*c-gz*s), math.cos(half)*c]
 
 
-def settle_prop(vertices, position, scale, rotation, bed_sample):
-    """Keep tilted logs and stones embedded and exposed as the near mesh refines."""
+def settle_prop(vertices, position, scale, rotation, bed_sample, *, margin=.16):
+    """Keep the bottom embedded and the top exposed as the near mesh refines."""
     from scipy.spatial.transform import Rotation
 
     # The low point of a scanned root can be well away from its pivot.
@@ -1649,8 +1649,15 @@ def settle_prop(vertices, position, scale, rotation, bed_sample):
     bottom, top = float(clearances.min()), float(clearances.max())
     # The terrain displacement clamps at 14 cm. Keep a little headroom
     # for interpolation. Centre thinner props across the ground plane.
-    margin = min(.16, .5*(top-bottom))
+    margin = min(margin, .5*(top-bottom))
     return position[1] + min(-bottom-margin, max(0., margin-top))
+
+
+def seat_grass(shape, position, scale, rotation, bed_sample):
+    """Lower only the tufts that lack enough root contact on the near bed."""
+    vertices, indices = shape
+    roots = vertices[np.unique(indices)] if len(indices) else vertices
+    return min(position[1], settle_prop(roots, position, scale, rotation, bed_sample, margin=.02))
 
 
 def fallen_log(vertices):
@@ -2831,7 +2838,13 @@ def populate(out, library, tools, lines, masks, waterways=True, *, route, roads=
             depth = .10 if group == "moor" else .18
         y -= depth * height_ratio * scale * stretch
         rotation = bed_rotation(yaw, grade) if grade is not None else None
-        if group in ("wash", "tidestone", "strandrib", "jetsam") or family in ("talus", "snag", "windfall", "pavement", "spill", "lakeblock",
+        if family == "grass":
+            # The root of an off-centre tuft can hang beyond a convex bank.
+            # Preserve the existing sink where it works. Two centimetres of
+            # contact keeps short blades visible, unlike the rock allowance.
+            y = seat_grass(shape, (x, y, z), (scale, scale*stretch, scale),
+                           rotation or bed_rotation(yaw, (0., 0.)), bed_sample)
+        elif group in ("wash", "tidestone", "strandrib", "jetsam") or family in ("talus", "snag", "windfall", "pavement", "spill", "lakeblock",
                                          "lakeshard", "lakewood", "roadlog", "roadrock", "roadwall", "turfchip"):
             y = settle_prop(shape[0], (x, y, z), (scale, scale*stretch, scale), rotation, bed_sample)
         if (family in ("coast", "shingle", "beachblock") or
