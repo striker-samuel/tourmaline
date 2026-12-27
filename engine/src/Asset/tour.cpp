@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <random>
@@ -355,6 +356,8 @@ static void WriteCommandLine(std::ostream& f,
               << c.vec4.y << " " << c.vec4.z << " -s " << c.svec.x << " " << c.svec.y << " "
               << c.svec.z;
         } else if (c.nodeType == "pointLight" || c.nodeType == "spotLight") {
+            if (!c.uuid.empty())
+                f << " -uuid " << Quote(c.uuid);
             f << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z << " " << c.vec4.y << " "
               << c.vec4.z << " " << c.vec4.w << " " << c.number << " " << (c.flag ? 1 : 0) << " "
               << c.node2;
@@ -434,6 +437,8 @@ static void WriteCommandLine(std::ostream& f,
             f << Quote(c.parentRef);
         else
             f << c.node;
+        if (!c.uuid.empty())
+            f << " -uuid " << Quote(c.uuid);
         f << " -name " << Quote(c.text) << " -at " << (c.vec4.x >= 1.5f ? "spot" : "point")
           << " -t " << c.vec.x << " " << c.vec.y << " " << c.vec.z << " " << c.vec4.y << " "
           << c.vec4.z << " " << c.vec4.w << " " << c.number << " " << (c.flag ? 1 : 0) << " "
@@ -1212,7 +1217,8 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     for (const LightCookieBake& bake : doc.lightCookieBakes) {
         f << "lightCookieBake -light " << Quote(bake.lightUuid) << " -output " << Quote(bake.output)
           << " -resolution " << bake.resolution << " -samples " << bake.samples << " -radius "
-          << bake.emitterRadius << " -distance " << bake.captureDistance;
+          << bake.emitterRadius << " -distance " << bake.captureDistance
+          << " -softness " << bake.softnessPixels;
         for (const auto& uuid : bake.occluderUuids)
             f << " -occluder " << Quote(uuid);
         f << ";\n";
@@ -2188,7 +2194,7 @@ bool LoadTourFromString(const std::string& text,
                         bake.resolution = uint32_t(number);
                     else
                         bake.samples = uint32_t(number);
-                } else if (field == "-radius" || field == "-distance") {
+                } else if (field == "-radius" || field == "-distance" || field == "-softness") {
                     char* end = nullptr;
                     const float number = std::strtof(value.c_str(), &end);
                     if (end == value.c_str() || *end != '\0' || !std::isfinite(number)) {
@@ -2197,6 +2203,8 @@ bool LoadTourFromString(const std::string& text,
                     }
                     if (field == "-radius")
                         bake.emitterRadius = number;
+                    else if (field == "-softness")
+                        bake.softnessPixels = number;
                     else
                         bake.captureDistance = number;
                 } else {
@@ -2207,9 +2215,10 @@ bool LoadTourFromString(const std::string& text,
             }
             if (!hasLight || !hasOutput || bake.lightUuid.empty() || bake.output.empty() ||
                 bake.output.find("..") != std::string::npos || bake.output[0] == '/' ||
-                bake.output.find('\\\\') != std::string::npos || bake.resolution < 16 ||
+                bake.output.find('\\') != std::string::npos || bake.resolution < 16 ||
                 bake.resolution > 4096 || (bake.resolution & (bake.resolution - 1)) ||
                 bake.samples < 1 || bake.samples > 4096 || bake.emitterRadius < 0.0f ||
+                bake.softnessPixels < 0 || bake.softnessPixels > 32 ||
                 bake.captureDistance <= 0.0f || bake.occluderUuids.empty() ||
                 bake.occluderUuids.size() > 4096 || doc.lightCookieBakes.size() >= 4096) {
                 err = "line " + std::to_string(lineNo) + ": invalid lightCookieBake recipe";
@@ -2746,6 +2755,8 @@ bool LoadTourFromString(const std::string& text,
                     return false;
                 }
             c.verb = Verb::CreateLight;
+            if (fl.hasUuid)
+                c.uuid = fl.uuid;
             c.node = fl.hasP ? fl.p : 0;
             if (fl.hasPStr)
                 c.parentRef = fl.pStr;
@@ -4695,6 +4706,11 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 break;
             }
             scene.localTransform[size_t(newId)] = glm::translate(glm::mat4(1.0f), c.vec);
+            if (!c.uuid.empty() && !SetNodeUuid(scene, uint32_t(newId), c.uuid)) {
+                if (err)
+                    *err = "tour: duplicate light UUID";
+                return false;
+            }
             ::tour::SceneLight def{};
             def.type =
                 c.vec4.x >= 1.5f ? ::tour::SceneLight::Type::Spot : ::tour::SceneLight::Type::Point;

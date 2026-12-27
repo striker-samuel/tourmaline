@@ -642,6 +642,7 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
                                                 smvk::ResourceManager* ctx,
                                                 std::string& err,
                                                 bool force = false,
-                                                smvk::TextureHandle* replacedHandle = nullptr);
+                                                smvk::TextureHandle* replacedHandle = nullptr,
+                                                const std::string& assetUri = {});
 
 } // namespace smvk::assets

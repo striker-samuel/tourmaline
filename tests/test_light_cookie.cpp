@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-// test_light_cookie: end-to-end fixture light-cookie baking. Proves the
-// recipe -> TinyBVH ray-sampled spot cookie -> .texture asset -> cluster pool
+// test_light_cookie: fixture capture preparation and asset import. Proves the
+// recipe -> synthetic depth -> flat spot cookie -> .texture asset -> cluster pool
 // -> cookie-uri resolution chain (the renderer's FindTextureByUri(cookieUri)
 // lookup) without the editor UI. No GPU required.
 
@@ -115,37 +115,21 @@ void TestSpotCookieBake() {
     recipe.output = "content/textures/fixture_cookie.texture";
     recipe.resolution = 64;
     recipe.samples = 8;
-    recipe.emitterRadius = 0.0f; // crisp edges for exact assertions
+    recipe.softnessPixels = 0.0f;
     recipe.captureDistance = 5.0f;
 
-    ::tour::LightCookieBakeResult out;
+    ::tour::SpotCookieCapture out;
     std::string err;
-    Check(::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.bake-ok");
+    Check(::tour::PrepareSpotCookieCapture(f.world, recipe, out, err), "cookie.bake-ok");
     Check(err.empty(), "cookie.bake-no-error");
-    Check(out.resolution == 64, "cookie.resolution");
-    Check(out.occluderTriangles == 2, "cookie.occluder-tris");
-    Check(out.rgba.size() == size_t(64) * 64 * 4, "cookie.rgba-size");
-    // Aim -Z (the spot's -Z node axis), s/u the identity basis.
-    Check(out.direction.z < -0.99f && std::abs(out.direction.x) < 1e-4f &&
-              std::abs(out.direction.y) < 1e-4f,
-          "cookie.aim");
-
-    auto coverage = [&](uint32_t px, uint32_t py) {
-        const size_t o = (size_t(py) * 64 + px) * 4;
-        return int(out.rgba[o]);
-    };
-    // The aim ray is blocked by the quad -> black.
-    Check(coverage(32, 32) == 0, "cookie.center-blocked");
-    // An off-axis ray (ndcS ~ 0.52) clears the quad -> white.
-    Check(coverage(48, 32) == 255, "cookie.offaxis-open");
-    // The blocked region is the |ndc| <= 0.2 square: ~12x12 px (144), a
-    // localized shadow, not a full-frame blackout.
-    int dark = 0;
-    for (uint32_t py = 0; py < 64; ++py)
-        for (uint32_t px = 0; px < 64; ++px)
-            if (coverage(px, py) < 128)
-                ++dark;
-    Check(dark >= 100 && dark <= 220, "cookie.shadow-localized");
+    Check(out.vertices.size() == 4 && out.indices.size() == 6, "cookie.selected-quad");
+    Check(std::abs(out.tanOuter - 1.f) < 1e-5f, "cookie.45-degree-cone");
+    if (out.vertices.size() == 4) {
+        const auto p = out.vertices.front();
+        Check(std::abs(p.x + .4f) < 1e-5f && std::abs(p.y + .4f) < 1e-5f &&
+                  std::abs(p.z - 2.f) < 1e-5f,
+              "cookie.spot-basis");
+    }
 }
 
 void TestCookieAssetPipeline() {
@@ -163,16 +147,15 @@ void TestCookieAssetPipeline() {
     recipe.emitterRadius = 0.0f;
     recipe.captureDistance = 5.0f;
 
-    ::tour::LightCookieBakeResult out;
+    ::tour::SpotCookieCapture out;
     std::string err;
-    Check(::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.pipe-bake-ok");
+    Check(::tour::PrepareSpotCookieCapture(f.world, recipe, out, err), "cookie.pipe-bake-ok");
 
-    // Write the source PNG + the .texture descriptor through the shared
-    // asset library, then import into the cluster pool — the exact
-    // FindTextureByUri(cookieUri) resolution the renderer performs. The
-    // scratch tree sits at a RELATIVE path under the CWD: asset URIs are
-    // VFS-relative by contract (NormalizeAssetUri rejects absolute/..
-    // paths), so an absolute temp dir would never register.
+    std::vector<float> depth(32 * 32);
+    depth[16 * 32 + 16] = out.nearPlane / 2.f;
+    std::vector<uint8_t> rgba;
+    Check(tour::ResolveSpotCookie(depth, 32, out.nearPlane, 5.f, 0.f, rgba, err), "cookie.resolve");
+    // Editor/cook read an absolute disk path but bind the project-relative URI.
     const fs::path dir = "tourmaline_cookie_test";
     std::error_code ec;
     fs::remove_all(dir, ec);
@@ -180,9 +163,7 @@ void TestCookieAssetPipeline() {
     const fs::path png = dir / "fixture_cookie.png";
     const fs::path tex = dir / "fixture_cookie.texture";
 
-    Check(tour::LutWritePng(
-              png.string().c_str(), int(out.resolution), int(out.resolution), out.rgba.data()),
-          "cookie.png-written");
+    Check(tour::LutWritePng(png.string().c_str(), 32, 32, rgba.data()), "cookie.png-written");
 
     assets::TextureAsset ta;
     ta.guid = "5c8f1a2b3c4d5e6f708192a3b4c5d6e7";
@@ -196,17 +177,22 @@ void TestCookieAssetPipeline() {
     Check(assets::SaveTextureAsset(tex, ta, aerr), "cookie.texture-written");
     Check(aerr.empty(), "cookie.texture-no-error");
 
-    const TextureHandle h =
-        assets::ImportTextureAssetToCluster(*f.world.pages[0], tex, nullptr, aerr);
+    const TextureHandle h = assets::ImportTextureAssetToCluster(
+        *f.world.pages[0], fs::absolute(tex), nullptr, aerr, false, nullptr, recipe.output);
     Check(h.valid(), "cookie.import-ok");
-    Check(f.world.pages[0]->FindTextureByUri(tex.generic_string()).has_value(),
-          "cookie.uri-resolves");
+    Check(f.world.pages[0]->FindTextureByUri(recipe.output).has_value(), "cookie.uri-resolves");
+    smvk::TextureHandle replaced{};
+    const auto fresh = assets::ImportTextureAssetToCluster(
+        *f.world.pages[0], fs::absolute(tex), nullptr, aerr, true, &replaced, recipe.output);
+    Check(fresh.valid() && fresh != h && replaced == h &&
+              f.world.pages[0]->FindTextureByUri(recipe.output) == fresh,
+          "cookie.refresh-replaces-same-uri");
     fs::remove_all(dir, ec);
 }
 
 void TestCookieRejects() {
     using namespace smvk;
-    ::tour::LightCookieBakeResult out;
+    ::tour::SpotCookieCapture out;
     std::string err;
 
     // A point light is rejected (spot cookies only).
@@ -219,7 +205,7 @@ void TestCookieRejects() {
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err), "cookie.reject-point");
+        Check(!::tour::PrepareSpotCookieCapture(f.world, recipe, out, err), "cookie.reject-point");
         Check(err.find("not a spot") != std::string::npos, "cookie.reject-point-reason");
     }
     // A stale occluder uuid fails loudly rather than baking a partial cookie.
@@ -232,7 +218,7 @@ void TestCookieRejects() {
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err),
+        Check(!::tour::PrepareSpotCookieCapture(f.world, recipe, out, err),
               "cookie.reject-stale-occluder");
         Check(err.find("not found") != std::string::npos, "cookie.reject-stale-occluder-reason");
     }
@@ -246,7 +232,7 @@ void TestCookieRejects() {
         recipe.resolution = 32;
         recipe.samples = 4;
         recipe.captureDistance = 5.0f;
-        Check(!::tour::BakeSpotLightCookie(f.world, recipe, out, err),
+        Check(!::tour::PrepareSpotCookieCapture(f.world, recipe, out, err),
               "cookie.reject-missing-light");
         Check(err.find("not found") != std::string::npos, "cookie.reject-missing-light-reason");
     }
