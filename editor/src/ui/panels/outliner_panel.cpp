@@ -304,12 +304,8 @@ void EditorApp::DrawOutlinerNode(uint32_t node, bool filtering) {
         if (const auto* p = ImGui::AcceptDragDropPayload("EDITOR_NODE")) {
             const uint32_t src = *static_cast<const uint32_t*>(p->Data);
             if (tour::IsLiveSlot(scene, src) && src != node && !m_deletedNodes.contains(src)) {
-                EditCmd c{};
-                c.verb = EditVerb::Parent;
-                c.node = src;
-                c.node2 = node;
-                c.beforeParent = uint32_t(scene.hierarchy[src].parent);
-                Do(c);
+                if (!ChangeHierarchy({src}, node))
+                    Log("Cannot move this node under the drop target.");
             }
         }
         ImGui::EndDragDropTarget();

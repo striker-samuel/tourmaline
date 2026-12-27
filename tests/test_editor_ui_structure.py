@@ -115,12 +115,14 @@ assert re.search(r'SetDebugDrawSource\(\s*\[this\]', render)
 # parents selection roots through the undoable editor commands.
 modal = (src / "editor_modal.cpp").read_text(encoding="utf-8")
 assert re.search(r'TOUR_KEY_G,\s*kModalCtrl,\s*kScopeGlobal,\s*&EditorApp::ModalGroupSelection', modal)
-group = modal.split('void EditorApp::ModalGroupSelection()', 1)[1].split(
-    'void EditorApp::ModalParentSelection()', 1)[0]
-assert 'EditVerb::CreateTransform' in group
-assert 'EditVerb::Parent' in group
-assert 'hasSelectedAncestor' in group
-assert 'm_selection = {group}' in group
+group = modal.split('bool EditorApp::ChangeHierarchy(', 1)[1].split(
+    'void EditorApp::ModalFrameSel()', 1)[0]
+assert 'EditVerb::CreateTransform' in group and 'EditVerb::Parent' in group
+assert 'gesture.prepare(' in group and group.count('PushDone(') == 1
+assert 'ChangeHierarchy(m_selection, UINT32_MAX)' in group
+assert 'ChangeHierarchy(m_selection, m_selected)' in group
+assert 'ChangeHierarchy(m_selection, 0)' in group
+assert 'ChangeHierarchy({src}, node)' in (src / "ui/panels/outliner_panel.cpp").read_text(encoding="utf-8")
 
 # Esc is editor-owned; dirty scenes get Save/Discard/Cancel, and
 # Discard must not be re-saved automatically during Shutdown.

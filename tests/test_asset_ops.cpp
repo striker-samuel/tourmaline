@@ -25,6 +25,7 @@
 #include "editor_asset_dcc.h"
 #include "editor_asset_inspect.h"
 #include "editor_asset_ops.h"
+#include "editor_hierarchy.h"
 #include "editor_live_preview_policy.h"
 #include "editor_outliner.h"
 #include "editor_pick_bounds.h"
@@ -687,9 +688,92 @@ void TestAssetCreationPaths() {
     fs::remove_all(outside, ec);
 }
 
+void TestHierarchyGesture() {
+    tour::TransformHierarchy scene{};
+    tour::RegionRegistry regions;
+    auto& links = scene.hierarchy;
+    const int root = tour::addNode(scene, -1, 0);
+    const int source = tour::addNode(scene, root, 1);
+    const int target = tour::addNode(scene, root, 1);
+    auto add = [&](int p) { return uint32_t(tour::addNode(scene, p, links[p].level + 1)); };
+    const auto a = add(source), b = add(source), c = add(source), d = add(source);
+    const auto child = add(a), other = add(target);
+    auto chain = [&](int p, std::initializer_list<uint32_t> order) {
+        int n = links[p].firstChild;
+        int tail = -1;
+        for (auto k : order) {
+            if (n != int(k) || links[k].parent != p)
+                return false;
+            tail = n;
+            n = links[n].nextSibling;
+        }
+        return n == -1 && (tail < 0 || links[links[p].firstChild].lastSibling == tail);
+    };
+    tour::setNodeName(scene, a, "same");
+    tour::setNodeName(scene, other, "same");
+    scene.localTransform[source][3].x = 64.f;
+    scene.localTransform[target][1] = {.25f, -2, 0, 0};
+    scene.localTransform[target][3].y = 24.f;
+    scene.localTransform[a][3].y = 6.f;
+    tour::MarkAllRootsChanged(scene);
+    tour::recalculateGlobalTransforms(scene);
+    tour::MarkSubtreeStatic(scene, target);
+    const auto before = scene.globalTransform[child];
+    const auto original = scene.localTransform[a];
+    editor::HierarchyGesture gesture;
+    const std::vector<uint32_t> selection{d, child, b, a, uint32_t(target)};
+    Check(gesture.prepare(scene, regions, selection, target, target) && gesture.moves.size() == 3 &&
+              gesture.selection == selection,
+          "parent plans disjoint roots only");
+    for (int pass = 0; pass < 2; ++pass) {
+        gesture.apply(scene, target, true);
+        Check(chain(source, {c}) && chain(target, {other, d, b, a}) && chain(a, {child}) &&
+                  scene.globalTransform[child] == before && scene.staticNode[child] &&
+                  tour::getNodeName(scene, a) == "same1",
+              "parent preserves nested world pose, order, unique names and static cache");
+        gesture.apply(scene, target, false);
+        Check(chain(source, {a, b, c, d}) && chain(target, {other}) &&
+                  scene.localTransform[a] == original && !scene.staticNode[child] &&
+                  tour::getNodeName(scene, a) == "same",
+              "undo restores adjacent roots, original positions and names exactly");
+    }
+    editor::HierarchyGesture group;
+    Check(group.prepare(scene, regions, {other, d, a, child}, child, UINT32_MAX) &&
+              group.parent == root && group.moves.size() == 3,
+          "mixed group uses common ancestor");
+    auto folder = add(root);
+    group.apply(scene, folder, true);
+    Check(chain(folder, {other, d, a}) && chain(target, {}) &&
+              scene.globalTransform[child] == before && links[child].level == 3,
+          "mixed group moves last child and keeps pose");
+    group.apply(scene, folder, false);
+    Check(chain(source, {a, b, c, d}) && chain(target, {other}) && chain(folder, {}),
+          "undo restores all source lists");
+    auto reject = [&](std::vector<uint32_t> nodes, uint32_t parent) {
+        editor::HierarchyGesture cmd;
+        return !cmd.prepare(scene, regions, nodes, nodes.back(), parent);
+    };
+    Check(reject({b, a, child}, child) && reject({a, a}, target) && reject({0, b}, target) &&
+              reject({a, UINT32_MAX}, target),
+          "invalid hierarchy plans are rejected as a unit");
+    scene.localTransform[target][0] = glm::vec4(0);
+    tour::MarkAllRootsChanged(scene);
+    tour::recalculateGlobalTransforms(scene);
+    Check(reject({b, a}, target), "singular destination rejected");
+    regions.Register(scene, tour::MakeNodeHandle(scene, a), tour::RegionKind::PrefabInstance);
+    Check(reject({b, a}, UINT32_MAX) && reject({child}, source),
+          "group and parent respect immutable ownership boundaries");
+    int deep = source;
+    while (links[deep].level < tour::MAX_NODE_LEVEL - 1)
+        deep = int(add(deep));
+    Check(reject({uint32_t(deep)}, UINT32_MAX) && chain(target, {other}),
+          "reject group exceeding maximum depth without edits");
+}
+
 } // namespace
 
 int main() {
+    TestHierarchyGesture();
     TestDccSourcePublishing();
     TestAssetCreationPaths();
     TestStandaloneFile();

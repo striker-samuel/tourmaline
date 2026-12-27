@@ -19,6 +19,7 @@
 // editor_app.h next to the others, append one row to kModalBindings.
 
 #include "editor_app.h"
+#include "editor_hierarchy.h"
 #include "modal_bindings.h"
 
 #include <algorithm>
@@ -725,125 +726,67 @@ void EditorApp::ModalWireframeToggle() {
     m_wireframeAll = !m_wireframeAll;
 }
 
-void EditorApp::ModalGroupSelection() {
-    if (!m_world || m_selection.empty() || m_imguiFocusInPlacementGraph)
-        return;
-    const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
-    // Keep selected roots only: nesting a selected parent and child in
-    // the group must not flatten the child's original hierarchy.
-    std::vector<uint32_t> roots;
-    for (uint32_t n : m_selection) {
-        if (n == 0 || n >= scene.hierarchy.size() || IsRefPlaceholder(n))
-            continue;
-        bool hasSelectedAncestor = false;
-        for (int p = scene.hierarchy[n].parent; p >= 0; p = scene.hierarchy[size_t(p)].parent) {
-            if (std::find(m_selection.begin(), m_selection.end(), uint32_t(p)) !=
-                m_selection.end()) {
-                hasSelectedAncestor = true;
-                break;
-            }
+bool EditorApp::ChangeHierarchy(const std::vector<uint32_t>& nodes, uint32_t destination) {
+    if (!m_world || nodes.empty() || m_imguiFocusInPlacementGraph)
+        return false;
+    auto& scene = m_world->m_hierarchy;
+    const bool group = destination == UINT32_MAX;
+    auto editable = [&](uint32_t node) {
+        return tour::IsLiveSlot(scene, node) && !m_deletedNodes.contains(node) &&
+               !IsRefPlaceholder(node) && ParentResolvesInTour(*this, node);
+    };
+    if ((!group && !editable(destination)) || !std::all_of(nodes.begin(), nodes.end(), editable))
+        return false;
+    EditCmd c;
+    c.hierarchy = std::make_shared<HierarchyGesture>();
+    auto& gesture = *c.hierarchy;
+    if (!gesture.prepare(scene, m_world->regions, nodes, m_selected, destination) ||
+        !ParentResolvesInTour(*this, gesture.parent))
+        return false;
+    c.node2 = gesture.parent;
+    if (group) {
+        c.verb = EditVerb::CreateTransform;
+        // A globally unique name keeps the saved symbolic parent unambiguous.
+        std::unordered_set<std::string_view> taken;
+        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
+            const auto idx = tour::GetNodeNameIndex(scene, n);
+            if (idx < scene.nodeNames.size() && scene.nodeNames[idx].starts_with("group") &&
+                tour::IsLiveSlot(scene, n))
+                taken.insert(scene.nodeNames[idx]);
         }
-        if (!hasSelectedAncestor)
-            roots.push_back(n);
-    }
-    if (roots.empty())
-        return;
-    // A common existing parent keeps the original transforms and sibling
-    // positions stable; mixed-parent selections group at the scene root.
-    const int firstParent = scene.hierarchy[roots.front()].parent;
-    bool common = true;
-    for (uint32_t n : roots)
-        if (scene.hierarchy[n].parent != firstParent)
-            common = false;
-    uint32_t parent = common && firstParent >= 0 ? uint32_t(firstParent) : 0u;
-    // Avoid name collisions with authored node names.
-    std::string name = "group1";
-    for (uint32_t suffix = 1;; ++suffix) {
-        name = "group" + std::to_string(suffix);
-        bool taken = false;
-        for (size_t i = 0; i < scene.hierarchy.size(); ++i)
-            if (::tour::getNodeName(scene, int(i)) == name) {
-                taken = true;
+        for (uint32_t suffix = 1;; ++suffix) {
+            c.afterText = "group" + std::to_string(suffix);
+            if (!taken.contains(c.afterText))
                 break;
-            }
-        if (!taken)
-            break;
-    }
-    EditCmd create{};
-    create.verb = EditVerb::CreateTransform;
-    create.node2 = parent;
-    create.afterText = name;
-    create.svec = glm::vec3(1.0f);
-    // Creating the group at its parent's origin means ReparentNode can
-    // preserve each child's current world transform without shifting it.
-    Do(create);
-    const uint32_t group = m_selected;
-    if (group == UINT32_MAX || group >= m_world->m_hierarchy.hierarchy.size())
-        return;
-    for (uint32_t n : roots) {
-        EditCmd c{};
+        }
+    } else {
         c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = group;
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        Do(c);
+        c.node = gesture.moves.front().node;
+        c.afterText = tour::getNodeName(scene, int(destination));
     }
-    m_selection = {group};
-    m_selected = group;
-    Log("Grouped " + std::to_string(roots.size()) + " selected root(s) under " + name +
-        " (Ctrl+G).");
+    ExecCmd(c, true);
+    if (c.node == UINT32_MAX)
+        return false;
+    Log(std::string(group ? "Grouped " : "Parented ") + std::to_string(gesture.moves.size()) +
+        " selected root(s) under " + c.afterText + ".");
+    ShowVerbToast(c);
+    PushDone(std::move(c));
+    return true;
+}
+
+void EditorApp::ModalGroupSelection() {
+    if (!ChangeHierarchy(m_selection, UINT32_MAX))
+        Log("Group requires editable roots in the same scene region with room for another level.");
 }
 
 void EditorApp::ModalParentSelection() {
-    // Maya P: parent EVERY selected node under the LAST selected (the
-    // newest = the target; it never parents itself). One undoable
-    // Parent command per node (the cmd holds one node).
-    if (!m_world || m_selection.size() < 2) {
-        if (m_selection.size() < 2)
-            Log("Parent: select at least two nodes (the last selected "
-                "is the parent).");
-        return;
-    }
-    const uint32_t target = m_selected; // newest = last selected
-    uint32_t moved = 0;
-    for (uint32_t n : m_selection) {
-        if (n == target || n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        if (uint32_t(m_world->m_hierarchy.hierarchy[n].parent) == target)
-            continue; // already under the target
-        EditCmd c{};
-        c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = target;
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        c.afterText = ::tour::getNodeName(m_world->m_hierarchy, int(target));
-        Do(c);
-        ++moved;
-    }
-    Log("Parent: " + std::to_string(moved) + " node(s) under '" +
-        ::tour::getNodeName(m_world->m_hierarchy, int(target)) + "'.");
+    if (m_selection.size() < 2 || !ChangeHierarchy(m_selection, m_selected))
+        Log("Parent requires movable nodes and a valid last-selected parent.");
 }
 
 void EditorApp::ModalUnparentSelection() {
-    // Maya Shift+P: detach every selected node to the ROOT (the cluster
-    // root node 0 — the top of the scene DAG).
-    if (!m_world || m_selection.empty())
-        return;
-    uint32_t moved = 0;
-    for (uint32_t n : m_selection) {
-        if (n == 0 || n >= m_world->m_hierarchy.hierarchy.size())
-            continue;
-        if (m_world->m_hierarchy.hierarchy[n].parent <= 0)
-            continue; // already at the root
-        EditCmd c{};
-        c.verb = EditVerb::Parent;
-        c.node = n;
-        c.node2 = 0; // the cluster root
-        c.beforeParent = uint32_t(m_world->m_hierarchy.hierarchy[n].parent);
-        Do(c);
-        ++moved;
-    }
-    Log("Unparent: " + std::to_string(moved) + " node(s) detached to the root.");
+    if (!ChangeHierarchy(m_selection, 0))
+        Log("No selected roots can move to the scene root.");
 }
 
 void EditorApp::ModalFrameSel() {

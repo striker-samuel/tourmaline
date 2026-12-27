@@ -9,6 +9,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_hierarchy.h"
 #include "editor_parallel.h"
 #include "editor_transform_trs.h"
 #include <charconv>
@@ -352,6 +353,26 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     if (!m_world)
         return;
     ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
+    if (c.hierarchy) {
+        const bool group = c.verb == EditVerb::CreateTransform;
+        if (group && forward) {
+            c.node = UINT32_MAX;
+            ExecCreateTransform(c);
+            if (c.node == UINT32_MAX)
+                return;
+        }
+        auto& move = *c.hierarchy;
+        move.apply(scene, group ? c.node : c.node2, forward);
+        if (group && !forward) {
+            ExecUncreateTransform(c);
+            SetSelection(move.primary);
+            m_selection = move.selection;
+            m_revealNode = m_selected;
+        }
+        m_outliner.invalidate();
+        m_world->InvalidateMeshBounds();
+        return;
+    }
     switch (c.verb) {
     case EditVerb::TransformGesture:
         for (const auto& change : c.transforms) {
@@ -1608,12 +1629,14 @@ void EditorApp::RetireCreatedNode(uint32_t n) {
     // must never see it again.
     if (n < m_world->flags.size())
         m_world->flags[n] = tour::IteratorFlags(tour::IteratorFlagBit_None);
-    for (size_t i = m_world->drawItems.size(); i-- > 0;)
+    const size_t previousDrawCount = m_world->drawItems.size();
+    for (size_t i = previousDrawCount; i-- > 0;)
         if (m_world->drawItems[i].node == n) {
             m_world->drawItems.erase(m_world->drawItems.begin() + ptrdiff_t(i));
             m_world->itemFlags.erase(m_world->itemFlags.begin() + ptrdiff_t(i));
         }
-    m_world->RebuildDrawOrder();
+    if (m_world->drawItems.size() != previousDrawCount)
+        m_world->RebuildDrawOrder();
     ::tour::recalculateGlobalTransforms(scene);
     // Selection scrub: a retired id must not stay selected.
     for (size_t i = m_selection.size(); i-- > 0;)
@@ -3898,7 +3921,6 @@ std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
         case EditVerb::Translate:
         case EditVerb::Rotate:
         case EditVerb::Scale:
-        case EditVerb::Parent:
         case EditVerb::SetVisibility:
         case EditVerb::SetNoLightmap:
         case EditVerb::SetLightmap:
@@ -3941,7 +3963,6 @@ std::vector<size_t> EditorApp::CoalescedSaveIndices() const {
         case EditVerb::Translate:
         case EditVerb::Rotate:
         case EditVerb::Scale:
-        case EditVerb::Parent:
         case EditVerb::SetVisibility:
         case EditVerb::SetNoLightmap:
         case EditVerb::SetLightmap:
@@ -3992,12 +4013,12 @@ size_t EditorApp::CoalesceHistory() {
     // preserves the replay-time context (recorded verify names, refs)
     // exactly as the mid-history state looked when that command ran.
     //
-    // Creates and terrain paint stamps always stay: creates are structure
+    // Parent edits, creates and terrain paint stamps always stay: creates are structure
     // (later -ref addressing counts them) and paint stamps are an ordered
     // cumulative bake.
     //
     // Key classes:
-    //   (verb, node)              Rename/Translate/Rotate/Scale/Parent/
+    //   (verb, node)              Rename/Translate/Rotate/Scale/
     //                              SetVisibility/SetNoLightmap/
     //                              SetLightmap/SetDitherCloseup/
     //                              AssignMaterial
@@ -4015,7 +4036,6 @@ size_t EditorApp::CoalesceHistory() {
         case EditVerb::Translate:
         case EditVerb::Rotate:
         case EditVerb::Scale:
-        case EditVerb::Parent:
         case EditVerb::SetVisibility:
         case EditVerb::SetNoLightmap:
         case EditVerb::SetLightmap:
@@ -4059,7 +4079,6 @@ size_t EditorApp::CoalesceHistory() {
         case EditVerb::Translate:
         case EditVerb::Rotate:
         case EditVerb::Scale:
-        case EditVerb::Parent:
         case EditVerb::SetVisibility:
         case EditVerb::SetNoLightmap:
         case EditVerb::SetLightmap:
@@ -4221,7 +4240,10 @@ std::string EditorApp::RedoLabel() const {
 
 // ---- tour translation ----
 
-bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command& out) {
+bool EditorApp::CmdToTour(const EditorApp& app,
+                          const EditCmd& c,
+                          tour::Command& out,
+                          const std::unordered_set<uint32_t>* uniqueParents) {
     // Resolve the live parent through the same map used by other verbs.
     auto createParentClusterId = [&app](uint32_t liveParent) {
         int pp = app.WorldToCluster(liveParent);
@@ -4252,6 +4274,8 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
         const ::tour::TransformHierarchy& scene = app.m_world->m_hierarchy;
         const std::string nm = ::tour::getNodeName(scene, int(worldParent));
         if (!nm.empty()) {
+            if (uniqueParents && uniqueParents->contains(worldParent))
+                return nm;
             const std::string p = tour::DagShortestUniquePath(scene, worldParent);
             if (!p.empty())
                 return p;
@@ -4488,6 +4512,7 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
     case EditVerb::Parent: {
         if (!needNode())
             return false;
+        out.parentRef = parentRefFor(c.node2);
         int pn = app.WorldToCluster(c.node2);
         if (pn < 0) {
             if (c.node2 == 0)
@@ -4496,14 +4521,13 @@ bool EditorApp::CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command&
                 // Editor-created new parent: symbolic -p emission (see
                 // the CreateLight case) — the reparent survives saves
                 // instead of silently vanishing from the cooked scene.
-                if (parentRefFor(c.node2).empty() || !EditorApp::ParentResolvesInTour(app, c.node2))
+                if (out.parentRef.empty() || !EditorApp::ParentResolvesInTour(app, c.node2))
                     return false;
                 pn = 0; // numeric fallback unused (writer prefers -pStr)
             }
         }
         out.verb = tour::Verb::Parent;
         out.node2 = uint32_t(pn);
-        out.parentRef = parentRefFor(c.node2);
         out.name = ::tour::getNodeName(app.m_world->m_hierarchy, int(c.node));
         return true;
     }
@@ -5243,6 +5267,11 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
         m_ddgiBakeEditHandled = false;
         return;
     }
+    if (c.hierarchy) {
+        m_wysiwyg->InvalidateBakeAll();
+        m_ddgiBakeEditHandled = true;
+        return;
+    }
     if (c.verb == EditVerb::TransformGesture && !c.transforms.empty()) {
         // One dirty region covers both ends of a move, including undo.
         // A transform with children can move geometry outside its own bounds.
@@ -5684,6 +5713,18 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     };
     std::unordered_map<std::string_view, size_t> targets;
     std::vector<uint32_t> keyed;
+    std::unordered_set<uint32_t> uniqueParents;
+    auto registerParent = [&](uint32_t node) {
+        if (node >= scene.hierarchy.size())
+            return;
+        const auto name = nameOf(node);
+        if (name.empty()) {
+            ensureUuid(node);
+            return;
+        }
+        uniqueParents.insert(node);
+        targets.try_emplace(name, targets.size());
+    };
     auto ensureUuidKeyed = [&](uint32_t node) {
         if (node >= scene.hierarchy.size() || !GetNodeUuid(scene, node).empty() ||
             WorldToCluster(node) < 0)
@@ -5704,6 +5745,22 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     };
     for (size_t i : kept) {
         const EditCmd& c = m_history[i];
+        if (c.hierarchy) {
+            for (const auto& m : c.hierarchy->moves) {
+                if (m.beforeName != m.afterName && WorldToCluster(m.node) >= 0 &&
+                    GetNodeUuid(scene, m.node).empty())
+                    mint(m.node);
+                else
+                    ensureUuidKeyed(m.node);
+                if (m.local != SIZE_MAX)
+                    lastTransform[m.node] = {i, i, i};
+            }
+            if (c.verb == EditVerb::Parent) {
+                registerParent(c.node2);
+                continue;
+            }
+            registerParent(c.node);
+        }
         if (c.verb == EditVerb::TransformGesture) {
             for (const auto& change : c.transforms) {
                 ensureUuidKeyed(change.node);
@@ -5736,7 +5793,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // the uuid when its name cannot carry it.
         if (c.verb == EditVerb::Parent) {
             ensureUuidKeyed(c.node);
-            ensureUuid(c.node2);
+            registerParent(c.node2);
         }
         // Node-verb targets (the Item-6 logical keys): mint the uuid
         // when the -name key cannot carry the target (empty or
@@ -5754,7 +5811,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
                    c.verb == EditVerb::CreateTransform || c.verb == EditVerb::CreateGiVolume ||
                    c.verb == EditVerb::CreateCubemap || c.verb == EditVerb::CreateCamera ||
                    c.verb == EditVerb::CreateAudioSource || c.verb == EditVerb::CreateAudioRoom) {
-            ensureUuid(CreateEmitParent(*this, c));
+            registerParent(CreateEmitParent(*this, c));
         }
     }
     if (!targets.empty()) {
@@ -5788,6 +5845,9 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         for (size_t part = 1; part < parts; ++part)
             for (size_t i = 0; i < names.size(); ++i)
                 hits[i] += hits[part * stride + i];
+        // The same scan can prove a symbolic parent unique. Only duplicate
+        // names need an ancestor suffix search during command emission.
+        std::erase_if(uniqueParents, [&](auto node) { return hits[names.at(nameOf(node))] != 1; });
         for (auto node : keyed)
             if (hits[names.at(nameOf(node))] > 1 && GetNodeUuid(scene, node).empty())
                 mint(node);
@@ -5822,9 +5882,74 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // final command); the live stack, undo and the autosave keep
     // everything. Structural commands never drop (same classes as
     // CoalesceHistory).
-    uint32_t transformOrdinal = 0;
+    // A group can have thousands of imported children. Resolve its symbolic
+    // path once, then emit the ordinary keyed parent rows in selection order.
+    auto emitMoves = [&](const EditCmd& edit, uint32_t destination) {
+        const auto& gesture = *edit.hierarchy;
+        tour::Command row;
+        bool resolved = false;
+        for (const auto& m : gesture.moves) {
+            const int slot = WorldToCluster(m.node);
+            if (slot < 0)
+                continue; // created children already carry the live parent
+            if (!resolved) {
+                EditCmd part;
+                part.verb = EditVerb::Parent;
+                part.node = m.node;
+                part.node2 = destination;
+                if (!CmdToTour(*this, part, row, &uniqueParents)) {
+                    Log("tour: skipping unresolved parent #" + std::to_string(destination));
+                    return;
+                }
+                resolved = true;
+            }
+            row.node = uint32_t(slot);
+            row.name = tour::getNodeName(scene, int(m.node));
+            row.uuid = GetNodeUuid(scene, m.node);
+            row.parentLocal =
+                m.local == SIZE_MAX
+                    ? nullptr
+                    : std::make_shared<const glm::dmat4>(gesture.locals[m.local].after);
+            doc.commands.push_back(row);
+        }
+    };
+    // A created node emits its live parent, which may be a newer group.
+    // Emit required transform ancestors first. Leave imported-child moves
+    // at their original history position and translate typed -ref ordinals.
+    std::unordered_map<uint32_t, size_t> transformsByNode;
+    for (size_t i : kept)
+        if (m_history[i].verb == EditVerb::CreateTransform &&
+            CreateCmdEmitsInTour(*this, m_history[i]))
+            transformsByNode.emplace(m_history[i].node, i);
+    std::unordered_map<uint32_t, uint32_t> transformSlots;
+    auto emitAncestor = [&](auto&& recurse, uint32_t node) -> void {
+        const auto it = transformsByNode.find(node);
+        if (it == transformsByNode.end() || transformSlots.contains(node))
+            return;
+        const auto& create = m_history[it->second];
+        recurse(recurse, CreateEmitParent(*this, create));
+        tour::Command row;
+        if (!CmdToTour(*this, create, row, &uniqueParents))
+            return;
+        const auto ordinal = uint32_t(transformSlots.size());
+        transformSlots.emplace(node, ordinal);
+        doc.commands.push_back(std::move(row));
+        create.EmitTransformComponents(doc, ordinal, &scene);
+    };
     for (size_t i : kept) {
         const auto& edit = m_history[i];
+        if (edit.verb == EditVerb::CreateTransform) {
+            emitAncestor(emitAncestor, edit.node);
+            if (edit.hierarchy && transformSlots.contains(edit.node))
+                emitMoves(edit, edit.node);
+            continue;
+        }
+        if (!transformsByNode.empty() && CreateCmdEmitsInTour(*this, edit))
+            emitAncestor(emitAncestor, CreateEmitParent(*this, edit));
+        if (edit.hierarchy && edit.verb == EditVerb::Parent) {
+            emitMoves(edit, edit.node2);
+            continue;
+        }
         if (edit.verb == EditVerb::TransformGesture) {
             EditCmd part;
             for (const auto& change : edit.transforms) {
@@ -5880,9 +6005,13 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         if (m_history[i].verb == EditVerb::TerrainPaint && m_history[i].node == UINT32_MAX)
             continue; // scene height edits are serialized once, even after undo expiry
         tour::Command tc{};
-        if (!CmdToTour(*this, m_history[i], tc)) {
+        if (!CmdToTour(*this, m_history[i], tc, &uniqueParents)) {
             Log("tour: skipping unmapped command #" + std::to_string(i));
             continue;
+        }
+        if ((tc.node & tour::kCreateRefFamilyMask) == tour::kCreateTransformRefBase) {
+            if (const auto it = transformSlots.find(edit.node); it != transformSlots.end())
+                tc.node = tour::kCreateTransformRefBase | it->second;
         }
         const uint32_t target = tc.node;
         doc.commands.push_back(std::move(tc));
@@ -5892,8 +6021,6 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             stamp.node = target;
             stroke.write(stamp, d);
         }
-        if (m_history[i].verb == EditVerb::CreateTransform)
-            m_history[i].EmitTransformComponents(doc, transformOrdinal++, &scene);
         // A duplicate starts with a lens before its first property edit.
         // Emit that seed as ordinary attrs. Subsequent edits and reloaded
         // attrs already go through the normal SetCamAttr history path.
@@ -6010,7 +6137,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     for (const auto& orphan : m_orphanTourCmds) {
         auto& saved = doc.commands.emplace_back(orphan);
         if (saved.verb == tour::Verb::SetSchema || saved.verb == tour::Verb::SetEnvVolume)
-            saved.node += transformOrdinal;
+            saved.node += uint32_t(transformSlots.size());
     }
     SaveOverridesToDoc(doc);
     SaveEnvToDoc(doc);           // editor IBL / env nodes — never applied at cook
@@ -6063,6 +6190,16 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // round-trips it verbatim (the orphan-command contract: a reload
     // must never erase records).
     doc.giAssets = m_giAssets;
+    for (auto& asset : doc.giAssets) {
+        if ((asset.ref & tour::kCreateRefFamilyMask) != tour::kCreateTransformRefBase)
+            continue;
+        const auto prior = asset.ref & ~tour::kCreateTransformRefBase;
+        if (prior < m_tourCreatedTransformNodes.size()) {
+            const auto it = transformSlots.find(m_tourCreatedTransformNodes[prior]);
+            if (it != transformSlots.end())
+                asset.ref = tour::kCreateTransformRefBase | it->second;
+        }
+    }
     // Cook/export knobs ride the scene's exportSettings NODE (emitted by
     // the history replay above as createNode -at exportSettings +
     // setExportAttr lines); outPak/contentDir stay session-only — a
@@ -6269,6 +6406,16 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.verb = EditVerb::Parent;
         out.node2 = wp;
         out.beforeParent = uint32_t(app.m_world->m_hierarchy.hierarchy[node].parent);
+        if (tc.parentLocal) {
+            out.hierarchy = std::make_shared<HierarchyGesture>();
+            if (!out.hierarchy->prepare(app.m_world->m_hierarchy,
+                                        app.m_world->regions,
+                                        {node},
+                                        node,
+                                        wp,
+                                        tc.parentLocal.get()))
+                return false;
+        }
         return true;
     }
     case tour::Verb::CreateTransform: {

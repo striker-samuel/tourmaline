@@ -492,6 +492,7 @@ class EditorApp : public tour::App {
                                         const glm::vec3& s);
     // Structural world-scene edits (index-preserving; no Resolve needed).
     void ReparentNode(uint32_t node, uint32_t newParent);
+    bool ChangeHierarchy(const std::vector<uint32_t>& nodes, uint32_t destination);
     void RefreshNodeDrawState(uint32_t node); // material-driven flags/drawItems
     void RefreshMaterialNodes(uint32_t mat);  // after shared material edits
     void RenameNode(uint32_t node, const std::string& name);
@@ -2109,7 +2110,10 @@ class EditorApp : public tour::App {
     std::string m_tourPath;        // live target, reset to TourPath() on scene load
     std::string m_startupTempTour; // transient empty scene opened at startup
     void DrawSaveDialog();
-    static bool CmdToTour(const EditorApp& app, const EditCmd& c, tour::Command& out);
+    static bool CmdToTour(const EditorApp& app,
+                          const EditCmd& c,
+                          tour::Command& out,
+                          const std::unordered_set<uint32_t>* uniqueParents = nullptr);
     static bool TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out);
 
     // ---- cook (editor_cook.cpp) ----

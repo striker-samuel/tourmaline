@@ -15,6 +15,7 @@
 // save/load boundary only.
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -202,6 +203,8 @@ struct TransformChange {
     uint32_t node;
     glm::mat4 before, after;
 };
+
+struct HierarchyGesture;
 
 struct EditCmd {
     EditVerb verb = EditVerb::Rename;
@@ -437,6 +440,7 @@ struct EditCmd {
     // (position, node, mesh, material, flags) — recorded at first
     // forward execution, reused by redos, restored exactly by undo.
     std::vector<uint32_t> delDrawItems;
+    std::shared_ptr<HierarchyGesture> hierarchy;
     std::vector<TransformChange> transforms;
     EditVerb transformVerb = EditVerb::Translate;
 };
