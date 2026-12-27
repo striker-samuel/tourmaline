@@ -390,7 +390,8 @@ class EditorClientTests(unittest.TestCase):
                     view, render+"1", hit, "view=lit hits=" + ",".join(["mesh:13"] * 9),
                     f"node=13 guid={guid} name=Forest%20Tree",
                     f"guid={guid} kind=model name=Tree%20A", end, render+"10", view)]
-            result = editor_tcp.inspect_view(client, 8, 0, .99, .1, scatter=True)
+            result = editor_tcp.inspect_view(client, 8, 0, .99, .1, scatter=True, brush="dab")
+            self.assertNotIn("brush", result)
             self.assertNotIn("scatter", result)
             self.assertEqual(result["consistent"], hit == end)
             self.assertEqual(result["rect"], (0, .94, .05, 1))
@@ -414,7 +415,7 @@ class EditorClientTests(unittest.TestCase):
                 "view=matcap hits=mesh:9,bounds:3,mesh:9,miss,terrain,mesh:9,terrain,miss,miss",
                 "mix=4:25,5:75 rows=7", "index=4 name=Copper%20foothills", "index=5 name=Cedar",
                 f"node=9 guid={guid}", f"guid={guid} kind=mesh name=Island",
-                f"node=3 guid={guid}", hit, render+"15", view)]
+                f"node=3 guid={guid}", "mix=4:25,5:75 rows=7", hit, render+"15", view)]
         report = editor_tcp.inspect_view(client, 8, .5, .5, neighbors=True)
         self.assertTrue(report["consistent"])
         self.assertEqual(report["base_weight"], 155)
@@ -422,6 +423,65 @@ class EditorClientTests(unittest.TestCase):
         self.assertEqual(list(report["neighbors"]), ["mesh:9", "bounds:3"])
         self.assertEqual(list(report["references"]), [guid])
         client.request.assert_any_call("v2 terrain 8 4.0 6.0")
+
+    def test_inspect_brush_checks_terrain_settings_and_forecast(self):
+        view = "view=matcap viewport=800x600"
+        render = "view=matcap profile=editing scale=0.75 terrain=matcap frame="
+        hit = "hit=terrain point=4,5,6 distance=1"
+        surface = "mix=none rows=7 rgba=98,3,73,255"
+        brush = ["tool=channels op=paint", "tool=channels layer=mix", "predicted=40 tiles=1",
+                 "weights=1,1,1", "height=0", "height_blocked=0", "key=underpaint",
+                 "key=add", "key=multiply"]
+        for i in range(-1, len(brush) + 1):
+            end = [*brush, surface]
+            if i >= 0:
+                end[i] += "2"
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit, "view=matcap hits=" + ",".join(["terrain"] * 9),
+                    surface, *brush, *end, hit, render+"27", view)]
+            report = editor_tcp.inspect_view(client, 8, .5, .5, brush="erase", pressure=.25)
+            self.assertEqual(report["consistent"], i == -1)
+            self.assertEqual(report["brush"]["operations"]["coverage"], "multiply")
+            self.assertEqual(report["brush"]["footprint"]["predicted"], "40")
+            client.request.assert_any_call("v2 footprint 8 erase 4.0 6.0 0.25")
+            client.request.assert_any_call("v2 brush 8 test 4.0 6.0")
+        for op, force in (("bad", 1), ("line", 1), (None, .7), ("smooth", -1),
+                          ("dab", float("nan")), ("rake", 1.1)):
+            with self.assertRaises(ValueError):
+                editor_tcp.inspect_view(client, 8, .5, .5, brush=op, pressure=force)
+
+    def test_inspect_command_brush_arguments(self):
+        for suffix, op, pressure in (("--brush", "dab", None), ("--brush rake --pressure 0", "rake", 0.0)):
+            argv = ["editor_tcp.py", "1234", "inspect", "8", ".3", ".51", *suffix.split()]
+            with patch.object(editor_tcp, "Client") as start, patch.object(sys, "argv", argv), \
+                    patch.dict(os.environ, TOURMALINE_EDITOR_TCP_TOKEN="a" * 64), \
+                    patch.object(editor_tcp, "inspect_view", return_value={"consistent": True}) as inspect, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(editor_tcp.main(), 0)
+                client = start.return_value.__enter__.return_value
+                inspect.assert_called_once_with(client, 8, .3, .51, .05, False, False, False, None, op, pressure)
+
+    def test_inspect_terrain_and_sculpt(self):
+        view = "view=matcap viewport=800x600"
+        render = "view=matcap profile=editing scale=0.75 terrain=matcap frame="
+        hit = "hit=terrain point=4,5,6 distance=1"
+        surface = "mix=none rows=7 rgba=98,3,73,255"
+        for op in (None, "raise"):
+            brush = ["tool=sculpt op=raise", "tool=sculpt radius=6", "predicted=8"] if op else []
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit, "view=matcap hits=" + ",".join(["terrain"] * 9),
+                    surface, *brush, *brush, surface.replace("98,3", "98,5"), hit, render+"15", view)]
+            report = editor_tcp.inspect_view(client, 8, .5, .5, brush=op)
+            self.assertFalse(report["consistent"])
+            if op:
+                self.assertNotIn("operations", report["brush"])
+                client.request.assert_any_call("v2 footprint 8 raise 4.0 6.0 1.0")
+            else:
+                self.assertNotIn("brush", report)
 
     def test_inspect_scatter_checks_repeated_sample(self):
         view = "view=unlit viewport=200x100"
@@ -433,7 +493,7 @@ class EditorClientTests(unittest.TestCase):
             client.request.side_effect = [
                 "v2 ok scene=8 " + row for row in (
                     view, render+"1", hit, "view=unlit hits=" + ",".join(["terrain"] * 9),
-                    "mix=none rows=7", mask, end, hit, render+"10", view)]
+                    "mix=none rows=7", mask, end, "mix=none rows=7", hit, render+"10", view)]
             report = editor_tcp.inspect_view(client, 8, .5, .5, scatter=True)
             self.assertEqual(report["consistent"], mask == end)
             self.assertEqual(report["scatter"]["mask"], "0.625")
@@ -451,7 +511,7 @@ class EditorClientTests(unittest.TestCase):
             client.request.side_effect = [
                 "v2 ok scene=8 " + row for row in (
                     view, render+"1", hit, "view=unlit hits=" + ",".join(["terrain"] * 9),
-                    "mix=none rows=7", mask, nearby, mask, end, hit, render+"10", view)]
+                    "mix=none rows=7", mask, nearby, mask, end, "mix=none rows=7", hit, render+"10", view)]
             report = editor_tcp.inspect_view(client, 8, .5, .5, nearby=4.5)
             self.assertEqual(report["consistent"], nearby == end)
             self.assertEqual(report["nearby"]["stable"], "a" * 32)

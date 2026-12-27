@@ -1091,6 +1091,16 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             expect(brush + " radius " + initial["max_radius"])
             assert client.request(f"v2 footprint {scene} dab {x} {z} 1") == "v2 error footprint_too_large"
             expect(brush + " radius 500")
+            prior = expect(brush + " history")
+            report = inspect_view(client, scene, .3, .51, pixels=True, brush="dab", pressure=.5)
+            assert report["consistent"] and report["ray"]["hit"] == "terrain", report
+            assert report["brush"]["operations"] == {
+                "ecotope": "underpaint", "density": "add", "coverage": "multiply"}
+            ax, _, az = report["ray"]["point"].split(",")
+            anticipated = expect(f"footprint {scene} dab {ax} {az} .5")
+            assert {"scene": str(scene), **report["brush"]["footprint"]} == anticipated
+            assert prior == expect(brush + " history")
+            print("Viewport mixed brush", ax, az, anticipated, flush=True)
             wide = check_mask_dab(expect, scene, x, z)
             assert wide["tiles"] == "4" and wide["predicted"] == "51485", wide
             expect(f"undo {scene} channels")
@@ -1229,6 +1239,14 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
         fitted = expect(query + " fit 1", fit=1, radius=3, limited=0)
         assert float(small["effective"]) < float(fitted["effective"])
         expect(predict, predicted=4, raised=4, lowered=0)
+        if args.check_operations:
+            report = inspect_view(client, scene, .3, .51, brush="raise")
+            assert report["consistent"] and report["ray"]["hit"] == "terrain", report
+            assert report["brush"]["tip"]["tool"] == "sculpt"
+            ax, _, az = report["ray"]["point"].split(",")
+            anticipated = expect(f"footprint {scene} raise {ax} {az} 1")
+            assert {"scene": str(scene), **report["brush"]["footprint"]} == anticipated
+            print("Viewport sculpt brush", ax, az, anticipated, flush=True)
         touched = expect(dab, changed=4, heights=4)
         expect(query + " strength .01")
         expect(predict, predicted=0, bounds="none")

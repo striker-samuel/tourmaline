@@ -755,6 +755,26 @@ as well as the counts. A miss or an intervening
 mesh leaves out `scatter`. The client reads the mask and counts again
 before returning, and marks the report inconsistent if they change.
 
+With Sculpt or World Channels active, use `--brush` to predict one contact
+where the center ray hits terrain. The default contact type is `dab`.
+Use the same types and radius limits as `footprint`. Pressure defaults to
+1 and ranges from 0 to 1.
+
+```sh
+python tools/editor_tcp.py 49321 inspect 3 .3 .51 --brush dab --pressure .5 --pixels
+python tools/editor_tcp.py 49321 inspect 3 .3 .51 --brush erase
+python tools/editor_tcp.py 49321 inspect 3 .3 .51 --brush raise
+```
+
+The `brush` result includes the settings, tip and footprint. World Channels
+also reports the current input weights, operation keys, filters and the
+terrain test for the hit cell. A mesh hit or miss omits this field.
+An unsupported tip or incompatible tool returns the underlying query error.
+The client repeats the brush queries and the terrain sample before
+returning. It also checks the terrain sample when `--brush` is omitted.
+A change to the sampled bytes can invalidate a report even with a
+stationary camera.
+
 Omit `--pixels` for CPU queries only. Picking leaves selection,
 camera and tools unchanged.
 

@@ -13,6 +13,7 @@ from urllib.parse import quote, unquote
 
 MAX_CONTACTS = 64
 MAX_BRUSH_LINE = 4096
+FOOTPRINT_TYPES = ("dab", "erase", "raise", "lower", "flatten", "smooth", "rake")
 
 
 class Client:
@@ -144,14 +145,32 @@ def inspect_screen(client, scene, node=None, pixels=False):
     return report
 
 
-def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False, nearby=None):
+def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False,
+                 nearby=None, brush=None, pressure=None):
     """Collect live queries on one connection. This is a multi-frame report."""
     if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
         raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
 
     if nearby is not None and not (math.isfinite(nearby) and nearby > 0):
         raise ValueError("use a positive search radius in metres")
+    if brush is not None and brush not in FOOTPRINT_TYPES:
+        raise ValueError("use a supported footprint type")
+    if pressure is not None and (brush is None or not 0 <= pressure <= 1):
+        raise ValueError("use --pressure in [0,1] with --brush")
     query = _queries(client, scene)
+
+    def brush_at(x, z):
+        force = pressure if pressure is not None else 1.0
+        tip = query("brush", "tip")
+        data = dict(type=brush, pressure=force, settings=query("brush"), tip=tip,
+                    footprint=query("footprint", brush, x, z, force))
+        if tip["tool"] == "channels":
+            data.update(inputs=query("brush", "inputs"), filters=query("brush", "filters"),
+                        cell=query("brush", "test", x, z),
+                        operations={k: query("brush", "op", k)["key"]
+                                    for k in ("ecotope", "density", "coverage")})
+        return data
+
     view = query("view")
     render = query("render")
     ray = query("ray", u, v)
@@ -176,6 +195,8 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
     if hit == "terrain":
         x, _, z = map(float, ray["point"].split(","))
         surface = report["terrain"] = query("terrain", x, z)
+        if brush is not None:
+            report["brush"] = brush_at(x, z)
         if scatter or nearby is not None:
             report["scatter"] = query("scatter", x, z)
         if nearby is not None:
@@ -201,11 +222,14 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
     # frame numbers visible even when the sampled settings agree.
     same_scatter = "scatter" not in report or query("scatter", x, z) == report["scatter"]
     same_nearby = "nearby" not in report or query("nearby", x, z, nearby) == report["nearby"]
+    same_brush = "brush" not in report or brush_at(x, z) == report["brush"]
+    same_terrain = "terrain" not in report or query("terrain", x, z) == report["terrain"]
     last_ray = query("ray", u, v)
     last = query("render")
     report["end_frame"] = last["frame"]
     report["consistent"] = (
         query("view") == view and last_ray == ray and same_scatter and same_nearby
+        and same_brush and same_terrain
         and region["view"] == render["view"] == view["view"]
         and all(last.get(k) == val for k, val in render.items() if k != "frame")
         and (not pixels or all(report["pixels"][k] == render[k]
@@ -285,8 +309,7 @@ def main():
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name == "footprint":
-            cmd.add_argument("--type", dest="mode", choices=("dab", "erase", "raise", "lower",
-                             "flatten", "smooth", "rake"), default="dab")
+            cmd.add_argument("--type", dest="mode", choices=FOOTPRINT_TYPES, default="dab")
             cmd.add_argument("x", type=float, help="World Map X in metres for a sculpt or World Channels dab")
             cmd.add_argument("z", type=float, help="World Map Z in metres for a sculpt or World Channels dab")
             cmd.add_argument("--pressure", type=float, default=1.0)
@@ -334,6 +357,9 @@ def main():
             cmd.add_argument("v", type=float)
             cmd.add_argument("--span", type=float, default=.05, help="region size in normalized UV")
             cmd.add_argument("--neighbors", action="store_true", help="resolve other mesh hits in the grid")
+            cmd.add_argument("--brush", nargs="?", const="dab", choices=FOOTPRINT_TYPES,
+                             help="predict a single Sculpt or World Channels contact at a terrain hit")
+            cmd.add_argument("--pressure", type=float, help="pen pressure for --brush in [0,1], default 1")
             cmd.add_argument("--scatter", action="store_true",
                              help="include the active Scatter preview at a terrain hit")
             cmd.add_argument("--pixels", action="store_true", help="also read back RGB from this crop")
@@ -583,7 +609,8 @@ def main():
                     return 0
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
-                                          args.pixels, args.neighbors, args.scatter, args.nearby)
+                                          args.pixels, args.neighbors, args.scatter, args.nearby,
+                                          args.brush, args.pressure)
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]
