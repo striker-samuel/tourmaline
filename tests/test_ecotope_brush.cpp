@@ -15,6 +15,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <thread>
 
@@ -867,6 +868,45 @@ void wideBrush(const fs::path& dir) {
     brush.channels.blend = .27f;
     sweep(brush);
     trail(brush);
+
+    // Every intermediate contact must see the previous quantized mask,
+    // including the point where coverage cuts a hole and locks density.
+    // The reference in sweep() evaluates contacts one at a time.
+    auto mixed = brush;
+    mixed.channels.ecotopeOp = "underpaint";
+    mixed.channels.densityOp = "add";
+    mixed.channels.coverageOp = "multiply";
+    mixed.channels.densityTarget = .2f;
+    mixed.channels.coverageTarget = .75f;
+    mixed.spacing = .1f;
+    sweep(mixed);
+    trail(mixed);
+    mixed.channels.ecotopeOp = "remove";
+    mixed.channels.densityOp = "subtract";
+    mixed.channels.coverageOp = "max";
+    sweep(mixed);
+    mixed.channels.ecotope = 0;
+    mixed.channels.densityOp = "min";
+    mixed.channels.coverageOp = "add";
+    sweep(mixed);
+
+    // Project operations can opt in without a fast-path opcode. An
+    // invalid scalar must leave its lane alone, even on a mixed brush.
+    auto& scalars = editor::brush::ScalarMasks();
+    check(scalars.Register(
+              "test.boost_parallel",
+              "Project boost",
+              [](float v, float t) noexcept { return v + v * t; },
+              tour::brush::Evaluation::Parallel) &&
+              scalars.Register(
+                  "test.invalid_parallel",
+                  "Nonfinite",
+                  [](float, float) noexcept { return std::numeric_limits<float>::infinity(); },
+                  tour::brush::Evaluation::Parallel),
+          "register project operations for batching");
+    mixed.channels.densityOp = "test.boost_parallel";
+    mixed.channels.coverageOp = "test.invalid_parallel";
+    sweep(mixed);
     auto pattern = std::make_shared<tour::brush::Alpha>();
     for (size_t i = 0; i < pattern->pixels.size(); ++i)
         pattern->pixels[i] = uint8_t(i * 19 + i / 33);
@@ -878,6 +918,12 @@ void wideBrush(const fs::path& dir) {
     brush.channels.coverageTarget = .88f;
     sweep(brush);
     trail(brush);
+    auto angled = brush;
+    angled.channels.ecotopeOp = "underpaint";
+    angled.channels.densityOp = "multiply";
+    angled.channels.coverageOp = "min";
+    sweep(angled);
+    trail(angled);
     auto smoothing = brush;
     smoothing.mode = Mode::Smooth;
     trail(smoothing);

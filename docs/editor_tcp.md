@@ -1386,6 +1386,15 @@ Reported times include the paint request, TCP and frame scheduling.
 Sampling and undo run outside the timer. Use the brush trace for per-frame
 CPU costs.
 
+With the disposable Highlands project, add `--check-operations` and use
+`--paint -415 -8801 -375 -8801`. This checks the mixed palette, density and
+coverage operations against the World Map mouse samples, including a
+closed path that crosses itself. The 500 m brush places 65 dabs at 50 m
+intervals. Each path is one undo item even when a later contact overlaps
+a freshly cut hole. The test checks the mask and explicit palette rows at
+each turn, then verifies undo and redo. It reports six request durations
+including TCP and frame scheduling.
+
 The optional `--sample-corner X Z` check needs a grid intersection on a
 coarse heightfield with an unmasked round tip. It assumes a 12 cm raise
 rounds away with fitting off and raises four samples with fitting on.

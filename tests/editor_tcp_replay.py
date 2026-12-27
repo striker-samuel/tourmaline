@@ -1105,6 +1105,42 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             assert wide["tiles"] == "4" and wide["predicted"] == "51485", wide
             expect(f"undo {scene} channels")
             assert expect(probe) == original
+            # Same closed path as the Highlands World Map replay. At 50 m
+            # spacing the eight 400 m legs generate 65 overlapping contacts.
+            route = [
+                (-815, -8801, "2,228,73,41", "0:149,5:100"),
+                (-415, -8801, "26,149,55,13", "0:150,5:75,4:25"),
+                (-415, -8401, "28,243,55,43", "0:150,5:75,4:25"),
+                (-15, -8401, "4,147,0,50", "0:247"),
+                (-15, -8801, "3,140,0,45", "0:245"),
+                (-415, -8801, "26,149,55,13", "0:150,5:75,4:25"),
+                (-415, -9201, "37,144,46,45", "0:149,5:62,4:38"),
+                (-815, -9201, "47,151,36,50", "0:149,4:50,5:50"),
+                (-815, -8801, "2,228,73,41", "0:149,5:100"),
+            ]
+            expect(brush + " flow .35")
+            expect(brush + " spacing .1")
+            expect(brush + " hardness .55")
+            trail = " ".join(f"{u},{v},1" for u, v, *_ in route)
+            samples = []
+            for i in range(6):
+                start = time.perf_counter()
+                expect(f"paint {scene} line path {trail}", changed=8)
+                samples.append(1000 * (time.perf_counter() - start))
+                expect(brush + " history", undo=1)
+                if i == 0:
+                    for u, v, rgba, palette in route:
+                        expect(f"terrain {scene} {u} {v}", rgba=rgba, mix=palette)
+                    expect(f"undo {scene} channels")
+                    assert expect(probe) == original
+                    expect(f"redo {scene} channels")
+                    expect(probe, rgba=route[1][2], mix=route[1][3])
+                expect(f"undo {scene} channels")
+                assert expect(probe) == original
+            print("Mixed drag 65 dabs, 8 tiles, round trip ms", [round(v, 2) for v in samples], flush=True)
+            expect(brush + " flow 1")
+            expect(brush + " spacing .25")
+            expect(brush + " hardness 1")
             expect(brush + " radius " + initial["radius"])
             check_mask_dab(expect, scene, x, z)
             mixed = expect(probe, rgba="24,54,54,191", mix="0:155,5:75,4:25")
@@ -1784,6 +1820,8 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):
+        parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
     if options.check_presets and not (options.paint and options.check_path):
         parser.error("--check-presets requires --paint and --check-path")
     if options.check_scatter_history and not options.paint:

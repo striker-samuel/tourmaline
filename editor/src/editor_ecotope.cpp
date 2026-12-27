@@ -97,6 +97,12 @@ uint8_t channelByte(float v) {
     return uint8_t(double(255.f * glm::clamp(v, 0.f, 1.f)) + .5);
 }
 
+// Saturate before flow. An invalid custom result leaves this lane untouched.
+float scalarTarget(tour::brush::ScalarOperation op, float old, float value) {
+    const float result = op(old, value);
+    return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
+}
+
 void setFoundation(Pixel& pixel, glm::vec4 mix) {
     const float sum = std::max(1.f, mix.r + mix.b);
     pixel.r = channelByte(mix.r / sum);
@@ -780,18 +786,12 @@ void Document::strokePath(std::span<const glm::vec2> points,
     // Keep a distance remainder across mouse events. Idle frames must not
     // accumulate opacity and a fast mouse must not skip the tile seam.
     const float step = std::max(pitch() * .5f, b.radius * std::clamp(b.spacing, .05f, .9f));
-    auto canBatch = [&] {
-        // Only built-in pointwise operations can share a pass. Smoothing
-        // reads neighboring dabs, and project operations can have side effects.
-        const auto& c = program.properties;
-        return b.mode == Mode::Paint && !b.filterHeight && !b.filterSlope && b.tip.depth == 0 &&
-               b.radius >= 24.f * pitch() && (c.density == 0 || c.densityOp == "set") &&
-               (c.coverage == 0 || c.coverageOp == "set") &&
-               (c.ecotope == 0 ||
-                (c.ecotopeOp == "blend" &&
-                 program.destination({}, ecotopes.rows.size()).w == program.selected.w));
-    };
-    const bool batch = canBatch();
+    // Pointwise operations that allow reordering between cells can share
+    // a row pass. Each cell still sees every contact, in order. Never batch
+    // neighbor reads, terrain filters or thread-affine project callbacks.
+    const bool batch = b.mode == Mode::Paint && !b.filterHeight && !b.filterSlope &&
+                       b.tip.depth == 0 && b.radius >= 24.f * pitch() &&
+                       program.evaluation == tour::brush::Evaluation::Parallel;
     Brush oriented = b;
     std::array<glm::vec2, batchSize> contacts;
     size_t n = 0;
@@ -921,6 +921,21 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
     const auto path = std::span(stamps).first(centers.size());
     const auto parts = parallel::partCount(std::max<size_t>(1, work / 8192));
     const RowBlend blend(program.selected);
+    const auto rowCount = ecotopes.rows.size();
+    const bool fixedBlend = c.ecotope > 0 && c.ecotopeOp == "blend" &&
+                            program.destination({}, rowCount).w == program.selected.w;
+    auto mixRows = [&](const EcotopeMix& prior, float amount) {
+        if (fixedBlend)
+            return blend.apply(prior, amount);
+        // Underpaint, removal and project operations depend on the result
+        // of the previous dab, including the four-slot weight quantization.
+        auto goal = program.destination(prior, rowCount);
+        for (auto& weight : goal.w)
+            weight *= amount;
+        goal.Add(prior, 1 - amount);
+        return goal.Pack();
+    };
+    const bool setDensity = c.densityOp == "set", setCoverage = c.coverageOp == "set";
     // Restrict row buffers to tiles intersecting the swept area. A long
     // diagonal would otherwise reserve both empty corners of its bounds.
     struct Range {
@@ -976,7 +991,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                             const float a = c.ecotope * amount;
                             if (a > 0) {
                                 auto& prior = row.paint[x - x0];
-                                const auto result = blend.apply(prior, a);
+                                const auto result = mixRows(prior, a);
                                 if (result != prior) {
                                     prior = result;
                                     row.paintChanged |= uint64_t{1}
@@ -993,13 +1008,21 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                                     setFoundation(pixel, glm::mix(base, base, a));
                                 }
                             }
-                            if (c.density > 0)
-                                pixel.g = channelByte(
-                                    glm::mix(old.g / 255.f, c.densityTarget, c.density * amount));
+                            if (c.density > 0) {
+                                const float v = old.g / 255.f;
+                                const float dst =
+                                    setDensity ? c.densityTarget
+                                               : scalarTarget(program.density, v, c.densityTarget);
+                                pixel.g = channelByte(glm::mix(v, dst, c.density * amount));
+                            }
                         }
-                        if (c.coverage > 0)
-                            pixel.a = channelByte(
-                                glm::mix(old.a / 255.f, c.coverageTarget, c.coverage * amount));
+                        if (c.coverage > 0) {
+                            const float v = old.a / 255.f;
+                            const float dst =
+                                setCoverage ? c.coverageTarget
+                                            : scalarTarget(program.coverage, v, c.coverageTarget);
+                            pixel.a = channelByte(glm::mix(v, dst, c.coverage * amount));
+                        }
                         if (pixel != old)
                             row.pixelsChanged |= uint64_t{1} << (firstBlock + (x - x0) / blockSide);
                     }
@@ -1256,16 +1279,10 @@ void Document::visitDab(glm::vec2 center,
                     continue;
                 glm::vec4 target = weights(pixel);
                 if (b.mode == Mode::Paint) {
-                    // Saturate before applying flow. An invalid custom result
-                    // leaves that lane untouched, including under mixed presets.
-                    auto apply = [](tour::brush::ScalarOperation op, float old, float value) {
-                        const float result = op(old, value);
-                        return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
-                    };
                     if (c.density > 0)
-                        target.g = apply(bound.density, target.g, c.densityTarget);
+                        target.g = scalarTarget(bound.density, target.g, c.densityTarget);
                     if (c.coverage > 0)
-                        target.a = apply(bound.coverage, target.a, c.coverageTarget);
+                        target.a = scalarTarget(bound.coverage, target.a, c.coverageTarget);
                 }
                 EcotopeTable::Weights goal;
                 auto basePixel = pixel;
