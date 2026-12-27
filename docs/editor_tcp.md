@@ -50,7 +50,8 @@ and save-on-exit apply to TCP edits. Use disposable project copies in tests.
 Send one ASCII line with LF or CRLF. Use single spaces. Each connection
 receives ordered replies of at most 256 bytes. Requests are limited to
 128 bytes before LF, counting CR. Once authenticated, the client can send
-up to 4096 bytes for one `v2 paint` or `v2 stroke` request. Exceeding the
+up to 4096 bytes for one `v2 paint` or `v2 stroke` request and 448 bytes
+for `v2 brush S preset NAME` with a percent-encoded name. Exceeding the
 applicable limit closes the connection. In v1, only
 `v1 ping` and `v1 editor.status` succeed.
 
@@ -90,6 +91,39 @@ live editor slots and can change on structural edits.
 | Sculpt | `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii) and `fit` (0 or 1). Reports full-pressure `effective` radius, sample `pitch` and height `quantum` in metres. `limited=1` indicates capped fitting. |
 | Scatter | Same radius and spacing ranges as Sculpt. `strength` is opacity (0.01–1). |
 | Channels | `radius` in metres from the reported `pitch` to `max_radius`, `flow` (0.01–1), `hardness` (0–1) and `spacing` (0.05–0.9 radii). |
+
+### Presets and pen controls
+
+Each tool keeps its own tip and pressure switches. The World Map and 3D
+viewport share those settings. For example, to sculpt a pressure-sensitive
+line with a constant radius, run these commands after authentication.
+
+```powershell
+python tools/editor_tcp.py 49321 tool 3 sculpt
+python tools/editor_tcp.py 49321 brush 3 presets
+python tools/editor_tcp.py 49321 brush 3 preset "Clay Buildup"
+python tools/editor_tcp.py 49321 brush 3 pressure 1 0
+python tools/editor_tcp.py 49321 brush 3 tip
+python tools/editor_tcp.py 49321 paint 3 --path -415 -8801 1 -401 -8791 .45 -390 -8810 .8 -375 -8801 .25
+```
+
+| Request | Result |
+| --- | --- |
+| `brush S presets [CURSOR]` | Start at zero and follow `next` until zero. Read one display name per reply in picker order. Check `total` for an empty list and skip names with `truncated=1`. Restart after editing preset files. |
+| `brush S preset NAME` | Load an exact name from the active tool's picker. The CLI handles UTF-8 percent encoding, so `Clay Buildup` becomes `Clay%20Buildup` on the wire. Maximum 127 decoded bytes. |
+| `brush S tip` | Read the tool operation, profile, alpha, pressure switches, follow and invert switches, texture presence, focus, angle in degrees and depth in metres. |
+| `brush S pressure STRENGTH RADIUS` | Set both switches independently with 0 or 1. |
+| `brush S profile NAME` | Choose `smooth`, `bell`, `plateau`, `crease` or `linear`. |
+| `brush S alpha NAME` | Choose `off`, `square` or `chisel`. This replaces any imported alpha and clears inversion. Load an image alpha through a saved preset. |
+
+The setters return the current tip. Use `brush S` separately to read
+radius, strength or flow and spacing. Local presets override shipped
+presets of the same kind and name. An unknown name or invalid palette
+row leaves the brush unchanged. Loading a Scatter preset can also change
+density, scale and spacing on the active graph. Those changes make a
+separate Scatter undo entry before the next gesture.
+
+### World Channels
 
 Use `brush S layer density`, `brush S layer coverage` or `brush S layer ecotope`
 for **Paint only**. This changes the live weights to isolate the requested
@@ -513,6 +547,11 @@ four map positions through undo and redo, and checks a half-pressure dab.
 It then interpolates 64 pressure contacts along the same route, checks that
 an invalid final contact cancels the entire request, and verifies that the
 valid request takes one undo per tool.
+
+Add `--check-presets` with `--check-path` and `--paint` on a disposable
+project with the stock brush presets and a placement graph. The test
+cycles through eight presets, checks pressure isolation across tool
+switches and verifies all four contacts after undo, redo and undo.
 
 Add `--check-pixels NEW_DIR` with Pillow installed and a stable MatCap
 view where sculpting and channel painting are visible. Use a fresh

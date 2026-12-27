@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sys
+from urllib.parse import quote
 
 MAX_CONTACTS = 64
 MAX_BRUSH_LINE = 4096
@@ -31,6 +32,8 @@ class Client:
 
     def request(self, line):
         limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
+        if line.startswith("v2 brush ") and " preset " in line:
+            limit = 448
         if len(line) > limit or not re.fullmatch(r"[ -~]+", line):
             raise ValueError(f"expected one printable ASCII request of up to {limit} bytes")
         self.socket.sendall(line.encode("ascii") + b"\n")
@@ -75,7 +78,8 @@ def main():
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
                              "layer", "flow", "hardness", "target", "rows", "inputs", "history",
-                             "pick", "weights", "targets"))
+                             "pick", "weights", "targets", "presets", "preset", "tip",
+                             "pressure", "profile", "alpha"))
             cmd.add_argument("value", nargs="?")
             cmd.add_argument("extra", nargs="*", help="rows FIRST [SECOND BLEND], pick X Z, "
                              "weights ECOTOPE DENSITY COVERAGE or targets DENSITY COVERAGE")
@@ -138,8 +142,9 @@ def main():
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
     if args.command == "brush":
-        if (args.mode in (None, "inputs", "history")) != (args.value is None):
-            parser.error("only brush, brush inputs and brush history take no values")
+        query = args.mode in (None, "inputs", "history", "tip")
+        if args.mode != "presets" and query != (args.value is None):
+            parser.error("brush, inputs, history and tip take no values, presets takes an optional cursor")
     if args.command == "brush" and args.value is not None:
         if args.mode in ("pick", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2
@@ -165,8 +170,24 @@ def main():
                 parser.error("brush rows requires integer row indices and a numeric weight")
             if args.value < 0 or (args.extra and (args.extra[0] < 0 or not 0 <= args.extra[1] <= 1)):
                 parser.error("indices must be nonnegative and weight must be in [0,1]")
+        elif args.mode == "pressure":
+            if len(args.extra) != 1 or any(v not in ("0", "1") for v in (args.value, *args.extra)):
+                parser.error("brush pressure takes STRENGTH RADIUS, each 0 or 1")
         elif args.extra:
             parser.error(f"brush {args.mode} requires one value")
+        elif args.mode == "presets":
+            if not re.fullmatch(r"[0-9]{1,10}", args.value) or int(args.value) > 4294967295:
+                parser.error("brush presets takes an optional unsigned 32-bit cursor")
+        elif args.mode == "preset":
+            if not 1 <= len(args.value.encode("utf-8")) <= 127 or any(ord(c) < 32 or ord(c) == 127 for c in args.value):
+                parser.error("use a preset name of 1 to 127 UTF-8 bytes without control characters")
+            args.value = quote(args.value, safe="")
+        elif args.mode == "profile":
+            if args.value not in ("smooth", "bell", "plateau", "crease", "linear"):
+                parser.error("profile must be smooth, bell, plateau, crease or linear")
+        elif args.mode == "alpha":
+            if args.value not in ("off", "square", "chisel"):
+                parser.error("alpha must be off, square or chisel")
         elif args.mode == "layer":
             if args.value not in ("ecotope", "density", "coverage"):
                 parser.error("layer must be ecotope, density or coverage")

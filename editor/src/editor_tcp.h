@@ -77,7 +77,13 @@ enum class BrushSetting {
     Weights,
     Targets,
     Pick,
-    History
+    History,
+    Presets,
+    Preset,
+    Tip,
+    Pressure,
+    Profile,
+    Alpha
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -124,9 +130,21 @@ struct Action {
     History history = History::Focus;
     int64_t cursor = 0;
     std::array<char, 65> term{};
+    unsigned tipIndex{};
+    std::array<char, 128> presetName{};
 };
 
 using Triple = std::array<float, 3>;
+struct PresetInfo {
+    uint32_t next{}, total{};
+    std::array<char, 128> name{};
+};
+struct TipInfo {
+    const char* operation; // static tool operation labels only
+    unsigned profile, alpha;
+    bool strength, radius, follow, invert, texture;
+    float focus, angle, depth;
+};
 struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;
     bool fit, limited;
@@ -261,6 +279,8 @@ struct Result {
     bool tourDirty = false;
     std::variant<std::monostate,
                  BrushInfo,
+                 PresetInfo,
+                 TipInfo,
                  ChannelInfo,
                  ChannelInputs,
                  ChannelHistory,

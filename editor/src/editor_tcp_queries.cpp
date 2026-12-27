@@ -7,8 +7,10 @@
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
+#include <SDL3/SDL_filesystem.h>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <memory>
 
 namespace editor {
@@ -108,6 +110,71 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                        tcp::Finish(m_matCap.finish),
                                        m_matCap.angle,
                                        m_matCap.relief};
+        return result;
+    }
+    if (a.verb == Verb::Brush && a.setting >= tcp::BrushSetting::Presets) {
+        using tcp::BrushSetting;
+        const bool channels = m_tool == Tool::Channels;
+        const bool scatter = m_tool == Tool::Scatter;
+        if (!BrushActive() || !BrushOnLandscape())
+            return {"no_brush"};
+        if ((channels && !m_ecotopes.bound(m_landscape.directory)) ||
+            (scatter && !m_placement.current()))
+            return {"not_ready"};
+        result.tool = channels  ? tcp::Tool::Channels
+                      : scatter ? tcp::Tool::Scatter
+                                : tcp::Tool::Sculpt;
+        if (a.setting == BrushSetting::Presets || a.setting == BrushSetting::Preset) {
+            const auto kind = channels  ? brush::Kind::WorldChannels
+                              : scatter ? brush::Kind::Scatter
+                                        : brush::Kind::Terrain;
+            const auto choices = brush::Choices(kind, SDL_GetBasePath());
+            if (a.setting == BrushSetting::Presets) {
+                if (a.cursor && uint64_t(a.cursor) >= choices.size())
+                    return {"invalid_cursor"};
+                auto& info = result.data.emplace<tcp::PresetInfo>();
+                info.total = uint32_t(choices.size());
+                if (info.total) {
+                    copyLabel(info.name, std::next(choices.begin(), a.cursor)->first);
+                    if (a.cursor + 1 < info.total)
+                        info.next = uint32_t(a.cursor + 1);
+                }
+                return result;
+            }
+            const auto it = choices.find(a.presetName.data());
+            if (it == choices.end())
+                return {"unknown_preset"};
+            if (!ApplyBrushPreset(it->second))
+                return {"invalid_preset"};
+        }
+        auto& tip = channels ? m_ecotopes.liveBrush().tip : scatter ? m_scatterTip : m_terrainTip;
+        auto& pen = scatter ? m_scatterPen : m_sculptPen;
+        auto& strength = channels ? m_ecotopes.pressureStrength : pen.strength;
+        auto& radius = channels ? m_ecotopes.pressureSize : pen.radius;
+        if (a.setting == BrushSetting::Pressure) {
+            strength = p[0] != 0;
+            radius = p[1] != 0;
+        } else if (a.setting == BrushSetting::Profile) {
+            tip.profile = tour::brush::Profile(a.tipIndex);
+        } else if (a.setting == BrushSetting::Alpha) {
+            brush::SelectStencil(tip, tour::brush::Stencil(a.tipIndex));
+        }
+        constexpr const char* sculptOps[]{"raise", "lower", "flatten", "smooth", "rake"};
+        constexpr const char* channelOps[]{"paint", "smooth", "restore"};
+        const auto op = channels  ? channelOps[int(m_ecotopes.liveBrush().mode)]
+                        : scatter ? (m_eraseScatter ? "erase" : "scatter")
+                                  : sculptOps[m_paintOp];
+        result.data = tcp::TipInfo{op,
+                                   unsigned(tip.profile),
+                                   tip.alpha ? 3u : unsigned(tip.stencil),
+                                   strength,
+                                   radius,
+                                   tip.follow,
+                                   tip.invert,
+                                   bool(tip.texture),
+                                   tip.focus,
+                                   tip.angle,
+                                   tip.depth};
         return result;
     }
     if (a.verb == Verb::Brush && m_tool == Tool::Channels) {

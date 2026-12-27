@@ -57,21 +57,12 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
-constexpr std::array<Text, 15> settings{"current",
-                                        "radius",
-                                        "strength",
-                                        "spacing",
-                                        "fit",
-                                        "layer",
-                                        "flow",
-                                        "hardness",
-                                        "target",
-                                        "rows",
-                                        "inputs",
-                                        "weights",
-                                        "targets",
-                                        "pick",
-                                        "history"};
+constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
+constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
+constexpr std::array<Text, 21> settings{
+    "current",  "radius",  "strength", "spacing", "fit",      "layer",   "flow",
+    "hardness", "target",  "rows",     "inputs",  "weights",  "targets", "pick",
+    "history",  "presets", "preset",   "tip",     "pressure", "profile", "alpha"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -97,6 +88,31 @@ template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& o
         return false;
     out = T(it - options.begin());
     return true;
+}
+// Decode one opaque display name. It is compared with the picker's keys,
+// never interpreted as an asset path or a command.
+bool presetLabel(Text text, std::array<char, 128>& label) {
+    size_t i = 0;
+    while (!text.empty()) {
+        unsigned c = static_cast<unsigned char>(text.front());
+        text.remove_prefix(1);
+        if (c == '%') {
+            if (text.size() < 2)
+                return false;
+            const auto* end = text.data() + 2;
+            auto [ptr, ec] = std::from_chars(text.data(), end, c, 16);
+            if (ec != std::errc{} || ptr != end)
+                return false;
+            text.remove_prefix(2);
+        } else if (c <= 32 || c >= 127) {
+            return false;
+        }
+        if (c < 32 || c == 127 || i >= label.size() - 1)
+            return false;
+        label[i++] = char(c);
+    }
+    label[i] = '\0';
+    return i > 0;
 }
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
@@ -164,7 +180,34 @@ Request control(Text rest, Text token, bool& authorized) {
         if (n > 2) {
             if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
                 return {bad, {}};
-            if (a.setting == BrushSetting::Inputs || a.setting == BrushSetting::History) {
+            if (a.setting == BrushSetting::Presets) {
+                if (n != 3 &&
+                    (n != 4 || !number(args[3], a.cursor) || a.cursor < 0 || a.cursor > UINT32_MAX))
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Preset) {
+                if (n != 4 || !presetLabel(args[3], a.presetName))
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Profile || a.setting == BrushSetting::Alpha) {
+                if (n != 4 ||
+                    !(a.setting == BrushSetting::Profile ? choice(args[3], profiles, a.tipIndex)
+                                                         : choice(args[3], shapes, a.tipIndex)))
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Pressure) {
+                if (n != 5 || (args[3] != "0" && args[3] != "1") ||
+                    (args[4] != "0" && args[4] != "1"))
+                    return {bad, {}};
+                a.points[0] = args[3] == "1";
+                a.points[1] = args[4] == "1";
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Inputs || a.setting == BrushSetting::History ||
+                a.setting == BrushSetting::Tip) {
                 if (n != 3)
                     return {bad, {}};
                 return {{}, a};
@@ -410,6 +453,25 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* info = std::get_if<PresetInfo>(&r.data)) {
+        bool cut = false;
+        const auto label = field(info->name.data(), 148, cut);
+        return prefix + " tool=" + std::string(tools[size_t(r.tool)]) +
+               " total=" + std::to_string(info->total) + " next=" + std::to_string(info->next) +
+               " name=" + label + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* t = std::get_if<TipInfo>(&r.data)) {
+        if (t->profile >= profiles.size() || t->alpha > shapes.size() || !t->operation)
+            return "v2 error invalid_tip\n";
+        return prefix + " tool=" + std::string(tools[size_t(r.tool)]) + " op=" + t->operation +
+               " profile=" + std::string(profiles[t->profile]) +
+               " alpha=" + (t->alpha == shapes.size() ? "image" : std::string(shapes[t->alpha])) +
+               " pressure_strength=" + std::to_string(t->strength) +
+               " pressure_radius=" + std::to_string(t->radius) +
+               " follow=" + std::to_string(t->follow) + " invert=" + std::to_string(t->invert) +
+               " texture=" + std::to_string(t->texture) + " focus=" + decimal(t->focus) +
+               " angle=" + decimal(t->angle) + " depth=" + decimal(t->depth) + "\n";
+    }
     if (auto* c = std::get_if<ChannelInfo>(&r.data)) {
         auto line = prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +
                     " mode=" + c->mode + " radius=" + decimal(c->radius) +
@@ -700,9 +762,14 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
         // Long gestures are allowed only after authentication. Check the
         // prefix of this line, even for partial reads or pipelined input.
         const Text line(input.data(), count);
-        if (count > maxLine && (count > maxBrushLine || !authorized ||
-                                !(line.starts_with("v2 paint ") || line.starts_with("v2 stroke "))))
-            return false;
+        if (count > maxLine) {
+            const bool path = line.starts_with("v2 paint ") || line.starts_with("v2 stroke ");
+            // 127 bytes can expand to 381 percent-encoded characters.
+            const bool preset = line.starts_with("v2 brush ") && count <= 448 &&
+                                line.find(" preset ") != Text::npos;
+            if (!authorized || count > maxBrushLine || !(path || preset))
+                return false;
+        }
         if (!lf) {
             if (!partial)
                 partial = now;

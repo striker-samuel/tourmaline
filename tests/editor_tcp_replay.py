@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import quote, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from editor_tcp import Client
@@ -64,6 +65,69 @@ def check_pixels(expect, directory, scene, tool, phase):
             values.append(sample["mean"])
     print("Crops", tool, phase, len(values), values[-1], flush=True)
     return values
+
+
+def check_presets(client, expect, scene, path):
+    """Use the shipped presets on a disposable map with editable terrain and a placement graph."""
+    cmd = f"brush {scene}"
+    points = " ".join(f"{x:.9g},{z:.9g},{p:g}" for x, z, p in path)
+    for tool, field, stack, names in (
+        ("sculpt", "heights", "tour", ("Clay Buildup", "Dam Standard", "Soft Round", "Rake")),
+        ("scatter", "stamps", "scatter", ("Dense Foliage", "Sparse Rocks")),
+        ("channels", "masks", "channels", ("Wet meadow", "Heath")),
+    ):
+        expect(f"tool {scene} {tool}", tool=tool)
+        if tool == "sculpt":
+            expect(f"{cmd} fit 1")
+        cursor, available = 0, set()
+        while True:
+            row = expect(f"{cmd} presets {cursor}", tool=tool)
+            if row["truncated"] == "0":
+                available.add(unquote(row["name"]))
+            if row["next"] == "0":
+                break
+            assert int(row["next"]) == cursor + 1 < int(row["total"])
+            cursor += 1
+        assert set(names) <= available, available
+        current = expect(f"{cmd} tip")
+        assert client.request(f"v2 {cmd} presets {row['total']}") == "v2 error invalid_cursor"
+        assert client.request(f"v2 {cmd} preset __missing__") == "v2 error unknown_preset"
+        assert expect(f"{cmd} tip") == current
+        expect(f"{cmd} pressure 0 1", pressure_strength=0, pressure_radius=1)
+        expect(f"{cmd} profile bell", profile="bell")
+        expect(f"{cmd} alpha chisel", alpha="chisel", invert=0)
+        expect(f"{cmd} tip", profile="bell", alpha="chisel", pressure_strength=0, pressure_radius=1)
+        query = "scatter" if tool == "scatter" else "terrain"
+        probes = [f"{query} {scene} {x:.9g} {z:.9g}" for x, z, _ in path]
+        keys = {"sculpt": ("height",), "channels": ("rgba",),
+                "scatter": ("mask", "accepted", "candidates")}[tool]
+        for name in names:
+            tip = expect(f"{cmd} preset {quote(name, safe='')}", tool=tool, pressure_strength=1)
+            assert expect(f"{cmd} tip") == tip
+            if name == "Clay Buildup":
+                expect(f"{cmd} tip", pressure_radius=0, profile="plateau", alpha="square")
+                expect(f"tool {scene} scatter")
+                expect(f"{cmd} preset Dense%20Foliage", pressure_radius=1)
+                expect(f"tool {scene} sculpt")
+                assert expect(f"{cmd} tip") == tip
+            before = expect("state")[field]
+            prior = [expect(probe) for probe in probes]
+            edited = expect(f"paint {scene} line path {points}")
+            assert int(edited["changed"]) > 0 and int(edited[field]) > int(before), (name, edited)
+            after = [expect(probe) for probe in probes]
+            assert after != prior, name
+            print("Preset", name, tool, before, edited[field], tip, flush=True)
+            for (x, z, _), sample in zip(path, after):
+                print("Tip sample", tool, f"{x:.9g}", f"{z:.9g}",
+                      ",".join(sample[key] for key in keys), flush=True)
+            for verb, count, samples in (("undo", before, prior), ("redo", edited[field], after),
+                                         ("undo", before, prior)):
+                expect(f"{verb} {scene} {stack}", **{field: count})
+                assert [expect(probe) for probe in probes] == samples, (name, verb)
+            assert expect(f"{cmd} tip") == tip
+    # Leave the channel overlay before checking the material view.
+    expect(f"tool {scene} select")
+    print("Brush presets, pen isolation and tip history OK", flush=True)
 
 
 def verify(client, token, counts, contacts, args):
@@ -678,6 +742,9 @@ def verify(client, token, counts, contacts, args):
         assert row, "asset not registered"
         print("Registry", row, flush=True)
 
+    if args.check_presets:
+        check_presets(client, expect, scene, map_path)
+
     # The scene look stays intact across editing modes. Check the full
     # renderer separately so we can detect a stuck editing pass set.
     for mode, layer, profile in (("lit", "material", "full"), ("matcap", "matcap", "editing")):
@@ -753,6 +820,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--check-presets", action="store_true",
+                        help="exercise the stock brush presets with --check-path and --paint")
     parser.add_argument("--check-path", action="store_true",
                         help="compare a four-contact pressure gesture with a single TCP transaction")
     parser.add_argument("--check-pixels", type=Path, metavar="NEW_DIR",
@@ -778,6 +847,8 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.check_presets and not (options.paint and options.check_path):
+        parser.error("--check-presets requires --paint and --check-path")
     if options.wide_paint and not options.paint:
         parser.error("--wide-paint requires --paint")
     if options.range_end and not options.nodes:

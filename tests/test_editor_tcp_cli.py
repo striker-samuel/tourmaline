@@ -16,7 +16,7 @@ import editor_tcp
 class EditorClientTests(unittest.TestCase):
     def invoke(self, args, expected):
         with patch.object(editor_tcp, "Client") as start, \
-                patch.object(sys, "argv", ["editor_tcp.py", "1234", *args.split()]), \
+                patch.object(sys, "argv", ["editor_tcp.py", "1234", *(args.split() if isinstance(args, str) else args)]), \
                 patch.dict(os.environ, TOURMALINE_EDITOR_TCP_TOKEN="a" * 64), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             client = start.return_value.__enter__.return_value
@@ -39,6 +39,14 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),
             ("brush 3 fit 0", "v2 brush 3 fit 0.0"),
             ("brush 3 layer density", "v2 brush 3 layer density"),
+            ("brush 3 tip", "v2 brush 3 tip"),
+            ("brush 3 presets", "v2 brush 3 presets"),
+            ("brush 3 presets 5", "v2 brush 3 presets 5"),
+            (["brush", "3", "preset", "Clay Buildup"], "v2 brush 3 preset Clay%20Buildup"),
+            (["brush", "3", "preset", "A%=\u00e9"], "v2 brush 3 preset A%25%3D%C3%A9"),
+            ("brush 3 pressure 1 0", "v2 brush 3 pressure 1 0"),
+            ("brush 3 profile bell", "v2 brush 3 profile bell"),
+            ("brush 3 alpha off", "v2 brush 3 alpha off"),
             ("brush 3 history", "v2 brush 3 history"),
             ("brush 3 inputs", "v2 brush 3 inputs"),
             ("brush 3 pick -415 -8801", "v2 brush 3 pick -415.0 -8801.0"),
@@ -88,6 +96,8 @@ class EditorClientTests(unittest.TestCase):
     def test_invalid_rows(self):
         for args in ("rows 0 1", "rows 0 -1 .25", "rows hi", "rows 0 1 nan",
                      "rows -1", "rows 0 1 1.01", "layer density 0 1",
+                     "tip 0", "preset", "preset " + "a"*128, "presets -1", "presets 1 2",
+                     "pressure 0", "pressure 1 .5", "profile unknown", "alpha path",
                      "inputs 1", "history 1", "pick 0", "pick nan 2", "targets 1 1.1", "targets 0 1 0",
                      "weights 0 0 0", "weights .2 -1 .2", "weights 1 1", "weights .1 nan 0"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \

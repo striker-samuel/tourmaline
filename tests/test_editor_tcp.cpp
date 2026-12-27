@@ -103,6 +103,18 @@ void protocol() {
     const auto rows = action("v2 brush 7 rows 1 4 .75").action;
     assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
            rows->secondRow == 4 && rows->points[0] == .75f);
+    assert(action("v2 brush 7 tip").action->setting == BrushSetting::Tip);
+    assert(action("v2 brush 7 presets").action->cursor == 0);
+    assert(action("v2 brush 7 presets 9").action->cursor == 9);
+    const auto preset = action("v2 brush 7 preset Clay%20%25%3D%C3%A9").action;
+    assert(preset && preset->setting == BrushSetting::Preset &&
+           std::string_view(preset->presetName.data()) == "Clay %=\xC3\xA9");
+    assert(!action("v2 brush 7 preset " + std::string(128, 'a')).action);
+    const auto pressure = action("v2 brush 7 pressure 0 1").action;
+    assert(pressure && pressure->setting == BrushSetting::Pressure && pressure->points[0] == 0 &&
+           pressure->points[1] == 1);
+    assert(action("v2 brush 7 profile crease").action->tipIndex == 3);
+    assert(action("v2 brush 7 alpha chisel").action->tipIndex == 2);
     assert(action("v2 brush 7 history").action->setting == BrushSetting::History);
     assert(action("v2 brush 7 inputs").action->setting == BrushSetting::Inputs);
     const auto pick = action("v2 brush 7 pick -415 -8801").action;
@@ -195,6 +207,19 @@ void protocol() {
                          "v2 preview 7 quality .5 1.1",
                          "v2 preview 7 overlay -1",
                          "v2 preview 7 overlay 1 0",
+                         "v2 brush 7 tip 0",
+                         "v2 brush 7 presets -1",
+                         "v2 brush 7 presets 4294967296",
+                         "v2 brush 7 preset",
+                         "v2 brush 7 preset Clay Buildup",
+                         "v2 brush 7 preset A%00B",
+                         "v2 brush 7 preset A%0aB",
+                         "v2 brush 7 preset A%0",
+                         "v2 brush 7 preset A%0x",
+                         "v2 brush 7 pressure 1",
+                         "v2 brush 7 pressure 0 .4",
+                         "v2 brush 7 profile 5",
+                         "v2 brush 7 alpha image",
                          "v2 brush 7 history 1",
                          "v2 brush 7 inputs 0",
                          "v2 brush 7 pick 1",
@@ -341,6 +366,19 @@ void queries() {
     r.changed = 0;
     assert(format(r).ends_with(" changed=0\n"));
     r.changed.reset();
+    r.tool = Tool::Channels;
+    auto& label = r.data.emplace<PresetInfo>();
+    label.next = label.total = UINT32_MAX;
+    label.name.fill('%');
+    label.name.back() = 0;
+    assert(format(r).ends_with(" truncated=1\n") && format(r).size() <= maxReply);
+    r.tool = Tool::Sculpt;
+    r.data = TipInfo{"raise", 2, 1, true, false, true, false, false, .05f, 0, 0};
+    assert(format(r).ends_with(" tool=sculpt op=raise profile=plateau alpha=square "
+                               "pressure_strength=1 pressure_radius=0 follow=1 invert=0 "
+                               "texture=0 focus=0.05 angle=0 depth=0\n") &&
+           format(r).size() <= maxReply);
+    r.tool = Tool::Other;
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};
     assert(format(r).ends_with(" radius=3 effective=14 strength=0.125 spacing=0.5 pitch=10 "
                                "quantum=0.0625 fit=1 limited=0\n"));
@@ -481,7 +519,23 @@ void framing() {
     assert(feed(c, bridge, std::string(128, 'a')));
     assert(!feed(c, bridge, "x"));
 
-    // Only the two authenticated stroke verbs can cross 128 bytes.
+    // A long preset name must survive receive fragmentation and still
+    // require authentication. Do not expand any other brush command.
+    std::string preset = "v2 brush 3 preset ";
+    for (int i = 0; i < 127; ++i)
+        preset += "%25";
+    c = {};
+    assert(!feed(c, bridge, preset));
+    c = {};
+    assert(feed(c, bridge, "v2 auth " + key + "\n" + preset.substr(0, 129)));
+    assert(feed(c, bridge, preset.substr(129) + "\n"));
+    const auto selected = bridge.take(start);
+    assert(selected && selected->setting == BrushSetting::Preset &&
+           selected->presetName.data() == std::string(127, '%'));
+    bridge.publish({}, Result{}, start);
+    assert(feed(c, bridge, {}) && !c.ticket);
+    assert(!feed(c, bridge, "v2 brush 3 profile " + std::string(128, 'a')));
+
     // A partial line must wait for more data instead of busy polling.
     std::string path = "v2 stroke 3 line path";
     for (size_t i = 0; i < maxContacts; ++i)
