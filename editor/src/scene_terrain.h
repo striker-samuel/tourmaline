@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_mask_revision.h"
 #include <Engine/Rendergraph/terrain_height_edit.h>
 #include <algorithm>
 #include <filesystem>
@@ -25,7 +26,7 @@ struct TerrainChange {
 struct SceneTerrain {
     std::string guid, name;
     std::filesystem::path directory;
-    std::vector<uint64_t> maskRevisions;
+    std::vector<ecotope::MaskRevision> maskRevisions;
     std::shared_ptr<ecotope::PlacementPreview> placement;
     glm::vec2 samplePoint{};
     uint32_t width = 0;

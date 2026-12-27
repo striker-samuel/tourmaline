@@ -566,7 +566,7 @@ void wideBrush(const fs::path& dir) {
     struct State {
         Document doc;
         std::vector<std::vector<uint8_t>> masks{4};
-        std::vector<uint64_t> revisions;
+        std::vector<editor::ecotope::MaskRevision> revisions;
         std::vector<uint32_t> changed;
         size_t publish() {
             return doc.publish(masks, doc.resolution, revisions, changed);
@@ -1088,6 +1088,40 @@ void restoreSource(const fs::path& dir) {
     check(EcotopeTable::Read(dir) == data, "restored source round trips byte for byte");
 }
 
+void firstMeadowDab(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    Document doc;
+    doc.load(dir);
+    doc.ecotopes.rows = {{"Meadow", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    doc.ecotopes.foundation = {0, 1, 2};
+    std::vector<std::vector<uint8_t>> masks(4);
+    std::vector<editor::ecotope::MaskRevision> revisions;
+    std::vector<uint32_t> changed;
+    auto publish = [&] { return doc.publish(masks, doc.resolution, revisions, changed); };
+    check(publish() == 4 && !publish(), "initialize clean meadow masks");
+    const auto clean = masks;
+    Brush brush;
+    brush.radius = 8;
+    brush.flow = brush.hardness = 1;
+    brush.channels.first = 0;
+    brush.channels.density = 1;
+    brush.channels.densityTarget = 1;
+    const glm::vec2 p(-65.5f, -20.5f);
+    doc.stroke(p, brush);
+    check(doc.painted(p).Total() == 255 && doc.sample(p).g == 255,
+          "first meadow dab changes the document");
+    check(publish() == 1 && changed.front() == 0 && masks != clean && !publish(),
+          "first meadow dab publishes while held");
+    const auto painted = masks;
+    doc.finish();
+    check(!publish(), "release without motion does not reupload");
+    doc.undo();
+    check(publish() == 1 && masks == clean, "undo first meadow dab");
+    doc.redo();
+    check(publish() == 1 && masks == painted, "redo first meadow dab");
+}
+
 void indexedPaint(const fs::path& dir) {
     fs::create_directory(dir);
     fixture(dir);
@@ -1112,7 +1146,7 @@ void indexedPaint(const fs::path& dir) {
           "paint two palette IDs with normalized weights");
     check(d.sample(p) == Pixel(64, 77, 191, 255), "resolve IDs without averaging ordinal numbers");
     std::vector<std::vector<uint8_t>> masks(4);
-    std::vector<uint64_t> revisions;
+    std::vector<editor::ecotope::MaskRevision> revisions;
     std::vector<uint32_t> changed;
     auto publish = [&]() { return d.publish(masks, d.resolution, revisions, changed); };
     check(publish() == 4 && publish() == 0, "initialize indexed preview");
@@ -1458,7 +1492,7 @@ void test(const fs::path& dir) {
     b.hardness = 1;
     b.flow = 1;
     std::vector<std::vector<uint8_t>> masks(4);
-    std::vector<uint64_t> revisions;
+    std::vector<editor::ecotope::MaskRevision> revisions;
     auto profile = d.resolution;
     profile.overrides[size_t(tour::worldchannels::Surface::Density)] =
         tour::worldchannels::Resolution::Quarter;
@@ -1697,6 +1731,7 @@ int main(int argc, char** argv) {
     try {
         interruptedSave(dir / "batch");
         test(dir);
+        firstMeadowDab(dir / "first_meadow");
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");
         patchHistory(dir / "patches");

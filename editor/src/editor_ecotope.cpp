@@ -254,12 +254,11 @@ constexpr size_t batchSize = 16;
 // Equal byte counts need not have the same packing (e.g. swapping
 // quarter-resolution density and full-resolution coverage). Include
 // only the effective mask divisors in the preview revision.
-uint64_t maskLayout(const tour::worldchannels::ResolutionProfile& profile) {
+uint32_t maskLayout(const tour::worldchannels::ResolutionProfile& profile) {
     using tour::worldchannels::Surface;
-    const auto key = uint64_t(profile.Get(Surface::Ecotope)) |
-                     (uint64_t(profile.Get(Surface::Density)) << 8) |
-                     (uint64_t(profile.Get(Surface::Coverage)) << 16);
-    return key * 1099511628211ull;
+    return uint32_t(profile.Get(Surface::Ecotope)) |
+           (uint32_t(profile.Get(Surface::Density)) << 8) |
+           (uint32_t(profile.Get(Surface::Coverage)) << 16);
 }
 
 struct PlacementSource {
@@ -434,7 +433,7 @@ void Document::load(const fs::path& directory) {
     savedTable = ecotopes;
     for (int i = 0; i < blocks * blocks; ++i) {
         tiles[i].live.pixels = decode(mask(i), side, &tiles[i].fingerprint);
-        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes) ^ maskLayout(meta.resolution);
+        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes, maskLayout(meta.resolution));
     }
 }
 
@@ -582,7 +581,7 @@ void Document::save() {
         t.savedPaint = t.live.paintRevision;
     }
     for (auto& t : tiles)
-        t.savedStamp = t.live.stamp(ecotopes) ^ maskLayout(meta.resolution);
+        t.savedStamp = t.live.stamp(ecotopes, maskLayout(meta.resolution));
 }
 
 float Document::elevation(glm::vec2 p) const {
@@ -606,11 +605,12 @@ Pixel Document::texel(int x, int z) const {
 
 // A row edit invalidates only tiles referencing its ID. Undo/redo keeps
 // the raw indices, so a restored tile resolves against the current table.
-uint64_t Document::Tile::stamp(const EcotopeTable& table) const {
-    uint64_t result = revision;
+MaskRevision Document::Tile::stamp(const EcotopeTable& table, uint32_t layout) const {
+    MaskRevision result{revision, layout, used};
     for (uint32_t bits = used; bits; bits &= bits - 1) {
-        const auto& r = table.rows[std::countr_zero(bits)];
-        result = (result ^ uint64_t(1u + unsigned(r.heath) + 256u * r.wetland)) * 1099511628211ull;
+        const auto row = std::countr_zero(bits);
+        const auto& r = table.rows[row];
+        result.rows[row] = uint16_t(r.heath | (unsigned(r.wetland) << 8));
     }
     return result;
 }
@@ -627,7 +627,7 @@ Pixel Document::sample(glm::vec2 p) const {
 
 size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
                          const tour::worldchannels::ResolutionProfile& profile,
-                         std::vector<uint64_t>& revisions,
+                         std::vector<MaskRevision>& revisions,
                          std::vector<uint32_t>& changed,
                          PlacementPreview* placement) const {
     changed.clear();
@@ -651,7 +651,7 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
     }
     for (size_t i = 0; i < tiles.size(); ++i) {
         const auto& tile = tiles[i].live;
-        const auto stamp = tile.stamp(ecotopes) ^ layout;
+        const auto stamp = tile.stamp(ecotopes, layout);
         if (revisions[i] == stamp && masks[i].size() == bytes)
             continue;
         changed.push_back(uint32_t(i));
@@ -701,7 +701,7 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
     });
     for (size_t k = 0; k < changed.size(); ++k) {
         const auto i = changed[k];
-        revisions[i] = tiles[i].live.stamp(ecotopes) ^ layout;
+        revisions[i] = tiles[i].live.stamp(ecotopes, layout);
         if (placement) {
             placement->membershipChanged |= effects[k].membership;
             if (effects[k].stands)

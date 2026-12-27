@@ -4,6 +4,7 @@
 #pragma once
 
 #include "editor_brush_presets.h"
+#include "editor_mask_revision.h"
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_pack.h>
@@ -191,7 +192,7 @@ class Document {
     // Publish the latest dabs once per frame, independently of undo boundaries.
     size_t publish(std::vector<std::vector<uint8_t>>& masks,
                    const tour::worldchannels::ResolutionProfile& profile,
-                   std::vector<uint64_t>& revisions,
+                   std::vector<MaskRevision>& revisions,
                    std::vector<uint32_t>& changed,
                    PlacementPreview* placement = nullptr) const;
     bool profileChanged() const {
@@ -210,7 +211,7 @@ class Document {
         EcotopeMix mix(int i) const {
             return paint.empty() ? EcotopeMix{} : paint[i];
         }
-        uint64_t stamp(const EcotopeTable& table) const;
+        MaskRevision stamp(const EcotopeTable& table, uint32_t layout) const;
         uint64_t revision = 0, paintRevision = 0;
     };
     static constexpr int blockSide = 32, across = side / blockSide;
@@ -264,7 +265,7 @@ class Document {
         uint64_t fingerprint = 0;
         std::unique_ptr<Snapshot> original;
         void remember(uint64_t pixels, uint64_t paint);
-        uint64_t savedStamp = 0;
+        MaskRevision savedStamp;
     };
     using Edit = std::map<int, Patch>;
     static size_t editBytes(const Edit& change);
