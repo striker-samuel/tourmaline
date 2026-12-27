@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """CPU contract checks for DDGI; shader execution still requires GPU validation."""
 import math
+import struct
 from pathlib import Path
 import unittest
 
@@ -18,6 +19,44 @@ def oct_tap(x, y, n):
 
 
 class DdgiContractTests(unittest.TestCase):
+    def test_large_world_ray_origin(self):
+        def f32(x):
+            return struct.unpack("f", struct.pack("f", x))[0]
+
+        for shader in ("ddgi_trace_shared.hlsli", "raytraced_sun_shadow.cs.hlsl"):
+            self.assertIn("OffsetRayOrigin(", (SHADERS / shader).read_text(encoding="utf-8"))
+        # Worst-case dominant direction is a unit cube diagonal.
+        for coordinate in (1.0, 32768.0, -131072.0, 1000000.0, -1000000.0):
+            for direction in (-1.0, 1.0):
+                for bias in (0.001, 0.004):
+                    step = max(bias, abs(coordinate) * 2**-23)
+                    moved = f32(coordinate + f32(direction * step / math.sqrt(3)))
+                    self.assertGreater((moved - coordinate) * direction, 0)
+                    if coordinate == 1.0:
+                        self.assertEqual(step, bias)
+
+    def test_relocation_reach_preserves_exit_selection(self):
+        shader = (SHADERS / "ddgi_relocate.cs.hlsl").read_text(encoding="utf-8")
+        self.assertIn("min(sp.maxDistance, limit)", shader)
+        self.assertIn("ray.TMax = reach", shader)
+        for spacing in (0.001, 0.1, 1.5, 6, 200):
+            clearance = max(0.002, spacing * 0.05)
+            limit = spacing * 0.45
+            for distance in (0.01, 60, 200):
+                def move(hit, reach):
+                    if 0.001 <= hit <= reach and hit < distance and hit + clearance <= limit:
+                        return hit + clearance
+                    return 0
+
+                for hit in (0.002, limit - clearance, limit - clearance + 1e-5,
+                            limit, distance, 40):
+                    self.assertEqual(move(hit, distance), move(hit, min(distance, limit)))
+
+    def test_sun_reach_is_independent_of_local_probe_cutoff(self):
+        shader = (SHADERS / "ddgi_trace_shared.hlsli").read_text(encoding="utf-8")
+        self.assertIn("ray.TMax = maxDistance;", shader)
+        self.assertIn("sunRay.TMax = max(maxDistance, 200.0f);", shader)
+
     def test_bake_work_is_independent_of_live_sampling(self):
         renderer = (SHADERS.parent / "src/Renderer/WorldRenderer.cpp").read_text(encoding="utf-8")
         header = (SHADERS.parent / "include/Engine/Renderer/WorldRenderer.h").read_text(encoding="utf-8")

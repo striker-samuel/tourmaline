@@ -33,6 +33,15 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
 
     const float3 axes[6] = { float3(1, 0, 0),  float3(-1, 0, 0), float3(0, 1, 0),
                              float3(0, -1, 0), float3(0, 0, 1),  float3(0, 0, -1) };
+    // A farther exit cannot fit inside the relocation budget. Keep the
+    // final move test below for the exact boundary and any rounding.
+    const float clearance = max(0.002f, sp.spacing * 0.05f);
+    const float limit = sp.spacing * 0.45f;
+    const float reach = min(sp.maxDistance, limit);
+    if (reach <= 0.001f || limit <= clearance) {
+        sp.relocation.Get().values[probe] = 0.0f;
+        return;
+    }
     float closestExit = sp.maxDistance;
     int bestAxis = -1;
     [unroll]
@@ -41,7 +50,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         ray.Origin = worldPos;
         ray.Direction = axes[a];
         ray.TMin = 0.001;
-        ray.TMax = sp.maxDistance;
+        ray.TMax = reach;
         RayQuery<RAY_FLAG_NONE> q;
         q.TraceRayInline(rayScene, RAY_FLAG_NONE, 0xff, ray);
         while (q.Proceed()) {}
@@ -52,9 +61,9 @@ void mainCS(uint3 tid : SV_DispatchThreadID) {
         }
     }
 
-    const float move = closestExit + max(0.002f, sp.spacing * 0.05f);
+    const float move = closestExit + clearance;
     float3 offset = 0.0f;
-    if (bestAxis >= 0 && move <= sp.spacing * 0.45f)
+    if (bestAxis >= 0 && move <= limit)
         offset = axes[bestAxis] * move;
     sp.relocation.Get().values[probe] = float4(offset, 0.0f);
 }
