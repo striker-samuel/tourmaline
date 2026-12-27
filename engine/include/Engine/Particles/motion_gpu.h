@@ -24,6 +24,14 @@ struct Sample {
     bool release{};
 };
 using PoseProvider = std::function<Sample(uint32_t ageTicks)>;
+// Irradiance already includes the Lambert factor. The defaults are
+// studio illumination for a view with no world (Particle Lab).
+struct alignas(16) PieceLighting {
+    glm::vec4 toSun{.35f, .8f, .55f, 0.f};
+    glm::vec4 sun{.9f, .9f, .9f, 0.f};
+    glm::vec4 sky{.25f, .25f, .25f, 0.f};
+};
+static_assert(sizeof(PieceLighting) == 48);
 struct Stats {
     Counters counts;                           // host grant and lifecycle
     Counters measured;                         // last retired GPU sample for this trigger
@@ -65,7 +73,8 @@ class Burst {
                  uint32_t flight,
                  uint64_t tick,
                  const glm::mat4& viewProjection,
-                 const PoseProvider& source = {});
+                 const PoseProvider& source = {},
+                 const PieceLighting& light = {});
     void draw(smvk::RenderGraph&, smvk::RenderPass&, bool depth = true);
     const Stats& stats() const {
         return report;

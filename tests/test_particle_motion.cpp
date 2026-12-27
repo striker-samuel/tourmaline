@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include <Engine/Particles/effect_document.h>
 #include <Engine/Particles/effect_plan.h>
+#include <Engine/Particles/effect_player.h>
 #include <array>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -63,6 +64,34 @@ static void TestCookedEffect() {
               "two independent instances");
     };
     torches(g.attrs.at(2).color);
+    EffectPlayer player;
+    check(!player.hasSprites() && !player.hasMeshes() && player.instances().empty(), "disabled");
+    check(player.play(fx, Launch{22, 1, {3, 2, 1}}, err, {}, local) &&
+              player.play(fx, Launch{11, 1, {0, 1, 1}}, err),
+          "two torches");
+    check(!player.play(fx, Launch{22, 1}, err) && !player.play(fx, Launch{11, 0}, err),
+          "stale events");
+    std::vector<smvk::ParticleEmitterGpu> sprites(1);
+    player.appendSprites(sprites, 3);
+    check(sprites.size() == 3 && sprites.front().tail.x == 0 && sprites[1].life.z == 24 &&
+              sprites[2].life.z == 12 && sprites[2].position.x == 3 &&
+              sprites[1].tail.x != sprites[2].tail.x,
+          "retained external emitter and stable instance order");
+    std::vector<smvk::MeshParticleEmitterGpu> meshes;
+    player.appendMeshes(meshes, 2, 3);
+    check(meshes.empty() && !player.inspect(22)->warning.empty(), "reject unavailable mesh bin");
+    player.appendMeshes(meshes, 1, 4);
+    check(meshes.size() == 1 && player.inspect(11)->meshes == 1 && player.inspect(22)->meshes == 0,
+          "mesh budget");
+    for (int i = 0; i < 240; ++i)
+        player.advance(1. / 120.);
+    player.advance(0);
+    player.advance(-1);
+    check(player.tick() == 120 && player.stop(11, 1) && !player.stop(11, 1), "advance and stop");
+    auto owner = sprites.back().tail.x;
+    sprites.clear();
+    player.appendSprites(sprites, 2);
+    check(sprites.size() == 1 && sprites[0].tail.x == owner, "unchanged identity");
     check(first.rows.meshEmitters.size() == 1 && first.rows.meshEmitters[0].life.w == 3 &&
               first.bursts.size() == 3 && second.bursts.at(3) == first.bursts.at(3),
           "shared geometry");

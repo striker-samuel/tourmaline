@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Asset/content_registry.h>
+#include <Engine/Particles/effect_player.h>
 #include <Engine/Particles/frozen_frame.h>
 #include <Engine/Particles/motion_gpu.h>
 #include <Engine/RHI/swapchain.h>
@@ -427,6 +429,95 @@ struct Fixture {
             check(!burst.stats().warning.empty(), "missing source diagnostic");
         burst.destroy(rg, budget);
     }
+    void verifyPack(const char* path) {
+        tour::ContentRegistry registry;
+        std::string error;
+        if (!registry.DiscoverPak("effects", path, error))
+            throw std::runtime_error(error);
+        const auto* asset =
+            registry.Find(smvk::kCatalogKindParticleEffect, "content/assembly.tourfx");
+        check(asset, "fixture effect identity");
+        EffectPlan plan;
+        if (!loadEffect(registry, asset->id, plan, error))
+            throw std::runtime_error(error);
+        EffectPlayer world(9, 4, CaptureBudget{}, maxSlots + 256);
+        Launch launch{7, 1};
+        check(world.play(plan, launch, error) && !world.play(plan, launch, error),
+              "duplicate launch");
+        auto pixels = [&] {
+            std::vector<uint8_t> result(size_t(extent.width) * extent.height * 4);
+            check(
+                rm.DownloadDataFromImage(
+                    color.image, ImageLayout::ColorAttachmentOptimal, result.data(), result.size()),
+                "read image");
+            return result;
+        };
+        auto present = [&] {
+            rg.NewFrame();
+            auto fb = swap.AcquireFramebuffer();
+            auto& base = rg.AddPass("TestWorld");
+            base.SetExtent(extent)
+                .SetColor({color.logical},
+                          AttachmentLoadOp::Clear,
+                          AttachmentStoreOp::Store,
+                          ClearColor(0, 0, 0, 1))
+                .SetDepth(depth.logical,
+                          AttachmentLoadOp::Clear,
+                          AttachmentStoreOp::Store,
+                          ClearDepthStencil(0, 0))
+                .SetRecordFn(&RecordNoop);
+            world.record(rm,
+                         rg,
+                         swap.framesInFlight(),
+                         fb.frameIndex,
+                         vp,
+                         extent,
+                         color.logical,
+                         depth.logical);
+            rm.UpdateDescriptors();
+            FrameContext fc{};
+            fc.rg = &rg;
+            rg.Execute(fb, &fc);
+            swap.EndAndPresentFramebuffer(fb);
+            return pixels();
+        };
+        // Present the cooked effect first so no preview state or resource
+        // can satisfy a missing reference.
+        auto first = present();
+        check(world.slots().reserved == 256 && world.tick() == 0 && first == present(),
+              "paused launch");
+        world.advance(2.);
+        auto wall = present();
+        check(world.tick() == 120 && wall != first && wall == present(), "wall did not settle");
+        auto& report = world.inspect(7)->sinks.at(2);
+        check(report.hasMeasurement && report.measured.granted == 256, "package counters");
+        auto binding = builtInBinding(compile("preview", 2, Program::preset(Kernel::Wall)));
+        binding.color = glm::vec4(tour::Attributes{}.color, 0);
+        check(burst.create(rm, rg, swap.framesInFlight(), binding, budget, true) &&
+                  burst.trigger(Event{9, 7, 1, 2, 0, 1}),
+              "reference");
+        check(frame(0) && pixels() == first && frame(120) && pixels() == wall,
+              "cooked preview pixel mismatch");
+        burst.destroy(rg, budget);
+        check(world.play(plan, Launch{8, 1}, error), "second owner");
+        check(present() == wall && world.inspect(8)->sinks.at(2).counts.dropped == 256,
+              "failed grant");
+        check(world.stop(8, 1) && !world.stop(7, 2), "stale stop");
+        world.advance(3.);
+        auto clear = present();
+        check(clear != wall, "world expiry");
+        for (unsigned i = 0; i <= swap.framesInFlight(); ++i)
+            check(clear == present(), "parked presentation");
+        check(!world.slots().reserved && world.inspect(7)->sinks.at(2).measured.expired == 256,
+              "expired capacity not returned");
+        launch.generation = 2;
+        check(world.play(plan, launch, error) && present() == first, "owner restart");
+        check(world.stop(7, 2) && present() == clear && !world.inspect(7), "owner stop");
+        world.clear(rm, rg);
+        check(!world.slots().reserved && world.instances().empty(), "world teardown");
+        std::cerr << "[motion] cold asset " << asset->id << " revision " << plan.revision
+                  << " ticks 0/120 byte-identical to preview, expiry, retry, pressure, stop OK\n";
+    }
     void verifyWall(uint32_t slots) {
         auto b = builtInBinding(compile("wall", 2, Program::preset(Kernel::Wall)));
         budget.continuous = 64;
@@ -505,7 +596,8 @@ int TestParticleMotionGpu(smvk::ResourceManager& rm,
                           smvk::RenderGraph& rg,
                           smvk::Swapchain& swap,
                           bool bench,
-                          bool screen) try {
+                          bool screen,
+                          const char* packed) try {
     if (screen) {
         for (auto extent : {Extent2D{1920, 1080}, Extent2D{3840, 2160}}) {
             ScreenFixture f(rm, rg, swap, extent, Format::RGBA8_SRGB);
@@ -518,6 +610,10 @@ int TestParticleMotionGpu(smvk::ResourceManager& rm,
         return 0;
     }
     Fixture f(rm, rg, swap);
+    if (packed) {
+        f.verifyPack(packed);
+        return 0;
+    }
     if (bench) {
         f.benchmark();
         return 0;

@@ -18,7 +18,7 @@ parameter block and a target resource. No shader code comes from the asset.
   topology releases the burst. Skinning is deferred until a visibility-independent
   source of deformed positions is available.
 
-The host reserves from a world slot budget that includes legacy occupancy.
+The host reserves from a world slot budget that includes continuous mesh occupancy.
 Use stable instance and sink order when admitting simultaneous requests.
 A burst occupies one independently bounded pool through drain. Every slot has
 the same lifetime so the pool can claim and return an entire contiguous range
@@ -45,7 +45,7 @@ normal fence, including while paused. There is no copy submission or wait
 for a measurement. The stage shows the sample age in presentations and
 drops previous measurements on restart.
 
-27 December 2026, Release, base 1dde204f0 with counter collection, RTX 5070 Ti,
+27 December 2026, Release, base 8f26b101f with scene lighting, RTX 5070 Ti,
 621.47, shared pipeline cache, Vulkan 1.3, validation off for timing.
 The orthographic lab renders RGBA8 and reversed D32 at 512 by 320, 1x,
 without scaling or scene effects. Every piece has 36 indices. Seed 42.
@@ -57,16 +57,16 @@ attachments with no pool or particle dispatch.
 
 | Pieces | Logical bytes | CPU trigger p50/p95 | CPU declaration p50/p95 | GPU frame p50/p95 | Spin frame p50/p95 |
 |---:|---:|---:|---:|---:|---:|
-| 0 | 0 | – | 0.30/0.30 | 1.98/2.02 | – |
-| 256 | 68,616 | 0.20/1.00 | 3.00/3.30 | 19.20/19.58 | 19.90/20.35 |
-| 4,096 | 837,096 | 0.20/1.00 | 3.00/3.30 | 28.99/29.34 | 29.02/29.34 |
-| 65,536 | 13,132,776 | 0.20/1.00 | 4.20/5.90 | 206.08/207.68 | 205.66/206.50 |
+| 0 | 0 | – | 0.40/0.40 | 1.98/2.02 | – |
+| 256 | 68,712 | 0.20/0.80 | 3.00/3.30 | 19.07/20.03 | 19.87/20.38 |
+| 4,096 | 837,192 | 0.20/1.00 | 3.10/3.40 | 28.90/29.50 | 28.86/29.34 |
+| 65,536 | 13,132,872 | 0.20/1.00 | 4.20/5.40 | 206.21/211.33 | 212.06/214.50 |
 
 | Pieces | Emit | Step | Cull | Prefix | Scatter | Build | Draw |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 | 5.15/5.25 | .80/.83 | .77/.83 | .80/.83 | .67/.77 | .80/.83 | 4.51/4.67 |
-| 4,096 | 7.20/7.26 | .93/.93 | .90/.90 | .74/.83 | .86/.86 | .80/.80 | 12.22/12.42 |
-| 65,536 | 50.43/50.50 | .96/.99 | 1.12/5.86 | .80/.83 | .93/.93 | .80/.83 | 138.11/138.66 |
+| 256 | 4.80/5.09 | .83/.86 | .77/.77 | .80/.83 | .64/.77 | .80/.83 | 4.51/4.70 |
+| 4,096 | 6.94/7.10 | .93/.96 | .90/.90 | .80/.83 | .86/.86 | .80/.83 | 12.19/12.42 |
+| 65,536 | 50.27/52.13 | .96/.99 | 1.09/5.82 | .80/.83 | .93/.93 | .80/.83 | 138.18/139.65 |
 
 The stage table reports render graph timestamp intervals. The sub-microsecond
 compute intervals omit some work, as shown by their weak scaling with bytes
@@ -149,3 +149,20 @@ Missing providers fail explicitly. Identical selectors share a single
 lookup per activation. A mesh emitter's bin is relative to the installed
 placement palette. A burst consumes one source row regardless of its
 target count. A rate override applies only to continuous emission.
+
+## Playing a plan
+
+After loading a plan, call `WorldRenderer::Effects().play(plan, launch, error)`
+between frames. Assign a nonzero instance and generation to the launch.
+A stale stop cannot affect a newer generation. Inspect the instance for
+admission counts and warnings. Stop it explicitly when the owner goes away.
+The renderer advances the player and retires its resources on detach.
+A frozen frame belongs to the presenting view and captures the display
+image after antialiasing and before UI. A world-space piece uses the scene's
+sky and sun at its vertices. This approximation omits local lights and
+cast shadows. The isolated stage uses fixed lighting for reproducibility.
+
+For a cold-load check, run `ProjectPipelineTests` and pass the published
+effects pak to `PlacementGpuTests --effect-pak <path>`. The test uses the
+registry key, compares both the initial frame and tick 120 with the
+preview, and exercises expiry, retry, capacity limits and stop.

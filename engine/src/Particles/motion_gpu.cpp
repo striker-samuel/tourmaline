@@ -9,6 +9,13 @@
 namespace tour::motion {
 namespace {
 using namespace smvk;
+// The culler reads the leading RenderView. Piece rasterization
+// consumes the same address plus the lighting for this presentation.
+struct alignas(16) PieceView {
+    RenderView camera;
+    PieceLighting light;
+};
+static_assert(offsetof(PieceView, light) == 256 && sizeof(PieceView) == 304);
 struct alignas(16) Step {
     uint64_t freeList{}, counters{};
     glm::uvec4 event{}, range{};
@@ -206,7 +213,7 @@ bool Burst::create(smvk::ResourceManager& ctx,
             !g.ids.create(ctx, rg, sizeof(Identity) * capacity, "motion owners") ||
             !g.resource.create(ctx, rg, resourceBytes, "motion targets", data) ||
             !g.parameters.create(ctx, rg, paramsBytes, "motion parameters") ||
-            !g.views.create(ctx, rg, sizeof(RenderView) * flights, "motion views") ||
+            !g.views.create(ctx, rg, sizeof(PieceView) * flights, "motion views") ||
             !g.vertices.create(ctx, rg, vertexBytes, "piece vertices", binding.vertices.data()) ||
             !g.indices.create(
                 ctx, rg, indexBytes, "piece indices", binding.indices.data(), BufferType_Index))
@@ -239,7 +246,7 @@ bool Burst::create(smvk::ResourceManager& ctx,
                        sizeof(MeshParticleEmitterGpu) * flights + 4 * ((capacity + 31) / 32) +
                        sizeof(PlacementBinsGpu) + kPlacementIndirectStride * kMeshParticlesMaxBins +
                        sizeof(PlacementProtoRow) + sizeof(Counters) * flights + paramsBytes +
-                       resourceBytes + vertexBytes + indexBytes + sizeof(RenderView) * flights;
+                       resourceBytes + vertexBytes + indexBytes + sizeof(PieceView) * flights;
     } catch (...) {
         return fail();
     }
@@ -324,7 +331,8 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
                     uint32_t flight,
                     uint64_t tick,
                     const glm::mat4& vp,
-                    const PoseProvider& source) {
+                    const PoseProvider& source,
+                    const PieceLighting& light) {
     using namespace smvk;
     if (!gpu)
         return false;
@@ -414,9 +422,10 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
         report.counts.expired = g.slots;
         return false;
     }
-    RenderView view{};
-    view.m_viewProjectionMatrix = vp;
-    ExtractViewPlanes(vp, view.m_viewPlanes);
+    PieceView view{};
+    view.light = light;
+    view.camera.m_viewProjectionMatrix = vp;
+    ExtractViewPlanes(vp, view.camera.m_viewPlanes);
     const auto offset = flight * sizeof(view);
     ctx.UploadDataToBuffer(g.views.handle,
                            &view,

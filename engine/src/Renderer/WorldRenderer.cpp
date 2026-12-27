@@ -44,6 +44,7 @@
 #include <Engine/Memory/arena.h>
 #include <Engine/Memory/arena.h> // per-frame decal scratch
 #include <Engine/Memory/linear_vector.h>
+#include <Engine/Particles/effect_player.h>
 #include <Engine/Renderer/ray_tracing_debug.h> // (#145) TLAS/BLAS inspector
 #include <Engine/Renderer/spirv_reflection.h>  // PackPushPrevModel (prevModel blob)
 #include <Engine/Rendergraph/bloom.h>
@@ -4136,6 +4137,10 @@ void WorldRenderer::onDetach() {
     m_envCookedHashInitialized = false;
     // Ensure GPU idle before destroying ImGui Vulkan resources/Holders.
     m_host.WaitForDeviceIdle();
+    if (m_effectPlayer) {
+        m_effectPlayer->clear(*m_context, *m_rendergraph);
+        m_effectPlayer.reset();
+    }
     for (auto& flight : m_resources.envTileFlights)
         flight = AppResources::EnvTileFlight{};
     for (auto& binding : PlacementLayers()) {
@@ -11333,7 +11338,7 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
     if (!ParticlesActive())
         return 0;
     if (weather.empty() && m_particleDemo.emitters.empty() && m_externalParticleEmitters.empty() &&
-        m_particleBursts.empty())
+        m_particleBursts.empty() && !(m_effectPlayer && m_effectPlayer->hasSprites()))
         return 0;
     // Optick: the CPU emitter update (ambient recentering, burst
     // aging, the emitter-row upload) — the GPU sim passes are
@@ -11378,6 +11383,8 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
             break;
         rows.push_back(e);
     }
+    if (m_effectPlayer)
+        m_effectPlayer->appendSprites(rows, PARTICLE_MAX_EMITTERS);
     // Transient one-shot bursts (SpawnParticleBurst): age + drop
     // expired rows, append the survivors after the demo rows, then
     // trim to the emitter cap by dropping the OLDEST bursts (they
@@ -11406,6 +11413,16 @@ uint32_t WorldRenderer::UpdateParticles(uint32_t currentFrame,
         *m_context, currentFrame, rows.data(), (uint32_t)rows.size(), contacts);
 }
 
+motion::EffectPlayer& WorldRenderer::Effects() {
+    if (!m_effectPlayer)
+        m_effectPlayer = std::make_unique<motion::EffectPlayer>();
+    return *m_effectPlayer;
+}
+bool WorldRenderer::UsesTerrainSpritePass() const {
+    return m_passes.terrain && m_world && m_world->terrainSource.effects &&
+           (m_world->terrainSource.effects->ecotopes.spriteCount ||
+            !m_world->terrainSource.effects->palettes.assets.empty());
+}
 bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera) {
     if (!std::isfinite(dt) || dt < 0.0f)
         return false;
@@ -11415,14 +11432,16 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
         return false;
     // A world with GPU shoreline producers needs this frame's contour, so
     // submit its sprite pool in the graph alongside the terrain instead.
-    const bool worldSprites = m_passes.terrain && m_world && m_world->terrainSource.effects &&
-                              (m_world->terrainSource.effects->ecotopes.spriteCount ||
-                               !m_world->terrainSource.effects->palettes.assets.empty());
+    if (m_effectPlayer)
+        m_effectPlayer->advance(dt);
+    const bool worldSprites = UsesTerrainSpritePass();
     const bool spriteRequested =
         !worldSprites && (m_spriteParticlesSubmitted || !m_particleDemo.emitters.empty() ||
-                          !m_externalParticleEmitters.empty() || !m_particleBursts.empty());
-    const bool meshRequested =
-        !m_externalMeshParticleEmitters.empty() || m_meshParticleTailSeconds > 0.0f;
+                          !m_externalParticleEmitters.empty() || !m_particleBursts.empty() ||
+                          (m_effectPlayer && m_effectPlayer->hasSprites()));
+    const bool meshRequested = !m_externalMeshParticleEmitters.empty() ||
+                               m_meshParticleTailSeconds > 0.0f ||
+                               (m_effectPlayer && m_effectPlayer->hasMeshes());
     if (!spriteRequested && !meshRequested)
         return true;
 
@@ -11447,6 +11466,11 @@ bool WorldRenderer::SubmitParticleStep(float dt, uint32_t tick, const glm::vec3&
             if (meshRows.size() == mp.desc.maxEmitters)
                 break;
         }
+        if (m_effectPlayer)
+            m_effectPlayer->appendMeshes(meshRows,
+                                         mp.desc.maxEmitters,
+                                         m_bindingCount ? m_placementBindings.front().seedCount
+                                                        : 0u);
         if (!meshRows.empty())
             mp.UpdateEmitters(*m_context, 0, meshRows.data(), uint32_t(meshRows.size()));
     }
@@ -20361,8 +20385,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                   smvk::AccessFlags::ShaderRead,
                                   0,
                                   fb.frameIndex * sizeof(FrameUniforms));
-    if (weather.spriteCount && m_headlessPins.probeSweep.empty() && m_passes.particles &&
-        m_particlesEnabled) {
+    const bool authoredSprites =
+        m_effectPlayer && m_effectPlayer->hasSprites() && UsesTerrainSpritePass();
+    if ((weather.spriteCount || authoredSprites) && m_headlessPins.probeSweep.empty() &&
+        m_passes.particles && m_particlesEnabled) {
         auto& ps = m_viewportResources.particles;
         if (ps.Ensure(
                 *m_context, *m_rendergraph, m_swapchain->framesInFlight(), MakeParticlesDesc())) {
@@ -26361,6 +26387,23 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_context->GetBindlessIndex(m_viewportResources.msaa.colorBindless),
             renderExtent);
     }
+    auto* player = m_passes.particles && m_particlesEnabled ? m_effectPlayer.get() : nullptr;
+    if (player) {
+        const auto& env = frameData.env;
+        motion::PieceLighting light;
+        light.toSun = env.sunDirection;
+        light.sun = env.sunColor * (std::max(0.f, env.sunColor.w) / glm::pi<float>());
+        light.sky = (env.skyZenith + env.skyHorizon) * (.5f * std::max(0.f, env.ground.w));
+        player->record(*m_context,
+                       *m_rendergraph,
+                       FrameFlights(fb),
+                       fb.frameIndex,
+                       frameData.viewProj,
+                       renderExtent,
+                       m_viewportResources.hdr.logicalView,
+                       m_viewportResources.renderDepth.logicalView,
+                       light);
+    }
     // GPU particles - additive HDR billboards over the resolved Main color
     // (see particles.h). Runs after Main (HDR + prepass depth complete),
     // before the post chain: motion blur / bloom / exposure all pick the
@@ -28298,6 +28341,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const bool smaaActive = SmaaActive();
     const bool smaaT2x = smaaActive && m_aaMode == AaMode::SmaaT2x;
     const bool swapIsSrgb = FrameSwapIsSrgb(fb);
+    // Redirect only the final SDR writer. Snapshot recording and UI keep
+    // their own destinations, including on the first frame of a fracture.
+    const auto route = player ? player->route(*m_context,
+                                              *m_rendergraph,
+                                              colors[0],
+                                              outExtent,
+                                              FrameSurfaceFormat(fb),
+                                              outX,
+                                              outY)
+                              : motion::FrameRoute{colors[0], outX, outY, false};
+    const std::array<smvk::LogicalImageViewHandle, 1> resolved{route.target};
     {
         SMVK_PROFILE_CATEGORY("Tonemap", Optick::Category::Rendering);
         const bool bloomOn = m_passes.bloom && m_bloomEnabled &&
@@ -28323,7 +28377,7 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             {m_viewportResources.smaa.ldr.logicalView}};
         const std::span<const smvk::LogicalImageViewHandle> tonemapTargets =
             smaaActive ? std::span<const smvk::LogicalImageViewHandle>(smaaTargets)
-                       : std::span<const smvk::LogicalImageViewHandle>(colors);
+                       : std::span<const smvk::LogicalImageViewHandle>(resolved);
         const bool lutOn =
             !m_lutFile.empty() && m_lutBindless != UINT32_MAX && m_lutIntensity > 0.0f;
         // Screenshot frame: the composite is drawn once more into an sRGB
@@ -28417,9 +28471,9 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_lutIntensity,
             m_jitterDeltaUV.x,
             m_jitterDeltaUV.y,
-            outX,
-            outY,
-            outLoad);
+            smaaActive ? 0 : route.x,
+            smaaActive ? 0 : route.y,
+            route.capture || smaaActive ? smvk::AttachmentLoadOp::Clear : outLoad);
         (void)tonemapPass;
         if (captureThisFrame) {
             const std::array<smvk::LogicalImageViewHandle, 1> captureViews{m_captureLogical};
@@ -28505,15 +28559,17 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
             m_smaaFrameParams.historyValid,
             subsample,
             m_smaaFrameParams.parity,
-            colors,
+            resolved,
             outExtent,
             swapIsSrgb,
             m_jitterDeltaUV.x,
             m_jitterDeltaUV.y,
             nullptr,
-            outX,
-            outY);
+            route.x,
+            route.y);
     }
+    if (player)
+        player->composite(*m_rendergraph);
 
     // ---------------------------------------------------------------------
     // UI drawing and rendergraph pass registration are owned by the

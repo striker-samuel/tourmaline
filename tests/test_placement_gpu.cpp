@@ -1238,12 +1238,18 @@ bool BenchmarkFields(GpuHost& host,
 
 } // namespace
 
-int TestParticleMotionGpu(smvk::ResourceManager&, smvk::RenderGraph&, smvk::Swapchain&, bool, bool);
+int TestParticleMotionGpu(smvk::ResourceManager&,
+                          smvk::RenderGraph&,
+                          smvk::Swapchain&,
+                          bool,
+                          bool,
+                          const char*);
 
 int main(int argc, char** argv) {
     const bool screen =
         argc == 2 && (!std::strcmp(argv[1], "--screen") || !std::strcmp(argv[1], "--bench-screen"));
     const bool motion = argc == 2 && !std::strcmp(argv[1], "--motion");
+    const char* packed = argc == 3 && !std::strcmp(argv[1], "--effect-pak") ? argv[2] : nullptr;
     const bool motionBench = argc == 2 && (!std::strcmp(argv[1], "--bench-motion") ||
                                            !std::strcmp(argv[1], "--bench-screen"));
     const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
@@ -1254,13 +1260,14 @@ int main(int argc, char** argv) {
                                                  !std::strcmp(argv[3], "small")))) &&
                        !std::strcmp(argv[1], "--bench-fields");
     if (argc != 1 && !bench && !strictReplay && !canopyBench && !motion && !motionBench &&
-        !screen) {
-        std::fprintf(stderr,
-                     "Usage: PlacementGpuTests [--motion | --bench-motion | --screen | "
-                     "--bench-screen | --strict-replay | "
-                     "--bench-canopy HEAD.spv PAK | "
-                     "--bench-fields HEAD.spv "
-                     "sparse|dense|small|island PAK]\n");
+        !packed && !screen) {
+        std::fprintf(
+            stderr,
+            "Usage: PlacementGpuTests [--motion | --effect-pak PAK | --bench-motion | --screen | "
+            "--bench-screen | --strict-replay | "
+            "--bench-canopy HEAD.spv PAK | "
+            "--bench-fields HEAD.spv "
+            "sparse|dense|small|island PAK]\n");
         return 64;
     }
     // Unbuffered progress: stderr survives an abort (stdout block-buffers
@@ -1297,8 +1304,8 @@ int main(int argc, char** argv) {
     GpuHost host{window, &rm, &swap, &rg};
     std::fprintf(stderr, "[place-gpu] stage: host up\n");
 
-    if (motion || motionBench || screen)
-        return TestParticleMotionGpu(rm, rg, swap, motionBench, screen);
+    if (motion || motionBench || screen || packed)
+        return TestParticleMotionGpu(rm, rg, swap, motionBench, screen, packed);
     if (canopyBench) {
         Check(BenchmarkCanopy(host, argv[2], argv[3]), "gpu.canopy-benchmark");
         return g_failures ? 1 : 0;

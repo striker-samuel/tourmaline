@@ -138,6 +138,9 @@
 namespace tour {
 struct PlacementWorldRuntime;
 class EffectEmitters;
+namespace motion {
+class EffectPlayer;
+}
 struct PlacementDrawPrograms;
 class BakedPlacementRuntime;
 struct DdgiBakeFingerprintCache;
@@ -3781,6 +3784,8 @@ class WorldRenderer : public IRenderer {
     void SetExternalMeshParticleEmitters(std::vector<smvk::MeshParticleEmitterGpu> rows) {
         m_externalMeshParticleEmitters = std::move(rows);
     }
+    // Lazy world/view playback. Call between frames on the graphics owner.
+    motion::EffectPlayer& Effects();
     // Explicit GPU simulation tick, independent of rendering. Between
     // frames on the graphics owner thread; dt is not clamped.
     [[nodiscard]] bool SubmitParticleStep(float dt, uint32_t tick, const glm::vec3& camera);
@@ -4111,6 +4116,8 @@ class WorldRenderer : public IRenderer {
     bool m_particlesEnabled = true;
     ParticleDemo m_particleDemo{};
     std::unique_ptr<EffectEmitters> m_effectEmitters;
+    std::unique_ptr<motion::EffectPlayer> m_effectPlayer;
+    bool UsesTerrainSpritePass() const;
     std::vector<smvk::ParticleEmitterGpu> m_externalParticleEmitters;
     std::vector<smvk::MeshParticleEmitterGpu> m_externalMeshParticleEmitters;
     tour::PlacementDrawPrograms m_meshParticleDraw;

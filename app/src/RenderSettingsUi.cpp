@@ -10,6 +10,7 @@
 #include <Engine/ImGui/lod_strip.h>
 #include <Engine/ImGui/world_map_zones.h>
 #include <Engine/ImGui/world_palette_controls.h>
+#include <Engine/Particles/effect_player.h>
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/RendererLimits.h>
 #include <Engine/Renderer/WorldRenderer.h>
@@ -1306,6 +1307,47 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     ImGui::SameLine();
                     ImGui::TextDisabled(ParticlesActive() ? "(active)" : "(off)");
                     ImGui::SliderFloat("Gravity Y (m/s^2)", &m_particleDemo.gravityY, -20.0f, 5.0f);
+                    if (m_effectPlayer && ImGui::TreeNode("Authored effects")) {
+                        auto& pool = m_effectPlayer->slots();
+                        ImGui::Text("Mesh slots   %u reserved + %u continuous / %u",
+                                    pool.reserved,
+                                    pool.continuous,
+                                    pool.limit);
+                        for (auto& [id, fx] : m_effectPlayer->instances()) {
+                            ImGui::Text("#%u.%u   rev %llx   %u sprite / %u mesh rows",
+                                        id,
+                                        fx.generation,
+                                        (unsigned long long)fx.revision,
+                                        fx.sprites,
+                                        fx.meshes);
+                            if (!fx.warning.empty())
+                                ImGui::TextWrapped("%s", fx.warning.c_str());
+                            for (auto& [sink, r] : fx.sinks) {
+                                ImGui::TextDisabled("Sink %u   key %llx   %u / %u   %.1f KiB",
+                                                    sink,
+                                                    (unsigned long long)r.key,
+                                                    r.counts.granted,
+                                                    r.counts.requested,
+                                                    double(r.bytes) / 1024);
+                                if (r.hasMeasurement)
+                                    ImGui::TextDisabled("GPU %u granted   %u dropped   %u expired  "
+                                                        " %llu frames ago",
+                                                        r.measured.granted,
+                                                        r.measured.dropped,
+                                                        r.measured.expired,
+                                                        (unsigned long long)r.measurementAge);
+                                if (!r.warning.empty())
+                                    ImGui::TextWrapped("%s", r.warning.c_str());
+                            }
+                        }
+                        auto& frame = m_effectPlayer->screen();
+                        constexpr const char* phases[] = {"Idle", "Pending", "Active", "Retiring"};
+                        ImGui::Text("Shards   %s   %u pieces   %.2f MiB",
+                                    phases[size_t(frame.phase())],
+                                    frame.stats().pieces,
+                                    double(frame.stats().bytes) / 1048576);
+                        ImGui::TreePop();
+                    }
                     const int emitterCount = (int)m_particleDemo.emitters.size();
                     if (emitterCount > 0) {
                         m_particleDemo.selected =
