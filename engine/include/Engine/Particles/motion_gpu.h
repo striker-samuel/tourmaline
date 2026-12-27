@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <Engine/Particles/motion_asset.h>
+#include <Engine/Rendergraph/meshparticles.h>
+#include <functional>
+#include <memory>
+
+namespace tour::motion {
+struct Counters {
+    uint32_t requested{}, granted{}, expired{}, dropped{};
+};
+struct Budget {
+    uint32_t limit = maxSlots;
+    uint32_t legacy{}, reserved{};
+    uint32_t available() const {
+        return limit - std::min(uint64_t(limit), uint64_t(legacy) + reserved);
+    }
+};
+struct Sample {
+    glm::mat4 model{1};
+    uint64_t topology{};
+    bool release{};
+};
+using PoseProvider = std::function<Sample(uint32_t ageTicks)>;
+struct Stats {
+    Counters counts;
+    uint64_t frame{}, key{};
+    size_t bytes{};
+    bool expired{}, released{};
+    std::string warning;
+};
+
+// A separately reserved burst per active owner/sink. No legacy row or
+// compute work until the host explicitly installs a compiled binding.
+// Release with the graph and world budget alive, outside pass recording.
+class Burst {
+  public:
+    Burst();
+    ~Burst();
+    Burst(const Burst&) = delete;
+    Burst& operator=(const Burst&) = delete;
+    bool create(smvk::ResourceManager&,
+                smvk::RenderGraph&,
+                uint32_t flights,
+                const Binding&,
+                Budget&,
+                bool strict = false);
+    void destroy(smvk::RenderGraph&, Budget&);
+    bool trigger(const Event&);
+    // Restart at a new generation with the same immutable resources.
+    // A parameter-only edit never re-creates shader modules or descriptors.
+    bool retune(const Plan&, glm::vec4 color, float size, const Event&);
+    // Record once per presentation, including catch-up. The provider
+    // returns the simulation pose, independent of visibility or camera LOD.
+    bool prepare(smvk::ResourceManager&,
+                 smvk::RenderGraph&,
+                 uint32_t flight,
+                 uint64_t tick,
+                 const glm::mat4& viewProjection,
+                 const PoseProvider& source = {});
+    void draw(smvk::RenderGraph&, smvk::RenderPass&, bool depth = true);
+    const Stats& stats() const {
+        return report;
+    }
+    // For test and diagnostic readback only. No synchronous runtime reads.
+    const smvk::MeshParticles* mesh() const;
+    smvk::BufferHandle identities() const;
+    smvk::BufferHandle counters() const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> gpu;
+    Stats report;
+};
+} // namespace tour::motion

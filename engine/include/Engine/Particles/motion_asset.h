@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <Engine/Particles/motion_program.h>
+
+namespace tour::motion {
+struct alignas(16) PieceVertex {
+    glm::vec4 position{}, normal{};
+};
+static_assert(sizeof(PieceVertex) == 32);
+// The same immutable data is consumed by editor preview and playback.
+// A custom provider may supply a different mesh or simulation surface.
+struct Binding {
+    Plan plan;
+    std::vector<Target> targets;
+    Surface source;
+    std::vector<PieceVertex> vertices;
+    std::vector<uint32_t> indices;
+    glm::vec4 color{0.78f, 0.31f, 0.15f, 0};
+    float size = 1;
+    std::string validate() const;
+};
+Binding fixture(const Plan&);
+glm::mat4 panelPose(uint32_t tick);
+} // namespace tour::motion
