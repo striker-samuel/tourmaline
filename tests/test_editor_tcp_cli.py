@@ -39,6 +39,10 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),
             ("brush 3 fit 0", "v2 brush 3 fit 0.0"),
             ("brush 3 layer density", "v2 brush 3 layer density"),
+            ("brush 3 inputs", "v2 brush 3 inputs"),
+            ("brush 3 pick -415 -8801", "v2 brush 3 pick -415.0 -8801.0"),
+            ("brush 3 weights .7 0 1", "v2 brush 3 weights 0.7 0.0 1.0"),
+            ("brush 3 targets .1 .8", "v2 brush 3 targets 0.1 0.8"),
             ("brush 3 rows 2", "v2 brush 3 rows 2"),
             ("brush 3 rows 1 4 .75", "v2 brush 3 rows 1 4 0.75"),
             ("paint 3 --type smooth 1 2 3 4", "v2 paint 3 smooth 1.0 2.0 3.0 4.0"),
@@ -65,7 +69,9 @@ class EditorClientTests(unittest.TestCase):
 
     def test_invalid_rows(self):
         for args in ("rows 0 1", "rows 0 -1 .25", "rows hi", "rows 0 1 nan",
-                     "rows -1", "rows 0 1 1.01", "layer density 0 1"):
+                     "rows -1", "rows 0 1 1.01", "layer density 0 1",
+                     "inputs 1", "pick 0", "pick nan 2", "targets 1 1.1", "targets 0 1 0",
+                     "weights 0 0 0", "weights .2 -1 .2", "weights 1 1", "weights .1 nan 0"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

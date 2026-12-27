@@ -651,6 +651,7 @@ void Document::exchange(Edit& change) {
 
 void Document::finish() {
     anchor.reset();
+    finishedTiles = pending.size();
     if (pending.empty())
         return;
     future.clear();
@@ -671,6 +672,7 @@ void Document::finish() {
 
 void Document::cancel() {
     anchor.reset();
+    finishedTiles = 0;
     exchange(pending);
     pending.clear();
 }

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Query or control a running, explicitly enabled Tourmaline Editor over loopback."""
 import argparse
+import math
 import os
 import re
 import socket
@@ -65,9 +66,11 @@ def main():
             cmd.add_argument("index", type=int)
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
-                             "layer", "flow", "hardness", "target", "rows"))
+                             "layer", "flow", "hardness", "target", "rows", "inputs",
+                             "pick", "weights", "targets"))
             cmd.add_argument("value", nargs="?")
-            cmd.add_argument("blend", nargs="*", help="rows accepts a second row and its weight")
+            cmd.add_argument("extra", nargs="*", help="rows FIRST [SECOND BLEND], pick X Z, "
+                             "weights ECOTOPE DENSITY COVERAGE or targets DENSITY COVERAGE")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
@@ -84,20 +87,36 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
-    if args.command == "brush" and (args.mode is None) != (args.value is None):
-        parser.error("brush takes either no settings or one setting and its value")
+    if args.command == "brush":
+        if (args.mode in (None, "inputs")) != (args.value is None):
+            parser.error("brush and brush inputs take no values, other settings require values")
     if args.command == "brush" and args.value is not None:
-        if args.blend and (args.mode != "rows" or len(args.blend) != 2):
-            parser.error("brush rows takes FIRST or FIRST SECOND WEIGHT")
-        if args.mode == "rows":
+        if args.mode in ("pick", "weights", "targets"):
+            count = 3 if args.mode == "weights" else 2
+            try:
+                values = [float(v) for v in [args.value, *args.extra]]
+            except ValueError:
+                parser.error(f"brush {args.mode} requires numeric values")
+            if len(values) != count or not all(map(math.isfinite, values)):
+                parser.error(f"brush {args.mode} requires {count} finite values")
+            if args.mode != "pick" and not all(0 <= v <= 1 for v in values):
+                parser.error("each weight or target must be in [0,1]")
+            if args.mode == "weights" and not any(values):
+                parser.error("at least one weight must be nonzero")
+            args.value, *args.extra = values
+        elif args.mode == "rows":
+            if len(args.extra) not in (0, 2):
+                parser.error("brush rows takes FIRST or FIRST SECOND WEIGHT")
             try:
                 args.value = int(args.value)
-                if args.blend:
-                    args.blend = [int(args.blend[0]), float(args.blend[1])]
+                if args.extra:
+                    args.extra = [int(args.extra[0]), float(args.extra[1])]
             except ValueError:
                 parser.error("brush rows requires integer row indices and a numeric weight")
-            if args.value < 0 or (args.blend and (args.blend[0] < 0 or not 0 <= args.blend[1] <= 1)):
+            if args.value < 0 or (args.extra and (args.extra[0] < 0 or not 0 <= args.extra[1] <= 1)):
                 parser.error("indices must be nonnegative and weight must be in [0,1]")
+        elif args.extra:
+            parser.error(f"brush {args.mode} requires one value")
         elif args.mode == "layer":
             if args.value not in ("ecotope", "density", "coverage"):
                 parser.error("layer must be ecotope, density or coverage")
@@ -121,7 +140,7 @@ def main():
                     fields.append(args.mode)
                 if args.command == "brush" and args.value is not None:
                     fields.append(str(args.value))
-                    fields.extend(map(str, args.blend))
+                    fields.extend(map(str, args.extra))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
                 if args.command == "asset":

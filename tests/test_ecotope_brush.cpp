@@ -198,10 +198,17 @@ void panelGesture(const fs::path& dir) {
     check(panel.undo() && bound->sample(contact) == painted && panel.undo() &&
               bound->sample(contact) == original && !panel.dirty(),
           "independent channel edits roll back in order");
+    // No intermediate draw of the map or the inspector to reset input.
+    panel.paint(contact, 1, 1, false);
+    panel.finishViewport(false);
+    check(bound->sample(contact).a == 191 && panel.undo() && !panel.dirty(),
+          "next viewport contact after idle map undo is not swallowed");
     panel.paintOnly(0);
     tip.mode = Mode::Smooth;
-    panel.sampleOnClick = true;
-    check(panel.selectRows(1, 2, .25f) && tip.mode == Mode::Paint && !panel.sampleOnClick,
+    panel.togglePick();
+    check(panel.cancel() && !panel.pickingSample(), "escape disarms eyedropper");
+    panel.togglePick();
+    check(panel.selectRows(1, 2, .25f) && tip.mode == Mode::Paint && !panel.pickingSample(),
           "choosing a blend exits picking and smoothing");
     check(!panel.selectRows(2, 3, 0) && !panel.selectRows(-1) && !panel.selectRows(1, 2, 1.2f),
           "reject invalid ecotope rows before changing the active blend");
@@ -209,6 +216,19 @@ void panelGesture(const fs::path& dir) {
     check(!panel.selectRows(0), "cannot switch rows during a stroke");
     panel.finishViewport(false);
     const auto rows = bound->painted(contact);
+    panel.setWeights(.5f, .75f, 0);
+    panel.setTargets(.9f, .25f);
+    check(!panel.pick({-10000, 0}) && tip.channels.densityTarget == .9f,
+          "outside pick leaves the active brush intact");
+    panel.togglePick();
+    panel.paint(contact, 1, 1, false);
+    panel.paint(contact + glm::vec2(60, 0), 1, 1, false);
+    panel.finishViewport(false);
+    check(!panel.pickingSample() && bound->lastStrokeTiles() == 0 && tip.channels.picked == rows &&
+              tip.channels.densityTarget == original.g / 255.f &&
+              tip.channels.coverageTarget == original.a / 255.f && tip.channels.ecotope == .5f &&
+              tip.channels.density == .75f && tip.channels.coverage == 0,
+          "one-shot picker changes targets, preserves locks and suppresses trailing contacts");
     check(rows.index[0] == 1 && rows.weight[0] == 191 && rows.index[1] == 2 &&
               rows.weight[1] == 64 && panel.undo() && bound->sample(contact) == original,
           "selected ecotope rows paint normalized weights and undo");
@@ -378,6 +398,7 @@ void wideBrush(const fs::path& dir) {
     check(painted != original && wide.changed.size() == 4, "wide stroke crosses all seams");
     wide.doc.finish();
     reference.doc.finish();
+    check(wide.doc.lastStrokeTiles() == 4, "stroke counts unique tiles");
     wide.doc.undo();
     reference.doc.undo();
     compare();
@@ -391,6 +412,25 @@ void wideBrush(const fs::path& dir) {
     wide.doc.cancel();
     wide.publish();
     check(wide.masks == painted && wide.doc.dirtyCount() == 4, "wide smooth cancel exact");
+
+    // A new stroke on a dirty tile still needs an undo. A subsequent
+    // stroke entirely excluded by a filter must not claim that edit.
+    Brush dab;
+    dab.channels.useRows(0);
+    dab.radius = 45.f;
+    wide.doc.stroke({-120, -120}, dab);
+    wide.doc.finish();
+    check(wide.doc.lastStrokeTiles() == 1 && wide.doc.dirtyCount() == 4,
+          "an already dirty tile can receive another edit");
+    dab.filterHeight = true;
+    dab.low = dab.high = 1.e8f;
+    wide.doc.stroke({-120, -120}, dab);
+    wide.doc.finish();
+    check(wide.doc.lastStrokeTiles() == 0 && wide.doc.dirtyCount() == 4,
+          "filtered stroke did not commit or repeat a stale count");
+    wide.doc.undo();
+    compare();
+    check(wide.masks == painted, "only one undo was necessary");
 
     // A reference with a permissive height filter evaluates one dab at a
     // time. Check every source pixel, paint tuple, packed tile and revision
@@ -448,7 +488,7 @@ void restoreSource(const fs::path& dir) {
     // Source paint may be in authored order rather than sorted by weight.
     EcotopeTable table;
     table.rows = {{"Base", 0, 0}, {"Copper", 240, 0}, {"Cedar", 0, 185}};
-    const EcotopeMix authored{{1, 2, 0, 0}, {25, 75, 0, 0}};
+    const EcotopeMix authored{{1, 0, 2, 0}, {25, 0, 75, 0}};
     const EcotopeTable::Tile tile(256 * 256, authored);
     const auto data = table.Encode(2, 256, [&](unsigned) -> const auto& { return tile; });
     std::ofstream(dir / EcotopeTable::File, std::ios::binary)

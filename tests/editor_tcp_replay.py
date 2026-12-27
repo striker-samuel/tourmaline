@@ -55,8 +55,12 @@ def verify(client, token, counts, contacts, args):
             reply = expect(f"{method} {scene} {points}")
             after = reply[field]
             changed = expect(probe)
-            if tool == "sculpt":
+            if tool == "scatter":
+                assert int(reply["changed"]) == int(after) - int(before), reply
+            else:
+                # The disposable scene starts with no height or mask edits.
                 assert reply["changed"] == after, reply
+            if tool == "sculpt":
                 assert changed["height"] != original["height"], (original, changed)
                 if method == "stroke":
                     assert math.isclose(float(changed["height"]), float(ui_value), rel_tol=1e-7)
@@ -198,8 +202,11 @@ def verify(client, token, counts, contacts, args):
             assert client.request(f"v2 {brush} rows 1") == "v2 error wrong_channel"
             expect(f"{brush} layer ecotope")
             blended = expect(f"{brush} rows 1 0 .5", row=1, second=0, blend=0.5)
-            expect(f"paint {scene} dab {x} {z}")
+            first = expect(f"paint {scene} dab {x} {z}")
+            assert int(first["changed"]) == int(first["masks"]) > 0
             painted = expect(probe, mix="0:128,1:127")
+            expect(f"paint {scene} dab {x} {z}", changed=0, masks=first["masks"])
+            assert expect(probe) == painted
             assert painted != original
             edge = f"terrain {scene} {x + float(blended['radius'])} {z}"
             border = expect(edge)
@@ -209,12 +216,42 @@ def verify(client, token, counts, contacts, args):
             assert smooth != border and expect(brush) == blended
             expect(f"undo {scene} channels")
             assert expect(edge) == border and expect(probe) == painted
-            expect(f"paint {scene} erase {point}")
+            erased = expect(f"paint {scene} erase {point}", masks=first["masks"])
+            assert int(erased["changed"]) > 0
             assert expect(probe) == original and expect(brush) == blended
             expect(f"undo {scene} channels")
             assert expect(probe) == painted
             expect(f"undo {scene} channels")
             assert expect(probe) == original
+            assert expect(f"{brush} rows 0") == before_rows
+            baseline = expect(f"{brush} inputs", weights="1,0,0", sampled="none")
+            for invalid in ("pick -1e20 0", "weights 0 0 0", "targets .2 1.1"):
+                error = "outside_map" if invalid.startswith("pick") else "bad_request"
+                assert client.request(f"v2 {brush} {invalid}") == f"v2 error {error}"
+                assert expect(f"{brush} inputs") == baseline
+            expect(f"{brush} weights .5 1 0", weights="0.5,1,0")
+            picked = expect(f"{brush} pick {x} {z}", sampled=original["mix"], weights="0.5,1,0")
+            assert expect(f"{brush} inputs") == picked
+            rgba = list(map(int, original["rgba"].split(",")))
+            assert [round(float(v) * 255) for v in picked["targets"].split(",")] == [rgba[1], rgba[3]]
+            expect(brush, row="sampled" if original["mix"] != "none" else "foundation", layer="mix")
+            expect("state", masks=0)
+            expect(f"{brush} targets .8 .75", targets="0.8,0.75")
+            dest = f"{x + 2 * float(blended['radius'])} {z}"
+            check_dest = f"terrain {scene} {dest}"
+            prior = expect(check_dest)
+            result = expect(f"paint {scene} dab {dest}")
+            assert int(result["changed"]) == int(result["masks"]) > 0
+            weighted = expect(check_dest)
+            value = weighted["rgba"].split(",")
+            assert value[1] == "204" and value[3] == prior["rgba"].split(",")[3]
+            for verb, sample in (("undo", prior), ("redo", weighted), ("undo", prior)):
+                expect(f"{verb} {scene} channels")
+                assert expect(check_dest) == sample
+            for name, sample in (("picked", original), ("destination", prior), ("weighted", weighted)):
+                print("Inputs", name, sample["rgba"], sample["mix"], flush=True)
+            expect(f"{brush} targets " + baseline["targets"].replace(",", " "))
+            expect(f"{brush} weights 1 0 0")
             assert expect(f"{brush} rows 0") == before_rows
             for name, result in (("blended", painted), ("edge", border), ("smooth", smooth),
                                  ("restore", original)):

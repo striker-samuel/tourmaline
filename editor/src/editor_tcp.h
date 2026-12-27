@@ -63,7 +63,11 @@ enum class BrushSetting {
     Flow,
     Hardness,
     Target,
-    Rows
+    Rows,
+    Inputs,
+    Weights,
+    Targets,
+    Pick
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -115,6 +119,11 @@ struct ChannelInfo {
     int firstRow = -1, secondRow = -1;
     float blend = 0;
     bool picked = false;
+};
+struct ChannelInputs {
+    Triple weights, foundation;
+    float densityTarget, coverageTarget;
+    std::array<uint8_t, 4> index{}, weight{};
 };
 struct ScatterInfo {
     int x, z;
@@ -198,6 +207,7 @@ struct Result {
     std::variant<std::monostate,
                  BrushInfo,
                  ChannelInfo,
+                 ChannelInputs,
                  ScatterInfo,
                  TransformInfo,
                  RayInfo,

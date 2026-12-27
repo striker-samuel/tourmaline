@@ -32,6 +32,9 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         return "no_brush";
     if (m_tool == Tool::Channels && !m_ecotopes.bound(m_landscape.directory))
         return "not_ready";
+    // A remote stroke must not consume a locally armed eyedropper.
+    if (m_tool == Tool::Channels && m_ecotopes.pickingSample())
+        return "busy";
     if (m_tool == Tool::Scatter && !m_placement.preview.ok)
         return "not_ready";
     // Explicit brush operations are scoped to this transaction, just as
@@ -118,6 +121,13 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
             return {"invalid_node"};
     }
+    const auto stampCount = [&]() -> size_t {
+        const auto& stamps = m_placement.paintStamps;
+        const auto it = stamps.find(m_placement.active);
+        return it == stamps.end() ? 0 : it->second.size();
+    };
+    const bool stroke = a.verb == Verb::Stroke || a.verb == Verb::Paint;
+    const auto before = stroke && m_tool == Tool::Scatter ? stampCount() : 0;
     switch (a.verb) {
     case Verb::State:
         break;
@@ -203,13 +213,16 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     result.undo = UndoDepth();
     result.redo = RedoDepth();
     result.heights = m_landscape.edited.size();
-    if ((a.verb == Verb::Stroke || a.verb == Verb::Paint) && m_tool == Tool::Sculpt)
+    result.stamps = stampCount();
+    if (stroke && m_tool == Tool::Sculpt)
         result.changed = m_landscape.lastStrokeSamples;
-    if (const auto it = m_placement.paintStamps.find(m_placement.active);
-        it != m_placement.paintStamps.end())
-        result.stamps = it->second.size();
-    if (const auto* doc = m_ecotopes.bound(m_landscape.directory))
+    if (stroke && m_tool == Tool::Scatter)
+        result.changed = result.stamps - before;
+    if (const auto* doc = m_ecotopes.bound(m_landscape.directory)) {
         result.masks = doc->dirtyCount();
+        if (stroke && m_tool == Tool::Channels)
+            result.changed = doc->lastStrokeTiles();
+    }
     result.tourDirty = m_tourDirty;
     return result;
 }

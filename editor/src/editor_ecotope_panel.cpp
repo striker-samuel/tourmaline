@@ -25,6 +25,10 @@ void Panel::deactivate() {
     focus = false;
 }
 bool Panel::cancel() {
+    if (picking) {
+        picking = false;
+        return true;
+    }
     if (!focused() || !doc->drawing())
         return false;
     doc->cancel();
@@ -34,21 +38,23 @@ bool Panel::cancel() {
 bool Panel::undo() {
     if (!focused())
         return false;
+    // Only the remainder of a live gesture needs suppressing. With
+    // the map closed, the next contact may come from a different view.
+    suppress = suppress || doc->drawing();
     doc->undo();
-    suppress = true;
     return true;
 }
 bool Panel::redo() {
     if (!focused())
         return false;
+    suppress = suppress || doc->drawing();
     doc->redo();
-    suppress = true;
     return true;
 }
 bool Panel::save() {
     if (!doc)
         return true;
-    suppress = true;
+    suppress = suppress || doc->drawing();
     try {
         doc->save();
         message = "Source saved. Recook the terrain pak to update the game.";
@@ -63,7 +69,6 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     if (!source || dirty() || loading.valid())
         return false;
     doc = std::move(source);
-    sampleOnClick = false;
     active = true;
     map = {};
     map.ecotopes = true;
@@ -136,7 +141,13 @@ bool Panel::bindScene(const std::filesystem::path& directory) {
     return false;
 }
 
-void Panel::pick(glm::vec2 p) {
+bool Panel::pick(glm::vec2 p) {
+    if (!doc || doc->drawing())
+        return false;
+    const auto origin = doc->origin();
+    const auto limit = origin + doc->meta.worldSize;
+    if (!(p.x >= origin.x && p.y >= origin.y && p.x <= limit.x && p.y <= limit.y))
+        return false;
     const auto sample = doc->sample(p);
     auto& c = brush.channels;
     const float total = float(std::max(255, int(sample.r) + int(sample.b)));
@@ -145,9 +156,11 @@ void Panel::pick(glm::vec2 p) {
     c.meadow = std::max(0.f, 1 - c.heath - c.wetland);
     c.useSample(doc->painted(p));
     c.densityOp = c.coverageOp = "set";
-    c.densityTarget = sample.g / 255.f;
-    c.coverageTarget = sample.a / 255.f;
+    setTargets(sample.g / 255.f, sample.a / 255.f);
     brush.mode = Mode::Paint;
+    map.tool = wm::Tool::Sculpt;
+    picking = suppress = false;
+    return true;
 }
 
 void Panel::paint(glm::vec2 p,
@@ -157,9 +170,8 @@ void Panel::paint(glm::vec2 p,
                   const smvk::terrain::TerrainHField* surface) {
     if (!doc)
         return;
-    if (sampleOnClick) {
+    if (picking) {
         pick(p);
-        sampleOnClick = false;
         suppress = true;
     }
     if (suppress)
@@ -203,12 +215,24 @@ static void DrawChannelOperation(const char* label, std::string& id, const Opera
 void Panel::paintOnly(int layer) {
     if (layer < 0 || layer > 2)
         return;
-    previewMode = layer;
+    setWeights(float(layer == 0), float(layer == 1), float(layer == 2));
+}
+
+void Panel::setWeights(float ecotope, float density, float coverage) {
     auto& c = brush.channels;
-    c.ecotope = float(layer == 0);
-    c.density = float(layer == 1);
-    c.coverage = float(layer == 2);
-    sampleOnClick = picking = false;
+    c.ecotope = ecotope;
+    c.density = density;
+    c.coverage = coverage;
+    const float weights[]{ecotope, density, coverage};
+    if (weights[previewMode] == 0)
+        previewMode = ecotope > 0 ? 0 : density > 0 ? 1 : 2;
+    picking = suppress = false;
+}
+
+void Panel::setTargets(float density, float coverage) {
+    auto& c = brush.channels;
+    c.densityTarget = density;
+    c.coverageTarget = coverage;
 }
 
 void Panel::channelControls(glm::vec2 p) {
@@ -281,11 +305,12 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::Dummy({width, height + 2.f});
     if (!previewMode) {
         const auto mix = doc->painted(p);
-        for (unsigned i = 0; i < 4 && mix.weight[i]; ++i)
-            ImGui::Text("%u  %s  %.0f%%",
-                        unsigned(mix.index[i]),
-                        doc->ecotopes.rows[mix.index[i]].Name(),
-                        mix.weight[i] * (100.f / 255.f));
+        for (unsigned i = 0; i < mix.weight.size(); ++i)
+            if (mix.weight[i])
+                ImGui::Text("%u  %s  %.0f%%",
+                            unsigned(mix.index[i]),
+                            doc->ecotopes.rows[mix.index[i]].Name(),
+                            mix.weight[i] * (100.f / 255.f));
         const float values[] = {float(meadow), float(sample.r), float(sample.b)};
         const char* legend[] = {"Base", "Red", "Blue"};
         const ImVec4 colors[] = {{.50f, .85f, .48f, 1}, {1, .74f, .38f, 1}, {.45f, .79f, 1, 1}};
@@ -300,12 +325,13 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::SetNextItemWidth(-85);
     if (ImGui::Combo("##mode", &op, "Paint\0Smooth\0Restore\0")) {
         brush.mode = Mode(op);
-        sampleOnClick = false;
+        picking = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button(sampleOnClick ? "Picking" : "Pick"))
-        sampleOnClick = !sampleOnClick;
-    ImGui::SetItemTooltip("Sample weights and targets at the next viewport click.");
+    if (ImGui::Button(picking ? "Picking" : "Pick"))
+        togglePick();
+    ImGui::SetItemTooltip(
+        "Sample palette and scalar targets at the next map or viewport click. Esc cancels.");
     ImGui::PushItemWidth(-90.f);
     ImGui::SliderFloat("Radius",
                        &brush.radius,
@@ -373,7 +399,7 @@ bool Panel::selectRows(int first, int second, float blend) {
     map.tool = wm::Tool::Sculpt;
     // A previous map undo may have suppressed the rest of that drag.
     // Selecting a target starts a fresh gesture even with the map closed.
-    suppress = picking = sampleOnClick = false;
+    suppress = picking = false;
     return true;
 }
 
@@ -508,7 +534,6 @@ void Panel::presets() {
                 brush.tip = p.tip;
                 pressureSize = p.pressureRadius;
                 pressureStrength = p.pressureStrength;
-                sampleOnClick = false;
                 brush.radius = std::clamp(p.radius, doc->pitch(), doc->maxBrushRadius());
                 brush.flow = p.strength;
                 brush.spacing = p.spacing;
@@ -529,10 +554,12 @@ void Panel::presets() {
         ImGui::Checkbox("Pressure affects radius", &pressureSize);
         auto& c = brush.channels;
         auto knob = [](const char* name, float& value) {
-            ImGui::SliderFloat(name, &value, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            return ImGui::SliderFloat(name, &value, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
         };
         ImGui::SeparatorText("surface.ecotope");
-        knob("Ecotope weight", c.ecotope);
+        float ecotopeValue = c.ecotope;
+        if (knob("Ecotope weight", ecotopeValue))
+            setWeights(ecotopeValue, c.density, c.coverage);
         if (ImGui::Button("Mix foundation rows")) {
             c.useRows();
         }
@@ -558,12 +585,20 @@ void Panel::presets() {
         }
         ImGui::SeparatorText("placement.density");
         DrawChannelOperation("Density op", c.densityOp, assets::ScalarMasks());
-        knob("Density weight", c.density);
-        knob("Density target", c.densityTarget);
+        float densityValue = c.density;
+        if (knob("Density weight", densityValue))
+            setWeights(c.ecotope, densityValue, c.coverage);
+        float densityTargetValue = c.densityTarget;
+        if (knob("Density target", densityTargetValue))
+            setTargets(densityTargetValue, c.coverageTarget);
         ImGui::SeparatorText("terrain.coverage");
         DrawChannelOperation("Coverage op", c.coverageOp, assets::ScalarMasks());
-        knob("Coverage weight", c.coverage);
-        knob("Solid target", c.coverageTarget);
+        float coverageValue = c.coverage;
+        if (knob("Coverage weight", coverageValue))
+            setWeights(c.ecotope, c.density, coverageValue);
+        float coverageTargetValue = c.coverageTarget;
+        if (knob("Solid target", coverageTargetValue))
+            setTargets(c.densityTarget, coverageTargetValue);
         ImGui::TextWrapped("Zero weight locks a channel. Coverage below 0.5 cuts holes. "
                            "Use full coverage to fill them.");
         ImGui::Separator();
@@ -705,10 +740,8 @@ void Panel::controls() {
         picking = false;
     }
     wm::next("Pick");
-    if (wm::toggle("Pick", picking)) {
-        picking = !picking;
-        map.tool = wm::Tool::Sculpt;
-    }
+    if (wm::toggle("Pick", picking))
+        togglePick();
     wm::hint("Sample the exact mixture. Hold Alt to sample while painting.");
     for (auto mode : {Mode::Smooth, Mode::Restore}) {
         const auto label = mode == Mode::Smooth ? "Smooth" : "Restore";
@@ -917,7 +950,6 @@ bool Panel::draw(glm::vec3& target,
         if (picking || io.KeyAlt) {
             d.finish();
             pick(p);
-            picking = false;
             suppress = true;
         } else {
             if (!d.drawing())

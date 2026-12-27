@@ -90,11 +90,44 @@ live editor slots and can change on structural edits.
 
 Use `brush S layer density`, `brush S layer coverage` or `brush S layer ecotope`
 for **Paint only**. This changes the live weights to isolate the requested
-channel. A weighted brush reports `layer=mix`. Save a preset first if you
-want to restore the mix later. In Paint mode, `brush S target 0.8` sets the
+channel. A weighted brush reports `layer=mix`. Read `brush S inputs` before
+isolating a layer so you can restore its weights. In Paint mode,
+`brush S target 0.8` sets the
 scalar input for the selected density or coverage operation. Ecotope
 palette rows use the controls below. Coverage below 0.5 opens
 holes in the terrain. Use `terrain S X Z` to inspect the resulting bytes.
+
+### Sample and paint several channels
+
+World Map and the viewport share a one-shot **Pick** tool. Click either
+view to sample or press Esc to cancel. Alt-click also samples in World Map.
+Sampling leaves the terrain and history alone. A TCP stroke returns `busy`
+while a local pick is armed.
+
+| Command | Effect |
+| --- | --- |
+| `brush S inputs` | Read the three weights, two targets, foundation weights and any sampled palette rows. |
+| `brush S weights E D C` | Set independent strengths for ecotope, density and coverage. Zero locks a layer. At least one must be positive. |
+| `brush S targets D C` | Set density and coverage targets without changing strengths or operations. |
+| `brush S pick X Z` | Sample the live source document in world metres. Keep strengths and switches for pressure, reset the operations to Blend and Set, then enter Paint mode. |
+
+Weights and targets range from 0 to 1. These commands return the same
+input record. `foundation` lists base, red and blue in order. `sampled`
+lists the picked palette IDs and byte weights or `none`. See `brush S`
+for explicit row choices. A partial palette mix leaves the unspent weight
+for the foundation at the destination.
+
+For example, sample a palette, then copy half its strength and set the
+density target to 80%. Coverage stays locked. Check `changed` before undo.
+
+```sh
+python tools/editor_tcp.py 49321 tool 3 channels
+python tools/editor_tcp.py 49321 brush 3 weights .5 1 0
+python tools/editor_tcp.py 49321 brush 3 pick -415 -8801
+python tools/editor_tcp.py 49321 brush 3 targets .8 .75
+python tools/editor_tcp.py 49321 paint 3 --type dab -336.875 -8801
+python tools/editor_tcp.py 49321 terrain 3 -336.875 -8801
+```
 
 ### Painting ecotope rows
 
@@ -141,11 +174,18 @@ not create undo entries or rewrite the preset. The effective radius uses
 the current operation. A one-stroke rake override can need a larger tip.
 See [grid fitting](editor_brush_interactions.md#sculpt-on-a-coarse-grid).
 
-For scene sculpting, both `stroke` and `paint` report `changed`, the number
-of distinct heights that differ at the end of this gesture. A successful
-contact can return `changed=0` after rounding or masking. **Skip undo in
-that case** or it could revert an earlier edit. The `heights` field counts
-all overrides in the document, including entries edited previously.
+Both `stroke` and `paint` report `changed` for the completed gesture.
+**Skip undo when `changed=0`** or it could revert an earlier edit.
+A contact may succeed without changing anything after rounding or masking.
+
+| Tool | `changed` counts | Document total |
+| --- | --- | --- |
+| Sculpt | Distinct height samples changed | `heights` counts overrides |
+| Scatter | Stamps added, including eraser stamps | `stamps` counts stamps on the active graph |
+| Channels | Distinct tiles in this undo entry | `masks` counts dirty tiles |
+
+A second edit to a dirty tile can return `changed=1` while `masks`
+stays the same.
 
 | v2 command | Behavior |
 | --- | --- |

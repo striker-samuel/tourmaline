@@ -118,6 +118,11 @@ class Document {
         return anchor.has_value() || !pending.empty();
     }
     size_t dirtyCount() const;
+    // Number of tiles in the most recent finish(), independent of how
+    // many of those tiles were already dirty when this gesture began.
+    size_t lastStrokeTiles() const {
+        return finishedTiles;
+    }
     uint64_t previewRevision() const {
         return serial;
     }
@@ -165,6 +170,7 @@ class Document {
     std::vector<Source> tiles;
     std::deque<Edit> past, future;
     Edit pending;
+    size_t finishedTiles = 0;
     std::optional<glm::vec2> anchor;
     editor::brush::MaskProgram program;
     float toNext = 0;

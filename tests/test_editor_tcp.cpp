@@ -87,6 +87,11 @@ void protocol() {
     const auto rows = action("v2 brush 7 rows 1 4 .75").action;
     assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
            rows->secondRow == 4 && rows->points[0] == .75f);
+    assert(action("v2 brush 7 inputs").action->setting == BrushSetting::Inputs);
+    const auto pick = action("v2 brush 7 pick -415 -8801").action;
+    assert(pick && pick->setting == BrushSetting::Pick && pick->points[1] == -8801.f);
+    assert(action("v2 brush 7 weights .5 1 0").action->setting == BrushSetting::Weights);
+    assert(action("v2 brush 7 targets 0 .25").action->points[1] == .25f);
     assert(action("v2 brush 7 target .6").action->setting == BrushSetting::Target);
     assert(action("v2 brush 7 flow 1").action->setting == BrushSetting::Flow);
     assert(action("v2 brush 7 hardness 0").action->setting == BrushSetting::Hardness);
@@ -121,6 +126,15 @@ void protocol() {
                          "v2 brush 7 radius 40001",
                          "v2 brush 7 radius 0",
                          "v2 brush 7 layer mix",
+                         "v2 brush 7 inputs 0",
+                         "v2 brush 7 pick 1",
+                         "v2 brush 7 pick 0 nan",
+                         "v2 brush 7 weights 0 0 0",
+                         "v2 brush 7 weights 1.1 0 0",
+                         "v2 brush 7 weights 0 1",
+                         "v2 brush 7 targets 0 0 0",
+                         "v2 brush 7 targets 0 -.5",
+                         "v2 brush 7 rows",
                          "v2 brush 7 rows 1.5",
                          "v2 brush 7 rows -1",
                          "v2 brush 7 rows 2 3",
@@ -194,6 +208,9 @@ void queries() {
                                "hardness=0.5 spacing=0.25 pitch=2 max_radius=512 target=0\n"));
     r.data = ChannelInfo{Channel::Ecotope, 10, 1, .5f, .25f, 2, 512, {}, "paint", 1, 4, .75f};
     assert(format(r).ends_with(" row=1 second=4 blend=0.75\n"));
+    r.data = ChannelInputs{{.5f, 0, 1}, {1, 0, 0}, .25f, .75f, {2, 1, 0, 4}, {127, 0, 1, 8}};
+    assert(format(r).ends_with(
+        " weights=0.5,0,1 targets=0.25,0.75 foundation=1,0,0 sampled=2:127,0:1,4:8\n"));
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, true};

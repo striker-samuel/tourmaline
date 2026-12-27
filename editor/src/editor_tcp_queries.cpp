@@ -86,6 +86,27 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                                   : nullptr;
         };
         switch (a.setting) {
+        case BrushSetting::Inputs:
+        case BrushSetting::Weights:
+        case BrushSetting::Targets:
+        case BrushSetting::Pick: {
+            if (a.setting == BrushSetting::Weights)
+                m_ecotopes.setWeights(p[0], p[1], p[2]);
+            else if (a.setting == BrushSetting::Targets)
+                m_ecotopes.setTargets(p[0], p[1]);
+            else if (a.setting == BrushSetting::Pick && !m_ecotopes.pick({p[0], p[1]}))
+                return {"outside_map"};
+            auto& info = result.data.emplace<tcp::ChannelInputs>();
+            info.weights = {c.ecotope, c.density, c.coverage};
+            info.foundation = {c.meadow, c.heath, c.wetland};
+            info.densityTarget = c.densityTarget;
+            info.coverageTarget = c.coverageTarget;
+            if (c.picked) {
+                info.index = c.picked->index;
+                info.weight = c.picked->weight;
+            }
+            return result;
+        }
         case BrushSetting::Current:
             break;
         case BrushSetting::Radius:

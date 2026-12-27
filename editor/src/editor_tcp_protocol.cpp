@@ -44,7 +44,7 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
-constexpr std::array<Text, 10> settings{"current",
+constexpr std::array<Text, 14> settings{"current",
                                         "radius",
                                         "strength",
                                         "spacing",
@@ -53,7 +53,11 @@ constexpr std::array<Text, 10> settings{"current",
                                         "flow",
                                         "hardness",
                                         "target",
-                                        "rows"};
+                                        "rows",
+                                        "inputs",
+                                        "weights",
+                                        "targets",
+                                        "pick"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -138,12 +142,33 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Tool;
         if (!choice(args[2], tools, a.tool) || a.tool == Tool::Other)
             return {bad, {}};
-    } else if (cmd == "brush" && (n == 2 || n == 4 || n == 6)) {
+    } else if (cmd == "brush" && n >= 2 && n <= 6) {
         a.verb = Verb::Brush;
         if (n > 2) {
             if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
                 return {bad, {}};
+            if (a.setting == BrushSetting::Inputs) {
+                if (n != 3)
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Pick || a.setting == BrushSetting::Weights ||
+                a.setting == BrushSetting::Targets) {
+                const auto count = a.setting == BrushSetting::Weights ? 3 : 2;
+                if (!coords(3, count))
+                    return {bad, {}};
+                if (a.setting != BrushSetting::Pick) {
+                    for (int i = 0; i < count; ++i)
+                        if (a.points[i] < 0 || a.points[i] > 1)
+                            return {bad, {}};
+                    if (count == 3 && a.points[0] + a.points[1] + a.points[2] == 0)
+                        return {bad, {}};
+                }
+                return {{}, a};
+            }
             if (a.setting == BrushSetting::Rows) {
+                if (n != 4 && n != 6)
+                    return {bad, {}};
                 if (!number(args[3], a.firstRow) || a.firstRow < 0)
                     return {bad, {}};
                 if (n == 6 && (!number(args[4], a.secondRow) || a.secondRow < 0 || !coords(5, 1) ||
@@ -269,6 +294,17 @@ std::string decimal(float x) {
 std::string vec(Triple t) {
     return decimal(t[0]) + "," + decimal(t[1]) + "," + decimal(t[2]);
 }
+std::string rowMix(const std::array<uint8_t, 4>& index, const std::array<uint8_t, 4>& weight) {
+    std::string line;
+    for (size_t i = 0; i < weight.size(); ++i) {
+        if (!weight[i])
+            continue;
+        if (!line.empty())
+            line += ",";
+        line += std::to_string(index[i]) + ":" + std::to_string(weight[i]);
+    }
+    return line.empty() ? "none" : line;
+}
 std::string surface(Hit h) {
     if (h.surface == Surface::Miss)
         return "miss";
@@ -316,6 +352,10 @@ std::string format(const Result& r) {
         }
         return line + "\n";
     }
+    if (auto* c = std::get_if<ChannelInputs>(&r.data))
+        return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
+               "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
+               " sampled=" + rowMix(c->index, c->weight) + "\n";
     if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
         auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
         if (s->outsidePreview)
@@ -352,17 +392,7 @@ std::string format(const Result& r) {
         for (size_t i = 0; i < t->packed.size(); ++i)
             line += (i ? "," : "") + std::to_string(t->packed[i]);
         line += " rows=" + std::to_string(t->rows) + " mix=";
-        bool empty = true;
-        for (size_t i = 0; i < t->weight.size(); ++i) {
-            if (!t->weight[i])
-                continue;
-            if (!empty)
-                line += ",";
-            line += std::to_string(t->index[i]) + ":" + std::to_string(t->weight[i]);
-            empty = false;
-        }
-        if (empty)
-            line += "none";
+        line += rowMix(t->index, t->weight);
         return line + "\n";
     }
     if (auto* e = std::get_if<EcotopeInfo>(&r.data)) {

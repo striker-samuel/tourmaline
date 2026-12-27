@@ -44,7 +44,17 @@ class Panel {
                bool restore,
                const smvk::terrain::TerrainHField* surface = nullptr);
     bool pressureSize = true, pressureStrength = true;
-    bool sampleOnClick = false;
+    // A one-shot picker shared by the World Map and the viewport.
+    bool pickingSample() const {
+        return picking;
+    }
+    void togglePick() {
+        picking = !picking;
+        map.tool = tour::worldmap::Tool::Sculpt;
+    }
+    bool pick(glm::vec2 p);
+    void setWeights(float ecotope, float density, float coverage);
+    void setTargets(float density, float coverage);
     bool showOverlay = true;
     int previewChannel() const {
         return previewMode;
@@ -77,7 +87,6 @@ class Panel {
     void controls();
     void open();
     void poll();
-    void pick(glm::vec2 p);
     std::filesystem::path requested;
     int previewMode = 0;
 };
