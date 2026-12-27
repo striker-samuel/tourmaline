@@ -645,7 +645,7 @@ bool Client::canRead() const {
 }
 bool Client::ready() const {
     return !ticket && output.size() - (end - offset) >= maxReply &&
-           (used > maxLine || std::memchr(input.data(), '\n', used));
+           std::memchr(input.data(), '\n', used);
 }
 void Client::sent(size_t bytes, Time now) {
     offset += bytes;
@@ -676,7 +676,11 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
     while (used) {
         const auto* lf = static_cast<const char*>(std::memchr(input.data(), '\n', used));
         const size_t count = lf ? size_t(lf - input.data()) : used;
-        if (count > maxLine)
+        // Long gestures are allowed only after authentication. Check the
+        // prefix of this line, even for partial reads or pipelined input.
+        const Text line(input.data(), count);
+        if (count > maxLine && (count > maxBrushLine || !authorized ||
+                                !(line.starts_with("v2 paint ") || line.starts_with("v2 stroke "))))
             return false;
         if (!lf) {
             if (!partial)
@@ -687,7 +691,6 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
             break;
         --lines;
         partial.reset();
-        const Text line(input.data(), count);
         const auto sample = line.starts_with("v1 editor.status") ? bridge.read() : Sample{};
         const auto request = decode(line, sample, now, token, authorized);
         if (request.action) {

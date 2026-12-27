@@ -134,6 +134,27 @@ def verify(client, token, counts, contacts, args):
                 assert expect(probe) == (original if verb == "undo" else changed)
                 assert [expect(q) for q in checks] == (prior if verb == "undo" else samples)
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
+            if checks:
+                # Replay a full motion queue as one gesture. A bad final
+                # contact must leave both the data and undo history intact.
+                points64 = []
+                for i in range(64):
+                    a, b, _ = map_path[i // 21]
+                    t = (i % 21) / 21
+                    c, d, _ = map_path[min(i // 21 + 1, 3)]
+                    points64.append(f"{a+(c-a)*t:.9g},{b+(d-b)*t:.9g},{1-(i%8)*.1:.1f}")
+                request = f"paint {scene} line path " + " ".join(points64)
+                invalid = "v2 " + request.rsplit(" ", 1)[0] + " 1e30,1e30,1"
+                snapshot = expect("state")
+                assert client.request(invalid) == "v2 error outside_map"
+                assert expect("state") == snapshot and [expect(q) for q in checks] == prior
+                total = expect(request)[field]
+                edited = [expect(q) for q in checks]
+                assert int(total) > int(before) and edited != prior
+                for verb, value in (("undo", before), ("redo", total), ("undo", before)):
+                    expect(f"{verb} {scene}", **{field: value})
+                    assert [expect(q) for q in checks] == (prior if verb == "undo" else edited)
+                print("64 contacts", tool, field, total, "atomic rejection and history OK", flush=True)
 
     # Queries are direct, with no synthetic camera or selection manipulation.
     settings = expect(f"view {scene}", view="matcap")

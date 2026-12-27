@@ -124,7 +124,7 @@ void protocol() {
     assert(action("v2 stroke 1 dab path .1,.2,.3").action->contacts[0].pressure == .3f);
     assert(action("v2 stroke 1 line path .3,.5,1 .7,.6,0").action->contactCount == 2);
     assert(action("v2 paint 1 erase path 0,1,1 0,2,1 0,3,1 0,4,1 0,5,1 0,6,1 0,7,1 0,8,1")
-               .action->contactCount == maxContacts);
+               .action->contactCount == 8);
     assert(action("v2 paint 1 lower -1 -2 5 6").action->stroke == Stroke::Lower);
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
@@ -163,8 +163,12 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
-    assert(!action("v2 paint 2 line path 0,1,1 0,2,1 0,3,1 0,4,1 0,5,1 0,6,1 0,7,1 0,8,1 0,9,1")
-                .action);
+    std::string trail = "v2 paint 2 line path";
+    for (size_t i = 0; i < maxContacts; ++i)
+        trail += " -401.125,-8791.25,0.875";
+    assert(action(trail).action->contactCount == maxContacts);
+    assert(!action(trail + " 0,9,1").action);
+    assert(!action(trail.substr(0, trail.size() - 5) + "1.01").action);
     for (auto invalid : {"v2 view 1 foo",
                          "v2 undo 1 all",
                          "v2 brush 7 radius",
@@ -410,6 +414,38 @@ void framing() {
     assert(feed(c, bridge, "v1 " + std::string(124, 'x') + "\r\n"));
     assert(feed(c, bridge, std::string(128, 'a')));
     assert(!feed(c, bridge, "x"));
+
+    // Only the two authenticated stroke verbs can cross 128 bytes.
+    // A partial line must wait for more data instead of busy polling.
+    std::string path = "v2 stroke 3 line path";
+    for (size_t i = 0; i < maxContacts; ++i)
+        path += " 0.123456,0.654321,0.75";
+    c = {};
+    assert(!feed(c, bridge, path));
+    c = {};
+    assert(feed(c, bridge, "v2 auth " + key + "\n" + path.substr(0, 130)));
+    assert(!c.ready() && c.canRead() && !c.ticket);
+    assert(feed(c, bridge, path.substr(130) + "\r\nv1 ping\n"));
+    assert(c.ticket);
+    auto stroke = bridge.take(start);
+    assert(stroke && stroke->contactCount == maxContacts &&
+           stroke->contacts.back().pressure == .75f);
+    bridge.publish({}, Result{}, start);
+    assert(feed(c, bridge, {}) && !c.ticket);
+    assert(std::string_view(c.output.data(), c.end).ends_with("v1 ok pong\n"));
+    assert(!feed(c, bridge, "v2 asset " + std::string(maxLine, 'x')));
+
+    c = {};
+    assert(feed(c, bridge, "v2 auth " + key + "\n"));
+    std::string full = "v2 paint 3 line path ";
+    full.resize(maxBrushLine, '1');
+    assert(feed(c, bridge, full) && !c.ready() && c.canRead());
+    assert(feed(c, bridge, "\n") && !c.ticket);
+    assert(feed(c, bridge, full));
+    assert(!feed(c, bridge, "x"));
+    c = {};
+    assert(feed(c, bridge, "v2 auth " + key + "\nv2 auth wrong\n"));
+    assert(!feed(c, bridge, path));
     c = {};
     assert(feed(c, bridge, "v1 pi"));
     assert(!c.expired(start + 4999ms) && c.expired(start + 5s));

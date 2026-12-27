@@ -103,9 +103,24 @@ class EditorClientTests(unittest.TestCase):
                 editor_tcp.main()
             start.assert_not_called()
 
+    def test_long_paths(self):
+        self.invoke("paint 3 --path" + " -401.125 -8791.25 .875" * 64,
+                    "v2 paint 3 line path" + " -401.125,-8791.25,0.875" * 64)
+        with patch("socket.create_connection") as connect:
+            sock = connect.return_value
+            sock.makefile.return_value.readline.return_value = b"v2 ok changed=4\n"
+            with editor_tcp.Client(1234) as client:
+                wire = "v2 stroke 3 line path" + " 0.123456,0.234567,1" * 64
+                self.assertEqual(client.request(wire), "v2 ok changed=4")
+                for bad in (wire + "\n", "v2 node " + "1" * 128, "v2 paint " + "1" * 4096):
+                    with self.assertRaises(ValueError):
+                        client.request(bad)
+            sock.sendall.assert_called_once_with(wire.encode("ascii") + b"\n")
+
     def test_bad_paths(self):
         for args in ("0 0 1", "0 0 1 0 0", "0 0 1 .5 .5 -1", "0 0 1 1 0 .1", "0 0 nan 0 0 0",
-                     "--type dab .1 0 1 .1 .1 .2", "0 0 0 " * 9, ".123456789 .987654321 1 " * 7):
+                     "--type dab .1 0 1 .1 .1 .2", "0 0 0 " * 65,
+                     ".00000012345678912345678 .00000012345678912345678 .00000012345678912345678 " * 64):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "stroke", "3", "--path", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

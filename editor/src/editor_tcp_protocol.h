@@ -5,7 +5,7 @@
 #include <mutex>
 
 namespace editor::tcp {
-inline constexpr size_t maxLine = 128, maxReply = 256;
+inline constexpr size_t maxLine = 128, maxBrushLine = 4096, maxReply = 256;
 struct Sample {
     uint64_t number = 0;
     Time time{};
@@ -45,7 +45,7 @@ class Bridge {
 // The receive scratch may span many frames and contain several commands.
 // Offsets also let tests exercise a one-byte send without real sockets.
 struct Client {
-    std::array<char, 1024> input{};
+    std::array<char, maxBrushLine + 1> input{}; // plus the terminating LF
     std::array<char, 4096> output{};
     size_t used = 0, offset = 0, end = 0;
     bool authorized = false;

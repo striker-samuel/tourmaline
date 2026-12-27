@@ -48,8 +48,10 @@ and save-on-exit apply to TCP edits. Use disposable project copies in tests.
 ## Requests
 
 Send one ASCII line with LF or CRLF. Use single spaces. Each connection
-receives ordered replies of at most 256 bytes. An input over 128 bytes
-before LF, counting CR, closes the connection. In v1, only
+receives ordered replies of at most 256 bytes. Requests are limited to
+128 bytes before LF, counting CR. Once authenticated, the client can send
+up to 4096 bytes for one `v2 paint` or `v2 stroke` request. Exceeding the
+applicable limit closes the connection. In v1, only
 `v1 ping` and `v1 editor.status` succeed.
 
 ```text
@@ -182,8 +184,10 @@ python tools/editor_tcp.py 49321 paint 3 --type dab --path -415 -8801 .5
 
 On the wire the second command is
 `v2 paint 3 line path -415,-8801,1 -401,-8791,0.45 -390,-8810,0.8 -375,-8801,0.25`.
-Use one contact for `dab` or two to eight for the other types. The
-128-byte request limit still applies. Pressure ranges from 0 to 1.
+Use one contact for `dab` or 2 to 64 for the other types. Preserve each
+original point when replaying a curved drag or checking exact mask bytes.
+A straight line between the endpoints can round differently. The whole
+gesture must fit in 4096 bytes. Pressure ranges from 0 to 1.
 The active brush applies its pressure toggles for size and strength.
 An enabled axis uses the same 5% minimum as initial stylus contact.
 A regular line or dab without `--path` uses full pressure.
@@ -428,8 +432,9 @@ the document after `stale_scene`. Queued work expires after five seconds.
 A disconnect can lose a reply to an applied edit. Check state before
 deciding whether to repeat it. There is no console or script execution.
 
-One nonblocking worker services up to four clients. Each has 1 KiB of input
-and 4 KiB of output. It processes up to eight lines per client per pass.
+One nonblocking worker services up to four clients. Each has 4097 bytes of
+input space including LF and 4096 bytes of output space. The worker processes
+up to eight lines per client per pass.
 Deadlines are 30 seconds idle, five seconds to finish a partial line
 excluding server pauses, and five seconds without write progress. Shutdown
 joins the worker before editor teardown.
@@ -461,6 +466,9 @@ this also checks a bent path between the given endpoints. Leave room on
 both sides of that segment for a lateral offset of 25% of its length.
 The test rejects a path with an out-of-map middle contact, samples all
 four map positions through undo and redo, and checks a half-pressure dab.
+It then interpolates 64 pressure contacts along the same route, checks that
+an invalid final contact cancels the entire request, and verifies that the
+valid request takes one undo per tool.
 
 Add `--check-pacing` to switch through all four presentation modes,
 verify a fresh Unlit region after each change and restore both settings.

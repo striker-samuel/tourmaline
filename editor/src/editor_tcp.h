@@ -100,7 +100,8 @@ enum class Tool { Select, Sculpt, Scatter, Channels, Other };
 struct PenContact {
     float x{}, y{}, pressure{1.f};
 };
-inline constexpr size_t maxContacts = 8;
+// A complete World Map motion queue fits in one transaction.
+inline constexpr size_t maxContacts = 64;
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;

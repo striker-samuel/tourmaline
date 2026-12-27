@@ -9,6 +9,9 @@ import re
 import socket
 import sys
 
+MAX_CONTACTS = 64
+MAX_BRUSH_LINE = 4096
+
 
 class Client:
     """One local session. An interrupted edit is never automatically retried."""
@@ -27,8 +30,9 @@ class Client:
         self.socket.close()
 
     def request(self, line):
-        if not re.fullmatch(r"[ -~]{1,128}", line):
-            raise ValueError("expected one printable ASCII request of up to 128 bytes")
+        limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
+        if len(line) > limit or not re.fullmatch(r"[ -~]+", line):
+            raise ValueError(f"expected one printable ASCII request of up to {limit} bytes")
         self.socket.sendall(line.encode("ascii") + b"\n")
         data = self.stream.readline(257)
         if len(data) > 256 or not data.endswith(b"\n"):
@@ -81,7 +85,7 @@ def main():
             cmd.add_argument("--type", dest="mode", choices=("line", "dab", "erase", "raise",
                              "lower", "flatten", "smooth", "rake"), default="line")
             cmd.add_argument("--path", action="store_true",
-                             help="supply X Y PRESSURE triples, up to 8 per gesture")
+                             help=f"supply X Y PRESSURE triples, up to {MAX_CONTACTS} per gesture")
             cmd.add_argument("points", type=float, nargs="+",
                              help="start and end in normalized viewport UV or map XZ metres")
         elif name in ("undo", "redo"):
@@ -109,10 +113,10 @@ def main():
     if args.command in ("stroke", "paint"):
         step = 3 if args.path else 2
         count, partial = divmod(len(args.points), step)
-        limit = 8 if args.path else 2
+        limit = MAX_CONTACTS if args.path else 2
         valid_count = count == 1 if args.mode == "dab" else 2 <= count <= limit
         if partial or not valid_count:
-            parser.error("use one point for a dab, two for a line or 2..8 triples with --path")
+            parser.error(f"use one point for a dab, two for a line or 2..{MAX_CONTACTS} triples with --path")
         if not all(map(math.isfinite, args.points)):
             parser.error("expected finite coordinates and pressures")
         if args.command == "stroke" and any(not 0 <= v < 1 for i, v in enumerate(args.points)
@@ -125,8 +129,9 @@ def main():
             args.points = ["path"] + [
                 ",".join(str(v).removesuffix(".0") for v in args.points[i:i+3])
                 for i in range(0, len(args.points), 3)]
-        if len(" ".join(["v2", args.command, str(args.scene), args.mode, *map(str, args.points)])) > 128:
-            parser.error("gesture exceeds 128 bytes, use fewer points or shorter coordinates")
+        gesture = " ".join(["v2", args.command, str(args.scene), args.mode, *map(str, args.points)])
+        if len(gesture) > MAX_BRUSH_LINE:
+            parser.error(f"gesture exceeds {MAX_BRUSH_LINE} bytes, use fewer points or shorter coordinates")
     if args.command == "pacing" and args.mode and (args.limit is None or not 0 <= args.limit <= 1000):
         parser.error("pacing requires both a mode and FPS limit in 0..1000")
     if args.command == "preview" and args.mode == "matcap":
