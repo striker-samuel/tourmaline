@@ -572,20 +572,8 @@ void EditorApp::DrawAssetsPanel() {
         drawNewAssetMenu();
         ImGui::EndPopup();
     }
-    // Registered GUID map (assets.db) for badges + tooltips. The rows
-    // also feed the bake-asset collections below (kept in scope: the
-    // collection branch reads them).
-    std::unordered_map<std::string, std::string> guidByAbs;
-    std::vector<smvk::cache::AssetRecord> assetRows;
-    if (m_assetDb.IsOpen()) {
-        std::string derr;
-        if (m_assetDb.All(assetRows, derr)) {
-            for (const auto& r : assetRows) {
-                const std::string abs = m_assetDb.ResolvePath(r.path);
-                guidByAbs[abs] = r.guid;
-            }
-        }
-    }
+    m_assetIndex.refresh(m_assetDb);
+    const auto& guidByAbs = m_assetIndex.guidByAbs;
     // Entries: directories first, then files, both by name (skip
     // .meta sidecars + dotfiles).
     // FRAME-ARENA STRINGS (the App's pattern — Memory/arena.h): the
@@ -785,10 +773,10 @@ void EditorApp::DrawAssetsPanel() {
             const char* want = (m_assetsFilter == 4)   ? "gi"
                                : (m_assetsFilter == 5) ? "lmcook"
                                                        : "givolume";
-            for (const auto& r : assetRows) {
+            for (const auto& r : m_assetIndex.collections) {
                 if (r.kind != want)
                     continue;
-                const std::string abs = m_assetDb.ResolvePath(r.path);
+                const auto& abs = r.path;
                 if (HideAssetBrowserFile(abs, r.kind))
                     continue;
                 std::error_code fec;

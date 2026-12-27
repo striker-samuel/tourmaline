@@ -767,6 +767,20 @@ bool AssetDatabase::FindNext(const std::string& term, int64_t& cursor, AssetReco
     }
 }
 
+bool AssetDatabase::ChangeToken(uint64_t& token) const {
+    if (!m_impl || !m_impl->db)
+        return false;
+    try {
+        auto& db = *m_impl->db;
+        // SQLite data_version excludes changes by this connection.
+        const auto external = uint32_t(db.execAndGet("PRAGMA data_version").getInt64());
+        token = (uint64_t(external) << 32) | uint32_t(db.getTotalChanges());
+        return true;
+    } catch (const SQLite::Exception&) {
+        return false;
+    }
+}
+
 bool AssetDatabase::All(std::vector<AssetRecord>& out, std::string& err) {
     out.clear();
     if (!m_impl || !m_impl->db) {

@@ -1388,7 +1388,7 @@ add_test(NAME shader_library_tests COMMAND ShaderLibraryTests)
 add_executable(EditorContentServerTests test_editor_content_server.cpp)
 target_include_directories(EditorContentServerTests PRIVATE
     ${CMAKE_SOURCE_DIR}/editor/src)
-target_link_libraries(EditorContentServerTests PRIVATE engine source_import)
+target_link_libraries(EditorContentServerTests PRIVATE engine source_import artifact_cache)
 set_target_properties(EditorContentServerTests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME editor_content_server_tests COMMAND EditorContentServerTests)

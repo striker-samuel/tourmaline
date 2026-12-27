@@ -155,6 +155,9 @@ class AssetDatabase {
     // is gone (kept — a retarget, not a delete). The healing pass for
     // Explorer-side moves/renames.
     bool RescanProject(RescanStats& stats, std::string& err);
+    // Compare on the same open connection only. Includes writes here
+    // and commits through other registry connections. Never persist it.
+    bool ChangeToken(uint64_t& token) const;
     // Full listing (asset browser): every registered row, ordered by
     // stored path. `path` stays the STORED form (project-relative or
     // absolute) — resolve for display/opening via ResolvePath.

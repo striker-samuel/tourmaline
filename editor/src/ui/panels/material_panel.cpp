@@ -607,35 +607,8 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
         }
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::BeginCombo("##value", preview.c_str())) {
-            // The project catalog is needed only while a slot picker is open.
-            struct TexAsset {
-                std::string name;
-                std::string abs;
-                std::string guid;
-            };
-            std::vector<TexAsset> texAssets;
-            if (m_assetDb.IsOpen()) {
-                std::vector<smvk::cache::AssetRecord> rows;
-                std::string derr;
-                if (m_assetDb.All(rows, derr)) {
-                    texAssets.reserve(rows.size());
-                    for (const auto& r : rows) {
-                        if (r.kind != "texture")
-                            continue;
-                        const std::string abs = m_assetDb.ResolvePath(r.path);
-                        if (abs.empty())
-                            continue;
-                        TexAsset t;
-                        t.name = std::filesystem::path(abs).filename().generic_string();
-                        t.abs = abs;
-                        t.guid = r.guid;
-                        texAssets.push_back(std::move(t));
-                    }
-                    std::sort(texAssets.begin(),
-                              texAssets.end(),
-                              [](const TexAsset& a, const TexAsset& b) { return a.name < b.name; });
-                }
-            }
+            m_assetIndex.refresh(m_assetDb);
+            const auto& texAssets = m_assetIndex.textures;
             if (ImGui::Selectable("(none)", *s.slot < 0)) {
                 EditCmd c{};
                 c.verb = EditVerb::SetMatAttr;
@@ -648,7 +621,7 @@ void EditorApp::DrawMaterialBody(uint32_t mat) {
             if (texAssets.empty())
                 ImGui::TextDisabled("(no texture assets in the project"
                                     " — import or create them in the asset browser)");
-            for (const TexAsset& ta : texAssets) {
+            for (const auto& ta : texAssets) {
                 if (ImGui::Selectable(ta.name.c_str(), preview == ta.name)) {
                     int poolIdx = -1;
                     for (const auto& [uri, th] : texList)

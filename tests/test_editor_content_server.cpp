@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 // CPU-only content-server routing and live watcher regression tests.
+#include "editor_asset_index.h"
 #include "editor_content_server.h"
 #include "editor_hot_reload_targets.h"
 #include <chrono>
@@ -81,6 +82,36 @@ void TestBindingTargets(const fs::path& root) {
           "OBJ and glTF use the same derived geometry binding");
 }
 
+void TestRegistryView(const fs::path& root) {
+    smvk::cache::AssetDatabase first, second;
+    editor::AssetBrowserIndex index;
+    std::string err;
+    const auto registry = (root / ".tourmaline").generic_string();
+    Check(first.Open(registry, root.generic_string(), err) &&
+              second.Open(registry, root.generic_string(), err),
+          "two registry clients");
+    const auto asset = root / "content" / "stone.texture";
+    Write(asset, "stone");
+    const auto path = asset.generic_string();
+    const auto guid = std::string(32, 'a');
+    Check(index.refresh(first) && !index.refresh(first), "idle frames reuse browser index");
+    Check(first.AdoptFile(path, guid, "texture", err) && index.refresh(first) &&
+              index.textures.size() == 1 && index.textures[0].name == "stone.texture" &&
+              index.guidByAbs.contains(path),
+          "local adoption reaches browser and material picker");
+    Check(first.AdoptFile(path, guid, "texture", err) && !index.refresh(first),
+          "unchanged adoption keeps snapshot");
+    auto moved = root / "content" / "new.gi";
+    Write(moved, "bake");
+    Check(second.AdoptFile(moved.generic_string(), guid, "gi", err) && index.refresh(first) &&
+              index.textures.empty() && index.collections.size() == 1 &&
+              !index.guidByAbs.contains(path) && index.guidByAbs.contains(moved.generic_string()),
+          "external commit replaces old lookup and collection");
+    first.Close();
+    index.refresh(first);
+    Check(index.guidByAbs.empty() && index.collections.empty(), "closed registry releases index");
+}
+
 void TestLive(const fs::path& root) {
     const fs::path source = root / "content" / "models" / "fresh.gltf";
     std::error_code ec;
@@ -110,6 +141,7 @@ int main() {
     fs::create_directories(root, ec);
     TestRouting(root);
     TestBindingTargets(root);
+    TestRegistryView(root);
     TestLive(root);
     fs::remove_all(root, ec);
     return failures ? 1 : 0;

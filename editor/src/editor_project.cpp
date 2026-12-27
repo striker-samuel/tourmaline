@@ -267,6 +267,7 @@ bool EditorApp::OpenProject(const std::string& dir) {
             "cache is unusable — cache disabled for this session.");
     // Source-asset directory over the project (Explorer-side
     // moves/renames heal through the sidecars on rescan).
+    m_assetIndex = {};
     m_assetDb.Close();
     if (m_store) {
         std::string dberr;

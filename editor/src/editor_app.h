@@ -49,6 +49,7 @@
 
 #include <glm/glm.hpp>
 
+#include "editor_asset_index.h"
 #include "editor_asset_inspect.h"
 #include "editor_asset_ops.h" // browser delete planning (pending plan member)
 #include "editor_content_server.h"
@@ -2968,6 +2969,7 @@ class EditorApp : public tour::App {
     // SourceAssetDB analog). Open while a project is open with its
     // cache online; closed otherwise (global runs stay path-based).
     smvk::cache::AssetDatabase m_assetDb;
+    AssetBrowserIndex m_assetIndex;
     // ---- the project-scoped WATCHER (item 10's editor leg) -------
     // One FileWatcher over the project root (the ProjectDefault
     // policy + the editor's own output trees ignored: artifacts/,
