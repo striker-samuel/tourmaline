@@ -27,6 +27,7 @@
 #include "editor_asset_ops.h"
 #include "editor_live_preview_policy.h"
 #include "editor_outliner.h"
+#include "editor_pick_bounds.h"
 #include "editor_pick_meshlets.h"
 #include "editor_watch_routes.h"
 
@@ -420,6 +421,42 @@ void TestAssetInspectorFallback() {
     fs::remove_all(dir, ec);
 }
 
+void TestPickBounds() {
+    editor::picking::PickBounds blocks;
+    std::vector<uint32_t> hits;
+    unsigned tested = 0;
+    auto gather = [&](float x) {
+        hits.clear();
+        tested = 0;
+        auto touches = [x](const tour::Aabb& b) { return b.mn.x <= x && x <= b.mx.x; };
+        blocks.ForEachCandidate(touches, [&](const auto& entry) {
+            ++tested;
+            if (touches(entry.bounds))
+                hits.push_back(entry.node);
+        });
+    };
+    gather(0);
+    Check(!tested, "pick.empty-index");
+    auto item = [](uint32_t node, float x) {
+        return editor::picking::PickBounds::Entry{node, 0, {{x, 0.f, 0.f}, {x + 1.f, 1.f, 1.f}}};
+    };
+    // Two coincident hits, a different mesh grazing the edge, a partial
+    // last block, and enough distant blocks to verify rejection.
+    blocks.Rebuild(259, [&](auto& rows) {
+        for (uint32_t i = 0; i < 259; ++i)
+            rows.push_back(item(300 - i, i == 15 || i == 258 ? 0.f : i == 127 ? 1.f : 1000.f));
+    });
+    gather(1.f);
+    Check(hits == std::vector<uint32_t>{285, 173, 42} && tested < 259, "pick.order-and-tail");
+    gather(-1.f);
+    Check(!tested, "pick.skip-disjoint-blocks");
+    blocks.Rebuild(1, [&](auto& rows) { rows.push_back(item(7, -3.f)); });
+    gather(1.f);
+    Check(!tested, "pick.rebuild-discards-old-bounds");
+    gather(-3.f);
+    Check(hits == std::vector<uint32_t>{7}, "pick.rebuild-new-bounds");
+}
+
 void TestMeshletPicks() {
     smvk::CookedMeshlets mesh;
     mesh.meshlets.resize(2);
@@ -616,6 +653,7 @@ int main() {
     TestAssetInspectorFallback();
     TestAssetBrowserHiddenArtifacts();
     TestLiveBakedPreviewRouting();
+    TestPickBounds();
     TestMeshletPicks();
     TestOutlinerRows();
     std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";

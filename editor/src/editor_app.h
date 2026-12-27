@@ -6,6 +6,7 @@
 #include "editor_day_night.h"
 #include "editor_isolate_visibility.h"
 #include "editor_outliner.h"
+#include "editor_pick_bounds.h"
 #include "editor_tcp.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
@@ -592,17 +593,10 @@ class EditorApp : public tour::App {
         uint32_t node = UINT32_MAX;
         float t = 0.0f;
     };
-    struct PickBounds {
-        struct Entry {
-            uint32_t node, mesh;
-            tour::Aabb bounds;
-        };
-        std::vector<Entry> rows;
-        uint64_t topology = UINT64_MAX, transforms = 0, geometry = 0;
-    };
+    using PickBounds = picking::PickBounds;
     mutable PickBounds m_pickBounds;
     std::optional<PickHit> PickRay(glm::vec3 origin, glm::vec3 dir) const;
-    const std::vector<PickBounds::Entry>& PickCandidates() const;
+    const PickBounds& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
                                     float mouseY,

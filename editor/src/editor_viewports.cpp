@@ -476,9 +476,9 @@ void EditorApp::FinishBoxSelect() {
     const auto y = [&](float py) { return rows[1] - (2.f * py / ext.height - 1.f) * rows[3]; };
     const glm::vec4 planes[] = {x(x0), -x(x1), y(y0), -y(y1)};
     const auto& scene = m_world->m_hierarchy;
+    auto overlaps = [&](const tour::Aabb& box) { return tour::aabbInFrustum(planes, 4, box); };
     auto matches = [&](const PickBounds::Entry& item) {
-        if (!tour::aabbInFrustum(planes, 4, item.bounds) ||
-            !tour::IsVisibleNode(scene, int(item.node)))
+        if (!overlaps(item.bounds) || !tour::IsVisibleNode(scene, int(item.node)))
             return false;
         const auto* mesh = m_world->GetMesh(item.mesh);
         if (!mesh)
@@ -509,12 +509,12 @@ void EditorApp::FinishBoxSelect() {
     for (auto node : m_selection)
         if (node < selected.size())
             selected[node] = 1;
-    for (const auto& item : PickCandidates()) {
+    PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
         if (item.node < selected.size() && !selected[item.node] && matches(item)) {
             selected[item.node] = 1;
             m_selection.push_back(item.node);
         }
-    }
+    });
     // Primary: keep the previous primary when still selected, else last.
     if (m_selected >= selected.size() || !selected[m_selected])
         m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
