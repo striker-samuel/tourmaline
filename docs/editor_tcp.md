@@ -329,6 +329,16 @@ particle {scene} param 4 color 1 0.6 0.25
 particle {scene}
 ```
 
+In Particles, `particle S motion ID` reads an emitter's behavior, kernel
+key and settings. Within an active block append `continuous`, `wall`,
+`surface` or `fracture` to change the program. To edit one parameter
+append a field and a number, for example `particle S motion 2 settle 0.7`.
+All programs accept `count`, `seed` and `life` (seconds). Wall adds
+`radius` (m), `delay` and `settle` (s). Surface adds `offset` (m),
+`release` (s) and `limit` (m/s). Fracture adds `strength`. Fields that
+do not apply to the current program fail without modifying the graph.
+Use the same particle undo and redo commands for these edits.
+
 Use `particle S stage` to query playback, camera, selected solo emitter,
 simulation tick and target readiness. Inside an active block append one of
 `solo ID`, `graph`, `play`, `pause`, `step`, `restart`, `camera YAW PITCH DISTANCE`

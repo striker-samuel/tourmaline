@@ -138,8 +138,8 @@ void TestLive(const fs::path& root) {
         Await(server, graph, Route::GraphSource, editor::AssetUpdates::revision("statemachine 1")),
         "graph update delivered");
     const auto effect = root / "content" / "dust.tourfx";
-    Write(effect, "tourfx 1");
-    Check(Await(server, effect, Route::GraphSource, editor::AssetUpdates::revision("tourfx 1")),
+    Write(effect, "tourfx 2");
+    Check(Await(server, effect, Route::GraphSource, editor::AssetUpdates::revision("tourfx 2")),
           "particle file update delivered");
     server.Stop();
     Check(!server.Running(), "stop releases watcher");

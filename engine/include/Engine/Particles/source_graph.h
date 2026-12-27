@@ -5,6 +5,7 @@
 // The host supplies source points (brush strokes, heightfields, placement instances,
 // or a future registered provider). No editor, terrain renderer, or ImGui dependency.
 #include <Engine/Graph/graph.h>
+#include <Engine/Particles/motion_program.h>
 #include <Engine/Rendergraph/meshparticles.h>
 #include <Engine/Rendergraph/particles.h>
 #include <algorithm>
@@ -55,6 +56,7 @@ struct Attributes {
 struct Graph {
     tour::Document topology;
     std::map<uint32_t, Attributes> attrs;
+    std::map<uint32_t, motion::Program> programs;
 
     static tour::Node MakeNode(uint32_t id, const std::string& type) {
         using namespace tour;
@@ -115,6 +117,7 @@ struct Graph {
         if (!topology.nodes.erase(id))
             return false;
         attrs.erase(id);
+        programs.erase(id);
         for (auto it = topology.links.begin(); it != topology.links.end();) {
             if (it->second.from == id || it->second.to == id)
                 it = topology.links.erase(it);
@@ -132,6 +135,7 @@ struct Result {
     std::string error, warning;
     std::vector<smvk::ParticleEmitterGpu> emitters;
     std::vector<smvk::MeshParticleEmitterGpu> meshEmitters;
+    std::map<uint32_t, Point> origins;
 };
 
 // Provider-evaluation and graph compilation are deterministic by stable node ID.
@@ -192,11 +196,23 @@ inline Result Evaluate(const Graph& graph, const SourceProvider& provider, uint3
                 result.error = "invalid mesh particle renderer or mesh bin";
                 return result;
             }
-            const size_t used = result.emitters.size() + result.meshEmitters.size();
+            const size_t used =
+                result.emitters.size() + result.meshEmitters.size() + result.origins.size();
             const uint32_t remaining =
                 capacity > used ? capacity - static_cast<uint32_t>(used) : 0u;
             if (!remaining) {
                 result.warning = "particle emitter budget reached; some sources omitted";
+                continue;
+            }
+            // One target binding consumes one sink row, independent of
+            // the number of GPU targets and the visible instance count.
+            if (graph.programs.contains(id)) {
+                const auto& point = candidates.front();
+                if (!std::isfinite(glm::dot(point.position, point.position))) {
+                    result.error = "non-finite motion origin";
+                    return result;
+                }
+                result.origins.emplace(id, point);
                 continue;
             }
             const uint32_t count = std::min(remaining, (uint32_t)candidates.size());
@@ -280,10 +296,9 @@ inline bool ParseAttributes(const std::string& text, std::string& type, Attribut
     if (!(in >> version >> type >> parsed.selector >> parsed.minY >> parsed.maxY >> parsed.rate >>
           parsed.sizeStart >> parsed.sizeEnd >> parsed.lifetime >> parsed.speed >> parsed.radius >>
           parsed.color.x >> parsed.color.y >> parsed.color.z) ||
-        (version != "v1" && version != "v2") ||
-        (!IsSourceType(type) && type != kHeightFilter && type != kEmitter))
+        version != "v2" || (!IsSourceType(type) && type != kHeightFilter && type != kEmitter))
         return false;
-    if (version == "v2" && !(in >> parsed.renderMode >> parsed.meshId))
+    if (!(in >> parsed.renderMode >> parsed.meshId))
         return false;
     if ((in >> extra) || parsed.renderMode > kMeshRender ||
         (parsed.renderMode == kMeshRender && parsed.meshId >= smvk::kMeshParticlesMaxBins))

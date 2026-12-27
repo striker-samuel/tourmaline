@@ -605,6 +605,54 @@ def exercise_effects(client, root, writes):
         else:
             send("effect discard", dirty=0)
             assert not list((root / "content").rglob("*.tourfx"))
+        send("effect new")
+        base = send("particle motion 2 wall", motion="wall", count=256, settle=.5, changed=1)
+        send("particle stage solo 2")
+        send("particle stage pause")
+        send("particle stage restart", tick=0)
+        send("particle stage", ready=1, tick=0)
+        before = send("particle stage pixels")
+        assert before["max"] != before["min"]
+        send("particle motion 2 settle .7", settle=.7, key=base["key"])
+        send("particle motion 2 limit 3", error="invalid_property")
+        send("particle motion 2 settle 0", error="out_of_range")
+        send("particle undo")
+        send("particle motion 2", settle=.5)
+        send("particle redo")
+        send("particle motion 2", settle=.7)
+        if writes:
+            wall = send("effect copy", dirty=0)
+            send("workspace assets")
+            send("openasset " + wall["guid"], workspace="particles", world=0)
+            send("particle motion 2", settle=.7, key=base["key"])
+            send("particle stage solo 2")
+            send("particle stage pause")
+        send("particle stage restart", tick=0)
+        send("particle stage", tick=0, ready=1)
+        assert send("particle stage pixels")["fnv"] == before["fnv"]
+        for _ in range(120):
+            send("particle stage step")
+        send("particle stage", playing=0, tick=120)
+        assembled = send("particle stage pixels")
+        assert assembled["fnv"] != before["fnv"] and assembled["max"] != assembled["min"]
+        send("particle motion 2 surface", motion="surface")
+        send("particle motion 2 release .25", release=.25)
+        send("particle stage restart")
+        send("particle stage", tick=0, ready=1)
+        panel = send("particle stage pixels")
+        assert panel["max"] != panel["min"]
+        for _ in range(30):
+            send("particle stage step")
+        send("particle stage", tick=30)
+        free = send("particle stage pixels")
+        assert panel["fnv"] != free["fnv"]
+        if writes:
+            send("effect copy", dirty=0)
+        send("particle motion 2 continuous", motion="continuous")
+        send("particle undo")
+        send("particle motion 2", motion="surface")
+        send("particle stage off", stage="off")
+        send("effect discard")
         send("workspace assets", world=0)
     print("PASS standalone particle effect, isolated pixels and source protection")
 
@@ -639,7 +687,7 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None, ef
                SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
-    capture = output / "poses" if knight else None
+    capture = output / "poses" if knight else output / "effects" if effects else None
     if capture:
         capture.mkdir()
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
@@ -678,7 +726,7 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None, ef
     if (any(p.read_bytes() != original for p, original in originals.items())
             or any(p not in originals for p in root.rglob("*.tour"))):
         raise ValueError("Preview changed project files or created a scene")
-    if capture:
+    if knight:
         check_pixels(capture)
     print("PASS standalone clip and graph replay")
 

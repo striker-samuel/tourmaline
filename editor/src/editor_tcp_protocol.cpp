@@ -622,7 +622,13 @@ Request control(Text rest, Text token, bool& authorized) {
             c.op = Op::Add;
         else if (!id())
             return {bad, {}};
-        else if (n == 4 && args[2] == "select")
+        else if (args[2] == "motion") {
+            c.op = Op::MotionProgram;
+            if (n > 4 && !choice(args[4], motionNames, c.motion))
+                return {bad, {}};
+            if (c.motion >= Motion::Count ? !values(5, 1) : n > 5)
+                return {bad, {}};
+        } else if (n == 4 && args[2] == "select")
             c.op = Op::Select;
         else if (n == 4 && args[2] == "insert")
             c.op = Op::Insert;
@@ -1155,6 +1161,17 @@ std::string format(const Result& r) {
                    " tick=" + number(p.tick) + " time=" + decimal(p.seconds) +
                    " camera=" + decimal(p.camera[0]) + "," + decimal(p.camera[1]) + "," +
                    decimal(p.camera[2]) + " ready=" + number(info->stageReady) + "\n";
+        }
+        if (c.op == Op::MotionProgram) {
+            auto& m = info->motion;
+            return prefix + " node=" + number(c.id) +
+                   " motion=" + std::string(motionNames.at(size_t(m.kind))) +
+                   " key=" + std::to_string(m.key) + " count=" + number(m.count) +
+                   " seed=" + number(m.seed) + " life=" + decimal(m.life) +
+                   " radius=" + decimal(m.radius) + " delay=" + decimal(m.delay) +
+                   " settle=" + decimal(m.settle) + " offset=" + decimal(m.offset) +
+                   " release=" + decimal(m.release) + " limit=" + decimal(m.limit) +
+                   " strength=" + decimal(m.strength) + " changed=" + number(info->changed) + "\n";
         }
         if (c.op == Op::Link)
             return prefix + " link=" + number(c.id) + " from=" + number(info->from) +

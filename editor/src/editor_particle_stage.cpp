@@ -99,6 +99,38 @@ ImTextureID EditorApp::PrepareParticleStage() {
     return gpu.texture;
 }
 
+void particles::Stage::releaseMotion(smvk::RenderGraph& rg) {
+    for (auto& [id, burst] : bursts)
+        burst.destroy(rg, budget);
+    bursts.clear();
+    if (!depthLogical.empty())
+        rg.FreeImageView(depthLogical);
+    depthLogical = {};
+    depthView = {};
+    depth = {};
+}
+bool particles::Stage::prepareDepth(smvk::ResourceManager& ctx, smvk::RenderGraph& rg) {
+    if (!depthLogical.empty())
+        return true;
+    smvk::ImageCreateInfo ci{};
+    ci.extent = {extent.width, extent.height, 1};
+    ci.format = smvk::Format::D32_Float;
+    ci.usage = smvk::ImageUsage::DepthStencilAttachment;
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.name = "particle lab depth";
+    depth = ctx.CreateImage(ci, nullptr);
+    if (depth.empty())
+        return false;
+    smvk::ImageViewCreateInfo vci{.viewType = smvk::ImageViewType::View2D,
+                                  .format = ci.format,
+                                  .subresourceRange = {smvk::ImageAspect::Depth, 0, 1, 0, 1},
+                                  .name = ci.name};
+    depthView = ctx.CreateImageView(depth, vci);
+    if (depthView.empty())
+        return false;
+    depthLogical = rg.AddExternalImageView(depthView, ci.format, ci.name);
+    return !depthLogical.empty();
+}
 void EditorApp::DropParticleStage() {
     if (!m_particleStage)
         return;
@@ -109,6 +141,7 @@ void EditorApp::DropParticleStage() {
         m_rendergraph->FreeImageView(gpu.logical);
     if (!gpu.uniformLogical.empty())
         m_rendergraph->FreeBuffer(gpu.uniformLogical);
+    gpu.releaseMotion(*m_rendergraph);
     gpu.pool.Destroy(*m_rendergraph);
     gpu.pool.DestroyShaders();
     m_particleStage.reset();
@@ -117,8 +150,15 @@ void EditorApp::DropParticleStage() {
 void EditorApp::RecordParticleStage(uint32_t flight) {
     auto& lab = ActiveParticleLab();
     auto& state = lab.playback;
-    if (!m_particleStage || !m_particleStage->texture || state.mode == particles::PreviewMode::Off)
+    if (!m_particleStage || !m_particleStage->texture)
         return;
+    if (!m_particleStageWanted || state.mode == particles::PreviewMode::Off) {
+        if (!m_particleStage->depthLogical.empty()) {
+            m_particleStage->releaseMotion(*m_rendergraph);
+            m_particleStage->revision = 0;
+        }
+        return;
+    }
     auto& gpu = *m_particleStage;
     auto& pool = gpu.pool;
     auto& ctx = *m_context;
@@ -148,9 +188,10 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     gpu.camera = state.camera;
     gpu.lastRows = rows;
     const auto count = pool.UpdateEmitters(ctx, flight, rows.data(), gpu.rowCount);
-    float dt = count ? lab.advance(ImGui::GetIO().DeltaTime) : 0.f;
+    const bool animated = !lab.graph.programs.empty() && project && lab.motionSink();
+    const float dt = count || animated ? lab.advance(ImGui::GetIO().DeltaTime) : 0.f;
     const uint64_t emitters = pool.EmittersAddress(ctx, flight);
-    if (dt > 0) {
+    if (count && dt > 0) {
         auto& pass = pool.AddEmitPass(rg, "LabEmit");
         auto& d = rg.PassFrameData<Dispatch>(pass);
         d = {};
@@ -166,7 +207,7 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
         d.emit.time = state.seconds;
         pass.SetRecordFn(&recordEmit);
     }
-    if (dt > 0 || reset) {
+    if (count && (dt > 0 || reset)) {
         auto& pass = pool.AddSimPass(rg, "LabSim");
         auto& d = rg.PassFrameData<Dispatch>(pass);
         d = {};
@@ -197,29 +238,102 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     ctx.UploadDataToBuffer(
         gpu.uniforms, &frame, sizeof(frame), stages, smvk::AccessFlags::ShaderRead, 0, offset);
 
-    // All graph sprite sinks compile to premultiplied dust. Use the same
-    // shader and blend as the world, without a scene depth attachment.
-    auto& draw = rg.AddPass("LabSprites");
-    draw.SetExtent(Stage::extent)
-        .SetColor({gpu.logical},
-                  smvk::AttachmentLoadOp::Clear,
-                  smvk::AttachmentStoreOp::Store,
-                  smvk::ClearColor(.029f, .036f, .05f, 1));
-    smvk::BufferSyncRequest read{};
-    read.barrierMasks.stageMask = stages;
-    read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
-    draw.AddBufferHint(pool.particlesLogical, read);
-    draw.AddBufferHint(pool.emittersLogical, read);
-    draw.AddBufferHint(gpu.uniformLogical, read);
-    auto& d = rg.PassFrameData<Raster>(draw);
-    d = {};
-    d.shader = &pool.drawProgram;
-    d.push.frameUniforms = ctx.GetBufferDeviceAddress(gpu.uniforms) + offset;
-    d.push.particles = pool.ParticlesAddress(ctx);
-    d.push.emitters = emitters;
-    d.push.maxParticles = Stage::capacity;
-    d.push.renderMode = 1;
-    draw.SetRecordFn(&recordSprites);
+    bool rendered = false;
+    if (!animated && !gpu.depthLogical.empty())
+        gpu.releaseMotion(rg);
+    if (animated && gpu.prepareDepth(ctx, rg)) {
+        auto wanted = [&](uint32_t id) {
+            return state.mode == particles::PreviewMode::Solo ? state.solo == id
+                                                              : lab.origins.contains(id);
+        };
+        if (reset) {
+            std::erase_if(gpu.bursts, [&](auto& entry) {
+                if (lab.graph.programs.contains(entry.first) && wanted(entry.first))
+                    return false;
+                entry.second.destroy(rg, gpu.budget);
+                return true;
+            });
+            for (auto& [id, program] : lab.graph.programs) {
+                if (!wanted(id))
+                    continue;
+                auto plan = tour::motion::compile("preview", id, program);
+                if (!plan) {
+                    lab.notice = plan.error;
+                    continue;
+                }
+                if (plan.kernel == tour::motion::Kernel::Fracture) {
+                    if (auto old = gpu.bursts.find(id); old != gpu.bursts.end()) {
+                        old->second.destroy(rg, gpu.budget);
+                        gpu.bursts.erase(old);
+                    }
+                    lab.notice = "Screen fracture requires a capture source.";
+                    continue;
+                }
+                tour::motion::Event event{1, id, gpu.generation, id, 0, gpu.generation};
+                const auto tint = glm::vec4(lab.graph.attrs.at(id).color, 0);
+                auto& burst = gpu.bursts[id];
+                if (burst.retune(plan, tint, 1, event))
+                    continue;
+                auto binding = tour::motion::fixture(plan);
+                auto why = binding.validate();
+                if (!why.empty()) {
+                    lab.notice = "Stale preview. " + why;
+                    continue;
+                }
+                binding.color = tint;
+                burst.destroy(rg, gpu.budget);
+                if (!burst.create(ctx, rg, m_swapchain->framesInFlight(), binding, gpu.budget) ||
+                    !burst.trigger(event)) {
+                    lab.notice = burst.stats().warning;
+                    continue;
+                }
+            }
+        }
+        for (auto& [id, burst] : gpu.bursts) {
+            if (!burst.prepare(ctx, rg, flight, state.tick, frame.viewProj, [](uint32_t t) {
+                    return tour::motion::Sample{tour::motion::panelPose(t), 1, false};
+                }))
+                continue;
+            auto& pass = rg.AddPass("LabMesh");
+            auto load = rendered ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear;
+            pass.SetExtent(Stage::extent)
+                .SetColor({gpu.logical},
+                          load,
+                          smvk::AttachmentStoreOp::Store,
+                          smvk::ClearColor(.029f, .036f, .05f, 1))
+                .SetDepth(gpu.depthLogical,
+                          load,
+                          smvk::AttachmentStoreOp::Store,
+                          smvk::ClearDepthStencil(0, 0));
+            burst.draw(rg, pass);
+            rendered = true;
+        }
+    }
+    if (count || !rendered) {
+        // All graph sprite sinks compile to premultiplied dust. Use the same
+        // shader and blend as the world, without a scene depth attachment.
+        auto& draw = rg.AddPass("LabSprites");
+        draw.SetExtent(Stage::extent)
+            .SetColor({gpu.logical},
+                      rendered ? smvk::AttachmentLoadOp::Load : smvk::AttachmentLoadOp::Clear,
+                      smvk::AttachmentStoreOp::Store,
+                      smvk::ClearColor(.029f, .036f, .05f, 1));
+        smvk::BufferSyncRequest read{};
+        read.barrierMasks.stageMask = stages;
+        read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+        draw.AddBufferHint(pool.particlesLogical, read);
+        draw.AddBufferHint(pool.emittersLogical, read);
+        draw.AddBufferHint(gpu.uniformLogical, read);
+        auto& d = rg.PassFrameData<Raster>(draw);
+        d = {};
+        d.shader = &pool.drawProgram;
+        d.push.frameUniforms = ctx.GetBufferDeviceAddress(gpu.uniforms) + offset;
+        d.push.particles = pool.ParticlesAddress(ctx);
+        d.push.emitters = emitters;
+        d.push.maxParticles = Stage::capacity;
+        d.push.renderMode = 1;
+        draw.SetRecordFn(count ? &recordSprites : &smvk::RecordNoop);
+    }
     smvk::ImageSyncRequest sample{};
     sample.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
     sample.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
@@ -260,7 +374,10 @@ tcp::Result EditorApp::TcpParticleStage(const particles::Command& request) {
 
     // Only the disposable automated replay may write images. Use its
     // startup directory, never paths from the wire or a live project.
-    if (m_discardOnExit && m_replay.tcpFollowup && m_replay.passed) {
+    const auto* replay = std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY");
+    const bool assets =
+        replay && std::string_view(replay) == "tcp-assets" && m_workspace == Workspace::Particles;
+    if (m_discardOnExit && (assets || (m_replay.tcpFollowup && m_replay.passed))) {
         static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
         static unsigned captures = 0;
         if (directory && *directory && captures < 8) {

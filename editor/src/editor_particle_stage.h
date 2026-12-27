@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/Particles/motion_gpu.h>
 #include <Engine/Rendergraph/particles.h>
 #include <array>
 #include <imgui.h>
@@ -24,5 +25,12 @@ struct Stage {
     std::vector<smvk::ParticleEmitterGpu> lastRows;
     uint32_t generation{}, rowCount{};
     bool project{};
+    tour::motion::Budget budget;
+    std::map<uint32_t, tour::motion::Burst> bursts;
+    smvk::Holder<smvk::ImageHandle> depth;
+    smvk::Holder<smvk::ImageViewHandle> depthView;
+    smvk::LogicalImageViewHandle depthLogical{};
+    void releaseMotion(smvk::RenderGraph&);
+    bool prepareDepth(smvk::ResourceManager&, smvk::RenderGraph&);
 };
 } // namespace editor::particles

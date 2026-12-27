@@ -3,20 +3,22 @@
 #pragma once
 #include "editor_graph_canvas.h"
 #include "editor_particle_actions.h"
-#include <Engine/Particles/source_graph.h>
+#include <Engine/Particles/effect_document.h>
 #include <deque>
 
 namespace editor::particles {
 struct Stage;
 
-inline constexpr const char* anchor = "particle.source.anchor";
+inline constexpr const char* anchor = tour::motion::origin;
 Kind kindOf(const std::string& type);
-bool validAttributes(Kind, const tour::Attributes&);
 const char* title(Kind kind);
 struct Lab {
     using Position = graphui::CanvasPosition;
     using Positions = std::map<uint32_t, Position>;
     tour::Graph graph;
+    std::map<uint32_t, tour::Point> origins;
+    uint32_t motionSink() const;
+    float tickFraction{};
     graphui::CanvasState canvas;
     bool focused{}, fit = true, pendingSave{};
     std::string notice, diagnostic;

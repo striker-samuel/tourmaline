@@ -3,6 +3,7 @@
 
 #include "editor_app.h"
 #include "editor_particle_lab.h"
+#include "editor_particle_stage.h"
 #include <imgui_internal.h>
 
 namespace editor {
@@ -70,7 +71,8 @@ void EditorApp::DrawParticleStage() {
             control(Transport::Graph);
         for (auto& [id, node] : lab.graph.topology.nodes) {
             if (node.type != tour::kEmitter ||
-                lab.graph.attrs.at(id).renderMode != tour::kBillboardRender)
+                (!lab.graph.programs.contains(id) &&
+                 lab.graph.attrs.at(id).renderMode != tour::kBillboardRender))
                 continue;
             const auto title = "Emitter " + std::to_string(id);
             if (ImGui::Selectable(title.c_str(), p.solo == id))
@@ -80,7 +82,7 @@ void EditorApp::DrawParticleStage() {
     }
     if (p.mode == particles::PreviewMode::Off) {
         ImGui::TextWrapped(
-            "Choose a billboard emitter to preview at the origin or inspect live graph sources.");
+            "Choose an emitter to preview at the origin or inspect live graph sources.");
         ImGui::End();
         return;
     }
@@ -102,14 +104,30 @@ void EditorApp::DrawParticleStage() {
                                                        : std::array<float, 3>{0, 25, 16});
     ImGui::TextDisabled(
         "%.2f s     %.2f m     Right drag to orbit    Scroll to zoom", p.seconds, p.camera[2]);
-    if (p.mode == particles::PreviewMode::Graph && lab.rows.empty()) {
+    if (p.mode == particles::PreviewMode::Graph && lab.rows.empty() && lab.origins.empty()) {
         ImGui::TextWrapped("No live sprites. Use the lit world view with connected point sources. "
                            "Mesh emitters use the world viewport.");
         ImGui::End();
         return;
     }
-    if (p.mode == particles::PreviewMode::Graph && lab.meshes)
-        ImGui::TextDisabled("Billboards only. Mesh particles stay in the scene.");
+    if (p.mode == particles::PreviewMode::Graph && lab.meshes > lab.origins.size())
+        ImGui::TextDisabled("World mesh bins stay in the scene.");
+    if (lab.motionSink() && m_particleStage) {
+        for (auto& [id, burst] : m_particleStage->bursts) {
+            auto& report = burst.stats();
+            const auto& c = report.counts;
+            ImGui::TextDisabled("#%u   %u / %u   %u dropped   %u expired   %.1f KiB%s",
+                                id,
+                                c.granted,
+                                c.requested,
+                                c.dropped,
+                                c.expired,
+                                double(report.bytes) / 1024,
+                                report.released ? "   Released" : "");
+            if (!report.warning.empty())
+                ImGui::TextWrapped("%s", report.warning.c_str());
+        }
+    }
     auto room = ImGui::GetContentRegionAvail();
     float width = std::min(room.x, room.y * 1.6f);
     if (width > 32) {
@@ -306,35 +324,115 @@ void EditorApp::DrawParticleGraphBody() {
                 };
             ImGui::PushItemWidth(-96);
             if (k == Kind::Emitter) {
-                if (a.renderMode == tour::kBillboardRender && ImGui::Button("Solo emitter")) {
+                using particles::Motion;
+                auto motion = [&](Motion op, float value = 0, bool continuous = false) {
+                    Request c{Op::MotionProgram, node};
+                    c.motion = op;
+                    c.value[0] = value;
+                    auto active = continuous && ImGui::IsMouseDown(0) ? ImGui::GetActiveID() : 0;
+                    particles::Info result;
+                    if (!ParticleAction(c,
+                                        result,
+                                        active && int(active) == gestures->GetInt(drag, 0),
+                                        active != 0) &&
+                        result.changed)
+                        gestures->SetInt(drag, int(active));
+                    return result.motion;
+                };
+                particles::MotionInfo info;
+                if (asset) {
+                    info = motion(Motion::Inspect);
+                    int preset = int(info.kind) - 1;
+                    if (ImGui::Combo("Behavior",
+                                     &preset,
+                                     "Continuous\0Assemble wall\0Follow surface\0Screen break\0"))
+                        info = motion(Motion(preset + 1));
+                }
+                bool authored = info.kind != Motion::Continuous;
+                if ((authored || a.renderMode == tour::kBillboardRender) &&
+                    ImGui::Button("Solo emitter")) {
                     Request c{Op::Stage, node};
                     c.control = Transport::Solo;
                     execute(c);
                 }
-                int mode = int(a.renderMode);
-                if (ImGui::Combo("Renderer", &mode, "Billboard\0Mesh\0"))
-                    parameter(Property::Mesh, {mode ? float(a.meshId) : -1.f}, false);
-                if (a.renderMode == tour::kMeshRender) {
-                    int bin = int(a.meshId);
-                    if (ImGui::SliderInt("Mesh bin", &bin, 0, int(smvk::kMeshParticlesMaxBins) - 1))
-                        parameter(Property::Mesh, {float(bin)});
-                    ImGui::TextWrapped("Requires a registered placement mesh bin.");
+                if (authored) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Restart")) {
+                        Request c{Op::Stage, node};
+                        c.control = Transport::Solo;
+                        execute(c);
+                        c.control = Transport::Restart;
+                        execute(c);
+                    }
+                    const auto flags = ImGuiSliderFlags_AlwaysClamp;
+                    auto scalar =
+                        [&](Motion field, const char* label, float value, float lo, float hi) {
+                            if (ImGui::DragFloat(label, &value, .01f, lo, hi, "%.3f", flags))
+                                motion(field, value, true);
+                        };
+                    auto integer =
+                        [&](Motion field, const char* label, uint32_t value, int lo, int hi) {
+                            int temp = int(value);
+                            if (ImGui::DragInt(label, &temp, 1, lo, hi, "%d", flags))
+                                motion(field, float(temp), true);
+                        };
+                    ImGui::SeparatorText("Spawn");
+                    integer(Motion::Count, "Count", info.count, 1, 65536);
+                    integer(Motion::Seed, "Seed", info.seed, 0, 16777215);
+                    scalar(Motion::Life, "Life (s)", info.life, 1.f / 60, 600);
+                    if (info.kind == Motion::Wall) {
+                        scalar(Motion::Radius, "Scatter (m)", info.radius, 0, 1000);
+                        scalar(Motion::Delay, "Row delay (s)", info.delay, 0, 600);
+                        ImGui::SeparatorText("Critical spring");
+                        scalar(Motion::Settle, "Settle (s)", info.settle, .001f, 600);
+                    } else if (info.kind == Motion::Surface) {
+                        ImGui::SeparatorText("Surface attachment");
+                        scalar(Motion::Offset, "Offset (m)", info.offset, -100, 100);
+                        scalar(Motion::Release, "Release (s)", info.release, 0, 600);
+                        scalar(Motion::Limit, "Max m/s", info.limit, 0, 1000);
+                    } else
+                        scalar(Motion::Strength, "Impulse", info.strength, 0, 100);
+                    if (info.kind != Motion::Fracture &&
+                        ImGui::ColorEdit3("Tint", &a.color.x, ImGuiColorEditFlags_Float))
+                        parameter(Property::Color, {a.color.x, a.color.y, a.color.z});
+                    const auto& program = lab.graph.programs.at(node);
+                    auto plan = tour::motion::compile("effect", node, program);
+                    if (ImGui::TreeNode("Compiled program")) {
+                        ImGui::TextDisabled("Kernel %llx",
+                                            static_cast<unsigned long long>(info.key));
+                        ImGui::TextWrapped("%s   %s", plan.target.c_str(), plan.prototype.c_str());
+                        for (auto id : plan.order)
+                            ImGui::BulletText(
+                                "%u  %s", id, program.graph.nodes.at(id).type.c_str());
+                        ImGui::TreePop();
+                    }
+                } else {
+                    int mode = int(a.renderMode);
+                    if (ImGui::Combo("Renderer", &mode, "Billboard\0Mesh\0"))
+                        parameter(Property::Mesh, {mode ? float(a.meshId) : -1.f}, false);
+                    if (a.renderMode == tour::kMeshRender) {
+                        int bin = int(a.meshId);
+                        if (ImGui::SliderInt(
+                                "Mesh bin", &bin, 0, int(smvk::kMeshParticlesMaxBins) - 1))
+                            parameter(Property::Mesh, {float(bin)});
+                        ImGui::TextWrapped("Requires a registered placement mesh bin.");
+                    }
+                    constexpr auto flags = ImGuiSliderFlags_AlwaysClamp;
+                    if (ImGui::DragFloat("Rate / s", &a.rate, .5f, 0, 500, "%.1f", flags))
+                        parameter(Property::Rate, {a.rate});
+                    if (ImGui::DragFloat("Life (s)", &a.lifetime, .05f, .1f, 20, "%.2f", flags))
+                        parameter(Property::Lifetime, {a.lifetime});
+                    if (ImGui::DragFloat("Radius (m)", &a.radius, .01f, 0, 100, "%.2f", flags))
+                        parameter(Property::Radius, {a.radius});
+                    if (ImGui::DragFloat("Speed", &a.speed, .01f, 0, 10, "%.2f", flags))
+                        parameter(Property::Speed, {a.speed});
+                    if (ImGui::DragFloat("Start (m)", &a.sizeStart, .01f, .001f, 5, "%.3f", flags))
+                        parameter(Property::Size, {a.sizeStart, a.sizeEnd});
+                    if (ImGui::DragFloat("End (m)", &a.sizeEnd, .01f, .001f, 8, "%.3f", flags))
+                        parameter(Property::Size, {a.sizeStart, a.sizeEnd});
+                    if (ImGui::ColorEdit3("Tint", &a.color.x, ImGuiColorEditFlags_Float))
+                        parameter(Property::Color, {a.color.x, a.color.y, a.color.z});
                 }
-                constexpr auto flags = ImGuiSliderFlags_AlwaysClamp;
-                if (ImGui::DragFloat("Rate / s", &a.rate, .5f, 0, 500, "%.1f", flags))
-                    parameter(Property::Rate, {a.rate});
-                if (ImGui::DragFloat("Life (s)", &a.lifetime, .05f, .1f, 20, "%.2f", flags))
-                    parameter(Property::Lifetime, {a.lifetime});
-                if (ImGui::DragFloat("Radius (m)", &a.radius, .01f, 0, 100, "%.2f", flags))
-                    parameter(Property::Radius, {a.radius});
-                if (ImGui::DragFloat("Speed", &a.speed, .01f, 0, 10, "%.2f", flags))
-                    parameter(Property::Speed, {a.speed});
-                if (ImGui::DragFloat("Start (m)", &a.sizeStart, .01f, .001f, 5, "%.3f", flags))
-                    parameter(Property::Size, {a.sizeStart, a.sizeEnd});
-                if (ImGui::DragFloat("End (m)", &a.sizeEnd, .01f, .001f, 8, "%.3f", flags))
-                    parameter(Property::Size, {a.sizeStart, a.sizeEnd});
-                if (ImGui::ColorEdit3("Tint", &a.color.x, ImGuiColorEditFlags_Float))
-                    parameter(Property::Color, {a.color.x, a.color.y, a.color.z});
             } else if (k == Kind::Height) {
                 if (ImGui::DragFloat(
                         "Min Y", &a.minY, 1.f, -1e6f, a.maxY, "%.2f", ImGuiSliderFlags_AlwaysClamp))

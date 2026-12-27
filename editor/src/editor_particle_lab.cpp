@@ -130,15 +130,6 @@ bool set(tour::Attributes& a, Property field, Values v) {
     return true;
 }
 } // namespace
-bool validAttributes(Kind kind, const tour::Attributes& a) {
-    for (size_t i = 0; i < properties.size(); ++i) {
-        Values v{};
-        tour::Attributes checked{};
-        if (read(kind, Property(i), a, v) && !set(checked, Property(i), v))
-            return false;
-    }
-    return true;
-}
 Kind kindOf(const std::string& type) {
     for (size_t i = 0; i < std::size(types); i++)
         if (type == types[i])
@@ -157,6 +148,7 @@ const char* title(Kind kind) {
 }
 void Lab::load(tour::Graph model, Positions positions) {
     graph = std::move(model);
+    tickFraction = 0;
     canvas = {};
     past.clear();
     future.clear();
@@ -217,6 +209,7 @@ void Lab::checkpoint() {
 const char* Lab::transport(const Command& c) {
     auto& p = playback;
     auto restart = [&] {
+        tickFraction = 0;
         p.seconds = 0;
         p.step = false;
         p.tick = 0;
@@ -235,13 +228,16 @@ const char* Lab::transport(const Command& c) {
         auto it = graph.topology.nodes.find(c.id);
         if (it == graph.topology.nodes.end() || it->second.type != tour::kEmitter)
             return "invalid_emitter";
-        if (graph.attrs.at(c.id).renderMode != tour::kBillboardRender)
+        if (!graph.programs.contains(c.id) &&
+            graph.attrs.at(c.id).renderMode != tour::kBillboardRender)
             return "mesh_requires_scene";
         showStage = true;
         if (p.mode != PreviewMode::Solo || p.solo != c.id) {
             p.mode = PreviewMode::Solo;
             p.solo = c.id;
             p.camera = Playback{}.camera;
+            if (graph.programs.contains(c.id))
+                p.camera = {0, 5, 7};
             restart();
         }
         break;
@@ -280,18 +276,30 @@ const char* Lab::transport(const Command& c) {
 float Lab::advance(float delta) {
     if (playback.mode == PreviewMode::Off)
         return 0;
-    float dt = playback.step      ? 1.f / 60.f
-               : playback.playing ? std::clamp(delta, 0.f, 1.f / 30.f)
-                                  : 0.f;
-    playback.step = false;
-    if (dt > 0) {
-        playback.seconds += dt;
-        ++playback.tick;
+    // All preview sinks share the application clock. Single-step never
+    // consumes a fractional presentation tick accumulated before pause.
+    uint32_t ticks = playback.step ? 1u : 0u;
+    if (playback.playing) {
+        tickFraction += std::clamp(delta, 0.f, 1.f / 30.f) * 60;
+        ticks = uint32_t(tickFraction);
+        tickFraction -= float(ticks);
     }
-    return dt;
+    playback.step = false;
+    playback.tick += ticks;
+    playback.seconds = float(playback.tick) / 60;
+    return float(ticks) / 60;
 }
 
+uint32_t Lab::motionSink() const {
+    if (playback.mode == PreviewMode::Solo)
+        return graph.programs.contains(playback.solo) ? playback.solo : 0;
+    if (playback.mode == PreviewMode::Graph && !graph.programs.empty())
+        return graph.programs.contains(selected()) ? selected() : graph.programs.begin()->first;
+    return 0;
+}
 std::vector<smvk::ParticleEmitterGpu> Lab::isolatedRows() const {
+    if (motionSink() && playback.mode == PreviewMode::Solo)
+        return {};
     if (playback.mode == PreviewMode::Solo) {
         auto single = tour::Graph::Default();
         single.attrs.at(2) = graph.attrs.at(playback.solo);
@@ -317,18 +325,22 @@ std::vector<smvk::ParticleEmitterGpu> Lab::isolatedRows() const {
     return local;
 }
 void Lab::clearPreview() {
+    origins.clear();
     rows.clear();
     preview = {};
     diagnostic.clear();
     billboards = meshes = 0;
 }
 void Lab::update(const tour::Result& result) {
+    origins.clear();
+    if (result.ok)
+        origins = result.origins;
     rows.clear();
     if (result.ok && playback.mode == PreviewMode::Graph)
         rows = result.emitters;
     diagnostic = result.ok ? result.warning : result.error;
     billboards = result.ok ? uint32_t(result.emitters.size()) : 0;
-    meshes = result.ok ? uint32_t(result.meshEmitters.size()) : 0;
+    meshes = result.ok ? uint32_t(result.meshEmitters.size() + origins.size()) : 0;
     using P = Info::Preview;
     preview = !result.ok                 ? P::Failed
               : !result.warning.empty()  ? P::Limited
@@ -347,6 +359,102 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
         out.changed = true;
     };
     switch (c.op) {
+    case Op::MotionProgram: {
+        if (!nodes.contains(c.id) || nodes.at(c.id).type != tour::kEmitter)
+            return "invalid_emitter";
+        const bool bound = graph.programs.contains(c.id);
+        if (c.motion == Motion::Continuous || (c.motion == Motion::Inspect && !bound)) {
+            if (bound) {
+                edit();
+                graph.programs.erase(c.id);
+            }
+            break;
+        }
+        tour::motion::Program proposed;
+        switch (c.motion) {
+        case Motion::Wall:
+            proposed = tour::motion::Program::preset(tour::motion::Kernel::Wall);
+            break;
+        case Motion::Surface:
+            proposed = tour::motion::Program::preset(tour::motion::Kernel::Surface);
+            break;
+        case Motion::Fracture:
+            proposed = tour::motion::Program::preset(tour::motion::Kernel::Fracture);
+            break;
+        default: {
+            if (!bound)
+                return "no_program";
+            proposed = graph.programs.at(c.id);
+            float x = c.value[0];
+            if (c.motion == Motion::Count || c.motion == Motion::Seed) {
+                if (!(x >= 0 && x <= 16777215 && std::floor(x) == x))
+                    return "out_of_range";
+                (c.motion == Motion::Count ? proposed.count : proposed.seed) = uint32_t(x);
+            } else if (c.motion == Motion::Life)
+                proposed.lifetime = x;
+            else if (c.motion != Motion::Inspect) {
+                const char* type = nullptr;
+                switch (c.motion) {
+                case Motion::Radius:
+                    type = "scatter.sphere";
+                    break;
+                case Motion::Delay:
+                    type = "delay.byRow";
+                    break;
+                case Motion::Settle:
+                    type = "motion.criticalSpring";
+                    break;
+                case Motion::Offset:
+                    type = "motion.attach";
+                    break;
+                case Motion::Release:
+                    type = "release.at";
+                    break;
+                case Motion::Limit:
+                    type = "motion.coast";
+                    break;
+                case Motion::Strength:
+                    type = "motion.break";
+                    break;
+                default:
+                    return "invalid_property";
+                }
+                auto plan = tour::motion::compile("effect", c.id, proposed);
+                auto it = std::find_if(plan.order.begin(), plan.order.end(), [&](uint32_t id) {
+                    return proposed.graph.nodes.at(id).type == type;
+                });
+                if (it == plan.order.end())
+                    return "invalid_property";
+                proposed.values.at(*it) = x;
+            }
+            break;
+        }
+        }
+        auto plan = tour::motion::compile("effect", c.id, proposed);
+        if (!plan)
+            return "out_of_range";
+        const auto& p = plan.params;
+        auto& m = out.motion;
+        m.kind = plan.kernel == tour::motion::Kernel::Wall      ? Motion::Wall
+                 : plan.kernel == tour::motion::Kernel::Surface ? Motion::Surface
+                                                                : Motion::Fracture;
+        m.key = plan.key;
+        m.count = p.count;
+        m.seed = p.seed;
+        m.life = proposed.lifetime;
+        m.radius = p.radius;
+        m.delay = p.delay;
+        m.settle = p.settle;
+        m.offset = p.offset;
+        m.release = p.releaseSeconds;
+        m.limit = p.speedLimit;
+        m.strength = p.strength;
+        if (c.motion != Motion::Inspect) {
+            edit();
+            graph.programs[c.id] = std::move(proposed);
+        }
+        break;
+    }
     case Op::Stage:
         if (auto* error = transport(c))
             return error;
@@ -490,11 +598,17 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
     if (out.changed && c.op != Op::Move) {
         clearPreview();
         // A topology change can assign a row to a different source.
-        if (c.op != Op::Set || c.property == Property::Mesh)
+        if (c.op != Op::Set || c.property == Property::Mesh || graph.programs.contains(c.id))
             ++revision;
+        if (motionSink() || c.op == Op::MotionProgram) {
+            playback.tick = 0;
+            playback.seconds = tickFraction = 0;
+            playback.step = false;
+        }
         if (playback.mode == PreviewMode::Solo &&
             (!nodes.contains(playback.solo) || nodes.at(playback.solo).type != tour::kEmitter ||
-             graph.attrs.at(playback.solo).renderMode != tour::kBillboardRender))
+             (!graph.programs.contains(playback.solo) &&
+              graph.attrs.at(playback.solo).renderMode != tour::kBillboardRender)))
             playback = {};
     }
     if (c.op != Op::Link && nodes.contains(r.id)) {

@@ -466,6 +466,11 @@ void protocol() {
     assert(action("v2 layout 1 helpers-all").action->layout == Layout::HelpersAll);
     assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
+    assert(!action("v2 particle 1 motion 2").action->particle.writes());
+    assert(action("v2 particle 1 motion 2 wall").action->particle.writes());
+    assert(action("v2 particle 1 motion 2 settle 0.6").action->particle.value[0] == 0.6f);
+    assert(!action("v2 particle 1 motion 2 settle").action);
+    assert(!action("v2 particle 1 motion 2 surface 1").action);
     assert(!action("v2 particle 1 stage pixels").action->particle.writes());
     assert(action("v2 particle 1 stage solo 2").action->particle.writes());
     assert(action("v2 particle 1 stage camera -12 23 8").action->particle.value[2] == 8);

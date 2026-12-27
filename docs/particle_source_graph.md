@@ -55,11 +55,22 @@ source and GUID before replacing the file. If another tool changed it,
 use **Save copy** to keep both versions or **Discard** to load the
 current file. A clean effect can also be reloaded explicitly.
 
-The editor reads and writes UTF-8 `tourfx 1` with `node` rows (ID, X, Y
+The editor reads and writes UTF-8 `tourfx 2` with `node` rows (ID, X, Y
 and serialized particle attributes) and `wire` rows (ID, source ID,
-output, destination ID and input). The loader limits the source to 1 MiB,
+output, destination ID and input). Each emitter may own a motion graph
+with a `program` header and local `op` and `edge` rows. The loader
+limits the source to 1 MiB,
 checks topology and requires an emitter. Draft history and preview state
 stay local. This is authoring data. The game does not load this file.
+
+Select an emitter in **Particles** and use **Behavior** to switch from
+continuous emission to a wall or surface burst. **Solo** uses a local
+anchor. Graph playback requires a source. Adjust the wall scatter, delay
+and settling time or the surface offset, release and speed limit. A drag
+is one undo step. Changing a parameter restarts the motion at tick zero
+and keeps the kernel key. The 60 Hz preview uses the same [motion
+programs](particle_motion.md) as the device tests. An idle, paused preview
+reuses its last image. Closing it releases the motion pool.
 
 ### Edit a scene graph
 
@@ -107,8 +118,9 @@ The isolated view runs the ordinary GPU emit, simulation and premultiplied
 sprite shaders against a neutral 512×320 target. It has a separate pool of
 8,192 particles. Restart retires the previous generation through the normal
 GPU free list. The fractional emission carry can shift the next birth by
-less than one spawn interval. Use the world viewport for scene depth, mesh
-particles, weather, lighting and final post-processing.
+less than one spawn interval. Programmed mesh bursts use a separate
+depth attachment and bounded pool. Use the world viewport for scene depth,
+continuous mesh emitters, weather, lighting and final post-processing.
 
 ### Integration points
 

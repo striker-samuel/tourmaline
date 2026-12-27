@@ -315,11 +315,10 @@ void TestMeshParticleSourceCompilation() {
     graph.attrs[2].renderMode = kBillboardRender;
     result = Evaluate(graph, source);
     Check(result.ok && result.emitters.size() == 1 && result.meshEmitters.empty(),
-          "pt.mesh.billboard-backward-compatibility");
+          "pt.mesh.billboard-renderer");
     const std::string legacy =
         "v1 particle.emitter -1 -100 100 18 0.35 1.8 6 0.3 0.2 0.58 0.49 0.36";
-    Check(ParseAttributes(legacy, type, parsed) && parsed.renderMode == kBillboardRender,
-          "pt.mesh.legacy-v1-default");
+    Check(!ParseAttributes(legacy, type, parsed), "pt.mesh.reject-old-node-format");
     graph.attrs[2].renderMode = kMeshRender;
     graph.attrs[2].meshId = 1;
     const uint32_t secondSink = 4;

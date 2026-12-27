@@ -86,11 +86,11 @@ int main() try {
     require(lab.showStage && lab.playback.solo == 2 && lab.isolatedRows().size() == 1 &&
                 lab.isolatedRows().front().life.z == 18,
             "isolated emitter");
-    require(lab.advance(.5f) == 1.f / 30 && lab.playback.tick == 1, "stall clamp");
+    require(lab.advance(.5f) == 1.f / 30 && lab.playback.tick == 2, "stall clamp");
     run(stage(Transport::Pause));
-    require(lab.advance(.1f) == 0 && lab.playback.tick == 1, "freeze stage");
+    require(lab.advance(.1f) == 0 && lab.playback.tick == 2, "freeze stage");
     run(stage(Transport::Step));
-    require(lab.advance(.1f) == 1.f / 60 && lab.advance(.1f) == 0 && lab.playback.tick == 2,
+    require(lab.advance(.1f) == 1.f / 60 && lab.advance(.1f) == 0 && lab.playback.tick == 3,
             "step exactly once");
     const auto revision = lab.revision;
     run(stage(Transport::Restart));
@@ -159,7 +159,33 @@ int main() try {
     require(fx.write(temp / "copy.tourfx", true) && !fx.external && fx.source == second,
             "copy dirty draft after conflict");
     require(fx.open(file) && fx.source == first, "original intact");
-    for (auto invalid : {first + "wire 2 1 points 99 sources\n",
+    auto behavior = [&](Motion choice, float value = 0) {
+        Command c{Op::MotionProgram, 2};
+        c.motion = choice;
+        c.value[0] = value;
+        return fx.lab.apply(c, out);
+    };
+    require(first.starts_with("tourfx 2\n") && !behavior(Motion::Wall) && out.motion.count == 256,
+            "wall preset");
+    auto key = out.motion.key;
+    require(!behavior(Motion::Settle, .33f) && key == out.motion.key, "stable pipeline");
+    require(behavior(Motion::Limit, 12) && behavior(Motion::Settle, 0) &&
+                behavior(Motion::Count, 65537),
+            "invalid overrides");
+    auto bound = fx.text();
+    require(!fx.lab.apply({Op::Undo}, out) && !behavior(Motion::Inspect) &&
+                out.motion.settle == .5f,
+            "undo program edit");
+    require(!fx.lab.apply({Op::Redo}, out) && fx.text() == bound, "redo program edit");
+    require(fx.write(file, false) && fx.open(file) && fx.text() == bound, "program round trip");
+    require(!behavior(Motion::Surface) && !behavior(Motion::Release, .3f), "attach");
+    require(!behavior(Motion::Fracture) && !behavior(Motion::Strength, 2), "break");
+    require(!behavior(Motion::Continuous) && fx.text() == first, "remove program");
+    for (auto invalid : {std::string("tourfx 1\n") + first.substr(9),
+                         bound + "edge 2 5 1 out 2 in\n",
+                         bound + "op 2 6 unknown.node 0\n",
+                         bound + "program 1 1 100 1 4 a b\n",
+                         first + "wire 2 1 points 99 sources\n",
                          first + "node 2147483648\n",
                          first + "unknown\n",
                          first + "wire -1 1 points 2 sources\n",

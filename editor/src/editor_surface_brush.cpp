@@ -105,6 +105,8 @@ const char* EditorApp::ParticleAction(const particles::Command& request,
                                       bool continuation,
                                       bool dragging) {
     auto& lab = ActiveParticleLab();
+    if (request.op == particles::Op::MotionProgram && m_workspace != Workspace::Particles)
+        return "effect_required";
     auto error = lab.apply(request, reply, continuation);
     if (request.writes()) {
         lab.notice = error ? error : "";

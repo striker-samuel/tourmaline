@@ -122,6 +122,8 @@ class EditorClientTests(unittest.TestCase):
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("particle 3", "v2 particle 3"),
             ("particle 3 stage camera -15 30 7", "v2 particle 3 stage camera -15 30 7"),
+            ("particle 3 motion 2 wall", "v2 particle 3 motion 2 wall"),
+            ("particle 3 motion 2 delay .2", "v2 particle 3 motion 2 delay .2"),
             ("particle 3 stage pixels", "v2 particle 3 stage pixels"),
             ("effect 3", "v2 effect 3"),
             ("effect 3 reload", "v2 effect 3 reload"),

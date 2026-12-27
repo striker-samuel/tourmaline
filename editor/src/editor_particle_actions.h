@@ -60,8 +60,47 @@ struct Playback {
     std::array<float, 3> camera{0.f, 12.f, 5.f};
     uint32_t tick{};
 };
+enum class Motion {
+    Inspect,
+    Continuous,
+    Wall,
+    Surface,
+    Fracture,
+    Count,
+    Seed,
+    Life,
+    Radius,
+    Delay,
+    Settle,
+    Offset,
+    Release,
+    Limit,
+    Strength
+};
+inline constexpr std::array<std::string_view, 15> motionNames{"inspect",
+                                                              "continuous",
+                                                              "wall",
+                                                              "surface",
+                                                              "fracture",
+                                                              "count",
+                                                              "seed",
+                                                              "life",
+                                                              "radius",
+                                                              "delay",
+                                                              "settle",
+                                                              "offset",
+                                                              "release",
+                                                              "limit",
+                                                              "strength"};
+struct MotionInfo {
+    Motion kind = Motion::Continuous;
+    uint64_t key{};
+    uint32_t count{}, seed{};
+    float life{}, radius{}, delay{}, settle{}, offset{}, release{}, limit{}, strength{};
+};
 enum class Op {
     Stage,
+    MotionProgram,
     Status,
     Node,
     Link,
@@ -84,7 +123,10 @@ struct Command {
     Property property = Property::Rate;
     std::array<float, 3> value{};
     Transport control{};
+    Motion motion{};
     bool writes() const {
+        if (op == Op::MotionProgram)
+            return motion != Motion::Inspect;
         return op == Op::Stage ? control > Transport::Pixels : op >= Op::Select;
     }
 };
@@ -92,6 +134,7 @@ struct Info {
     Command request;
     Playback playback;
     bool stageReady{};
+    MotionInfo motion;
     uint32_t nodes{}, links{}, selected{}, undo{}, redo{}, next{}, from{};
     bool changed{};
     float x{}, y{};
