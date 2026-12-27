@@ -255,7 +255,7 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
                                          : m_scatterTip.oriented(hit.x - m_scatterPaintLast.x,
                                                                  hit.z - m_scatterPaintLast.y)})) {
         if (m_scatterPaintLast.x < -1e8f)
-            Log("Scatter paint: stroke cap reached or active graph changed.");
+            Log("Scatter paint: active graph changed.");
         return false;
     }
     return true;
@@ -648,8 +648,7 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
             if (in >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase &&
                 std::isfinite(stamp.x) && std::isfinite(stamp.z) && std::isfinite(stamp.radius) &&
                 stamp.radius >= 0.5f && stamp.radius <= 256.0f && std::isfinite(stamp.opacity) &&
-                stamp.opacity >= 0.0f && stamp.opacity <= 1.0f &&
-                m_placement.paintStamps[gid].size() < 8192) {
+                stamp.opacity >= 0.0f && stamp.opacity <= 1.0f) {
                 std::string pattern;
                 if (std::getline(in >> std::ws, pattern) && !tips.decode(pattern, stamp.tip)) {
                     Log("Invalid scatter brush alpha in " + key);

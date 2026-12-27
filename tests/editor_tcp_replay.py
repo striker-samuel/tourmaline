@@ -1229,6 +1229,29 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         assert expect(f"clear {scene}") == initial
         print("Overview", total, changed["primary"], actual["order"], first["nodes"], flush=True)
 
+    if args.check_scatter_history:
+        # Last, since the 72-row test necessarily outlives the 50 stored
+        # history states. The replay has a private recovery directory.
+        expect(f"tool {scene} scatter", tool="scatter", stamps=0)
+        expect(f"brush {scene} reset_tip")
+        for key, value in (("radius", 4), ("strength", .8), ("spacing", .25)):
+            expect(f"brush {scene} {key} {value}")
+        x, z = (round(value) for value in args.paint[:2])
+        for row in range(72):
+            path = [(x - 65 + 2 * (63 - i if row % 2 else i), z - 69 + 2 * row)
+                    for i in range(64)]
+            points = " ".join(f"{u},{v},1" for u, v in path)
+            count = 127 * (row + 1)
+            expect(f"paint {scene} line path {points}", stamps=count, changed=127)
+            if row in (63, 64, 71):
+                query = f"scatter {scene} {path[-1][0]} {path[-1][1]}"
+                endpoint = expect(query, preview="ready")
+                assert float(endpoint["mask"]) > 0, (row, endpoint)
+                expect(f"undo {scene} scatter", stamps=count - 127)
+                expect(f"redo {scene} scatter", stamps=count)
+                assert expect(query) == endpoint, (row, endpoint)
+        print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
+
 
 def run(args, prefs):
     key = secrets.token_hex(32)
@@ -1330,6 +1353,8 @@ if __name__ == "__main__":
                         help="frame two movable nodes and verify their world matrices and pivot")
     parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),
                         help="exercise two movable siblings or a parent and direct child")
+    parser.add_argument("--check-scatter-history", action="store_true",
+                        help="paint 9144 dabs across 72 rows around --paint and check undo/redo")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
@@ -1346,6 +1371,8 @@ if __name__ == "__main__":
             parser.error("--check-pixels requires Pillow")
     if options.check_presets and not (options.paint and options.check_path):
         parser.error("--check-presets requires --paint and --check-path")
+    if options.check_scatter_history and not options.paint:
+        parser.error("--check-scatter-history requires --paint")
     if options.check_scatter_focus and not options.paint:
         parser.error("--check-scatter-focus requires --paint")
     if options.wide_paint and not options.paint:

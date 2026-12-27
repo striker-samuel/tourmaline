@@ -977,6 +977,15 @@ It checks that placement is active, that vegetation changes the central
 region and that packed tree metadata does not show through as saturated
 blue. Skip this color check for water, blue-tinted biomes and sparse views.
 
+Add `--check-scatter-history` with `--paint` to stress a long World Map
+session. Leave 80 m of editable landscape around the first point. The
+test finishes with 72 alternating lines of 127 stamps each and verifies
+undo and redo around the former 8,192-stamp cutoff. Use a disposable
+project with a fresh mask. These lines exceed the 50 stored history
+states and the test keeps them in the temporary session until exit.
+The 16-tile preview window limits resident placement cells only. All
+authored stamps remain in the document and its recovery file.
+
 Add `--check-scatter-focus` with `--paint` to replay a 64-contact Scatter
 path in both directions. Allow 1,120 m on either side of the first X
 coordinate and 160 m either side of Z. Each run checks that the endpoint

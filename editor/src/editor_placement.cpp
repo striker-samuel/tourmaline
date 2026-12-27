@@ -1248,8 +1248,8 @@ bool EditorDoc::appendPaint(PaintStamp stamp) {
     if (!current() || (stroke && stroke->graph != active))
         return false;
     auto& stamps = paintStamps[active];
-    if (stamps.size() >= 8192)
-        return false;
+    // Stamps belong to the document. The scene preview limits resident
+    // tiles separately and can evict them without losing authored dabs.
     if (!stroke)
         stroke = Stroke{active, stamps.size()};
     stamps.push_back(std::move(stamp));

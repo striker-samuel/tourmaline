@@ -546,22 +546,32 @@ void TestScatterGestures() {
 void TestScatterHistory() {
     EditorDoc ed;
     const auto id = ed.addGraph("Large mask");
-    PaintStamp stamp{1, 2, 50, .33f};
+    PaintStamp stamp{1, 2, 4, .8f};
     stamp.tip.angle = -37.5f;
     stamp.tip.alpha = std::make_shared<tour::brush::Alpha>();
-    for (int i = 0; i < 8192; ++i) {
-        stamp.x = float(i) * .013f;
-        ed.appendPaint(stamp);
-        if (i == 511 || i == 8190)
-            ed.finishPaint(false);
+    // 72 closely spaced passes of a four-metre brush. Stroke 65 crosses
+    // the former 8192-dab cut-off in the middle of the line.
+    constexpr size_t dabs = 127, rows = 72;
+    bool complete = true;
+    for (size_t r = 0; r < rows; ++r) {
+        stamp.z = -8870.f + 2.f * float(r);
+        stamp.erase = r == 70;
+        for (size_t i = 0; i < dabs; ++i) {
+            stamp.x = -480.f + float(r % 2 ? dabs - 1 - i : i);
+            complete &= ed.appendPaint(stamp);
+        }
+        complete &= ed.finishPaint(false);
     }
     const auto expected = ed.paintStamps.at(id);
-    Check(!ed.appendPaint(stamp) && ed.finishPaint(false) && ed.undo() &&
-              ed.paintStamps.at(id).size() == 8191,
+    Check(complete && expected.size() == rows * dabs && expected.back().x == -480.f &&
+              expected.back().z == -8728.f,
+          "pe.stroke.long-session-complete");
+    Check(ed.undo() && ed.paintStamps.at(id).size() == (rows - 1) * dabs &&
+              ed.paintStamps.at(id).back().erase,
           "pe.stroke.full-undo");
     const auto& a = ed.undoStack[ed.undoPos].paint.at(id);
     const auto& b = ed.undoStack[ed.undoPos + 1].paint.at(id);
-    Check(a.size() == 32 && a.front() == b.front() && a.back() != b.back(),
+    Check(a.size() == 36 && a.front() == b.front() && a.back() != b.back(),
           "pe.stroke.shared-history");
     Check(ed.redo() && ed.paintStamps.at(id) == expected, "pe.stroke.full-redo");
     ed.undo();
