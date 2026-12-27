@@ -13,6 +13,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_hierarchy.h"
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Memory/alloc_config.h>
 
@@ -1004,6 +1005,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // inside ApplySceneReferences.)
     m_context->FlushUploads();
     Log("Resolving world...");
+    if (m_world->pages.size() == 1 && !cluster.isDynamic)
+        ReserveAuthoringSlots(m_world->m_hierarchy, cluster.m_hierarchy);
     m_world->ResolveAndFixup_pages();
     // (No LOD world-error finalize here anymore: sibling simplifyError
     // stays MESH-LOCAL (scale-free) in the cluster + the artifact, and the

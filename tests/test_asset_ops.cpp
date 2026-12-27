@@ -720,6 +720,20 @@ void TestHierarchyGesture() {
     tour::MarkSubtreeStatic(scene, target);
     const auto before = scene.globalTransform[child];
     const auto original = scene.localTransform[a];
+    {
+        tour::TransformHierarchy editable;
+        editor::ReserveAuthoringSlots(editable, scene);
+        editable = scene;
+        const auto* slots = editable.hierarchy.data();
+        const auto* globals = editable.globalTransformDouble.data();
+        const auto* names = editable.nodeNames.data();
+        for (int i = 0; i < 64; ++i)
+            tour::addNode(editable, root, 1);
+        Check(slots == editable.hierarchy.data() &&
+                  globals == editable.globalTransformDouble.data() &&
+                  names == editable.nodeNames.data() && editable.nodeSlotBudget == 0,
+              "editor copy keeps room for first edits without a runtime limit");
+    }
     editor::HierarchyGesture gesture;
     const std::vector<uint32_t> selection{d, child, b, a, uint32_t(target)};
     Check(gesture.prepare(scene, regions, selection, target, target) && gesture.moves.size() == 3 &&

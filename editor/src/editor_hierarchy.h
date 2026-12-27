@@ -4,12 +4,33 @@
 
 #include <Engine/Scene/region_registry.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace editor {
+
+// Single-page editor loads copy the imported hierarchy. Reserve a small
+// amount of editing space before that copy, while there is nothing to move.
+// Keep the three arenas owned by this document so closing a map releases them.
+inline void ReserveAuthoringSlots(tour::TransformHierarchy& scene,
+                                  const tour::TransformHierarchy& source) {
+    constexpr size_t limit = tour::kNodeSlotCountMax - 1;
+    const auto count = source.hierarchy.size();
+    if (scene.nodeSlotBudget || source.nodeSlotBudget || count >= limit ||
+        !scene.hierarchy.empty() || scene.hierarchy.IsExternal() ||
+        scene.localTransform.IsExternal() || scene.globalTransform.IsExternal())
+        return;
+    const auto extra = std::min(limit - count, std::clamp<size_t>(count / 100, 64, 4096));
+    const auto capacity = count + extra;
+    scene.hierarchy.reserve(capacity);
+    scene.localTransform.reserve(capacity);
+    scene.globalTransform.reserve(capacity);
+    scene.ReserveNodeCapacity(capacity);
+    scene.nodeNames.reserve(source.nodeNames.size() + extra * 2);
+}
 
 // One reversible move of disjoint subtrees. The document still uses ordinary
 // parent commands. Only roots changing coordinate systems need matrix storage.
