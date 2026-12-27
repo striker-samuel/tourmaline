@@ -41,6 +41,7 @@ enum class Verb {
     Graph,
     Wire,
     Knob,
+    Source,
     Stroke,
     Paint,
     Undo,
@@ -155,6 +156,13 @@ struct Knob {
     std::array<char, 25> name{};
     unsigned count{};
 };
+enum class SourceKind { Current, Analytic, Scene, Group };
+struct Source {
+    uint64_t graph{};
+    uint32_t node{};
+    SourceKind kind{};
+    uint32_t group{};
+};
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -165,6 +173,7 @@ struct Action {
     Pin pin = Pin::Current;
     Wire wire;
     Knob knob;
+    Source source;
     uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
@@ -241,6 +250,10 @@ struct GraphInfo {
     std::string type, inputs, outputs;
     float x{}, y{};
     bool changed{};
+};
+struct SourceInfo {
+    Source source;
+    bool available{}, changed{};
 };
 struct KnobInfo {
     Knob knob;
@@ -449,6 +462,7 @@ struct Result {
                  GraphInfo,
                  WireInfo,
                  KnobInfo,
+                 SourceInfo,
                  PinInfo,
                  PinValue,
                  NodeInfo,

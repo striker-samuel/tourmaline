@@ -2424,8 +2424,7 @@ class EditorApp : public tour::App {
     void CheckSurfaceBrushPlacementChanges();
     uint64_t m_surfacePoseSignature = 0;
     void RefreshPlacementPreview();
-    void PushPlacementUndo();    // snapshot placement doc (undo)
-    void DirtyPlacementOnEdit(); // MarkPlacementDirty when active item edited
+    bool PlacementSourceAvailable(int source) const;
     // Extracts a world-space mesh (kept glTF primitive) for Mesh-domain
     // nodes. False for pak scenes (no CPU geometry kept) and oversized
     // meshes (>200k tris).

@@ -112,6 +112,10 @@ class EditorClientTests(unittest.TestCase):
             ("graph 3", "v2 graph 3 0"),
             ("graph 3 --move 1 2 -8 12.5", "v2 graph 3 move 1 2 -8.0 12.5"),
             ("graph 3 --cursor 7", "v2 graph 3 7"),
+            ("source 3 1 14", "v2 source 3 1 14"),
+            ("source 3 1 14 scene", "v2 source 3 1 14 scene"),
+            ("source 3 1 14 analytic", "v2 source 3 1 14 analytic"),
+            ("source 3 1 14 group 0", "v2 source 3 1 14 group 0"),
             ("knob 3 1 2", "v2 knob 3 1 2"),
             ("knob 3 1 2 value", "v2 knob 3 1 2 value"),
             ("knob 3 1 2 value .49", "v2 knob 3 1 2 value 0.49"),
@@ -153,6 +157,15 @@ class EditorClientTests(unittest.TestCase):
                      "4 3 x 0", "1 2 3 4 --cursor 7"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "graph", "3", "--move", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_invalid_source(self):
+        for args in ("0 3", "2 -1", "1 4 hill", "1 4 group", "1 4 group -1",
+                     "1 4 group 2147483647", "1 4 scene 1", "1 4 analytic 1"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "source", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

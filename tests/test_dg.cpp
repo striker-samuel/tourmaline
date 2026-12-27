@@ -266,7 +266,9 @@ void TestKnobSchemas() {
                       NodeKind::Power,
                       NodeKind::Accept,
                       NodeKind::Transform,
-                      NodeKind::Spacing}) {
+                      NodeKind::Spacing,
+                      NodeKind::Layer,
+                      NodeKind::Terrain}) {
         const auto* type = PlacementType(kind);
         std::unordered_set<std::string> components;
         for (const auto& knob : type->knobs) {
@@ -279,7 +281,7 @@ void TestKnobSchemas() {
             }
         }
         for (const auto& a : type->attrs)
-            if (a.is(dg::kAttrKeyable))
+            if (a.type == dg::AttrType::Double && a.is(dg::kAttrKeyable))
                 Check(components.count(a.longName) == 1, "knob.covers-keyable-attribute");
     }
 }

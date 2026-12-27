@@ -104,6 +104,8 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
                           hint);
     case dg::KnobType::Vec3:
         return attr::Vec3Compact(label, std::get<placement::Float3>(value).data(), knob.step, hint);
+    case dg::KnobType::Integer:
+        return attr::Int(label, &std::get<int>(value), int(knob.min), int(knob.max), hint);
     case dg::KnobType::IVec2: {
         attr::LabelCell(label, hint);
         ImGui::SetNextItemWidth(-1.0f);
@@ -124,68 +126,99 @@ bool DrawKnob(const dg::KnobDef& knob, KnobValue& value) {
 } // namespace
 
 // ---- selected-node params -------------------------------------------------------
-void EditorApp::PushPlacementUndo() {
-    m_placement.pushUndo();
-    AutosaveTour(); // graphs ride the tour doc (img.*/place.* settings)
-}
-void EditorApp::DirtyPlacementOnEdit() {
-    if (ImGui::IsItemEdited() || ImGui::IsItemDeactivatedAfterEdit()) {
-        MarkPlacementDirty();
-        if (ImGui::IsItemDeactivatedAfterEdit())
-            AutosaveTour(); // once per finished edit, not per tick
-    }
-}
-
-void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
-    // A graph node's parameters keep their own state regardless of selection.
-    const attr::ScopedID graphNodeId{int(n.id)};
-    ImGui::Text("%s  (#%u)", NodeKindName(n.kind), n.id);
+void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
+    const attr::ScopedID graphNodeId{int(target.id)};
+    ImGui::Text("%s  (#%u)", NodeKindName(target.kind), target.id);
     ImGui::Separator();
-    const auto* type = PlacementType(n.kind);
+
+    // Observe the widget that just ran. The first accepted delta owns
+    // the undo boundary, even if it arrives after the activation frame.
+    auto control = [&](const char* name, bool edited, auto apply) {
+        const auto key = ImGui::GetID(name);
+        auto* storage = ImGui::GetStateStorage();
+        bool changed = !ImGui::IsItemActivated() && storage->GetBool(key);
+        if (edited && apply(!changed)) {
+            changed = true;
+            storage->SetBool(key, true);
+        }
+        if (changed && !ImGui::IsItemActive()) {
+            storage->SetBool(key, false);
+            AutosaveTour();
+        }
+    };
+    if (target.kind == NodeKind::Terrain) {
+        const int source = target.terrainSource();
+        auto choice = [&](const char* label, int id) {
+            ImGui::BeginDisabled(!PlacementSourceAvailable(id));
+            if (ImGui::RadioButton(label, source == id) &&
+                m_placement.bindTerrain(target.id, id) == KnobEdit::Changed)
+                AutosaveTour();
+            ImGui::EndDisabled();
+        };
+        choice("Scene terrain", kSceneTerrain);
+        choice("Analytic hills", -1);
+        if (source >= 0 && source != kSceneTerrain)
+            ImGui::Text("Terrain group #%d", source);
+        const auto group = TerrainGroupOf(m_selected);
+        if (group < uint32_t(kSceneTerrain))
+            choice("Selected terrain group", int(group));
+        if (!PlacementSourceAvailable(source))
+            ImGui::TextWrapped("The bound terrain is missing. Choose another source.");
+        else if (source >= 0)
+            ImGui::TextWrapped("Scatter samples the painted heights.");
+        if (target.terrainSource() >= 0 || target.terrainSource() != source)
+            return;
+    }
+    const auto* type = PlacementType(target.kind);
     if (type && !type->knobs.empty()) {
         for (const auto& knob : type->knobs) {
             const attr::ScopedID knobId{knob.name};
-            auto value = ReadKnob(n, knob.name);
+            auto value = ReadKnob(target, knob.name);
             if (!value) {
                 attr::Readonly(knob.label, "Invalid value");
                 continue;
             }
-            const bool edited = DrawKnob(knob, *value);
-            const auto key = ImGui::GetID("changed");
-            auto* storage = ImGui::GetStateStorage();
-            bool changed = !ImGui::IsItemActivated() && storage->GetBool(key);
-            if (edited &&
-                m_placement.editKnob(n.id, knob.name, *value, !changed) == KnobEdit::Changed) {
-                changed = true;
-                storage->SetBool(key, true);
-            }
-            if (changed && !ImGui::IsItemActive()) {
-                storage->SetBool(key, false);
-                AutosaveTour();
-            }
+            control("changed", DrawKnob(knob, *value), [&](bool first) {
+                return m_placement.editKnob(target.id, knob.name, *value, first) ==
+                       KnobEdit::Changed;
+            });
         }
-        return;
+        if (target.kind != NodeKind::Layer && target.kind != NodeKind::Terrain)
+            return;
     }
 
-    // Specialized and unmigrated nodes retain their custom controls.
+    // Specialized controls work on a copy. Inspecting a short record
+    // must not write defaults to the graph or consume redo history.
+    PNode n = target;
     auto& F = n.f;
+    auto commit = [&](bool first) {
+        if (n == target || m_placement.painting())
+            return false;
+        if (first)
+            m_placement.pushUndo();
+        target = n;
+        MarkPlacementDirty();
+        return true;
+    };
+    auto item = [&](const char* name) { control(name, ImGui::IsItemEdited(), commit); };
+    auto clicked = [&]() {
+        if (commit(true))
+            AutosaveTour();
+    };
     switch (n.kind) {
     case NodeKind::Mesh: {
         if (n.i.empty())
             n.i = {-1};
         int node = n.i[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::IntBox("Scene node",
                          &node,
                          "The scene node whose glTF primitive is extracted at "
                          "compile"))
             n.i[0] = node;
-        DirtyPlacementOnEdit();
+        item("meshEdit");
         if (ImGui::Button("Use selected")) {
-            m_placement.pushUndo();
             n.i[0] = (m_selected == UINT32_MAX) ? -1 : (int)m_selected;
-            MarkPlacementDirty();
+            clicked();
         }
         {
             char selb[32];
@@ -206,10 +239,9 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         if (attr::IntBox("Stroke index",
                          &source,
                          "-1 uses all legacy painted samples; 0+ chooses one stroke")) {
-            m_placement.pushUndo();
             n.i[0] = std::max(-1, source);
-            MarkPlacementDirty();
         }
+        item("strokeEdit");
         ImGui::TextDisabled("Sources: %zu painted strokes. -1 = all.", m_surfaceStrokes.size());
         ImGui::TextWrapped("Each painted point becomes one instancing candidate. "
                            "Connect this domain to Layer; density, prototype and "
@@ -217,110 +249,38 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         break;
     }
     case NodeKind::Terrain: {
-        if (F.size() < 6)
-            F = {0, 0, 64, 64, 8, 0.02f};
-        if (n.i.empty())
-            n.i = {1};
-        float o[2] = {F[0], F[1]};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Vec2(
-                "Origin XZ", o, 0.5f, 0.0f, 0.0f, "%.1f", "The terrain's world X/Z origin (m)")) {
-            F[0] = o[0];
-            F[1] = o[1];
-        }
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Size", &F[2], 0.5f, 1.0f, 1024.0f, "%.1f", "The terrain extent (m)");
-        DirtyPlacementOnEdit();
-        float res = F[3];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Float("Resolution", &res, 1.0f, 8.0f, 256.0f, "%.0f", "Samples per axis"))
-            F[3] = std::floor(res);
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Hill height", &F[4], 0.1f, 0.0f, 128.0f, "%.1f", "The analytic hill amplitude (m)");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Hill frequency", &F[5], 0.002f, 0.0005f, 1.0f, "%.4f", "The analytic hill frequency");
-        DirtyPlacementOnEdit();
-        int seed = n.i[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::IntBox("Noise seed", &seed, "The value-noise seed (analytic hills)"))
-            n.i[0] = seed;
-        DirtyPlacementOnEdit();
-        // Live terrain binding: scatter over a CREATED (painted) terrain
-        // group instead of the analytic hills.
-        if (n.i.size() < 2)
-            n.i.resize(2, -1);
-        ImGui::Separator();
-        if (n.i[1] >= 0 && m_terrainGroups.contains((uint32_t)n.i[1])) {
-            ImGui::Text("Bound to live terrain group #%u", (uint32_t)n.i[1]);
-            ImGui::Text("Previews and scatter sample the PAINTED heights; "
-                        "painting marks this preview dirty.");
-            if (ImGui::Button("Unbind (analytic)")) {
-                PushPlacementUndo();
-                n.i[1] = -1;
-                MarkPlacementDirty();
-            }
-        } else {
-            ImGui::Text("Unbound: analytic hills (two value-noise "
-                        "octaves, no scene geometry).");
-            if (ImGui::Button("Use selected (bind live terrain)")) {
-                const uint32_t group = TerrainGroupOf(m_selected);
-                if (group != UINT32_MAX) {
-                    PushPlacementUndo();
-                    n.i[1] = int(group);
-                    MarkPlacementDirty();
-                } else {
-                }
-            }
-        }
+        int seed = n.i.empty() ? 1 : n.i.front();
+        if (attr::IntBox("Noise seed", &seed, "Seed for analytic hills"))
+            SetAttrI(n, "seed32", std::max(0, seed));
+        item("hillSeedEdit");
         break;
     }
     case NodeKind::Prototypes: {
         if (F.size() < 2)
             F = {0, 35};
         bool rock = F[0] != 0.0f;
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::Check("Slope to rock", &rock, "Flip to the rock prototype above this slope"))
             F[0] = rock ? 1.0f : 0.0f;
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
+        item("slopeEdit");
         attr::Float("Rock over deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "The slope threshold (deg)");
-        DirtyPlacementOnEdit();
+        item("thresholdEdit");
         const size_t rows = n.s.size();
         for (size_t r = 0; r < rows; ++r) {
             ImGui::PushID((int)r);
             char uri[256];
             std::snprintf(uri, sizeof(uri), "%s", n.s[r].c_str());
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
             if (attr::Text("URI",
                            uri,
                            sizeof(uri),
                            "Resolves to a scene mesh at runtime (first cluster "
                            "match wins)"))
                 n.s[r] = uri;
-            DirtyPlacementOnEdit();
+            item("uriEdit");
             if (F.size() < 2 + 2 * (r + 1))
                 F.resize(2 + 2 * (r + 1), 0.5f);
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
             attr::Float(
                 "Weight", &F[2 + 2 * r], 0.05f, 0.0f, 100.0f, "%.2f", "The prototype's pick share");
-            DirtyPlacementOnEdit();
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
+            item("weightEdit");
             attr::Float("Radius",
                         &F[2 + 2 * r + 1],
                         0.05f,
@@ -328,12 +288,11 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                         32.0f,
                         "%.2f",
                         "The prototype's spacing radius (m)");
-            DirtyPlacementOnEdit();
+            item("radiusEdit");
             if (ImGui::Button("Remove row") && rows > 1) {
-                m_placement.pushUndo();
                 n.s.erase(n.s.begin() + r);
                 F.erase(F.begin() + 2 + 2 * r, F.begin() + 2 + 2 * r + 2);
-                MarkPlacementDirty();
+                clicked();
                 ImGui::PopID();
                 break;
             }
@@ -341,11 +300,10 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             ImGui::PopID();
         }
         if (rows < 8 && ImGui::Button("Add prototype")) {
-            m_placement.pushUndo();
             n.s.push_back("Proto" + std::to_string(rows));
             n.f.push_back(1.0f);
             n.f.push_back(0.5f);
-            MarkPlacementDirty();
+            clicked();
         }
         {
             char rowsb[48];
@@ -355,27 +313,17 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         break;
     }
     case NodeKind::Layer: {
-        if (F.empty())
-            F = {4096};
-        int cands = (int)F[0];
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        if (attr::Int("Candidates", &cands, 64, 65536, "The per-tile candidate cap"))
-            F[0] = (float)cands;
-        DirtyPlacementOnEdit();
         if (n.s.empty())
             n.s = {"1234"};
         char seed[64];
         std::snprintf(seed, sizeof(seed), "%s", n.s[0].c_str());
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
         if (attr::Text("Seed",
                        seed,
                        sizeof(seed),
                        "Stable IDs derive from seed+tile+index: streaming order "
                        "never reshuffles"))
             n.s[0] = seed;
-        DirtyPlacementOnEdit();
+        item("layerSeedEdit");
         break;
     }
     default:

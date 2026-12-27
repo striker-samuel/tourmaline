@@ -137,7 +137,7 @@ inline AttributeDef Pin(const char* name, const char* shortName, Channel ch, boo
 
 // A knob groups named storage attributes into one logical edit. Keeping
 // the component names independent of labels preserves the tour wire format.
-enum class KnobType { Float, Vec2, Vec3, IVec2 };
+enum class KnobType { Float, Vec2, Vec3, IVec2, Integer };
 enum class KnobWidget { Drag, Slider };
 struct KnobDef {
     const char* name;
@@ -152,7 +152,9 @@ struct KnobDef {
     KnobWidget widget = KnobWidget::Drag;
 
     size_t width() const {
-        return type == KnobType::Float ? 1 : type == KnobType::Vec3 ? 3 : 2;
+        return type == KnobType::Float || type == KnobType::Integer ? 1
+               : type == KnobType::Vec3                             ? 3
+                                                                    : 2;
     }
 };
 

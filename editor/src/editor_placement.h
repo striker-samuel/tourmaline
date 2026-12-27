@@ -150,6 +150,10 @@ std::vector<PinDef> NodeOutputs(NodeKind k);
 // ---- document -----------------------------------------------------------
 struct PNode {
     bool operator==(const PNode&) const = default;
+    // -1 selects analytic hills. The scene heightfield has a reserved ID.
+    int terrainSource() const {
+        return kind == NodeKind::Terrain && i.size() > 1 && i[1] >= 0 ? i[1] : -1;
+    }
     uint32_t id = 0;
     NodeKind kind = NodeKind::Density;
     float pos[2] = {0, 0};      // canvas position
@@ -209,7 +213,7 @@ void SetAttrS(PNode& n, const char* name, const std::string& v);
 using Float2 = std::array<float, 2>;
 using Float3 = std::array<float, 3>;
 using Int2 = std::array<int, 2>;
-using KnobValue = std::variant<float, Float2, Float3, Int2>;
+using KnobValue = std::variant<float, Float2, Float3, Int2, int>;
 std::optional<KnobValue> DecodeKnob(const dg::KnobDef& knob, const Float3& components);
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name);
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value);
@@ -476,6 +480,7 @@ struct EditorDoc {
     int undoPos = -1;
     void pushUndo();
     // Only the first effective change of a drag snapshots the document.
+    KnobEdit bindTerrain(uint32_t node, int source);
     KnobEdit editKnob(uint32_t node,
                       const std::string& name,
                       const KnobValue& value,

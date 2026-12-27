@@ -245,6 +245,34 @@ def check_wiring(client, expect, scene, x, z):
     expect(f"undo {scene} scatter", stamps=2)
     assert expect(around) == before and expect(wire) == old
     print("Graph knobs", before["count"], middle["count"], final["count"], "undo/redo OK", flush=True)
+    source = f"source {scene} {graph} {terrain}"
+    tk = f"{knob} {terrain}"
+    expect(source, source="scene", available=1, changed=0)
+    expect(tk, knobs="none")
+    assert client.request(f"v2 {tk} resolution 88") == "v2 error inactive_knob"
+    assert client.request(f"v2 source {scene} {graph+1} {terrain}") == "v2 error stale_graph"
+    assert client.request(f"v2 source {scene} {graph} {density}") == "v2 error invalid_node"
+    assert client.request(f"v2 {source} group 2147483646") == "v2 error missing_source"
+    expect(source + " analytic", source="analytic", available=1, changed=1)
+    expect(tk, knobs="origin,size,resolution,height,frequency")
+    expect(tk + " resolution", type="int", value=64, min=8, max=256)
+    assert client.request(f"v2 {tk} resolution 88.5") == "v2 error invalid_value"
+    expect(tk + " resolution 88", value=88, changed=1)
+    expect(source + " scene", source="scene", changed=1)
+    assert expect(around) == before
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(source, source="analytic")
+    expect(tk + " resolution", value=88)
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(tk + " resolution", value=64)
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(source + " scene", changed=0)
+    assert expect(around) == before
+    expect(f"redo {scene} scatter", stamps=2)
+    expect(source, source="analytic")
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(around) == before
+    print("Graph terrain source scene/analytic, resolution 64/88, restored", before["count"], flush=True)
     layout = f"graph {scene} {density}"
     start = expect(layout, changed=0)
     px, py = map(float, start["xy"].split(","))

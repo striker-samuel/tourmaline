@@ -213,6 +213,12 @@ void protocol() {
                       "v2 graph 3 move 1 2 1 2 3"})
         assert(!action(line).action);
     assert(action("v2 graph 4 9").action->cursor == 9);
+    assert(action("v2 source 4 7 3").action->source.kind == SourceKind::Current);
+    assert(action("v2 source 4 7 3 scene").action->source.kind == SourceKind::Scene);
+    assert(action("v2 source 4 7 3 analytic").action->source.kind == SourceKind::Analytic);
+    const auto groupSource = action("v2 source 4 7 3 group 0").action;
+    assert(groupSource && groupSource->verb == Verb::Source && groupSource->source.group == 0 &&
+           groupSource->source.kind == SourceKind::Group);
     const auto knob = action("v2 knob 4 7 3 origin 10 0 -11.5").action;
     assert(knob && knob->verb == Verb::Knob && knob->knob.count == 3 && knob->knob.graph == 7 &&
            knob->knob.node == 3 && knob->points[2] == -11.5f &&
@@ -228,6 +234,13 @@ void protocol() {
     assert(action("v2 wire 4 7 3 density clear").action->wire.edit);
     for (auto line : {"v2 graph 3 -1",
                       "v2 graph 3 4294967296",
+                      "v2 source 4 0 3",
+                      "v2 source 4 3 0",
+                      "v2 source 4 3 1 group",
+                      "v2 source 4 3 1 group -1",
+                      "v2 source 4 3 1 group 2147483647",
+                      "v2 source 4 3 1 scene 0",
+                      "v2 source 4 3 1 switch",
                       "v2 knob 3 1",
                       "v2 knob 3 0 2",
                       "v2 knob 3 1 0",
@@ -642,6 +655,10 @@ void queries() {
     assert(format(r).size() <= maxReply);
     assert(format(r).ends_with(
         " type=placement.layer inputs=domain,density,protos,xform,spacing outputs=none\n"));
+    r.data = SourceInfo{Source{7, 3, SourceKind::Scene}, true, true};
+    assert(format(r).ends_with(" graph=7 node=3 source=scene available=1 changed=1\n"));
+    r.data = SourceInfo{Source{7, 3, SourceKind::Group, 0}};
+    assert(format(r).ends_with(" graph=7 node=3 source=group group=0 available=0 changed=0\n"));
     r.data = KnobInfo{Knob{7, 3}, "minScale,maxScale", {}};
     assert(format(r).ends_with(" graph=7 node=3 knobs=minScale,maxScale\n"));
     r.data = KnobInfo{Knob{7, 3, {"scale"}, 1}, "", "float", {.99f}, .01f, 0, 2, true};

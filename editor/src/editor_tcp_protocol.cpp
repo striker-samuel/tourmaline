@@ -365,6 +365,21 @@ Request control(Text rest, Text token, bool& authorized) {
     } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                                              a.cursor <= UINT32_MAX))) {
         a.verb = Verb::Graph;
+    } else if (cmd == "source" && n >= 4 && n <= 6) {
+        auto& source = a.source;
+        if (!number(args[2], source.graph) || !source.graph || !number(args[3], source.node) ||
+            !source.node)
+            return {bad, {}};
+        if (n == 5 && args[4] == "scene")
+            source.kind = SourceKind::Scene;
+        else if (n == 5 && args[4] == "analytic")
+            source.kind = SourceKind::Analytic;
+        else if (n == 6 && args[4] == "group" && number(args[5], source.group) &&
+                 source.group < INT32_MAX)
+            source.kind = SourceKind::Group;
+        else if (n != 4)
+            return {bad, {}};
+        a.verb = Verb::Source;
     } else if (cmd == "knob" && n >= 4 && n <= 8) {
         auto& k = a.knob;
         if (!number(args[2], k.graph) || !k.graph || !number(args[3], k.node) || !k.node ||
@@ -671,6 +686,17 @@ std::string format(const Result& r) {
         return line + " xy=" + decimal(q->x) + "," + decimal(q->y) +
                " changed=" + std::to_string(q->changed) + " type=" + q->type +
                " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
+    }
+    if (auto* q = std::get_if<SourceInfo>(&r.data)) {
+        const auto& s = q->source;
+        auto line =
+            prefix + " graph=" + std::to_string(s.graph) + " node=" + std::to_string(s.node);
+        if (s.kind == SourceKind::Group)
+            line += " source=group group=" + std::to_string(s.group);
+        else
+            line += s.kind == SourceKind::Scene ? " source=scene" : " source=analytic";
+        return line + " available=" + std::to_string(q->available) +
+               " changed=" + std::to_string(q->changed) + "\n";
     }
     if (auto* q = std::get_if<KnobInfo>(&r.data)) {
         const auto& k = q->knob;

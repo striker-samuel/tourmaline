@@ -180,6 +180,15 @@ void EditorApp::CheckSurfaceBrushPlacementChanges() {
     }
 }
 
+bool EditorApp::PlacementSourceAvailable(int source) const {
+    if (source < 0)
+        return source == -1;
+    if (source == kSceneTerrain)
+        return m_landscape.loaded();
+    const auto it = m_terrainGroups.find(uint32_t(source));
+    return it != m_terrainGroups.end() && !it->second.deleted;
+}
+
 void EditorApp::MarkPlacementDirty() {
     m_placement.preview.dirty = true;
 }

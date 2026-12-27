@@ -69,7 +69,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
-    if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob) {
+    if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob ||
+        a.verb == Verb::Source) {
         const auto* graph = m_placement.current();
         if (!graph)
             return {"no_graph"};
@@ -108,6 +109,38 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 out.next = it->first;
             return result;
         }
+        if (a.verb == Verb::Source) {
+            using tcp::SourceKind;
+            const auto& s = a.source;
+            if (s.graph != m_placement.active)
+                return {"stale_graph"};
+            const auto* node = graph->find(s.node);
+            if (!node || node->kind != placement::NodeKind::Terrain)
+                return {"invalid_node"};
+            auto& out = result.data.emplace<tcp::SourceInfo>();
+            out.source = s;
+            if (s.kind != SourceKind::Current) {
+                const int id = s.kind == SourceKind::Analytic ? -1
+                               : s.kind == SourceKind::Scene  ? placement::kSceneTerrain
+                                                              : int(s.group);
+                if (!PlacementSourceAvailable(id))
+                    return {"missing_source"};
+                const auto edit = m_placement.bindTerrain(s.node, id);
+                if (edit == placement::KnobEdit::Invalid)
+                    return {"busy"};
+                out.changed = edit == placement::KnobEdit::Changed;
+                if (out.changed)
+                    AutosaveTour();
+            }
+            const auto id = node->terrainSource();
+            out.source.kind = id < 0                           ? SourceKind::Analytic
+                              : id == placement::kSceneTerrain ? SourceKind::Scene
+                                                               : SourceKind::Group;
+            if (out.source.kind == SourceKind::Group)
+                out.source.group = uint32_t(id);
+            out.available = PlacementSourceAvailable(id);
+            return result;
+        }
         if (a.verb == Verb::Knob) {
             const auto& k = a.knob;
             if (k.graph != m_placement.active)
@@ -118,6 +151,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 return {"invalid_node"};
             auto& out = result.data.emplace<tcp::KnobInfo>();
             out.knob = k;
+            if (node->terrainSource() >= 0) {
+                if (k.name[0])
+                    return {"inactive_knob"};
+                return result;
+            }
             if (!k.name[0]) {
                 for (const auto& knob : type->knobs) {
                     if (!out.names.empty())
@@ -163,6 +201,10 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             case dg::KnobType::Vec3:
                 out.type = "vec3";
                 out.values = std::get<placement::Float3>(*value);
+                break;
+            case dg::KnobType::Integer:
+                out.type = "int";
+                out.values[0] = float(std::get<int>(*value));
                 break;
             case dg::KnobType::IVec2: {
                 out.type = "ivec2";

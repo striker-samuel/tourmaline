@@ -898,7 +898,7 @@ std::string SerializeNode(const PNode& n) {
             const float v = (a.slot < n.f.size()) ? n.f[a.slot] : float(a.defDouble);
             o += " " + std::string(a.longName) + "=" + FStr(v);
         } else {
-            const int v = (a.slot < n.i.size()) ? n.i[a.slot] : 0;
+            const int v = (a.slot < n.i.size()) ? n.i[a.slot] : int(a.defInt);
             o += " " + std::string(a.longName) + "=" + std::to_string(v);
         }
     }
@@ -1263,6 +1263,21 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     return ::tour::Validate(topology);
 }
 
+KnobEdit EditorDoc::bindTerrain(uint32_t node, int source) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || target->kind != NodeKind::Terrain || source < -1 || painting())
+        return KnobEdit::Invalid;
+    if (target->terrainSource() == source)
+        return KnobEdit::Unchanged;
+    pushUndo();
+    if (target->i.empty())
+        target->i.push_back(1);
+    SetAttrI(*target, "terrainBind", source);
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
 KnobEdit EditorDoc::editKnob(uint32_t node,
                              const std::string& name,
                              const KnobValue& value,
@@ -1395,10 +1410,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.terrain.height = F.size() > 4 ? std::max(0.0f, F[4]) : 8.0f;
         r.terrain.freq = F.size() > 5 ? std::max(1e-4f, F[5]) : 0.02f;
         r.terrain.seed = dn->i.size() > 0 && dn->i[0] >= 0 ? (uint64_t)(uint32_t)dn->i[0] : 1;
-        // Live-terrain binding (i[1]): a created terrain group world node.
-        // When set, previews/evaluation sample the group's LIVE painted
-        // grid (see RefreshPlacementPreview) instead of the analytic one.
-        r.terrainBind = (dn->i.size() > 1 && dn->i[1] >= 0) ? (uint32_t)dn->i[1] : UINT32_MAX;
+        r.terrainBind = uint32_t(dn->terrainSource());
     } else if (dn->kind == NodeKind::PointCloud) {
         r.domainKind = ::tour::DomainKind::PointCloud;
         r.pointStroke = dn->i.empty() ? -1 : dn->i[0];
@@ -1582,6 +1594,17 @@ EditorDoc::Snapshot EditorDoc::capture() const {
 }
 
 void EditorDoc::restore(const Snapshot& snap) {
+    // Keep the property panel on the same node through parameter and
+    // stroke edits. IDs are local to a graph and may be reused after deletion.
+    if (selected >= 0) {
+        const auto* graph = current();
+        const auto* old = graph ? graph->find(uint32_t(selected)) : nullptr;
+        const auto next = snap.graphs.find(active);
+        const auto* restored =
+            next == snap.graphs.end() ? nullptr : next->second.find(uint32_t(selected));
+        if (snap.active != active || !old || !restored || old->kind != restored->kind)
+            selected = -1;
+    }
     graphs = snap.graphs;
     paintStamps.clear();
     for (const auto& [id, blocks] : snap.paint) {
@@ -1596,7 +1619,7 @@ void EditorDoc::restore(const Snapshot& snap) {
     active = snap.active;
     nextGraph = snap.nextGraph;
     preview.dirty = true;
-    selected = selectedLink = linkFrom = -1;
+    selectedLink = linkFrom = -1;
     linkFromPin.clear();
 }
 

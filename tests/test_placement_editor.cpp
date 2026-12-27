@@ -360,6 +360,47 @@ void TestRoundTrip() {
     Check(!ParseGraph("N 3 99\n", back), "pe.rt.garbage-rejected");
 }
 
+void TestTerrainSource() {
+    EditorDoc e;
+    e.addGraph("Forest");
+    auto* g = e.current();
+    const auto id = g->addNode(NodeKind::Terrain, 0, 0);
+    auto& t = g->nodes.at(id);
+    t.i.clear();
+    PNode back;
+    Check(ParseNode(SerializeNode(t), back) && back.terrainSource() == -1 && back.i[0] == 1,
+          "pe.source.missing-int-defaults");
+    e.preview.dirty = false;
+    Check(e.bindTerrain(id, -2) == KnobEdit::Invalid &&
+              e.bindTerrain(id, -1) == KnobEdit::Unchanged &&
+              e.bindTerrain(g->nodes.begin()->first, kSceneTerrain) == KnobEdit::Invalid &&
+              !e.preview.dirty && e.undoStack.empty(),
+          "pe.source.invalid-noop");
+    Check(e.editKnob(id, "resolution", 128) == KnobEdit::Changed &&
+              e.editKnob(id, "resolution", 128.5f) == KnobEdit::Invalid &&
+              e.editKnob(id, "resolution", 512) == KnobEdit::Invalid,
+          "pe.source.resolution");
+    const auto analytic = *g;
+    Check(e.bindTerrain(id, kSceneTerrain) == KnobEdit::Changed && e.preview.dirty && t.i[0] == 1 &&
+              t.terrainSource() == kSceneTerrain && !ReadKnob(t, "resolution") &&
+              e.editKnob(id, "resolution", 64) == KnobEdit::Invalid &&
+              ParseNode(SerializeNode(t), back) && back.terrainSource() == kSceneTerrain,
+          "pe.source.scene");
+    const auto scene = *g;
+    Check(e.bindTerrain(id, 0) == KnobEdit::Changed && t.terrainSource() == 0 &&
+              e.bindTerrain(id, -1) == KnobEdit::Changed && ReadKnobAs<int>(t, "resolution") == 128,
+          "pe.source.group-zero");
+    e.selected = int(id);
+    Check(e.undo() && e.current()->find(id)->terrainSource() == 0 && e.undo() &&
+              *e.current() == scene && e.undo() && *e.current() == analytic && e.redo() &&
+              *e.current() == scene && e.selected == int(id),
+          "pe.source.undo-redo");
+    e.pushUndo();
+    auto added = e.current()->addNode(NodeKind::Density, 0, 0);
+    e.selected = int(added);
+    Check(e.undo() && e.selected == -1, "pe.source.removed-selection");
+}
+
 void TestTerrain() {
     // Swap the scaffold's Grid for a Terrain node and rewire.
     GraphDoc doc;
@@ -1159,6 +1200,7 @@ int main() {
     TestCycle();
     TestErrors();
     TestRoundTrip();
+    TestTerrainSource();
     TestTerrain();
     TestUndo();
     std::cout << (g_failures == 0 ? "ALL PASS " : "FAILURES ") << g_checks << " checks\n";

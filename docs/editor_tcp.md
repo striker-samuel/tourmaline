@@ -340,6 +340,7 @@ stays the same.
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
 | `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
 | `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
+| `source S GRAPH NODE [scene\|analytic\|group ID]` | Inspect or change the heightfield used by a Terrain node. |
 | `knob S GRAPH NODE [NAME [VALUE ...]]` | List numeric controls, inspect one, or set its components in one undo step. |
 | `wire S GRAPH TO INPUT` | Inspect the wire feeding a graph input. Append `FROM OUTPUT` to connect or replace it, or `clear` to disconnect it. |
 | `pin S` | Read the placement pinned in the graph trace. Use `pin S clear` to release it. |
@@ -896,7 +897,7 @@ python tools/editor_tcp.py 49321 undo 3 scatter
 Undo restores the Accept scale and leaves Density at 0.49. A listing
 returns comma-separated names or `none` for nodes without registered
 numeric controls. A named query returns `type`, `value`, `step` and
-optional inclusive `min` and `max`. Supply one number for `float`, two
+optional inclusive `min` and `max`. Supply one number for `float` or `int`, two
 for `vec2` or `ivec2` and three for `vec3`. For example, Grid accepts
 `cells 8 12` as a pair of integers. An unknown name returns `invalid_knob`.
 Wrong width, fractional cell counts and out-of-range values return
@@ -904,6 +905,32 @@ Wrong width, fractional cell counts and out-of-range values return
 Neither rejected nor unchanged edits consume undo or invalidate redo.
 The command only accesses registered numeric controls. It cannot change
 asset references, scripts or arbitrary attributes.
+
+### Choose the Scatter terrain
+
+Select the Terrain node to see the active source. **Scene terrain** samples
+the loaded scene heightfield. To use a painted terrain group, select that
+group in the scene and choose **Selected terrain group**. **Analytic hills**
+reveals the origin, size, resolution, amplitude, frequency and noise seed.
+Switching back to live heights preserves those settings and the paint stamps.
+
+For a Terrain node with ID 14 the following sequence inspects the binding,
+previews analytic hills at 88 samples per axis and restores the scene.
+
+```sh
+python tools/editor_tcp.py 49321 source 3 1 14
+python tools/editor_tcp.py 49321 source 3 1 14 analytic
+python tools/editor_tcp.py 49321 knob 3 1 14 resolution 88
+python tools/editor_tcp.py 49321 source 3 1 14 scene
+```
+
+Use `source S GRAPH NODE group ID` with an existing terrain group ID.
+The reply includes `source`, `available`, `changed` and, for groups, `group`.
+A missing binding reports `available=0`. Choosing a missing source returns
+`missing_source`. With a live binding the Terrain node lists no analytic
+controls and named requests return `inactive_knob`. The noise seed is
+edited in the UI. Each change uses Scatter history. Undo and redo keep
+the inspector open when the same node remains in the active graph.
 
 ### Arrange nodes
 

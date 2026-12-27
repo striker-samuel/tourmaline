@@ -331,7 +331,16 @@ std::vector<KindType> BuildAll() {
                   Pin("xform", "xform", C::Xform, false),
                   Pin("spacing", "spacing", C::Spacing, false),
                   Num("candidates", "cand", 4096.0),
-                  Str("seed", "seed", "1234")}));
+                  Str("seed", "seed", "1234")},
+                 {{"candidates",
+                   "Candidates",
+                   "Candidate cap per tile",
+                   K::Integer,
+                   {"candidates"},
+                   1,
+                   "%d",
+                   1,
+                   65536}}));
 
     add(NodeKind::Terrain,
         MakeType("placement.terrain",
@@ -344,7 +353,42 @@ std::vector<KindType> BuildAll() {
                   Num("frequency", "freq", 0.02),
                   Int("seed32", "seed", 1),
                   Int("terrainBind", "bind", -1),
-                  Pin("domain", "dom", C::Domain, true)}));
+                  Pin("domain", "dom", C::Domain, true)},
+                 {{"origin",
+                   "Origin XZ",
+                   "World X/Z origin (m)",
+                   K::Vec2,
+                   {"originX", "originZ"},
+                   0.5f,
+                   "%.1f"},
+                  {"size", "Size", "Terrain extent (m)", K::Float, {"size"}, 0.5f, "%.1f", 1, 1024},
+                  {"resolution",
+                   "Resolution",
+                   "Samples per axis",
+                   K::Integer,
+                   {"resolution"},
+                   1,
+                   "%d",
+                   8,
+                   256},
+                  {"height",
+                   "Hill height",
+                   "Analytic hill amplitude (m)",
+                   K::Float,
+                   {"height"},
+                   0.1f,
+                   "%.1f",
+                   0,
+                   128},
+                  {"frequency",
+                   "Hill frequency",
+                   "Analytic hill frequency",
+                   K::Float,
+                   {"frequency"},
+                   0.002f,
+                   "%.4f",
+                   0.0005f,
+                   1}}));
 
     add(NodeKind::PointCloud,
         MakeType("placement.pointcloud",
@@ -392,7 +436,7 @@ namespace {
 bool ValidComponent(const dg::KnobDef& knob, float v) {
     if (!std::isfinite(v) || (knob.min < knob.max && (v < knob.min || v > knob.max)))
         return false;
-    return knob.type != dg::KnobType::IVec2 ||
+    return (knob.type != dg::KnobType::IVec2 && knob.type != dg::KnobType::Integer) ||
            (std::trunc(v) == v && double(v) >= std::numeric_limits<int>::lowest() &&
             double(v) <= std::numeric_limits<int>::max());
 }
@@ -407,7 +451,7 @@ const dg::AttributeDef* Component(const dg::NodeType& type, const dg::KnobDef& k
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name) {
     const auto* type = PlacementType(node.kind);
     const auto* knob = type ? type->findKnob(name) : nullptr;
-    if (!knob)
+    if (!knob || node.terrainSource() >= 0)
         return std::nullopt;
     Float3 v{};
     for (size_t i = 0; i < knob->width(); ++i) {
@@ -430,6 +474,8 @@ std::optional<KnobValue> DecodeKnob(const dg::KnobDef& knob, const Float3& v) {
         return Float2{v[0], v[1]};
     case dg::KnobType::Vec3:
         return v;
+    case dg::KnobType::Integer:
+        return int(v[0]);
     case dg::KnobType::IVec2:
         return Int2{int(v[0]), int(v[1])};
     }
@@ -439,11 +485,14 @@ std::optional<KnobValue> DecodeKnob(const dg::KnobDef& knob, const Float3& v) {
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value) {
     const auto* type = PlacementType(node.kind);
     const auto* knob = type ? type->findKnob(name) : nullptr;
-    if (!knob)
+    if (!knob || node.terrainSource() >= 0)
         return false;
     Float3 v{};
     if (auto* scalar = std::get_if<float>(&value); scalar && knob->type == dg::KnobType::Float)
         v[0] = *scalar;
+    else if (auto* integer = std::get_if<int>(&value);
+             integer && knob->type == dg::KnobType::Integer)
+        v[0] = float(*integer);
     else if (auto* pair = std::get_if<Float2>(&value); pair && knob->type == dg::KnobType::Vec2)
         v = {(*pair)[0], (*pair)[1]};
     else if (auto* xyz = std::get_if<Float3>(&value); xyz && knob->type == dg::KnobType::Vec3)
