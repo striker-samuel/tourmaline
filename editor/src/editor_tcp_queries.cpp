@@ -338,6 +338,40 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Node) {
+        const auto& scene = m_world->m_hierarchy;
+        auto& info = result.data.emplace<tcp::NodeInfo>();
+        info.node = a.node;
+        const auto parent = scene.hierarchy[a.node].parent;
+        if (parent >= 0)
+            info.parent = uint32_t(parent);
+        info.mesh = tour::FindMesh(scene, a.node) != nullptr;
+        info.visible =
+            !m_disabledRefRoots.contains(a.node) && tour::IsVisibleNode(scene, int(a.node));
+        info.selected = IsSelected(a.node);
+        std::string scratch;
+        info.truncated = copyLabel(info.name, OutlinerName(scene, a.node, scratch));
+
+        // Follow the current hierarchy. The nearest tracked reference is
+        // a container, not proof of the original source of a reparented mesh.
+        // Never derive an asset ID from a display namespace or source path.
+        for (auto n = a.node; n < scene.hierarchy.size();) {
+            const auto it = std::find(m_refPlaceholders.begin(), m_refPlaceholders.end(), n);
+            if (it != m_refPlaceholders.end()) {
+                info.reference = n;
+                const auto index = size_t(it - m_refPlaceholders.begin());
+                if (index < m_references.size() && RefPlaceholderNode(index) == n &&
+                    smvk::cache::IsValidAssetGuid(m_references[index].guid))
+                    copyLabel(info.guid, m_references[index].guid);
+                break;
+            }
+            const auto up = scene.hierarchy[n].parent;
+            if (up < 0)
+                break;
+            n = uint32_t(up);
+        }
+        return result;
+    }
     if (a.verb == Verb::Transform || a.verb == Verb::Translate || a.verb == Verb::Rotate ||
         a.verb == Verb::Scale) {
         const auto& scene = m_world->m_hierarchy;

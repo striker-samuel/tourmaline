@@ -133,13 +133,15 @@ Request control(Text rest, Text token, bool& authorized) {
         return true;
     };
     const auto cmd = args[0];
-    if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "transform")) {
+    if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
+                   cmd == "transform")) {
         if (!node())
             return {bad, {}};
-        a.verb = cmd == "transform" ? Verb::Transform
-                 : cmd == "toggle"  ? Verb::Toggle
-                 : cmd == "range"   ? Verb::Range
-                                    : Verb::Select;
+        a.verb = cmd == "node"        ? Verb::Node
+                 : cmd == "transform" ? Verb::Transform
+                 : cmd == "toggle"    ? Verb::Toggle
+                 : cmd == "range"     ? Verb::Range
+                                      : Verb::Select;
     } else if (cmd == "translate" || cmd == "rotate" || cmd == "scale") {
         if (!node() || !coords(3, 3))
             return {bad, {}};
@@ -449,6 +451,16 @@ std::string format(const Result& r) {
                " size=" + std::to_string(px->width) + "x" + std::to_string(px->height) +
                " min=" + vec(px->minimum) + " mean=" + vec(px->mean) + " max=" + vec(px->maximum) +
                "\n";
+    if (auto* item = std::get_if<NodeInfo>(&r.data)) {
+        const auto id = [](uint32_t n) { return n == UINT32_MAX ? "none" : std::to_string(n); };
+        bool cut = item->truncated;
+        auto name = field(item->name.data(), 72, cut);
+        return prefix + " node=" + id(item->node) + " parent=" + id(item->parent) +
+               " mesh=" + std::to_string(item->mesh) + " visible=" + std::to_string(item->visible) +
+               " selected=" + std::to_string(item->selected) + " ref=" + id(item->reference) +
+               " guid=" + (item->guid[0] ? item->guid.data() : "none") + " name=" + name +
+               " truncated=" + std::to_string(cut) + "\n";
+    }
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
                " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";

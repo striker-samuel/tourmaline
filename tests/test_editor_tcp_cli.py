@@ -57,6 +57,7 @@ class EditorClientTests(unittest.TestCase):
             ("undo 3 scatter", "v2 undo 3 scatter"),
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("view 3", "v2 view 3"),
+            ("node 3 0", "v2 node 3 0"),
             ("render 3", "v2 render 3"),
             ("pacing 3", "v2 pacing 3"),
             ("pacing 3 mailbox 90", "v2 pacing 3 mailbox 90"),

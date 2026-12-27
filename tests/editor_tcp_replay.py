@@ -32,9 +32,29 @@ def verify(client, token, counts, contacts, args):
     client.authenticate(token)
     scene = expect("state")["scene"]
     assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
+
+    def registry(term):
+        cursor = "0"
+        for _ in range(128):
+            row = expect(f"asset {scene} {cursor} {term}")
+            if row["guid"] != "none":
+                assert re.fullmatch(r"[a-f0-9]{32}", row["guid"])
+                return row
+            cursor = row["next"]
+            if cursor == "0":
+                return None
+        raise RuntimeError("no matching asset within scan budget")
+
     if args.nodes:
         a, b = args.nodes
         expect(f"select {scene} {a}", selected_nodes=1, primary=a)
+        selected = expect("state")
+        detail = expect(f"node {scene} {a}", node=a, selected=1)
+        assert detail["name"] and detail["visible"] in ("0", "1")
+        expect(f"node {scene} {b}", node=b, selected=0)
+        assert client.request(f"v2 node {scene} 4294967294") == "v2 error invalid_node"
+        assert expect("state") == selected
+        print("Outliner", detail, flush=True)
         expect(f"toggle {scene} {b}", selected_nodes=2, primary=b)
         assert "selected_nodes=2" in client.request("v1 editor.status")
         if args.range_end:
@@ -209,6 +229,20 @@ def verify(client, token, counts, contacts, args):
         replace = expect(f"marquee {scene} replace {left}", selected_nodes=len(first),
                          primary=first[-1])
         print("Marquee replace", replace["primary"], *first, flush=True)
+        picked = expect(f"node {scene} {first[-1]}", mesh=1, selected=1, node=first[-1])
+        print("Picked", picked, flush=True)
+        if picked["parent"] != "none":
+            parent = expect(f"node {scene} {picked['parent']}", node=picked["parent"])
+            assert parent["node"] != picked["node"]
+        if picked["ref"] != "none":
+            ref = expect(f"node {scene} {picked['ref']}", node=picked["ref"], ref=picked["ref"],
+                         guid=picked["guid"])
+            print("Reference", ref, flush=True)
+            if args.asset and ref["guid"] != "none":
+                match = registry(ref["guid"])
+                assert match and match["guid"] == ref["guid"]
+                print("Container", match, flush=True)
+        assert expect("state") == replace
         other = box(right)
         assert expect("state") == replace
         union = list(dict.fromkeys(first + other))
@@ -218,6 +252,7 @@ def verify(client, token, counts, contacts, args):
         print("Marquee add", added["primary"], *union, flush=True)
         assert expect(f"marquee {scene} add {right}") == added
         assert expect(f"clear {scene}") == initial
+        assert expect(f"node {scene} {first[-1]}") == dict(picked, selected="0")
         sculpt = expect(f"tool {scene} sculpt")
         assert client.request(f"v2 marquee {scene} replace {left}") == "v2 error not_selecting"
         assert expect("state") == sculpt
@@ -510,17 +545,9 @@ def verify(client, token, counts, contacts, args):
             check(transform(), original)
         print("TRS and scoped history OK", flush=True)
     if args.asset:
-        cursor = "0"
-        for _ in range(128):
-            row = expect(f"asset {scene} {cursor} {args.asset}")
-            if row["guid"] != "none":
-                assert re.fullmatch(r"[a-f0-9]{32}", row["guid"])
-                print("Registry", row, flush=True)
-                break
-            cursor = row["next"]
-            assert cursor != "0", "asset not registered"
-        else:
-            raise RuntimeError("no matching asset within scan budget")
+        row = registry(args.asset)
+        assert row, "asset not registered"
+        print("Registry", row, flush=True)
 
     # The scene look stays intact across editing modes. Check the full
     # renderer separately so we can detect a stuck editing pass set.

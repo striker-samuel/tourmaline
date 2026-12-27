@@ -39,6 +39,7 @@ enum class Verb {
     Paint,
     Undo,
     Redo,
+    Node,
     Transform,
     Translate,
     Rotate,
@@ -148,6 +149,12 @@ struct ScatterInfo {
     uint32_t accepted, candidates;
     bool outsidePreview;
 };
+struct NodeInfo {
+    uint32_t node{}, parent = UINT32_MAX, reference = UINT32_MAX;
+    bool mesh{}, visible{}, selected{}, truncated{};
+    std::array<char, 33> guid{};
+    std::array<char, 101> name{};
+};
 struct TransformInfo {
     uint32_t node;
     Triple translation, rotation, scale;
@@ -242,6 +249,7 @@ struct Result {
                  ChannelInfo,
                  ChannelInputs,
                  ScatterInfo,
+                 NodeInfo,
                  TransformInfo,
                  RayInfo,
                  TerrainInfo,

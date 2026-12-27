@@ -217,6 +217,7 @@ stays the same.
 
 | v2 command | Behavior |
 | --- | --- |
+| `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
@@ -274,6 +275,31 @@ drag threshold. Replace clears the selection on an empty hit. Add skips
 duplicates. Both keep the primary node if it survives, otherwise they
 use the last selected node. In other tools or subobject modes, the
 marquee returns `not_selecting`.
+
+### From a pick to a project asset
+
+A mesh or bounds hit includes a live node ID. Use `node` to inspect it
+without selecting or framing the object. For example, if `ray` reports
+`mesh:188595` for scene generation 3, run the second command below.
+
+```sh
+python tools/editor_tcp.py 49321 ray 3 .5 .5
+python tools/editor_tcp.py 49321 node 3 188595
+```
+
+`name` uses the same namespace as the Outliner. Percent-decode the field
+for display and check `truncated`. The parent of a root is `none`.
+`mesh` reports whether a mesh row exists. `visible` follows the scene's
+hidden flags including ancestors and disabled references. It does not
+test camera culling or occlusion. `selected` reports membership even for
+a secondary selection.
+
+`ref` is the closest tracked scene reference placeholder on the current
+parent chain, including the node itself. Use `node` on that ID to see the
+group label. Look up its `guid` with `asset` to get the registry entry.
+This identifies the enclosing reference, which can change on reparenting.
+The root scene has no placeholder. Missing placeholders and GUIDs are
+reported as `none`. No filename or namespace is used to infer identity.
 
 ### Inspect the landscape
 
@@ -444,7 +470,9 @@ limits separately in an interactive session.
 Add `--check-box` to test inspection, paging, replace and additive
 selection using the two rectangles above. The first must contain at
 least one mesh, the second must add one, and each must contain at most
-768 nodes within the replay frame budget.
+768 nodes within the replay frame budget. The test inspects the primary
+node before and after clearing selection. With `--asset` it also checks
+the enclosing reference GUID against the project registry when present.
 
 For a camera looking into a dense green or brown forest, add
 `--check-foliage`. The test toggles procedural detail over a Clay preview.

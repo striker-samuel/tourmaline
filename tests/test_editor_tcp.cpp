@@ -129,6 +129,10 @@ void protocol() {
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
     assert(action("v2 redo 1 channels").action->history == History::Channels);
+    assert(!action("v2 node 1").action && !action("v2 node 1 4 extra").action);
+    assert(!action("v2 node 1 4294967295").action);
+    const auto node = action("v2 node 1 0").action;
+    assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);
     assert(action("v2 rotate 1 4 -90 0 90").action->points[2] == 90);
     assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
@@ -294,6 +298,16 @@ void queries() {
     assert(format(r).ends_with(" requested=mailbox active=fifo limit=90 benchmark=0 pending=1\n"));
     r.data = PacingInfo{0, 4};
     assert(format(r) == "v2 error invalid_mode\n");
+    auto& node = r.data.emplace<NodeInfo>();
+    std::copy_n("globals:A B", 11, node.name.data());
+    assert(format(r).ends_with(" node=0 parent=none mesh=0 visible=0 selected=0 ref=none"
+                               " guid=none name=globals:A%20B truncated=0\n"));
+    node.node = node.parent = node.reference = UINT32_MAX - 1;
+    std::fill_n(node.guid.data(), 32, 'f');
+    std::fill_n(node.name.data(), 100, '\n');
+    const auto detail = format(r);
+    assert(detail.size() <= maxReply && detail.find('\n') == detail.size() - 1);
+    assert(detail.find(" name=%0A") != std::string::npos && detail.ends_with(" truncated=1\n"));
     auto& asset = r.data.emplace<AssetInfo>();
     asset.next = INT64_MAX;
     std::fill_n(asset.guid.data(), 32, 'a');
