@@ -178,6 +178,7 @@ void protocol() {
     assert(!action("v2 textures 1 4294967295").action);
     const auto textures = action("v2 textures 1 2").action;
     assert(textures && textures->verb == Verb::Textures && textures->node == 2);
+    assert(std::string_view(textures->traceVerb.data()) == "textures");
     const auto node = action("v2 node 1 0").action;
     assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);

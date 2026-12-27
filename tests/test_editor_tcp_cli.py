@@ -379,6 +379,22 @@ class EditorClientTests(unittest.TestCase):
                 editor_tcp.asset_search(1, 0, term)
         self.assertEqual(editor_tcp.asset_search(4, 6, "a b"), "v2 asset 4 6 text a%20b")
 
+    def test_replay_profile_separates_commands_and_captures(self):
+        from editor_tcp_replay import profile_summary
+        rows = []
+        for i in range(20):
+            rows.append(f"[BrushFrame] frame={i} cpu={i+1} tool=sculpt action=drag "
+                        f"capture={15 if i == 19 else 0} png={12 if i == 19 else 0} "
+                        f"pixels=0 recreate=0 demand=0 live=1 cmd={'paint' if i == 2 else 'none'} tcp=0.25")
+        lines = list(profile_summary("log header\n" + "\n".join(rows)))
+        self.assertIn("CPU all n=20 median=10.500 p95=19.000 max=20.000 ms frame=19", lines)
+        self.assertIn("CPU tcp/paint n=1 median=0.250 p95=0.250 max=0.250 ms frame=2", lines)
+        self.assertTrue(any("pointer/sculpt/drag n=19" in line for line in lines))
+        self.assertTrue(any("png n=1 median=12.000" in line for line in lines))
+        self.assertTrue(any("capture n=1 median=15.000" in line for line in lines))
+        with self.assertRaises(ValueError):
+            list(profile_summary("no timing"))
+
     def test_inspect_mesh_and_moving_target(self):
         guid = "a" * 32
         view = "view=lit viewport=200x100"

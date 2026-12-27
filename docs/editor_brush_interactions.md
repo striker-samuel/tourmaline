@@ -37,6 +37,21 @@ a swapchain image. The `tcp` field times the editor-thread command. It
 excludes socket traffic and the following frame's mask publication.
 Timings are in milliseconds.
 
+Add `--profile` to `tests/editor_tcp_replay.py` to enable tracing and print
+the median, p95, maximum and slowest frame for each group. `all` includes
+startup and every captured frame. `pointer` reports whole CPU frames by
+tool and action. `tcp` groups editor-thread handler times by accepted
+command name (`cmd`). Arguments, authentication messages and rejected
+requests are omitted from this label.
+
+`live` measures rendering the live layer. Synchronous replay screenshots
+and diagnostic readbacks are recorded under `capture`, including `png`
+for encoding and writing. `pixels` measures the crop readback and analysis
+inside a TCP pixels query. `recreate` measures the swapchain rebuild on a
+resize or a presentation change. These fields overlap with their parent
+times, so avoid summing them. For interactive comparisons, repeat the same
+route without `--check-pixels` and keep the shared pipeline cache enabled.
+
 ## Reading the brush cursor
 
 The outer circle shows the radius. Inside it, the World Map and the

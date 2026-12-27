@@ -26,6 +26,8 @@ void EditorApp::PumpTcp() {
                 SetFrameBudget(int(deadline));
         }
         try {
+            if (auto* sample = brush_trace::current)
+                sample->command = action->traceVerb;
             brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);
         } catch (const std::exception& e) {

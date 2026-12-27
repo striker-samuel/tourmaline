@@ -2184,6 +2184,7 @@ void EditorApp::DrawFrame() {
     // Compare requests, not the driver's active fallback. An unavailable
     // mode must not trigger a rebuild every frame. Coalesce with a resize.
     if (m_swapchain->FramebufferResized() || GetPresentMode() != m_swapchain->GetPresentMode()) {
+        brush_trace::Span recreate(&brush_trace::Sample::recreate);
         SMVK_PROFILE_SCOPE_COLOR("Editor_SwapchainRecreate", Optick::Color::OrangeRed);
         m_swapchain->SetPresentMode(GetPresentMode());
         m_swapchain->Recreate();

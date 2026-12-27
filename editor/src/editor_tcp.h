@@ -210,6 +210,8 @@ struct Action {
     unsigned tipIndex{};
     std::array<char, 128> presetName{};
 
+    std::array<char, 16> traceVerb{}; // Validated command name only, no arguments.
+
     int sculptOperation(int current) const {
         return stroke >= Stroke::Raise ? int(stroke) - int(Stroke::Raise) : current;
     }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include "editor_project_box.h"
 #include "editor_sculpt.h"
 #include "editor_tcp_pixels.h"
@@ -1253,6 +1254,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"unsupported_format"};
         const smvk::ImageRegion3D area{
             0, 0, {int32_t(info.x), int32_t(info.y), 0}, {info.width, info.height, 1}};
+        brush_trace::Span pixels(&brush_trace::Sample::pixels);
         auto buffer = std::make_unique_for_overwrite<uint8_t[]>(size_t(count) * 4);
         const std::span bytes(buffer.get(), size_t(count) * 4);
         if (!m_context->DownloadImageRegion(

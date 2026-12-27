@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -1701,6 +1702,36 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
         print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
 
 
+def profile_summary(text):
+    """Report inclusive frame cost and nested work separately, including startup."""
+    groups = {}
+    for line in text.splitlines():
+        if not line.startswith("[BrushFrame] "):
+            continue
+        row = dict(re.findall(r"(\w+)=(\S+)", line))
+        frame = int(row["frame"])
+
+        def add(group, field):
+            groups.setdefault(group, []).append((float(row[field]), frame))
+
+        add("all", "cpu")
+        for field in ("capture", "png", "pixels", "recreate", "demand", "live"):
+            if float(row[field]) > 0:
+                add(field, field)
+        if row["cmd"] != "none":
+            add("tcp/" + row["cmd"], "tcp")
+        elif row["tool"] != "idle":
+            add("pointer/" + row["tool"] + "/" + row["action"], "cpu")
+    if not groups:
+        raise ValueError("no brush frame trace in the editor log")
+    for group, samples in sorted(groups.items()):
+        times = sorted(ms for ms, _ in samples)
+        peak, frame = max(samples)
+        p95 = times[math.ceil(.95 * len(times)) - 1]
+        yield (f"CPU {group} n={len(times)} median={statistics.median(times):.3f} "
+               f"p95={p95:.3f} max={peak:.3f} ms frame={frame}")
+
+
 def run(args, prefs):
     key = secrets.token_hex(32)
     mode = "tcp-path" if args.check_path else "tcp"
@@ -1711,6 +1742,8 @@ def run(args, prefs):
                TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
+    if args.profile and env.get("TOURMALINE_EDITOR_BRUSH_TRACE") != "2":
+        env["TOURMALINE_EDITOR_BRUSH_TRACE"] = "1"
     if args.check_pixels:
         args.check_pixels.mkdir(parents=True, exist_ok=False)
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(args.check_pixels.resolve())
@@ -1761,6 +1794,9 @@ def run(args, prefs):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
             if args.check_pixels:
                 check_pointer_history(args.check_pixels)
+            if args.profile:
+                for line in profile_summary(args.log.read_text(encoding="utf-8", errors="replace")):
+                    print(line)
         finally:
             if editor.poll() is None:
                 editor.terminate()
@@ -1772,6 +1808,8 @@ if __name__ == "__main__":
     parser.add_argument("project_copy", type=Path)
     parser.add_argument("scene", type=Path)
     parser.add_argument("log", type=Path, help="new file for the editor log")
+    parser.add_argument("--profile", action="store_true",
+                        help="trace CPU frame, pointer, TCP command and capture costs in milliseconds")
     parser.add_argument("--asset", help="expected registry match for a literal term")
     parser.add_argument("--nodes", type=int, nargs=2)
     parser.add_argument("--range-end", type=int, nargs=2, metavar=("NODE", "COUNT"))

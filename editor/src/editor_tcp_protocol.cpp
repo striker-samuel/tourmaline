@@ -601,8 +601,19 @@ bool Config::setToken(std::string_view value) {
 Request decode(Text line, const Sample& sample, Time now, Text token, bool& authorized) {
     if (line.ends_with('\r'))
         line.remove_suffix(1);
-    if (!token.empty() && line.starts_with("v2 "))
-        return control(line.substr(3), token, authorized);
+    if (!token.empty() && line.starts_with("v2 ")) {
+        const auto body = line.substr(3);
+        auto request = control(body, token, authorized);
+        // Only accepted editor actions have a verb. Authentication and
+        // rejected input never reach the editor trace.
+        if (request.action) {
+            const auto name = body.substr(0, body.find(' '));
+            auto& dst = request.action->traceVerb;
+            if (name.size() < dst.size())
+                std::copy(name.begin(), name.end(), dst.begin());
+        }
+        return request;
+    }
     const auto sep = line.find(' ');
     constexpr auto bad = "v1 error bad_request\n";
     if (sep == Text::npos || sep < 2 || line.front() != 'v' ||

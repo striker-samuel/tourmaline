@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,8 @@ struct Sample {
     double acquire{}, present{}, hit{}, dab{}, commit{}, preview{}, save{}, masks{}, heights{};
     double demand{}, streaming{}, ui{}, live{};
     double fence{}, readback{}, image{}, tcp{};
+    double recreate{}, capture{}, png{}, pixels{};
+    std::array<char, 16> command{};
     double retiredGpu = -1; // Most recently completed flight, not the current CPU frame.
     size_t tiles{}, samples{};
 };
@@ -73,7 +76,8 @@ struct Frame {
                      "hit=%.3f dab=%.3f commit=%.3f preview=%.3f save=%.3f masks=%.3f "
                      "heights=%.3f tiles=%zu samples=%zu update=%.3f draw=%.3f demand=%.3f "
                      "stream=%.3f ui=%.3f live=%.3f retiredGpu=%.3f "
-                     "fence=%.3f readback=%.3f image=%.3f tcp=%.3f\n",
+                     "fence=%.3f readback=%.3f image=%.3f recreate=%.3f capture=%.3f png=%.3f "
+                     "pixels=%.3f cmd=%s tcp=%.3f\n",
                      static_cast<unsigned long long>(index),
                      sample.tool,
                      sample.action,
@@ -99,6 +103,11 @@ struct Frame {
                      sample.fence,
                      sample.readback,
                      sample.image,
+                     sample.recreate,
+                     sample.capture,
+                     sample.png,
+                     sample.pixels,
+                     sample.command[0] ? sample.command.data() : "none",
                      sample.tcp);
         update = {};
         updateMs = 0;

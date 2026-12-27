@@ -3096,7 +3096,6 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
 }
 
 void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent) {
-    brush_trace::Span liveTime(&brush_trace::Sample::live);
     // TOURMALINE_LIVE_TRIANGLE=1 (the embed bisect — see
     // editor_app.h): the MINIMAL second graph — the triangle's
     // trivial pass into a persistent target, Executed + submitted
@@ -3116,6 +3115,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
         m_wysiwygLiveRectFresh = false;
         if (!EnsureTriangleEmbed())
             return;
+        brush_trace::Span liveTime(&brush_trace::Sample::live);
         m_triangleGraph->NewFrame();
         m_triangleGraph->AddPass("TriangleEmbed")
             .SetOffset(0, 0)
@@ -3146,7 +3146,10 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.fb = &fb;
     ef.swapExtent = extent;
     ef.layer = tour::LayerRect::Full();
-    m_wysiwyg->RenderLayerInto(ef);
+    {
+        brush_trace::Span liveTime(&brush_trace::Sample::live);
+        m_wysiwyg->RenderLayerInto(ef);
+    }
     m_renderedInlineView = m_wysiwyg->InlineTargetView();
     if (m_tcpActions && LiveViewViewport() == 0 && m_wysiwygWorld == m_world.get() &&
         !m_renderedInlineView.empty()) {
@@ -3164,6 +3167,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
         static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
         const int tick = m_replay.tick;
         if (directory && *directory && (tick == 19 || tick == 51 || tick == 59 || tick == 67)) {
+            brush_trace::Span capture(&brush_trace::Sample::capture);
             const auto extent = m_wysiwyg->InlineTargetExtent();
             const auto format = m_swapchain->GetSurfaceFormat();
             const bool bgra =
@@ -3191,6 +3195,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
                         std::swap(pixels[i], pixels[i + 2]);
                     pixels[i + 3] = 255;
                 }
+                brush_trace::Span png(&brush_trace::Sample::png);
                 ok = stbi_write_png(path.string().c_str(),
                                     extent.width,
                                     extent.height,
@@ -3221,6 +3226,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
         const uint64_t dumpKey = m_frameCounter / 120;
         if (liveDump && dumpKey != lastDumpFrame && m_frameCounter > 30 &&
             !m_wysiwyg->InlineTargetImage().empty()) {
+            brush_trace::Span capture(&brush_trace::Sample::capture);
             lastDumpFrame = dumpKey;
             const smvk::Extent2D le = m_wysiwyg->InlineTargetExtent();
             std::vector<uint8_t> px(size_t(le.width) * le.height * 4);
