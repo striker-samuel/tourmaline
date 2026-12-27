@@ -1263,6 +1263,26 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     return ::tour::Validate(topology);
 }
 
+KnobEdit EditorDoc::editKnob(uint32_t node,
+                             const std::string& name,
+                             const KnobValue& value,
+                             bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || painting())
+        return KnobEdit::Invalid;
+    if (ReadKnob(*target, name) == value)
+        return KnobEdit::Unchanged;
+    PNode draft = *target;
+    if (!WriteKnob(draft, name, value))
+        return KnobEdit::Invalid;
+    if (firstDelta)
+        pushUndo();
+    target->f = std::move(draft.f);
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
 bool EditorDoc::moveNode(uint32_t node, glm::vec2 at, bool firstDelta) {
     auto* graph = current();
     auto* target = graph ? graph->find(node) : nullptr;

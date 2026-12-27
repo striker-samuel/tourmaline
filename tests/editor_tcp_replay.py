@@ -212,6 +212,39 @@ def check_wiring(client, expect, scene, x, z):
     assert old["from"] == mul and old["output"] == "out"
     around = f"nearby {scene} {x} {z} 500"
     before = expect(around)
+    knob = f"knob {scene} {graph}"
+    d = f"{knob} {density} value"
+    a = f"{knob} {accept} scale"
+    expect(f"{knob} {density}", knobs="value")
+    expect(f"{knob} {nodes['placement.transform']}", knobs="minScale,maxScale")
+    expect(f"{knob} {mul}", knobs="none")
+    expect(d, type="float", value="0.5", min=0, max=1, changed=0)
+    expect(a, value=1, min=0, max=2, changed=0)
+    expect(d + " 0.49", changed=1, value="0.49")
+    middle = expect(around)
+    expect(a + " 0.99", changed=1, value="0.99")
+    final = expect(around)
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(around) == middle
+    expect(a, value=1)
+    expect(d, value="0.49")
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(around) == before
+    assert client.request(f"v2 knob {scene} {graph+1} {density} value") == "v2 error stale_graph"
+    assert client.request(f"v2 {knob} {accept} out") == "v2 error invalid_knob"
+    assert client.request(f"v2 {a} 2.1") == "v2 error invalid_value"
+    assert client.request(f"v2 {d} 0 1") == "v2 error invalid_value"
+    expect(d + " 0.5", changed=0)
+    expect(f"redo {scene} scatter", stamps=2)
+    assert expect(around) == middle
+    expect(f"redo {scene} scatter", stamps=2)
+    assert expect(around) == final
+    expect(a, value="0.99")
+    expect(d, value="0.49")
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(around) == before and expect(wire) == old
+    print("Graph knobs", before["count"], middle["count"], final["count"], "undo/redo OK", flush=True)
     layout = f"graph {scene} {density}"
     start = expect(layout, changed=0)
     px, py = map(float, start["xy"].split(","))

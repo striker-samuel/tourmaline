@@ -340,6 +340,7 @@ stays the same.
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
 | `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
 | `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
+| `knob S GRAPH NODE [NAME [VALUE ...]]` | List numeric controls, inspect one, or set its components in one undo step. |
 | `wire S GRAPH TO INPUT` | Inspect the wire feeding a graph input. Append `FROM OUTPUT` to connect or replace it, or `clear` to disconnect it. |
 | `pin S` | Read the placement pinned in the graph trace. Use `pin S clear` to release it. |
 | `pin S pick U V` | Pin a displayed dot in the primary viewport. |
@@ -877,6 +878,34 @@ active graph returns `stale_graph`. Bad pins, self-links and incompatible
 types return `invalid_pin`. A cycle returns `invalid_graph`. Rejected
 connections preserve the original wire and redo history. You can edit
 an incomplete graph, but the preview needs its required inputs connected.
+
+### Edit numeric controls
+
+Select a node in the graph to expose its properties. Each slider drag
+is one Scatter undo step. The following commands list the numeric controls
+on Density, read the current value, then adjust Density and Accept.
+
+```sh
+python tools/editor_tcp.py 49321 knob 3 1 2
+python tools/editor_tcp.py 49321 knob 3 1 2 value
+python tools/editor_tcp.py 49321 knob 3 1 2 value 0.49
+python tools/editor_tcp.py 49321 knob 3 1 3 scale 0.99
+python tools/editor_tcp.py 49321 undo 3 scatter
+```
+
+Undo restores the Accept scale and leaves Density at 0.49. A listing
+returns comma-separated names or `none` for nodes without registered
+numeric controls. A named query returns `type`, `value`, `step` and
+optional inclusive `min` and `max`. Supply one number for `float`, two
+for `vec2` or `ivec2` and three for `vec3`. For example, Grid accepts
+`cells 8 12` as a pair of integers. An unknown name returns `invalid_knob`.
+Wrong width, fractional cell counts and out-of-range values return
+`invalid_value`. Repeating the current value returns `changed=0`.
+Neither rejected nor unchanged edits consume undo or invalidate redo.
+The command only accesses registered numeric controls. It cannot change
+asset references, scripts or arbitrary attributes.
+
+### Arrange nodes
 
 To arrange nodes, drag the node body or run
 `python tools/editor_tcp.py 49321 graph 3 --move 1 2 278 82`.

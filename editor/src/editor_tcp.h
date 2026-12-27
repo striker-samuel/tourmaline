@@ -40,6 +40,7 @@ enum class Verb {
     Pin,
     Graph,
     Wire,
+    Knob,
     Stroke,
     Paint,
     Undo,
@@ -148,6 +149,12 @@ struct Wire {
     std::array<char, 25> input{}, output{};
     bool edit{};
 };
+struct Knob {
+    uint64_t graph{};
+    uint32_t node{};
+    std::array<char, 25> name{};
+    unsigned count{};
+};
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -157,6 +164,7 @@ struct Action {
     Stroke stroke = Stroke::Line;
     Pin pin = Pin::Current;
     Wire wire;
+    Knob knob;
     uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
@@ -232,6 +240,14 @@ struct GraphInfo {
     uint32_t node{}, next{};
     std::string type, inputs, outputs;
     float x{}, y{};
+    bool changed{};
+};
+struct KnobInfo {
+    Knob knob;
+    std::string names;
+    std::string type;
+    std::array<float, 3> values{};
+    float step{}, min{}, max{};
     bool changed{};
 };
 struct WireInfo {
@@ -432,6 +448,7 @@ struct Result {
                  NearbyInfo,
                  GraphInfo,
                  WireInfo,
+                 KnobInfo,
                  PinInfo,
                  PinValue,
                  NodeInfo,

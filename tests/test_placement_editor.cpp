@@ -183,6 +183,39 @@ void TestCanvasMove() {
           "pe.canvas.atomic-history");
 }
 
+void TestKnobHistory() {
+    EditorDoc e;
+    e.addGraph("Forest");
+    auto* g = e.current();
+    const auto density = g->addNode(NodeKind::Density, 0, 0);
+    const auto accept = g->addNode(NodeKind::Accept, 0, 0);
+    const auto grid = g->addNode(NodeKind::Grid, 0, 0);
+    const auto before = *g;
+    e.preview.dirty = false;
+    Check(e.editKnob(density, "value", .5f) == KnobEdit::Unchanged &&
+              e.editKnob(accept, "scale", 3.f) == KnobEdit::Invalid &&
+              e.editKnob(accept, "scale", Float2{1, 2}) == KnobEdit::Invalid &&
+              e.editKnob(accept, "out", 1.f) == KnobEdit::Invalid &&
+              e.editKnob(grid, "cells", Int2{4, 65}) == KnobEdit::Invalid &&
+              !DecodeKnob(*PlacementType(NodeKind::Grid)->findKnob("cells"), {1.5f, 4, 0}) &&
+              !e.preview.dirty && e.undoStack.empty() && *g == before,
+          "pe.knob.reject-noop");
+    Check(e.editKnob(density, "value", .17f) == KnobEdit::Changed &&
+              e.editKnob(density, "value", .49f, false) == KnobEdit::Changed && e.preview.dirty,
+          "pe.knob.drag");
+    const auto middle = *g;
+    Check(e.editKnob(accept, "scale", .35f) == KnobEdit::Changed &&
+              e.editKnob(accept, "scale", .99f, false) == KnobEdit::Changed &&
+              e.undoStack.size() == 2,
+          "pe.knob.two-drags");
+    const auto after = *g;
+    Check(e.undo() && *e.current() == middle && e.undo() && *e.current() == before &&
+              e.editKnob(accept, "scale", 1.f) == KnobEdit::Unchanged &&
+              e.editKnob(accept, "scale", -1.f) == KnobEdit::Invalid && e.redo() &&
+              *e.current() == middle && e.redo() && *e.current() == after,
+          "pe.knob.history-preserves-redo");
+}
+
 void TestRewire() {
     EditorDoc e;
     e.addGraph("Forest");
@@ -1121,6 +1154,7 @@ int main() {
     TestFieldChain();
     TestLinkRules();
     TestCanvasMove();
+    TestKnobHistory();
     TestRewire();
     TestCycle();
     TestErrors();

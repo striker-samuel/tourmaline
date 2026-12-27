@@ -112,6 +112,10 @@ class EditorClientTests(unittest.TestCase):
             ("graph 3", "v2 graph 3 0"),
             ("graph 3 --move 1 2 -8 12.5", "v2 graph 3 move 1 2 -8.0 12.5"),
             ("graph 3 --cursor 7", "v2 graph 3 7"),
+            ("knob 3 1 2", "v2 knob 3 1 2"),
+            ("knob 3 1 2 value", "v2 knob 3 1 2 value"),
+            ("knob 3 1 2 value .49", "v2 knob 3 1 2 value 0.49"),
+            ("knob 3 1 1 origin 5 0 -12", "v2 knob 3 1 1 origin 5.0 0.0 -12.0"),
             ("wire 3 1 4 density", "v2 wire 3 1 4 density"),
             ("wire 3 1 4 density clear", "v2 wire 3 1 4 density clear"),
             ("wire 3 1 4 density 2 out", "v2 wire 3 1 4 density 2 out"),
@@ -149,6 +153,15 @@ class EditorClientTests(unittest.TestCase):
                      "4 3 x 0", "1 2 3 4 --cursor 7"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "graph", "3", "--move", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_invalid_knob(self):
+        for args in ("0 3", "2 -1", "1 4 bad-key", "1 2 a nan", "1 2 a 0 1 2 3",
+                     "1 4 a inf", "1 4 a bad", "1 3 " + "x"*25):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "knob", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

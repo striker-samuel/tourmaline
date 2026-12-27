@@ -21,6 +21,15 @@ template <class T> bool number(Text text, T& out) {
     return ec == std::errc{} && p == end;
 }
 
+bool graphName(Text name, auto& dst) {
+    if (name.empty() || name.size() >= dst.size() ||
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+            Text::npos)
+        return false;
+    std::copy(name.begin(), name.end(), dst.begin());
+    return true;
+}
+
 bool penContact(Text token, PenContact& out, bool viewport) {
     auto part = [&](float& field) {
         const auto sep = token.find(',');
@@ -356,22 +365,20 @@ Request control(Text rest, Text token, bool& authorized) {
     } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                                              a.cursor <= UINT32_MAX))) {
         a.verb = Verb::Graph;
+    } else if (cmd == "knob" && n >= 4 && n <= 8) {
+        auto& k = a.knob;
+        if (!number(args[2], k.graph) || !k.graph || !number(args[3], k.node) || !k.node ||
+            (n > 4 && !graphName(args[4], k.name)) || (n > 5 && !coords(5, n - 5)))
+            return {bad, {}};
+        k.count = n > 5 ? unsigned(n - 5) : 0;
+        a.verb = Verb::Knob;
     } else if (cmd == "wire" && n >= 5 && n <= 7) {
-        auto pinName = [](Text name, auto& dst) {
-            if (name.empty() || name.size() >= dst.size() ||
-                name.find_first_not_of(
-                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
-                    Text::npos)
-                return false;
-            std::copy(name.begin(), name.end(), dst.begin());
-            return true;
-        };
         auto& w = a.wire;
         if (!number(args[2], w.graph) || !w.graph || !number(args[3], w.to) || !w.to ||
-            !pinName(args[4], w.input))
+            !graphName(args[4], w.input))
             return {bad, {}};
         if ((n == 6 && args[5] != "clear") ||
-            (n == 7 && (!number(args[5], w.from) || !w.from || !pinName(args[6], w.output))))
+            (n == 7 && (!number(args[5], w.from) || !w.from || !graphName(args[6], w.output))))
             return {bad, {}};
         w.edit = n != 5;
         a.verb = Verb::Wire;
@@ -664,6 +671,20 @@ std::string format(const Result& r) {
         return line + " xy=" + decimal(q->x) + "," + decimal(q->y) +
                " changed=" + std::to_string(q->changed) + " type=" + q->type +
                " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
+    }
+    if (auto* q = std::get_if<KnobInfo>(&r.data)) {
+        const auto& k = q->knob;
+        auto line =
+            prefix + " graph=" + std::to_string(k.graph) + " node=" + std::to_string(k.node);
+        if (!k.name[0])
+            return line + " knobs=" + (q->names.empty() ? "none" : q->names) + "\n";
+        line += " name=" + std::string(k.name.data()) + " type=" + q->type + " value=";
+        for (size_t i = 0; i < k.count; ++i)
+            line += (i ? "," : "") + decimal(q->values[i]);
+        line += " step=" + decimal(q->step);
+        if (q->min < q->max)
+            line += " min=" + decimal(q->min) + " max=" + decimal(q->max);
+        return line + " changed=" + std::to_string(q->changed) + "\n";
     }
     if (auto* q = std::get_if<WireInfo>(&r.data)) {
         const auto& w = q->wire;

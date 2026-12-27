@@ -210,6 +210,7 @@ using Float2 = std::array<float, 2>;
 using Float3 = std::array<float, 3>;
 using Int2 = std::array<int, 2>;
 using KnobValue = std::variant<float, Float2, Float3, Int2>;
+std::optional<KnobValue> DecodeKnob(const dg::KnobDef& knob, const Float3& components);
 std::optional<KnobValue> ReadKnob(const PNode& node, const std::string& name);
 bool WriteKnob(PNode& node, const std::string& name, const KnobValue& value);
 
@@ -444,6 +445,7 @@ struct PreviewCache {
 };
 
 // ---- editor session state --------------------------------------------------
+enum class KnobEdit { Invalid, Unchanged, Changed };
 enum class WireEdit { InvalidPin, InvalidGraph, Unchanged, Changed };
 struct EditorDoc {
     std::map<uint64_t, GraphDoc> graphs;                     // ordered: deterministic files
@@ -473,6 +475,11 @@ struct EditorDoc {
     std::vector<Snapshot> undoStack;
     int undoPos = -1;
     void pushUndo();
+    // Only the first effective change of a drag snapshots the document.
+    KnobEdit editKnob(uint32_t node,
+                      const std::string& name,
+                      const KnobValue& value,
+                      bool firstDelta = true);
     // A canvas-only edit. Capture history once at the first drag delta.
     bool moveNode(uint32_t node, glm::vec2 at, bool firstDelta);
     // Atomically connect or replace an input. An empty source disconnects it.

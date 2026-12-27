@@ -224,7 +224,7 @@ def main():
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "select":
@@ -242,6 +242,12 @@ def main():
             cmd.add_argument("mode", choices=("replace", "add"))
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
+        elif name == "knob":
+            cmd.add_argument("graph", type=int, help="active placement graph ID")
+            cmd.add_argument("target", type=int, metavar="NODE", help="graph-local node ID")
+            cmd.add_argument("name", nargs="?", help="omit to list numeric controls")
+            cmd.add_argument("values", nargs="*", type=float, metavar="VALUE",
+                             help="omit to read, or set all components in one undo step")
         elif name == "wire":
             cmd.add_argument("graph", type=int, help="active placement graph ID")
             cmd.add_argument("to", type=int, help="destination graph node ID")
@@ -361,6 +367,13 @@ def main():
                 and abs(x) <= 1e6 and abs(y) <= 1e6):
             parser.error("expected positive IDs and canvas coordinates within +/-1000000")
         args.move = (graph, node, x, y)
+    if args.command == "knob":
+        if not (0 < args.graph < 1 << 64 and 0 < args.target < 1 << 32):
+            parser.error("expected a positive graph and node ID")
+        if args.name is not None and not re.fullmatch("[a-zA-Z0-9_]{1,24}", args.name):
+            parser.error("expected a registered control name")
+        if len(args.values) > 3 or not all(math.isfinite(v) for v in args.values):
+            parser.error("expected up to three finite components")
     if args.command == "wire":
         if not (0 < args.graph < 1 << 64 and 0 < args.to < 1 << 32):
             parser.error("expected a positive graph and destination node ID")
@@ -540,6 +553,11 @@ def main():
                         fields.append(str(args.overlay))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
+                if args.command == "knob":
+                    fields.extend((str(args.graph), str(args.target)))
+                    if args.name:
+                        fields.append(args.name)
+                        fields.extend(map(str, args.values))
                 if args.command == "wire":
                     fields.extend((str(args.graph), str(args.to), args.input, *args.source))
                 if args.command == "graph" and args.move:

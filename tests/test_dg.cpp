@@ -256,7 +256,17 @@ void TestSerialization() {
 
 void TestKnobSchemas() {
     using namespace placement;
-    for (auto kind : {NodeKind::Grid, NodeKind::Density, NodeKind::Noise}) {
+    for (auto kind : {NodeKind::Grid,
+                      NodeKind::Density,
+                      NodeKind::Noise,
+                      NodeKind::Slope,
+                      NodeKind::Altitude,
+                      NodeKind::Remap,
+                      NodeKind::Smoothstep,
+                      NodeKind::Power,
+                      NodeKind::Accept,
+                      NodeKind::Transform,
+                      NodeKind::Spacing}) {
         const auto* type = PlacementType(kind);
         std::unordered_set<std::string> components;
         for (const auto& knob : type->knobs) {
@@ -280,8 +290,7 @@ void TestTypedKnobs() {
     n.kind = NodeKind::Grid;
     Check(ReadKnobAs<Int2>(n, "cells") == Int2{8, 8}, "knob.defaults");
     Check(!ReadKnobAs<Float2>(n, "cells") && !ReadKnob(n, "domain"), "knob.type-check");
-    Check(WriteKnob(n, "cells", Int2{4, 16}) &&
-              ReadKnobAs<Float2>(n, "extent") == Float2{64, 64},
+    Check(WriteKnob(n, "cells", Int2{4, 16}) && ReadKnobAs<Float2>(n, "extent") == Float2{64, 64},
           "knob.short-record");
     const auto before = n.f;
     Check(!WriteKnob(n, "cells", Int2{3, 65}) && !WriteKnob(n, "cells", Float2{3, 4}) &&

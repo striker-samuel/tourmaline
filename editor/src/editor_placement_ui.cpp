@@ -151,13 +151,18 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
                 continue;
             }
             const bool edited = DrawKnob(knob, *value);
-            const bool finished = ImGui::IsItemDeactivatedAfterEdit();
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            if (edited && WriteKnob(n, knob.name, *value))
-                MarkPlacementDirty();
-            if (finished)
+            const auto key = ImGui::GetID("changed");
+            auto* storage = ImGui::GetStateStorage();
+            bool changed = !ImGui::IsItemActivated() && storage->GetBool(key);
+            if (edited &&
+                m_placement.editKnob(n.id, knob.name, *value, !changed) == KnobEdit::Changed) {
+                changed = true;
+                storage->SetBool(key, true);
+            }
+            if (changed && !ImGui::IsItemActive()) {
+                storage->SetBool(key, false);
                 AutosaveTour();
+            }
         }
         return;
     }
@@ -280,77 +285,6 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
         }
         break;
     }
-    case NodeKind::Slope: {
-        if (F.size() < 2)
-            F = {0, 40};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Flat deg", &F[0], 0.5f, 0.0f, 90.0f, "%.0f", "Slope below this passes fully");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Steep deg", &F[1], 0.5f, 0.0f, 90.0f, "%.0f", "Slope above this rejects fully");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Altitude: {
-        if (F.size() < 4)
-            F = {0, 5, 15, 25};
-        const char* labels[4] = {"Lo in", "Lo full", "Hi full", "Hi out"};
-        for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float(labels[k], &F[k], 0.5f, 0.0f, 0.0f, "%.1f", "The altitude band edge (m)");
-            DirtyPlacementOnEdit();
-        }
-        break;
-    }
-    case NodeKind::Remap: {
-        if (F.size() < 4)
-            F = {0, 1, 0, 1};
-        const char* labels[4] = {"In min", "In max", "Out min", "Out max"};
-        for (int k = 0; k < 4; ++k) {
-            if (ImGui::IsItemActivated())
-                PushPlacementUndo();
-            attr::Float(labels[k], &F[k], 0.05f, 0.0f, 0.0f, "%.3f", "The remap range edge");
-            DirtyPlacementOnEdit();
-        }
-        break;
-    }
-    case NodeKind::Smoothstep: {
-        if (F.size() < 2)
-            F = {0, 1};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Vec2("Edges", &F[0], 0.05f, 0.0f, 0.0f, "%.3f", "The smoothstep edge0/edge1 pair");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Power: {
-        if (F.empty())
-            F = {2};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Exponent", &F[0], 0.05f, 0.01f, 8.0f, "%.2f", "The power curve exponent");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Accept: {
-        if (F.empty())
-            F = {1.0f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Slider("Scale",
-                     &F[0],
-                     0.0f,
-                     2.0f,
-                     "%.2f",
-                     "Stochastic accept: raising density reveals new stable "
-                     "instances");
-        DirtyPlacementOnEdit();
-        break;
-    }
     case NodeKind::Prototypes: {
         if (F.size() < 2)
             F = {0, 35};
@@ -418,36 +352,6 @@ void EditorApp::DrawPlacementParams(GraphDoc& doc, PNode& n) {
             std::snprintf(rowsb, sizeof(rowsb), "%u (GPU kernel limit: 8)", (unsigned)n.s.size());
             attr::Readonly("Rows", rowsb);
         }
-        break;
-    }
-    case NodeKind::Transform: {
-        if (F.size() < 2)
-            F = {0.8f, 1.2f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Min scale", &F[0], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range floor");
-        DirtyPlacementOnEdit();
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float(
-            "Max scale", &F[1], 0.02f, 0.01f, 32.0f, "%.2f", "The instance scale range ceiling");
-        DirtyPlacementOnEdit();
-        break;
-    }
-    case NodeKind::Spacing: {
-        if (F.empty())
-            F = {0.0f};
-        if (ImGui::IsItemActivated())
-            PushPlacementUndo();
-        attr::Float("Min spacing",
-                    &F[0],
-                    0.1f,
-                    0.0f,
-                    64.0f,
-                    "%.1f",
-                    "The spacing solver radius (m; 0 = off)");
-        DirtyPlacementOnEdit();
         break;
     }
     case NodeKind::Layer: {

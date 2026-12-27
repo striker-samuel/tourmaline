@@ -213,6 +213,12 @@ void protocol() {
                       "v2 graph 3 move 1 2 1 2 3"})
         assert(!action(line).action);
     assert(action("v2 graph 4 9").action->cursor == 9);
+    const auto knob = action("v2 knob 4 7 3 origin 10 0 -11.5").action;
+    assert(knob && knob->verb == Verb::Knob && knob->knob.count == 3 && knob->knob.graph == 7 &&
+           knob->knob.node == 3 && knob->points[2] == -11.5f &&
+           std::string_view(knob->knob.name.data()) == "origin");
+    assert(!action("v2 knob 4 7 3").action->knob.name[0]);
+    assert(!action("v2 knob 4 7 3 origin").action->knob.count);
     const auto wire = action("v2 wire 4 7 3 density 2 out").action;
     assert(wire && wire->verb == Verb::Wire && wire->wire.edit && wire->wire.graph == 7 &&
            wire->wire.to == 3 && wire->wire.from == 2 &&
@@ -222,6 +228,13 @@ void protocol() {
     assert(action("v2 wire 4 7 3 density clear").action->wire.edit);
     for (auto line : {"v2 graph 3 -1",
                       "v2 graph 3 4294967296",
+                      "v2 knob 3 1",
+                      "v2 knob 3 0 2",
+                      "v2 knob 3 1 0",
+                      "v2 knob 3 1 4 origin 1 2 3 4",
+                      "v2 knob 3 1 4 bad-name",
+                      "v2 knob 3 1 4 scale nan",
+                      "v2 knob 3 1 4 scale 1e99",
                       "v2 wire 3 1 4",
                       "v2 wire 3 0 4 density",
                       "v2 wire 3 1 0 density",
@@ -629,6 +642,14 @@ void queries() {
     assert(format(r).size() <= maxReply);
     assert(format(r).ends_with(
         " type=placement.layer inputs=domain,density,protos,xform,spacing outputs=none\n"));
+    r.data = KnobInfo{Knob{7, 3}, "minScale,maxScale", {}};
+    assert(format(r).ends_with(" graph=7 node=3 knobs=minScale,maxScale\n"));
+    r.data = KnobInfo{Knob{7, 3, {"scale"}, 1}, "", "float", {.99f}, .01f, 0, 2, true};
+    assert(format(r).ends_with(
+        " graph=7 node=3 name=scale type=float value=0.99 step=0.01 min=0 max=2 changed=1\n"));
+    r.data = KnobInfo{Knob{UINT64_MAX, UINT32_MAX, {"origin"}, 3}, "", "vec3", {-1e30f, 0, 5}, .5f};
+    assert(format(r).size() <= maxReply);
+    assert(format(r).ends_with(" type=vec3 value=-1e+30,0,5 step=0.5 changed=0\n"));
     r.data = WireInfo{Wire{7, 3, 2, {"density"}, {"out"}, true}, true};
     assert(format(r).ends_with(" graph=7 to=3 input=density changed=1 from=2 output=out\n"));
     r.data = WireInfo{Wire{7, 3, 0, {"density"}}};

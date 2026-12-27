@@ -69,7 +69,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
-    if (a.verb == Verb::Graph || a.verb == Verb::Wire) {
+    if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob) {
         const auto* graph = m_placement.current();
         if (!graph)
             return {"no_graph"};
@@ -106,6 +106,71 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             out.outputs = names(placement::NodeOutputs(kind));
             if (++it != graph->nodes.end())
                 out.next = it->first;
+            return result;
+        }
+        if (a.verb == Verb::Knob) {
+            const auto& k = a.knob;
+            if (k.graph != m_placement.active)
+                return {"stale_graph"};
+            const auto* node = graph->find(k.node);
+            const auto* type = node ? placement::PlacementType(node->kind) : nullptr;
+            if (!type)
+                return {"invalid_node"};
+            auto& out = result.data.emplace<tcp::KnobInfo>();
+            out.knob = k;
+            if (!k.name[0]) {
+                for (const auto& knob : type->knobs) {
+                    if (!out.names.empty())
+                        out.names += ',';
+                    out.names += knob.name;
+                }
+                return result;
+            }
+            const auto* def = type->findKnob(k.name.data());
+            if (!def)
+                return {"invalid_knob"};
+            if (k.count) {
+                if (k.count != def->width())
+                    return {"invalid_value"};
+                const auto value = placement::DecodeKnob(*def, {p[0], p[1], p[2]});
+                if (!value)
+                    return {"invalid_value"};
+                const auto change = m_placement.editKnob(k.node, def->name, *value);
+                if (change == placement::KnobEdit::Invalid)
+                    return {"invalid_value"};
+                out.changed = change == placement::KnobEdit::Changed;
+                if (out.changed)
+                    AutosaveTour();
+            }
+            const auto value = placement::ReadKnob(*node, def->name);
+            if (!value)
+                return {"invalid_value"};
+            out.knob.count = unsigned(def->width());
+            out.step = def->step;
+            out.min = def->min;
+            out.max = def->max;
+            switch (def->type) {
+            case dg::KnobType::Float:
+                out.type = "float";
+                out.values[0] = std::get<float>(*value);
+                break;
+            case dg::KnobType::Vec2: {
+                out.type = "vec2";
+                const auto v = std::get<placement::Float2>(*value);
+                out.values = {v[0], v[1]};
+                break;
+            }
+            case dg::KnobType::Vec3:
+                out.type = "vec3";
+                out.values = std::get<placement::Float3>(*value);
+                break;
+            case dg::KnobType::IVec2: {
+                out.type = "ivec2";
+                const auto v = std::get<placement::Int2>(*value);
+                out.values = {float(v[0]), float(v[1])};
+                break;
+            }
+            }
             return result;
         }
         const auto& w = a.wire;
