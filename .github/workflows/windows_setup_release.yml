@@ -52,7 +52,7 @@ jobs:
       - name: Run setup wizard tests
         run: |
           python -m unittest discover -s tools/tests -p "test_setup_wizard.py" -v
-          python -m compileall -q tools/setup_wizard.py tools/project_init.py tools/install_shared_assets.py
+          python -m compileall -q tools/setup_wizard.py tools/project_init.py
 
       - name: Cache Vulkan SDK
         id: vulkan-cache

@@ -5,8 +5,6 @@ This draft GitHub Release contains the **Windows x64 Tourmaline Setup installer*
 ## Included
 
 - Guided creation of a Tourmaline project using the native `Project.exe init` command
-- Project-only, localhost asset repository, or authenticated remote repository configuration
-- User-token setup for remote repositories and an optional Maya asset picker installation
 - Built native `Project.exe` runtime and the setup components packaged into the installer
 
 ## Installation
@@ -30,7 +28,6 @@ an existing native `Project` build.
 
 - [ ] Windows CI and installer build completed successfully
 - [ ] Install/uninstall and project creation tested on a clean Windows x64 VM
-- [ ] Remote HTTPS login and local server startup tested
 - [ ] Validate all runtime DLLs, redistribution licenses and malware-scanning results
 - [ ] Confirm version/tag and SHA256SUMS.txt match the attached installer
 - [ ] Sign the installer where appropriate, and verify the signature
