@@ -3,10 +3,21 @@
 #pragma once
 
 #include <Engine/App/input.h>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
 namespace editor {
+// The pen stays usable at initial contact. A mouse or disabled axis has
+// full effect. Use the same response for the tip preview and the stamp.
+struct BrushPressure {
+    float strength, radius;
+    static BrushPressure scales(float pressure, bool strengthEnabled, bool radiusEnabled) {
+        const auto scale = .05f + .95f * std::clamp(pressure, 0.f, 1.f);
+        return {strengthEnabled ? scale : 1.f, radiusEnabled ? scale : 1.f};
+    }
+};
+
 // A large jump must still deposit the final sample under the pointer.
 // Keep the usual remainder for short segments and cap only the work.
 struct StampSegment {

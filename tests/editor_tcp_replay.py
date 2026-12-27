@@ -41,9 +41,20 @@ def verify(client, token, counts, contacts, args):
             node, size = args.range_end
             expect(f"range {scene} {node}", selected_nodes=size, primary=node)
         expect(f"clear {scene}", selected_nodes=0)
-    gestures = [("stroke", ".3 .51 .7 .59")]
+    # The pen trace runs across four real input frames before the client
+    # connects. The socket submits the entire gesture in one frame.
+    viewport = "line path .3,.51,1 .44,.6,.45 .53,.49,.8 .7,.59,.25"
+    gestures = [("stroke", viewport if args.check_path else ".3 .51 .7 .59")]
+    map_path = []
     if args.paint:
-        gestures.append(("paint", " ".join(map(str, args.paint))))
+        x0, z0, x1, z1 = args.paint
+        line = " ".join(map(str, args.paint))
+        if args.check_path:
+            dx, dz = x1 - x0, z1 - z0
+            for t, offset, pressure in ((0, 0, 1), (.35, .25, .45), (.625, -.225, .8), (1, 0, .25)):
+                map_path.append((x0 + t*dx - offset*dz, z0 + t*dz + offset*dx, pressure))
+            line = "line path " + " ".join(f"{x:.9g},{z:.9g},{p:g}" for x, z, p in map_path)
+        gestures.append(("paint", line))
     for method, points in gestures:
         for tool, field in (("sculpt", "heights"), ("scatter", "stamps"), ("channels", "masks")):
             before = expect(f"tool {scene} {tool}", tool=tool)[field]
@@ -52,9 +63,24 @@ def verify(client, token, counts, contacts, args):
             query = "scatter" if tool == "scatter" else "terrain"
             probe = f"{query} {scene} {x} {z}"
             original = expect(probe)
+            checks = ([f"{query} {scene} {a:.9g} {b:.9g}" for a, b, _ in map_path]
+                      if method == "paint" else [])
+            prior = [expect(q) for q in checks]
+            if checks:
+                invalid = f"v2 paint {scene} line path {x},{z},1 1e30,1e30,.5 {x},{z},1"
+                snapshot = expect("state")
+                assert client.request(invalid) == "v2 error outside_map"
+                assert expect("state") == snapshot and [expect(q) for q in checks] == prior
             reply = expect(f"{method} {scene} {points}")
             after = reply[field]
             changed = expect(probe)
+            samples = [expect(q) for q in checks]
+            for (a, b, _), value in zip(map_path, samples):
+                if tool == "scatter":
+                    data = ",".join(value[k] for k in ("mask", "accepted", "candidates"))
+                else:
+                    data = value["height" if tool == "sculpt" else "rgba"]
+                print("Pen sample", tool, f"{a:.9g}", f"{b:.9g}", data, flush=True)
             if tool == "scatter":
                 assert int(reply["changed"]) == int(after) - int(before), reply
             else:
@@ -86,6 +112,7 @@ def verify(client, token, counts, contacts, args):
             for verb, value in (("undo", before), ("redo", after), ("undo", before)):
                 expect(f"{verb} {scene}", **{field: value})
                 assert expect(probe) == (original if verb == "undo" else changed)
+                assert [expect(q) for q in checks] == (prior if verb == "undo" else samples)
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
 
     # Queries are direct, with no synthetic camera or selection manipulation.
@@ -279,6 +306,15 @@ def verify(client, token, counts, contacts, args):
         assert expect(preview) == added
         expect(f"undo {scene} scatter", stamps=0)
         expect(preview, preview="empty", mask=0, accepted=0)
+        if args.check_path:
+            # At strength .5 and pressure .5 the pen scale is .525. Allow
+            # for the bilinear mask lookup near the dab center.
+            expect(f"paint {scene} dab path {x},{z},.5", stamps=1, changed=1)
+            half = expect(preview, preview="ready")
+            assert .24 < float(half["mask"]) <= .262501, half
+            print("Half pressure", half, flush=True)
+            expect(f"undo {scene} scatter", stamps=0)
+            expect(preview, preview="empty", mask=0, accepted=0)
         for setting in ("radius", "strength", "spacing"):
             expect(f"{brush} {setting} {default[setting]}")
         assert expect(brush) == default
@@ -503,7 +539,8 @@ def verify(client, token, counts, contacts, args):
 
 def run(args, prefs):
     key = secrets.token_hex(32)
-    env = dict(os.environ, TOURMALINE_EDITOR_PREFS_DIR=prefs, TOURMALINE_EDITOR_BRUSH_REPLAY="tcp",
+    env = dict(os.environ, TOURMALINE_EDITOR_PREFS_DIR=prefs,
+               TOURMALINE_EDITOR_BRUSH_REPLAY="tcp-path" if args.check_path else "tcp",
                TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
@@ -553,6 +590,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--check-path", action="store_true",
+                        help="compare a four-contact pressure gesture with a single TCP transaction")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
     parser.add_argument("--check-box", action="store_true",

@@ -112,7 +112,19 @@ void protocol() {
     assert(action("v2 brush 7 flow 1").action->setting == BrushSetting::Flow);
     assert(action("v2 brush 7 hardness 0").action->setting == BrushSetting::Hardness);
     assert(action("v2 brush 7 fit 0").action->setting == BrushSetting::Fit);
-    assert(action("v2 stroke 1 dab .125 .75").action->points[3] == .75f);
+    const auto tap = action("v2 stroke 1 dab .125 .75").action;
+    assert(tap && tap->contactCount == 1 && tap->contacts[0].y == .75f &&
+           tap->contacts[0].pressure == 1.f);
+    const auto tap2d = action("v2 paint 1 -12 3 -12 3").action;
+    assert(tap2d && tap2d->contactCount == 1);
+    const auto pen = action("v2 paint 1 lower path -12,3,0 -10,-4,.6 12,0,1").action;
+    assert(pen && pen->stroke == Stroke::Lower && pen->contactCount == 3 &&
+           pen->contacts[0].pressure == 0 && pen->contacts[1].y == -4 &&
+           pen->contacts[1].pressure == .6f && pen->contacts[2].x == 12);
+    assert(action("v2 stroke 1 dab path .1,.2,.3").action->contacts[0].pressure == .3f);
+    assert(action("v2 stroke 1 line path .3,.5,1 .7,.6,0").action->contactCount == 2);
+    assert(action("v2 paint 1 erase path 0,1,1 0,2,1 0,3,1 0,4,1 0,5,1 0,6,1 0,7,1 0,8,1")
+               .action->contactCount == maxContacts);
     assert(action("v2 paint 1 lower -1 -2 5 6").action->stroke == Stroke::Lower);
     assert(action("v2 paint 1 erase -1 -2 5 6").action->stroke == Stroke::Erase);
     assert(action("v2 undo 1 scatter").action->history == History::Scatter);
@@ -147,6 +159,8 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
+    assert(!action("v2 paint 2 line path 0,1,1 0,2,1 0,3,1 0,4,1 0,5,1 0,6,1 0,7,1 0,8,1 0,9,1")
+                .action);
     for (auto invalid : {"v2 view 1 foo",
                          "v2 undo 1 all",
                          "v2 brush 7 radius",
@@ -208,6 +222,21 @@ void protocol() {
                          "v2 ecotope 1 2.2",
                          "v2 asset 2 0 ../foo",
                          "v2 asset 1 -1 x",
+                         "v2 paint 2 dab path 0,1,1 2,3,1",
+                         "v2 paint 2 line path",
+                         "v2 paint 2 erase path 0,0,.4",
+                         "v2 paint 2 bogus path 0,0,1 1,1,1",
+                         "v2 paint 2 line path 0,0,1 1,1,nan",
+                         "v2 paint 2 line path 0,0,1 1,1,-1",
+                         "v2 paint 2 line path 0,0,1 1,1,1.1",
+                         "v2 paint 2 line path 0,0,1 1,1,",
+                         "v2 paint 2 line path 0,0,1 1,1,1,",
+                         "v2 paint 2 line path 0,0,1 1,1",
+                         "v2 paint 2 line path 0,0,1 ,1,0",
+                         "v2 paint 2 line path 0,0,1 1,,0",
+                         "v2 paint 2 line path 0,0,1 inf,1,1",
+                         "v2 stroke 2 line path .5,.5,0 1,.5,0 .5,.5,0",
+                         "v2 stroke 2 line path .5,.5,0 .5,-.001,0",
                          "v2 paint 2 dab 0 1 2 3",
                          "v2 stroke 1 line .4 .2",
                          "v2 paint 2 nothing 0 1 2 3",

@@ -701,11 +701,8 @@ void EditorApp::DrawViewportChrome() {
         if (pointer.inViewport) {
             glm::vec3 center{};
             bool found = BrushHit(index, pointer.x, pointer.y, center);
-            const float pressureRadius =
-                pointer.pen &&
-                        (m_tool == Tool::Channels ? m_ecotopes.pressureSize : m_penPressureToRadius)
-                    ? .05f + .95f * pointer.pressure
-                    : 1.f;
+            const auto [pressureStrength, pressureRadius] =
+                TipPressure(pointer.pen ? pointer.pressure : 1.f);
             const bool scatter = m_tool == Tool::Scatter;
             const bool channels = m_tool == Tool::Channels;
             if (channels && found && (!m_uiMode || m_dockViewportHovered))
@@ -749,11 +746,7 @@ void EditorApp::DrawViewportChrome() {
                     p = q;
                 }
                 if (sceneField && m_tool == Tool::Sculpt && m_showSculptSamples) {
-                    const float strength =
-                        m_paintStrength *
-                        (pointer.pen && m_penPressureToStrength
-                             ? .05f + .95f * std::clamp(pointer.pressure, 0.f, 1.f)
-                             : 1.f);
+                    const float strength = m_paintStrength * pressureStrength;
                     brush::DrawSamples(*dl,
                                        m_world->terrainSource.hfield,
                                        {center,

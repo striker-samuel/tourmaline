@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_ecotope_panel.h"
+#include "editor_brush_path.h"
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
@@ -932,11 +933,10 @@ bool Panel::draw(glm::vec3& target,
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;
     Brush applied = brush;
-    pressure = std::clamp(pressure, 0.f, 1.f);
-    if (pressureRadius && pressureSize)
-        applied.radius = std::max(d.pitch(), applied.radius * (.05f + .95f * pressure));
-    if (pressureFlow && pressureStrength)
-        applied.flow *= .05f + .95f * pressure;
+    const auto scales = BrushPressure::scales(
+        pressure, pressureFlow && pressureStrength, pressureRadius && pressureSize);
+    applied.radius = std::max(d.pitch(), applied.radius * scales.radius);
+    applied.flow *= scales.strength;
     if (io.KeyShift)
         applied.mode = Mode::Smooth;
     if (io.KeyCtrl)

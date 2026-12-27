@@ -2029,16 +2029,8 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
 }
 
 void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed) {
-    const float brushStrengthScale =
-        brushPointer.pen &&
-                (m_tool == Tool::Channels ? m_ecotopes.pressureStrength : m_penPressureToStrength)
-            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
-            : 1.0f;
-    const float brushRadiusScale =
-        brushPointer.pen &&
-                (m_tool == Tool::Channels ? m_ecotopes.pressureSize : m_penPressureToRadius)
-            ? 0.05f + 0.95f * std::clamp(brushPointer.pressure, 0.0f, 1.0f)
-            : 1.0f;
+    const auto [brushStrengthScale, brushRadiusScale] =
+        TipPressure(brushPointer.pen ? brushPointer.pressure : 1.f);
     if (auto* sample = brush_trace::current;
         sample && (m_brushPressed || (brushPointer.pressed && brushAllowed))) {
         sample->tool = m_tool == Tool::Channels  ? "channels"

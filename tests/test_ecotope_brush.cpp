@@ -39,6 +39,13 @@ void check(bool pass, const char* label) {
 }
 
 void brushContacts() {
+    using editor::BrushPressure;
+    const auto light = BrushPressure::scales(0.f, true, false);
+    check(light.strength == .05f && light.radius == 1.f, "light pressure, fixed radius");
+    const auto half = BrushPressure::scales(.5f, false, true);
+    check(half.strength == 1.f && half.radius == .525f, "half pressure, fixed flow");
+    const auto full = BrushPressure::scales(1.1f, true, true);
+    check(full.strength == 1.f && full.radius == 1.f, "clamped pressure");
     editor::BrushPath path;
     tour::Input input;
     using E = tour::EventType;

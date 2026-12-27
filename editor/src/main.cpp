@@ -639,7 +639,7 @@ int main(int argc, const char* argv[]) {
     app.SetStartupDisplay(display);
     if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {
         std::cerr << "Brush replay requires TOURMALINE_EDITOR_PREFS_DIR and 1..1000 cycles "
-                     "or 'tcp' with authenticated editor actions.\n";
+                     "or 'tcp' / 'tcp-path' with authenticated editor actions.\n";
         return EXIT_FAILURE;
     }
 #ifdef _WIN32

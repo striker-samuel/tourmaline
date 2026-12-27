@@ -20,6 +20,18 @@ template <class T> bool number(Text text, T& out) {
     return ec == std::errc{} && p == end;
 }
 
+bool penContact(Text token, PenContact& out, bool viewport) {
+    auto part = [&](float& field) {
+        const auto sep = token.find(',');
+        if (sep == Text::npos || !number(token.substr(0, sep), field) || !std::isfinite(field))
+            return false;
+        token.remove_prefix(sep + 1);
+        return true;
+    };
+    return part(out.x) && part(out.y) && number(token, out.pressure) && out.pressure >= 0 &&
+           out.pressure <= 1 && (!viewport || (out.x >= 0 && out.x < 1 && out.y >= 0 && out.y < 1));
+}
+
 bool digit(char c) {
     return c >= '0' && c <= '9';
 }
@@ -93,7 +105,7 @@ Request control(Text rest, Text token, bool& authorized) {
     }
     if (!authorized)
         return {"v2 error denied\n", {}};
-    std::array<Text, 8> args{};
+    std::array<Text, 4 + maxContacts> args{};
     size_t n = 0;
     for (;;) {
         auto sep = rest.find(' ');
@@ -199,16 +211,31 @@ Request control(Text rest, Text token, bool& authorized) {
         }
     } else if (cmd == "stroke" || cmd == "paint") {
         a.verb = cmd == "stroke" ? Verb::Stroke : Verb::Paint;
+        // One bounded pen trace per transaction, even if the peer disconnects.
+        // Match before counting fields: a two-contact path and a legacy
+        // untyped line both have six tokens.
+        if (n >= 4 && args[3] == "path") {
+            if (!choice(args[2], strokes, a.stroke))
+                return {bad, {}};
+            a.contactCount = n - 4;
+            if (a.stroke == Stroke::Dab ? a.contactCount != 1 : a.contactCount < 2)
+                return {bad, {}};
+            for (size_t i = 0; i < a.contactCount; ++i)
+                if (!penContact(args[4 + i], a.contacts[i], a.verb == Verb::Stroke))
+                    return {bad, {}};
+            return {{}, a};
+        }
         const bool typed = n != 6;
         if (typed && (n < 3 || !choice(args[2], strokes, a.stroke)))
             return {bad, {}};
         const bool dab = a.stroke == Stroke::Dab;
         if (!coords(typed ? 3 : 2, dab ? 2 : 4, a.verb == Verb::Stroke))
             return {bad, {}};
-        if (dab) {
-            a.points[2] = a.points[0];
-            a.points[3] = a.points[1];
-        }
+        const bool mapTap =
+            a.verb == Verb::Paint && a.points[0] == a.points[2] && a.points[1] == a.points[3];
+        a.contactCount = dab || mapTap ? 1 : 2;
+        for (size_t i = 0; i < a.contactCount; ++i)
+            a.contacts[i] = {a.points[2 * i], a.points[2 * i + 1]};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
     } else if (cmd == "terrain" && coords(2, 2)) {

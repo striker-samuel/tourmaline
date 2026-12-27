@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include <algorithm>
+#include <span>
 
 namespace editor {
 void EditorApp::PumpTcp() {
@@ -57,43 +58,48 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         m_paintOp = int(a.stroke) - int(tcp::Stroke::Raise);
     }
     const bool eraser = a.stroke == tcp::Stroke::Erase;
-    const auto& p = a.points;
+    if (!a.contactCount || a.contactCount > a.contacts.size())
+        return "bad_request";
+    const auto path = std::span(a.contacts).first(a.contactCount);
     const auto& field = m_world->terrainSource.hfield;
     if (a.verb == tcp::Verb::Paint) {
         const auto& m = field.meta;
-        for (size_t i : {0u, 2u})
-            if (p[i] < m.originX || p[i] > m.originX + m.worldSize || p[i + 1] < m.originZ ||
-                p[i + 1] > m.originZ + m.worldSize)
+        for (const auto& c : path)
+            if (c.x < m.originX || c.x > m.originX + m.worldSize || c.y < m.originZ ||
+                c.y > m.originZ + m.worldSize)
                 return "outside_map";
         BeginBrush(m_tool, UINT32_MAX);
         m_mapPainting = true;
-        for (size_t i : {0u, 2u}) {
-            if (i && p[0] == p[2] && p[1] == p[3])
-                break;
-            const auto h = smvk::terrain::SampleHeight(field, p[i], p[i + 1]);
-            m_interaction->apply(*this, {{p[i], h, p[i + 1]}, 1.f, 1.f, eraser});
+        for (const auto& c : path) {
+            const auto h = smvk::terrain::SampleHeight(field, c.x, c.y);
+            const auto scales = TipPressure(c.pressure);
+            m_interaction->apply(*this, {{c.x, h, c.y}, scales.strength, scales.radius, eraser});
         }
         FinishMapStroke();
     } else {
         const auto& rect = m_viewports[0].rect;
         if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1)
             return "no_viewport";
+        // Preflight every contact before pressing. A miss in the middle
+        // must not commit a partial gesture or leave a pending history item.
+        for (const auto& c : path) {
+            glm::vec3 hit;
+            if (!BrushHit(0, c.x * rect.w, c.y * rect.h, hit))
+                return "miss";
+        }
         BrushPointerInput pointer{};
         pointer.inViewport = true;
         pointer.eraser = eraser;
-        // Preflight both contacts before starting the transaction.
-        for (size_t i : {0u, 2u}) {
-            glm::vec3 hit;
-            if (!BrushHit(0, p[i] * rect.w, p[i + 1] * rect.h, hit))
-                return "miss";
-        }
-        for (size_t i : {0u, 2u}) {
-            pointer.x = p[i] * rect.w;
-            pointer.y = p[i + 1] * rect.h;
+        pointer.pen = true;
+        for (size_t i = 0; i < path.size(); ++i) {
+            pointer.x = path[i].x * rect.w;
+            pointer.y = path[i].y * rect.h;
+            pointer.pressure = path[i].pressure;
             pointer.screenX = rect.x + pointer.x;
             pointer.screenY = rect.y + pointer.y;
-            pointer.pressed = pointer.held = i == 0;
-            pointer.released = i != 0;
+            pointer.pressed = i == 0;
+            pointer.released = i + 1 == path.size();
+            pointer.held = !pointer.released;
             ApplyBrushInput(pointer, true);
         }
     }

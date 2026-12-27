@@ -168,6 +168,34 @@ overrides without changing the preset. On Channels, `smooth` uses the
 Shift brush and `erase` restores the source like Ctrl. Both honor layer
 weights and leave the brush mode intact after the stroke.
 
+### Pressure paths
+
+With `--path`, give each contact as three numbers. Use `U V PRESSURE`
+in the primary viewport or `X Z PRESSURE` in world metres. For example,
+after selecting a brush tool, run one of these commands.
+
+```sh
+python tools/editor_tcp.py 49321 stroke 3 --path .3 .51 1 .44 .6 .45 .53 .49 .8 .7 .59 .25
+python tools/editor_tcp.py 49321 paint 3 --path -415 -8801 1 -401 -8791 .45 -390 -8810 .8 -375 -8801 .25
+python tools/editor_tcp.py 49321 paint 3 --type dab --path -415 -8801 .5
+```
+
+On the wire the second command is
+`v2 paint 3 line path -415,-8801,1 -401,-8791,0.45 -390,-8810,0.8 -375,-8801,0.25`.
+Use one contact for `dab` or two to eight for the other types. The
+128-byte request limit still applies. Pressure ranges from 0 to 1.
+The active brush applies its pressure toggles for size and strength.
+An enabled axis uses the same 5% minimum as initial stylus contact.
+A regular line or dab without `--path` uses full pressure.
+
+All contacts are checked before the gesture starts. A viewport miss or
+out-of-map coordinate rejects the request. Each path is one gesture.
+Spacing and ridge breaks work as in the corresponding editor tool.
+Inspect `changed` before undoing. A path never holds a brush between
+requests.
+
+### Brush results
+
 Run `python tools/editor_tcp.py 49321 brush 3 strength .12` to change the
 same control as the inspector. Brush settings are session edits. They do
 not create undo entries or rewrite the preset. The effective radius uses
@@ -400,6 +428,13 @@ and channel bytes at the pointer contact. It samples again after undo,
 redo and a second undo. Use a map location where the brush changes both
 the height and mask. These point checks cannot establish equality across
 the entire stroke.
+
+Add `--check-path` to send a four-contact pen stroke through the viewport
+over four frames, then replay it through one TCP request. With `--paint`
+this also checks a bent path between the given endpoints. Leave room on
+both sides of that segment for a lateral offset of 25% of its length.
+The test rejects a path with an out-of-map middle contact, samples all
+four map positions through undo and redo, and checks a half-pressure dab.
 
 Add `--check-pacing` to switch through all four presentation modes,
 verify a fresh Unlit region after each change and restore both settings.

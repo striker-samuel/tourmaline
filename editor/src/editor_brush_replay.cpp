@@ -18,7 +18,8 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
         return true;
     // "tcp" runs the pointer test first, then gives the authenticated
     // test client the remaining hidden frames on the same document.
-    m_replay.tcpFollowup = std::string_view(text) == "tcp";
+    m_replay.penPath = std::string_view(text) == "tcp-path";
+    m_replay.tcpFollowup = m_replay.penPath || std::string_view(text) == "tcp";
     if (m_replay.tcpFollowup) {
         if (m_tcpConfig.token.empty())
             return false;
@@ -109,14 +110,23 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
     const int cycle = (tick - 20) / 70;
     if (i == 0)
         run.before = count();
-    // TCP strokes use the two endpoints. The active brush owns spacing.
-    const int last = run.tcpFollowup ? 1 : 24;
+    // Pressure and direction change on separate input frames. Replay the
+    // same contacts as one request in tests/editor_tcp_replay.py.
+    static constexpr tcp::PenContact pen[] = {
+        {.3f, .51f, 1.f}, {.44f, .6f, .45f}, {.53f, .49f, .8f}, {.7f, .59f, .25f}};
+    const int last = run.penPath ? int(std::size(pen)) - 1 : run.tcpFollowup ? 1 : 24;
     if (i <= last) {
         const auto& rect = m_viewports[0].rect;
         const float u = float(i) / last;
         const float offset = .025f * (cycle % 4);
         pointer.x = std::lerp(.3f, .7f, u) * rect.w;
         pointer.y = (offset + std::lerp(.51f, .59f, u)) * rect.h;
+        if (run.penPath) {
+            pointer.pen = true;
+            pointer.pressure = pen[i].pressure;
+            pointer.x = pen[i].x * rect.w;
+            pointer.y = pen[i].y * rect.h;
+        }
         pointer.screenX = rect.x + pointer.x;
         pointer.screenY = rect.y + pointer.y;
         pointer.inViewport = true;

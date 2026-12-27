@@ -96,6 +96,10 @@ enum class View {
 };
 enum class History { Focus, Tour, Scatter, Channels };
 enum class Tool { Select, Sculpt, Scatter, Channels, Other };
+struct PenContact {
+    float x{}, y{}, pressure{1.f};
+};
+inline constexpr size_t maxContacts = 8;
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -103,6 +107,8 @@ struct Action {
     Tool tool = Tool::Select;
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
+    std::array<PenContact, maxContacts> contacts{};
+    size_t contactCount{};
     BrushSetting setting = BrushSetting::Current;
     Channel channel = Channel::Ecotope;
     int firstRow = -1, secondRow = -1;

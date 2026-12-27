@@ -47,6 +47,10 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 rows 1 4 .75", "v2 brush 3 rows 1 4 0.75"),
             ("paint 3 --type smooth 1 2 3 4", "v2 paint 3 smooth 1.0 2.0 3.0 4.0"),
             ("brush 3 hardness .6", "v2 brush 3 hardness 0.6"),
+            ("paint 3 --type lower --path -1 2 0 -2 -1 .6 0 2 1",
+             "v2 paint 3 lower path -1,2,0 -2,-1,0.6 0,2,1"),
+            ("stroke 3 --path .3 .51 1 .7 .59 .25", "v2 stroke 3 line path 0.3,0.51,1 0.7,0.59,0.25"),
+            ("stroke 3 --type dab --path .3 .51 0", "v2 stroke 3 dab path 0.3,0.51,0"),
             ("stroke 3 --type dab .3 .51", "v2 stroke 3 dab 0.3 0.51"),
             ("paint 3 --type lower -415 -8801 -375 -8801",
              "v2 paint 3 lower -415.0 -8801.0 -375.0 -8801.0"),
@@ -94,6 +98,15 @@ class EditorClientTests(unittest.TestCase):
                      "matcap silver 181 1", "matcap clay nan 2", "matcap clay 45 .49"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "preview", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_bad_paths(self):
+        for args in ("0 0 1", "0 0 1 0 0", "0 0 1 .5 .5 -1", "0 0 1 1 0 .1", "0 0 nan 0 0 0",
+                     "--type dab .1 0 1 .1 .1 .2", "0 0 0 " * 9, ".123456789 .987654321 1 " * 7):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "stroke", "3", "--path", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

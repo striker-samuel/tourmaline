@@ -655,11 +655,8 @@ void EditorApp::DrawWorldMapPanel() {
     const bool penOnMap = pen.inProximity && pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
                           pen.x < canvas.pos.x + canvas.size.x &&
                           pen.y < canvas.pos.y + canvas.size.y;
-    const float mapPressure = penOnMap ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
-    const float mapRadiusScale =
-        penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
-    const float mapStrengthScale =
-        penOnMap && m_penPressureToStrength ? 0.05f + 0.95f * mapPressure : 1.0f;
+    const auto [mapStrengthScale, mapRadiusScale] = BrushPressure::scales(
+        penOnMap ? pen.pressure() : 1.f, m_penPressureToStrength, m_penPressureToRadius);
     const float radius = scatter ? BrushRadius(mapRadiusScale)
                          : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
                                  : m_paintRadius * mapRadiusScale;

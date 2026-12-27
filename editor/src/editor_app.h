@@ -659,6 +659,13 @@ class EditorApp : public tour::App {
         bool inViewport = false;
         bool pressed = false, held = false, released = false;
     };
+    BrushPressure TipPressure(float pressure) const {
+        return m_tool == Tool::Channels
+                   ? BrushPressure::scales(
+                         pressure, m_ecotopes.pressureStrength, m_ecotopes.pressureSize)
+                   : BrushPressure::scales(
+                         pressure, m_penPressureToStrength, m_penPressureToRadius);
+    }
     BrushPath m_brushPath;
     void LocateBrushPointer(BrushPointerInput& out) const;
     BrushPointerInput GetBrushPointerInput() const;
@@ -666,7 +673,7 @@ class EditorApp : public tour::App {
     bool ReplayBrush(BrushPointerInput& pointer);
     struct {
         int cycles{}, step{}, tick{}, wait{}, failures{};
-        bool passed{}, tcpFollowup{};
+        bool passed{}, tcpFollowup{}, penPath{};
         size_t before{}, after{};
         bool restored{};
     } m_replay;
