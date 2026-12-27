@@ -487,12 +487,14 @@ void tour::App::MainLoop() {
                                 benchGameMs / benchFrames_,
                                 benchDrawMs / benchFrames_);
                     std::fflush(stdout);
+#if USE_OPTICK
                     if (tour::profiler::Enabled()) {
                         OPTICK_STOP_CAPTURE();
                         const bool benchSaved = ::Optick::SaveCapture("bench.opt");
                         std::printf("[perf] optick capture %s to bench.opt\n",
                                     benchSaved ? "saved" : "FAILED");
                     }
+#endif
                     windowShouldClose_ = true;
                 }
             }
