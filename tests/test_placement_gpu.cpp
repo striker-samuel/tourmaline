@@ -3587,6 +3587,21 @@ int main(int argc, char** argv) {
         rows[1].size = glm::vec4(0.25f, 0.08f, 0.3f, 0.0f);
         rows[1].color = glm::vec4(0.4f, 0.6f, 0.25f, 0.0f);
         mp.UpdateEmitters(rm, 0, rows, 2);
+        // Uploading flight 1 must leave flight 0 intact. Using the source
+        // offset in place of the destination used to overwrite slice zero.
+        auto other = rows[1];
+        other.position.x = 53.0f;
+        mp.UpdateEmitters(rm, 1, &other, 1);
+        smvk::MeshParticleEmitterGpu checkRow{};
+        Check(rm.DownloadDataFromBuffer(mp.emittersBuffer, &checkRow, sizeof(checkRow)) &&
+                  checkRow.position == rows[0].position,
+              "gpu.mp-flight0-retained");
+        Check(rm.DownloadDataFromBuffer(mp.emittersBuffer,
+                                        &checkRow,
+                                        sizeof(checkRow),
+                                        mpd.maxEmitters * sizeof(checkRow)) &&
+                  checkRow.position == other.position,
+              "gpu.mp-flight1-updated");
 
         // ---- THE EMIT-ONLY frame: the spawn quaternions BEFORE any sim
         // step (the sim NORMALIZES, so a post-sim length check cannot see
