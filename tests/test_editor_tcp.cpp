@@ -103,6 +103,7 @@ void protocol() {
     const auto rows = action("v2 brush 7 rows 1 4 .75").action;
     assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
            rows->secondRow == 4 && rows->points[0] == .75f);
+    assert(action("v2 brush 7 history").action->setting == BrushSetting::History);
     assert(action("v2 brush 7 inputs").action->setting == BrushSetting::Inputs);
     const auto pick = action("v2 brush 7 pick -415 -8801").action;
     assert(pick && pick->setting == BrushSetting::Pick && pick->points[1] == -8801.f);
@@ -191,6 +192,7 @@ void protocol() {
                          "v2 preview 7 quality .5 1.1",
                          "v2 preview 7 overlay -1",
                          "v2 preview 7 overlay 1 0",
+                         "v2 brush 7 history 1",
                          "v2 brush 7 inputs 0",
                          "v2 brush 7 pick 1",
                          "v2 brush 7 pick 0 nan",
@@ -291,6 +293,11 @@ void queries() {
     r.data = ChannelInputs{{.5f, 0, 1}, {1, 0, 0}, .25f, .75f, {2, 1, 0, 4}, {127, 0, 1, 8}};
     assert(format(r).ends_with(
         " weights=0.5,0,1 targets=0.25,0.75 foundation=1,0,0 sampled=2:127,0:1,4:8\n"));
+    r.data = ChannelHistory{3, 5, 12000, 18000, 6000, 128, 134217728};
+    assert(format(r).ends_with(" undo=3 redo=5 undo_bytes=12000 redo_bytes=18000 "
+                               "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
+    r.data = ChannelHistory{128, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 128, 134217728};
+    assert(format(r).size() <= maxReply);
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, true};

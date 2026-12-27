@@ -77,6 +77,7 @@ live editor slots and can change on structural edits.
 | `select S N`, `toggle S N`, `range S N`, `clear S` | Use Outliner selection handlers. Range needs a visible anchor and target in the completed Outliner order. |
 | `tool S NAME` | Activate select, sculpt, scatter or channels with current settings. Scatter can initialize a graph as it does in the UI. |
 | `brush S` | Read the live settings for Sculpt, Scatter or World Channels. |
+| `brush S history` | Read World Channels undo and redo depths, snapshot sizes and Restore storage. |
 | `brush S SETTING VALUE` | Change one live setting and return the updated brush. See the table below for units and bounds. |
 | `stroke S U0 V0 U1 V1` | Press then release on the primary landscape viewport. Coordinates start at the top left and lie in [0,1). Both hits must land on terrain. |
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
@@ -130,6 +131,19 @@ python tools/editor_tcp.py 49321 brush 3 targets .8 .75
 python tools/editor_tcp.py 49321 paint 3 --type dab -336.875 -8801
 python tools/editor_tcp.py 49321 terrain 3 -336.875 -8801
 ```
+
+### Inspect World Channels history
+
+With Channels active, run `python tools/editor_tcp.py 49321 brush 3 history`.
+The counts `undo` and `redo` cover completed World Channels gestures.
+The `state` command reports the tour stack separately. Check the history
+after undo to see how much can be redone before starting another stroke.
+
+The reply includes `undo_bytes`, `redo_bytes`, `restore_bytes`,
+`max_strokes` and `budget_bytes`. The two stack sizes include block data
+and the per-tile snapshot records. Container and allocator overhead, the
+live document and the GPU preview are excluded. The separate Restore data
+survives history eviction. See [retention rules](editor_brush_interactions.md#world-channels-history).
 
 ### Painting ecotope rows
 

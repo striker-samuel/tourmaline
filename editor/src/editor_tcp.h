@@ -75,7 +75,8 @@ enum class BrushSetting {
     Inputs,
     Weights,
     Targets,
-    Pick
+    Pick,
+    History
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -138,6 +139,9 @@ struct ChannelInfo {
     int firstRow = -1, secondRow = -1;
     float blend = 0;
     bool picked = false;
+};
+struct ChannelHistory {
+    size_t undo, redo, undoBytes, redoBytes, restoreBytes, maxGestures, budget;
 };
 struct ChannelInputs {
     Triple weights, foundation;
@@ -249,6 +253,7 @@ struct Result {
                  BrushInfo,
                  ChannelInfo,
                  ChannelInputs,
+                 ChannelHistory,
                  ScatterInfo,
                  NodeInfo,
                  TransformInfo,

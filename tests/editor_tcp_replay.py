@@ -345,6 +345,7 @@ def verify(client, token, counts, contacts, args):
         expect(f"tool {scene} scatter")
         brush = f"brush {scene}"
         default = expect(brush, tool="scatter")
+        assert client.request(f"v2 {brush} history") == "v2 error wrong_tool"
         assert client.request(f"v2 {brush} fit 0") == "v2 error wrong_tool"
         assert client.request(f"v2 {brush} strength 1.01") == "v2 error bad_request"
         assert expect(brush) == default
@@ -398,11 +399,17 @@ def verify(client, token, counts, contacts, args):
             assert client.request(f"v2 {brush} rows 1") == "v2 error wrong_channel"
             expect(f"{brush} layer ecotope")
             blended = expect(f"{brush} rows 1 0 .5", row=1, second=0, blend=0.5)
+            history = f"{brush} history"
+            expect(history, undo=0, undo_bytes=0, restore_bytes=0)
             first = expect(f"paint {scene} dab {x} {z}")
             assert int(first["changed"]) == int(first["masks"]) > 0
+            retained = expect(history, undo=1, redo=0, redo_bytes=0, max_strokes=128,
+                              budget_bytes=128 << 20)
+            assert int(retained["undo_bytes"]) > 0 and int(retained["restore_bytes"]) > 0
             painted = expect(probe, mix="0:128,1:127")
             expect(f"paint {scene} dab {x} {z}", changed=0, masks=first["masks"])
             assert expect(probe) == painted
+            assert expect(history) == retained
             assert painted != original
             edge = f"terrain {scene} {x + float(blended['radius'])} {z}"
             border = expect(edge)
@@ -419,6 +426,7 @@ def verify(client, token, counts, contacts, args):
             assert expect(probe) == painted
             expect(f"undo {scene} channels")
             assert expect(probe) == original
+            expect(history, undo=0, undo_bytes=0, restore_bytes=0)
             assert expect(f"{brush} rows 0") == before_rows
             baseline = expect(f"{brush} inputs", weights="1,0,0", sampled="none")
             for invalid in ("pick -1e20 0", "weights 0 0 0", "targets .2 1.1"):
@@ -439,11 +447,17 @@ def verify(client, token, counts, contacts, args):
             result = expect(f"paint {scene} dab {dest}")
             assert int(result["changed"]) == int(result["masks"]) > 0
             weighted = expect(check_dest)
+            step = expect(history, undo=1, redo=0, redo_bytes=0)
             value = weighted["rgba"].split(",")
             assert value[1] == "204" and value[3] == prior["rgba"].split(",")[3]
             for verb, sample in (("undo", prior), ("redo", weighted), ("undo", prior)):
                 expect(f"{verb} {scene} channels")
                 assert expect(check_dest) == sample
+                if verb == "undo":
+                    expect(history, undo=0, redo=1, undo_bytes=0,
+                           redo_bytes=step["undo_bytes"], restore_bytes=0)
+                else:
+                    assert expect(history) == step
             for name, sample in (("picked", original), ("destination", prior), ("weighted", weighted)):
                 print("Inputs", name, sample["rgba"], sample["mix"], flush=True)
             expect(f"{brush} targets " + baseline["targets"].replace(",", " "))

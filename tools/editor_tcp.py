@@ -74,7 +74,7 @@ def main():
             cmd.add_argument("index", type=int)
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
-                             "layer", "flow", "hardness", "target", "rows", "inputs",
+                             "layer", "flow", "hardness", "target", "rows", "inputs", "history",
                              "pick", "weights", "targets"))
             cmd.add_argument("value", nargs="?")
             cmd.add_argument("extra", nargs="*", help="rows FIRST [SECOND BLEND], pick X Z, "
@@ -138,8 +138,8 @@ def main():
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
     if args.command == "brush":
-        if (args.mode in (None, "inputs")) != (args.value is None):
-            parser.error("brush and brush inputs take no values, other settings require values")
+        if (args.mode in (None, "inputs", "history")) != (args.value is None):
+            parser.error("only brush, brush inputs and brush history take no values")
     if args.command == "brush" and args.value is not None:
         if args.mode in ("pick", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2

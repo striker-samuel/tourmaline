@@ -57,7 +57,7 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
-constexpr std::array<Text, 14> settings{"current",
+constexpr std::array<Text, 15> settings{"current",
                                         "radius",
                                         "strength",
                                         "spacing",
@@ -70,7 +70,8 @@ constexpr std::array<Text, 14> settings{"current",
                                         "inputs",
                                         "weights",
                                         "targets",
-                                        "pick"};
+                                        "pick",
+                                        "history"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -163,7 +164,7 @@ Request control(Text rest, Text token, bool& authorized) {
         if (n > 2) {
             if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
                 return {bad, {}};
-            if (a.setting == BrushSetting::Inputs) {
+            if (a.setting == BrushSetting::Inputs || a.setting == BrushSetting::History) {
                 if (n != 3)
                     return {bad, {}};
                 return {{}, a};
@@ -424,6 +425,13 @@ std::string format(const Result& r) {
         }
         return line + "\n";
     }
+    if (auto* h = std::get_if<ChannelHistory>(&r.data))
+        return prefix + " undo=" + std::to_string(h->undo) + " redo=" + std::to_string(h->redo) +
+               " undo_bytes=" + std::to_string(h->undoBytes) +
+               " redo_bytes=" + std::to_string(h->redoBytes) +
+               " restore_bytes=" + std::to_string(h->restoreBytes) +
+               " max_strokes=" + std::to_string(h->maxGestures) +
+               " budget_bytes=" + std::to_string(h->budget) + "\n";
     if (auto* c = std::get_if<ChannelInputs>(&r.data))
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +

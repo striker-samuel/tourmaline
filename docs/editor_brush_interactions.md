@@ -222,6 +222,26 @@ IDs and placement changes in order before rendering. Undo and cancel use
 the same publication path. The brush trace separates dab evaluation and
 mask publication from rendering.
 
+## World Channels history
+
+Hover the dirty tile count in the World Map to see the available undo
+and redo steps, their combined memory use and the separate Restore data.
+The same figures are available through the authenticated editor command
+`brush S history`.
+
+A gesture saves each modified 32 × 32 block once, independently for the
+RGBA mask and the ecotope palette weights. The live 256 × 256 tiles stay
+contiguous for preview and saving. Undo and redo exchange the captured
+blocks directly, including the original palette slot order. Undo is
+limited to 128 gestures and 128 MiB of snapshots. The most recent gesture
+always remains intact, even when it alone exceeds the budget.
+
+Restore refers to the source as loaded. Saving or evicting an old gesture
+leaves those source values available. Cancel and undo release any Restore
+blocks first touched by the discarded edit. Redo captures those values
+again before applying the edited blocks. Reloading clears both histories
+and establishes a new Restore source.
+
 ## Reproduce an isolated diagnostic
 
 Build the Editor with Ninja. Use a disposable project copy, a private

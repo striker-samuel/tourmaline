@@ -130,6 +130,12 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                                   : nullptr;
         };
         switch (a.setting) {
+        case BrushSetting::History: {
+            const auto h = doc->history();
+            result.data = tcp::ChannelHistory{
+                h.undo, h.redo, h.undoBytes, h.redoBytes, h.restoreBytes, h.maxGestures, h.budget};
+            return result;
+        }
         case BrushSetting::Inputs:
         case BrushSetting::Weights:
         case BrushSetting::Targets:
