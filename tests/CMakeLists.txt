@@ -566,6 +566,11 @@ set_target_properties(ParticlesTests PROPERTIES
 
 add_test(NAME particles_tests COMMAND ParticlesTests)
 
+add_executable(ParticleMotionTests test_particle_motion.cpp)
+target_link_libraries(ParticleMotionTests PRIVATE engine)
+set_target_properties(ParticleMotionTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME particle_motion_tests COMMAND ParticleMotionTests)
+
 add_executable(MotionBlurTests test_motionblur.cpp)
 
 target_link_libraries(MotionBlurTests
@@ -1492,6 +1497,7 @@ tourmaline_stage_sdl3(DeferredShadowTests)
 tourmaline_stage_sdl3(ForwardPlusMaskTests)
 tourmaline_stage_sdl3(CubemapTests)
 tourmaline_stage_sdl3(ParticlesTests)
+tourmaline_stage_sdl3(ParticleMotionTests)
 tourmaline_stage_sdl3(MotionBlurTests)
 tourmaline_stage_sdl3(TourTests)
 tourmaline_stage_sdl3(LightCookieTests)
