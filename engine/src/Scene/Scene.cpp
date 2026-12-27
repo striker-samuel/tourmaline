@@ -10,6 +10,7 @@
 #include "Engine/Scene/scene.h"
 #include "Engine/Scene/scene_utils.h"
 #include <Engine/Memory/memory.h>
+#include <Engine/Utils/parallel.h>
 #include <Engine/Utils/staged_output.h>
 
 #include <algorithm>
@@ -589,6 +590,38 @@ glm::dmat4 GlobalTransformDouble(const TransformHierarchy& scene, ::tour::NodeId
                                                : glm::dmat4(1.0);
 }
 
+// Large imported groups often have a whole level of ordered siblings.
+// Prove disjoint writes and no parent dependencies before dispatch. Multiple
+// marks, recycled slots and levels clamped at MAX_NODE_LEVEL can violate
+// those conditions. Preserve their original sequential evaluation order.
+static bool TryComposeWideLevel(TransformHierarchy& scene, int level) {
+    const auto& nodes = scene.changedAtThisFrame[level];
+    constexpr size_t grain = 16384;
+    if (nodes.size() < 2 * grain)
+        return false;
+    const auto parts = parallel::partCount(std::min<size_t>(8, nodes.size() / grain));
+    if (parts < 2)
+        return false;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto node = nodes[i];
+        if ((i && node <= nodes[i - 1]) || !IsLiveSlot(scene, node))
+            return false;
+        const auto& links = scene.hierarchy[node];
+        if (links.level != level ||
+            (links.parent >= 0 && scene.hierarchy[links.parent].level >= level))
+            return false;
+    }
+    parallel::runParts(parts, [&](size_t part) {
+        const size_t last = nodes.size() * (part + 1) / parts;
+        for (size_t i = nodes.size() * part / parts; i < last; ++i)
+            ComposeDoubleTransform(scene, int(nodes[i]));
+    });
+    // The consumer sees identical revisions, journal order and deduplication.
+    for (auto node : nodes)
+        QueueGpuSceneGlobalChange(scene, node);
+    return true;
+}
+
 bool recalculateGlobalTransforms(TransformHierarchy& scene) {
     PrepareDoubleTransforms(scene);
     bool wasUpdated = false;
@@ -608,17 +641,15 @@ bool recalculateGlobalTransforms(TransformHierarchy& scene) {
     scene.changedAtThisFrame[0].clear();
 
     for (int i = 1; i < MAX_NODE_LEVEL; i++) {
-        for (int c : scene.changedAtThisFrame[i]) {
-            if (!IsLiveSlot(scene, uint32_t(c)))
-                continue;
-            const int p = scene.hierarchy[c].parent;
-            // Root-level nodes at a deeper level (the cooker's WorldSun is
-            // addNode(scene, -1, 1) - a deliberate root, see EnsureWorldSun):
-            // global = local (the old code read globalTransform[-1] - UB that
-            // showed up as an identity/horizontal sun: az=0/el=0).
-            (void)p;
-            ComposeDoubleTransform(scene, c);
-            QueueGpuSceneGlobalChange(scene, uint32_t(c));
+        if (!TryComposeWideLevel(scene, i)) {
+            for (int c : scene.changedAtThisFrame[i]) {
+                if (!IsLiveSlot(scene, uint32_t(c)))
+                    continue;
+                // The cooker's WorldSun is a deliberate root at level 1.
+                // ComposeDoubleTransform treats such roots as global = local.
+                ComposeDoubleTransform(scene, c);
+                QueueGpuSceneGlobalChange(scene, uint32_t(c));
+            }
         }
         wasUpdated |= !scene.changedAtThisFrame[i].empty();
         scene.changedAtThisFrame[i].clear();

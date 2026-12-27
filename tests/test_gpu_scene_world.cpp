@@ -36,7 +36,87 @@ int g_failures = 0;
 
 using namespace tour::gpu_scene;
 
+static void CheckWideTransforms() {
+    // Two batches and an uneven tail. The second uses only parent
+    // transforms produced by the first, so a missing join changes poses.
+    constexpr uint32_t width = 32779;
+    constexpr uint32_t count = 2 * width + 1;
+    tour::TransformHierarchy scene{};
+    scene.hierarchy.resize(count);
+    scene.localTransform.resize(count);
+    scene.globalTransform.resize(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& link = scene.hierarchy[i];
+        link.level = !i ? 0 : i <= width ? 1 : 2;
+        link.parent = !i ? -1 : i <= width ? 0 : int(i - width);
+        scene.localTransform[i] = glm::mat4(1.f);
+        scene.localTransform[i][3].x = float(i);
+        scene.globalTransform[i] = glm::mat4(1.f);
+        scene.changedAtThisFrame[link.level].push_back(i);
+    }
+    scene.localTransform[0][3].y = 7.f;
+    CHECK(tour::recalculateGlobalTransforms(scene));
+    CHECK(scene.globalTransformRevision == count && scene.gpuSceneGlobalChanges.size() == count);
+    bool same = scene.gpuSceneGlobalChanges.size() == count;
+    for (uint32_t i = 0; same && i < count; ++i) {
+        const auto expected = glm::vec4(float(i <= width ? i : 2 * i - width), 7.f, 0.f, 1.f);
+        same = scene.globalTransform[i][3] == expected &&
+               scene.globalTransformDouble[i][3] == glm::dvec4(expected) &&
+               scene.gpuSceneGlobalChanges[i] == i;
+    }
+    CHECK(same);
+    CHECK(!tour::recalculateGlobalTransforms(scene));
+
+    // The local float shadow must notice legacy writes without replacing
+    // the higher precision local matrix of an unchanged neighbor.
+    scene.localTransformDouble[1][3].x += 1.e-10;
+    scene.localTransform[2][3].x = -2.f;
+    for (uint32_t i = 1; i <= width; ++i)
+        scene.changedAtThisFrame[1].push_back(i);
+    CHECK(tour::recalculateGlobalTransforms(scene));
+    CHECK(scene.localTransformDouble[1][3].x == 1.0 + 1.e-10);
+    CHECK(scene.localTransformDouble[2][3].x == -2.0 && scene.globalTransform[2][3].x == -2.f);
+    CHECK(scene.globalTransformRevision == count + width &&
+          scene.gpuSceneGlobalChanges.size() == count);
+
+    // Repeated nodes straddling a worker boundary must not race or
+    // disappear from the revision count. Offline import needs no journal.
+    const auto previous = scene.globalTransformRevision;
+    scene.skipGpuSceneChangeJournal = true;
+    scene.gpuSceneGlobalChanges.clear();
+    scene.gpuSceneGlobalQueued.clear();
+    for (uint32_t i = 1; i <= width; ++i) {
+        scene.changedAtThisFrame[1].push_back(i);
+        if (i == (width + 1) / 2)
+            scene.changedAtThisFrame[1].push_back(i);
+    }
+    CHECK(tour::recalculateGlobalTransforms(scene));
+    CHECK(scene.globalTransformRevision == previous + width + 1 &&
+          scene.gpuSceneGlobalChanges.empty() && scene.gpuSceneGlobalQueued.empty());
+    scene.skipGpuSceneChangeJournal = false;
+
+    // Clamped levels can have parent-child dependencies inside the same
+    // list. Retired entries are skipped and duplicate marks count twice.
+    scene.nodeGeneration.assign(count, tour::kNodeSlotAliveBit);
+    scene.nodeGeneration[width] = 0;
+    auto& pending = scene.changedAtThisFrame[tour::MAX_NODE_LEVEL - 1];
+    for (uint32_t i = 1; i < width; ++i) {
+        scene.hierarchy[i].level = tour::MAX_NODE_LEVEL - 1;
+        scene.hierarchy[i].parent = int(i - 1);
+        scene.localTransform[i][3].x = 1.f;
+        pending.push_back(i);
+    }
+    CHECK(tour::recalculateGlobalTransforms(scene));
+    CHECK(scene.globalTransform[width - 1][3].x == float(width - 1));
+    const auto revision = scene.globalTransformRevision;
+    pending = {width, 1, 1};
+    CHECK(tour::recalculateGlobalTransforms(scene));
+    CHECK(scene.globalTransformRevision == revision + 2 &&
+          scene.gpuSceneGlobalChanges.size() == width - 1);
+}
+
 int main() {
+    CheckWideTransforms();
     {
         CHECK(BlendScratch(0).bytes == 0);
         CHECK(BlendScratch(1).blocks == 1);

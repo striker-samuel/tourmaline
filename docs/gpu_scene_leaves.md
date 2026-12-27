@@ -53,6 +53,16 @@ current global matrix through that binding, preserving the high/low
 translation. The scene journal deduplicates entries until consumed.
 Block moves refit their chunks without changing membership.
 
+Before synchronization, `recalculateGlobalTransforms` can compose a
+wide hierarchy level in parallel. This requires at least 32,768 live
+entries in strictly increasing slot order. All must belong to that
+level and every parent must be at a lower level. This excludes duplicate
+marks, retired slots and chains collected at the depth limit. Other lists
+retain their original evaluation order. Up to eight parts write independent
+global matrices. The caller waits for the entire level, publishes the
+journal in its original order, then advances to the next level. Revision
+counts and the handling of changes to local float matrices stay the same.
+
 Each ordinary instance slot records its generation, cell index and offset
 within the cell. Changing cells moves the last member into the vacated
 position and repairs its offset. Several moves can happen before the next
