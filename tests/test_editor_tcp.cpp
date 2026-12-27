@@ -202,6 +202,27 @@ void protocol() {
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
+    assert(action("v2 pin 3").action->pin == Pin::Current);
+    assert(action("v2 pin 3 clear").action->pin == Pin::Clear);
+    assert(action("v2 pin 3 value 0").action->pin == Pin::Value);
+    assert(action("v2 pin 3 pick .2 .3").action->pin == Pin::Pick);
+    assert(action("v2 pin 3 map -415 -8801 4").action->pin == Pin::Map);
+    const auto pin = action("v2 pin 3 id 000000000000002aFEDcba9800000001").action;
+    assert(pin && pin->verb == Verb::Pin && pin->pin == Pin::Id && pin->stable[0] == 0 &&
+           pin->stable[1] == 42 && pin->stable[2] == 0xfedcba98 && pin->stable[3] == 1);
+    for (auto line : {"v2 pin",
+                      "v2 pin 0",
+                      "v2 pin 3 clear x",
+                      "v2 pin 3 pick 1 0",
+                      "v2 pin 3 pick 0 nan",
+                      "v2 pin 3 value -1",
+                      "v2 pin 3 value 4294967295",
+                      "v2 pin 3 map 3 2 0",
+                      "v2 pin 3 map 0 1 4100",
+                      "v2 pin 3 id 0",
+                      "v2 pin 3 id 000000000000002afedcba980000000x",
+                      "v2 pin 3 id 000000000000002afedcba98000000010"})
+        assert(!action(line).action);
     const auto nearPoint = action("v2 nearby 1 -415 -8801 4.5").action;
     assert(nearPoint && nearPoint->verb == Verb::Nearby && nearPoint->points[2] == 4.5f);
     assert(!action("v2 nearby 1 -415 -8801").action);
@@ -569,6 +590,18 @@ void queries() {
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
     r.data = ChannelHistory{128, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 128, 134217728};
     assert(format(r).size() <= maxReply);
+    r.data = PinInfo{};
+    assert(format(r).ends_with(" state=none\n"));
+    const std::array<uint32_t, 4> key{0, 42, 0xfedcba98, 1};
+    r.data = PinInfo{key};
+    assert(format(r).ends_with(" state=missing stable=000000000000002afedcba9800000001\n"));
+    r.data = PinInfo{key, 7, 4, 10, {1, 2, 3}};
+    assert(format(r).ends_with(" state=ready stable=000000000000002afedcba9800000001"
+                               " index=7 prototype=4 candidate=10 position=1,2,3\n"));
+    r.data = PinInfo{key, INT32_MAX, UINT32_MAX, UINT32_MAX, extreme};
+    assert(format(r).size() <= maxReply);
+    r.data = PinValue{key, 1, 3, 5, .25f};
+    assert(format(r).ends_with(" slot=1 total=3 node=5 value=0.25\n"));
     r.data = NearbyInfo{};
     assert(format(r).ends_with(" count=0 limited=0 nearest=none\n"));
     r.data = NearbyInfo{9, 60, 7, 311, true, {0, 1, -2}, {0, 42, 0xfedcba98, 1}};

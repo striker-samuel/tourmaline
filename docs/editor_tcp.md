@@ -338,6 +338,11 @@ stays the same.
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
+| `pin S` | Read the placement pinned in the graph trace. Use `pin S clear` to release it. |
+| `pin S pick U V` | Pin a displayed dot in the primary viewport. |
+| `pin S map X Z PX_PER_M` | Pin a Scatter dot on a virtual World Map centered at XZ. |
+| `pin S id HEX32` | Pin an accepted placement by the stable ID reported by `nearby`. |
+| `pin S value I` | Read instruction I of the pinned placement’s graph trace. |
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
@@ -832,6 +837,44 @@ With no hits, the reply includes `count=0 nearest=none`. If `limited=1`,
 only the nearest 16 painted tiles to the preview focus are resident.
 Other painted tiles may contain closer points. These results refer to
 the placement preview and exclude GPU-only runtime instances.
+
+### Trace a placement while painting
+
+In Scatter, **Shift-click a dot** on the World Map or in a viewport.
+A ring on the map and a cross in the viewport follow the placement.
+Choose **Graph trace** in Tool Settings to inspect the field program.
+You can also enter a zero-based **Trace #** directly in the Placement
+Graph. The pin follows the stable ID through a resort, erase and undo.
+It leaves scene selection, brush history and the saved map alone.
+
+```sh
+python tools/editor_tcp.py 49321 pin 3 map -414.07141 -8801.708 4
+python tools/editor_tcp.py 49321 pin 3
+python tools/editor_tcp.py 49321 pin 3 value 0
+python tools/editor_tcp.py 49321 pin 3 clear
+```
+
+`pick` takes the same normalized UV coordinates as `ray`. It needs a
+visible primary 3D viewport with the placement overlay enabled. `map`
+uses world XZ in metres and the same zoom range as the World Map
+(0.00001 to 4096 pixels per metre). It works with the panel closed.
+Both target the closest sampled dot center within seven UI pixels.
+Ties favor the first trace entry. An empty click or `no_marker` leaves
+the previous pin in place. Use `id` to reach an accepted point even
+when zoom or marker sampling hides it.
+
+`state=ready` includes the current `index`, `stable`, `prototype`,
+`candidate` and XYZ `position`. `state=missing` retains the ID if the
+placement disappears or its preview tile leaves memory. It resolves
+again when the point returns. Clearing the pin, changing graphs or
+loading another scene releases the ID (`state=none`).
+
+`value 0` returns the first instruction's `slot`, `total` instruction
+count, editor `node` (-1 if unmapped), scalar `value` and `stable` ID.
+A node can emit several instructions. Read through slot `total - 1`
+and check the ID on each reply if another user can change the pin.
+Queries use the live graph and the pinned tile's paint mask. An absent
+point returns `no_trace` and an out-of-range slot returns `invalid_cursor`.
 
 ### Check placement dots in a screen region
 

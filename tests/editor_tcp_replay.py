@@ -194,6 +194,51 @@ def check_presets(client, expect, scene, path):
     print("Brush presets, pen isolation and tip history OK", flush=True)
 
 
+def check_scatter_pin(client, expect, scene, x, z):
+    """Repeat the map and viewport Shift-click on a disposable visible scatter patch."""
+    cmd = f"pin {scene}"
+    original = expect("state")
+    expect(cmd, state="none")
+    near = expect(f"nearby {scene} {x} {z} 25")
+    px, py, pz = near["position"].split(",")
+    key = near["stable"]
+    pin = expect(f"{cmd} map {px} {pz} 4", state="ready", stable=key, index=near["nearest"])
+    for field in ("position", "candidate", "prototype"):
+        assert pin[field] == near[field], (pin, near)
+    expect(cmd + " clear", state="none")
+    uv = expect(f"project {scene} {px} {py} {pz}", clip="inside")["uv"].replace(",", " ")
+    assert expect(f"{cmd} pick {uv}") == pin
+    assert client.request(f"v2 {cmd} id " + "0"*32) == "v2 error no_marker"
+    assert client.request(f"v2 {cmd} map {x+100} {z} 4") == "v2 error no_marker"
+    assert expect(cmd) == pin
+    expect(cmd + " clear", state="none")
+    assert expect(f"{cmd} id {key}") == pin
+    count = int(expect(cmd + " value 0", stable=key)["total"])
+
+    def values():
+        return [expect(f"{cmd} value {i}", stable=key, slot=i, total=count) for i in range(count)]
+
+    rows = values()
+    assert client.request(f"v2 {cmd} value {count}") == "v2 error invalid_cursor"
+    assert expect("state") == original
+    expect(f"paint {scene} dab {x-52} {z}", stamps=2)
+    moved = expect(cmd, state="ready", stable=key)
+    assert dict(moved, index=pin["index"]) == pin and values() == rows
+    expect(f"paint {scene} erase {x} {z} {x} {z}", stamps=3)
+    expect(cmd, state="missing", stable=key)
+    assert client.request(f"v2 {cmd} value 0") == "v2 error no_trace"
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(cmd) == moved and values() == rows
+    expect(f"redo {scene} scatter", stamps=3)
+    expect(cmd, state="missing", stable=key)
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(f"undo {scene} scatter", stamps=1)
+    assert expect(cmd) == pin and values() == rows
+    expect(cmd + " clear", state="none")
+    print("Placement pin", pin, "moved", moved["index"], "values",
+          [(r["node"], r["value"]) for r in rows], flush=True)
+
+
 def verify(client, token, counts, contacts, mouse_boxes, args):
     def expect(line, **expected):
         reply = client.request("v2 " + line)
@@ -218,9 +263,11 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
 
     assert client.request("v1 ping") == "v1 ok pong"
     assert client.request("v2 state") == "v2 error denied"
+    assert client.request("v2 pin 1 clear") == "v2 error denied"
     client.authenticate(token)
     scene = expect("state")["scene"]
     assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
+    assert client.request(f"v2 pin {int(scene)+1} clear") == "v2 error stale_scene"
     if args.present:
         startup = expect(f"pacing {scene}", requested=args.present, pending=0, benchmark=1)
         print("Startup presentation", startup, flush=True)
@@ -642,6 +689,8 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         preview = f"scatter {scene} {x} {z}"
         added = expect(preview, preview="ready")
         assert .49 < float(added["mask"]) <= .5
+        if args.check_scatter_focus:
+            check_scatter_pin(client, expect, scene, x, z)
         full = f"markers {scene} 0 0 1 1"
         painted_dots = expect(full, limited=0)
         left = expect(f"markers {scene} 0 0 .5 1")

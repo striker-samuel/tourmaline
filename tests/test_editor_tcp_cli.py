@@ -109,6 +109,12 @@ class EditorClientTests(unittest.TestCase):
             ("preview 3 quality .5 1", "v2 preview 3 quality 0.5 1"),
             ("view 3 matcap", "v2 view 3 matcap"),
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
+            ("pin 3", "v2 pin 3"),
+            ("pin 3 clear", "v2 pin 3 clear"),
+            ("pin 3 map -415 -8801 4", "v2 pin 3 map -415.0 -8801.0 4.0"),
+            ("pin 3 pick .2 .3", "v2 pin 3 pick 0.2 0.3"),
+            ("pin 3 id " + "2b"*16, "v2 pin 3 id " + "2b"*16),
+            ("pin 3 value 0", "v2 pin 3 value 0"),
             ("nearby 3 -415 -8801 4.5", "v2 nearby 3 -415.0 -8801.0 4.5"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
@@ -131,6 +137,16 @@ class EditorClientTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.invoke(command, wire)
+
+    def test_invalid_pin(self):
+        for args in ("pick 1 0", "pick nan 0", "pick .5", "map 1 2 0", "map 0 1 bad",
+                     "map 1 2 inf", "clear 0", "value -1", "value 4294967295",
+                     "id " + "g"*32, "id abc"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "pin", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
 
     def test_invalid_rows(self):
         for args in ("rows 0 1", "rows 0 -1 .25", "rows hi", "rows 0 1 nan",

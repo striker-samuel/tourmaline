@@ -719,6 +719,48 @@ void TestPlacementMarkers() {
     Check(!ProjectMarker(m, {0, 0, 1.01f}) && !ProjectMarker(m, {0, 0, -.01f}) &&
               !ProjectMarker(glm::mat4(0.f), {0, 0, 0}),
           "pe.dots.depth-clip");
+
+    PreviewCache pv;
+    pv.beginRefresh(42);
+    pv.ok = true;
+    pv.dirty = false;
+    pv.accepted = {{{0, 0, .5f}, 1, 2, last}, {{.1f, 0, .5f}, 1, 3, edge}};
+    Check(!pv.traced() && !pv.traceId && !pv.pin(2), "pe.pin.no-implicit-first");
+    const glm::vec2 size{200.f, 100.f};
+    Check(pv.viewportMarker(m, size, {97, 50}) == 0 && pv.viewportMarker(m, size, {108, 50}) == 1 &&
+              pv.viewportMarker(m, size, {99, 58}) == -1 &&
+              pv.viewportMarker(m, {28, 40}, {14, 20}) == -1,
+          "pe.pin.viewport-radius");
+    Check(pv.mapMarker({.02f, .5f}, 4.f, {-1, -1}, {1, 1}) == 0 &&
+              pv.mapMarker({.02f, .5f}, 4.f, {.05f, -1}, {1, 1}) == 1 &&
+              pv.mapMarker({.02f, .5f}, 4096.f, {-1, -1}, {1, 1}) == -1,
+          "pe.pin.map-clip-and-zoom");
+    Check(pv.pin(0) && !pv.pin(-1) && pv.traced()->id == last, "pe.pin.miss-preserves");
+    pv.beginRefresh(42);
+    std::swap(pv.accepted[0], pv.accepted[1]);
+    pv.restoreTrace();
+    Check(pv.picked == 1 && pv.traced()->id == last, "pe.pin.reorder");
+    pv.beginRefresh(42);
+    const auto saved = pv.accepted.back();
+    pv.accepted.pop_back();
+    pv.restoreTrace();
+    Check(!pv.traced() && pv.picked == -1 && pv.traceId == last, "pe.pin.evicted");
+    pv.beginRefresh(42);
+    pv.accepted.push_back(saved);
+    pv.restoreTrace();
+    Check(pv.traced() && pv.traced()->id == last, "pe.pin.restore");
+    pv.dirty = true;
+    Check(!pv.traced() && !pv.pin(0), "pe.pin.stale");
+    pv.dirty = false;
+    pv.beginRefresh(43);
+    pv.restoreTrace();
+    Check(!pv.traced() && !pv.traceId, "pe.pin.graph-switch");
+    pv.accepted.resize(8000, saved);
+    Check(pv.viewportMarker(m, size, {100, 50}) == -1, "pe.pin.skip-thinned");
+    pv.accepted[2].id.w[0] = 0;
+    Check(pv.viewportMarker(m, size, {100, 50}) == 2, "pe.pin.shown");
+    pv.accepted[2].p.z = -1;
+    Check(pv.viewportMarker(m, size, {100, 50}) == -1, "pe.pin.skip-clipped");
 }
 
 void TestScatterMask() {

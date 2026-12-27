@@ -256,6 +256,120 @@ namespace dg = editor::dg;
 
 } // namespace
 
+void PreviewCache::clearTrace() {
+    traceId.reset();
+    picked = -1;
+}
+
+void PreviewCache::beginRefresh(uint64_t graph) {
+    if (traceGraph != graph)
+        clearTrace();
+    traceGraph = graph;
+    picked = -1;
+}
+
+int PreviewCache::indexOf(const tour::StableID& id) const {
+    for (size_t i = 0; i < accepted.size(); ++i)
+        if (accepted[i].id == id)
+            return int(i);
+    return -1;
+}
+
+void PreviewCache::restoreTrace() {
+    picked = traceId ? indexOf(*traceId) : -1;
+}
+
+bool PreviewCache::pin(int index) {
+    if (!ok || dirty || index < 0 || size_t(index) >= accepted.size())
+        return false;
+    picked = index;
+    traceId = accepted[index].id;
+    return true;
+}
+
+const PreviewPoint* PreviewCache::traced() const {
+    if (!ok || dirty || !traceId || picked < 0 || size_t(picked) >= accepted.size())
+        return nullptr;
+    return accepted[picked].id == *traceId ? &accepted[picked] : nullptr;
+}
+
+std::vector<float> PreviewCache::traceValues() {
+    const auto* point = traced();
+    if (!point)
+        return {};
+    const auto& pp = *point;
+    ::tour::DomainSample s;
+    const auto* mask = paint.mask.valid() ? &paint.mask : nullptr;
+    if (const auto cell = scatter.cells.find({pp.tile.x, pp.tile.z});
+        useScatterCells && cell != scatter.cells.end()) {
+        s = cell->second.domain().sample(pp.id);
+        mask = &cell->second.paint.mask;
+    } else if (domainKind == ::tour::DomainKind::Grid)
+        s = grid.sample(pp.id, pp.candidate);
+    else if (domainKind == ::tour::DomainKind::Heightfield)
+        s = terrainDom.sample(pp.id);
+    else if (domainKind == ::tour::DomainKind::PointCloud)
+        s = pointCloud.sample(pp.candidate);
+    else
+        s = ::tour::SampleMeshSurface(mesh, pp.id);
+    return ::tour::EvaluateProgram(compiled.program, s, mask);
+}
+
+MapMarkerSample PreviewCache::mapSample(float pixelsPerMetre) const {
+    // At full density allow roughly four pixels between dots. Sample the
+    // same stable subset for the map overlay and its hit test at every zoom.
+    if (!useScatterCells || !scatter.candidatesPerCell())
+        return {1.f};
+    const float side = SceneScatterPreview::CellSize * pixelsPerMetre;
+    return {std::min(1.f, side * side / (16.f * scatter.candidatesPerCell()))};
+}
+
+namespace {
+struct MarkerHit {
+    int index = -1;
+    float distance2 = 7.f * 7.f;
+    void consider(size_t i, glm::vec2 delta) {
+        const float d2 = glm::dot(delta, delta);
+        // Keep the first placement in Trace order on an exact tie, like nearby.
+        if (d2 < distance2 || (index == -1 && d2 == distance2)) {
+            distance2 = d2;
+            index = int(i);
+        }
+    }
+};
+} // namespace
+
+int PreviewCache::mapMarker(glm::vec2 xz, float pixelsPerMetre, glm::vec2 lo, glm::vec2 hi) const {
+    if (!ok || dirty || !(pixelsPerMetre > 0.f))
+        return -1;
+    const auto sample = mapSample(pixelsPerMetre);
+    MarkerHit hit;
+    for (size_t i = 0; i < accepted.size(); ++i) {
+        const auto& point = accepted[i];
+        const glm::vec2 p(point.p.x, point.p.z);
+        if (p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && sample.includes(point.id))
+            hit.consider(i, (p - xz) * pixelsPerMetre);
+    }
+    return hit.index;
+}
+
+int PreviewCache::viewportMarker(const glm::mat4& vp, glm::vec2 size, glm::vec2 pixel) const {
+    if (!ok || dirty || size.x < 40 || size.y < 40 || pixel.x < 0 || pixel.y < 0 ||
+        pixel.x >= size.x || pixel.y >= size.y)
+        return -1;
+    const MarkerSample sample{accepted.size()};
+    MarkerHit hit;
+    for (size_t i = 0; i < accepted.size(); ++i) {
+        const auto& point = accepted[i];
+        if (!sample.includes(point.id))
+            continue;
+        const auto uv = ProjectMarker(vp, point.p);
+        if (uv && uv->x >= 0 && uv->y >= 0 && uv->x < 1 && uv->y < 1)
+            hit.consider(i, *uv * size - pixel);
+    }
+    return hit.index;
+}
+
 const tour::EcotopeMaskData& SceneScatterPreview::overview(glm::vec2 lo, glm::vec2 hi) {
     // A display-only mask for the whole map viewport. Snap to a world
     // lattice with a gutter so small pans can reuse the same projection.

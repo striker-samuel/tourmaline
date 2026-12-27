@@ -349,6 +349,31 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Footprint;
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "pin") {
+        a.verb = Verb::Pin;
+        if (n == 2)
+            return {{}, a};
+        if (args[2] == "clear" && n == 3)
+            a.pin = Pin::Clear;
+        else if (args[2] == "pick" && coords(3, 2, true))
+            a.pin = Pin::Pick;
+        else if (args[2] == "map" && coords(3, 3) && a.points[2] >= .00001f &&
+                 a.points[2] <= 4096.f)
+            a.pin = Pin::Map;
+        else if (args[2] == "value" && n == 4 && number(args[3], a.cursor) && a.cursor >= 0 &&
+                 a.cursor < UINT32_MAX)
+            a.pin = Pin::Value;
+        else if (args[2] == "id" && n == 4 && args[3].size() == 32) {
+            a.pin = Pin::Id;
+            auto* start = args[3].data();
+            for (auto& word : a.stable) {
+                const auto [end, ec] = std::from_chars(start, start + 8, word, 16);
+                if (ec != std::errc{} || end != start + 8)
+                    return {bad, {}};
+                start = end;
+            }
+        } else
+            return {bad, {}};
     } else if (cmd == "nearby" && coords(2, 3) && a.points[2] > 0) {
         a.verb = Verb::Nearby;
     } else if (cmd == "terrain" && coords(2, 2)) {
@@ -501,6 +526,12 @@ Request decode(Text line, const Sample& sample, Time now, Text token, bool& auth
     return {"v1 error unknown_command\n", {}};
 }
 namespace {
+// Match the four word order shown by the Placement Graph trace.
+std::string stableId(const std::array<uint32_t, 4>& words) {
+    char id[33];
+    std::snprintf(id, sizeof(id), "%08x%08x%08x%08x", words[0], words[1], words[2], words[3]);
+    return id;
+}
 std::string decimal(float x) {
     char buf[32];
     auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), x);
@@ -598,21 +629,27 @@ std::string format(const Result& r) {
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
                " sampled=" + rowMix(c->index, c->weight) + "\n";
+    if (auto* q = std::get_if<PinInfo>(&r.data)) {
+        if (!q->stable)
+            return prefix + " state=none\n";
+        const auto id = " stable=" + stableId(*q->stable);
+        if (q->index < 0)
+            return prefix + " state=missing" + id + "\n";
+        return prefix + " state=ready" + id + " index=" + std::to_string(q->index) +
+               " prototype=" + std::to_string(q->prototype) +
+               " candidate=" + std::to_string(q->candidate) + " position=" + vec(q->position) +
+               "\n";
+    }
+    if (auto* q = std::get_if<PinValue>(&r.data))
+        return prefix + " stable=" + stableId(q->stable) + " slot=" + std::to_string(q->slot) +
+               " total=" + std::to_string(q->total) + " node=" + std::to_string(q->node) +
+               " value=" + decimal(q->value) + "\n";
     if (auto* q = std::get_if<NearbyInfo>(&r.data)) {
         auto line = prefix + " count=" + std::to_string(q->count) +
                     (q->limited ? " limited=1" : " limited=0");
         if (!q->count)
             return line + " nearest=none\n";
-        // Same word and byte order as the Placement Graph trace.
-        char id[33];
-        std::snprintf(id,
-                      sizeof(id),
-                      "%08x%08x%08x%08x",
-                      q->stable[0],
-                      q->stable[1],
-                      q->stable[2],
-                      q->stable[3]);
-        return line + " nearest=" + std::to_string(q->index) + " stable=" + id +
+        return line + " nearest=" + std::to_string(q->index) + " stable=" + stableId(q->stable) +
                " prototype=" + std::to_string(q->prototype) +
                " candidate=" + std::to_string(q->candidate) + " position=" + vec(q->position) +
                "\n";

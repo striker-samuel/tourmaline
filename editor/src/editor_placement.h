@@ -395,6 +395,13 @@ struct SceneScatterPreview {
     bool previousRejected{};
 };
 
+struct MapMarkerSample {
+    float fraction;
+    bool includes(const tour::StableID& id) const {
+        return fraction == 1.f || tour::Random01(id, tour::RandomChannel::Rotation) < fraction;
+    }
+};
+
 struct PreviewCache {
     bool dirty = true;
     bool ok = false;
@@ -417,7 +424,21 @@ struct PreviewCache {
     uint32_t candidateTotal = 0;
     uint32_t meshTris = 0; // mesh domain extraction info
     double genMs = 0.0;
-    int picked = -1; // index into accepted (-1 = none)
+    // Only the ID survives a re-sort, undo or temporary preview eviction.
+    // The slot is a cache for drawing, never part of the authored graph.
+    uint64_t traceGraph = 0;
+    std::optional<tour::StableID> traceId;
+    int picked = -1;
+    void clearTrace();
+    void beginRefresh(uint64_t graph);
+    void restoreTrace();
+    bool pin(int index);
+    int indexOf(const tour::StableID& id) const;
+    const PreviewPoint* traced() const;
+    std::vector<float> traceValues();
+    MapMarkerSample mapSample(float pixelsPerMetre) const;
+    int mapMarker(glm::vec2 xz, float pixelsPerMetre, glm::vec2 lo, glm::vec2 hi) const;
+    int viewportMarker(const glm::mat4& vp, glm::vec2 size, glm::vec2 pixel) const;
 };
 
 // ---- editor session state --------------------------------------------------

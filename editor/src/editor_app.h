@@ -659,6 +659,7 @@ class EditorApp : public tour::App {
         float pressure = 1.0f;
         bool pen = false;
         bool eraser = false;
+        bool shift = false;
         bool inViewport = false;
         bool pressed = false, held = false, released = false;
     };

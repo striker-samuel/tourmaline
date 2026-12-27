@@ -177,6 +177,7 @@ inline bool OverlayPointVisible(const glm::vec4& clip) {
 EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     BrushPointerInput out;
     const auto& pen = m_input.pen();
+    out.shift = m_input.isKeyHeld(tour::Key::LeftShift) || m_input.isKeyHeld(tour::Key::RightShift);
     out.pen = pen.inProximity;
     out.eraser = out.pen && pen.eraser;
     out.pressure = out.pen ? std::clamp(pen.pressure(), 0.0f, 1.0f) : 1.0f;
@@ -679,7 +680,8 @@ void EditorApp::DrawViewportChrome() {
         const int index = pointer.viewport;
         const EditorViewport& brushVp = m_viewports[index];
         const ViewportRect& rect = brushVp.rect;
-        if (pointer.inViewport) {
+        const bool inspect = m_tool == Tool::Scatter && pointer.shift && !m_brushPressed;
+        if (pointer.inViewport && !inspect) {
             glm::vec3 center{};
             bool found = BrushHit(index, pointer.x, pointer.y, center);
             const auto [pressureStrength, pressureRadius] =

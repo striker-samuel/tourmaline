@@ -892,17 +892,21 @@ void EditorApp::DrawPlacementGraph() {
                         (unsigned)pv.accepted.size(),
                         (unsigned)pv.rejected.size());
             ImGui::SameLine();
-            static int traceIdx = 0;
+            int traceIdx = pv.picked;
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::InputInt("Trace #", &traceIdx, 1, 10);
-            if (traceIdx < 0)
-                traceIdx = 0;
-            if (traceIdx >= 0 && (size_t)traceIdx < pv.accepted.size())
-                pv.picked = traceIdx;
-            else if ((size_t)traceIdx >= pv.accepted.size())
-                pv.picked = -1;
-            if (pv.picked >= 0 && (size_t)pv.picked < pv.accepted.size()) {
-                const PreviewPoint& pp = pv.accepted[(size_t)pv.picked];
+            if (ImGui::InputInt("Trace #", &traceIdx, 1, 10)) {
+                if (traceIdx < 0)
+                    pv.clearTrace();
+                else
+                    pv.pin(traceIdx);
+            }
+            if (pv.traceId) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear trace"))
+                    pv.clearTrace();
+            }
+            if (const auto* point = pv.traced()) {
+                const auto& pp = *point;
                 char idb[96];
                 std::snprintf(idb,
                               sizeof(idb),
@@ -918,21 +922,7 @@ void EditorApp::DrawPlacementGraph() {
                             pp.proto,
                             idb);
                 // Re-evaluate the field program at this point: per-node values.
-                ::tour::DomainSample s;
-                const auto* mask = pv.paint.mask.valid() ? &pv.paint.mask : nullptr;
-                if (const auto cell = pv.scatter.cells.find({pp.tile.x, pp.tile.z});
-                    pv.useScatterCells && cell != pv.scatter.cells.end()) {
-                    s = cell->second.domain().sample(pp.id);
-                    mask = &cell->second.paint.mask;
-                } else if (pv.domainKind == ::tour::DomainKind::Grid)
-                    s = pv.grid.sample(pp.id, pp.candidate);
-                else if (pv.domainKind == ::tour::DomainKind::Heightfield)
-                    s = pv.terrainDom.sample(pp.id);
-                else if (pv.domainKind == ::tour::DomainKind::PointCloud)
-                    s = pv.pointCloud.sample(pp.candidate);
-                else
-                    s = ::tour::SampleMeshSurface(pv.mesh, pp.id);
-                std::vector<float> values = ::tour::EvaluateProgram(pv.compiled.program, s, mask);
+                const auto values = pv.traceValues();
                 if (ImGui::BeginTable("##ptracevals",
                                       2,
                                       ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -965,7 +955,9 @@ void EditorApp::DrawPlacementGraph() {
                     ImGui::EndTable();
                 }
             } else {
-                ImGui::TextDisabled("Enter an accepted-point index to trace it through the graph.");
+                ImGui::TextDisabled(pv.traceId
+                                        ? "Pinned placement is unavailable in this preview."
+                                        : "Shift-click a Scatter dot or enter a Trace index.");
             }
         }
     }
@@ -1084,9 +1076,9 @@ void EditorApp::DrawPlacementOverlay() {
             }
         }
         // Picked point cross.
-        if (pv.picked >= 0 && (size_t)pv.picked < pv.accepted.size()) {
+        if (const auto* point = pv.traced()) {
             ImVec2 s;
-            if (project(pv.accepted[(size_t)pv.picked].p, s)) {
+            if (project(point->p, s)) {
                 dl->AddLine(
                     ImVec2(s.x - 7, s.y), ImVec2(s.x + 7, s.y), IM_COL32(255, 255, 255, 255), 2.0f);
                 dl->AddLine(

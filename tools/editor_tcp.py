@@ -224,7 +224,7 @@ def main():
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "select":
@@ -238,6 +238,10 @@ def main():
             cmd.add_argument("mode", choices=("replace", "add"))
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
+        elif name == "pin":
+            cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
+            cmd.add_argument("points", nargs="*", metavar="ARG",
+                             help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
         elif name == "gpu":
             cmd.add_argument("--passes", action="store_true",
                              help="retrieve the same frame's individual GPU timers as JSON")
@@ -335,6 +339,26 @@ def main():
             search = asset_search(args.scene, args.cursor, args.term)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.command == "pin":
+        required = {None: 0, "clear": 0, "pick": 2, "map": 3, "id": 1, "value": 1}
+        if len(args.points) != required[args.mode]:
+            parser.error("use pin SCENE [clear | pick U V | map X Z PX_PER_M | id HEX32 | value SLOT]")
+        if args.mode == "id" and not re.fullmatch("[0-9a-fA-F]{32}", args.points[0]):
+            parser.error("expected a 32-digit hexadecimal stable ID")
+        if args.mode == "value" and not (re.fullmatch("[0-9]{1,10}", args.points[0])
+                                        and int(args.points[0]) < 0xffffffff):
+            parser.error("expected a nonnegative graph instruction index below 4294967295")
+        if args.mode in ("pick", "map"):
+            try:
+                args.points = list(map(float, args.points))
+            except ValueError:
+                parser.error("expected numeric coordinates")
+            if not all(map(math.isfinite, args.points)):
+                parser.error("expected finite coordinates")
+            if args.mode == "pick" and not all(0 <= v < 1 for v in args.points):
+                parser.error("expected viewport U and V in [0,1)")
+            if args.mode == "map" and not .00001 <= args.points[2] <= 4096:
+                parser.error("map zoom must be between 0.00001 and 4096 pixels per metre")
     if args.command == "nearby":
         if not all(map(math.isfinite, args.points)) or args.points[2] <= 0:
             parser.error("nearby expects finite X Z coordinates and a positive radius in metres")

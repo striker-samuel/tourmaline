@@ -37,6 +37,7 @@ enum class Verb {
     Brush,
     Scatter,
     Nearby,
+    Pin,
     Stroke,
     Paint,
     Undo,
@@ -114,6 +115,7 @@ enum class BrushSetting {
     ResetTip
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
+enum class Pin { Current, Clear, Pick, Map, Id, Value };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
 enum class View {
     Current,
@@ -145,6 +147,8 @@ struct Action {
     Tool tool = Tool::Select;
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
+    Pin pin = Pin::Current;
+    std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};
     BrushSetting setting = BrushSetting::Current;
@@ -212,6 +216,18 @@ struct NearbyInfo {
     bool limited{};
     Triple position{};
     std::array<uint32_t, 4> stable{};
+};
+struct PinInfo {
+    std::optional<std::array<uint32_t, 4>> stable;
+    int index = -1;
+    uint32_t prototype{}, candidate{};
+    Triple position{};
+};
+struct PinValue {
+    std::array<uint32_t, 4> stable{};
+    uint32_t slot{}, total{};
+    int node = -1;
+    float value{};
 };
 struct NodeInfo {
     uint32_t node{}, parent = UINT32_MAX, reference = UINT32_MAX;
@@ -393,6 +409,8 @@ struct Result {
                  ChannelHistory,
                  ScatterInfo,
                  NearbyInfo,
+                 PinInfo,
+                 PinValue,
                  NodeInfo,
                  TransformInfo,
                  MatrixInfo,

@@ -279,8 +279,21 @@ void EditorApp::DrawBrushSettings() {
         ImGui::TextWrapped("%s", m_placement.current()->name.c_str());
         if (!m_placement.preview.ok)
             ImGui::TextWrapped("%s", m_placement.preview.error.c_str());
-        else
-            ImGui::TextDisabled("%zu preview instances", m_placement.preview.accepted.size());
+        else {
+            auto& preview = m_placement.preview;
+            ImGui::TextDisabled("%zu placements  /  Shift-click to trace", preview.accepted.size());
+            if (preview.traceId) {
+                if (const auto* point = preview.traced())
+                    ImGui::Text("Trace #%d  /  Prototype %u", preview.picked, point->proto);
+                else
+                    ImGui::TextDisabled("Pinned placement unavailable");
+                if (ImGui::SmallButton("Graph trace"))
+                    m_placement.showGraph = true;
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Clear trace"))
+                    preview.clearTrace();
+            }
+        }
     }
     auto control =
         [](const char* label, float& v, float speed, float lo, float hi, const char* fmt) {

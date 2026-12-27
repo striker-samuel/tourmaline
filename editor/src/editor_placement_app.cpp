@@ -294,7 +294,7 @@ void EditorApp::RefreshPlacementPreview() {
     pv.stats.clear();
     pv.accepted.clear();
     pv.rejected.clear();
-    pv.picked = -1;
+    pv.beginRefresh(m_placement.active);
     pv.meshTris = 0;
     GraphDoc* g = m_placement.current();
     if (!g) {
@@ -363,6 +363,7 @@ void EditorApp::RefreshPlacementPreview() {
                 }
                 pv.domainKind = cr.domainKind;
                 pv.useScatterCells = true;
+                pv.restoreTrace();
                 pv.candidateTotal = n * uint32_t(preview.cells.size());
                 pv.genMs =
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0)
@@ -530,6 +531,7 @@ void EditorApp::RefreshPlacementPreview() {
         pv.stats += "  p" + std::to_string(proto) + ":" + std::to_string(cnt);
     pv.ok = true;
     pv.dirty = false;
+    pv.restoreTrace();
 }
 
 void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
@@ -559,6 +561,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
 void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.finishPaint(true);
     m_placement.preview.scatter.anchor.reset();
+    m_placement.preview.clearTrace();
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

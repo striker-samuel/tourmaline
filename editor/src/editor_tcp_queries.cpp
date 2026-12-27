@@ -69,6 +69,68 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Pin) {
+        using tcp::Pin;
+        auto& preview = m_placement.preview;
+        if (a.pin == Pin::Clear)
+            preview.clearTrace();
+        else if (!preview.ok || preview.dirty)
+            return {"not_ready"};
+        else if (a.pin == Pin::Pick) {
+            const auto& vp = m_viewports[0];
+            const glm::vec2 size{vp.rect.w, vp.rect.h};
+            if (!m_dockViewportVisible || size.x < 40 || size.y < 40 ||
+                vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
+                return {"no_viewport"};
+            if (!m_placement.showOverlay)
+                return {"no_overlay"};
+            if (!preview.pin(
+                    preview.viewportMarker(vp.viewProj, size, glm::vec2(p[0], p[1]) * size)))
+                return {"no_marker"};
+        } else if (a.pin == Pin::Map) {
+            if (m_tool != Tool::Scatter || !BrushOnLandscape())
+                return {"no_brush"};
+            // A virtual map centered on the query, independent of panel layout.
+            const glm::vec2 at(p[0], p[1]);
+            const float pad = 8.f / p[2];
+            if (!preview.pin(preview.mapMarker(at, p[2], at - pad, at + pad)))
+                return {"no_marker"};
+        } else if (a.pin == Pin::Id) {
+            tour::StableID id;
+            std::copy(a.stable.begin(), a.stable.end(), id.w);
+            if (!preview.pin(preview.indexOf(id)))
+                return {"no_marker"};
+        } else if (a.pin == Pin::Value) {
+            if (!preview.traced())
+                return {"no_trace"};
+            const auto values = preview.traceValues();
+            const auto slot = size_t(a.cursor);
+            if (slot >= values.size())
+                return {"invalid_cursor"};
+            if (!std::isfinite(values[slot]))
+                return {"invalid_value"};
+            auto& out = result.data.emplace<tcp::PinValue>();
+            std::copy_n(preview.traceId->w, out.stable.size(), out.stable.begin());
+            out.slot = uint32_t(slot);
+            out.total = uint32_t(values.size());
+            const auto& nodes = preview.compiled.instrToNode;
+            out.node = slot < nodes.size() ? nodes[slot] : -1;
+            out.value = values[slot];
+            return result;
+        }
+        auto& out = result.data.emplace<tcp::PinInfo>();
+        if (preview.traceId) {
+            auto& words = out.stable.emplace();
+            std::copy_n(preview.traceId->w, words.size(), words.begin());
+        }
+        if (const auto* point = preview.traced()) {
+            out.index = preview.picked;
+            out.position = xyz(point->p);
+            out.prototype = point->proto;
+            out.candidate = point->candidate;
+        }
+        return result;
+    }
     if (a.verb == Verb::Gpu) {
         if (a.gpuFrame) {
             if (m_tcpGpuSnapshot.scene != m_tcpScene || a.gpuFrame != m_tcpGpuSnapshot.frame)

@@ -370,7 +370,7 @@ static void DrawScatterMap(const tour::worldmap::Canvas& canvas,
     auto* draw = canvas.dl;
     const auto view = canvas.visible();
     draw->PushClipRect(canvas.project(bounds.lo), canvas.project(bounds.hi), true);
-    float fraction = 1.f;
+    const auto sample = preview.mapSample(canvas.state.view.scale);
     if (preview.useScatterCells) {
         const auto& mask = preview.scatter.overview(view.lo, view.hi);
         const auto grid = [&](glm::vec2 p) {
@@ -393,17 +393,16 @@ static void DrawScatterMap(const tour::worldmap::Canvas& canvas,
                                               tint(b[0]));
             }
         }
-        // Keep roughly four pixels between dots at full density. The stable
-        // subset survives panning and never changes placement or tile counts.
-        const float side = placement::SceneScatterPreview::CellSize * canvas.state.view.scale;
-        fraction = std::min(1.f, side * side / (16.f * preview.scatter.candidatesPerCell()));
     }
     for (const auto& instance : preview.accepted) {
         const auto at = wm::xz(instance.p);
-        if (view.contains(at) &&
-            (fraction == 1.f ||
-             tour::Random01(instance.id, tour::RandomChannel::Rotation) < fraction))
+        if (view.contains(at) && sample.includes(instance.id))
             draw->AddCircleFilled(canvas.project(at), 1.45f, IM_COL32(255, 238, 166, 218), 6);
+    }
+    if (const auto* pin = preview.traced()) {
+        const auto at = canvas.project(wm::xz(pin->p));
+        draw->AddCircle(at, 6, wm::ink, 16, 4.f);
+        draw->AddCircle(at, 6, wm::paper, 16, 2.f);
     }
     draw->PopClipRect();
     if (!preview.useScatterCells || canvas.size.y < 160)
@@ -425,7 +424,7 @@ static void DrawScatterMap(const tour::worldmap::Canvas& canvas,
     };
     const float width = legend(start, "Density", true);
     legend(start + glm::vec2(width + 4, 0),
-           fraction < 1.f ? "Nearby placements (sample)" : "Nearby placements",
+           sample.fraction < 1.f ? "Nearby placements (sample)" : "Nearby placements",
            false);
 }
 
@@ -737,7 +736,8 @@ void EditorApp::DrawWorldMapPanel() {
     const bool released = m_mapPainting && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated();
     const bool captured = m_mapPainting && MapDragCaptured(canvas, released);
     const bool start = !m_mapPainting && ground && canvas.painting && ImGui::IsMouseClicked(0);
-    if (paint && validDomain && !m_brushPressed && (start || captured)) {
+    const bool inspect = scatter && !m_mapPainting && ImGui::GetIO().KeyShift;
+    if (paint && validDomain && !m_brushPressed && !inspect && (start || captured)) {
         if (auto* sample = brush_trace::current) {
             sample->tool = scatter ? "map-scatter" : "map-sculpt";
             sample->action = released ? "release" : m_mapPainting ? "drag" : "press";
@@ -768,7 +768,12 @@ void EditorApp::DrawWorldMapPanel() {
     if (paint && scatter && validDomain) {
         if (m_placement.preview.dirty)
             RefreshPlacementPreview();
-        DrawScatterMap(canvas, bounds, m_placement.preview);
+        auto& preview = m_placement.preview;
+        if (start && inspect && !m_brushPressed) {
+            const auto view = canvas.visible();
+            preview.pin(preview.mapMarker(cursor, canvas.state.view.scale, view.lo, view.hi));
+        }
+        DrawScatterMap(canvas, bounds, preview);
     }
     uint32_t hit = UINT32_MAX;
     if (scene) {
@@ -819,13 +824,15 @@ void EditorApp::DrawWorldMapPanel() {
         draw->AddCircle(canvas.project(wm::xz(camera.target)), 5, wm::mint, 16, 1.5f);
     canvas.camera(eye, forward);
 
-    if (scatter)
+    if (scatter && !inspect)
         drawTip();
     char info[80]{};
     if (paint && !validDomain)
         std::snprintf(info, sizeof(info), "Bind the scatter graph to the scene terrain to paint.");
     else if (canvas.hovered && paint && scatter && ground) {
-        if (auto sample = m_placement.scatterAt(cursor))
+        if (inspect)
+            std::snprintf(info, sizeof(info), "Shift-click a dot to trace its placement");
+        else if (auto sample = m_placement.scatterAt(cursor))
             sample->label(info, sizeof(info));
     } else if (bound)
         std::snprintf(info, sizeof(info), "Locked scene camera");

@@ -2029,6 +2029,17 @@ void EditorApp::DrawMeshletNodes(smvk::CommandBuffer& cmd) {
 }
 
 void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed) {
+    // Latch the gesture at press. Even a miss or releasing Shift during
+    // the drag must never start a paint transaction.
+    if (brushAllowed && brushPointer.pressed && brushPointer.shift && !m_brushPressed &&
+        m_tool == Tool::Scatter) {
+        const auto& vp = m_viewports[brushPointer.viewport];
+        auto& preview = m_placement.preview;
+        if (m_placement.showOverlay)
+            preview.pin(preview.viewportMarker(
+                vp.viewProj, {vp.rect.w, vp.rect.h}, {brushPointer.x, brushPointer.y}));
+        return;
+    }
     const auto [brushStrengthScale, brushRadiusScale] =
         TipPressure(brushPointer.pen ? brushPointer.pressure : 1.f);
     if (auto* sample = brush_trace::current;
@@ -2286,6 +2297,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 p.pen = c.pen;
                 p.pressure = c.pressure;
                 p.eraser = c.eraser;
+                p.shift = c.shift;
                 p.pressed = c.pressed;
                 p.released = c.released;
                 p.held = !c.released;
