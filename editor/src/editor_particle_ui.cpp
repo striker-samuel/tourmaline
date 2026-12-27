@@ -1,0 +1,245 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include "editor_app.h"
+#include "editor_particle_lab.h"
+#include <imgui_internal.h>
+
+namespace editor {
+namespace {
+using particles::Kind;
+using particles::Op;
+using particles::Property;
+using Request = particles::Command;
+graphui::NodeStyle particleStyle(const tour::Node& node) {
+    auto kind = particles::kindOf(node.type);
+    return {particles::title(kind),
+            kind == Kind::Emitter  ? IM_COL32(147, 84, 38, 255)
+            : kind == Kind::Height ? IM_COL32(88, 78, 140, 255)
+                                   : IM_COL32(28, 103, 103, 255)};
+}
+
+void fitGraph(graphui::CanvasState& canvas, ImVec2 size) {
+    if (canvas.positions.empty())
+        return;
+    auto lo = canvas.positions.begin()->second, hi = lo;
+    for (const auto& [id, p] : canvas.positions) {
+        lo.x = std::min(lo.x, p.x);
+        lo.y = std::min(lo.y, p.y);
+        hi.x = std::max(hi.x, p.x);
+        hi.y = std::max(hi.y, p.y);
+    }
+    const float w = hi.x - lo.x + 178.f, h = hi.y - lo.y + 77.f;
+    canvas.zoom = std::clamp(std::min((size.x - 60) / w, (size.y - 64) / h), .4f, 1.15f);
+    canvas.panX = (size.x - 18 - w * canvas.zoom) * .5f - lo.x * canvas.zoom;
+    canvas.panY = (size.y - 18 - h * canvas.zoom) * .5f - lo.y * canvas.zoom;
+}
+} // namespace
+
+void EditorApp::DrawParticleSourcePanel() {
+    auto& lab = m_particleLab;
+    auto& canvas = lab.canvas;
+    ImGui::SetNextWindowSize({1020, 560}, ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Particle Lab");
+    if (!ImGui::Begin("Particle Lab", &m_showParticleSourcePanel)) {
+        ImGui::End();
+        return;
+    }
+    lab.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (!m_world) {
+        ImGui::TextWrapped("Open a terrain or scene to edit its particle graph.");
+        ImGui::End();
+        return;
+    }
+    auto execute = [&](Request request, bool continuation = false) {
+        particles::Info reply;
+        return ParticleAction(
+                   request, reply, continuation, request.op == Op::Move && ImGui::IsMouseDown(0)) ==
+               nullptr;
+    };
+    particles::Info state;
+    lab.apply({}, state);
+    auto& topology = lab.graph.topology;
+    if (ImGui::BeginCombo("##particleAdd", "Add", ImGuiComboFlags_WidthFitPreview)) {
+        ImGui::SeparatorText("Point sources");
+        for (auto k : {Kind::Anchor,
+                       Kind::Terrain,
+                       Kind::Placement,
+                       Kind::Painted,
+                       Kind::Height,
+                       Kind::Emitter}) {
+            if (k == Kind::Height)
+                ImGui::SeparatorText("Processing");
+            if (ImGui::Selectable(particles::title(k))) {
+                Request c{Op::Add};
+                c.kind = k;
+                const auto selected = lab.selected();
+                auto emitter = [&](uint32_t node) {
+                    return topology.nodes.contains(node) &&
+                           topology.nodes.at(node).type == tour::kEmitter;
+                };
+                if (k == Kind::Emitter)
+                    c.to = emitter(selected) ? 0 : selected;
+                else if (k != Kind::Height) {
+                    if (emitter(selected))
+                        c.to = selected;
+                    else
+                        for (auto& [id, node] : topology.nodes)
+                            if (emitter(id)) {
+                                c.to = id;
+                                break;
+                            }
+                }
+                execute(c);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!state.undo);
+    if (ImGui::Button("Undo"))
+        ParticleShortcut(Op::Undo);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!state.redo);
+    if (ImGui::Button("Redo"))
+        ParticleShortcut(Op::Redo);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Fit"))
+        lab.fit = true;
+    if (ImGui::GetContentRegionAvail().x > 440.f) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu nodes    %zu wires", topology.nodes.size(), topology.links.size());
+    }
+    if (m_previewUnlit) {
+        if (ImGui::Button("Use lit viewport"))
+            m_viewports[0].viewMode = ViewMode::Lit;
+        ImGui::SameLine();
+        ImGui::TextDisabled("Simulation paused in editing views");
+    } else {
+        ImGui::Text("Emitter rows    %u sprites    %u meshes    / 11", lab.billboards, lab.meshes);
+    }
+    if (!lab.notice.empty())
+        ImGui::TextColored({1.f, .72f, .28f, 1.f}, "%s", lab.notice.c_str());
+    else if (!lab.diagnostic.empty())
+        ImGui::TextWrapped("%s", lab.diagnostic.c_str());
+    else if (!lab.billboards && !lab.meshes)
+        ImGui::TextDisabled("No points. Add an orbit target or terrain source.");
+    else
+        ImGui::TextDisabled("Click an output, then an input. Middle drag pans. Scroll to zoom.");
+    const auto room = ImGui::GetContentRegionAvail();
+    bool side = room.x >= 760.f;
+    ImVec2 area{std::max(160.f, room.x - (side ? 292.f : 0)),
+                std::max(160.f, room.y - (side ? 0 : 220.f))};
+    if (lab.fit) {
+        fitGraph(canvas, area);
+        lab.fit = false;
+    }
+    auto event =
+        graphui::DrawCanvas(topology, canvas, "particle graph", area, UINT32_MAX, particleStyle);
+    if (event.moveNode != UINT32_MAX) {
+        Request c{Op::Move, event.moveNode};
+        c.value = {event.destination.x, event.destination.y};
+        execute(c, !event.beginMove);
+    }
+    if (event.connect)
+        execute({Op::Connect, event.from, event.to});
+    if (side)
+        ImGui::SameLine();
+    if (ImGui::BeginChild(
+            "##particleDetails", ImVec2(0, side ? 0 : 210.f), ImGuiChildFlags_Borders)) {
+        auto node = lab.selected();
+        if (canvas.selectedLink > 0 && topology.links.contains(uint32_t(canvas.selectedLink))) {
+            auto link = topology.links.at(uint32_t(canvas.selectedLink));
+            ImGui::Text("Wire %u", link.id);
+            ImGui::TextDisabled("Points from %u to %u", link.from, link.to);
+            if (ImGui::Button("Insert height filter"))
+                execute({Op::Insert, link.id});
+            if (ImGui::Button("Disconnect"))
+                execute({Op::Disconnect, link.id});
+        } else if (node && topology.nodes.contains(node)) {
+            auto k = particles::kindOf(topology.nodes.at(node).type);
+            ImGui::Text("%s   #%u", particles::title(k), node);
+            ImGui::Separator();
+            ImGui::PushID(int(node));
+            auto a = lab.graph.attrs.at(node);
+            auto* gestures = ImGui::GetStateStorage();
+            const auto drag = ImGui::GetID("##changedControl");
+            if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
+                gestures->SetInt(drag, 0);
+            auto parameter =
+                [&](Property prop, std::array<float, 3> values, bool continuous = true) {
+                    Request c{Op::Set, node};
+                    c.property = prop;
+                    c.value = values;
+                    // The initial press on a drag control usually changes nothing.
+                    // Start history at the first successful value change.
+                    auto active = continuous && ImGui::IsMouseDown(0) ? ImGui::GetActiveID() : 0;
+                    particles::Info result;
+                    if (!ParticleAction(c,
+                                        result,
+                                        active && int(active) == gestures->GetInt(drag, 0),
+                                        active != 0) &&
+                        result.changed)
+                        gestures->SetInt(drag, int(active));
+                };
+            ImGui::PushItemWidth(-96);
+            if (k == Kind::Emitter) {
+                int mode = int(a.renderMode);
+                if (ImGui::Combo("Renderer", &mode, "Billboard\0Mesh\0"))
+                    parameter(Property::Mesh, {mode ? float(a.meshId) : -1.f}, false);
+                if (a.renderMode == tour::kMeshRender) {
+                    int bin = int(a.meshId);
+                    if (ImGui::SliderInt("Mesh bin", &bin, 0, int(smvk::kMeshParticlesMaxBins) - 1))
+                        parameter(Property::Mesh, {float(bin)});
+                    ImGui::TextWrapped("Requires a registered placement mesh bin.");
+                }
+                constexpr auto flags = ImGuiSliderFlags_AlwaysClamp;
+                if (ImGui::DragFloat("Rate / s", &a.rate, .5f, 0, 500, "%.1f", flags))
+                    parameter(Property::Rate, {a.rate});
+                if (ImGui::DragFloat("Life (s)", &a.lifetime, .05f, .1f, 20, "%.2f", flags))
+                    parameter(Property::Lifetime, {a.lifetime});
+                if (ImGui::DragFloat("Radius (m)", &a.radius, .01f, 0, 100, "%.2f", flags))
+                    parameter(Property::Radius, {a.radius});
+                if (ImGui::DragFloat("Speed", &a.speed, .01f, 0, 10, "%.2f", flags))
+                    parameter(Property::Speed, {a.speed});
+                if (ImGui::DragFloat("Start (m)", &a.sizeStart, .01f, .001f, 5, "%.3f", flags))
+                    parameter(Property::Size, {a.sizeStart, a.sizeEnd});
+                if (ImGui::DragFloat("End (m)", &a.sizeEnd, .01f, .001f, 8, "%.3f", flags))
+                    parameter(Property::Size, {a.sizeStart, a.sizeEnd});
+                if (ImGui::ColorEdit3("Tint", &a.color.x, ImGuiColorEditFlags_Float))
+                    parameter(Property::Color, {a.color.x, a.color.y, a.color.z});
+            } else if (k == Kind::Height) {
+                if (ImGui::DragFloat(
+                        "Min Y", &a.minY, 1.f, -1e6f, a.maxY, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                    parameter(Property::Height, {a.minY, a.maxY});
+                if (ImGui::DragFloat(
+                        "Max Y", &a.maxY, 1.f, a.minY, 1e6f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                    parameter(Property::Height, {a.minY, a.maxY});
+            } else if (k == Kind::Anchor) {
+                ImGui::TextWrapped(
+                    "Emit at the viewport orbit target. Focus a point to move the preview.");
+            } else if (k == Kind::Placement) {
+                ImGui::TextWrapped("Uses accepted points from the active scatter preview.");
+            } else if (k == Kind::Terrain || k == Kind::Painted) {
+                if (ImGui::InputInt("Source", &a.selector))
+                    parameter(Property::Selector, {float(a.selector)}, false);
+                ImGui::TextWrapped(
+                    "%s",
+                    k == Kind::Terrain
+                        ? "Use -1 for a local 3 x 3 terrain patch around the orbit target, or "
+                          "enter a terrain group ID."
+                        : "Use -1 for all saved point strokes or enter a stroke ID.");
+            }
+            ImGui::PopItemWidth();
+            if (ImGui::Button("Remove node"))
+                ParticleShortcut(Op::Remove);
+            ImGui::PopID();
+        } else
+            ImGui::TextWrapped("Select a node or wire.");
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+} // namespace editor

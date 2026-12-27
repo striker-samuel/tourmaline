@@ -448,6 +448,17 @@ void protocol() {
     assert(action("v2 layout 1 helpers-all").action->layout == Layout::HelpersAll);
     assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
+    const auto particle = action("v2 particle 1 param 2 color .2 .3 .4").action;
+    assert(particle && particle->verb == Verb::Particle && particle->particle.writes() &&
+           particle->particle.value[2] == .4f);
+    assert(!action("v2 particle 1 param 2 color 1 1").action);
+    assert(!action("v2 particle 1 param 2 lifetime inf").action);
+    assert(!action("v2 particle 1 add custom").action);
+    assert(!action("v2 particle 1 remove 0").action);
+    assert(!action("v2 particle 1 connect 2 -1").action);
+    assert(action("v2 particle 1 add terrain 2").action->particle.to == 2);
+    assert(!action("v2 particle 1 link 1").action->particle.writes());
+    assert(!action("v2 particle 1 param 2 lifetime").action->particle.writes());
     const auto panel = action("v2 panel 1 channels hide").action;
     assert(panel && panel->verb == Verb::Panel && panel->panelOpen == false &&
            std::string_view(panel->term.data()) == "channels");

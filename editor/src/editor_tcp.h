@@ -4,6 +4,7 @@
 
 #include "editor_asset_updates.h"
 #include "editor_ground.h"
+#include "editor_particle_actions.h"
 #include "editor_workspace.h"
 #include <array>
 #include <chrono>
@@ -50,6 +51,7 @@ enum class Verb {
     Nearby,
     Pin,
     Graph,
+    Particle,
     Wire,
     Knob,
     Source,
@@ -243,6 +245,7 @@ struct Action {
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
     Pin pin = Pin::Current;
+    particles::Command particle;
     Wire wire;
     Knob knob;
     Source source;
@@ -662,6 +665,7 @@ struct Result {
                  ScatterInfo,
                  NearbyInfo,
                  GraphInfo,
+                 particles::Info,
                  WireInfo,
                  KnobInfo,
                  SourceInfo,

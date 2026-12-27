@@ -1110,6 +1110,10 @@ void EditorApp::DrawAssetWorkspace() {
 }
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
+    m_particleLab.focused = false;
+    // Release can arrive outside the panel or after it was docked/hidden.
+    if (m_particleLab.pendingSave && !ImGui::IsMouseDown(0))
+        SaveParticleRecovery();
     if (m_tcpOwner) {
         const auto* vp = ImGui::GetMainViewport();
         auto* dl = ImGui::GetForegroundDrawList();
@@ -2335,7 +2339,7 @@ std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
              {"overrides", "Overrides", m_showOverridesPanel},
              {"console", "Console", m_showConsolePanel},
              {"placement", "Placement Graph", m_placement.showGraph},
-             {"particles", "Particle Sources", m_showParticleSourcePanel},
+             {"particles", "Particle Lab", m_showParticleSourcePanel},
              {"components", "Component Spreadsheet", m_showComponentTable},
              {"paths", "Path editor", m_showPathsPanel},
              {"references", "Reference editor", m_showReferencesPanel},
@@ -2771,6 +2775,8 @@ void EditorApp::DrawMenuBar() {
 #endif
     if (ImGui::BeginMenu("Window")) {
         ImGui::MenuItem("Import Asset", nullptr, &m_showImportWindow);
+        if (ImGui::MenuItem("Particle Lab", nullptr, m_showParticleSourcePanel, bool(m_world)))
+            m_showParticleSourcePanel = !m_showParticleSourcePanel;
         DrawPanelMenu();
         ImGui::Separator();
         if (ImGui::MenuItem("Reset dock layout"))

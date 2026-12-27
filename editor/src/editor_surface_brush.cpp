@@ -6,6 +6,8 @@
 // screen-depth scatter mask.
 #include "editor_app.h"
 
+#include <charconv>
+#include <iomanip>
 #include <map>
 #include <sstream>
 
@@ -19,6 +21,10 @@ void EditorApp::UpdateParticleSourcePreview() {
                            int selector,
                            std::vector<Point>& points,
                            std::string& error) -> bool {
+        if (type == particles::anchor) {
+            points.push_back({ActiveCam().target});
+            return true;
+        }
         if (type == kPainted) {
             if (m_surfaceStrokes.empty())
                 return true;
@@ -40,6 +46,23 @@ void EditorApp::UpdateParticleSourcePreview() {
                     selectedGroup = id;
                     field = &group.data.heights;
                 }
+            }
+            // Registry terrain lives on the world. Sample a local patch
+            // around the orbit target rather than 16 points 10 km apart.
+            if (selector < 0 && m_landscape.loaded() && m_world->terrainSource.hasTerrain) {
+                const auto& terrain = m_world->terrainSource.hfield;
+                const auto& m = terrain.meta;
+                const auto& focus = ActiveCam().target;
+                for (int z = -1; z <= 1; z++)
+                    for (int x = -1; x <= 1; x++) {
+                        const float wx = focus.x + float(x) * 3.f, wz = focus.z + float(z) * 3.f;
+                        if (wx < m.originX || wz < m.originZ || wx > m.originX + m.worldSize ||
+                            wz > m.originZ + m.worldSize)
+                            continue;
+                        points.push_back({glm::vec3(
+                            wx, smvk::terrain::SampleHeight(terrain, wx, wz) + .35f, wz)});
+                    }
+                return true;
             }
             if (!field) {
                 error = "Heightfield source requires a live terrain group";
@@ -68,127 +91,69 @@ void EditorApp::UpdateParticleSourcePreview() {
         error = "Unregistered particle source: " + type;
         return false;
     };
-    const auto evaluated = Evaluate(m_particleSourceGraph, provider, 11);
-    m_particleSourceError = evaluated.ok ? evaluated.warning : evaluated.error;
-    m_wysiwyg->SetExternalParticleEmitters(evaluated.ok ? evaluated.emitters
+    auto evaluated = Evaluate(m_particleLab.graph, provider, 11);
+    m_particleLab.update(evaluated);
+    m_wysiwyg->SetExternalParticleEmitters(evaluated.ok ? std::move(evaluated.emitters)
                                                         : std::vector<smvk::ParticleEmitterGpu>{});
-    m_wysiwyg->SetExternalMeshParticleEmitters(
-        evaluated.ok ? evaluated.meshEmitters : std::vector<smvk::MeshParticleEmitterGpu>{});
+    m_wysiwyg->SetExternalMeshParticleEmitters(evaluated.ok
+                                                   ? std::move(evaluated.meshEmitters)
+                                                   : std::vector<smvk::MeshParticleEmitterGpu>{});
 }
 
-void EditorApp::DrawParticleSourcePanel() {
-    ImGui::SetNextWindowSize(ImVec2(390.0f, 520.0f), ImGuiCond_FirstUseEver);
-    m_panelWindows.prepare("Particle Sources");
-    if (!ImGui::Begin("Particle Sources", &m_showParticleSourcePanel)) {
-        ImGui::End();
-        return;
-    }
-
-    ImGui::TextDisabled("Typed points → filters → emitter. Saved with the current scene.");
-    if (ImGui::Button("Painted points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPainted);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
-        AutosaveTour();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Terrain points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kHeightfield);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
-        AutosaveTour();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Placement points")) {
-        const uint32_t id = m_particleSourceGraph.AddSource(tour::kPlacement);
-        m_particleSourceGraph.Connect(id, 2);
-        m_particleSourceSelected = id;
-        AutosaveTour();
-    }
-
-    ImGui::SeparatorText("Graph");
-    for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
-        const std::string label = std::to_string(id) + ": " + node.type;
-        if (ImGui::Selectable(label.c_str(), m_particleSourceSelected == id))
-            m_particleSourceSelected = id;
-    }
-
-    const auto selected = m_particleSourceGraph.attrs.find(m_particleSourceSelected);
-    if (selected != m_particleSourceGraph.attrs.end()) {
-        auto& attrs = selected->second;
-        const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
-        bool edited = false;
-        ImGui::SeparatorText("Inspector");
-        if (type == tour::kPainted || type == tour::kHeightfield || type == tour::kPlacement) {
-            edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
-            if (ImGui::Button("Insert height filter")) {
-                const uint32_t source = m_particleSourceSelected;
-                const uint32_t filter = m_particleSourceGraph.AddFilter();
-                for (auto link = m_particleSourceGraph.topology.links.begin();
-                     link != m_particleSourceGraph.topology.links.end();) {
-                    if (link->second.from == source && link->second.to == 2)
-                        link = m_particleSourceGraph.topology.links.erase(link);
-                    else
-                        ++link;
-                }
-                m_particleSourceGraph.Connect(source, filter, "points");
-                m_particleSourceGraph.Connect(filter, 2);
-                m_particleSourceSelected = filter;
-                edited = true;
-            }
-        } else if (type == tour::kHeightFilter) {
-            edited |= ImGui::DragFloat("Minimum world Y", &attrs.minY, 0.1f);
-            edited |= ImGui::DragFloat("Maximum world Y", &attrs.maxY, 0.1f);
-        } else if (type == tour::kEmitter) {
-            int renderMode = int(attrs.renderMode);
-            if (ImGui::Combo("Particle render type", &renderMode, "Billboard\0Mesh instances\0")) {
-                attrs.renderMode = uint32_t(renderMode);
-                edited = true;
-            }
-            if (attrs.renderMode == tour::kMeshRender) {
-                int meshBin = int(attrs.meshId);
-                if (ImGui::SliderInt(
-                        "Mesh prototype bin", &meshBin, 0, int(smvk::kMeshParticlesMaxBins) - 1)) {
-                    attrs.meshId = uint32_t(meshBin);
-                    edited = true;
-                }
-                ImGui::TextDisabled("Uses prototypes registered by GPU Placement.");
-            }
-            edited |= ImGui::DragFloat("Total spawn rate (/s)", &attrs.rate, 0.1f, 0.0f, 500.0f);
-            edited |= ImGui::DragFloat("Start size (m)", &attrs.sizeStart, 0.01f, 0.001f, 5.0f);
-            edited |= ImGui::DragFloat("End size (m)", &attrs.sizeEnd, 0.01f, 0.001f, 8.0f);
-            edited |= ImGui::DragFloat("Lifetime (s)", &attrs.lifetime, 0.1f, 0.1f, 20.0f);
-            edited |= ImGui::DragFloat("Wind speed", &attrs.speed, 0.01f, 0.0f, 10.0f);
-            edited |= ImGui::ColorEdit3("Dust tint", &attrs.color.x);
-        }
-        if (edited)
-            AutosaveTour();
-        if (m_particleSourceSelected > 2 && ImGui::Button("Remove selected node")) {
-            m_particleSourceGraph.Remove(m_particleSourceSelected);
-            m_particleSourceSelected = 1;
-            AutosaveTour();
+const char* EditorApp::ParticleAction(const particles::Command& request,
+                                      particles::Info& reply,
+                                      bool continuation,
+                                      bool dragging) {
+    auto error = m_particleLab.apply(request, reply, continuation);
+    if (request.writes()) {
+        m_particleLab.notice = error ? error : "";
+        if (!error && reply.changed) {
+            m_tourDirty = true;
+            if (dragging)
+                m_particleLab.pendingSave = true;
+            else
+                SaveParticleRecovery();
         }
     }
+    return error;
+}
 
-    ImGui::SeparatorText("Connections");
-    for (const auto& [id, link] : m_particleSourceGraph.topology.links) {
-        (void)id;
-        ImGui::TextDisabled(
-            "#%u.%s → #%u.%s", link.from, link.output.c_str(), link.to, link.input.c_str());
+void EditorApp::SaveParticleRecovery() {
+    m_particleLab.pendingSave = false;
+    // These are editor settings. Particle layout and preview parameters
+    // have no effect on baked world lighting.
+    m_ddgiBakeEditHandled = true;
+    AutosaveTour();
+}
+
+void EditorApp::ParticleShortcut(particles::Op op) {
+    auto& lab = m_particleLab;
+    particles::Command cmd{op};
+    if (op == particles::Op::Remove) {
+        if (lab.canvas.selectedLink > 0) {
+            cmd.op = particles::Op::Disconnect;
+            cmd.id = uint32_t(lab.canvas.selectedLink);
+        } else if (!(cmd.id = lab.selected()))
+            return;
     }
-    if (!m_particleSourceError.empty())
-        ImGui::TextWrapped("Preview: %s", m_particleSourceError.c_str());
-    ImGui::TextDisabled("Scatter placement supplies candidates to this graph.");
-    ImGui::End();
+    particles::Info reply;
+    ParticleAction(cmd, reply);
 }
 
 void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {
-    for (const auto& [id, node] : m_particleSourceGraph.topology.nodes) {
-        const auto& a = m_particleSourceGraph.attrs.at(id);
+    for (const auto& [id, node] : m_particleLab.graph.topology.nodes) {
+        const auto& a = m_particleLab.graph.attrs.at(id);
         doc.editorSettings.emplace_back("particle.source.node." + std::to_string(id),
                                         tour::SerializeAttributes(node.type, a));
+        if (auto it = m_particleLab.canvas.positions.find(id);
+            it != m_particleLab.canvas.positions.end()) {
+            std::ostringstream xy;
+            xy << std::setprecision(9) << it->second.x << " " << it->second.y;
+            doc.editorSettings.emplace_back("particle.source.layout." + std::to_string(id),
+                                            xy.str());
+        }
     }
-    for (const auto& [id, link] : m_particleSourceGraph.topology.links) {
+    for (const auto& [id, link] : m_particleLab.graph.topology.links) {
         doc.editorSettings.emplace_back("particle.source.link." + std::to_string(id),
                                         std::to_string(link.from) + " " + link.output + " " +
                                             std::to_string(link.to) + " " + link.input);
@@ -207,47 +172,59 @@ void EditorApp::SaveSurfaceBrushToDoc(tour::Doc& doc) const {
 
 void EditorApp::LoadSurfaceBrushFromDoc(const tour::Doc& doc) {
     m_surfaceStrokes.clear();
-    m_particleSourceGraph = tour::Graph::Default();
-    m_particleSourceSelected = 1;
+    particles::Lab::Positions positions;
+    m_particleLab.load(tour::Graph::Default());
     tour::Graph loaded;
-    bool foundGraph = false;
+    bool invalid = false;
+    bool emitter = false;
     for (const auto& [key, value] : doc.editorSettings) {
-        const std::string nodePrefix = "particle.source.node.";
-        const std::string linkPrefix = "particle.source.link.";
-        try {
-            if (key.rfind(nodePrefix, 0) == 0) {
-                const uint32_t id = uint32_t(std::stoul(key.substr(nodePrefix.size())));
-                std::string type;
-                tour::Attributes attributes;
-                if (!id || !tour::ParseAttributes(value, type, attributes))
-                    continue;
-                loaded.topology.nodes[id] = tour::Graph::MakeNode(id, type);
-                loaded.attrs[id] = attributes;
-                foundGraph = true;
-            } else if (key.rfind(linkPrefix, 0) == 0) {
-                const uint32_t id = uint32_t(std::stoul(key.substr(linkPrefix.size())));
-                std::istringstream input(value);
-                tour::Link link{};
-                std::string extra;
-                if (!id || !(input >> link.from >> link.output >> link.to >> link.input) ||
-                    (input >> extra))
-                    continue;
-                link.id = id;
-                loaded.topology.links[id] = link;
+        constexpr std::string_view nodePrefix = "particle.source.node.";
+        constexpr std::string_view layoutPrefix = "particle.source.layout.";
+        constexpr std::string_view linkPrefix = "particle.source.link.";
+        auto keyId = [&](std::string_view prefix) -> uint32_t {
+            uint32_t id{};
+            auto last = key.data() + key.size();
+            auto parsed = std::from_chars(key.data() + prefix.size(), last, id);
+            return parsed.ec == std::errc{} && parsed.ptr == last && id <= INT32_MAX ? id : 0;
+        };
+        if (key.starts_with(layoutPrefix)) {
+            const auto id = keyId(layoutPrefix);
+            std::istringstream input(value);
+            particles::Lab::Position p;
+            std::string extra;
+            if (id && positions.size() < 128 && (input >> p.x >> p.y) && !(input >> extra) &&
+                std::abs(p.x) <= 1e6f && std::abs(p.y) <= 1e6f)
+                positions[id] = p;
+        } else if (key.starts_with(nodePrefix)) {
+            const auto id = keyId(nodePrefix);
+            std::string type;
+            tour::Attributes attributes;
+            if (!id || loaded.attrs.size() >= 128 || loaded.attrs.contains(id) ||
+                !tour::ParseAttributes(value, type, attributes)) {
+                invalid = true;
+                break;
             }
-        } catch (...) {
-            continue;
+            loaded.topology.nodes[id] = tour::Graph::MakeNode(id, type);
+            loaded.attrs[id] = attributes;
+            emitter |= type == tour::kEmitter;
+        } else if (key.starts_with(linkPrefix)) {
+            const auto id = keyId(linkPrefix);
+            std::istringstream input(value);
+            tour::Link link{};
+            std::string extra;
+            if (!id || loaded.topology.links.size() >= 512 || loaded.topology.links.contains(id) ||
+                !(input >> link.from >> link.output >> link.to >> link.input) || (input >> extra)) {
+                invalid = true;
+                break;
+            }
+            link.id = id;
+            loaded.topology.links[id] = link;
         }
     }
-    if (foundGraph && tour::Validate(loaded.topology).ok) {
-        bool complete = true;
-        for (const auto& [id, node] : loaded.topology.nodes) {
-            (void)node;
-            complete &= loaded.attrs.contains(id);
-        }
-        if (complete)
-            m_particleSourceGraph = std::move(loaded);
-    }
+    if (!invalid && emitter && tour::Validate(loaded.topology).ok)
+        m_particleLab.load(std::move(loaded), std::move(positions));
+    else if (invalid || !loaded.attrs.empty() || !loaded.topology.links.empty())
+        m_particleLab.notice = "Invalid saved particle graph. Using the default preview.";
 
     std::map<size_t, surface::Stroke> strokes;
     std::map<size_t, std::map<size_t, glm::vec3>> samples;

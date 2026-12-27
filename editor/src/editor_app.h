@@ -100,7 +100,7 @@
 
 #include "editor_commands.h"
 #include "editor_gizmo_transform.h"
-#include <Engine/Particles/source_graph.h>
+#include "editor_particle_lab.h"
 #include <Engine/Placement/placement_terrain.h>
 
 #include "editor_animation.h"
@@ -2506,9 +2506,13 @@ class EditorApp : public tour::App {
     std::vector<surface::Stroke> m_surfaceStrokes;
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
-    tour::Graph m_particleSourceGraph = tour::Graph::Default();
-    uint32_t m_particleSourceSelected = 1;
-    std::string m_particleSourceError;
+    particles::Lab m_particleLab;
+    const char* ParticleAction(const particles::Command& request,
+                               particles::Info& reply,
+                               bool continuation = false,
+                               bool dragging = false);
+    void SaveParticleRecovery();
+    void ParticleShortcut(particles::Op op);
     bool m_showParticleSourcePanel = false;
     void DrawParticleSourcePanel();
     void UpdateParticleSourcePreview();

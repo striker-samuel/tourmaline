@@ -241,6 +241,14 @@ target_link_libraries(EditorAnimationTests PRIVATE engine artifact_cache)
 set_target_properties(EditorAnimationTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME editor_animation_tests COMMAND EditorAnimationTests)
 
+add_executable(EditorParticleTests
+    test_editor_particles.cpp
+    ../editor/src/editor_particle_lab.cpp)
+target_include_directories(EditorParticleTests PRIVATE ../editor/src)
+target_link_libraries(EditorParticleTests PRIVATE engine)
+set_target_properties(EditorParticleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME editor_particle_tests COMMAND EditorParticleTests)
+
 # The .audiograph authored-format parser + the miniaudio instance
 # engine (deviceless, deterministic offline rendering — no device, no
 # thread, no wall clock).
@@ -1490,6 +1498,7 @@ tourmaline_stage_sdl3(AudioGraphTests)
 tourmaline_stage_sdl3(SourceImportTests)
 tourmaline_stage_sdl3(KnightAnimTests)
 tourmaline_stage_sdl3(EditorAnimationTests)
+tourmaline_stage_sdl3(EditorParticleTests)
 tourmaline_stage_sdl3(AssetOpsTests)
 tourmaline_stage_sdl3(WorldEntityTests)
 tourmaline_stage_sdl3(PlacementTests)

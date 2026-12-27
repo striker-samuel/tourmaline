@@ -582,6 +582,52 @@ Request control(Text rest, Text token, bool& authorized) {
             a.points[2] > 1)
             return {bad, {}};
         a.verb = Verb::Footprint;
+    } else if (cmd == "particle") {
+        using namespace particles;
+        a.verb = Verb::Particle;
+        auto& c = a.particle;
+        auto id = [&] { return n >= 4 && number(args[3], c.id) && c.id && c.id <= INT32_MAX; };
+        auto values = [&](size_t i, unsigned count) {
+            if (!coords(i, count))
+                return false;
+            std::copy_n(a.points.begin(), count, c.value.begin());
+            return true;
+        };
+        if (n == 2)
+            c.op = Op::Status;
+        else if ((args[2] == "node" || args[2] == "link") &&
+                 (n == 3 || (n == 4 && number(args[3], c.id))))
+            c.op = args[2] == "node" ? Op::Node : Op::Link;
+        else if (n == 3 && (args[2] == "undo" || args[2] == "redo"))
+            c.op = args[2] == "undo" ? Op::Undo : Op::Redo;
+        else if (args[2] == "add" && (n == 4 || n == 5) && choice(args[3], kinds, c.kind) &&
+                 c.kind != Kind::Custom &&
+                 (n == 4 || (number(args[4], c.to) && c.to && c.to <= INT32_MAX)))
+            c.op = Op::Add;
+        else if (!id())
+            return {bad, {}};
+        else if (n == 4 && args[2] == "select")
+            c.op = Op::Select;
+        else if (n == 4 && args[2] == "insert")
+            c.op = Op::Insert;
+        else if (n == 4 && args[2] == "remove")
+            c.op = Op::Remove;
+        else if (n == 4 && args[2] == "disconnect")
+            c.op = Op::Disconnect;
+        else if (n == 5 && args[2] == "connect" && number(args[4], c.to) && c.to &&
+                 c.to <= INT32_MAX)
+            c.op = Op::Connect;
+        else if (args[2] == "move" && values(4, 2))
+            c.op = Op::Move;
+        else if (n >= 5 && args[2] == "param" && choice(args[4], properties, c.property)) {
+            if (n == 5)
+                c.op = Op::Read;
+            else if (values(5, components(c.property)))
+                c.op = Op::Set;
+            else
+                return {bad, {}};
+        } else
+            return {bad, {}};
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
     } else if (cmd == "graph" && n == 7 && args[2] == "move" && number(args[3], a.moveGraph) &&
@@ -1031,6 +1077,33 @@ std::string format(const Result& r) {
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
                " sampled=" + rowMix(c->index, c->weight) + "\n";
+    if (auto* info = std::get_if<particles::Info>(&r.data)) {
+        using namespace particles;
+        const auto& c = info->request;
+        const auto number = [](uint32_t x) { return std::to_string(x); };
+        if (c.op == Op::Link)
+            return prefix + " link=" + number(c.id) + " from=" + number(info->from) +
+                   " to=" + number(c.to) + " next=" + number(info->next) + "\n";
+        if (c.op == Op::Read || c.op == Op::Set) {
+            auto reply = prefix + " node=" + number(c.id) +
+                         " param=" + std::string(properties.at(size_t(c.property))) +
+                         " value=" + decimal(c.value[0]);
+            for (unsigned i = 1; i < components(c.property); i++)
+                reply += "," + decimal(c.value[i]);
+            return reply + " changed=" + number(info->changed) + "\n";
+        }
+        if (c.op == Op::Node || c.op == Op::Move || c.op == Op::Insert || c.op == Op::Add)
+            return prefix + " node=" + number(c.id) +
+                   " type=" + std::string(kinds.at(size_t(c.kind))) + " xy=" + decimal(info->x) +
+                   "," + decimal(info->y) + " next=" + number(info->next) +
+                   " changed=" + number(info->changed) + "\n";
+        static constexpr const char* states[] = {"idle", "ready", "empty", "limited", "failed"};
+        return prefix + " nodes=" + number(info->nodes) + " links=" + number(info->links) +
+               " selected=" + number(info->selected) + " undo=" + number(info->undo) +
+               " redo=" + number(info->redo) + " preview=" + states[size_t(info->preview)] +
+               " sprites=" + number(info->billboards) + " meshes=" + number(info->meshes) +
+               " changed=" + number(info->changed) + "\n";
+    }
     if (auto* q = std::get_if<GraphInfo>(&r.data)) {
         auto line = prefix + " graph=" + std::to_string(q->graph) +
                     " node=" + std::to_string(q->node) + " next=" + std::to_string(q->next);

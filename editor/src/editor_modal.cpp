@@ -542,6 +542,8 @@ void EditorApp::ModalUiToggle() {
 }
 
 void EditorApp::ModalDelete() {
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Remove);
     // The placement graph window owns Del while its hierarchy is
     // focused (the canvas deletes graph nodes/wires there); the modal
     // binding serves the world selection otherwise. The flag is set by
@@ -552,6 +554,8 @@ void EditorApp::ModalDelete() {
 }
 
 void EditorApp::ModalDuplicate() {
+    if (m_particleLab.focused)
+        return;
     // Ctrl+D / Edit > Duplicate — one handler, one binding (same
     // contract as Del above: the placement graph window owns Ctrl+D
     // while its hierarchy is focused, so its own node duplication
@@ -650,12 +654,16 @@ void EditorApp::ModalToggleVisibility() {
 void EditorApp::ModalUndo() {
     if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Undo);
     if (!m_ecotopes.undo())
         ToolHistory(false, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }
 void EditorApp::ModalRedo() {
     if (m_mapPainting || m_brushPressed || m_gizmoDragging || m_transposeDrag)
         return;
+    if (m_particleLab.focused)
+        return ParticleShortcut(particles::Op::Redo);
     if (!m_ecotopes.redo())
         ToolHistory(true, m_mapSceneFocused && m_tool != Tool::Scatter ? Tool::Select : m_tool);
 }

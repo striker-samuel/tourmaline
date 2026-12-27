@@ -284,6 +284,15 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Panel)
         return TcpPanel(a);
+    if (a.verb == Verb::Particle) {
+        if (a.particle.writes() && a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        if (auto error = ParticleAction(a.particle, result.data.emplace<particles::Info>()))
+            return {error};
+        return result;
+    }
     if (a.node != UINT32_MAX) {
         if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))

@@ -2927,6 +2927,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // the live view is PARKED.
     ConsumeWatchedProjectChanges();
     UpdatePrefabBoundary(dt);
+    m_particleLab.clearPreview();
     // Launch housekeeping, lazy per frame: launch while a world + the
     // LIT MODE (panel 0's) are on; relaunch when the world OBJECT or
     // the scene stem swaps (open/close/load) or right after a bake
@@ -3074,7 +3075,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
         return; // ortho: park this frame
     const glm::vec3 fwd(-view[0][2], -view[1][2], -view[2][2]);
     const glm::vec3 up(view[0][1], view[1][1], view[2][1]);
-    UpdateParticleSourcePreview();
+    if (!m_previewUnlit)
+        UpdateParticleSourcePreview();
     m_wysiwyg->CameraPositioner().lookAt(eye, eye + fwd, up);
     // The lens: the fov extracted from the SAME projection (exact
     // for both bound look-through and orbit cameras — proj[1][1] is

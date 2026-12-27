@@ -216,6 +216,46 @@ of the imported animation. With `TOURMALINE_EDITOR_BRUSH_TRACE=1`, compare
 the `tcp` timings for `cmd=anim` and `cmd=anim_finish`. They measure editor
 thread work. The time waiting for the worker is part of request latency.
 
+### Particle Lab
+
+Inspect the current scene graph with `particle S`. The reply includes counts,
+selected node, graph history depth and the last evaluation in the lit view.
+`sprites` and `meshes` count compiled emitter rows, not GPU particles.
+`preview=idle` means no current evaluation. Other values are `ready`,
+`empty`, `limited` (the 11-row budget) and `failed` (see the lab diagnostic).
+
+- `particle S node [ID]` and `particle S link [ID]` return the first row
+  at or above the optional cursor. Follow `next` until zero.
+- `particle S param ID FIELD` reads a property. Append its numeric value(s)
+  to edit it. Sources use `selector`, heights use `height MIN MAX`, and
+  emitters support `rate`, `lifetime`, `speed`, `radius`, `size START END`,
+  `color R G B` in 0–1, and `mesh BIN` (-1 for billboard).
+- Inside an active block, `particle S add KIND [PEER]` creates a node.
+  Kinds are `anchor`, `painted`, `terrain`, `placement`, `height` and `emitter`.
+  Omit the peer for an unwired node. For emitters the peer supplies the
+  input. Other kinds feed their output to the peer.
+- `particle S select ID`, `move ID X Y`, `remove ID`, `connect FROM TO`,
+  `disconnect LINK`, `insert LINK` (split with a height filter), `undo`
+  and `redo` use the same active lease and handlers as other live edits.
+  Prefix each operation with `particle S`. History is local to this graph.
+
+For example, on a fresh scene use these lines inside a CLI `block`.
+The original emitter is node 2 and the first new source is node 3.
+
+```text
+panel {scene} particles show
+view {scene} lit
+particle {scene} add terrain 2
+particle {scene} add emitter 3
+particle {scene} param 4 rate 45
+particle {scene} param 4 color 1 0.6 0.25
+particle {scene}
+```
+
+The optional Highlands replay flag `--check-particles` exercises editing,
+undo, rejected wires, filtering and row limits in a live renderer.
+Combine with `--check-windows` for a detached lab.
+
 ## Requests
 
 Send one ASCII line with LF or CRLF. Use single spaces. Each connection

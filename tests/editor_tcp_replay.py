@@ -2054,6 +2054,65 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     expect(f"ray {scene} .5 .5")
                     expect(f"pixels {scene} .25 .25 .75 .75", view="matcap")
                     print("Window", "detached" if detached else "docked", mode, size, flush=True)
+    if args.check_particles:
+        lab = f"particle {scene}"
+        panel = f"panel {scene} particles"
+        expect(lab, nodes=2, links=1, undo=0)
+        expect(lab + " node", node=1, type="painted", next=2)
+        expect(lab + " link", link=1, to=2)
+        assert client.request(f"v2 {lab} add terrain 2") == "v2 error active_required"
+        with client.work(scene):
+            initial = expect(panel)["open"]
+            if args.check_windows:
+                place("particles", True)
+            else:
+                expect(panel + " show", open=1)
+            expect(f"view {scene} lit")
+
+            def preview(kind, count):
+                for _ in range(25):
+                    state = expect(lab)
+                    if state["preview"] != "idle":
+                        break
+                print("Particles", state, flush=True)
+                assert state["preview"] == kind and int(state["sprites"]) == count, state
+
+            expect(lab + " add terrain 2", node=3, type="terrain")
+            expect(lab + " undo", nodes=2, redo=1)
+            expect(lab + " redo", nodes=3, undo=1)
+            preview("ready", 9)
+            expect(lab + " add emitter 3", node=4, type="emitter")
+            expect(lab + " param 4 rate", value=18)
+            expect(lab + " param 4 rate 45", value=45, changed=1)
+            expect(lab + " undo", undo=2)
+            expect(lab + " param 4 rate", value=18)
+            expect(lab + " redo", undo=3)
+            expect(lab + " move 3 -32 55", xy="-32,55")
+            expect(lab + " undo", undo=3)
+            expect(lab + " redo", undo=4)
+            expect(lab + " connect 1 4", links=4)
+            expect(lab + " insert 1", node=5, type="height")
+            expect(lab + " undo", nodes=4, links=4)
+            expect(lab + " redo", nodes=5, links=5)
+            expect(lab + " link 1", to=5)
+            for verb in ("connect 1 4", "connect 5 5", "connect 4 5"):
+                assert client.request(f"v2 {lab} {verb}") == "v2 error invalid_link"
+            expect(lab, nodes=5, links=5, undo=6)
+            preview("limited", 11)
+            expect(f"pixels {scene} .25 .25 .75 .75", view="lit")
+            expect(lab + " undo", undo=5)
+            expect(lab + " insert 2", node=5)
+            expect(lab + " param 5 height 900000 999999", changed=1)
+            preview("ready", 9)
+            for count in reversed(range(7)):
+                expect(lab + " undo", undo=count)
+            expect(lab, nodes=2, links=1)
+            preview("empty", 0)
+            if args.check_windows:
+                place("particles", False)
+            if initial == "0":
+                expect(panel + " hide", open=0)
+            expect(f"view {scene} matcap")
     if args.check_layout:
         layout = f"layout {scene}"
         assert client.request(f"v2 {layout} focus") == "v2 error active_required"
@@ -2285,6 +2344,8 @@ if __name__ == "__main__":
                         help="exercise grid, spacing and channel presets without saving")
     parser.add_argument("--copy-resolution", action="store_true",
                         help="also create a new terrain and scene in the disposable project")
+    parser.add_argument("--check-particles", action="store_true",
+                        help="exercise the scene particle graph and live terrain emitter preview")
     parser.add_argument("--check-windows", action="store_true",
                         help="exercise separate hidden SDL windows and dock return with pen input")
     parser.add_argument("--check-layout", action="store_true",

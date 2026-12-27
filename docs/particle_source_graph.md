@@ -1,9 +1,8 @@
 # Particle source graph and brush-authored emitters
 
-This is an initial **typed, open source graph** for particle *sources*, separate
-from the GPU emit/sim/draw graph. It uses the same domain-neutral
-`tour::graph::Document` as the placement and gameplay graph foundation;
-the graph contains stable node IDs, named typed plugs, validated links,
+Particle Lab compiles typed point sources into emitter rows. It uses the same
+`tour::Document` as the placement and gameplay graph foundation.
+The graph contains stable node IDs, named typed plugs, validated links,
 and node attributes. Source evaluation is CPU-side and produces either existing
 `smvk::ParticleEmitterGpu` rows or `smvk::MeshParticleEmitterGpu` rows,
 depending on the sink rendering mode. The GPU's particle state, spawn scheduling,
@@ -13,11 +12,12 @@ simulation and rendering are unchanged.
 
 | Node type | Input | Output | Owned attributes |
 |---|---|---|---|
+| `particle.source.anchor` | — | `points: particle.points` | editor orbit target |
 | `particle.source.painted` | — | `points: particle.points` | stroke selector |
 | `particle.source.heightfield` | — | `points: particle.points` | terrain-group selector |
 | `particle.source.placement` | — | `points: particle.points` | current placement result selector (reserved) |
 | `particle.filter.height` | `points` | `points` | minimum/maximum world Y |
-| `particle.emitter` | `sources: particle.points` (multi) | — | rate, lifetime, size, wind, tint, billboard/mesh mode, mesh bin |
+| `particle.emitter` | `sources: particle.points` (multi) | — | rate, lifetime, size, speed, radius, tint, billboard/mesh mode, mesh bin |
 
 Source plugs are *positions and normals*, not GPU emitters. The emitter
 sink maps representative positions to world-space GPU emitter rows. Each
@@ -40,36 +40,39 @@ typed particle-operation nodes and a GPU IR over this boundary.
 
 ## Editor workflow
 
-1. Choose **Create > Surface brush (points / spline)** and paint points on
-   visible meshes. The stored points follow parent object UUID + local
-   transform, so moving the source surface moves the particles.
-2. In **Surface Brush > Particle source graph**, the initial graph contains
-   `painted.points -> emitter.sources`. Add a painted, terrain or placement
-   source; source nodes connect to the emitter sink.
-3. Optionally insert a world-height filter between a selected source and
-   the emitter. Select the emitter node to tune its rate, tint, lifetime,
-   wind and cloud sizes. The graph is evaluated for the inline live renderer.
-4. Continue to use **Use cloud in Placement Graph** to create the existing
-   Placement `PointCloud` domain. The same surface strokes feed either
-   application, without duplicating their stored geometry.
+1. Open a scene and choose **Window > Particle Lab**. The initial emitter
+   takes saved painted points, so an empty scene starts quiet. For an
+   immediate preview select **Add > Orbit target** in the lit viewport.
+   **Add > Terrain points** samples the island around the camera target.
+2. Select a source and choose **Add > Emitter** to share it between effects.
+   Adding a source connects it to the selected emitter or the first emitter.
+   To wire nodes manually, click an output and then an input. An emitter
+   accepts several inputs. A filter accepts one and replaces its previous
+   wire only when the replacement validates.
+3. Click a wire to insert a height filter or disconnect it. Select a node
+   to edit its properties. Drag nodes to move them, middle drag to pan,
+   scroll to zoom, and use **Fit** to see the graph. Use **Delete** on a
+   selected node or wire. The last emitter stays in the graph.
+4. Use **Undo** and **Redo** or Ctrl+Z and Ctrl+Y with the lab focused.
+   The lab keeps 64 edits separately from world history. A continuous
+   slider or node drag is one edit. The preview updates during the drag
+   and the scene recovery file updates on release.
 
-The graph and surface strokes live in `.tour` **editorSettings**:
-`particle.source.node.<id>` and `particle.source.link.<id>`.
-Attributes serialize by versioned schema and node IDs; links use named ports.
-Invalid saved topology is discarded in favor of the safe default.
-This preserves the project distinction: editorSettings are NOT cooked
-runtime authored emitters. Games can evaluate the graph with their own
-`SourceProvider` and feed the resulting rows to
-`WorldRenderer::SetExternalParticleEmitters`.
+The scene stores graph settings under `particle.source.node.<id>`,
+`particle.source.link.<id>` and `particle.source.layout.<id>` in
+`.tour` editorSettings. Invalid topology falls back to the default graph
+with a visible warning. The canvas supports 128 nodes and 512 wires.
+These settings are editor-only. A game can supply its own `SourceProvider`
+and submit the evaluated rows to the renderer. The same authoring controls
+are available over [editor TCP](editor_tcp.md#particle-lab).
 
 ### Integration points
 
 - **Surface brush:** parented stroke points are resolved live by
   `EditorApp::BuildPlacementPointCloud`, reused for particle inputs.
-- **Terrain:** the editor reads the same live, painted `HeightfieldData`
-  as the terrain and PlacementGraph system, and samples a bounded 4x4
-  source grid per selected group. World-space height is sampled from that
-  heightfield, never a separate analytic reconstruction.
+- **Terrain** uses the live registry heightfield for selector -1, with
+  nine samples three metres apart around the orbit target. Explicit terrain
+  groups use a 4×4 grid on the selected group's heightfield.
 - **Placement:** the current accepted PlacementGraph preview candidates
   become source points. The preview must be valid and fresh.
 - **WorldRenderer:** external emitter rows are copied into a stable
@@ -79,7 +82,7 @@ runtime authored emitters. Games can evaluate the graph with their own
 - **Dust rendering:** the alpha-blended ground dust mode comes from the
   preceding ground-dust PR on which this change is stacked.
 
-## Mesh emitter compilation (backend integration pending)
+## Mesh emitter compilation
 
 The emitter sink supports a `renderMode` of `kBillboardRender` (default)
 or `kMeshRender`, with a `meshId` in the eight-bin GPU mesh-particle table.
@@ -89,8 +92,8 @@ Mesh rows retain rate distribution, life, size envelope, tint, source point,
 and a stable per-row seed. Attribute serialization uses `v2` and reads
 existing `v1` documents as billboard emitters.
 
-The editor exposes **Particle render type** (Billboard or Mesh instances)
-and a **Mesh prototype bin** selector on the emitter sink. Mesh emitter rows
+The editor exposes **Renderer** (Billboard or Mesh)
+and a **Mesh bin** selector on the emitter sink. Mesh emitter rows
 are forwarded to `WorldRenderer::SetExternalMeshParticleEmitters`, alongside
 the original billboard rows. The renderer creates its own `MeshParticles`
 pool, runs GPU emission and simulation (including a lifetime tail after emitter removal),
@@ -114,23 +117,17 @@ applications can call the external mesh emitter API with compiled rows.
 
 ## Current limitations / follow-up work
 
-- The source graph is shown as editable node/plugs/attribute controls in
-  the Surface Brush panel, not yet as a full draggable canvas. The shared
-  graph topology makes a dedicated canvas possible without changing
-  evaluation.
 - The GPU supports 32 sprite emitters shared with world, demo and
   transient sources. The editor reserves 11 external rows. There is no per-emitter stable-ID
   rebinding across topology edits, and no indirect GPU emitter allocation.
 - Surface strokes and the particle graph are editor-only until a future
   cooked graph asset + world-component schema is introduced. Runtime
   applications can already inject their own evaluated emitter rows.
-- Heightfield source sampling is a 4x4 representative grid; dense field
+- Terrain sampling is local or representative. Dense field
   sources should use tiled GPU emission/placement buffers rather than
   allocating thousands of CPU rows.
 - No general terrain-clamping simulation, soft depth-fade or sorted
   transparency is added here; see the ground-dust PR.
-- Editing/undo for graph topology currently persists through Autosave
-  but has no integrated transaction-based graph undo history.
 - The live renderer preview is GPU-dependent; `particles_tests` verifies
   typed graph validation, filtering, serialization and emitter compilation
   without graphics.

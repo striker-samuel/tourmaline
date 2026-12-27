@@ -99,11 +99,17 @@ struct Wire {
     }
 };
 
+struct NodeStyle {
+    const char* title{};
+    ImU32 header = IM_COL32(58, 69, 91, 255);
+};
+
 inline CanvasEvent DrawCanvas(const tour::Document& doc,
                               CanvasState& state,
                               const char* id,
                               ImVec2 size,
-                              uint32_t activeNode = UINT32_MAX) {
+                              uint32_t activeNode = UINT32_MAX,
+                              NodeStyle (*style)(const tour::Node&) = nullptr) {
     CanvasEvent event;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
         state.dragNode = UINT32_MAX;
@@ -205,12 +211,13 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
         const float h = (57.0f + 20.0f * count) * scale, w = nodeW * scale;
         const ImVec2 bottom(pos.x + w, pos.y + h);
         const bool selected = state.selectedNode == int(nodeId);
+        const auto look = style ? style(n) : NodeStyle{};
         draw->AddRectFilled(pos, bottom, IM_COL32(28, 33, 41, 250), 6.0f);
         draw->AddRectFilled(pos,
                             ImVec2(bottom.x, pos.y + 29.0f * scale),
                             activeNode == nodeId ? IM_COL32(24, 117, 89, 255)
                             : selected           ? IM_COL32(90, 104, 156, 255)
-                                                 : IM_COL32(58, 69, 91, 255),
+                                                 : look.header,
                             6.0f);
         draw->AddRect(pos,
                       bottom,
@@ -222,7 +229,7 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                       14.0f * scale,
                       ImVec2(pos.x + 9.0f * scale, pos.y + 6.0f * scale),
                       IM_COL32(242, 243, 247, 255),
-                      n.type.c_str());
+                      look.title ? look.title : n.type.c_str());
         ImGui::PushID(int(nodeId));
         // Register the smaller hit targets first. An overlapping body
         // button otherwise eats the input half of each pin.
@@ -231,12 +238,16 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
             draw->AddCircleFilled(p, 5.4f * scale, IM_COL32(117, 208, 227, 255));
             const bool output = port.direction == tour::PortDirection::Output;
             if (!output)
-                draw->AddText(ImVec2(p.x + 10.0f * scale, p.y - 6.0f * scale),
+                draw->AddText(nullptr,
+                              ImGui::GetFontSize() * scale,
+                              ImVec2(p.x + 10.0f * scale, p.y - 6.0f * scale),
                               IM_COL32(203, 211, 222, 255),
                               port.name.c_str());
             else {
                 const float textW = ImGui::CalcTextSize(port.name.c_str()).x * scale;
-                draw->AddText(ImVec2(p.x - 10.0f * scale - textW, p.y - 6.0f * scale),
+                draw->AddText(nullptr,
+                              ImGui::GetFontSize() * scale,
+                              ImVec2(p.x - 10.0f * scale - textW, p.y - 6.0f * scale),
                               IM_COL32(203, 211, 222, 255),
                               port.name.c_str());
             }
