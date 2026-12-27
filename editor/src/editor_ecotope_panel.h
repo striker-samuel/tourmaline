@@ -8,6 +8,8 @@
 #include <Engine/WorldPartition/ChannelResolution.h>
 #include <future>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
 
 namespace editor::ecotope {
@@ -93,6 +95,14 @@ class Panel {
     // A visible map and a separate 3D view share the same document.
     // Only the canvas that started a gesture may break or commit its path.
     bool viewportStroke = false;
+    // One map can display edits from both map and viewport contacts.
+    // The dirty rectangle only covers consecutive revisions since its
+    // last refresh. Undo or a separate document edit breaks the chain.
+    std::optional<tour::worldmap::Bounds> paintChange;
+    uint64_t paintRevision = 0;
+    void strokePath(std::span<const glm::vec2> points,
+                    const Brush& applied,
+                    const smvk::terrain::TerrainHField* surface);
     bool showSource = false;
     EcotopeTable displayedTable;
     int displayedChannel = -1;

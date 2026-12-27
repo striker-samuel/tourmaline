@@ -78,6 +78,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     doc = std::move(source);
     active = true;
     map = {};
+    paintChange.reset();
     map.ecotopes = true;
     map.water = false;
     map.contours = false;
@@ -188,7 +189,39 @@ void Panel::paint(glm::vec2 p,
     if (!doc->drawing())
         message.clear();
     const auto applied = brush.applied(doc->pitch(), radiusScale, flowScale, smooth, restore);
-    doc->stroke(p, applied, surface);
+    strokePath(std::span(&p, 1), applied, surface);
+}
+
+void Panel::strokePath(std::span<const glm::vec2> points,
+                       const Brush& applied,
+                       const smvk::terrain::TerrainHField* surface) {
+    if (points.empty())
+        return;
+    const auto revision = doc->previewRevision();
+    const auto from = doc->lastHit().value_or(points.front());
+    doc->strokePath(points, applied, surface);
+    if (!map.reliefKey || revision == doc->previewRevision())
+        return;
+    if (map.reliefKey->source.revision == revision)
+        paintChange.reset();
+    else if (!paintChange || paintRevision != revision) {
+        // An undo, cancellation or another writer changed the document.
+        // Leave the map's full refresh path in charge.
+        paintChange.reset();
+        return;
+    }
+    auto lo = from, hi = from;
+    for (auto at : points) {
+        lo = glm::min(lo, at);
+        hi = glm::max(hi, at);
+    }
+    float pad = applied.radius + doc->pitch();
+    if (paintChange) {
+        paintChange->lo = glm::min(paintChange->lo, lo - pad);
+        paintChange->hi = glm::max(paintChange->hi, hi + pad);
+    } else
+        paintChange = wm::Bounds{lo - pad, hi + pad};
+    paintRevision = doc->previewRevision();
 }
 
 void Panel::finishViewport(bool cancel) {
@@ -1117,7 +1150,6 @@ bool Panel::draw(glm::vec3& target,
         return brush.applied(
             d.pitch(), scales.radius, scales.strength, sample.shift, sample.eraser || sample.ctrl);
     };
-    std::optional<wm::Bounds> paintChange;
     // ImGui no longer reports IsMouseDown on the release frame. Include
     // the endpoint of a fast drag and finish one transaction on release.
     const bool released = d.drawing() && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated() &&
@@ -1137,8 +1169,6 @@ bool Panel::draw(glm::vec3& target,
                 sample->action = released ? "release" : d.drawing() ? "drag" : "press";
             }
             brush_trace::Span dab(&brush_trace::Sample::dab);
-            const bool incremental =
-                map.reliefKey && map.reliefKey->source.revision == d.previewRevision();
             // A busy frame can carry a whole drag. Group adjacent contacts
             // with identical pressure, but never span an exit or eraser flip.
             std::array<glm::vec2, 64> trail;
@@ -1149,21 +1179,7 @@ bool Panel::draw(glm::vec3& target,
                     return;
                 const auto applied = tip(previous);
                 const auto points = std::span(trail).first(count);
-                if (incremental) {
-                    auto lo = d.lastHit().value_or(points.front());
-                    auto hi = lo;
-                    for (auto at : points) {
-                        lo = glm::min(lo, at);
-                        hi = glm::max(hi, at);
-                    }
-                    const float pad = applied.radius + d.pitch();
-                    if (paintChange) {
-                        paintChange->lo = glm::min(paintChange->lo, lo - pad);
-                        paintChange->hi = glm::max(paintChange->hi, hi + pad);
-                    } else
-                        paintChange = wm::Bounds{lo - pad, hi + pad};
-                }
-                d.strokePath(points, applied, surface);
+                strokePath(points, applied, surface);
                 count = 0;
             };
             MapStroke(
@@ -1240,7 +1256,8 @@ bool Panel::draw(glm::vec3& target,
             return tour::ui::MapWaterColor(d.palette, glm::vec2(t.r, t.b) / 255.f, depth, base);
         },
         &relief,
-        paintChange ? &*paintChange : nullptr);
+        paintChange && paintRevision == relief.revision ? &*paintChange : nullptr);
+    paintChange.reset();
     canvas.grid();
     if (map.tiles) {
         const int n = int(smvk::terrain::BlocksPerAxis(d.meta));
