@@ -273,6 +273,35 @@ def check_wiring(client, expect, scene, x, z):
     expect(f"undo {scene} scatter", stamps=2)
     assert expect(around) == before
     print("Graph terrain source scene/analytic, resolution 64/88, restored", before["count"], flush=True)
+    protos = nodes["placement.prototypes"]
+    proto = f"prototype {scene} {graph} {protos}"
+    first = expect(proto, row=0, rows=2, changed=0, weight=1, radius=0.6)
+    second = expect(proto + " 1", rows=2, weight=0.25, radius=1.2)
+    assert client.request(f"v2 prototype {scene} {graph+1} {protos}") == "v2 error stale_graph"
+    assert client.request(f"v2 prototype {scene} {graph} {density}") == "v2 error invalid_node"
+    assert client.request(f"v2 {proto} 2") == "v2 error invalid_row"
+    expect(proto + " add", row=2, rows=3, weight=1, radius=0.5, changed=1)
+    expect(proto + " 2 1.5 0.5", row=2, rows=3, weight=1.5, radius=0.5, changed=1)
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(proto + " 2", rows=3, weight=1)
+    assert client.request(f"v2 {proto} 2 3 -1") == "v2 error invalid_value"
+    expect(proto + " 2 1 0.5", changed=0)
+    expect(f"redo {scene} scatter", stamps=2)
+    expect(proto + " 2", weight=1.5)
+    expect(f"undo {scene} scatter", stamps=2)
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(proto) == first
+    expect(proto + " 0 remove", row=0, rows=1, weight=0.25, radius=1.2, changed=1)
+    assert client.request(f"v2 {proto} 0 remove") == "v2 error row_limit"
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(proto) == first and expect(proto + " 1") == second
+    for i in range(2, 8):
+        expect(proto + " add", rows=i+1, row=i, changed=1)
+    assert client.request(f"v2 {proto} add") == "v2 error row_limit"
+    for i in range(6):
+        expect(f"undo {scene} scatter", stamps=2)
+    assert expect(around) == before and expect(proto) == first
+    print("Graph prototype add, edit, remove, limits and history OK", flush=True)
     layout = f"graph {scene} {density}"
     start = expect(layout, changed=0)
     px, py = map(float, start["xy"].split(","))

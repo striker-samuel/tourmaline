@@ -365,6 +365,23 @@ Request control(Text rest, Text token, bool& authorized) {
     } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                                              a.cursor <= UINT32_MAX))) {
         a.verb = Verb::Graph;
+    } else if (cmd == "prototype" && n >= 4 && n <= 7) {
+        auto& r = a.prototype;
+        if (!number(args[2], r.graph) || !r.graph || !number(args[3], r.node) || !r.node)
+            return {bad, {}};
+        if (n == 5 && args[4] == "add")
+            r.op = PrototypeOp::Add;
+        else if (n >= 5) {
+            if (!number(args[4], r.row))
+                return {bad, {}};
+            if (n == 6 && args[5] == "remove")
+                r.op = PrototypeOp::Remove;
+            else if (n == 7 && coords(5, 2))
+                r.op = PrototypeOp::Set;
+            else if (n != 5)
+                return {bad, {}};
+        }
+        a.verb = Verb::Prototype;
     } else if (cmd == "source" && n >= 4 && n <= 6) {
         auto& source = a.source;
         if (!number(args[2], source.graph) || !source.graph || !number(args[3], source.node) ||
@@ -686,6 +703,13 @@ std::string format(const Result& r) {
         return line + " xy=" + decimal(q->x) + "," + decimal(q->y) +
                " changed=" + std::to_string(q->changed) + " type=" + q->type +
                " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
+    }
+    if (auto* q = std::get_if<PrototypeInfo>(&r.data)) {
+        const auto& p = q->request;
+        return prefix + " graph=" + std::to_string(p.graph) + " node=" + std::to_string(p.node) +
+               " rows=" + std::to_string(q->rows) + " row=" + std::to_string(p.row) +
+               " weight=" + decimal(q->weight) + " radius=" + decimal(q->radius) +
+               " changed=" + std::to_string(q->changed) + "\n";
     }
     if (auto* q = std::get_if<SourceInfo>(&r.data)) {
         const auto& s = q->source;

@@ -112,6 +112,11 @@ class EditorClientTests(unittest.TestCase):
             ("graph 3", "v2 graph 3 0"),
             ("graph 3 --move 1 2 -8 12.5", "v2 graph 3 move 1 2 -8.0 12.5"),
             ("graph 3 --cursor 7", "v2 graph 3 7"),
+            ("prototype 3 1 4", "v2 prototype 3 1 4"),
+            ("prototype 3 1 4 add", "v2 prototype 3 1 4 add"),
+            ("prototype 3 1 4 2", "v2 prototype 3 1 4 2"),
+            ("prototype 3 1 4 2 remove", "v2 prototype 3 1 4 2 remove"),
+            ("prototype 3 1 4 2 0.25 1.2", "v2 prototype 3 1 4 2 0.25 1.2"),
             ("source 3 1 14", "v2 source 3 1 14"),
             ("source 3 1 14 scene", "v2 source 3 1 14 scene"),
             ("source 3 1 14 analytic", "v2 source 3 1 14 analytic"),
@@ -157,6 +162,15 @@ class EditorClientTests(unittest.TestCase):
                      "4 3 x 0", "1 2 3 4 --cursor 7"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "graph", "3", "--move", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_invalid_prototype(self):
+        for args in ("0 3", "2 -1", "1 4 8", "1 4 add 3", "1 4 0 1", "1 4 1 10 -1",
+                     "1 4 1 101 2", "1 4 1 nan 1", "1 4 1 2 bad", "1 4 1 remove 1 2"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "prototype", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

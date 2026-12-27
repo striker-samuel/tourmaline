@@ -42,6 +42,7 @@ enum class Verb {
     Wire,
     Knob,
     Source,
+    Prototype,
     Stroke,
     Paint,
     Undo,
@@ -163,6 +164,12 @@ struct Source {
     SourceKind kind{};
     uint32_t group{};
 };
+enum class PrototypeOp { Get, Add, Remove, Set };
+struct PrototypeRequest {
+    uint64_t graph{};
+    uint32_t node{}, row{};
+    PrototypeOp op{};
+};
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -174,6 +181,7 @@ struct Action {
     Wire wire;
     Knob knob;
     Source source;
+    PrototypeRequest prototype;
     uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
@@ -249,6 +257,12 @@ struct GraphInfo {
     uint32_t node{}, next{};
     std::string type, inputs, outputs;
     float x{}, y{};
+    bool changed{};
+};
+struct PrototypeInfo {
+    PrototypeRequest request;
+    uint32_t rows{};
+    float weight{}, radius{};
     bool changed{};
 };
 struct SourceInfo {
@@ -463,6 +477,7 @@ struct Result {
                  WireInfo,
                  KnobInfo,
                  SourceInfo,
+                 PrototypeInfo,
                  PinInfo,
                  PinValue,
                  NodeInfo,

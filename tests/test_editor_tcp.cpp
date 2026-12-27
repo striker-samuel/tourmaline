@@ -219,6 +219,12 @@ void protocol() {
     const auto groupSource = action("v2 source 4 7 3 group 0").action;
     assert(groupSource && groupSource->verb == Verb::Source && groupSource->source.group == 0 &&
            groupSource->source.kind == SourceKind::Group);
+    assert(action("v2 prototype 4 7 3").action->prototype.op == PrototypeOp::Get);
+    assert(action("v2 prototype 4 7 3 add").action->prototype.op == PrototypeOp::Add);
+    assert(action("v2 prototype 4 7 3 2 remove").action->prototype.op == PrototypeOp::Remove);
+    const auto row = action("v2 prototype 4 7 3 2 0.1 3").action;
+    assert(row && row->verb == Verb::Prototype && row->prototype.op == PrototypeOp::Set &&
+           row->prototype.row == 2 && row->points[0] == .1f && row->points[1] == 3);
     const auto knob = action("v2 knob 4 7 3 origin 10 0 -11.5").action;
     assert(knob && knob->verb == Verb::Knob && knob->knob.count == 3 && knob->knob.graph == 7 &&
            knob->knob.node == 3 && knob->points[2] == -11.5f &&
@@ -234,6 +240,12 @@ void protocol() {
     assert(action("v2 wire 4 7 3 density clear").action->wire.edit);
     for (auto line : {"v2 graph 3 -1",
                       "v2 graph 3 4294967296",
+                      "v2 prototype 4 0 3",
+                      "v2 prototype 4 7 0",
+                      "v2 prototype 4 7 3 -1",
+                      "v2 prototype 4 7 3 1 1",
+                      "v2 prototype 4 7 3 add 0",
+                      "v2 prototype 4 7 3 2 nan 3",
                       "v2 source 4 0 3",
                       "v2 source 4 3 0",
                       "v2 source 4 3 1 group",
@@ -655,6 +667,8 @@ void queries() {
     assert(format(r).size() <= maxReply);
     assert(format(r).ends_with(
         " type=placement.layer inputs=domain,density,protos,xform,spacing outputs=none\n"));
+    r.data = PrototypeInfo{PrototypeRequest{7, 3, 2}, 3, .25f, 1.2f, true};
+    assert(format(r).ends_with(" graph=7 node=3 rows=3 row=2 weight=0.25 radius=1.2 changed=1\n"));
     r.data = SourceInfo{Source{7, 3, SourceKind::Scene}, true, true};
     assert(format(r).ends_with(" graph=7 node=3 source=scene available=1 changed=1\n"));
     r.data = SourceInfo{Source{7, 3, SourceKind::Group, 0}};

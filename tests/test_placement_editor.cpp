@@ -360,6 +360,68 @@ void TestRoundTrip() {
     Check(!ParseGraph("N 3 99\n", back), "pe.rt.garbage-rejected");
 }
 
+void TestPrototypeRows() {
+    EditorDoc e;
+    e.addGraph("Forest");
+    uint32_t id = 0;
+    for (const auto& [key, node] : e.current()->nodes)
+        if (node.kind == NodeKind::Prototypes)
+            id = key;
+    Check(id != 0, "pe.prototype.scaffold");
+    using Action = PrototypeAction;
+    auto& p = e.current()->nodes.at(id);
+    Check(e.editPrototype(id, Action::Remove, 0) == KnobEdit::Changed && p.s[0] == "Rock" &&
+              p.f[2] == .25f && p.f[3] == 1.2f,
+          "pe.prototype.shift-asset-values");
+    Check(e.editPrototype(id, Action::Remove, 0) == KnobEdit::Invalid &&
+              e.editPrototype(id, Action::Set, 0, {.25f, 1.2f}) == KnobEdit::Unchanged &&
+              e.editPrototype(id, Action::Set, 0, {1, -1}) == KnobEdit::Invalid &&
+              e.editPrototype(id, Action::Set, 1, {1, 1}) == KnobEdit::Invalid &&
+              e.undoStack.size() == 1,
+          "pe.prototype.min-atomic");
+    for (size_t count = 1; count <= kPrototypeRows; ++count) {
+        if (count > 1)
+            Check(e.editPrototype(id, Action::Add) == KnobEdit::Changed, "pe.prototype.add");
+        p.s.back() = "Tree species " + std::to_string(count);
+        Check(
+            e.editPrototype(id, Action::Set, count - 1, {float(count) + .1f, float(count) * .5f}) ==
+                KnobEdit::Changed,
+            "pe.prototype.params");
+        GraphDoc back;
+        Check(ParseGraph(SerializeGraph(*e.current()), back) && back.nodes == e.current()->nodes &&
+                  back.links == e.current()->links,
+              "pe.prototype.graph-roundtrip");
+        const auto compiled = CompileGraph(back, 1);
+        Check(compiled.ok && compiled.prototypes.size() == count, "pe.prototype.recompile");
+        if (compiled.prototypes.size() == count)
+            for (size_t i = 0; i < count; ++i) {
+                const auto& row = compiled.prototypes.at(uint32_t(i));
+                Check(row.assetUri == p.s[i] && row.weight == p.f[2 + 2 * i] &&
+                          row.collisionRadius == p.f[3 + 2 * i],
+                      "pe.prototype.compiled-row");
+            }
+    }
+    const auto full = *e.current();
+    Check(e.editPrototype(id, Action::Add) == KnobEdit::Invalid && *e.current() == full,
+          "pe.prototype.limit");
+    Check(e.editPrototype(id, Action::Remove, 2) == KnobEdit::Changed && e.undo() &&
+              *e.current() == full && e.editPrototype(id, Action::Add) == KnobEdit::Invalid &&
+              e.redo() && e.current()->nodes.at(id).s[2] == "Tree species 4",
+          "pe.prototype.middle-history");
+    PNode back;
+    Check(ParseNode("n placement.prototypes weight1=0.25 | uri1=Old rock", back) &&
+              back.s.size() == 2 && back.s[1] == "Old rock",
+          "pe.prototype.named-pair");
+    for (auto line : {"rows=0",
+                      "rows=9",
+                      "rows=8.5",
+                      "rows=2 rows=3",
+                      "rows=1 weight1=5",
+                      "rows=1 | uri1=Tree"})
+        Check(!ParseNode(std::string("n placement.prototypes ") + line, back),
+              "pe.prototype.invalid-count");
+}
+
 void TestTerrainSource() {
     EditorDoc e;
     e.addGraph("Forest");
@@ -1200,6 +1262,7 @@ int main() {
     TestCycle();
     TestErrors();
     TestRoundTrip();
+    TestPrototypeRows();
     TestTerrainSource();
     TestTerrain();
     TestUndo();

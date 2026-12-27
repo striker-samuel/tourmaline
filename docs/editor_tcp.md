@@ -340,6 +340,9 @@ stays the same.
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
 | `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
 | `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
+| `prototype S GRAPH NODE [ROW]` | Read a prototype's weight and spacing radius. Omit the row to read row zero and the total count. |
+| `prototype S GRAPH NODE ROW WEIGHT RADIUS` | Update both values together. |
+| `prototype S GRAPH NODE add`, `prototype S GRAPH NODE ROW remove` | Append a placeholder or remove the specified prototype. |
 | `source S GRAPH NODE [scene\|analytic\|group ID]` | Inspect or change the heightfield used by a Terrain node. |
 | `knob S GRAPH NODE [NAME [VALUE ...]]` | List numeric controls, inspect one, or set its components in one undo step. |
 | `wire S GRAPH TO INPUT` | Inspect the wire feeding a graph input. Append `FROM OUTPUT` to connect or replace it, or `clear` to disconnect it. |
@@ -931,6 +934,32 @@ A missing binding reports `available=0`. Choosing a missing source returns
 controls and named requests return `inactive_knob`. The noise seed is
 edited in the UI. Each change uses Scatter history. Undo and redo keep
 the inspector open when the same node remains in the active graph.
+
+### Edit Scatter prototypes
+
+Select the Prototypes node. Each row holds a mesh reference, a relative
+pick weight and a spacing radius in metres. The placement kernel accepts
+one to eight rows per layer. Saving keeps the exact number and order of
+the rows. Removing a row shifts the remaining references, weights and
+radii together. Choose the mesh reference in the inspector.
+
+Use the node ID returned by `graph`. With Prototypes at node 5 and two
+initial rows, these commands add a third row, adjust it and remove it.
+
+```sh
+python tools/editor_tcp.py 49321 prototype 3 1 5
+python tools/editor_tcp.py 49321 prototype 3 1 5 add
+python tools/editor_tcp.py 49321 prototype 3 1 5 2 1.5 0.5
+python tools/editor_tcp.py 49321 prototype 3 1 5 2 remove
+```
+
+Rows are zero-based. Use weight 0 to 100 and radius 0.05 to 32 m.
+Replies give `rows`, `row`, `weight`, `radius` and `changed`. Adding
+returns the new row. Removing returns the row at that index or the
+new last row. Read indices again after a removal or undo. The last row
+cannot be removed. This and a ninth addition return `row_limit`.
+A missing row returns `invalid_row`. Each edit uses Scatter history.
+TCP never sends mesh paths.
 
 ### Arrange nodes
 

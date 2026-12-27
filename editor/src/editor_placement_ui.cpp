@@ -276,40 +276,45 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
                            "match wins)"))
                 n.s[r] = uri;
             item("uriEdit");
-            if (F.size() < 2 + 2 * (r + 1))
-                F.resize(2 + 2 * (r + 1), 0.5f);
-            attr::Float(
-                "Weight", &F[2 + 2 * r], 0.05f, 0.0f, 100.0f, "%.2f", "The prototype's pick share");
-            item("weightEdit");
-            attr::Float("Radius",
-                        &F[2 + 2 * r + 1],
-                        0.05f,
-                        0.05f,
-                        32.0f,
-                        "%.2f",
-                        "The prototype's spacing radius (m)");
-            item("radiusEdit");
-            if (ImGui::Button("Remove row") && rows > 1) {
-                n.s.erase(n.s.begin() + r);
-                F.erase(F.begin() + 2 + 2 * r, F.begin() + 2 + 2 * r + 2);
-                clicked();
+            if (F.size() < 2 + 2 * (r + 1)) {
+                ImGui::TextDisabled("Missing prototype parameters");
                 ImGui::PopID();
-                break;
+                continue;
             }
+            auto values = Float2{F[2 + 2 * r], F[3 + 2 * r]};
+            auto apply = [&](bool first) {
+                return m_placement.editPrototype(
+                           target.id, PrototypeAction::Set, r, values, first) == KnobEdit::Changed;
+            };
+            control("weightEdit",
+                    attr::Float("Weight",
+                                &values[0],
+                                .05f,
+                                0,
+                                100,
+                                "%.2f",
+                                "Relative probability of this prototype"),
+                    apply);
+            control(
+                "radiusEdit",
+                attr::Float(
+                    "Radius", &values[1], .05f, .05f, 32, "%.2f", "Prototype spacing radius (m)"),
+                apply);
+            ImGui::BeginDisabled(rows <= 1);
+            const bool remove = ImGui::Button("Remove row");
+            ImGui::EndDisabled();
             ImGui::Separator();
             ImGui::PopID();
+            if (remove && m_placement.editPrototype(target.id, PrototypeAction::Remove, r) ==
+                              KnobEdit::Changed) {
+                AutosaveTour();
+                break;
+            }
         }
-        if (rows < 8 && ImGui::Button("Add prototype")) {
-            n.s.push_back("Proto" + std::to_string(rows));
-            n.f.push_back(1.0f);
-            n.f.push_back(0.5f);
-            clicked();
-        }
-        {
-            char rowsb[48];
-            std::snprintf(rowsb, sizeof(rowsb), "%u (GPU kernel limit: 8)", (unsigned)n.s.size());
-            attr::Readonly("Rows", rowsb);
-        }
+        if (rows < kPrototypeRows && ImGui::Button("Add prototype") &&
+            m_placement.editPrototype(target.id, PrototypeAction::Add) == KnobEdit::Changed)
+            AutosaveTour();
+        ImGui::TextDisabled("%zu of %zu prototypes", target.s.size(), kPrototypeRows);
         break;
     }
     case NodeKind::Layer: {

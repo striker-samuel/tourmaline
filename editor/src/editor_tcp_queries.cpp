@@ -70,7 +70,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     tcp::Result result;
     result.scene = m_tcpScene;
     if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob ||
-        a.verb == Verb::Source) {
+        a.verb == Verb::Source || a.verb == Verb::Prototype) {
         const auto* graph = m_placement.current();
         if (!graph)
             return {"no_graph"};
@@ -107,6 +107,44 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             out.outputs = names(placement::NodeOutputs(kind));
             if (++it != graph->nodes.end())
                 out.next = it->first;
+            return result;
+        }
+        if (a.verb == Verb::Prototype) {
+            using placement::PrototypeAction;
+            using tcp::PrototypeOp;
+            const auto& request = a.prototype;
+            if (request.graph != m_placement.active)
+                return {"stale_graph"};
+            const auto* node = graph->find(request.node);
+            if (!node || node->kind != placement::NodeKind::Prototypes)
+                return {"invalid_node"};
+            const auto rows = node->s.size();
+            if (!rows || rows > placement::kPrototypeRows || node->f.size() != 2 + 2 * rows)
+                return {"invalid_graph"};
+            if (request.row >= rows)
+                return {"invalid_row"};
+            if ((request.op == PrototypeOp::Add && rows == placement::kPrototypeRows) ||
+                (request.op == PrototypeOp::Remove && rows == 1))
+                return {"row_limit"};
+            auto& out = result.data.emplace<tcp::PrototypeInfo>();
+            out.request = request;
+            if (request.op != PrototypeOp::Get) {
+                const auto op = request.op == PrototypeOp::Add      ? PrototypeAction::Add
+                                : request.op == PrototypeOp::Remove ? PrototypeAction::Remove
+                                                                    : PrototypeAction::Set;
+                const auto edit =
+                    m_placement.editPrototype(request.node, op, request.row, {p[0], p[1]});
+                if (edit == placement::KnobEdit::Invalid)
+                    return {"invalid_value"};
+                out.changed = edit == placement::KnobEdit::Changed;
+                if (out.changed)
+                    AutosaveTour();
+            }
+            out.rows = uint32_t(node->s.size());
+            out.request.row =
+                request.op == PrototypeOp::Add ? out.rows - 1 : std::min(request.row, out.rows - 1);
+            out.weight = node->f[2 + 2 * out.request.row];
+            out.radius = node->f[3 + 2 * out.request.row];
             return result;
         }
         if (a.verb == Verb::Source) {

@@ -58,6 +58,8 @@
 namespace editor::placement {
 // Reserved Terrain node binding for a scene's registered tile source.
 inline constexpr int kSceneTerrain = INT32_MAX;
+// Per-layer weights in PlacementDomainParams, independent of global draw bins.
+inline constexpr size_t kPrototypeRows = 8;
 
 // Small tolerant string/number helpers shared by the model and the
 // EditorApp integration TUs.
@@ -449,6 +451,7 @@ struct PreviewCache {
 };
 
 // ---- editor session state --------------------------------------------------
+enum class PrototypeAction { Add, Remove, Set };
 enum class KnobEdit { Invalid, Unchanged, Changed };
 enum class WireEdit { InvalidPin, InvalidGraph, Unchanged, Changed };
 struct EditorDoc {
@@ -480,6 +483,11 @@ struct EditorDoc {
     int undoPos = -1;
     void pushUndo();
     // Only the first effective change of a drag snapshots the document.
+    KnobEdit editPrototype(uint32_t node,
+                           PrototypeAction action,
+                           size_t row = 0,
+                           Float2 params = {},
+                           bool firstDelta = true);
     KnobEdit bindTerrain(uint32_t node, int source);
     KnobEdit editKnob(uint32_t node,
                       const std::string& name,

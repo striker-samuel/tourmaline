@@ -773,7 +773,7 @@ uint32_t GraphDoc::allocId() {
 namespace {
 // Defaults come from the TYPE schema (the DataBlock's declared default
 // values) — the historical positional f/i/s layout, by slot.
-void DefaultParams(PNode& n) {
+void DefaultParams(PNode& n, size_t rows = 2) {
     const dg::NodeType* t = PlacementType(n.kind);
     if (!t)
         return;
@@ -801,6 +801,12 @@ void DefaultParams(PNode& n) {
             ns = std::max(ns, a.slot + 1);
             break;
         }
+    }
+    if (n.kind == NodeKind::Prototypes) {
+        // The schema describes capacity. Only active rows participate in
+        // compilation, history and persistence.
+        nd = uint32_t(2 + 2 * rows);
+        ns = uint32_t(rows);
     }
     n.f.resize(nd);
     n.i.resize(ni);
@@ -891,10 +897,15 @@ std::string SerializeNode(const PNode& n) {
     if (!t)
         return "0 0 0"; // unknown kind: minimal legacy line
     std::string o = "n " + t->name;
+    const bool prototypes = n.kind == NodeKind::Prototypes;
+    if (prototypes)
+        o += " rows=" + std::to_string(n.s.size());
     for (const dg::AttributeDef& a : t->attrs) {
         if (!a.is(dg::kAttrStorable) || a.type == dg::AttrType::String)
             continue;
         if (a.type == dg::AttrType::Double) {
+            if (prototypes && a.slot >= 2 + 2 * n.s.size())
+                continue;
             const float v = (a.slot < n.f.size()) ? n.f[a.slot] : float(a.defDouble);
             o += " " + std::string(a.longName) + "=" + FStr(v);
         } else {
@@ -904,6 +915,8 @@ std::string SerializeNode(const PNode& n) {
     }
     for (const dg::AttributeDef& a : t->attrs) {
         if (!a.is(dg::kAttrStorable) || a.type != dg::AttrType::String)
+            continue;
+        if (prototypes && a.slot >= n.s.size())
             continue;
         const std::string& v = (a.slot < n.s.size()) ? n.s[a.slot] : std::string();
         o += " | " + std::string(a.longName) + "=" + v;
@@ -945,7 +958,22 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
         if (!kind)
             return false;
         out.kind = *kind;
-        DefaultParams(out);
+        size_t rows = 2;
+        if (out.kind == NodeKind::Prototypes) {
+            // Records without a count described exactly two prototypes.
+            bool seen = false;
+            std::string token;
+            while (head >> token) {
+                if (!token.starts_with("rows="))
+                    continue;
+                const auto* end = token.data() + token.size();
+                const auto [last, error] = std::from_chars(token.data() + 5, end, rows);
+                if (seen || error != std::errc{} || last != end || !rows || rows > kPrototypeRows)
+                    return false;
+                seen = true;
+            }
+        }
+        DefaultParams(out, rows);
         // Numeric/typed overrides: "<attr>=<value>" tokens.
         auto applyAttr = [&](const std::string& tok) {
             const size_t eq = tok.find('=');
@@ -995,6 +1023,9 @@ bool ParseNode(const std::string& val, PNode& out, std::string* repaired) {
         for (size_t k = 1; k < parts.size(); ++k)
             if (!parts[k].empty())
                 applyAttr(parts[k]);
+        if (out.kind == NodeKind::Prototypes &&
+            (out.s.size() != rows || out.f.size() != 2 + 2 * rows))
+            return false;
         return ValidateLoadedKnobs(out, repaired);
     }
     // ---- legacy positional form ----
@@ -1263,6 +1294,50 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     return ::tour::Validate(topology);
 }
 
+KnobEdit EditorDoc::editPrototype(uint32_t node,
+                                  PrototypeAction action,
+                                  size_t row,
+                                  Float2 params,
+                                  bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || target->kind != NodeKind::Prototypes || painting())
+        return KnobEdit::Invalid;
+    const auto count = target->s.size();
+    if (!count || count > kPrototypeRows || target->f.size() != 2 + 2 * count)
+        return KnobEdit::Invalid;
+    if (action == PrototypeAction::Add) {
+        if (count == kPrototypeRows)
+            return KnobEdit::Invalid;
+        pushUndo();
+        target->s.push_back("Proto" + std::to_string(count));
+        target->f.insert(target->f.end(), {1.f, .5f});
+    } else {
+        if (row >= count)
+            return KnobEdit::Invalid;
+        const auto offset = 2 + 2 * row;
+        if (action == PrototypeAction::Remove) {
+            if (count == 1)
+                return KnobEdit::Invalid;
+            pushUndo();
+            target->s.erase(target->s.begin() + row);
+            target->f.erase(target->f.begin() + offset, target->f.begin() + offset + 2);
+        } else {
+            const auto [weight, radius] = params;
+            if (!(weight >= 0 && weight <= 100 && radius >= .05f && radius <= 32))
+                return KnobEdit::Invalid;
+            if (target->f[offset] == weight && target->f[offset + 1] == radius)
+                return KnobEdit::Unchanged;
+            if (firstDelta)
+                pushUndo();
+            target->f[offset] = weight;
+            target->f[offset + 1] = radius;
+        }
+    }
+    preview.dirty = true;
+    return KnobEdit::Changed;
+}
+
 KnobEdit EditorDoc::bindTerrain(uint32_t node, int source) {
     auto* graph = current();
     auto* target = graph ? graph->find(node) : nullptr;
@@ -1482,7 +1557,7 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
             r.error = "Prototypes node needs at least one row";
             return r;
         }
-        if (n > 8) {
+        if (n > kPrototypeRows) {
             r.error = "more than 8 prototypes (GPU kernel limit)";
             return r;
         }

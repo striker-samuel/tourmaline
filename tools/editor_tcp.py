@@ -224,7 +224,7 @@ def main():
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "select":
@@ -242,6 +242,11 @@ def main():
             cmd.add_argument("mode", choices=("replace", "add"))
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
+        elif name == "prototype":
+            cmd.add_argument("graph", type=int, help="active placement graph ID")
+            cmd.add_argument("target", type=int, metavar="NODE", help="graph-local Prototypes node")
+            cmd.add_argument("row", nargs="*", metavar="ARG",
+                             help="add, ROW, ROW remove, or ROW WEIGHT RADIUS")
         elif name == "source":
             cmd.add_argument("graph", type=int, help="active placement graph ID")
             cmd.add_argument("target", type=int, metavar="NODE", help="graph-local Terrain node")
@@ -372,6 +377,21 @@ def main():
                 and abs(x) <= 1e6 and abs(y) <= 1e6):
             parser.error("expected positive IDs and canvas coordinates within +/-1000000")
         args.move = (graph, node, x, y)
+    if args.command == "prototype":
+        if not (0 < args.graph < 1 << 64 and 0 < args.target < 1 << 32):
+            parser.error("expected a positive graph and node ID")
+        if args.row and args.row != ["add"]:
+            if (not re.fullmatch("[0-7]", args.row[0]) or len(args.row) > 3
+                    or (len(args.row) == 2 and args.row[1] != "remove")):
+                parser.error("expected add, ROW, ROW remove, or ROW WEIGHT RADIUS")
+            if len(args.row) == 3:
+                try:
+                    weight, radius = map(float, args.row[1:])
+                except ValueError:
+                    parser.error("expected numeric weight and radius")
+                if not (0 <= weight <= 100 and .05 <= radius <= 32):
+                    parser.error("expected weight 0..100 and radius 0.05..32")
+                args.row[1:] = [str(weight), str(radius)]
     if args.command == "source":
         if not (0 < args.graph < 1 << 64 and 0 < args.target < 1 << 32):
             parser.error("expected a positive graph and node ID")
@@ -564,6 +584,8 @@ def main():
                         fields.append(str(args.overlay))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
+                if args.command == "prototype":
+                    fields.extend((str(args.graph), str(args.target), *args.row))
                 if args.command == "source":
                     fields.extend((str(args.graph), str(args.target)))
                     if args.binding:
