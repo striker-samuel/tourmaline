@@ -45,7 +45,7 @@ inline Workspace ArrangeWorkspace(Rect screen, float menuHeight, float statusHei
     Render(screen,
            Column({},
                   0,
-                  Slot({Fill, menuHeight}, w.menu),
+                  Slot({Fill, visible ? menuHeight : 0.f}, w.menu),
                   Slot({Fill, visible ? 58.f : 0.f}, w.toolbar),
                   Slot({}, w.dock),
                   Slot({Fill, visible ? statusHeight : 0.f}, w.status)));

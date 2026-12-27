@@ -126,6 +126,17 @@ and releases work on the first failure or EOF.
 "asset {project} 0 hero", "changes {project} 0" | python tools/editor_tcp.py 49321 block 3 --mode background
 ```
 
+### Viewport layout
+
+In the world workspace, `layout S` reports `layout=single|quad`,
+`panels=0|1` and the zero-based active viewport. In an active work block,
+append `single` or `quad` for the V layout and `focus` or `panels` for
+the I shortcut. These settings are independent. Repeating a setting leaves
+it unchanged. A drag in progress returns `busy`. Focus uses the full
+editor window. Check `view S` for primary viewport dimensions and
+`render S` for the settled render target on subsequent frames. Rays
+and screen coordinates continue to address the primary viewport.
+
 ### Live panels
 
 In the world workspace, query `panel S KEY`. The `open` field matches

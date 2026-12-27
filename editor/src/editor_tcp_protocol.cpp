@@ -752,6 +752,20 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "clip" ? Verb::Clip : Verb::Machine;
         if (!animationAction(args, n, a))
             return {bad, {}};
+    } else if (cmd == "layout" && (n == 2 || n == 3)) {
+        a.verb = Verb::Layout;
+        if (n == 3) {
+            if (args[2] == "single")
+                a.layout = Layout::Single;
+            else if (args[2] == "quad")
+                a.layout = Layout::Quad;
+            else if (args[2] == "focus")
+                a.layout = Layout::Focus;
+            else if (args[2] == "panels")
+                a.layout = Layout::Panels;
+            else
+                return {bad, {}};
+        }
     } else if (cmd == "panel" && (n == 3 || n == 4)) {
         if (args[2].empty() || args[2].size() >= a.term.size() ||
             args[2].find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != Text::npos)
@@ -1379,6 +1393,10 @@ std::string format(const Result& r) {
                " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
                " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) + "\n";
     }
+    if (auto* v = std::get_if<LayoutInfo>(&r.data))
+        return prefix + " layout=" + (v->quad ? "quad" : "single") +
+               " panels=" + std::to_string(v->panels) + " active=" + std::to_string(v->active) +
+               "\n";
     if (auto* p = std::get_if<PanelInfo>(&r.data))
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +

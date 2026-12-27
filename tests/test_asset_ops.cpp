@@ -454,6 +454,22 @@ void TestPickBounds() {
     Check(hits == std::vector<uint32_t>{285, 173, 42} && tested < 259, "pick.order-and-tail");
     gather(-1.f);
     Check(!tested, "pick.skip-disjoint-blocks");
+    std::vector<uint32_t> draws;
+    blocks.Rebuild(36, [&](auto& rows) {
+        for (uint32_t i = 0; i < 36; ++i) {
+            auto row = item(4, i == 16 || i == 20 || i == 34 ? .5f : 20.f);
+            row.item = i * 2;
+            if (i == 20)
+                row.bounds.mx.z = row.bounds.mn.z = -1.f;
+            rows.push_back(row);
+        }
+    });
+    blocks.ClipDraws(glm::mat4(1), draws);
+    Check(draws == std::vector<uint32_t>{32, 68}, "helpers.clip.repeated-node-and-tail");
+    auto moved = glm::mat4(1.f);
+    moved[3].x = -100.f;
+    blocks.ClipDraws(moved, draws);
+    Check(draws.empty(), "helpers.clip.camera-change-clears-list");
     blocks.Rebuild(1, [&](auto& rows) { rows.push_back(item(7, -3.f)); });
     gather(1.f);
     Check(!tested, "pick.rebuild-discards-old-bounds");

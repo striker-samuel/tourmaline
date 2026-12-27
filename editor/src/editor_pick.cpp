@@ -145,7 +145,7 @@ const EditorApp::PickBounds& EditorApp::PickCandidates() const {
             const auto& g = mesh->geometry;
             const tour::Aabb box{g.aabbMin, g.aabbMax};
             rows.push_back(
-                {item.node, item.mesh, box.transformed(scene.globalTransform[item.node])});
+                {item.node, item.mesh, box.transformed(scene.globalTransform[item.node]), index});
         }
     });
     cache.topology = m_world->gpuSceneTopologyRevision;

@@ -1130,7 +1130,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 font->FindGlyphNoFallback(c);
         m_labelFontId = font->BakedId;
     }
-    if (ImGui::BeginMainMenuBar()) {
+    if ((m_uiMode || m_workspace != Workspace::World) && ImGui::BeginMainMenuBar()) {
         DrawMenuBar();
         ImGui::EndMainMenuBar();
     }
@@ -1542,7 +1542,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawComponentTable();
     DrawInsetTag();
     DrawViewportChrome(); // borders, camera chips, box-select rect
-    // Viewport chrome overlays the image; presentation aspect is 4:3.
+    // The live renderer follows the same rectangle as the viewport overlay.
     DrawLiveViewStage();
     DrawVerbToast();
     DrawCookWindow();      // floating cook/bake tools (View menu)

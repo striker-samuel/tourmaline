@@ -23,6 +23,7 @@ class PickBounds {
     struct Entry {
         uint32_t node, mesh;
         tour::Aabb bounds;
+        uint32_t item = UINT32_MAX;
     };
 
     uint64_t topology = UINT64_MAX, transforms = 0, geometry = 0;
@@ -58,6 +59,22 @@ class PickBounds {
             }
             first += blockSize;
         }
+    }
+
+    // Camera-space rendering needs draw indices, including repeated meshes
+    // of the same node. Keep the original material order and test visibility
+    // at draw time, since hide/isolate changes don't rebuild these bounds.
+    void ClipDraws(const glm::mat4& viewProj, std::vector<uint32_t>& out) const {
+        out.clear();
+        const auto m = glm::transpose(viewProj);
+        // Vulkan depth spans [0,w] even when the projection uses reverse Z.
+        const glm::vec4 planes[] = {
+            m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[2], m[3] - m[2]};
+        auto visible = [&](const tour::Aabb& b) { return tour::aabbInFrustum(planes, 6, b); };
+        ForEachCandidate(visible, [&](const Entry& entry) {
+            if (visible(entry.bounds))
+                out.push_back(entry.item);
+        });
     }
 
     struct BoxQuery {

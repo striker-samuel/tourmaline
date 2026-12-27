@@ -569,7 +569,8 @@ class EditorApp : public tour::App {
                         bool maskedPhase,
                         bool selectedOnly,
                         bool shadowPass,
-                        bool bakedOnly = false); // bakedOnly: skip unbaked meshes (F8 view)
+                        bool bakedOnly = false,
+                        const std::vector<uint32_t>* draws = nullptr);
     // True when the world holds anything to draw (guards vertex bindings).
     bool HasDrawItems() const;
 
@@ -689,6 +690,8 @@ class EditorApp : public tour::App {
     } m_replay;
     std::vector<EditorCam> m_editorCams; // Persp + Top + Side + Front defaults
     EditorViewport m_viewports[kMaxViewports];
+    // Owned until graph recording completes. An empty culled list draws nothing.
+    std::array<std::vector<uint32_t>, kMaxViewports> m_helperDraws;
     int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
     int m_activeVp = 0; // hovered/last-active viewport index
     int ViewportCount() const {
@@ -3500,6 +3503,7 @@ class EditorApp : public tour::App {
                                const smvk::FrameContext&,
                                const smvk::PassData&);
     struct MainPassFrame {
+        const std::vector<uint32_t>* draws = nullptr;
         tour::IRenderer::PushConstants pc{};
         bool selectedWireOverlay = false;
         bool bakedOnly = false;

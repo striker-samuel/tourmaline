@@ -92,6 +92,7 @@ enum class Verb {
     Asset,
     AssetId,
     WorkspaceMode,
+    Layout,
     Panel,
     OpenAsset,
     OpenPrefab,
@@ -145,6 +146,7 @@ enum class BrushSetting {
     Depth,
     ResetTip
 };
+enum class Layout { Current, Single, Quad, Focus, Panels };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Pin { Current, Clear, Pick, Map, Id, Value };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -261,6 +263,7 @@ struct Action {
     int64_t cursor = 0;
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
+    Layout layout = Layout::Current;
     std::optional<bool> panelOpen;
     AnimationOp animation = AnimationOp::Inspect;
     uint32_t priority{};
@@ -590,6 +593,10 @@ struct CueInfo {
     bool sound{}, truncated{};
     double time{};
 };
+struct LayoutInfo {
+    bool quad, panels;
+    int active;
+};
 struct PanelInfo {
     const char* key;
     bool open, visible, pending;
@@ -676,6 +683,7 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 LayoutInfo,
                  PanelInfo,
                  WorkInfo,
                  ChangeInfo,

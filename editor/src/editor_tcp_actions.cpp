@@ -139,7 +139,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         FinishMapStroke();
     } else {
         const auto& rect = m_viewports[0].rect;
-        if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1)
+        if ((m_uiMode && !m_dockViewportVisible) || rect.w < 1 || rect.h < 1)
             return "no_viewport";
         // Preflight every contact before pressing. A miss in the middle
         // must not commit a partial gesture or leave a pending history item.
@@ -263,6 +263,21 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
+    if (a.verb == Verb::Layout) {
+        using tcp::Layout;
+        if (a.layout != Layout::Current && a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (a.layout != Layout::Current && m_dragVp >= 0)
+            return {"busy"};
+        if ((a.layout == Layout::Single && m_vpLayout) || (a.layout == Layout::Quad && !m_vpLayout))
+            ModalVpLayoutToggle();
+        if ((a.layout == Layout::Focus && m_uiMode) || (a.layout == Layout::Panels && !m_uiMode))
+            ModalUiToggle();
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        result.data = tcp::LayoutInfo{m_vpLayout == 1, m_uiMode, m_activeVp};
+        return result;
+    }
     if (a.verb == Verb::Panel)
         return TcpPanel(a);
     if (a.node != UINT32_MAX) {
@@ -313,7 +328,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     case Verb::AddMarquee: {
         const auto& vp = m_viewports[0];
         const auto& rect = vp.rect;
-        if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 ||
+        if ((m_uiMode && !m_dockViewportVisible) || rect.w < 1 || rect.h < 1 ||
             vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
             return {"no_viewport"};
         if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)

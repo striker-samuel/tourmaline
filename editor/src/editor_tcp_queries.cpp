@@ -296,7 +296,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         else if (a.pin == Pin::Pick) {
             const auto& vp = m_viewports[0];
             const glm::vec2 size{vp.rect.w, vp.rect.h};
-            if (!m_dockViewportVisible || size.x < 40 || size.y < 40 ||
+            if ((m_uiMode && !m_dockViewportVisible) || size.x < 40 || size.y < 40 ||
                 vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
                 return {"no_viewport"};
             if (!m_placement.showOverlay)
@@ -1289,7 +1289,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             if (!all &&
                 (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected)))
                 return {"no_selection"};
-            if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 ||
+            if ((m_uiMode && !m_dockViewportVisible) || rect.w < 1 || rect.h < 1 ||
                 !(all ? FrameAll() : FrameSelection()))
                 return {"no_viewport"};
             const auto& cam = ActiveCam();
@@ -1383,8 +1383,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         result.data = trace(origin, dir / length);
         return result;
     }
-    if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || vp.viewMode == ViewMode::FlatUv0 ||
-        vp.viewMode == ViewMode::FlatUv1)
+    if ((m_uiMode && !m_dockViewportVisible) || rect.w < 1 || rect.h < 1 ||
+        vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
         return {"no_viewport"};
     if (a.verb == Verb::Screen) {
         const auto& scene = m_world->m_hierarchy;

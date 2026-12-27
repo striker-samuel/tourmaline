@@ -1959,6 +1959,47 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         expect("work", mode="none", owner=0)
         print("Workspace round trips preserved paint, brush and history", after["rgba"],
               after["mix"], flush=True)
+    if args.check_layout:
+        layout = f"layout {scene}"
+        assert client.request(f"v2 {layout} focus") == "v2 error active_required"
+        expect(layout, layout="single", panels=1)
+        with client.work(scene):
+            expect(f"view {scene} matcap")
+            sizes = {}
+            def measure(mode, split, panels):
+                initial = expect(f"render {scene}")
+                expect(layout + " " + mode, layout=split, panels=panels)
+                expect(layout + " " + mode, layout=split, panels=panels)
+                for _ in range(6):
+                    view = expect(f"view {scene}", view="matcap")
+                    extent = tuple(map(int, view["viewport"].split("x")))
+                    result = expect(f"render {scene}", view="matcap")
+                    target = tuple(map(int, result["target"].split("x")))
+                    # TCP reads the resolved target, after internal render scaling.
+                    if extent == target:
+                        break
+                else:
+                    raise ValueError((mode, view, result))
+                assert sizes.setdefault((split, panels), extent) == extent
+                ray = expect(f"ray {scene} .5 .5")
+                if ray["hit"] != "miss":
+                    reproject(ray["point"].replace(",", " "), (.5, .5), "matcap", extent)
+                expect(f"pixels {scene} .45 .45 .55 .55", view="matcap")
+                for _ in range(8):
+                    expect(f"render {scene}", target=result["target"])
+                end = expect(f"render {scene}")
+                print("Layout", split, panels, extent, target, "frames", initial["frame"],
+                      result["frame"], end["frame"], ray["hit"], flush=True)
+            measure("single", "single", 1)
+            for _ in range(2):
+                measure("focus", "single", 0)
+                measure("quad", "quad", 0)
+                measure("panels", "quad", 1)
+                measure("single", "single", 1)
+            for full, small in ((("single", 0), ("single", 1)),
+                                (("single", 0), ("quad", 0)),
+                                (("single", 1), ("quad", 1))):
+                assert all(a > b for a, b in zip(sizes[full], sizes[small])), sizes
     return drag_markers
 
 
@@ -2131,6 +2172,8 @@ if __name__ == "__main__":
                              "(needs Pillow and a stable preview)")
     parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
                         help="request a presentation mode and report the active mode on startup")
+    parser.add_argument("--check-layout", action="store_true",
+                        help="exercise fullscreen I and quad V, live pixels and picking")
     parser.add_argument("--check-workspaces", action="store_true",
                         help="round-trip a dirty two-row ecotope stroke through asset workspaces")
     parser.add_argument("--check-pacing", action="store_true",

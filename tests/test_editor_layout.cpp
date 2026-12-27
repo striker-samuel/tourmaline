@@ -112,7 +112,7 @@ int main() {
         check(w.dock.x == -100 && w.dock.y == 130 && w.dock.w == width);
         check(w.dock.h == 492 && w.status.y == 622 && w.status.h == 28);
         const auto hidden = ArrangeWorkspace({0, 0, width, 600}, 22, 28, false);
-        check(hidden.dock.y == 22 && hidden.dock.h == 578);
+        check(hidden.dock.y == 0 && hidden.dock.h == 600 && hidden.menu.h == 0);
     }
     const auto tiny = ArrangeWorkspace({}, 22, 28, true);
     check(tiny.dock.h >= 0);

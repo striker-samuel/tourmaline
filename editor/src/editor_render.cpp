@@ -833,7 +833,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     // The RenderFrame pass graph is recorded BEFORE this frame's ImGui
     // workspace. Use the previous completed dock window content rect
     // (one-frame resize latency, no second render pass or realloc).
-    ViewportRect area{0.0f, m_menuH, float(extent.width), float(extent.height) - m_menuH};
+    ViewportRect area{0.0f, 0.0f, float(extent.width), float(extent.height)};
     if (m_uiMode) {
         area = m_dockViewportVisible
                    ? m_dockViewportRect
@@ -864,7 +864,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     // CENTRAL editor stage, independently from the Inspector and
     // asset browser. Keep the scene's native 4:3 aspect and camera
     // projection inside the remaining left region.
-    if (m_prefabDocked && m_showPrefabWindow && m_prefab.world && m_vpLayout == 0 &&
+    if (m_uiMode && m_prefabDocked && m_showPrefabWindow && m_prefab.world && m_vpLayout == 0 &&
         area.w >= 800.0f)
         area.w *= 0.54f;
     area.w = std::max(area.w, 1.0f);
@@ -884,9 +884,9 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     for (int i = 0; i < kMaxViewports; ++i)
         m_viewports[i].hovered = false;
     for (int i = 0; i < count; ++i) {
-        // The quad split / the aspect-locked 4:3 fit (the shared
-        // authority: StageViewportRect above).
-        ViewportRect r = StageViewportRect(area, i, m_vpLayout);
+        // A single view with panels hidden fills the client. Change the
+        // projection and hit-test rectangle together, never stretch a 4:3 image.
+        const auto r = !m_uiMode && !m_vpLayout ? area : StageViewportRect(area, i, m_vpLayout);
         m_viewports[i].rect = r;
         m_viewports[i].hovered = mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h;
         if (m_viewports[i].hovered && !m_gizmoDragging && !m_transposeDrag && !m_vpBoxDragging &&
@@ -1011,19 +1011,36 @@ void EditorApp::UpdateInsetFrameData(uint32_t flight, smvk::Extent2D stripExtent
                            flight * sizeof(tour::FrameUniforms);
 }
 
+// Filtering by the view is independent of the material pass. A null
+// list retains the world's ordinary flag iteration for unfiltered views.
+template <class Visit>
+static void VisitStageItems(const tour::World& world,
+                            tour::IteratorFlags flags,
+                            const std::vector<uint32_t>* draws,
+                            Visit visit) {
+    if (!draws)
+        return world.forEachRenderItem(flags, visit);
+    for (auto index : *draws) {
+        const auto& item = world.drawItems[index];
+        if ((item.flags & flags) == flags)
+            visit(item);
+    }
+}
+
 void EditorApp::DrawWorldNodes(smvk::CommandBuffer& cmd,
                                const tour::IRenderer::PushConstants& basePc,
                                bool maskedPhase,
                                bool selectedOnly,
                                bool shadowPass,
-                               bool bakedOnly) {
+                               bool bakedOnly,
+                               const std::vector<uint32_t>* draws) {
     (void)basePc;
     if (!m_world)
         return;
     const tour::IteratorFlags req =
         tour::IteratorFlags(tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Opaque |
                             tour::IteratorFlagBit_StaticVertexFmt);
-    m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
+    VisitStageItems(*m_world, req, draws, [&](const tour::World::RenderItem& item) {
         if (item.material == tour::World::kInvalidIndex)
             return;
         if (!::tour::IsVisibleNode(m_world->m_hierarchy, int(item.node)))
@@ -1535,8 +1552,8 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                                    smvk::RasterSettings{.polygonMode = smvk::PolygonMode::Line,
                                                         .cullMode = smvk::CullMode::None});
             cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-            self->DrawWorldNodes(cmd, pc, false, true, false);
-            self->DrawWorldNodes(cmd, pc, true, true, false);
+            self->DrawWorldNodes(cmd, pc, false, true, false, false, f.draws);
+            self->DrawWorldNodes(cmd, pc, true, true, false, false, f.draws);
         }
         return;
     }
@@ -1562,7 +1579,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                 .cullMode = (maskedPhase || uvDbg || wireAll) ? smvk::CullMode::None
                                                               : smvk::CullMode::Back});
         cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-        self->DrawWorldNodes(cmd, pc, maskedPhase, false, false, bakedOnly);
+        self->DrawWorldNodes(cmd, pc, maskedPhase, false, false, bakedOnly, f.draws);
     }
     {
         cmd.BindRenderPipeline(scene,
@@ -1584,7 +1601,7 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
             const tour::IteratorFlags req = tour::IteratorFlags(
                 tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
                 tour::IteratorFlagBit_StaticVertexFmt);
-            self->m_world->forEachRenderItem(req, [&](const tour::World::RenderItem& item) {
+            VisitStageItems(*self->m_world, req, f.draws, [&](const tour::World::RenderItem& item) {
                 if (item.material == tour::World::kInvalidIndex)
                     return;
                 if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
@@ -1623,8 +1640,8 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
                                smvk::RasterSettings{.polygonMode = smvk::PolygonMode::Line,
                                                     .cullMode = smvk::CullMode::None});
         cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
-        self->DrawWorldNodes(cmd, pc, false, true, false);
-        self->DrawWorldNodes(cmd, pc, true, true, false);
+        self->DrawWorldNodes(cmd, pc, false, true, false, false, f.draws);
+        self->DrawWorldNodes(cmd, pc, true, true, false, false, f.draws);
     }
 }
 
@@ -1707,6 +1724,16 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     frame.meshletDbg = meshletDbg;
     frame.uvDbg = uvDbg;
     frame.mode = mode;
+    frame.draws = nullptr;
+    // The full renderer owns its own culling. Orthographic helpers use
+    // direct draws, so reject bounds once before recording any material
+    // pass. UV layouts and meshlet diagnostics use different projections.
+    if (vpIdx > 0 && m_world && !meshletDbg && !uvDbg && mode != ViewMode::FlatUv0 &&
+        mode != ViewMode::FlatUv1 && m_viewports[vpIdx].frame.proj[3][3] > .5f) {
+        auto& draws = m_helperDraws[vpIdx];
+        PickCandidates().ClipDraws(m_viewports[vpIdx].viewProj, draws);
+        frame.draws = &draws;
+    }
     pass.SetRecordFn(&EditorApp::RecordMainDraw, this);
     // The authored GI probe lattice is an HDR overlay. It MUST be
     // recorded before the viewport tonemap, otherwise the spheres
