@@ -664,7 +664,7 @@ class EditorApp : public tour::App {
         float pressure = 1.0f;
         bool pen = false;
         bool eraser = false;
-        bool shift = false;
+        bool shift = false, ctrl = false;
         bool inViewport = false;
         bool pressed = false, held = false, released = false;
     };
@@ -1421,6 +1421,7 @@ class EditorApp : public tour::App {
         glm::vec3 hit;
         float strength, radius;
         bool eraser;
+        bool smooth{};
     };
     using SurfaceInteraction = tour::brush::StrokeInteraction<EditorApp, BrushContact>;
     using SurfaceTargets = tour::brush::Interactions<SurfaceInteraction>;

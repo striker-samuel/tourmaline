@@ -43,7 +43,7 @@ struct StampSegment {
 // each transition: an entire stroke can land between two rendered frames.
 struct BrushContact {
     float x{}, y{}, pressure{1.f};
-    bool pen{}, eraser{}, pressed{}, released{}, navigating{}, shift{};
+    bool pen{}, eraser{}, pressed{}, released{}, navigating{}, shift{}, ctrl{};
 };
 
 struct MouseDrag {
@@ -109,11 +109,13 @@ struct BrushPath {
             return;
         }
         p.shift = input.isKeyHeld(tour::Key::LeftShift) || input.isKeyHeld(tour::Key::RightShift);
+        p.ctrl =
+            input.isKeyHeld(tour::Key::LeftControl) || input.isKeyHeld(tour::Key::RightControl);
         p.navigating = input.isKeyHeld(tour::Key::LeftAlt) || input.isKeyHeld(tour::Key::RightAlt);
         if (count && !p.pressed && !p.released) {
             auto& prev = points[count - 1];
             if (prev.pen == p.pen && !prev.released && prev.navigating == p.navigating &&
-                prev.x == p.x && prev.y == p.y) {
+                prev.shift == p.shift && prev.ctrl == p.ctrl && prev.x == p.x && prev.y == p.y) {
                 prev.pressure = p.pressure;
                 return;
             }

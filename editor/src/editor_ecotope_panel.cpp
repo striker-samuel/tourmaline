@@ -172,7 +172,8 @@ void Panel::paint(glm::vec2 p,
                   float radiusScale,
                   float flowScale,
                   bool restore,
-                  const smvk::terrain::TerrainHField* surface) {
+                  const smvk::terrain::TerrainHField* surface,
+                  bool smooth) {
     if (!doc)
         return;
     if (picking) {
@@ -183,9 +184,7 @@ void Panel::paint(glm::vec2 p,
         return;
     if (!doc->drawing())
         message.clear();
-    const auto& io = ImGui::GetIO();
-    const auto applied =
-        brush.applied(doc->pitch(), radiusScale, flowScale, io.KeyShift, restore || io.KeyCtrl);
+    const auto applied = brush.applied(doc->pitch(), radiusScale, flowScale, smooth, restore);
     doc->stroke(p, applied, surface);
 }
 
@@ -1039,11 +1038,11 @@ bool Panel::draw(glm::vec3& target,
     // Suppress only the remainder of the old gesture.
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;
-    auto tip = [&](tour::ui::PenSample sample) {
+    auto tip = [&](MapSample sample) {
         const auto scales = BrushPressure::scales(
             sample.pressure, pressureFlow && pressureStrength, pressureRadius && pressureSize);
         return brush.applied(
-            d.pitch(), scales.radius, scales.strength, io.KeyShift, sample.eraser || io.KeyCtrl);
+            d.pitch(), scales.radius, scales.strength, sample.shift, sample.eraser || sample.ctrl);
     };
     std::optional<wm::Bounds> paintChange;
     // ImGui no longer reports IsMouseDown on the release frame. Include
@@ -1071,7 +1070,7 @@ bool Panel::draw(glm::vec3& target,
             // with identical pressure, but never span an exit or eraser flip.
             std::array<glm::vec2, 64> trail;
             size_t count = 0;
-            tour::ui::PenSample previous{};
+            MapSample previous{};
             auto flush = [&] {
                 if (!count)
                     return;
@@ -1099,9 +1098,10 @@ bool Panel::draw(glm::vec3& target,
                 bounds,
                 d.drawing(),
                 {pressure},
-                [&](glm::vec2 at, tour::ui::PenSample sample) {
+                [&](glm::vec2 at, MapSample sample) {
                     if (count == trail.size() || previous.pressure != sample.pressure ||
-                        previous.eraser != sample.eraser)
+                        previous.eraser != sample.eraser || previous.shift != sample.shift ||
+                        previous.ctrl != sample.ctrl)
                         flush();
                     previous = sample;
                     trail[count++] = at;
@@ -1207,7 +1207,7 @@ bool Panel::draw(glm::vec3& target,
                           v.w);
         }
         if (map.tool == wm::Tool::Sculpt) {
-            const auto applied = tip({pressure});
+            const auto applied = tip({{pressure}, io.KeyShift, io.KeyCtrl});
             const float radius = applied.radius * map.view.scale;
             const bool limits = applied.filterHeight || applied.filterSlope;
             if (showDab && !sampling && !d.drawing() && !released && canvas.size.y > 175) {

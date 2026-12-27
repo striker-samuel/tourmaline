@@ -45,7 +45,8 @@ class Panel {
                float radiusScale,
                float flowScale,
                bool restore,
-               const smvk::terrain::TerrainHField* surface = nullptr);
+               const smvk::terrain::TerrainHField* surface = nullptr,
+               bool smooth = false);
     bool pressureSize = true, pressureStrength = true;
     // A one-shot picker shared by the World Map and the viewport.
     bool pickingSample() const {

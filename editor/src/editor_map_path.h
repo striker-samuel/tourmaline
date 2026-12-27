@@ -32,6 +32,10 @@ inline bool MapDragCaptured(const tour::worldmap::Canvas& canvas, bool released)
                          !ImGui::IsMouseDown(2)));
 }
 
+struct MapSample : tour::ui::PenSample {
+    bool shift{}, ctrl{};
+};
+
 // ImGui exposes the last position in IO. For a drag already owned by
 // this canvas, replay the intervening mouse positions consumed this
 // frame, in screen coordinates (also correct for detached map windows).
@@ -49,8 +53,14 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
     const auto input = [&](const ImGuiInputEvent* event) {
         return pen && event ? tour::ui::PenAtEvent(event->EventId).value_or(fallback) : fallback;
     };
+    auto& io = ImGui::GetIO();
+    MapSample last{fallback, io.KeyShift, io.KeyCtrl};
     const ImGuiInputEvent* previous = nullptr;
-    if (pen || (replay && source == ImGuiMouseSource_Mouse)) {
+    if (pen || source == ImGuiMouseSource_Mouse) {
+        // Start from the prior frame. The final IO modifiers can include
+        // key transitions that arrived after a motion or a release.
+        bool ctrl = ImGui::GetKeyData(ImGuiMod_Ctrl)->DownDurationPrev >= 0.f;
+        bool shift = ImGui::GetKeyData(ImGuiMod_Shift)->DownDurationPrev >= 0.f;
         const auto& events = ImGui::GetCurrentContext()->InputEventsTrail;
         const auto boundary = [](const ImGuiInputEvent& e) {
             return e.Type == ImGuiInputEventType_MouseButton && e.MouseButton.Button == 0;
@@ -78,16 +88,24 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
         // point should cost one sample instead of halving the resolution.
         int phase = budget / 2;
         for (const auto& event : events) {
+            if (event.Type == ImGuiInputEventType_Key) {
+                if (event.Key.Key == ImGuiMod_Ctrl)
+                    ctrl = event.Key.Down;
+                if (event.Key.Key == ImGuiMod_Shift)
+                    shift = event.Key.Down;
+            }
             if (boundary(event)) {
                 if (event.MouseButton.MouseSource == source)
-                    previous = &event;
+                    last = {input(&event), shift, ctrl};
                 break;
             }
             if (!motion(event))
                 continue;
             // Keep the last event for the normal cursor path below.
             const auto* sample = previous;
+            const auto prior = last;
             previous = &event;
+            last = {input(&event), shift, ctrl};
             if (!replay || !sample)
                 continue;
             const glm::vec2 at{sample->MousePos.PosX, sample->MousePos.PosY};
@@ -101,12 +119,12 @@ void MapStroke(const tour::worldmap::Canvas& canvas,
             phase -= budget;
             if (phase <= 0) {
                 phase += period;
-                stamp(p, input(sample));
+                stamp(p, prior);
             }
         }
     }
     if (canvas.hovered && bounds.contains(canvas.cursor))
-        stamp(canvas.cursor, input(previous));
+        stamp(canvas.cursor, last);
     else
         gap();
 }

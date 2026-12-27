@@ -52,7 +52,8 @@ const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
                                                      c.radius,
                                                      c.strength,
                                                      c.eraser,
-                                                     &a.m_world->terrainSource.hfield);
+                                                     &a.m_world->terrainSource.hfield,
+                                                     c.smooth);
                               },
                               [](EditorApp& a) {
                                   if (auto* doc = a.m_ecotopes.bound(a.m_landscape.directory))

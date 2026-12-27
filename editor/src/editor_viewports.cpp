@@ -177,6 +177,8 @@ inline bool OverlayPointVisible(const glm::vec4& clip) {
 EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     BrushPointerInput out;
     const auto& pen = m_input.pen();
+    out.ctrl =
+        m_input.isKeyHeld(tour::Key::LeftControl) || m_input.isKeyHeld(tour::Key::RightControl);
     out.shift = m_input.isKeyHeld(tour::Key::LeftShift) || m_input.isKeyHeld(tour::Key::RightShift);
     out.pen = pen.inProximity;
     out.eraser = out.pen && pen.eraser;
@@ -864,12 +866,11 @@ void EditorApp::DrawViewportChrome() {
                     const auto* doc = m_ecotopes.bound(m_landscape.directory);
                     if (doc && m_ecotopes.showDab && !doc->drawing() && !pointer.held &&
                         !pointer.released) {
-                        const auto& io = ImGui::GetIO();
                         const auto applied = b.applied(doc->pitch(),
                                                        pressureRadius,
                                                        pressureStrength,
-                                                       io.KeyShift,
-                                                       pointer.eraser || io.KeyCtrl);
+                                                       pointer.shift,
+                                                       pointer.eraser || pointer.ctrl);
                         const auto preview = doc->footprint(
                             {center.x, center.z}, applied, &m_world->terrainSource.hfield);
                         status(preview, preview.holes ? IM_COL32(255, 190, 80, 255) : color);

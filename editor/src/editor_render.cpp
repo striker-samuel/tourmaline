@@ -2079,8 +2079,13 @@ void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brus
                 m_interaction->gap(*this);
             }
         }
-        m_interaction->apply(*this,
-                             {hit, brushStrengthScale, brushRadiusScale, brushPointer.eraser});
+        m_interaction->apply(
+            *this,
+            {hit,
+             brushStrengthScale,
+             brushRadiusScale,
+             brushPointer.eraser || (m_tool == Tool::Channels && brushPointer.ctrl),
+             brushPointer.shift});
     } else if (m_brushPressed) {
         m_interaction->gap(*this);
     }
@@ -2396,6 +2401,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                 p.pressure = c.pressure;
                 p.eraser = c.eraser;
                 p.shift = c.shift;
+                p.ctrl = c.ctrl;
                 p.pressed = c.pressed;
                 p.released = c.released;
                 p.held = !c.released;

@@ -1896,40 +1896,52 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 assert expect(nearby) == placed, (row, placed)
         print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
     if args.check_workspaces:
-        x, z = args.paint[:2]
-        expect(f"tool {scene} channels")
-        brush = f"brush {scene}"
-        expect(brush + " reset_tip")
-        expect(brush + " layer ecotope")
-        expect(brush + " weights 1 0 0")
-        expect(brush + " rows 1 0 .5")
-        expect(brush + " hardness 1")
-        expect(brush + " flow 1")
-        before = expect(f"terrain {scene} {x} {z}")
-        expect(f"paint {scene} dab {x} {z}")
-        after = expect(f"terrain {scene} {x} {z}", mix="0:128,1:127")
-        assert after != before
-        saved = expect("state")
-        tip = expect(brush)
-        history = expect(brush + " history")
-        for _ in range(4):
-            for mode in ("animation", "graph", "assets", "world"):
-                prior = scene
-                scene = expect(f"workspace {prior} {mode}", workspace=mode, world=1)["scene"]
-                assert prior != scene
-                assert client.request(f"v2 clear {prior}") == "v2 error stale_scene"
-                if mode != "world":
-                    assert client.request(f"v2 undo {scene} channels") == "v2 error not_ready"
-                    expect(f"pacing {scene}")
-            assert expect("state") == dict(saved, scene=scene)
-            assert expect(f"brush {scene}") == dict(tip, scene=scene)
-            assert expect(f"brush {scene} history") == dict(history, scene=scene)
-            assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
-        expect(f"undo {scene} channels")
-        assert expect(f"terrain {scene} {x} {z}") == dict(before, scene=scene)
-        expect(f"redo {scene} channels")
-        assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
-        expect(f"undo {scene} channels")
+        # The pointer replay has released the brush. Keep an active lease
+        # through all workspace changes, with a second project-only reader.
+        with Client(client.socket.getpeername()[1]) as observer, client.work(scene) as owner:
+            observer.authenticate(token)
+            assert observer.request(f"v2 clear {scene}") == "v2 error locked"
+            with observer.work(scene, "background") as job:
+                assert owner["project"] == job["project"]
+                assert observer.request(f"v2 undo {scene} channels") == "v2 error background_only"
+                changes = f"v2 changes {job['project']} {job['cursor']}"
+                x, z = args.paint[:2]
+                expect(f"tool {scene} channels")
+                brush = f"brush {scene}"
+                expect(brush + " reset_tip")
+                expect(brush + " layer ecotope")
+                expect(brush + " weights 1 0 0")
+                expect(brush + " rows 1 0 .5")
+                expect(brush + " hardness 1")
+                expect(brush + " flow 1")
+                before = expect(f"terrain {scene} {x} {z}")
+                expect(f"paint {scene} dab {x} {z}")
+                after = expect(f"terrain {scene} {x} {z}", mix="0:128,1:127")
+                assert after != before
+                saved = expect("state")
+                tip = expect(brush)
+                history = expect(brush + " history")
+                for _ in range(4):
+                    for mode in ("animation", "graph", "assets", "world"):
+                        prior = scene
+                        scene = expect(f"workspace {prior} {mode}", workspace=mode, world=1)["scene"]
+                        assert prior != scene
+                        assert client.request(f"v2 clear {prior}") == "v2 error stale_scene"
+                        if mode != "world":
+                            assert client.request(f"v2 undo {scene} channels") == "v2 error not_ready"
+                            expect(f"pacing {scene}")
+                    assert expect("state") == dict(saved, scene=scene)
+                    assert expect(f"brush {scene}") == dict(tip, scene=scene)
+                    assert expect(f"brush {scene} history") == dict(history, scene=scene)
+                    assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
+                expect(f"undo {scene} channels")
+                assert expect(f"terrain {scene} {x} {z}") == dict(before, scene=scene)
+                expect(f"redo {scene} channels")
+                assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
+                expect(f"undo {scene} channels")
+                assert "guid=none" in observer.request(changes)
+            expect("work", mode="active", owner=owner["session"])
+        expect("work", mode="none", owner=0)
         print("Workspace round trips preserved paint, brush and history", after["rgba"],
               after["mix"], flush=True)
     return drag_markers

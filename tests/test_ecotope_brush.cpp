@@ -83,6 +83,12 @@ void brushContacts() {
     const auto held = path.mouseDrag(input);
     check(held.start.shift && held.start.x == 12 && !held.end.shift && held.end.x == 49,
           "selection retains Shift at press and tracks the live cursor while held");
+    input.onKey(tour::Key::RightControl, true);
+    feed(E::MouseMotion, 20, 22);
+    input.onKey(tour::Key::RightControl, false);
+    check(path.count == 2 && path.points[0].shift && !path.points[0].ctrl &&
+              !path.points[1].shift && path.points[1].ctrl,
+          "viewport brush keeps the modifiers at each position");
     for (int i = 0; i < 2048; ++i)
         feed(E::MouseMotion, float(i), 22);
     feed(E::MouseButtonUp, 2048, 24);
@@ -246,6 +252,29 @@ void panelGesture(const fs::path& dir) {
         check(panel.undo() && !panel.dirty(), "one undo restores the 64-contact drag");
         return result;
     };
+    // A modifier arriving after the motion in the same frame used to
+    // change the entire trail, including contacts before the key event.
+    for (auto mod : {ImGuiMod_Ctrl, ImGuiMod_Shift}) {
+        auto drag = [&](bool delayed) {
+            frame(400, false);
+            frame(400, true);
+            io.AddMousePosEvent(440, 450);
+            io.AddMousePosEvent(500, 360);
+            if (!delayed)
+                draw(1);
+            io.AddKeyEvent(ImGuiKey(mod), true);
+            draw(1);
+            frame(580, true, 500);
+            frame(600, false);
+            io.AddKeyEvent(ImGuiKey(mod), false);
+            draw(1);
+            auto result = snapshot();
+            check(panel.undo() && !panel.dirty(), "undo modified drag");
+            return result;
+        };
+        const auto separate = drag(false);
+        check(drag(true) == separate, "map modifier cannot change earlier motion");
+    }
     const auto fullCurve = fullTrail(false);
     check(fullTrail(true) == fullCurve, "viewport events do not thin a full brush trail");
 
@@ -370,7 +399,11 @@ void panelGesture(const fs::path& dir) {
     ImGui::Begin("World Channels");
     check(panel.bindScene(fs::absolute(dir)), "channel view shares the map source");
     panel.channelControls({0, 0});
+    // Programmatic contacts, including TCP, must never read local hotkeys.
+    const bool previousCtrl = io.KeyCtrl;
+    io.KeyCtrl = true;
     panel.paint({-50, 60}, 1, 1, false);
+    io.KeyCtrl = previousCtrl;
     panel.finishViewport(false);
     check(panel.dirty(), "viewport channel gesture modifies the shared source");
     auto* bound = panel.bound(fs::absolute(dir));
