@@ -1925,55 +1925,53 @@ void EditorApp::UpdateCamera(float dt) {
     }
 }
 
-bool EditorApp::SelectionBounds(glm::vec3& outCenter, float& outRadius) {
-    if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size())
+bool EditorApp::FrameBounds(const tour::Aabb& bounds) {
+    const auto& vp = m_viewports[m_activeVp];
+    BoundCameraPose bound;
+    if (bounds.mx.x < bounds.mn.x || BoundCameraPoseFor(m_activeVp, bound) ||
+        vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
         return false;
-    const auto bounds = m_world->ComputeSubtreeBounds(m_selected).world;
-    const auto& mn = bounds.mn;
-    const auto& mx = bounds.mx;
-    if (mx.x < mn.x) {
-        // No mesh under the selection: pivot on the node origin.
-        outCenter = glm::vec3(m_world->m_hierarchy.globalTransform[m_selected][3]);
-        outRadius = 0.5f;
-        return true;
-    }
-    outCenter = (mn + mx) * 0.5f;
-    outRadius = glm::length(mx - mn) * 0.5f;
+    SetupDefaultCameras();
+    auto& cam = ActiveCam();
+    const float aspect = vp.rect.w > 0 && vp.rect.h > 0 ? float(vp.rect.w) / vp.rect.h : 1.f;
+    const bool ortho = cam.type == EditorCam::Type::Orthographic;
+    // Use a unit orbit for the basis so a previously distant target cannot
+    // round away a short eye offset.
+    auto basis = cam;
+    basis.target = glm::vec3(0.f);
+    basis.dist = 1.f;
+    const auto fit = gizmo::FitBox((bounds.mx - bounds.mn) * .5f,
+                                   glm::mat3(EditorCamView(basis)),
+                                   aspect,
+                                   cam.fovYDeg,
+                                   cam.nearClip,
+                                   cam.farClip,
+                                   ortho);
+    cam.target = bounds.centroid();
+    cam.dist = fit.distance;
+    cam.farClip = fit.farClip;
+    if (ortho)
+        cam.orthoHalfH = fit.halfHeight;
     return true;
 }
 
-void EditorApp::FrameSelection() {
-    glm::vec3 center{0.0f};
-    float radius = 0.0f;
-    SetupDefaultCameras();
-    EditorCam& cam = ActiveCam();
-    if (SelectionBounds(center, radius)) {
-        cam.target = center;
-        if (cam.type == EditorCam::Type::Orthographic)
-            cam.orthoHalfH = std::max(radius * 1.2f, 0.5f);
-        else
-            cam.dist = std::max(radius * 2.2f, 1.0f);
-    } else {
-        FrameAll();
-    }
+bool EditorApp::FrameSelection() {
+    if (!m_world)
+        return false;
+    tour::Aabb bounds;
+    return FrameBounds(SelectionBox(bounds) ? bounds : m_world->ComputeSceneBounds());
 }
 
-bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
-    // The MULTI-SELECT pivot: the combined world AABB center over
-    // EVERY selected node's subtree meshes (Maya-style — the local
-    // pivot the gizmo transforms about). Single selection = the
-    // primary's subtree bounds (SelectionBounds semantics); nothing
-    // selected = false.
-    if (!m_world || m_selected == UINT32_MAX || m_selected >= m_world->m_hierarchy.hierarchy.size())
+bool EditorApp::SelectionBox(tour::Aabb& bounds) {
+    if (!m_world || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
         return false;
     if (m_selection.size() <= 1) {
-        glm::vec3 c;
-        float r = 0.0f;
-        if (SelectionBounds(c, r)) {
-            outCenter = c;
-            return true;
+        bounds = m_world->ComputeSubtreeBounds(m_selected).world;
+        if (bounds.mx.x < bounds.mn.x) {
+            const glm::vec3 origin(m_world->m_hierarchy.globalTransform[m_selected][3]);
+            bounds = {origin, origin};
         }
-        return false;
+        return true;
     }
     const auto& scene = m_world->m_hierarchy;
     auto& pivot = m_multiPivot;
@@ -2006,25 +2004,18 @@ bool EditorApp::SelectionPivotCenter(glm::vec3& outCenter) {
         pivot.geometry = m_world->meshBoundsRevision;
         pivot.transforms = scene.globalTransformRevision;
     }
-    if (pivot.bounds.mn.x > pivot.bounds.mx.x)
-        return false;
-    outCenter = pivot.bounds.centroid();
-    return true;
+    bounds = pivot.bounds;
+    if (bounds.mn.x > bounds.mx.x) {
+        for (auto node : m_selection)
+            if (tour::IsLiveSlot(scene, node))
+                bounds.expand(glm::vec3(scene.globalTransform[node][3]));
+    }
+    return bounds.mn.x <= bounds.mx.x;
 }
 
 void EditorApp::FrameAll() {
-    if (!m_world)
-        return;
-    const ::tour::Aabb bounds = m_world->ComputeSceneBounds();
-    if (bounds.mx.x < bounds.mn.x)
-        return;
-    SetupDefaultCameras();
-    EditorCam& cam = ActiveCam();
-    cam.target = (bounds.mn + bounds.mx) * 0.5f;
-    if (cam.type == EditorCam::Type::Orthographic)
-        cam.orthoHalfH = std::max(glm::length(bounds.mx - bounds.mn) * 0.5f * 1.2f, 0.5f);
-    else
-        cam.dist = std::max(glm::length(bounds.mx - bounds.mn) * 0.5f * 2.2f, 1.0f);
+    if (m_world)
+        FrameBounds(m_world->ComputeSceneBounds());
 }
 
 void EditorApp::DrawFrame() {

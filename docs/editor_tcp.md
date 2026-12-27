@@ -310,6 +310,12 @@ stays the same.
 | --- | --- |
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
+| `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
+| `gizmo S` | Inspect the selection, mode, requested space, effective axes, pivot and world centre. |
+| `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
+| `gizmo S space world\|local` | Choose handle orientation. Scale always uses local axes. |
+| `gizmo S mode move\|rotate\|scale` | Choose the W, E or R transform tool. |
+| `frame S` | Fit the selection in the primary orbit viewport and return its target, distance, projection and far clip. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
@@ -367,6 +373,34 @@ item. Neutral actions leave history alone. Save expands a gesture into
 ordinary per-node transform records, including any pivot translation.
 Use `--check-group A B` in the replay with siblings or a parent and direct
 child to verify local poses through undo and redo.
+
+### Inspect and frame a group
+
+```text
+v2 tool S select
+v2 select S 56
+v2 toggle S 58
+v2 matrix S 58
+v2 gizmo S pivot bounds
+v2 gizmo S space world
+v2 gizmo S mode scale
+v2 frame S
+```
+
+With this setup, `space=world axes=local` means the next translate or rotate
+will use world handles and the current scale handles use local axes. The
+explicit `offset` and `spin` commands always take world vectors. The
+`gizmo` query reports `active=1` in object selection mode, where changes
+to the gizmo are allowed. Without a selected node, `center=none`.
+The pivot and mode controls leave scene history unchanged.
+
+Framing uses the viewport aspect, lens and combined world bounds even
+with the pivot set to `node`. The editor can extend the orbit far clip for
+large groups. Locked scene cameras and flat UV views return `no_viewport`.
+The UI falls back to framing the scene on an empty selection. TCP returns
+`no_selection` to catch a missed pick. Check the returned target with
+`project S X Y Z` on a subsequent frame. The replay's `--check-frame A B`
+checks centering, world matrices, an offset and its undo on two movable nodes.
 
 ### Find a world point on screen
 

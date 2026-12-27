@@ -72,6 +72,12 @@ class EditorClientTests(unittest.TestCase):
              "v2 paint 3 lower -415.0 -8801.0 -375.0 -8801.0"),
             ("undo 3 scatter", "v2 undo 3 scatter"),
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
+            ("frame 3", "v2 frame 3"),
+            ("matrix 3 42", "v2 matrix 3 42"),
+            ("gizmo 3", "v2 gizmo 3"),
+            ("gizmo 3 space local", "v2 gizmo 3 space local"),
+            ("gizmo 3 pivot bounds", "v2 gizmo 3 pivot bounds"),
+            ("gizmo 3 mode scale", "v2 gizmo 3 mode scale"),
             ("offset 3 -2 0 1", "v2 offset 3 -2.0 0.0 1.0"),
             ("spin 3 0 1 0 -45", "v2 spin 3 0.0 1.0 0.0 -45.0"),
             ("resize 3 1.5", "v2 resize 3 1.5"),
@@ -118,6 +124,14 @@ class EditorClientTests(unittest.TestCase):
                      "weights 0 0 0", "weights .2 -1 .2", "weights 1 1", "weights .1 nan 0"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_bad_gizmo_controls(self):
+        for args in ("space", "space bounds", "mode local", "pivot rotate", "mode scale 2"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "gizmo", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

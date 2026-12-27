@@ -153,6 +153,16 @@ void protocol() {
     const auto node = action("v2 node 1 0").action;
     assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);
+    assert(action("v2 frame 1").action->verb == Verb::Frame);
+    assert(action("v2 matrix 1 42").action->verb == Verb::Matrix);
+    assert(action("v2 gizmo 1").action->gizmo == GizmoSetting::Current);
+    assert(action("v2 gizmo 1 pivot node").action->gizmo == GizmoSetting::Node);
+    assert(action("v2 gizmo 1 pivot bounds").action->gizmo == GizmoSetting::Bounds);
+    assert(action("v2 gizmo 1 space local").action->gizmo == GizmoSetting::Local);
+    assert(action("v2 gizmo 1 space world").action->gizmo == GizmoSetting::World);
+    assert(action("v2 gizmo 1 mode move").action->gizmo == GizmoSetting::Move);
+    assert(action("v2 gizmo 1 mode rotate").action->gizmo == GizmoSetting::Rotate);
+    assert(action("v2 gizmo 1 mode scale").action->gizmo == GizmoSetting::Scale);
     assert(action("v2 rotate 1 4 -90 0 90").action->points[2] == 90);
     assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
     assert(action("v2 offset 1 -2 0 1").action->verb == Verb::Offset);
@@ -222,6 +232,13 @@ void protocol() {
                          "v2 pacing 7 relaxed 60.5",
                          "v2 pacing 7 immediate 1001",
                          "v2 pacing 7 fifo 4294967296",
+                         "v2 frame 1 5",
+                         "v2 gizmo 1 mode",
+                         "v2 gizmo 1 mode local",
+                         "v2 gizmo 1 space bounds",
+                         "v2 gizmo 1 pivot move",
+                         "v2 gizmo 1 pivot bounds local",
+                         "v2 matrix 1 4294967295",
                          "v2 preview 7 matcap green 0 1",
                          "v2 preview 7 matcap silver 0",
                          "v2 preview 7 matcap silver -181 1",
@@ -419,6 +436,18 @@ void queries() {
     r.changed = 0;
     assert(format(r).ends_with(" changed=0\n"));
     r.changed.reset();
+    Triple extreme{-1.23456785e-37f, -1.23456785e-37f, -1.23456785e-37f};
+    r.data = MatrixInfo{UINT32_MAX - 1, extreme, extreme, extreme, extreme};
+    assert(format(r).size() <= maxReply && format(r).find(" o=") != std::string::npos);
+    auto& gizmo = r.data.emplace<GizmoInfo>();
+    assert(format(r).ends_with(" primary=none center=none\n"));
+    gizmo.primary = 42;
+    gizmo.localAxes = true;
+    gizmo.mode = "scale";
+    assert(format(r).find("mode=scale space=world axes=local") != std::string::npos);
+    r.data = FrameInfo{{3, 4, 5}, 12, 3, 42, true};
+    assert(
+        format(r).ends_with(" target=3,4,5 distance=12 far=42 projection=ortho half_height=3\n"));
     r.tool = Tool::Channels;
     auto& label = r.data.emplace<PresetInfo>();
     label.next = label.total = UINT32_MAX;

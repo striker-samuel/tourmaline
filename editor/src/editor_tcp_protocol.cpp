@@ -152,14 +152,32 @@ Request control(Text rest, Text token, bool& authorized) {
     };
     const auto cmd = args[0];
     if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
-                   cmd == "transform")) {
+                   cmd == "transform" || cmd == "matrix")) {
         if (!node())
             return {bad, {}};
         a.verb = cmd == "node"        ? Verb::Node
+                 : cmd == "matrix"    ? Verb::Matrix
                  : cmd == "transform" ? Verb::Transform
                  : cmd == "toggle"    ? Verb::Toggle
                  : cmd == "range"     ? Verb::Range
                                       : Verb::Select;
+    } else if (cmd == "frame" && n == 2) {
+        a.verb = Verb::Frame;
+    } else if (cmd == "gizmo" && (n == 2 || n == 4)) {
+        a.verb = Verb::Gizmo;
+        if (n == 4) {
+            if (args[2] == "pivot" && (args[3] == "node" || args[3] == "bounds"))
+                a.gizmo = args[3] == "node" ? GizmoSetting::Node : GizmoSetting::Bounds;
+            else if (args[2] == "space" && (args[3] == "local" || args[3] == "world"))
+                a.gizmo = args[3] == "local" ? GizmoSetting::Local : GizmoSetting::World;
+            else if (args[2] == "mode" &&
+                     (args[3] == "move" || args[3] == "rotate" || args[3] == "scale"))
+                a.gizmo = args[3] == "move"     ? GizmoSetting::Move
+                          : args[3] == "rotate" ? GizmoSetting::Rotate
+                                                : GizmoSetting::Scale;
+            else
+                return {bad, {}};
+        }
     } else if (cmd == "translate" || cmd == "rotate" || cmd == "scale") {
         if (!node() || !coords(3, 3))
             return {bad, {}};
@@ -590,6 +608,21 @@ std::string format(const Result& r) {
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
                " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";
+    if (auto* m = std::get_if<MatrixInfo>(&r.data))
+        return prefix + " node=" + std::to_string(m->node) + " x=" + vec(m->x) + " y=" + vec(m->y) +
+               " z=" + vec(m->z) + " o=" + vec(m->origin) + "\n";
+    if (auto* g = std::get_if<GizmoInfo>(&r.data))
+        return prefix + " mode=" + g->mode + " space=" + (g->local ? "local" : "world") +
+               " axes=" + (g->localAxes ? "local" : "world") +
+               " pivot=" + (g->bounds ? "bounds" : "node") +
+               " active=" + std::to_string(g->active) +
+               " selected_nodes=" + std::to_string(g->selected) +
+               " primary=" + (g->primary == UINT32_MAX ? "none" : std::to_string(g->primary)) +
+               " center=" + (g->primary == UINT32_MAX ? "none" : vec(g->center)) + "\n";
+    if (auto* f = std::get_if<FrameInfo>(&r.data))
+        return prefix + " target=" + vec(f->target) + " distance=" + decimal(f->distance) +
+               " far=" + decimal(f->farClip) + " projection=" +
+               (f->ortho ? "ortho half_height=" + decimal(f->halfHeight) : "perspective") + "\n";
     if (auto* f = std::get_if<FootprintInfo>(&r.data)) {
         const auto count = f->raised + f->lowered;
         auto line = prefix + " radius=" + decimal(f->radius) +

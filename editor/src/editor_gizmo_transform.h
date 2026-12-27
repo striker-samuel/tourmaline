@@ -12,6 +12,37 @@
 
 namespace editor::gizmo {
 
+struct CameraFit {
+    float distance, halfHeight, farClip;
+};
+
+// Solve all six frustum planes in orbit coordinates. A corner towards the eye
+// has positive view Z, leaving less distance for its projected X and Y.
+inline CameraFit FitBox(glm::vec3 half,
+                        glm::mat3 view,
+                        float aspect,
+                        float fovYDeg,
+                        float nearClip,
+                        float farClip,
+                        bool ortho) {
+    constexpr float padding = 1.08f;
+    const float slope = std::tan(glm::radians(std::clamp(fovYDeg, 1.f, 179.f) * .5f));
+    float distance = 1.f, halfHeight = .5f, depth = 0.f;
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto corner =
+            view *
+            glm::vec3(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z);
+        const float span = padding * std::max(std::abs(corner.x) / aspect, std::abs(corner.y));
+        halfHeight = std::max(halfHeight, span);
+        depth = std::max(depth, corner.z);
+        if (!ortho)
+            distance = std::max(distance, corner.z + span / slope);
+    }
+    const float reach = padding * depth + .1f;
+    distance = std::max(distance, reach + nearClip);
+    return {distance, halfHeight, std::max(farClip, distance + reach)};
+}
+
 // A selected descendant inherits the world edit from its nearest selected
 // ancestor. Keep the primary selection and the pivot independent of this list.
 template <class Parent>

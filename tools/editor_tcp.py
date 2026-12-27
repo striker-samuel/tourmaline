@@ -147,11 +147,11 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
-    nodes = ("select", "toggle", "range", "node", "transform", "translate", "rotate", "scale")
+    nodes = ("select", "toggle", "range", "node", "transform", "matrix", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -194,6 +194,9 @@ def main():
         elif name == "pacing":
             cmd.add_argument("mode", nargs="?", choices=("fifo", "mailbox", "immediate", "relaxed"))
             cmd.add_argument("limit", nargs="?", type=int, help="interactive FPS cap in 0..1000 (0 disables)")
+        elif name == "gizmo":
+            cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
+            cmd.add_argument("value", nargs="?")
         elif name == "preview":
             controls = cmd.add_subparsers(dest="mode")
             quality = controls.add_parser("quality")
@@ -221,6 +224,11 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "gizmo" and args.mode:
+        allowed = {"mode": ("move", "rotate", "scale"), "space": ("world", "local"),
+                   "pivot": ("node", "bounds")}[args.mode]
+        if args.value not in allowed:
+            parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
     if args.command == "resolve" and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
         parser.error("expected a 32-digit lowercase hexadecimal project GUID")
     if args.command == "asset":
@@ -353,6 +361,8 @@ def main():
                     fields.append(args.mode)
                     if args.command == "pacing":
                         fields.append(str(args.limit))
+                if args.command == "gizmo" and args.mode:
+                    fields.append(args.value)
                 if args.command == "brush" and args.value is not None:
                     fields.append(str(args.value))
                     fields.extend(map(str, args.extra))

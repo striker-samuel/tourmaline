@@ -139,6 +139,26 @@ int main() {
     Check(!isolated.begin(hidden, parents, {999}), "invalid selection does not isolate");
     {
         using namespace editor::gizmo;
+        for (auto aspect : {.52f, 1.f, 1.77f})
+            for (auto lens : {29.f, 45.f, 88.f})
+                for (bool ortho : {false, true}) {
+                    const auto view = glm::mat3_cast(glm::quat(glm::vec3(.3f, .8f, -.1f)));
+                    const glm::vec3 half(3500, 60, 1800);
+                    const auto fit = FitBox(half, view, aspect, lens, .2f, 2000, ortho);
+                    for (int i = 0; i < 8; ++i) {
+                        auto v = view *
+                                 (half * glm::vec3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1));
+                        const auto depth = fit.distance - v.z;
+                        const float h =
+                            ortho ? fit.halfHeight : depth * std::tan(glm::radians(.5f * lens));
+                        Check(depth > .2f && depth < fit.farClip && std::abs(v.x) < h * aspect &&
+                                  std::abs(v.y) < h,
+                              "all rotated island bounds fit the active lens");
+                    }
+                }
+        auto point = FitBox(glm::vec3(0.f), glm::mat3(1.f), 1.f, 45.f, 2.f, 80000.f, false);
+        Check(point.distance > 2 && point.farClip == 80000.f,
+              "point visible without reducing far clip");
         const auto parent = [](uint32_t i) { return i == 0 ? -1 : int((i - 1) / 2); };
         const std::vector<uint32_t> group = {7, 3, 5, 1, 21};
         Check(Roots(group, 32, parent) == std::vector<uint32_t>({5, 1}),

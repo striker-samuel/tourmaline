@@ -182,23 +182,9 @@ glm::vec3 GizmoOrigin(const ::tour::TransformHierarchy& scene, uint32_t node) {
 } // namespace
 
 glm::vec3 EditorApp::GizmoPivotPoint() {
-    // Per m_gizmoPivot: the node origin (as before), the selection's
-    // subtree AABB center, or — MULTI-SELECT — the combined AABB center
-    // of EVERY selected subtree (the local-pivot feature: transforms
-    // act about the whole selection's bb center; falls back through
-    // the primary's bounds to the origin without mesh bounds).
-    if (m_gizmoPivot == GizmoPivot::BoundsCenter && m_world && m_selected != UINT32_MAX &&
-        m_selected < m_world->m_hierarchy.hierarchy.size()) {
-        glm::vec3 c;
-        if (SelectionPivotCenter(c))
-            return c;
-        if (m_selection.size() > 1) {
-            glm::vec3 pc;
-            float pr = 0.0f;
-            if (SelectionBounds(pc, pr))
-                return pc;
-        }
-    }
+    tour::Aabb bounds;
+    if (m_gizmoPivot == GizmoPivot::BoundsCenter && SelectionBox(bounds))
+        return bounds.centroid();
     return GizmoOrigin(m_world->m_hierarchy, m_selected);
 }
 
@@ -915,8 +901,7 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
             // the node's world-rotated axes; World to the scene axes. SCALE is
             // always local (per-axis world scaling of a rotated node has no
             // TRS form).
-            const bool useLocal =
-                (m_gizmoMode == GizmoMode::Scale) || (m_gizmoSpace == GizmoSpace::Local);
+            const bool useLocal = LocalGizmoAxes();
             const glm::vec3* axesG = useLocal ? axesL : axesW;
             const glm::vec4 axisColors[3] = {
                 {1, 0.25f, 0.25f, 1}, {0.3f, 1, 0.3f, 1}, {0.35f, 0.5f, 1, 1}};
@@ -1124,7 +1109,7 @@ bool EditorApp::GizmoHandlePointer(float mx, float my, bool shiftHeld) {
     const float s = std::max(dist * m_gizmoScale, 1e-4f);
     // Handle orientation (Q quick menu, World default; scale always
     // local — same rule as the draw path).
-    const bool useLocal = (m_gizmoMode == GizmoMode::Scale) || (m_gizmoSpace == GizmoSpace::Local);
+    const bool useLocal = LocalGizmoAxes();
     const glm::mat4& global = m_world->m_hierarchy.globalTransform[m_selected];
     const glm::vec3 axesW[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     // The LOCAL frame = the node's own world basis (raw locals — no

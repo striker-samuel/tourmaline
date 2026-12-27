@@ -158,6 +158,21 @@ void EditorApp::ChooseTransform(GizmoMode mode) {
     m_gizmoMode = mode;
 }
 
+void EditorApp::ChooseGizmoSpace(GizmoSpace space) {
+    if (m_gizmoDragging || m_transposeDrag)
+        return;
+    m_gizmoSpace = space;
+    Log(std::string("Gizmo space: ") + GizmoSpaceName(space) +
+        (space == GizmoSpace::Local ? " (node axes, scale stays local)" : ""));
+}
+
+void EditorApp::ChooseGizmoPivot(GizmoPivot pivot) {
+    if (m_gizmoDragging || m_transposeDrag)
+        return;
+    m_gizmoPivot = pivot;
+    Log(std::string("Gizmo pivot: ") + GizmoPivotName(pivot));
+}
+
 bool EditorApp::BrushOnLandscape() const {
     if (!m_landscape.loaded())
         return false;

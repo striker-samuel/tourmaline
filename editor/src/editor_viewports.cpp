@@ -322,9 +322,7 @@ void EditorApp::DrawSelectionRadial() {
                           GizmoSpaceName(spaces[i]),
                           m_gizmoSpace == spaces[i] ? "  *" : "");
             if (ImGui::Selectable(label, m_gizmoSpace == spaces[i])) {
-                m_gizmoSpace = spaces[i];
-                Log(std::string("Gizmo space: ") + GizmoSpaceName(spaces[i]) +
-                    (spaces[i] == GizmoSpace::Local ? " (node axes; scale stays local)" : ""));
+                ChooseGizmoSpace(spaces[i]);
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -348,8 +346,7 @@ void EditorApp::DrawSelectionRadial() {
                           GizmoPivotName(pivots[i]),
                           m_gizmoPivot == pivots[i] ? "  *" : "");
             if (ImGui::Selectable(label, m_gizmoPivot == pivots[i])) {
-                m_gizmoPivot = pivots[i];
-                Log(std::string("Gizmo pivot: ") + GizmoPivotName(pivots[i]));
+                ChooseGizmoPivot(pivots[i]);
                 ImGui::CloseCurrentPopup();
             }
         }

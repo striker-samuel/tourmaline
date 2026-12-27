@@ -916,6 +916,48 @@ def verify(client, token, counts, contacts, args):
                 assert current[key] == ray_scene[key], (mode, key, ray_scene, current)
             print("Ray scene", mode, current, flush=True)
 
+    # Last because framing intentionally moves the primary viewport.
+    if args.check_frame:
+        expect(f"tool {scene} select")
+        expect(f"clear {scene}")
+        assert client.request(f"v2 frame {scene}") == "v2 error no_selection"
+        initial = expect(f"gizmo {scene}", center="none", active=1)
+        expect(f"gizmo {scene} space local", axes="local")
+        expect(f"gizmo {scene} mode scale", axes="local")
+        expect(f"gizmo {scene} space world", space="world", axes="local")
+        expect(f"gizmo {scene} mode rotate", axes="world")
+        expect(f"gizmo {scene} mode move", axes="world")
+        first, second = args.check_frame
+        expect(f"select {scene} {first}")
+        selected = expect(f"toggle {scene} {second}", selected_nodes=2, primary=second)
+        cursor = int(selected["tour_undo"])
+
+        def world(node):
+            return expect(f"matrix {scene} {node}", node=node)
+
+        poses = [world(n) for n in args.check_frame]
+        expect(f"gizmo {scene} pivot node", center=poses[1]["o"])
+        bounds = expect(f"gizmo {scene} pivot bounds", primary=second, selected_nodes=2)
+        camera = expect(f"frame {scene}", target=bounds["center"])
+        assert float(camera["far"]) > float(camera["distance"]) > 0
+        target = camera["target"].replace(",", " ")
+        projection = expect(f"project {scene} {target}", clip="inside")
+        assert all(abs(float(v) - .5) < .001 for v in projection["uv"].split(",")), projection
+        expect("state", tour_undo=cursor)
+        # World-space offset also moves a selected descendant through its parent.
+        expect(f"offset {scene} 2 3 -1", tour_undo=cursor+1)
+        for node, before in zip(args.check_frame, poses):
+            after = world(node)
+            assert all(after[k] == before[k] for k in ("x", "y", "z"))
+            for old, new, delta in zip(before["o"].split(","), after["o"].split(","), (2, 3, -1)):
+                assert abs(float(old) + delta - float(new)) < .01, (before, after)
+        expect(f"undo {scene} tour", tour_undo=cursor)
+        assert [world(n) for n in args.check_frame] == poses
+        for key in ("mode", "space", "pivot"):
+            expect(f"gizmo {scene} {key} {initial[key]}")
+        expect(f"clear {scene}")
+        print("Gizmo, matrix, pivot, framing and projection OK", camera, projection, flush=True)
+
 
 def run(args, prefs):
     key = secrets.token_hex(32)
@@ -995,6 +1037,8 @@ if __name__ == "__main__":
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
+    parser.add_argument("--check-frame", type=int, nargs=2, metavar=("A", "B"),
+                        help="frame two movable nodes and verify their world matrices and pivot")
     parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-focus", action="store_true",

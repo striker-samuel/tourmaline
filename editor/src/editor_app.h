@@ -1387,6 +1387,11 @@ class EditorApp : public tour::App {
     }
     void ActivateTool(Tool tool);
     void ChooseTransform(GizmoMode mode);
+    void ChooseGizmoSpace(GizmoSpace space);
+    void ChooseGizmoPivot(GizmoPivot pivot);
+    bool LocalGizmoAxes() const {
+        return m_gizmoMode == GizmoMode::Scale || m_gizmoSpace == GizmoSpace::Local;
+    }
     void DrawBrushSettings();
     void DrawTerrainHelpers(ImDrawList* dl);
     bool BrushOnLandscape() const;
@@ -2315,13 +2320,9 @@ class EditorApp : public tour::App {
     // and Alt-navigation act on the ACTIVE viewport's camera.
     // Maya-style framing: F moves the orbit pivot to the selection
     // center and fits the distance; Shift+F fits the whole scene.
-    bool SelectionBounds(glm::vec3& outCenter, float& outRadius);
-    // MULTI-SELECT pivot: the combined world AABB center over every
-    // selected node's subtree meshes (the local-pivot feature: gizmo
-    // transforms act about it). Single selection = the primary's
-    // subtree bounds. False = nothing to pivot on.
-    bool SelectionPivotCenter(glm::vec3& outCenter);
-    void FrameSelection(); // frames the ACTIVE viewport's camera
+    bool SelectionBox(tour::Aabb& bounds);
+    bool FrameBounds(const tour::Aabb& bounds);
+    bool FrameSelection(); // frames the ACTIVE viewport's camera
     void FrameAll();
 
     // ---- environment (scene definition, NEVER a render setting) ----

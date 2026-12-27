@@ -41,6 +41,9 @@ enum class Verb {
     Redo,
     Node,
     Transform,
+    Matrix,
+    Gizmo,
+    Frame,
     Translate,
     Rotate,
     Scale,
@@ -66,6 +69,7 @@ enum class Verb {
     Pacing,
     View
 };
+enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay };
 enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
@@ -136,6 +140,7 @@ struct Action {
     View view = View::Current;
     std::optional<unsigned> present;
     unsigned maxFps{};
+    GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
     History history = History::Focus;
@@ -197,6 +202,22 @@ struct NodeInfo {
 struct TransformInfo {
     uint32_t node;
     Triple translation, rotation, scale;
+};
+struct MatrixInfo {
+    uint32_t node;
+    Triple x, y, z, origin;
+};
+struct GizmoInfo {
+    uint32_t primary = UINT32_MAX;
+    size_t selected{};
+    const char* mode = "move";
+    bool local{}, localAxes{}, bounds{}, active{};
+    Triple center{};
+};
+struct FrameInfo {
+    Triple target;
+    float distance, halfHeight, farClip;
+    bool ortho;
 };
 enum class Surface { Miss, Terrain, Mesh, Bounds };
 struct Hit {
@@ -312,6 +333,9 @@ struct Result {
                  ScatterInfo,
                  NodeInfo,
                  TransformInfo,
+                 MatrixInfo,
+                 GizmoInfo,
+                 FrameInfo,
                  RayInfo,
                  ProjectionInfo,
                  FootprintInfo,

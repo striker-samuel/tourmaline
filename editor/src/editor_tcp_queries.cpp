@@ -527,6 +527,56 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Matrix) {
+        const auto& scene = m_world->m_hierarchy;
+        if (a.node >= scene.globalTransform.size() ||
+            !transform::Finite(scene.globalTransform[a.node]))
+            return {"invalid_transform"};
+        // Preserve the actual basis, including shear from nonuniformly scaled ancestors.
+        const auto& m = scene.globalTransform[a.node];
+        const auto column = [&](int i) { return xyz(glm::vec3(m[i])); };
+        result.data = tcp::MatrixInfo{a.node, column(0), column(1), column(2), column(3)};
+        return result;
+    }
+    if (a.verb == Verb::Gizmo) {
+        using G = tcp::GizmoSetting;
+        const bool active = m_tool == Tool::Select && m_selMode == SelMode::Mesh;
+        if (!active && a.gizmo != G::Current)
+            return {"not_selecting"};
+        switch (a.gizmo) {
+        case G::Current:
+            break;
+        case G::Node:
+        case G::Bounds:
+            ChooseGizmoPivot(a.gizmo == G::Node ? GizmoPivot::Node : GizmoPivot::BoundsCenter);
+            break;
+        case G::World:
+        case G::Local:
+            ChooseGizmoSpace(a.gizmo == G::World ? GizmoSpace::World : GizmoSpace::Local);
+            break;
+        case G::Move:
+        case G::Rotate:
+        case G::Scale:
+            ChooseTransform(a.gizmo == G::Move     ? GizmoMode::Translate
+                            : a.gizmo == G::Rotate ? GizmoMode::Rotate
+                                                   : GizmoMode::Scale);
+            break;
+        }
+        auto& info = result.data.emplace<tcp::GizmoInfo>();
+        info.mode = m_gizmoMode == GizmoMode::Translate ? "move"
+                    : m_gizmoMode == GizmoMode::Rotate  ? "rotate"
+                                                        : "scale";
+        info.active = active;
+        info.local = m_gizmoSpace == GizmoSpace::Local;
+        info.localAxes = LocalGizmoAxes();
+        info.bounds = m_gizmoPivot == GizmoPivot::BoundsCenter;
+        info.selected = m_selection.size();
+        if (tour::IsLiveSlot(m_world->m_hierarchy, m_selected)) {
+            info.primary = m_selected;
+            info.center = xyz(GizmoPivotPoint());
+        }
+        return result;
+    }
     if (a.verb == Verb::Transform || a.verb == Verb::Translate || a.verb == Verb::Rotate ||
         a.verb == Verb::Scale) {
         const auto& scene = m_world->m_hierarchy;
@@ -647,7 +697,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"readback_failed"};
         return result;
     }
-    if (a.verb == Verb::View) {
+    if (a.verb == Verb::View || a.verb == Verb::Frame) {
         // Most keyboard commands address the hovered view. Script coordinates
         // always refer to the primary view, without changing user focus.
         struct Restore {
@@ -658,6 +708,19 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             }
         } restore{m_activeVp, m_activeVp};
         m_activeVp = 0;
+        if (a.verb == Verb::Frame) {
+            if (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+                return {"no_selection"};
+            if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || !FrameSelection())
+                return {"no_viewport"};
+            const auto& cam = ActiveCam();
+            result.data = tcp::FrameInfo{xyz(cam.target),
+                                         cam.dist,
+                                         cam.orthoHalfH,
+                                         cam.farClip,
+                                         cam.type == EditorCam::Type::Orthographic};
+            return result;
+        }
         switch (a.view) {
         case View::Current:
             break;
