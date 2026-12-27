@@ -134,7 +134,11 @@ python tools/editor_tcp.py 49321 panel 3 tools
 
 Run `tests/editor_animation_replay.py EDITOR NEW_DIRECTORY --work write`
 for concurrent clients on disposable clips, then use a different directory
-with `--work read` to check the default write restriction.
+with `--work read` to check the default write restriction. Combine
+`--work write` and `--knight DIRECTORY` to repeat against a multi-take copy
+of the imported animation. With `TOURMALINE_EDITOR_BRUSH_TRACE=1`, compare
+the `tcp` timings for `cmd=anim` and `cmd=anim_finish`. They measure editor
+thread work. The time waiting for the worker is part of request latency.
 
 ## Requests
 

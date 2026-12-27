@@ -29,13 +29,13 @@ void Write(const fs::path& path, const char* bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << bytes;
 }
-bool Await(Server& server, const fs::path& expected, Route route) {
+bool Await(Server& server, const fs::path& expected, Route route, uint64_t version = 0) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
     while (std::chrono::steady_clock::now() < until) {
         const auto batch = server.Poll(50);
         for (const auto& change : batch.changes)
             if (change.path == expected.lexically_normal().generic_string() &&
-                change.route == route)
+                change.route == route && change.version == version)
                 return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
@@ -130,10 +130,13 @@ void TestLive(const fs::path& root) {
           "derived animation remains silent");
     Write(clip.generic_string() + ".meta", "guid=cccccccccccccccccccccccccccccccc");
     Write(clip, "clip");
-    Check(Await(server, clip, Route::AnimationSource), "standalone clip update delivered");
+    Check(Await(server, clip, Route::AnimationSource, editor::AssetUpdates::revision("clip")),
+          "standalone clip update delivered");
     const auto graph = root / "content" / "idle.statemachine";
     Write(graph, "statemachine 1");
-    Check(Await(server, graph, Route::GraphSource), "graph update delivered");
+    Check(
+        Await(server, graph, Route::GraphSource, editor::AssetUpdates::revision("statemachine 1")),
+        "graph update delivered");
     server.Stop();
     Check(!server.Running(), "stop releases watcher");
     Check(server.Poll().changes.empty(), "stopped server is silent");

@@ -477,6 +477,18 @@ def exercise_work(active, port, key, writes, content):
                 finally:
                     path.write_bytes(original_bytes)
                 scene = send(active, f"openasset {scene} {other}", asset=other)["scene"]
+                large = content / "workload.anim"
+                if large.is_file():
+                    # Preserve the selected clip and keep the imported Knight
+                    # untouched while editing a multi-take copy in the project.
+                    request = f"anim {p} {'f'*32} 0"
+                    first = send(bg, request, cues=0)
+                    added = send(bg, request + f" add {first['version']} 0.1 effect footstep", cues=1)
+                    send(bg, request + " cue 0", tag="footstep")
+                    send(active, f"workspace {scene}", asset=other)
+                    send(bg, request + f" remove 0 {added['version']}", version=first["version"], cues=0)
+                    if large.with_suffix(".anim.cues.tmp").exists():
+                        raise ValueError("background edit left its temporary file behind")
         send(bg, "work", mode="none", owner=0)
         send(active, f"workspace {scene} assets", workspace="assets")
     print("PASS concurrent work, conflict checks, asset invalidation and refresh")
@@ -492,6 +504,13 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
         guest.with_suffix(".anim.meta").write_text(
             "guid=" + "e" * 32 + "\nimporter=anim\nversion=1\n", encoding="utf-8")
     knight = knight_fixture(root, knight_dir) if knight_dir else None
+    if knight and work == "write":
+        sample = next((root / "content").glob("knight.anim0*.anim")).read_bytes()
+        large = root / "content/workload.anim"
+        sample = sample.rstrip(b"\n") + b"\n"
+        large.write_bytes(sample * max(1, min(10, (12 << 20) // len(sample))))
+        large.with_suffix(".anim.meta").write_text(
+            "guid=" + "f" * 32 + "\nimporter=anim\nversion=1\n", encoding="utf-8")
     originals = {path: path.read_bytes() for path in (root / "content").iterdir()
                  if path.suffix in (".anim", ".statemachine", ".tour")}
     key = secrets.token_hex(32)

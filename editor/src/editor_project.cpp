@@ -18,7 +18,6 @@
 // project, adopts its GUID and cooks show the result with the full
 // render pipeline — no manual staging, no global cache.
 
-#include "editor_animation_cues.h"
 #include "editor_app.h"
 #include "editor_asset_creation.h"
 #include "editor_hot_reload_targets.h"
@@ -1059,19 +1058,14 @@ void EditorApp::ConsumeWatchedProjectChanges() {
         case editor::WatchRoute::AnimationSource:
         case editor::WatchRoute::GraphSource: {
             const bool clip = c.route == editor::WatchRoute::AnimationSource;
-            std::string bytes;
             std::error_code ec;
-            uint64_t version = 0;
-            if (std::filesystem::file_size(c.path, ec) <= 16u * 1024u * 1024u && !ec &&
-                ReadCueSource(c.path, bytes))
-                version = AssetUpdates::revision(bytes);
             NotifyAssetChanged(c.path,
                                clip ? AssetUpdates::Kind::Animation : AssetUpdates::Kind::Graph,
                                AssetUpdates::Source::Watcher,
-                               version);
+                               c.version);
             if (!clip && !m_stateGraph.Path().empty() &&
                 std::filesystem::equivalent(c.path, m_stateGraph.Path(), ec) &&
-                (!version || bytes != m_stateGraph.SavedSource()))
+                (!c.version || c.version != AssetUpdates::revision(m_stateGraph.SavedSource())))
                 Log("Graph changed on disk. Reload " + name + " to see the new version.");
             break;
         }
