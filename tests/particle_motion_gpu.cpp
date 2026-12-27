@@ -63,7 +63,7 @@ struct ScreenFixture {
         : rm(ctx), rg(graph), swap(s), view{1, id, extent, format} {
         output.create(rm, rg, extent, false, format);
         asset = std::make_shared<Binding>(
-            fixture(compile("screen", 2, Program::preset(Kernel::Fracture))));
+            builtInBinding(compile("screen", 2, Program::preset(Kernel::Fracture))));
     }
     ~ScreenFixture() {
         frame.cancel(rm, rg);
@@ -300,7 +300,7 @@ struct Fixture {
                 if (size) {
                     auto source = Program::preset(Kernel::Wall);
                     source.count = size;
-                    auto asset = fixture(compile("wall", 2, source));
+                    auto asset = builtInBinding(compile("wall", 2, source));
                     check(burst.create(rm, rg, swap.framesInFlight(), asset, budget, true),
                           "benchmark allocation");
                 }
@@ -376,7 +376,7 @@ struct Fixture {
     void verifySurface(bool removed) {
         auto prog = Program::preset(Kernel::Surface);
         prog.values[3] = 0.5f;
-        auto b = fixture(compile("follow", 2, prog));
+        auto b = builtInBinding(compile("follow", 2, prog));
         budget.limit = 512;
         check(burst.create(rm, rg, swap.framesInFlight(), b, budget, true), "surface create");
         Event e{2, 7, 9, 2, 0, 1};
@@ -428,9 +428,9 @@ struct Fixture {
         burst.destroy(rg, budget);
     }
     void verifyWall(uint32_t slots) {
-        auto b = fixture(compile("wall", 2, Program::preset(Kernel::Wall)));
-        budget.legacy = 64;
-        budget.limit = slots + budget.legacy;
+        auto b = builtInBinding(compile("wall", 2, Program::preset(Kernel::Wall)));
+        budget.continuous = 64;
+        budget.limit = slots + budget.continuous;
         auto create = [&](bool strict) {
             return burst.create(rm, rg, swap.framesInFlight(), b, budget, strict);
         };

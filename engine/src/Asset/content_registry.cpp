@@ -54,6 +54,9 @@ bool CatalogKindToPakKind(uint8_t kind, tour::PakAssetKind& out) {
     case smvk::kCatalogKindStateMachine:
         out = tour::PakAssetKind::StateMachine;
         return true;
+    case smvk::kCatalogKindParticleEffect:
+        out = tour::PakAssetKind::ParticleEffect;
+        return true;
     case smvk::kCatalogKindNavMesh:
         out = tour::PakAssetKind::NavMesh;
         return true;

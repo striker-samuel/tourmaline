@@ -61,7 +61,7 @@ output, destination ID and input). Each emitter may own a motion graph
 with a `program` header and local `op` and `edge` rows. The loader
 limits the source to 1 MiB,
 checks topology and requires an emitter. Draft history and preview state
-stay local. This is authoring data. The game does not load this file.
+stay local. The project cook compiles the source into an [effect plan](particle_motion.md#cooked-effects). The game loads that plan by asset ID.
 
 Select an emitter in **Particles** and use **Behavior** to switch from
 continuous emission to a wall or surface burst. **Solo** uses a local

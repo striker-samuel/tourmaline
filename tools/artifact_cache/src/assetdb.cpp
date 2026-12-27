@@ -864,6 +864,8 @@ bool IdRangeForKind(const std::string& kind, uint64_t& base, uint64_t& last) {
         base = 0xB000;
     else if (kind == "skybox")
         base = 0xC000;
+    else if (kind == "particleeffect")
+        base = 0xD000;
     else
         return false;
     last = base + 0xFFF;

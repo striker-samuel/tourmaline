@@ -25,6 +25,8 @@
 #include <vector>
 
 #include <Engine/Asset/content_registry.h>
+#include <Engine/Particles/effect_document.h>
+#include <Engine/Particles/effect_plan.h>
 #include <project_pipeline/build_pipeline.h>
 #include <project_pipeline/build_plan.h>
 #include <project_pipeline/import_pipeline.h>
@@ -3367,6 +3369,70 @@ void TestBuildPlanExecutor() {
             }
         }
     }
+    // Exercise the real asset-only pack adapter with a generated identity.
+    // The second session sees only the published package, never the source.
+    {
+        namespace fx = tour::motion;
+        const std::string path = "content/assembly.tourfx";
+        const auto source = fs::path(project.root) / path;
+        fx::EffectDocument doc;
+        doc.graph = tour::Graph::Default();
+        doc.graph.topology.nodes.at(1) = tour::Graph::MakeNode(1, fx::origin);
+        doc.layout = {{1, {0, 0}}, {2, {260, 0}}};
+        doc.graph.programs.emplace(2, fx::Program::preset(fx::Kernel::Wall));
+        std::ofstream(source) << fx::serialize(doc);
+        smvk::project::BuildPlan release;
+        smvk::project::ProjectRecipe r;
+        smvk::project::RecipeDiagnostic diagnostic;
+        auto recipe =
+            "recipe 1\nentry content/scenes/grid.tour\nbake gi\nbake cubemaps off\n"
+            "[pak world]\noutput world.pak\nscene content/scenes/grid.tour\ndepends effects\n"
+            "[pak effects]\noutput effects.pak\ninclude content/*.tourfx\n";
+        std::string why;
+        Check(smvk::project::ParseProjectRecipeText(recipe, r, diagnostic) &&
+                  smvk::project::ResolveRecipe(project, r, release, why),
+              "particleeffect.recipe");
+        auto effects = release.FindPak("effects");
+        Check(effects && effects->assets.size() == 1 &&
+                  effects->assets.front().kind == smvk::project::PlanAssetKind::ParticleEffect,
+              "particleeffect.classified");
+        InProcessAdapter adapter;
+        smvk::project::BuildPlanOptions opts;
+        opts.publishDir = (tmp / "publish-effects").generic_string();
+        smvk::project::BuildPlanReport built;
+        Check(smvk::project::ExecuteBuildPlan(project, release, adapter, opts, built, why) &&
+                  built.paks.size() == 2,
+              "particleeffect.release");
+        if (!why.empty())
+            std::cout << "effect build: " << why << '\n';
+        if (built.paks.size() == 2) {
+            fs::rename(source, tmp / "cold-backup.tourfx", ec);
+            Check(!ec && !fs::exists(source), "particleeffect.source-unmounted");
+            tour::ContentRegistry registry;
+            auto& output = built.paks[0].output;
+            Check(registry.DiscoverPak(fs::path(output).filename().generic_string(), output, why),
+                  "particleeffect.discovery");
+            auto* identity = registry.Find(smvk::kCatalogKindParticleEffect, path);
+            Check(identity && identity->id >= 0xd000 && identity->id <= 0xdfff,
+                  "particleeffect.id");
+            fx::EffectPlan compiled;
+            Check(identity && fx::loadEffect(registry, identity->id, compiled, why) &&
+                      compiled.sinks.size() == 1 && compiled.sinks.front().binding &&
+                      compiled.sinks.front().binding->targets.size() == 256,
+                  "particleeffect.cold-published");
+            Check(!fx::loadEffect(registry, 0x1000, compiled, why) && !why.empty() &&
+                      !compiled.sinks.empty(),
+                  "particleeffect.retain-on-failure");
+        }
+        doc.graph.programs.at(2).prototype = "missing";
+        std::ofstream(source) << fx::serialize(doc);
+        paktool::PakArgs args;
+        args.contentDir = project.root;
+        args.contentSet = {path};
+        args.outPak = (tmp / "bad-fx.pak").generic_string();
+        Check(paktool::Run(args) != 0 && !fs::exists(args.outPak),
+              "particleeffect.missing-dependency");
+    }
 }
 
 // ---- the content-id registry + the generated project.h ---------------
@@ -3842,7 +3908,9 @@ void TestProjectCatalog() {
                       // single-space literal.
                       && FindNameValue(text, "Nil", "= 0,") &&
                       FindNameValue(text, "Scene", "= 10,") && FindNameValue(text, "Gi", "= 63,") &&
-                      FindNameValue(text, "NavMesh", "= 122,"),
+                      FindNameValue(text, "NavMesh", "= 122,") &&
+                      FindNameValue(text, "ParticleEffect", "= 123,") &&
+                      text.find("project::ParticleEffectKey") != std::string::npos,
                   "catalog.header-gi-kind-lane");
         }
     }

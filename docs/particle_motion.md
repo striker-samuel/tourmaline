@@ -121,3 +121,26 @@ first and paused composites, including edges, at both sizes in sRGB and
 in a simultaneous 591 × 327 UNORM view. The fixture checks live and frozen
 stripe pixels, rejected duplicate events, resize, expiry, generation change,
 unsupported formats, budget denial and the retirement balance.
+
+## Cooked effects
+
+Add an include such as `include content/effects/*.tourfx` in a recipe
+pak. The project issues a stable `project::effects` key per effect (kind
+123, IDs 0xD000 to 0xDFFF). The registered path identifies the authored
+asset. Its package payload is a compiled FXP2 plan. It stores source
+selectors, collapsed height filters and typed settings per sink. Each
+program includes its kernel layout key and resolved dependencies. Wall
+rest transforms, indexed pieces, area distributions and screen UVs are
+built during cook. The source file and editor layout are unnecessary at
+runtime. Ordinary packages resolve the built-in brick, panel, chip and
+screen. A native cooker may supply another geometry resolver. Missing
+resources fail the build with the effect path and sink ID.
+
+`loadEffect(registry, key, plan, error)` uses the session's content
+registry. A failed read or decode leaves the previous plan intact.
+`bindEffect` resolves the anchor, optional instance overrides and any
+world-specific point providers. The provider returns world coordinates.
+Missing providers fail explicitly. Identical selectors share a single
+lookup per activation. A mesh emitter's bin is relative to the installed
+placement palette. A burst consumes one source row regardless of its
+target count. A rate override applies only to continuous emission.

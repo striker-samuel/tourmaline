@@ -8,8 +8,6 @@ struct alignas(16) PieceVertex {
     glm::vec4 position{}, normal{};
 };
 static_assert(sizeof(PieceVertex) == 32);
-// The same immutable data is consumed by editor preview and playback.
-// A custom provider may supply a different mesh or simulation surface.
 struct alignas(16) Shard {
     glm::vec4 top{}, bottom{}; // shared undeformed corner UVs, left to right
     glm::vec4 pivotSpeed{};    // pivot UV and launch speed in UV/s
@@ -17,6 +15,8 @@ struct alignas(16) Shard {
 };
 static_assert(sizeof(Shard) == 64 && offsetof(Shard, pivotSpeed) == 32);
 std::vector<Shard> fracture(uint32_t count, uint32_t seed);
+// The same immutable data is consumed by editor preview and playback.
+// A custom provider may supply a different mesh or simulation surface.
 struct Binding {
     Plan plan;
     std::vector<Target> targets;
@@ -28,6 +28,6 @@ struct Binding {
     float size = 1;
     std::string validate() const;
 };
-Binding fixture(const Plan&);
+Binding builtInBinding(const Plan&);
 glm::mat4 panelPose(uint32_t tick);
 } // namespace tour::motion

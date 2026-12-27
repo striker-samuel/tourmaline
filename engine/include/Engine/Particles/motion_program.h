@@ -37,6 +37,7 @@ struct Plan {
         return key && error.empty();
     }
 };
+bool validPlan(const Plan& plan);
 Plan compile(std::string_view effect, uint32_t sink, const Program& source);
 
 // Layouts shared with particle_motion.hlsli. Grid targets have an explicit

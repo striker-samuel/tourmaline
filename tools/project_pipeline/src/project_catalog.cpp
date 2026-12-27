@@ -37,6 +37,7 @@
 #include <Engine/Asset/spriteset.h>
 #include <Engine/Asset/state_machine.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Particles/effect_plan.h>
 #include <Engine/Scene/skybox_asset.h>
 
 #include <artifact_cache/artifact_cache.h>
@@ -742,6 +743,20 @@ bool GenerateProjectCatalog(const Project& project,
                     err = "shape " + asset.path + ": " + why;
                     return false;
                 }
+            } else if (asset.kind == PlanAssetKind::ParticleEffect) {
+                if (!ensureAsset(asset.path, "particleeffect", pak.id, {}, out.effects))
+                    return false;
+                std::string text;
+                bool exists = false;
+                if (!ReadTextFile(
+                        (fs::path(project.root) / asset.path).generic_string(), exists, text) ||
+                    !exists) {
+                    err = "Particle effect read failed for '" + asset.path + "'";
+                    return false;
+                }
+                ::tour::motion::EffectPlan plan;
+                if (!::tour::motion::compileEffect(asset.path, text, plan, err))
+                    return false;
             } else if (asset.kind == PlanAssetKind::StateMachine ||
                        asset.kind == PlanAssetKind::NavMesh) {
                 const bool isState = asset.kind == PlanAssetKind::StateMachine;
@@ -896,6 +911,7 @@ bool GenerateProjectCatalog(const Project& project,
     std::sort(out.audiographs.begin(), out.audiographs.end(), byId);
     std::sort(out.spritesets.begin(), out.spritesets.end(), byId);
     std::sort(out.statemachines.begin(), out.statemachines.end(), byId);
+    std::sort(out.effects.begin(), out.effects.end(), byId);
     std::sort(out.navmeshes.begin(), out.navmeshes.end(), byId);
     std::sort(out.shapes.begin(), out.shapes.end(), byId);
     std::sort(out.skyboxes.begin(), out.skyboxes.end(), byId);
@@ -906,7 +922,7 @@ bool GenerateProjectCatalog(const Project& project,
     return true;
 }
 
-std::array<ProjectCatalog::Bucket, 12> ProjectCatalog::Buckets() const {
+std::array<ProjectCatalog::Bucket, 13> ProjectCatalog::Buckets() const {
     // Match ContentRegistry::RecordFingerprint (ascending kind, then id).
     return {{
         {kCatalogKindScene, "Scene", "scenes", "SCENE", scenes},
@@ -921,6 +937,7 @@ std::array<ProjectCatalog::Bucket, 12> ProjectCatalog::Buckets() const {
         {kCatalogKindAudioGraph, "AudioGraph", "audiographs", "AUDIOGRAPH", audiographs},
         {kCatalogKindStateMachine, "StateMachine", "statemachines", "STATEMACHINE", statemachines},
         {kCatalogKindNavMesh, "NavMesh", "navmeshes", "NAVMESH", navmeshes},
+        {kCatalogKindParticleEffect, "ParticleEffect", "effects", "PARTICLEEFFECT", effects},
     }};
 }
 
@@ -995,6 +1012,7 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
        << "// into a runtime AudioInstance handle).\n"
        << "struct SpriteSetKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct StateMachineKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
+       << "struct ParticleEffectKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct NavMeshKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "struct ShapeKey { Id id = 0; constexpr operator Id() const { return id; } };\n"
        << "// AUTHORED PROCEDURAL SKYBOXES (the 0xCxxx range - a .skybox:\n"
@@ -1070,6 +1088,7 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
     emitNamespace("audiographs", c.audiographs, "AudioGraphKey");
     emitNamespace("spritesets", c.spritesets, "SpriteSetKey");
     emitNamespace("statemachines", c.statemachines, "StateMachineKey");
+    emitNamespace("effects", c.effects, "ParticleEffectKey");
     emitNamespace("navmeshes", c.navmeshes, "NavMeshKey");
     emitNamespace("shapes", c.shapes, "ShapeKey");
     emitNamespace("skyboxes", c.skyboxes, "SkyboxKey");
@@ -1340,6 +1359,8 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
                 return "SpriteSetKey";
             if (kind == "statemachine")
                 return "StateMachineKey";
+            if (kind == "particleeffect")
+                return "ParticleEffectKey";
             if (kind == "navmesh")
                 return "NavMeshKey";
             if (kind == "shape")
@@ -1458,6 +1479,11 @@ std::string EmitProjectHeader(const ProjectCatalog& c,
        << "        { return k == project::AssetKind::StateMachine; }\n"
        << "};\n"
        << "template<>\n"
+       << "struct project_pipeline::query::AssetTraits<project::ParticleEffectKey> {\n"
+       << "    static constexpr bool Matches(project::AssetKind k)\n"
+       << "        { return k == project::AssetKind::ParticleEffect; }\n"
+       << "};\n"
+       << "template<>\n"
        << "struct project_pipeline::query::AssetTraits<project::NavMeshKey> {\n"
        << "    static constexpr bool Matches(project::AssetKind k)\n"
        << "        { return k == project::AssetKind::NavMesh; }\n"
@@ -1565,6 +1591,7 @@ std::string ComputeCatalogContentHash(const ProjectCatalog& c) {
     addBucket("audiograph", c.audiographs);
     addBucket("spriteset", c.spritesets);
     addBucket("statemachine", c.statemachines);
+    addBucket("particleeffect", c.effects);
     addBucket("navmesh", c.navmeshes);
     addBucket("shape", c.shapes);
     addBucket("skybox", c.skyboxes);

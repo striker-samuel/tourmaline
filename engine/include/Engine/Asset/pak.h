@@ -81,7 +81,7 @@ namespace tour {
 // bytes (the LZ4 wrapper included when compressed).
 //
 // VFS interop: PakBackend serves the VFS-addressable kinds (texture,
-// sound, shader, audiograph, spriteset, statemachine, navmesh, sdf,
+// sound, shader, audiograph, spriteset, statemachine, navmesh, particleeffect, sdf,
 // shape, anim) through the smvk::IVfsBackend interface (returns the
 // embedded .ktx2 / raw .wav / raw compiled-shader / authored-text bytes
 // for the original VFS path), so materials in one pak can reference
@@ -245,9 +245,10 @@ enum class PakAssetKind : uint32_t {
     AudioGraph = 101,
 
     // Animation and gameplay.
-    Anim = 120,         // VFS-addressable authored .anim clip (raw tourAnim text)
-    StateMachine = 121, // immutable authored gameplay transition graph
-    NavMesh = 122,      // immutable precomputed navigation triangles
+    Anim = 120,           // VFS-addressable authored .anim clip (raw tourAnim text)
+    StateMachine = 121,   // immutable authored gameplay transition graph
+    NavMesh = 122,        // immutable precomputed navigation triangles
+    ParticleEffect = 123, // compiled emitter programs, resources and parameters
 
     // Package metadata.
     // PLAN (SMP8, the cooked mesh-plan join): ONE blob per pak at the
@@ -314,6 +315,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Anim:
     case PakAssetKind::StateMachine:
     case PakAssetKind::NavMesh:
+    case PakAssetKind::ParticleEffect:
     case PakAssetKind::Plan:
     case PakAssetKind::Schema:
     case PakAssetKind::Identity:
@@ -356,6 +358,7 @@ inline constexpr PakAssetKind kPakVfsKinds[] = {PakAssetKind::Texture,
                                                 PakAssetKind::Skybox,
                                                 PakAssetKind::StateMachine,
                                                 PakAssetKind::NavMesh,
+                                                PakAssetKind::ParticleEffect,
                                                 PakAssetKind::Sdf,
                                                 PakAssetKind::Shape,
                                                 PakAssetKind::Anim};

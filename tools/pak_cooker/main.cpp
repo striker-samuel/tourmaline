@@ -92,7 +92,7 @@
 #include <Engine/Asset/level.h>
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/meshlet.h>
-#include <Engine/Asset/navmesh.h> // ParseAudioGraphText (the --content audiograph gate)
+#include <Engine/Asset/navmesh.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
 #include <Engine/Asset/spriteset.h>
@@ -103,6 +103,7 @@
 #include <Engine/GI/cubemap_volume.h>
 #include <Engine/GI/ddgi_page.h>
 #include <Engine/GI/lightmap.h>
+#include <Engine/Particles/effect_plan.h>
 #include <Engine/Renderer/cubemap.h>
 #include <Engine/Renderer/cubemap_placement.h>
 #include <Engine/Renderer/cubemap_prefilter.h>
@@ -2128,7 +2129,8 @@ int Run(const PakArgs& c) {
                         return 1;
                     }
                     std::string imErr;
-                    if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr, false, nullptr, ta.path)
+                    if (smvk::assets::ImportTextureAssetToCluster(
+                            *cluster, hp, nullptr, imErr, false, nullptr, ta.path)
                             .empty()) {
                         tool::err() << "Tour textureAsset import failed: '" << ta.path
                                     << "': " << imErr << "\n";
@@ -3413,6 +3415,20 @@ int Run(const PakArgs& c) {
             }
             if (!writer.AddBlob(tour::PakAssetKind::Shape, vfsPath, std::move(*bytes))) {
                 tool::err() << "Content-set shape AddBlob failed: " << vfsPath << std::endl;
+                return 1;
+            }
+            continue;
+        }
+        if (ext == ".tourfx") {
+            std::string reason;
+            std::vector<uint8_t> cooked;
+            const std::string text(bytes->begin(), bytes->end());
+            if (!tour::motion::cookEffect(vfsPath, text, cooked, reason)) {
+                tool::err() << "Particle effect invalid: " << reason << std::endl;
+                return 1;
+            }
+            if (!writer.AddBlob(tour::PakAssetKind::ParticleEffect, vfsPath, std::move(cooked))) {
+                tool::err() << "Particle effect AddBlob failed: " << vfsPath << std::endl;
                 return 1;
             }
             continue;

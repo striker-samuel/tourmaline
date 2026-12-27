@@ -272,10 +272,10 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
                         gpu.bursts.erase(old);
                     }
                     const tour::motion::Event event{1, id, gpu.generation, id, 0, gpu.generation};
-                    if (gpu.screen.request(
-                            event,
-                            1,
-                            std::make_shared<tour::motion::Binding>(tour::motion::fixture(plan))))
+                    if (gpu.screen.request(event,
+                                           1,
+                                           std::make_shared<tour::motion::Binding>(
+                                               tour::motion::builtInBinding(plan))))
                         gpu.screenSink = id;
                     else
                         lab.notice = gpu.screen.stats().warning;
@@ -286,7 +286,7 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
                 auto& burst = gpu.bursts[id];
                 if (burst.retune(plan, tint, 1, event))
                     continue;
-                auto binding = tour::motion::fixture(plan);
+                auto binding = tour::motion::builtInBinding(plan);
                 auto why = binding.validate();
                 if (!why.empty()) {
                     lab.notice = "Stale preview. " + why;

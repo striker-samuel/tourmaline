@@ -55,6 +55,16 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(entry.vfs_visible)
         self.assertEqual(pak.stored_payload(entry), data)
 
+    def test_particle_program_is_catalogued_and_readable(self):
+        data = b"FXP2"
+        pak = browser.parse_pak("fx.pak", pak_bytes([(123, "content/wall.tourfx", data)]))
+        self.assertTrue(pak.valid, pak.error)
+        entry, = pak.entries
+        self.assertEqual(entry.kind_name, "ParticleEffect")
+        self.assertEqual(browser.CATALOG_KIND_BY_NAME["particleeffect"], 123)
+        self.assertTrue(entry.vfs_visible)
+        self.assertEqual(pak.stored_payload(entry), data)
+
     def test_settings_metadata(self):
         ini = b"[gi.Static]\nsource=pages\n"
         pak = browser.parse_pak("defaults.pak", pak_bytes([(144, "settings.ini", ini)]))

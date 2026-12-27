@@ -6,20 +6,18 @@
 #include <locale>
 
 namespace tour::motion {
-namespace {
-bool valid(const std::string& type, const Attributes& a) {
-    if (type == kPainted || type == kHeightfield)
+bool validAttributes(const std::string& type, const Attributes& a) {
+    if (type == kPainted || type == kHeightfield || type == kPlacement || type == origin)
         return a.selector >= -1 && a.selector <= 16777215;
     if (type == kHeightFilter)
         return a.minY >= -1e6f && a.maxY <= 1e6f && a.minY <= a.maxY;
-    if (type == origin || type == kPlacement)
-        return true;
     return type == kEmitter && a.rate >= 0 && a.rate <= 500 && a.lifetime >= .1f &&
            a.lifetime <= 20 && a.speed >= 0 && a.speed <= 10 && a.radius >= 0 && a.radius <= 100 &&
            a.sizeStart >= .001f && a.sizeStart <= 5 && a.sizeEnd >= .001f && a.sizeEnd <= 8 &&
            glm::all(glm::greaterThanEqual(a.color, glm::vec3(0))) &&
            glm::all(glm::lessThanEqual(a.color, glm::vec3(1)));
 }
+namespace {
 bool wire(std::istringstream& row, Document& doc, uint32_t id) {
     int from = 0, to = 0;
     Link link{};
@@ -73,7 +71,7 @@ bool parseEffect(std::string_view key,
             std::string payload, type;
             Attributes attr;
             if (!std::getline(row, payload) || !ParseAttributes(payload, type, attr) ||
-                !valid(type, attr))
+                !validAttributes(type, attr))
                 return bad("invalid source type or attributes");
             g.topology.nodes.emplace(id, Graph::MakeNode(id, type));
             g.attrs.emplace(id, attr);

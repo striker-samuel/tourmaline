@@ -99,6 +99,8 @@ PlanAssetKind ClassifyAsset(const std::string& path, bool& known) {
         return PlanAssetKind::AudioGraph;
     if (ext == ".statemachine")
         return PlanAssetKind::StateMachine;
+    if (ext == ".tourfx")
+        return PlanAssetKind::ParticleEffect;
     if (ext == ".navmesh")
         return PlanAssetKind::NavMesh;
     if (ext == ".spriteset")
@@ -367,8 +369,9 @@ bool ResolveRecipe(const Project& project,
     const RecipePak* entryPak = nullptr;
     for (const RecipePak& pak : recipe.paks) {
         const auto inputs = SceneInputs(pak.scene, pak.worlds);
-        if (std::none_of(inputs.begin(), inputs.end(),
-                         [&](const auto& w) { return w.scene == recipe.entry; }))
+        if (std::none_of(inputs.begin(), inputs.end(), [&](const auto& w) {
+                return w.scene == recipe.entry;
+            }))
             continue;
         if (entryPak) {
             err = "the entry scene is claimed by both [pak " + entryPak->id + "] and [pak " +

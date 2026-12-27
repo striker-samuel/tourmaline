@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-#include <Engine/Particles/motion_asset.h>
+#include <Engine/Particles/effect_document.h>
+#include <Engine/Particles/effect_plan.h>
 #include <array>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -10,7 +11,108 @@ static void check(bool valid, const char* why) {
     if (!valid)
         throw std::runtime_error(why);
 }
+static void TestCookedEffect() {
+    EffectDocument doc;
+    auto& g = doc.graph;
+    g = tour::Graph::Default();
+    g.topology.nodes.at(1) = tour::Graph::MakeNode(1, origin);
+    g.attrs.at(2).rate = 24;
+    for (uint32_t sink = 3; sink <= 6; ++sink) {
+        g.topology.nodes[sink] = tour::Graph::MakeNode(sink, tour::kEmitter);
+        g.attrs[sink] = {};
+        if (sink == 6) {
+            g.attrs[sink].renderMode = tour::kMeshRender;
+            g.attrs[sink].meshId = 3;
+        } else
+            g.programs[sink] = Program::preset(Kernel(sink - 2));
+        check(g.Connect(1, sink) != 0, "source connection");
+    }
+    for (auto& [id, node] : g.topology.nodes)
+        doc.layout[id] = {float(id) * 80, 0};
+    std::string err;
+    std::vector<uint8_t> bytes, again;
+    auto text = serialize(doc);
+    check(cookEffect("mixed", text, bytes, err) && cookEffect("mixed", text, again, err) &&
+              again == bytes,
+          "stable cook");
+    EffectPlan fx;
+    check(decodeEffect(bytes, fx, err) && fx.sinks.size() == 5 && err.empty(), "mixed decode");
+    auto rev = fx.revision;
+    check(fx.sinks[1].binding->targets.size() == 256 &&
+              fx.sinks[2].binding->source.triangles.size() == 2 &&
+              fx.sinks[3].binding->shards.size() == 256,
+          "compiled data");
+    for (size_t n = 0; n < bytes.size(); n += 127)
+        check(!decodeEffect(std::span<const uint8_t>(bytes).first(n), fx, err) &&
+                  fx.revision == rev,
+              "truncated plan replaced active revision");
+    again[3] ^= 1;
+    check(!decodeEffect(again, fx, err), "wrong payload version");
+    bytes.push_back(4);
+    check(!decodeEffect(bytes, fx, err) && fx.sinks.size() == 5, "trailing bytes");
+    std::array<Override, 1> local{{{.sink = 2, .rate = 12.f}}};
+    auto first = bindEffect(fx, {0, 1, 1});
+    auto second = bindEffect(fx, {3, 2, 1}, {}, local);
+    auto torches = [&](glm::vec3 tint) {
+        check(first.rows.ok && second.rows.ok && first.rows.emitters.size() == 1 &&
+                  second.rows.emitters.size() == 1,
+              "torch instances");
+        auto a = first.rows.emitters.front(), b = second.rows.emitters.front();
+        check(a.life.z == 24 && b.life.z == 12 && a.position.y == 1 && b.position.x == 3 &&
+                  glm::vec3(a.color) == tint && a.color == b.color,
+              "two independent instances");
+    };
+    torches(g.attrs.at(2).color);
+    check(first.rows.meshEmitters.size() == 1 && first.rows.meshEmitters[0].life.w == 3 &&
+              first.bursts.size() == 3 && second.bursts.at(3) == first.bursts.at(3),
+          "shared geometry");
+    g.attrs.at(2).color = {.1f, .2f, .3f};
+    check(cookEffect("mixed", serialize(doc), bytes, err) && decodeEffect(bytes, fx, err) &&
+              fx.revision != rev,
+          "reload");
+    first = bindEffect(fx, {0, 1, 1});
+    second = bindEffect(fx, {3, 2, 1}, {}, local);
+    torches(g.attrs.at(2).color);
+    second = bindEffect(fx, {3, 2, 1});
+    check(second.rows.emitters.front().life.z == 24, "reverted rate");
+    local[0].sink = 3;
+    check(!bindEffect(fx, {}, {}, local).rows.ok, "wrong override type");
+    local[0] = {.sink = 3, .binding = first.bursts.at(4)};
+    check(!bindEffect(fx, {}, {}, local).rows.ok, "mismatched resource");
+    auto reduced = bindEffect(fx, {}, {}, {}, 2);
+    check(reduced.rows.ok && reduced.bursts.size() == 1 && reduced.bursts.contains(3) &&
+              !reduced.rows.warning.empty(),
+          "deterministic sink limit");
+    auto filter = g.AddFilter();
+    doc.layout[filter] = {0, 100};
+    g.attrs.at(filter).minY = 5;
+    g.topology.links.clear();
+    g.topology.nodes.at(1) = tour::Graph::MakeNode(1, tour::kHeightfield);
+    check(g.Connect(1, filter, "points") != 0, "height source");
+    for (uint32_t i = 2; i <= 6; ++i)
+        check(g.Connect(filter, i) != 0, "height sink");
+    check(cookEffect("heights", serialize(doc), bytes, err) && decodeEffect(bytes, fx, err),
+          "height cook");
+    check(!bindEffect(fx, {}).rows.ok, "missing world provider");
+    unsigned calls = 0;
+    auto filtered = bindEffect(
+        fx,
+        {},
+        [&](const std::string& kind, int selector, std::vector<tour::Point>& pts, std::string&) {
+            ++calls;
+            pts = {{{0, 1, 0}}, {{0, 5, 0}}};
+            return kind == tour::kHeightfield && selector == -1;
+        });
+    check(calls == 1 && filtered.rows.ok && filtered.rows.emitters.size() == 1 &&
+              filtered.rows.origins.at(4).position.y == 5,
+          "shared source and height gate");
+    g.programs.at(3).target = "absent";
+    check(!cookEffect("bad", serialize(doc), bytes, err) &&
+              err.find("bad sink 3") != std::string::npos,
+          "missing provider diagnostic");
+}
 int main() try {
+    TestCookedEffect();
     auto p = Program::preset(Kernel::Wall);
     auto wallPlan = compile("assembly", 2, p);
     check(wallPlan && wallPlan.kernel == Kernel::Wall, "wall compiler");
@@ -76,7 +178,7 @@ int main() try {
         }
         check(std::abs(area - 1) < 1e-8, "incomplete screen");
     }
-    auto quarters = fixture(fracture);
+    auto quarters = builtInBinding(fracture);
     check(quarters.validate().empty(), "fracture binding");
     quarters.shards[0].top.x = -.1f;
     check(!quarters.validate().empty(), "fracture uv");

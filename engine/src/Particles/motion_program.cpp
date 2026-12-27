@@ -48,6 +48,27 @@ const Schema* schemaOf(std::string_view type) {
 }
 } // namespace
 
+bool validPlan(const Plan& plan) {
+    const auto& p = plan.params;
+    if (!plan || !plan.sink || !p.count || p.count > maxSlots || !p.lifeTicks ||
+        p.lifeTicks > 600 * hz || plan.target.empty() ||
+        (plan.kernel == Kernel::Fracture) != plan.prototype.empty())
+        return false;
+    auto stages = chain(plan.kernel);
+    if (stages.empty())
+        return false;
+    uint64_t key = version;
+    for (auto op : stages) {
+        const auto& spec = ops[op];
+        if (spec.member) {
+            auto x = p.*(spec.member);
+            if (!(x >= spec.minimum && x <= spec.maximum))
+                return false;
+        }
+        key = key * 257 + op + 1;
+    }
+    return plan.key == key * 257 + sizeof(Identity);
+}
 bool Program::add(uint32_t id, std::string_view type, float value) {
     auto* spec = schemaOf(type);
     if (!spec || !id || graph.nodes.contains(id) || graph.nodes.size() >= 64)

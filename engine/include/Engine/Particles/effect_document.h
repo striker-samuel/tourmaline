@@ -11,6 +11,7 @@ struct EffectDocument {
 };
 // The editor and cooker accept the same grammar. Parsing into a temporary
 // keeps the last good revision intact if a hot reload is incomplete.
+bool validAttributes(const std::string& type, const Attributes& a);
 bool parseEffect(std::string_view key, std::string_view bytes, EffectDocument&, std::string& error);
 std::string serialize(const EffectDocument&);
 } // namespace tour::motion

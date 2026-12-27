@@ -205,6 +205,10 @@ bool CatalogKindFromString(const std::string& kind, uint8_t& out) {
         out = kCatalogKindStateMachine;
         return true;
     }
+    if (kind == "particleeffect") {
+        out = kCatalogKindParticleEffect;
+        return true;
+    }
     if (kind == "navmesh") {
         out = kCatalogKindNavMesh;
         return true;
@@ -238,6 +242,8 @@ const char* CatalogKindToString(uint8_t kind) {
         return "skybox";
     case kCatalogKindStateMachine:
         return "statemachine";
+    case kCatalogKindParticleEffect:
+        return "particleeffect";
     case kCatalogKindNavMesh:
         return "navmesh";
     case kCatalogKindShape:

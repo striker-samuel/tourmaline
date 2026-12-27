@@ -13,9 +13,9 @@ struct Counters {
 };
 struct Budget {
     uint32_t limit = maxSlots;
-    uint32_t legacy{}, reserved{};
+    uint32_t continuous{}, reserved{};
     uint32_t available() const {
-        return limit - std::min(uint64_t(limit), uint64_t(legacy) + reserved);
+        return limit - std::min(uint64_t(limit), uint64_t(continuous) + reserved);
     }
 };
 struct Sample {
@@ -32,7 +32,7 @@ struct Stats {
     std::string warning;
 };
 
-// A separately reserved burst per active owner/sink. No legacy row or
+// A separately reserved burst per active owner/sink. No continuous row or
 // compute work until the host explicitly installs a compiled binding.
 // Release with the graph and world budget alive, outside pass recording.
 class Burst {

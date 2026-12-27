@@ -216,7 +216,7 @@ bool Burst::create(smvk::ResourceManager& ctx,
             .module = g.ps, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
         g.raster.shaderCount = 2;
         // Logical bytes, before device allocator padding. Include the
-        // reusable mesh chain even though the legacy emitters stay idle.
+        // reusable mesh chain even though continuous emitters stay idle.
         report.bytes = capacity * (sizeof(MeshParticleGpu) + sizeof(Identity) + 8) + 8 +
                        sizeof(MeshParticleEmitterGpu) * flights + 4 * ((capacity + 31) / 32) +
                        sizeof(PlacementBinsGpu) + kPlacementIndirectStride * kMeshParticlesMaxBins +

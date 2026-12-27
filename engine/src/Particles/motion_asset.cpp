@@ -59,8 +59,8 @@ std::vector<Shard> fracture(uint32_t count, uint32_t seed) {
 std::string Binding::validate() const {
     if (!plan)
         return plan.error.empty() ? "invalid program" : plan.error;
-    if (!plan.params.count || plan.params.count > maxSlots || !plan.params.lifeTicks)
-        return "invalid emission bounds";
+    if (!validPlan(plan))
+        return "invalid motion parameters or kernel layout";
     if (plan.kernel == Kernel::Fracture) {
         if (shards.size() != plan.params.count || !std::isfinite(plan.params.strength) ||
             plan.params.strength < 0 || plan.params.strength > 100)
@@ -108,7 +108,7 @@ std::string Binding::validate() const {
         return "unsupported kernel";
     return {};
 }
-Binding fixture(const Plan& plan) {
+Binding builtInBinding(const Plan& plan) {
     Binding b;
     b.plan = plan;
     if (!plan)
