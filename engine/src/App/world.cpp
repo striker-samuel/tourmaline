@@ -3467,29 +3467,11 @@ void World::InvalidateStaticBvh() {
 }
 
 namespace {
-// World-space AABB of a mesh under `model` (8-corner transform so
-// rotation/scale stay conservative).
 ::tour::Aabb WorldAabbForMesh(const StaticMesh* mesh, const glm::mat4& model) {
-    ::tour::Aabb out = ::tour::Aabb::empty();
     if (!mesh)
-        return out;
-    const glm::vec3 localMin = mesh->geometry.aabbMin;
-    const glm::vec3 localMax = mesh->geometry.aabbMax;
-    const glm::vec3 corners[8] = {
-        {localMin.x, localMin.y, localMin.z},
-        {localMin.x, localMin.y, localMax.z},
-        {localMin.x, localMax.y, localMin.z},
-        {localMin.x, localMax.y, localMax.z},
-        {localMax.x, localMin.y, localMin.z},
-        {localMax.x, localMin.y, localMax.z},
-        {localMax.x, localMax.y, localMin.z},
-        {localMax.x, localMax.y, localMax.z},
-    };
-    for (const auto& c : corners) {
-        glm::vec4 wp4 = model * glm::vec4(c, 1.0f);
-        out.expand(glm::vec3(wp4));
-    }
-    return out;
+        return ::tour::Aabb::empty();
+    const auto& g = mesh->geometry;
+    return ::tour::Aabb{g.aabbMin, g.aabbMax}.transformed(model);
 }
 } // namespace
 

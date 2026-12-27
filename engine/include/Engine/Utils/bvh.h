@@ -50,17 +50,18 @@ struct Aabb {
         mx = maxVec(mx, b.mx);
     }
 
-    // Affine transform of an axis-aligned box, including rotation, shear
-    // and mirrored scale. Each column contributes its absolute half-extent.
+    // Affine boxes, including mirrored scales and shear. Each source axis
+    // contributes an independent interval per output component. Keep GLM's
+    // (X + Y) + (Z + translation) pairing so endpoints round like the
+    // transformed corners even at kilometre-scale world coordinates.
     Aabb transformed(const glm::mat4& model) const {
         if (mn.x > mx.x || mn.y > mx.y || mn.z > mx.z)
             return empty();
-        const glm::vec3 c(model * glm::vec4(centroid(), 1.f));
-        const auto half = (mx - mn) * .5f;
-        const auto extent = glm::abs(glm::vec3(model[0])) * half.x +
-                            glm::abs(glm::vec3(model[1])) * half.y +
-                            glm::abs(glm::vec3(model[2])) * half.z;
-        return {c - extent, c + extent};
+        const auto x0 = model[0] * mn.x, x1 = model[0] * mx.x;
+        const auto y0 = model[1] * mn.y, y1 = model[1] * mx.y;
+        const auto z0 = model[2] * mn.z, z1 = model[2] * mx.z;
+        return {glm::vec3((glm::min(x0, x1) + glm::min(y0, y1)) + (glm::min(z0, z1) + model[3])),
+                glm::vec3((glm::max(x0, x1) + glm::max(y0, y1)) + (glm::max(z0, z1) + model[3]))};
     }
 
     glm::vec3 centroid() const {

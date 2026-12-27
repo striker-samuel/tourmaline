@@ -70,6 +70,44 @@ bool WorldHasLightFrom(const tour::World& w, const tour::WorldPage* cluster) {
     return false;
 }
 
+void TestAffineBounds() {
+    const auto empty = tour::Aabb::empty().transformed(glm::mat4(1.f));
+    Check(empty.mn.x > empty.mx.x, "bounds.empty");
+    const tour::Aabb asymmetric{{-2.125f, -3.25f, -.0625f}, {1.5f, 4.f, 7.3125f}};
+    bool match = true;
+    // All signs of the 3x3 block, with shear, translations on both sides
+    // of the origin and a collapsed axis. Binary fractions keep the oracle
+    // independent of compiler multiply-add contraction.
+    for (unsigned mask = 0; mask < 512; ++mask) {
+        glm::mat4 model(1.f);
+        for (int j = 0; j < 9; ++j) {
+            float v = float(2 * j + 1) / 32.f;
+            model[j / 3][j % 3] = (mask & (1u << j)) ? -v : v;
+        }
+        if (mask % 5 == 0)
+            model[2] = glm::vec4(0.f);
+        model[3] = {15493.25f, -2798.5f, -19832.75f, 1.f};
+        auto reference = tour::Aabb::empty();
+        for (int i = 0; i < 8; ++i) {
+            const auto corner = glm::vec4(i & 1 ? asymmetric.mx.x : asymmetric.mn.x,
+                                          i & 2 ? asymmetric.mx.y : asymmetric.mn.y,
+                                          i & 4 ? asymmetric.mx.z : asymmetric.mn.z,
+                                          1.f);
+            reference.expand(glm::vec3(model * corner));
+        }
+        const auto box = asymmetric.transformed(model);
+        match &= reference.mn == box.mn && reference.mx == box.mx;
+    }
+    Check(match, "bounds.affine-mirrored-sheared-island");
+    // A centimetre-sized sliver well away from the origin. Computing a
+    // centre and adding the half-width loses an endpoint here.
+    const tour::Aabb thin{{0.f, 0.f, 0.f}, {.009f, 1.f, 2.f}};
+    glm::mat4 m(1.f);
+    m[3].x = 18000.f;
+    auto b = thin.transformed(m);
+    Check(b.mn.x == m[3].x && b.mx.x == m[3].x + thin.mx.x, "bounds.thin-at-18km");
+}
+
 void TestSelectionBounds() {
     auto page = std::make_unique<tour::WorldPage>(nullptr);
     tour::World world;
@@ -1831,6 +1869,7 @@ int main() {
     TestRenderPoseSnapshot();
     TestSingleClusterBulkResolve();
     TestSceneNodeBudget();
+    TestAffineBounds();
     TestSelectionBounds();
     TestUnloadAndDynamicCluster();
     TestDecalEntities();
