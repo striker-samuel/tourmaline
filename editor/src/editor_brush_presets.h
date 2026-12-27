@@ -9,6 +9,7 @@
 #include <Engine/WorldPartition/EcotopeTable.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -193,11 +194,16 @@ struct MaskProgram {
         }
         return true;
     }
-    PaletteWeights destination(const EcotopeMix& current, size_t count) const {
+    PaletteWeights destination(const EcotopeMix& current,
+                               size_t count,
+                               uint32_t candidates = UINT32_MAX) const {
         auto result = selected;
         palette(current, result);
         float sum = 0;
-        for (size_t i = 0; i < result.w.size(); ++i) {
+        // Visit in ordinal order so total-weight validation is identical
+        // for sparse built-ins and arbitrary project operations.
+        for (; candidates; candidates &= candidates - 1) {
+            const auto i = size_t(std::countr_zero(candidates));
             const float w = result.w[i];
             sum += w;
             if (!(w >= 0 && sum <= 255.001f) || (w && i >= count)) {

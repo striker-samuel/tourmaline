@@ -1229,6 +1229,50 @@ void indexedPaint(const fs::path& dir) {
     d.stroke(p, sampled);
     d.finish();
     check(d.painted(p) == mix && !d.dirtyCount(), "invalid operation result never enters table");
+    // A wide project operation may emit any row. Its candidate set must
+    // not be constrained by the input brush or the current painted pixel.
+    const auto custom = [](const EcotopeMix&, EcotopeTable::Weights& target) noexcept {
+        target = {};
+        target.w[31] = 123.f;
+    };
+    check(editor::brush::PaletteMasks().Register(
+              "test.row31", "High ordinal", custom, tour::brush::Evaluation::Parallel),
+          "parallel project callback can choose any valid row");
+    sampled.radius = 35.f;
+    sampled.channels.useRows(0);
+    sampled.channels.ecotopeOp = "test.row31";
+    d.stroke(p, sampled);
+    d.finish();
+    check(!d.dirtyCount(), "out of range ordinal rejected even in a row batch");
+    const auto originalRows = d.ecotopes.rows;
+    while (d.ecotopes.rows.size() < EcotopeTable::Capacity) {
+        const auto label = "Row " + std::to_string(d.ecotopes.rows.size());
+        d.ecotopes.rows.emplace_back(label, 0, 0);
+    }
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{31, 0, 0, 0}, {123, 0, 0, 0}},
+          "project operation may introduce the last palette ordinal");
+    sampled.channels.useSample(four);
+    sampled.channels.ecotopeOp = "underpaint";
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{31, 0, 0, 0}, {123, 0, 0, 0}},
+          "a four-row brush plus row 31 cannot fit and must keep the original");
+    sampled.channels.useRows(31);
+    d.stroke(p, sampled);
+    d.finish();
+    check(d.painted(p) == EcotopeMix{{31, 0, 0, 0}, {255, 0, 0, 0}},
+          "sparse underpaint tops up the highest row");
+    sampled.channels.ecotopeOp = "remove";
+    d.stroke(p, sampled);
+    d.finish();
+    check(!d.painted(p).Total(), "sparse removal accepts the highest row");
+    d.undo();
+    d.undo();
+    d.undo();
+    d.ecotopes.rows = originalRows;
+    check(d.painted(p) == mix && !d.dirtyCount(), "wide operation undo restores source");
     Brush scalar;
     scalar.radius = 8;
     scalar.flow = scalar.hardness = 1;

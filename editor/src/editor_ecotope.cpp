@@ -924,16 +924,24 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
     const auto rowCount = ecotopes.rows.size();
     const bool fixedBlend = c.ecotope > 0 && c.ecotopeOp == "blend" &&
                             program.destination({}, rowCount).w == program.selected.w;
+    const bool sparse = c.ecotopeOp == "underpaint" || c.ecotopeOp == "remove";
     auto mixRows = [&](const EcotopeMix& prior, float amount) {
         if (fixedBlend)
             return blend.apply(prior, amount);
-        // Underpaint, removal and project operations depend on the result
-        // of the previous dab, including the four-slot weight quantization.
-        auto goal = program.destination(prior, rowCount);
-        for (auto& weight : goal.w)
-            weight *= amount;
+        // Underpaint and removal only use rows in the selected or painted
+        // mix. A project callback can also write an unrelated palette row.
+        uint32_t candidates = UINT32_MAX;
+        if (sparse) {
+            candidates = blend.selected;
+            for (unsigned k = 0; k < 4; ++k)
+                if (prior.weight[k])
+                    candidates |= 1u << prior.index[k];
+        }
+        auto goal = program.destination(prior, rowCount, candidates);
+        for (auto bits = candidates; bits; bits &= bits - 1)
+            goal.w[std::countr_zero(bits)] *= amount;
         goal.Add(prior, 1 - amount);
-        return goal.Pack();
+        return goal.PackRows(candidates);
     };
     const bool setDensity = c.densityOp == "set", setCoverage = c.coverageOp == "set";
     // Restrict row buffers to tiles intersecting the swept area. A long
