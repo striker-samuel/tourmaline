@@ -425,7 +425,7 @@ def check_scatter_pin(client, expect, scene, x, z, wiring):
           [(r["node"], r["value"]) for r in rows], flush=True)
 
 
-def check_sculpt_session(expect, scene, recovery):
+def check_sculpt_session(expect, scene, recovery_root, name):
     # Same 64 overlapping-dab gestures as the ImGui World Map session.
     brush = f"brush {scene}"
     expect("state", tool="sculpt", heights=0)
@@ -445,6 +445,7 @@ def check_sculpt_session(expect, scene, recovery):
         assert totals[-1] > totals[-2], stamp
     assert totals[-1] == 261882, totals
     # Check the on-disk recovery stream, not just the live sample count.
+    recovery, = [f for f in recovery_root.glob("*/*.tour") if f.name == name]
     def records():
         return [line for line in recovery.read_bytes().splitlines()
                 if line.startswith(b"terrainHeight ")]
@@ -499,6 +500,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
     assert client.request("v2 wire 1 1 3 density clear") == "v2 error denied"
     client.authenticate(token)
     scene = expect("state")["scene"]
+    if args.check_reopen:
+        assert client.request(f"v2 clear {int(scene)-1}") == "v2 error stale_scene"
     assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
     assert client.request(f"v2 pin {int(scene)+1} clear") == "v2 error stale_scene"
     if args.present:
@@ -939,7 +942,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             assert int(expect(f"paint {scene} {stroke} {coords}")["heights"]) > 0
             expect(f"undo {scene} tour", heights=0)
         if args.sculpt_session:
-            check_sculpt_session(expect, scene, Path(prefs) / "autosave" / args.scene.name)
+            check_sculpt_session(expect, scene, Path(prefs) / "autosave", args.scene.name)
         expect(f"tool {scene} select")
         expect(f"tool {scene} scatter")
         brush = f"brush {scene}"
@@ -1924,6 +1927,13 @@ def run(args, prefs):
                TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
+    if args.check_reopen:
+        # Use the open-dialog dispatch before the first pointer edit. A
+        # reload must release the previous world's resources before import.
+        env["TOURMALINE_EDITOR_OPEN_AT"] = ";".join(
+            f"{frame}:{args.scene.resolve()}" for frame in (24, 48))
+        env.pop("TOURMALINE_EDITOR_OPEN_AT2", None)
+        env["TOURMALINE_STRICT"] = "1"
     if args.profile and env.get("TOURMALINE_EDITOR_BRUSH_TRACE") != "2":
         env["TOURMALINE_EDITOR_BRUSH_TRACE"] = "1"
     if args.check_pixels:
@@ -1952,6 +1962,11 @@ def run(args, prefs):
             port, = re.findall(r"TOURMALINE_EDITOR_TCP v1 127\.0\.0\.1 (\d+)", text)
             counts = dict(re.findall(r"tool=(\w+) cycle=0 before=0 after=(\d+) restored=0 ok", text))
             assert len(counts) == 3, counts
+            if args.check_reopen:
+                opens = text.count("[Editor] Tour opened: " + str(args.scene.resolve()))
+                slots = re.findall(r"\[Editor\] Texture slots: (\d+) registered", text)
+                assert opens == 3 and len(slots) == 3 and len(set(slots)) == 1, (opens, slots)
+                print("Scene loads", opens, "streamed textures per load", slots[0])
             contacts = {tool: (x, z, value) for tool, x, z, value in re.findall(
                 r"\[BrushContact\] (\w+) (\S+) (\S+) (\S+)", text)}
             assert contacts.keys() == {"sculpt", "scatter", "channels"}, contacts
@@ -2048,6 +2063,8 @@ if __name__ == "__main__":
                         help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
+    parser.add_argument("--check-reopen", action="store_true",
+                        help="reload the same .tour twice in strict mode before pointer edits")
     parser.add_argument("--sculpt-session", action="store_true",
                         help="stack and undo 64 Highlands sculpt strokes and verify recovery files")
     parser.add_argument("--paint-session", action="store_true",
@@ -2067,6 +2084,9 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.check_reopen and (options.scene.suffix.lower() != ".tour" or
+                                 ";" in str(options.scene.resolve())):
+        parser.error("--check-reopen needs a .tour path without semicolons")
     if options.sculpt_session and (not options.paint or options.paint[:2] != [-415, -8801]):
         parser.error("--sculpt-session requires the Highlands --paint start at -415 -8801")
     if options.paint_session:

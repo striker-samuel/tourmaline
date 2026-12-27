@@ -136,7 +136,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
         const std::vector<EditorCam> parentCameras = m_fullPrefabParentCameras;
         const std::vector<uint32_t> parentSelection = m_fullPrefabParentSelection;
         const uint32_t parentSelected = m_fullPrefabParentSelected;
-        if (!OpenTourFile(snapshot)) {
+        if (!OpenTourFile(snapshot, TourOpen::Snapshot)) {
             Log("Prefab: could not restore parent snapshot: " + snapshot);
             return;
         }
@@ -204,7 +204,7 @@ void EditorApp::ProcessFullPrefabNavigation() {
         Log("Prefab: failed to open source; recovering parent snapshot.");
         // Do not silently discard the parent snapshot when recovery
         // fails: keep the file for manual recovery and report its path.
-        if (!OpenTourFile(tmp.generic_string())) {
+        if (!OpenTourFile(tmp.generic_string(), TourOpen::Snapshot)) {
             Log("Prefab: parent recovery failed; snapshot retained: " + tmp.generic_string());
             return;
         }

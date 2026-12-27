@@ -166,8 +166,9 @@ bool EditorApp::OpenAnySceneFile(const std::string& path) {
     // (LoadGltfIntoWorld -> ApplySceneReferences -> mesh uploads), which
     // needs the booted context (a pre-boot run built a ctx-null cluster,
     // took the GPU-less import branch and crashed vmaVirtualAllocate on
-    // the never-allocated static heap).
-    if (!m_context) {
+    // the never-allocated static heap). A live scene switch also waits
+    // until the next boundary so no recording can retain the old images.
+    if (!m_context || (!m_worldBoundary && (m_world || m_wysiwyg || m_frameCounter))) {
         m_pendingGltf = path;
         return true;
     }
@@ -348,7 +349,8 @@ bool EditorApp::Initialize() {
             .string();
     imguiDesc.fontPath = editorFontPath.c_str();
     imguiDesc.fontBaseSize = 16.0f;
-    imguiDesc.enableViewports = true; // editor only: detached SDL3/Vulkan tool windows
+    // A hidden replay must keep modal dialogs inside its offscreen host.
+    imguiDesc.enableViewports = !benchHidden_;
     if (!m_imgui->Init(*m_context, *m_swapchain, window, imguiDesc)) {
         std::cerr << "[Editor] ImGui init failed, continuing without UI\n";
         m_imgui.reset();
@@ -456,7 +458,7 @@ void EditorApp::Shutdown() {
     // behind.
     const bool preserveScratch = !m_startupTempTour.empty() && TourTarget() == m_startupTempTour &&
                                  m_tourDirty && !m_discardOnExit;
-    if (!m_discardOnExit && m_world && !TourTarget().empty())
+    if (!m_discardOnExit && m_world && m_tourDirty && !TourTarget().empty())
         SaveTour();
     // An untouched startup scratch is disposable. If it contains unsaved
     // edits and was not saved into the project, retain the flushed file
@@ -481,6 +483,7 @@ void EditorApp::Shutdown() {
     // The secondary .tour world and its renderer share the RHI:
     // tear them down before device resources and ImGui are destroyed.
     ClosePrefabWorld();
+    StopWysiwyg();
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
     DropLegacyStageTexture();
@@ -701,10 +704,11 @@ void EditorApp::CloseScene() {
     RestorePrefabPreview();
     // Commit the live scene BEFORE clearing its world. Previously this
     // save ran after m_world.reset(), making SaveTourTo a no-op.
-    if (!TourTarget().empty())
+    if (m_tourDirty && !TourTarget().empty())
         SaveTour();
     m_bakeGiCookGuid.clear();
     m_bakeCubemapGuid.clear();
+    m_recoverRequested = m_recoverArmed = false;
     ++m_tcpScene;
     m_world.reset();
     m_workspace = Workspace::Assets;
@@ -784,7 +788,9 @@ void EditorApp::CloseScene() {
     Log("Scene closed.");
 }
 
-bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& tourOverride) {
+bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
+                                  const std::string& tourOverride,
+                                  tour::Doc* definition) {
     StopGamePlay(); // all load funnels invalidate active gameplay
     // Empty path = sourceless tour (DEPRECATED source mechanism): no
     // source to import — an empty world whose geometry comes entirely
@@ -827,6 +833,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // system — per source, nested included); the editor never holds the
     // parsed model, its CPU geometry rides the clusters' retained uploads
     // and its image rows the importer records (m_importImages).
+    if (m_worldBoundary)
+        StopWysiwyg();
     WaitForDeviceIdle();
     // Fresh streamer per load: entries view the old cluster's stashed
     // payload bytes, so drop them before the world (and its clusters)
@@ -868,8 +876,14 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // the prefab boundary applies unsaved source poses to the new world.
     RestorePrefabPreview();
     RestoreIsolation(); // node ids and saved flags belong to the old scene
+    m_recoverRequested = m_recoverArmed = false;
+    m_tourDirty = false;
     ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
+    // Destruction queues the old images and geometry ranges for later
+    // frames. A full replacement must be able to reuse them immediately.
+    if (m_worldBoundary)
+        WaitIdleAndCollectRetiredResources();
     m_workspace = Workspace::World;
     // Asset-only sessions skip the static geometry heap. Allocate it
     // before any scene or prefab import can reach WorldPage::UploadMesh.
@@ -901,7 +915,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_refResolved.clear();
     std::string rootSource; // bound source ("" = sourceless scene)
     {
-        tour::Doc refDoc;
+        tour::Doc localDoc;
+        auto& refDoc = definition ? *definition : localDoc;
         std::string refErr;
         std::vector<std::string> refWarns;
         // The tour FILE (never the autosave): recovery from an autosave
@@ -915,8 +930,8 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
         if (tourOverride.empty())
             masterTour.replace_extension(".tour");
         const std::string latestTour = masterTour.string();
-        const bool haveDoc =
-            !latestTour.empty() && tour::LoadTour(latestTour, refDoc, refErr, &refWarns);
+        const bool haveDoc = definition || (!latestTour.empty() &&
+                                            tour::LoadTour(latestTour, refDoc, refErr, &refWarns));
         if (haveDoc)
             for (auto& w : refWarns)
                 Log(w);
@@ -1129,7 +1144,11 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     // Node indexing died with the kept glTF (picking resolves through the
     // world's asset registry + retained uploads); the tour replays next.
     Log("Loading tour...");
-    if (!tourOverride.empty() && directOpen) {
+    if (definition) {
+        m_tourPath = tourOverride;
+        if (!ReplayTourDoc(*definition, m_gltfPath))
+            return false;
+    } else if (!tourOverride.empty()) {
         // Temp-doc reload (reference Reload): the snapshot — not the
         // on-disk file — is the document. No autosave offer either:
         // the temp already IS the latest working state.
@@ -1145,10 +1164,6 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
             LoadTour();
             CheckAutosaveOffer();
         }
-    } else if (!tourOverride.empty()) {
-        // Opened definition tour: OpenTourFile replays its own doc
-        // right after this build — nothing loads here (a second load
-        // would double-apply the commands).
     } else {
         LoadTour(); // replays <stem>.tour into the undo stack when present
         // Auto-seed the exportSettings singleton (idempotent; a replayed

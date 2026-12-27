@@ -464,7 +464,9 @@ class EditorApp : public tour::App {
     void UploadMaterials(uint32_t flight);
 
     // ---- scene ----
-    bool LoadGltfIntoWorld(const std::string& path, const std::string& tourOverride = {});
+    bool LoadGltfIntoWorld(const std::string& path,
+                           const std::string& tourOverride = {},
+                           tour::Doc* definition = nullptr);
     // Baked-atlas probe for the open SOURCE scene (SceneIdForHost stem,
     // project content first / bundled content second): the F8 baked view
     // on a definition with a lightmap bake.
@@ -1273,7 +1275,7 @@ class EditorApp : public tour::App {
     bool SaveTourIncremental(); // Maya-style <stem>.NNNN.tour, becomes target
     bool LoadTour();            // replay file into the stack (undoable)
     // Per-edit autosave: the working state lands in
-    // %APPDATA%/tourmalineEditor/autosave/<stem>.tour — the project's
+    // %APPDATA%/tourmalineEditor/autosave/<path-key>/<stem>.tour — the project's
     // .tour is only written by explicit saves (save/save-as/incremental)
     // and scene close. Recovery from an autosave is NEVER silent: a
     // newer (or orphan) autosave arms the recovery dialog instead
@@ -1281,18 +1283,18 @@ class EditorApp : public tour::App {
     std::string AutosavePath() const;
     bool AutosaveTour();
     void ClearAutosave(); // drop the autosave (after an explicit save)
-    std::string LatestTourPath(const std::string& tourPath) const;
+    void ProcessAutosaveRecovery();
     void CheckAutosaveOffer();
     void DrawRecoverDialog(); // "recover the autosave?" modal
-    bool m_showRecoverDialog = false;
+    bool m_recoverRequested = false;
     bool m_recoverArmed = false;   // modal open (armed by the offer check)
     std::string m_recoverAutosave; // autosave offered for recovery
     std::string m_recoverTour;     // tour file it would replace
     std::string m_recoverStamp;    // autosave timestamp (display)
-    // Open an arbitrary .tour file (File menu): loads its source scene
-    // when it differs, replays the commands into a fresh stack, adopts
-    // the cook block. The opened file becomes the save target.
-    bool OpenTourFile(const std::string& path);
+    // Rebuild the world from one parsed definition. Only an ordinary open
+    // checks for a newer recovery file. Private snapshots never prompt.
+    enum class TourOpen { Document, Snapshot, Recovery };
+    bool OpenTourFile(const std::string& path, TourOpen intent = TourOpen::Document);
     // Close the current scene (reset to empty state), saving prefs.
     void CloseScene();
     // Editor preferences: Documents/tourmalineEditor/editor.prefs
@@ -2554,7 +2556,8 @@ class EditorApp : public tour::App {
     // fingerprinting (equal to m_gltfPath for local files).
     std::string m_gltfPath;
     std::string m_gltfHostPath;
-    std::string m_pendingGltf; // --gltf path queued before Initialize
+    std::string m_pendingGltf; // CLI or UI open queued for a safe scene boundary
+    bool m_worldBoundary = false;
     std::string m_prefsPath;   // Documents/tourmalineEditor/editor.prefs
     std::string m_dockIniPath; // Layout persistence, separate from .tour
     ImGuiID m_labelFontId = 0;

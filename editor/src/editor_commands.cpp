@@ -10,6 +10,7 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
+#include "editor_recovery.h"
 #include "editor_transform_trs.h"
 #include <Engine/Utils/parallel.h>
 #include <charconv>
@@ -2125,29 +2126,31 @@ const ::tour::SceneExportSettings& EditorApp::ExportCfg() const {
     return it ? it->settings : kDefaults;
 }
 
+static EditCmd ExportSettingsCommand(uint32_t parent) {
+    EditCmd c{};
+    c.verb = EditVerb::CreateExportSettings;
+    c.node = UINT32_MAX;
+    c.node2 = parent;
+    c.afterText = "ExportSettings";
+    return c;
+}
+
 void EditorApp::EnsureExportSettingsNode() {
-    // WorldSettings scaffold: every open scene carries exactly one
-    // exportSettings node. Joined as a plain (undoable) create so the
-    // save emits it like any created node; the singleton rule guards
-    // duplicates.
-    if (!m_world)
+    if (!m_world || FindExportSettingsNode() != UINT32_MAX)
         return;
-    if (FindExportSettingsNode() != UINT32_MAX)
-        return;
-    DraftCreateExportSettings();
+    // A missing default belongs in history so it remains undoable and will
+    // be serialized on save. Loading is not a user edit. Do() would overwrite
+    // a newer recovery file before the user even sees the offer.
+    auto c = ExportSettingsCommand(DefaultCreateParent());
+    ExecCmd(c, true);
+    if (c.node != UINT32_MAX)
+        AppendHistory(std::move(c));
 }
 
 void EditorApp::DraftCreateExportSettings() {
-    if (!m_world) {
-        Log("Create exportSettings: no scene open.");
+    if (!m_world || FindExportSettingsNode() != UINT32_MAX)
         return;
-    }
-    EditCmd c{};
-    c.verb = EditVerb::CreateExportSettings;
-    c.node = UINT32_MAX; // assigned at forward execution
-    c.node2 = DefaultCreateParent();
-    c.afterText = "ExportSettings";
-    Do(c);
+    Do(ExportSettingsCommand(DefaultCreateParent()));
 }
 
 void EditorApp::ExecCreateExportSettings(EditCmd& c) {
@@ -5207,29 +5210,38 @@ static std::string FileStamp(const std::string& path) {
 // dialog instead of loading anything silently. NORMAL loads never
 // touch the autosave content.
 void EditorApp::CheckAutosaveOffer() {
-    m_showRecoverDialog = false;
+    m_recoverRequested = m_recoverArmed = false;
     m_recoverAutosave.clear();
     m_recoverTour.clear();
     m_recoverStamp.clear();
     if (!m_world)
         return;
-    const std::string tour = TourPath();
-    if (tour.empty())
+    const auto tour = TourTarget();
+    const auto slot = AutosavePath();
+    if (!recovery::Newer(slot, tour))
         return;
-    if (LatestTourPath(tour) == tour)
-        return; // no newer autosave: nothing to offer
-    m_showRecoverDialog = true;
-    m_recoverAutosave = AutosavePath();
+    m_recoverArmed = true;
+    m_recoverAutosave = slot;
     m_recoverTour = tour;
     m_recoverStamp = FileStamp(m_recoverAutosave);
     Log("Autosave found (" + m_recoverStamp + ") — newer than " + tour + ".");
 }
 
-// Per-edit persistence target: the full tour state lands in an autosave
-// file under %APPDATA% (never the project's .tour — explicit saves,
-// save-as, incremental saves and scene close are the only writers of
-// that; see AutosaveTour vs SaveTour). Crash recovery: LoadTour prefers
-// the autosave when it is newer than the target file.
+// Run before the next frame, after all UI callers have released references
+// to the old world. Never let a queued click replace a different document.
+void EditorApp::ProcessAutosaveRecovery() {
+    m_recoverRequested = false;
+    const std::string target = m_recoverTour;
+    if (!m_world || target != TourTarget() || m_recoverAutosave != AutosavePath() ||
+        !recovery::Newer(m_recoverAutosave, target) || !OpenTourFile(target, TourOpen::Recovery)) {
+        Log("Recovery failed. The autosave remains at " + m_recoverAutosave);
+        return;
+    }
+    m_tourDirty = true;
+    Log("Recovered edits for " + target + ". Save to commit them to the project.");
+}
+
+// Reading or clearing a recovery slot must not create directories.
 std::string EditorApp::AutosavePath() const {
     const std::string target = TourTarget();
     if (target.empty())
@@ -5248,13 +5260,7 @@ std::string EditorApp::AutosavePath() const {
         dir = fs::path(appData) / "tourmalineEditor" / "autosave";
     else
         return {};
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec)
-        return {};
-    // Stem carries the scene identity (a per-scene autosave slot).
-    std::string stem = fs::path(target).stem().string();
-    return (dir / (stem + ".tour")).generic_string();
+    return recovery::Slot(dir, target).generic_string();
 }
 
 // Invalidate the interactive DDGI bake for a command's dirty world region.
@@ -5436,9 +5442,6 @@ bool EditorApp::AutosaveTour() {
     brush_trace::Span trace(&brush_trace::Sample::save);
     const bool bakeHandled = m_ddgiBakeEditHandled;
     m_ddgiBakeEditHandled = false;
-    const std::string path = AutosavePath();
-    if (path.empty())
-        return false;
     // The working doc moved ahead of the last explicit save (every
     // AutosaveTour call site mutates tour state): mark dirty for the
     // window-title star. Explicit saves clear it (SaveTourTo below).
@@ -5453,10 +5456,12 @@ bool EditorApp::AutosaveTour() {
     // has closed successfully. A sibling directory preserves the scene
     // name in the header and keeps the rename on the same filesystem.
     namespace fs = std::filesystem;
-    const fs::path target(path);
+    const fs::path target(AutosavePath());
+    if (target.empty())
+        return false;
     const auto pending = target.parent_path() / (".pending-" + tour::GenerateUuid());
     std::error_code ec;
-    if (!fs::create_directory(pending, ec)) {
+    if (!fs::create_directories(pending, ec)) {
         Log("Cannot stage recovery file: " + ec.message());
         return false;
     }
@@ -5471,28 +5476,6 @@ bool EditorApp::AutosaveTour() {
         fs::remove(staged, ignored);
     fs::remove(pending, ignored);
     return saved && !ec;
-}
-
-std::string EditorApp::LatestTourPath(const std::string& tourPath) const {
-    if (tourPath.empty())
-        return {};
-    const std::string as = AutosavePath();
-    if (as.empty())
-        return tourPath;
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const bool asExists = fs::exists(fs::path(as), ec);
-    if (!asExists)
-        return tourPath;
-    if (!fs::exists(fs::path(tourPath), ec))
-        return as; // never explicitly saved: the autosave is the doc
-    const auto tAs = fs::last_write_time(fs::path(as), ec);
-    if (ec)
-        return tourPath;
-    const auto tTour = fs::last_write_time(fs::path(tourPath), ec);
-    if (ec)
-        return tourPath;
-    return (tAs > tTour) ? as : tourPath;
 }
 
 bool EditorApp::SaveTourIncremental() {
@@ -7495,48 +7478,40 @@ std::string EditorApp::ResolveTourSource(const std::string& tourPath,
     return source; // let the loader report the failure
 }
 
-bool EditorApp::OpenTourFile(const std::string& path) {
+bool EditorApp::OpenTourFile(const std::string& path, TourOpen intent) {
     tour::Doc doc;
     std::string err;
     std::vector<std::string> warns;
-    if (!tour::LoadTour(path, doc, err, &warns)) {
+    const auto& input = intent == TourOpen::Recovery ? m_recoverAutosave : path;
+    if (!tour::LoadTour(input, doc, err, &warns)) {
         Log("tour open failed: " + err);
         return false;
     }
-    for (auto& w : warns)
+    for (const auto& w : warns)
         Log(w);
-    // The tour names its source: load it when it differs from (or when
-    // nothing is open). Replay lands on the fresh import underneath.
-    if (!doc.source.empty()) {
-        const std::string src = ResolveTourSource(path, doc.source);
-        if (!src.empty() && src != m_gltfPath) {
-            // Source scenes only (paks are refused — they run in the App).
-            if (HasPakExtension(src)) {
-                Log("tour open: source '" + src +
-                    "' is a cooked pak — open the source scene instead.");
-                return false;
-            }
-            if (!LoadGltfIntoWorld(src)) {
-                Log("tour open: failed to load source '" + src + "'");
-                return false;
-            }
-        } else if (!m_world) {
-            Log("tour open: no scene open and no loadable source.");
-            return false;
-        }
-    } else {
-        // Definition tour (the scene's glTF rides as root reference
-        // #0): ALWAYS rebuild the world from the document — the bind
-        // and the replay below need the fresh deterministic ids, never
-        // whatever scene happens to be open.
-        if (!LoadGltfIntoWorld({}, path)) {
-            Log("tour open: failed to build the scene from the definition.");
-            return false;
-        }
-    }
-    m_tourPath = path; // the opened file becomes the save target
-    if (!ReplayTourDoc(doc, doc.source.empty() ? m_gltfPath : doc.source))
+    // A best-effort parse may skip commands. Do not let a partial recovery
+    // become the new document or replace the last complete autosave.
+    if (intent == TourOpen::Recovery &&
+        (!warns.empty() ||
+         std::none_of(doc.fileInfo.begin(), doc.fileInfo.end(), [](const auto& entry) {
+             return entry.first == "application" && entry.second == "tourmaline-tour";
+         }))) {
+        Log("Recovery canceled. The autosave is incomplete or contains unsupported records.");
         return false;
+    }
+    const auto src = ResolveTourSource(path, doc.source);
+    if (!src.empty() && HasPakExtension(src)) {
+        Log("tour open: source '" + src + "' is a cooked pak. Open the source scene instead.");
+        return false;
+    }
+    // Always rebuild with the exact document we just parsed. Recovery reads
+    // from a separate slot but resolves and saves relative to the original.
+    if (!LoadGltfIntoWorld(src, path, &doc)) {
+        Log("tour open: failed to build the scene from the definition.");
+        return false;
+    }
+    if (intent == TourOpen::Document)
+        CheckAutosaveOffer();
     Log("Tour opened: " + path);
     return true;
 }

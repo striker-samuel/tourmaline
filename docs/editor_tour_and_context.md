@@ -436,7 +436,7 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
    │  m_importImages (importer data records), m_clusterBase (world<->cluster
    │  translation), m_deletedNodes, m_disabledRefRoots
    ├─ Document: m_history/m_historyCursor (cap 300), m_orphanTourCmds, m_tourPath/Dirty,
-   │  autosave (%APPDATA%/tourmalineEditor/autosave/<stem>.tour) + recovery dialog
+   │  autosave (%APPDATA%/tourmalineEditor/autosave/<path-key>/<stem>.tour) + recovery dialog
    ├─ View: m_editorCams (Persp/Top/Side), m_viewports[4] (cam+ViewMode+rect+frame slice),
    │  SecondView inset, per-(flight,viewport) frame ring
    ├─ Interaction: EditorMode LAYOUT/LIGHTING/TEST/PROFILE (modal_bindings.h registry),
@@ -488,7 +488,18 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   `ClearHistory`. Inspector/gizmo drags coalesce via `PendingCmd` (`TrackDrag/FinishDrag`).
 * `SaveTour[To|Incremental]` (explicit save / `<stem>.NNNN.tour`), `LoadTour`
   (replay into stack, undoable), `AutosaveTour` on every mutating path,
-  `LatestTourPath` + `CheckAutosaveOffer`/`DrawRecoverDialog` (never silent).
+  `CheckAutosaveOffer` and `DrawRecoverDialog` offer the newer recovery copy on
+  direct source and .tour opens. The slot is keyed by the normalized absolute
+  save target, including the project directory. Pre-existing unkeyed files
+  directly under `autosave/` stay untouched. Check these manually before
+  moving a scene or restoring an older session.
+* **Recover autosave** rebuilds the scene from that document at the next
+  frame boundary. It retains the recovery file and marks the original target
+  dirty. Save commits the restored edits to the project. **Keep tour file**
+  and closing the dialog keep the current scene and recovery file. Closing
+  an unchanged scene leaves both alone. A later edit replaces the recovery
+  file, and saving the scene clears it. A private profile uses
+  `TOURMALINE_EDITOR_PREFS_DIR/autosave` with the same layout.
 * `CmdToTour` drops editor-created deletes via creates' live-state emission;
   cluster-backed deletes persist as `Verb::Delete` (+ preceding `uuid` lines).
 

@@ -2917,11 +2917,6 @@ void EditorApp::DrawMenuDialogs() {
         ImGui::EndPopup();
     }
 
-    if (m_showRecoverDialog) {
-        ImGui::OpenPopup("Recover autosave");
-        m_showRecoverDialog = false;
-        m_recoverArmed = true;
-    }
     DrawRecoverDialog();
     if (m_showTerrainDialog)
         ImGui::OpenPopup("Create Terrain");

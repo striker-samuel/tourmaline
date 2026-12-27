@@ -3403,9 +3403,20 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
 // element supplies the synchronized tick's phase boundaries.
 void WorldLayer::onUpdate(float dt) {
     brush_trace::Update boundary;
+    // The live renderer borrows the world throughout update and recording.
+    // Replace both before preparing any work for this frame.
+    m_app->m_worldBoundary = true;
+    if (!m_app->m_pendingGltf.empty()) {
+        auto path = std::move(m_app->m_pendingGltf);
+        m_app->m_pendingGltf.clear();
+        m_app->OpenAnySceneFile(path);
+    } else if (m_app->m_recoverRequested) {
+        m_app->ProcessAutosaveRecovery();
+    }
     m_app->ApplyGamePlayRequest();
     m_app->m_gameSession.Tick(dt);
     m_app->UpdateWysiwygBoundary(dt);
+    m_app->m_worldBoundary = false;
 }
 
 void WorldLayer::onResize(smvk::Extent2D swapExtent) {

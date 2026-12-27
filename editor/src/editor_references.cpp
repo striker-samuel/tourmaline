@@ -650,7 +650,7 @@ bool EditorApp::ReloadReferencesViaTemp() {
     m_tourPath = savedTourPath;
     m_tourDirty = savedDirty;
     Log("Reference reload: rebinding through a temp snapshot (the tour file is untouched).");
-    const bool ok = m_gltfPath.empty() ? OpenTourFile(tmp.generic_string())
+    const bool ok = m_gltfPath.empty() ? OpenTourFile(tmp.generic_string(), TourOpen::Snapshot)
                                        : LoadGltfIntoWorld(m_gltfPath, tmp.generic_string());
     std::error_code rmEc;
     fs::remove(tmp, rmEc);

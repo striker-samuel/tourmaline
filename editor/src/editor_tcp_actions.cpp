@@ -133,9 +133,10 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         if (a.scene != m_tcpScene)
             return {"stale_scene"};
         const auto* doc = m_ecotopes.bound(m_landscape.directory);
-        if (m_dialogUp || m_gameSession.Active() || m_pending.active || m_gizmoDragging ||
-            m_transposeDrag || m_volumeBrushStage || m_volumeBrushDragging || m_vpBoxDragging ||
-            m_mapPainting || m_brushPressed || m_interaction || (doc && doc->drawing()) ||
+        if (m_dialogUp || m_recoverArmed || m_recoverRequested || m_gameSession.Active() ||
+            m_pending.active || m_gizmoDragging || m_transposeDrag || m_volumeBrushStage ||
+            m_volumeBrushDragging || m_vpBoxDragging || m_mapPainting || m_brushPressed ||
+            m_interaction || (doc && doc->drawing()) ||
             (m_imgui &&
              (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown() ||
               ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))

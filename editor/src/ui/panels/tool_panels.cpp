@@ -8,7 +8,6 @@
 // coalesce into one command per gesture via m_pending.
 
 #include "editor_app.h"
-#include "ui/layout.h"
 #include "editor_asset_browser_nav.h" // collection folders belong at root
 #include "editor_asset_creation.h"
 #include "editor_asset_dcc.h"     // DCC source link + export build stage
@@ -17,6 +16,7 @@
 #include "editor_brush_presets.h"
 #include "modal_bindings.h"
 #include "ui/dialogs/system_modal.h"
+#include "ui/layout.h"
 
 #include <algorithm>
 #include <cstring>
@@ -207,16 +207,20 @@ void EditorApp::DrawConsolePanel() {
     bool copy = false;
     ui::Rect logArea;
     ui::Render({pos.x, pos.y, avail.x, avail.y},
-        ui::Column({}, uint16_t(style.ItemSpacing.y),
-            ui::Row({ui::Fill, ImGui::GetTextLineHeight()}, uint16_t(style.ItemSpacing.x),
-                button("Clear", [this] { m_consoleLines.clear(); }),
-                button("Copy all", [&] { copy = true; }),
-                ui::Widget({}, [this](ui::Rect r) {
-                    ImGui::SetCursorScreenPos({r.x, r.y});
-                    ImGui::TextDisabled("%zu lines (drag to select, Ctrl+C to copy)",
-                                        m_consoleLines.size());
-                })),
-            ui::Slot({}, logArea)));
+               ui::Column({},
+                          uint16_t(style.ItemSpacing.y),
+                          ui::Row({ui::Fill, ImGui::GetTextLineHeight()},
+                                  uint16_t(style.ItemSpacing.x),
+                                  button("Clear", [this] { m_consoleLines.clear(); }),
+                                  button("Copy all", [&] { copy = true; }),
+                                  ui::Widget({},
+                                             [this](ui::Rect r) {
+                                                 ImGui::SetCursorScreenPos({r.x, r.y});
+                                                 ImGui::TextDisabled(
+                                                     "%zu lines (drag to select, Ctrl+C to copy)",
+                                                     m_consoleLines.size());
+                                             })),
+                          ui::Slot({}, logArea)));
     std::string all;
     {
         size_t total = 0;
@@ -360,6 +364,10 @@ void EditorApp::DrawRecoverDialog() {
     // arms this modal at load; the user picks the document explicitly.
     if (!m_recoverArmed)
         return;
+    // Startup dock restoration can dismiss the popup after its first
+    // frame. Keep offering until a choice, without displacing other modals.
+    if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        ImGui::OpenPopup("Recover autosave");
     ui::PrepareSystemModal();
     if (!ImGui::BeginPopupModal(
             "Recover autosave", nullptr, ui::kSystemModalFlags | ImGuiWindowFlags_AlwaysAutoResize))
@@ -371,30 +379,17 @@ void EditorApp::DrawRecoverDialog() {
         ImGui::EndPopup();
         return;
     }
-    ImGui::Text("An autosave is newer than the tour file.");
+    ImGui::TextUnformatted("Recover unsaved scene edits?");
+    ImGui::PushTextWrapPos(
+        ImGui::GetCursorPosX() +
+        std::min(ImGui::GetFontSize() * 38.f, ImGui::GetMainViewport()->WorkSize.x * .8f));
     ImGui::TextDisabled("tour: %s", m_recoverTour.c_str());
     ImGui::TextDisabled("autosave (%s): %s",
                         m_recoverStamp.empty() ? "unknown time" : m_recoverStamp.c_str(),
                         m_recoverAutosave.c_str());
+    ImGui::PopTextWrapPos();
     if (ImGui::Button("Recover autosave")) {
-        tour::Doc doc;
-        std::string err;
-        std::vector<std::string> warns;
-        if (m_world && tour::LoadTour(m_recoverAutosave, doc, err, &warns)) {
-            for (auto& w : warns)
-                Log(w);
-            if (ReplayTourDoc(doc, m_gltfPath)) {
-                Log("Recovered from autosave: " + m_recoverAutosave);
-                // The content is live now (and the next edit
-                // re-autosaves): the stale file goes away.
-                std::error_code ec;
-                std::filesystem::remove(std::filesystem::path(m_recoverAutosave), ec);
-            } else {
-                Log("Autosave recovery failed (kept the tour file).");
-            }
-        } else {
-            Log("Autosave recovery failed: " + err);
-        }
+        m_recoverRequested = true;
         m_recoverArmed = false;
         ImGui::CloseCurrentPopup();
     }
@@ -693,7 +688,7 @@ void EditorApp::DrawCookPanel() {
         } else {
             ImGui::TextDisabled("No exportSettings node in this scene.");
             if (ImGui::Button("Create ExportSettings node"))
-                EnsureExportSettingsNode();
+                DraftCreateExportSettings();
         }
     }
 

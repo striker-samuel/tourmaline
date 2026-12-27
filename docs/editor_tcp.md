@@ -1562,6 +1562,11 @@ a freshly cut hole. The test checks the mask and explicit palette rows at
 each turn, then verifies undo and redo. It reports six request durations
 including TCP and frame scheduling.
 
+Use `--check-reopen` on a disposable .tour to reload it twice through the
+editor's open command before the first mouse gesture. The test enables
+strict resource checks, compares the number of registered textures across
+all three imports and rejects a TCP command for the previous scene.
+
 Use `--sculpt-session` with the Highlands start to accumulate 64 raised
 paths with a 128 m radius. The replay compares the 261,882 height overrides
 in the editor's recovery file before and after cycling five history items.

@@ -80,10 +80,10 @@ std::vector<std::string> Tokenize(std::string_view line) {
             tokActive = true;
             continue;
         }
-        // editorSet values are opaque, including any semicolons INSIDE
-        // quotes. Keep the statement terminator out of the value. Otherwise
-        // each save appends another byte to references and brush data.
-        if (!inQ && c == ';' && !toks.empty() && toks.front() == "editorSet")
+        // Metadata and editor settings are opaque, including semicolons
+        // inside quotes. Never append the statement terminator on reload.
+        if (!inQ && c == ';' && !toks.empty() &&
+            (toks.front() == "editorSet" || toks.front() == "fileInfo"))
             break;
         if (!inQ && c == '/' && i + 1 < line.size() && line[i + 1] == '/')
             break;
@@ -1854,7 +1854,7 @@ bool LoadTourFromString(const std::string& text,
         if (toks.empty())
             continue;
         // strip trailing ';' token
-        if (toks.front() != "editorSet" && toks.back() == ";")
+        if (toks.front() != "editorSet" && toks.front() != "fileInfo" && toks.back() == ";")
             toks.pop_back();
         if (toks.empty())
             continue;

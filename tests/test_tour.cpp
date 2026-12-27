@@ -295,6 +295,8 @@ void TestRoundTrip() {
 // create properties, -type on values — and the whole thing re-parses.
 void TestTourFormat() {
     tour::Doc doc;
+    doc.fileInfo.emplace_back("note", "ending;");
+    doc.fileInfo.emplace_back("separator", ";");
     doc.source = "content/models/Bistro/bistro.gltf";
     tour::ReferenceCmd r{};
     r.parent = 0;
@@ -358,7 +360,15 @@ void TestTourFormat() {
     std::vector<std::string> warns;
     Check(tour::LoadTour(TempTour(), back, err, &warns), "format reload");
     Check(back.references.size() == 1 && back.references[0].name == "chair", "format ref reload");
-    Check(back.fileInfo.size() >= 3, "format fileinfo reload");
+    const auto metadata = [&](const char* key, const char* value) {
+        return std::find(back.fileInfo.begin(),
+                         back.fileInfo.end(),
+                         std::make_pair(std::string(key), std::string(value))) !=
+               back.fileInfo.end();
+    };
+    Check(metadata("application", "tourmaline-tour") && metadata("product", "Tourmaline") &&
+              metadata("note", "ending;") && metadata("separator", ";"),
+          "fileInfo preserves quoted values without the statement terminator");
     Check(back.commands.size() == 4, "format command count");
     if (back.commands.size() == 4) {
         Check(back.commands[0].verb == tour::Verb::SetVisibility && back.commands[0].flag,
