@@ -54,10 +54,24 @@ void EditorApp::PumpTcp() {
                 sample->command = action->traceVerb;
             brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);
+            // Hold the action slot through the final ownership and revision check.
+            if (m_tcpClip.valid())
+                result.reset();
         } catch (const std::exception& e) {
             if (action->mode != tcp::WorkMode::Background && m_interaction)
                 CancelGesture();
             Log(std::string("Editor TCP action failed: ") + e.what());
+            result = tcp::Result{"action_failed"};
+        }
+    } else if (m_tcpClip.valid() &&
+               m_tcpClip.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        if (auto* sample = brush_trace::current)
+            std::copy_n("anim_finish", sizeof("anim_finish"), sample->command.begin());
+        brush_trace::Span command(&brush_trace::Sample::tcp);
+        try {
+            result = FinishProjectClip();
+        } catch (const std::exception& e) {
+            Log(std::string("Background animation failed: ") + e.what());
             result = tcp::Result{"action_failed"};
         }
     }

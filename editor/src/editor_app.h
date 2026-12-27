@@ -2624,6 +2624,10 @@ class EditorApp : public tour::App {
                             AssetUpdates::Source source,
                             uint64_t version);
     tcp::Result TcpProject(const tcp::Action& a);
+    struct ClipWork;
+    std::future<std::shared_ptr<ClipWork>> m_tcpClip;
+    const char* ResolveProjectClip(const tcp::Action& action, std::string& path);
+    tcp::Result FinishProjectClip();
     tour::TerrainChannelView m_previewTerrainView = tour::TerrainChannelView::Material;
     // Valid only until the end of this frame on the editor thread.
     struct TcpPreview {

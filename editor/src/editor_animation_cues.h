@@ -4,9 +4,13 @@
 #pragma once
 
 #include <Engine/Asset/animation_cue.h>
+#include <array>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
+#include <string_view>
 
 namespace editor {
 
@@ -40,49 +44,95 @@ inline std::string ReplaceClipCues(const std::string& source,
     return result.str();
 }
 
-inline bool ReadCueSource(const std::filesystem::path& path, std::string& source) {
+inline bool ReadCueSource(const std::filesystem::path& path,
+                          std::string& source,
+                          size_t limit = std::numeric_limits<size_t>::max()) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     const std::streamoff size = in.tellg();
-    if (size < 0 || uint64_t(size) > source.max_size() || !in.seekg(0))
+    if (size < 0 || uint64_t(size) > limit || uint64_t(size) > source.max_size() || !in.seekg(0))
         return false;
     source.resize(size_t(size));
     // Reject partial reads and growth during a concurrent re-export.
     return in.read(source.data(), size) && in.peek() == std::char_traits<char>::eof() && !in.bad();
 }
 
+// Only the editor thread commits. Background work can parse and stage an
+// edit without retaining a pointer to a project, inspector or database.
+class StagedClipCues {
+    std::filesystem::path temp;
+
+  public:
+    StagedClipCues() = default;
+    StagedClipCues(const StagedClipCues&) = delete;
+    StagedClipCues& operator=(const StagedClipCues&) = delete;
+    ~StagedClipCues() {
+        if (!temp.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(temp, ec);
+        }
+    }
+
+    std::string stage(const std::filesystem::path& path, const std::string& replacement) {
+        auto candidate = path;
+        candidate += ".cues.tmp";
+        if (!temp.empty())
+            return "Animation already staged.";
+        // Exclusive creation also guards a simultaneous save in the UI.
+#ifdef _WIN32
+        auto* out = _wfopen(candidate.c_str(), L"wbx");
+#else
+        auto* out = std::fopen(candidate.c_str(), "wbx");
+#endif
+        if (!out)
+            return "Cannot create temporary file. Check for an existing .cues.tmp file.";
+        temp = std::move(candidate);
+        auto written = std::fwrite(replacement.data(), 1, replacement.size(), out);
+        if (std::fclose(out) || written != replacement.size())
+            return "Cannot write temporary animation file.";
+        return {};
+    }
+
+    std::string commit(const std::filesystem::path& path, std::string_view original) {
+        if (temp.empty())
+            return "No animation file staged.";
+        // Check the actual bytes again immediately before replacement. An
+        // exporter can preserve both the file size and modification time.
+        {
+            std::ifstream in(path, std::ios::binary);
+            std::array<char, 65536> chunk;
+            while (!original.empty()) {
+                auto count = std::min(chunk.size(), original.size());
+                if (!in.read(chunk.data(), count) ||
+                    original.substr(0, count) != std::string_view(chunk.data(), count))
+                    return "Animation changed on disk. Reload before editing.";
+                original.remove_prefix(count);
+            }
+            if (!in || in.peek() != std::char_traits<char>::eof() || in.bad())
+                return "Animation changed on disk. Reload before editing.";
+        }
+        std::error_code ec;
+        std::filesystem::rename(temp, path, ec);
+        if (ec)
+            return "Could not replace the animation file.";
+        temp.clear();
+        return {};
+    }
+};
+
 inline std::string SaveClipCues(const std::filesystem::path& path,
                                 const std::string& original,
                                 size_t index,
                                 const std::vector<tour::AnimationCue>& cues,
                                 std::string* saved = nullptr) {
-    std::string current;
-    if (!ReadCueSource(path, current) || current != original)
-        return "Animation changed on disk. Reload before editing.";
     auto replacement = ReplaceClipCues(original, index, cues);
-    auto temp = path;
-    temp += ".cues.tmp";
-    std::error_code ec;
-    if (std::filesystem::exists(temp, ec) || ec)
-        return "Cannot create temporary file. Check for an existing .cues.tmp file.";
-    std::ofstream out(temp, std::ios::binary);
-    if (!out)
-        return "Cannot open temporary animation file.";
-    out << replacement;
-    out.close();
-    if (out) {
-        if (!ReadCueSource(path, current) || current != original) {
-            std::filesystem::remove(temp, ec);
-            return "Animation changed on disk. Reload before editing.";
-        }
-        std::filesystem::rename(temp, path, ec);
-        if (!ec) {
-            if (saved)
-                *saved = std::move(replacement);
-            return {};
-        }
-    }
-    std::filesystem::remove(temp, ec);
-    return "Could not replace the animation file.";
+    StagedClipCues staged;
+    if (auto error = staged.stage(path, replacement); !error.empty())
+        return error;
+    if (auto error = staged.commit(path, original); !error.empty())
+        return error;
+    if (saved)
+        *saved = std::move(replacement);
+    return {};
 }
 
 } // namespace editor

@@ -72,6 +72,21 @@ track -joint 1 -name "foot" -attr translate -interp linear;
     std::ofstream(path, std::ios::binary) << source;
     const std::vector<tour::AnimationCue> tags = {{.5, tour::CueKind::Sound, "left \"boot\""},
                                                   {.5, tour::CueKind::Effect, "dust // cloud"}};
+    {
+        editor::StagedClipCues staged;
+        Check(staged.stage(path, "staged").empty(), "cue.stage");
+        editor::StagedClipCues competing;
+        Check(!competing.stage(path, "clobber").empty(), "cue.stage.exclusive");
+        std::string replacement = source;
+        replacement[replacement.find("old")] = 'n';
+        std::ofstream(path, std::ios::binary) << replacement;
+        std::string actual;
+        Check(!staged.commit(path, source).empty() && editor::ReadCueSource(path, actual) &&
+                  actual == replacement,
+              "cue.stage.external");
+    }
+    Check(!fs::exists(path.string() + ".cues.tmp"), "cue.stage.discarded");
+    std::ofstream(path, std::ios::binary) << source;
     Check(editor::SaveClipCues(path, source, 1, tags).empty(), "cue.save.duplicateName");
     std::string bytes;
     Check(editor::ReadCueSource(path, bytes) && bytes.starts_with(first) && bytes.ends_with(tail),

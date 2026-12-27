@@ -35,6 +35,10 @@ class Bridge {
     uint64_t owner() const {
         return active.load();
     }
+    bool executionCurrent() {
+        std::lock_guard lock(mutex);
+        return executing && executing == ticket;
+    }
     void disconnect(uint64_t session, uint64_t id);
     std::optional<Result> receive(uint64_t id, Time now);
 

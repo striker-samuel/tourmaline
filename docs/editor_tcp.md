@@ -87,8 +87,12 @@ Use `sound` or `effect` and percent-encode a UTF-8 tag of up to 255 bytes.
 Only registered project animation files up to 16 MiB are accepted. Writes
 reject the selected or playing asset, a running cook, and stale source
 versions. Read the version as an opaque decimal string. Each edit saves
-immediately, independent of world undo. The source is checked again
-before replacement. Avoid simultaneous external writes to that file.
+independently of world undo. The editor resolves the GUID, then a worker
+reads and parses the clip and stages any changes. This holds one request
+slot, so another client can receive `busy` during preparation. The editor
+rechecks the project, asset path, selection and playback before publishing.
+It checks the original bytes again before replacing the file. Avoid
+simultaneous external writes during the final check and rename.
 
 The editor keeps identity and file metadata in the existing project
 database. Clip cue and state graph saves publish GUIDs to a 128-event

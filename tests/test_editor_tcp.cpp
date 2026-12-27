@@ -1220,7 +1220,9 @@ void workSessions() {
     acquire(2, start + 16s);
     id = b.submit(held, start + 17s);
     assert(b.take(start + 17s));
+    assert(b.executionCurrent());
     b.disconnect(2, id);
+    assert(!b.executionCurrent());
     b.publish({}, Result{}, start + 18s);
     assert(!b.owner());
     acquire(3, start + 19s);

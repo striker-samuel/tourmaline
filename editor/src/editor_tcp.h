@@ -699,6 +699,7 @@ class Endpoint {
     bool failed() const;
     std::optional<Action> take(bool interrupt = false);
     uint64_t owner() const;
+    bool executionCurrent() const;
     void publish(Status status, std::optional<Result> result = {});
 
   private:

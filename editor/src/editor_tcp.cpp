@@ -293,6 +293,9 @@ uint16_t Endpoint::port() const {
 uint64_t Endpoint::owner() const {
     return server ? server->bridge.owner() : 0;
 }
+bool Endpoint::executionCurrent() const {
+    return server && !server->fatal && server->bridge.executionCurrent();
+}
 std::optional<Action> Endpoint::take(bool interrupt) {
     if (!server || server->token.empty())
         return {};

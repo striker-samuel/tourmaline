@@ -448,6 +448,7 @@ void EditorApp::OpenScratchScene() {
 
 void EditorApp::Shutdown() {
     m_tcp.stop();
+    m_tcpClip = {}; // Join any outstanding parse and discard its staging file.
     StopGamePlay(); // game state dies before authored scene
     EndBrush(m_discardOnExit ? tour::brush::StrokeEnd::Cancel : tour::brush::StrokeEnd::Commit);
     // Flush the working tour to the project .tour on exit (per-edit
@@ -732,8 +733,8 @@ void EditorApp::CloseScene() {
     m_refPlaceholders.clear();
     m_refPlaceholders.shrink_to_fit();
     m_references.clear();
-    m_materialAssets.clear();   // session pool-import records (fresh scene)
-    m_textureAssets.clear();    // cookie/.texture pool imports (fresh scene)
+    m_materialAssets.clear(); // session pool-import records (fresh scene)
+    m_textureAssets.clear();  // cookie/.texture pool imports (fresh scene)
     m_cookieRequest.reset();
     m_cookieDraft = {};
     m_cookieStatus.clear();
