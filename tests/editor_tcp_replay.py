@@ -1163,6 +1163,40 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 print("Mixed drag 65 dabs, 8 tiles, round trip", timing_summary(samples), flush=True)
             else:
                 print("Mixed drag 65 dabs, 8 tiles, round trip ms", [round(v, 2) for v in samples], flush=True)
+            if args.paint_session:
+                # Match the 8 x 8 World Map gesture grid. Keep the edits live
+                # together, including overlaps across adjacent paths.
+                queries = [f"terrain {scene} {x + i*920} {z + j*920}"
+                           for j in range(8) for i in range(8)]
+                before = [expect(q) for q in queries]
+                session = []
+                for i in range(64):
+                    dx, dz = (i % 8) * 920, (i // 8) * 920
+                    path = " ".join(f"{u+dx},{v+dz},1" for u, v, *_ in route)
+                    start = time.perf_counter()
+                    painted = expect(f"paint {scene} line path {path}")
+                    session.append(1000 * (time.perf_counter() - start))
+                    assert int(painted["changed"]) > 0, painted
+                assert painted["masks"] == "81", painted
+                retained = expect(brush + " history", undo=64, redo=0)
+                assert 0 < int(retained["undo_bytes"]) <= int(retained["budget_bytes"]), retained
+                after = [expect(q) for q in queries]
+                assert all(a != b for a, b in zip(after, before))
+                for _ in range(5):
+                    expect(f"undo {scene} channels")
+                expect(brush + " history", undo=59, redo=5)
+                for _ in range(5):
+                    expect(f"redo {scene} channels")
+                assert expect(brush + " history") == retained
+                assert [expect(q) for q in queries] == after
+                for _ in range(64):
+                    result = expect(f"undo {scene} channels")
+                assert result["masks"] == "0", result
+                expect(brush + " history", undo=0, redo=64, restore_bytes=0)
+                assert [expect(q) for q in queries] == before
+                print("64-stroke session across 81 tiles", retained,
+                      "early", timing_summary(session[:32]), "late", timing_summary(session[32:]),
+                      flush=True)
             expect(brush + " flow 1")
             expect(brush + " spacing .25")
             expect(brush + " hardness 1")
@@ -1970,6 +2004,8 @@ if __name__ == "__main__":
                         help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
+    parser.add_argument("--paint-session", action="store_true",
+                        help="stack and undo 64 mixed World Map strokes on Highlands")
     parser.add_argument("--mixed-drags", type=int, choices=range(1, 129), metavar="RUNS",
                         help="profile 1 to 128 Highlands mixed-operation drags, implies "
                              "--check-operations and --profile")
@@ -1985,6 +2021,8 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.paint_session:
+        options.check_operations = True
     if options.mixed_drags:
         options.check_operations = options.profile = True
     if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):

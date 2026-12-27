@@ -1374,6 +1374,73 @@ void indexedPaint(const fs::path& dir) {
     check(refused, "protect external table edits");
 }
 
+void interruptedSave(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    Document d;
+    d.load(dir);
+    d.ecotopes.rows = {{"Base", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+    d.ecotopes.foundation = {0, 1, 2};
+    d.save();
+    auto bytes = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    std::vector<std::pair<fs::path, std::string>> source;
+    for (const auto& entry : fs::directory_iterator(dir))
+        source.emplace_back(entry.path(), bytes(entry.path()));
+
+    Brush b;
+    b.radius = 6;
+    b.flow = b.hardness = 1;
+    b.channels.first = 1;
+    b.channels.density = b.channels.densityTarget = 1;
+    d.resolution.world = tour::worldchannels::Resolution::Half;
+    d.stroke({0, 0}, b);
+    d.finish();
+    check(d.dirtyCount() == 4 && d.profileChanged(), "mixed edit across four mask tiles");
+    const auto pending = dir / "m_01_01.png.painting";
+    std::ofstream(pending) << "unfinished";
+    auto refuse = [&](std::string expected) {
+        std::string error;
+        try {
+            d.save();
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        check(error == expected, "save must refuse at the intended stage");
+        for (const auto& [path, original] : source)
+            check(bytes(path) == original, "save error must preserve every original file");
+        check(d.dirtyCount() == 4 && d.profileChanged() && d.canUndo(),
+              "save error must preserve all changes and undo history");
+    };
+    refuse("Check unfinished save m_01_01.png.painting");
+    check(bytes(pending) == "unfinished", "preserve a pre-existing staging file");
+    fs::remove(pending);
+#ifdef _WIN32
+    // Deny replacement after earlier renames. The table publishes last,
+    // so its failure must roll back every PNG and terrain.meta.
+    for (std::string name : {"m_01_01.png", "ecotopes.bin"}) {
+        std::ifstream locked(dir / name, std::ios::binary);
+        check(bool(locked), "lock source during publication");
+        refuse("Cannot replace " + name);
+    }
+#endif
+    d.save();
+    check(!d.dirtyCount() && !d.profileChanged(), "retry resolves all dirty states");
+    Document fresh;
+    fresh.load(dir);
+    check(fresh.resolution == d.resolution && fresh.sample({-1, -1}).g == 255 &&
+              fresh.painted({-1, -1}) == d.painted({-1, -1}) && fresh.painted({-1, -1}).Total(),
+          "retry persists metadata, density and ecotopes together");
+    d.undo();
+    check(d.dirtyCount() == 4 && d.sample({-1, -1}).g == 77, "undo across a retried save");
+    d.redo();
+    check(!d.dirtyCount(), "redo reaches the saved revision");
+    for (const auto& entry : fs::directory_iterator(dir))
+        check(entry.path().string().find(".painting") == std::string::npos, "no staging litter");
+}
+
 void test(const fs::path& dir) {
     fixture(dir);
     Document d;
@@ -1628,6 +1695,7 @@ int main(int argc, char** argv) {
         return 1;
     int result = 0;
     try {
+        interruptedSave(dir / "batch");
         test(dir);
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");

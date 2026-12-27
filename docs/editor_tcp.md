@@ -1561,6 +1561,13 @@ a freshly cut hole. The test checks the mask and explicit palette rows at
 each turn, then verifies undo and redo. It reports six request durations
 including TCP and frame scheduling.
 
+Use `--paint-session` with that Highlands start to accumulate 64 strokes
+across a grid with 920 m between adjacent paths. The replay checks all
+81 dirty tiles, samples each path center, cycles the last five undo items,
+then rewinds the full stack and checks the original samples and retained
+memory. The first and last 32 request timings include TCP and scheduling.
+These actions stay in memory. Saving source files remains a local action.
+
 For a longer profile, add `--mixed-drags 64` to the same Highlands replay.
 This enables `--check-operations` and `--profile` and accepts 1 to 128
 repetitions. Each request gets a render frame marker before timing starts.

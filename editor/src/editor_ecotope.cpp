@@ -7,6 +7,7 @@
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Utils/parallel.h>
+#include <Engine/Utils/staged_output.h>
 
 #include <algorithm>
 #include <bit>
@@ -60,6 +61,78 @@ bool matchesFile(const fs::path& path, std::span<const uint8_t> data) {
         data = data.subspan(n);
     }
     return true;
+}
+
+// Source saves span independent files. Hold each original until every replacement
+// succeeds. This handles ordinary I/O failures, not process or power loss.
+struct SourceChange {
+    fs::path path, backup;
+    std::unique_ptr<tour::io::StagedOutput> staged;
+    bool ownsBackup = false;
+
+    ~SourceChange() {
+        if (ownsBackup) {
+            std::error_code ec;
+            fs::remove(backup, ec);
+        }
+    }
+
+    tour::io::StagedOutput& begin(const fs::path& target) {
+        path = target;
+        auto pending = path;
+        pending += ".painting";
+        backup = pending;
+        backup += ".bak";
+        for (const auto& file : {pending, backup})
+            if (fs::exists(file))
+                throw std::runtime_error("Check unfinished save " + file.filename().string());
+        staged = std::make_unique<tour::io::StagedOutput>(path);
+        if (!staged->File())
+            throw std::runtime_error("Cannot stage " + path.filename().string());
+        return *staged;
+    }
+
+    void stageBytes(const fs::path& target, std::span<const uint8_t> data) {
+        auto& out = begin(target);
+        if (!out.Write(data.data(), data.size()) || !out.Close() || !matchesFile(out.Path(), data))
+            throw std::runtime_error("Cannot verify " + path.filename().string());
+    }
+
+    void preserve() {
+        // Prefer a cheap second name on the same volume. Neither operation
+        // replaces an existing recovery file.
+        std::error_code ec;
+        fs::create_hard_link(path, backup, ec);
+        if (ec && !fs::copy_file(path, backup, ec))
+            throw std::runtime_error("Cannot back up " + path.filename().string());
+        ownsBackup = true;
+    }
+};
+
+void publishChanges(std::vector<SourceChange>& changes) {
+    // Only ecotopes.bin may be brand new. Publish it last, so every earlier
+    // change has an original to restore if this or any other rename fails.
+    for (size_t i = 0; i < changes.size(); ++i) {
+        auto& change = changes[i];
+        if (!change.staged || change.staged->Publish(change.ownsBackup))
+            continue;
+
+        const fs::path* recovery = nullptr;
+        while (i > 0) {
+            auto& prev = changes[--i];
+            if (!prev.staged)
+                continue;
+            std::error_code ec;
+            prev.ownsBackup = false; // keep the backup for manual recovery on failure
+            fs::rename(prev.backup, prev.path, ec);
+            if (ec)
+                recovery = &prev.backup;
+        }
+        if (recovery)
+            throw std::runtime_error("Rollback failed. Restore remaining .painting.bak files in " +
+                                     recovery->parent_path().string());
+        throw std::runtime_error("Cannot replace " + change.path.filename().string());
+    }
 }
 
 uint64_t fingerprint(const std::vector<uint8_t>& data) {
@@ -383,17 +456,16 @@ void Document::save() {
                 paintEdits[i] = 1;
                 savePaint = true;
             }
-            if (fingerprint(readFile(mask(i))) != t.fingerprint)
-                throw std::runtime_error("Modified outside the editor: " +
-                                         mask(i).filename().string());
             dirty.push_back(i);
         }
     }
     if (!ecotopes.Valid())
         throw std::runtime_error("Invalid ecotope palette");
-    if (!matchesFile(root / EcotopeTable::File, savedEcotopeBytes))
-        throw std::runtime_error("Modified outside the editor: ecotopes.bin");
-    if (resolution != meta.resolution || palette != meta.palette) {
+    std::vector<SourceChange> changes(dirty.size() + 2);
+    auto nextMeta = meta;
+    auto nextMetaFingerprint = metaFingerprint;
+    const bool saveMeta = resolution != meta.resolution || palette != meta.palette;
+    if (saveMeta) {
         // Retain comments, source dimensions, spacing and line endings.
         // Rewrite only settings that actually changed.
         std::string input(text.begin(), text.end()), updated;
@@ -428,95 +500,86 @@ void Document::save() {
         }
         if (palette != meta.palette)
             updated += tour::worldchannels::PaletteText(palette, eol);
-        smvk::terrain::TerrainMeta parsed;
         std::string err;
-        if (!smvk::terrain::ParseTerrainMetaText(updated, parsed, err) ||
-            parsed.resolution != resolution || parsed.palette != palette)
+        if (!smvk::terrain::ParseTerrainMetaText(updated, nextMeta, err) ||
+            nextMeta.resolution != resolution || nextMeta.palette != palette)
             throw std::runtime_error("Invalid terrain metadata: " + err);
-        auto tmp = source;
-        tmp += ".painting";
-        if (fs::exists(tmp))
-            throw std::runtime_error("Check unfinished terrain.meta.painting");
-        try {
-            std::ofstream out(tmp, std::ios::binary);
-            out << updated;
-            out.close();
-            const auto bytes = readFile(tmp);
-            if (!out || std::string(bytes.begin(), bytes.end()) != updated)
-                throw std::runtime_error("Cannot verify terrain.meta");
-            fs::rename(tmp, source);
-            metaFingerprint = fingerprint(bytes);
-            meta = parsed;
-        } catch (...) {
-            std::error_code ec;
-            fs::remove(tmp, ec);
-            throw;
-        }
+        const std::vector<uint8_t> bytes(updated.begin(), updated.end());
+        changes.front().stageBytes(source, bytes);
+        nextMetaFingerprint = fingerprint(bytes);
     }
+
+    // Workers own disjoint staging slots. No worker changes document state.
+    std::vector<uint64_t> hashes(dirty.size());
+    const auto parts = tour::parallel::partCount(dirty.size());
+    tour::parallel::runParts(parts, [&](size_t part) {
+        for (size_t k = part; k < dirty.size(); k += parts) {
+            const auto path = mask(dirty[k]);
+            const auto& t = tiles[dirty[k]];
+            // Palette-only strokes leave the independent density/coverage PNG intact.
+            if (decode(path, side) == t.live.pixels)
+                continue;
+            auto& out = changes[k + 1].begin(path);
+            auto write = [](void* context, void* data, int length) {
+                static_cast<tour::io::StagedOutput*>(context)->Write(data, size_t(length));
+            };
+            if (!stbi_write_png_to_func(
+                    write, &out, side, side, 4, t.live.pixels.data(), side * 4) ||
+                !out.Close() || decode(out.Path(), side, &hashes[k]) != t.live.pixels)
+                throw std::runtime_error("Cannot verify " + path.filename().string());
+        }
+    });
+
+    const auto table = root / EcotopeTable::File;
+    std::vector<uint8_t> data;
+    EcotopeTable nextTable;
     if (savePaint) {
-        auto data = ecotopes.Encode(
+        nextTable = ecotopes;
+        data = ecotopes.Encode(
             blocks,
             side,
             [&](unsigned i) -> const auto& { return tiles[i].live.paint; },
             savedEcotopeBytes,
             paintEdits);
-        const auto path = root / EcotopeTable::File;
-        auto tmp = path;
-        tmp += ".painting";
-        if (fs::exists(tmp))
-            throw std::runtime_error("Check unfinished ecotopes.bin.painting");
-        try {
-            std::ofstream out(tmp, std::ios::binary);
-            out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-            out.close();
-            if (!out || !matchesFile(tmp, data))
-                throw std::runtime_error("Cannot verify ecotopes.bin");
-            fs::rename(tmp, path);
-            savedEcotopeBytes = std::move(data);
-            savedTable = ecotopes;
-            for (auto& t : tiles)
-                t.savedPaint = t.live.paintRevision;
-        } catch (...) {
-            std::error_code ec;
-            fs::remove(tmp, ec);
-            throw;
-        }
+        changes.back().stageBytes(table, data);
     }
-    for (int i : dirty) {
-        auto& t = tiles[i];
-        // Palette-only strokes leave the independent density/coverage PNG intact.
-        const auto path = mask(i);
-        if (decode(path, side) == t.live.pixels) {
-            t.saved = t.live.revision;
-            continue;
+    // Check source conflicts again after the slow encoding work. All backups
+    // and new bytes must exist before the first replacement is published.
+    if (saveMeta)
+        changes.front().preserve();
+    if (savePaint && !savedEcotopeBytes.empty())
+        changes.back().preserve();
+    tour::parallel::runParts(parts, [&](size_t part) {
+        for (size_t k = part; k < dirty.size(); k += parts) {
+            auto& file = changes[k + 1];
+            if (file.staged)
+                file.preserve();
+            const auto path = mask(dirty[k]);
+            if (fingerprint(readFile(path)) != tiles[dirty[k]].fingerprint)
+                throw std::runtime_error("Modified outside the editor: " +
+                                         path.filename().string());
         }
-        auto tmp = path;
-        tmp += ".painting";
-        if (fs::exists(tmp))
-            throw std::runtime_error("Check unfinished save " + tmp.filename().string());
-        // Verify the exact bytes that the cooker will decode. Rename on
-        // the same volume only after the new tile has been closed.
-        std::ofstream out(tmp, std::ios::binary);
-        auto write = [](void* context, void* data, int length) {
-            static_cast<std::ofstream*>(context)->write(static_cast<char*>(data), length);
-        };
-        try {
-            if (!out ||
-                !stbi_write_png_to_func(write, &out, side, side, 4, t.live.pixels.data(), side * 4))
-                throw std::runtime_error("Cannot write " + path.filename().string());
-            out.close();
-            uint64_t hash;
-            if (!out || decode(tmp, side, &hash) != t.live.pixels)
-                throw std::runtime_error("Cannot verify " + path.filename().string());
-            fs::rename(tmp, path);
-            t.fingerprint = hash;
-            t.saved = t.live.revision;
-        } catch (...) {
-            out.close();
-            std::error_code ec;
-            fs::remove(tmp, ec);
-            throw;
-        }
+    });
+    if (!matchesFile(source, text))
+        throw std::runtime_error("Modified outside the editor: terrain.meta");
+    if (!matchesFile(table, savedEcotopeBytes))
+        throw std::runtime_error("Modified outside the editor: ecotopes.bin");
+    publishChanges(changes);
+
+    if (saveMeta) {
+        meta = std::move(nextMeta);
+        metaFingerprint = nextMetaFingerprint;
+    }
+    if (savePaint) {
+        savedEcotopeBytes = std::move(data);
+        savedTable = std::move(nextTable);
+    }
+    for (size_t k = 0; k < dirty.size(); ++k) {
+        auto& t = tiles[dirty[k]];
+        if (changes[k + 1].staged)
+            t.fingerprint = hashes[k];
+        t.saved = t.live.revision;
+        t.savedPaint = t.live.paintRevision;
     }
     for (auto& t : tiles)
         t.savedStamp = t.live.stamp(ecotopes) ^ maskLayout(meta.resolution);
