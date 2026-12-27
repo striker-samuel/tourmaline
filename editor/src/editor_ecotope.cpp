@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <memory>
 #include <stb_image.h>
 #include <stb_image_write.h>
@@ -109,6 +110,17 @@ template <class Run> void runParts(size_t count, const Run& run) {
     run(0);
     for (size_t i = 1; i < count; ++i)
         workers[i - 1].get();
+}
+
+// Equal byte counts need not have the same packing (e.g. swapping
+// quarter-resolution density and full-resolution coverage). Include
+// only the effective mask divisors in the preview revision.
+uint64_t maskLayout(const tour::worldchannels::ResolutionProfile& profile) {
+    using tour::worldchannels::Surface;
+    const auto key = uint64_t(profile.Get(Surface::Ecotope)) |
+                     (uint64_t(profile.Get(Surface::Density)) << 8) |
+                     (uint64_t(profile.Get(Surface::Coverage)) << 16);
+    return key * 1099511628211ull;
 }
 
 struct PlacementSource {
@@ -283,7 +295,7 @@ void Document::load(const fs::path& directory) {
     savedTable = ecotopes;
     for (int i = 0; i < blocks * blocks; ++i) {
         tiles[i].live.pixels = decode(mask(i), side, &tiles[i].fingerprint);
-        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes);
+        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes) ^ maskLayout(meta.resolution);
     }
 }
 
@@ -441,7 +453,7 @@ void Document::save() {
         }
     }
     for (auto& t : tiles)
-        t.savedStamp = t.live.stamp(ecotopes);
+        t.savedStamp = t.live.stamp(ecotopes) ^ maskLayout(meta.resolution);
 }
 
 float Document::elevation(glm::vec2 p) const {
@@ -499,6 +511,8 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
     }
     if (tiles.size() != masks.size() || !profile.Valid())
         return 0;
+    const auto layout = maskLayout(profile);
+    const auto bytes = profile.MaskBytes(side);
     // A freshly opened scene already contains the last saved masks. A
     // shared document can have older edits undone since the last save.
     if (revisions.size() != tiles.size()) {
@@ -508,8 +522,8 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
     }
     for (size_t i = 0; i < tiles.size(); ++i) {
         const auto& tile = tiles[i].live;
-        const auto stamp = tile.stamp(ecotopes);
-        if (revisions[i] == stamp && !masks[i].empty())
+        const auto stamp = tile.stamp(ecotopes) ^ layout;
+        if (revisions[i] == stamp && masks[i].size() == bytes)
             continue;
         changed.push_back(uint32_t(i));
     }
@@ -558,7 +572,7 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
     });
     for (size_t k = 0; k < changed.size(); ++k) {
         const auto i = changed[k];
-        revisions[i] = tiles[i].live.stamp(ecotopes);
+        revisions[i] = tiles[i].live.stamp(ecotopes) ^ layout;
         if (placement) {
             placement->membershipChanged |= effects[k].membership;
             if (effects[k].stands)
@@ -641,9 +655,23 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
         if (distance > 0) {
             Brush oriented = b;
             oriented.tip = b.tip.oriented(d.x, d.y);
-            for (; toNext <= distance; toNext += step)
-                dab(*anchor + (toNext / distance) * d, oriented, surface);
-            toNext -= distance;
+            // Unprojecting a map contact can leave the line a few ULPs
+            // short of a spacing boundary. Snap just that dab to the
+            // contact so a drag and its world-space replay agree. Never
+            // fill a partial interval merely because the pen lifted.
+            const auto extent = glm::max(glm::abs(*anchor), glm::abs(p));
+            const float scale = std::max({extent.x, extent.y, distance, step});
+            const double tolerance =
+                std::min(step * .001f, 4.f * std::numeric_limits<float>::epsilon() * scale);
+            double offset = toNext;
+            for (; offset < distance - tolerance; offset += step)
+                dab(*anchor + float(offset / distance) * d, oriented, surface);
+            if (offset <= distance + tolerance) {
+                dab(p, oriented, surface);
+                toNext = step;
+            } else {
+                toNext = float(offset - distance);
+            }
         }
     }
     anchor = p;

@@ -207,6 +207,40 @@ def verify(client, token, counts, contacts, args):
             expect(f"{brush} {setting} {initial[setting]}")
         assert expect(brush) == initial
         print("Isolated channels and undo OK", [s["rgba"] for s in snapshots], flush=True)
+        if args.wide_paint:
+            # Thirteen dabs, three radii across, matching a 2D drag with
+            # 64 screen pixels per radius. Probe both sides of tile seams.
+            radius = float(initial["max_radius"])
+            row = z - radius * 3 / 16
+            line = f"{x - 1.5 * radius} {row} {x + 1.5 * radius} {row}"
+            probes = [f"terrain {scene} {x + offset * radius} {row}"
+                      for offset in (-1.335, -.5855, -.5845, 0, .4155, 1.415, 1.5)]
+            before = [expect(q) for q in probes]
+            for key, value in (("radius", radius), ("flow", .35), ("hardness", .55),
+                               ("spacing", .25)):
+                expect(f"{brush} {key} {value}")
+            for layer, target in (("density", .8), ("ecotope", None), ("coverage", .75)):
+                active = expect(f"{brush} layer {layer}", layer=layer)
+                if target is not None:
+                    expect(f"{brush} target {target}")
+                start = time.perf_counter()
+                result = expect(f"paint {scene} line {line}")
+                elapsed = 1000 * (time.perf_counter() - start)
+                after = [expect(q) for q in probes]
+                assert int(result["masks"]) > 1 and before != after, (layer, result)
+                print("Wide", layer, result["masks"], f"{elapsed:.2f}ms",
+                      *(r["rgba"] for r in after), flush=True)
+                expect(f"undo {scene} channels")
+                assert [expect(q) for q in probes] == before
+                expect(f"redo {scene} channels")
+                assert [expect(q) for q in probes] == after
+                expect(f"undo {scene} channels")
+                assert [expect(q) for q in probes] == before
+                if target is not None:
+                    expect(f"{brush} target {active['target']}")
+            for key in ("layer", "radius", "flow", "hardness", "spacing"):
+                expect(f"{brush} {key} {initial[key]}")
+            assert expect(brush) == initial
         expect(f"tool {scene} select")
     if args.sample_corner:
         # Coarse R16 fixture with a known four-sample junction and an unmasked tip.
@@ -335,7 +369,11 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--wide-paint", action="store_true",
+                        help="exercise multi-tile lines around the first --paint contact")
     options = parser.parse_args()
+    if options.wide_paint and not options.paint:
+        parser.error("--wide-paint requires --paint")
     if options.range_end and not options.nodes:
         parser.error("--range-end requires --nodes")
     if not __debug__:

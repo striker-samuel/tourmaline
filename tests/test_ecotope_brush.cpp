@@ -234,6 +234,36 @@ void wideBrush(const fs::path& dir) {
         d.resolution.overrides[size_t(Surface::Density)] = Resolution::Quarter;
         check(s->publish() == 4, "initial wide brush masks");
     }
+    // A zoomed map unprojects the same clicks a few floating-point units
+    // short of the ideal world distance. An exact TCP line should paint
+    // the same endpoint, without a second dab from holding the button.
+    Brush line;
+    line.radius = 100;
+    line.spacing = .25f;
+    line.flow = .35f;
+    line.hardness = .55f;
+    line.channels.ecotope = 0;
+    line.channels.density = 1;
+    line.channels.densityTarget = .8f;
+    const auto revision = wide.doc.previewRevision();
+    for (int i = 0; i <= 12; ++i) {
+        const float x = -191.5f + 25.f * i;
+        wide.doc.stroke({std::nextafter(x, 0.f), -200.5f}, line);
+        check(wide.doc.previewRevision() == revision + i + 1,
+              "unprojected contact at spacing boundary emits one dab");
+    }
+    reference.doc.stroke({-191.5f, -200.5f}, line);
+    reference.doc.stroke({108.5f, -200.5f}, line);
+    const auto end = *wide.doc.lastHit();
+    wide.doc.stroke(end, line);
+    wide.doc.stroke(end + glm::vec2(24.99f, 0), line);
+    check(wide.doc.previewRevision() == revision + 13 &&
+              wide.doc.sample(end) == reference.doc.sample(end),
+          "short or stationary contact does not add a dab");
+    wide.doc.stroke(end + glm::vec2(25.f, 0), line);
+    check(wide.doc.previewRevision() == revision + 14, "spacing carries across short contacts");
+    wide.doc.cancel();
+    reference.doc.cancel();
     const auto original = wide.masks;
     Brush brush;
     brush.radius = 208;
@@ -567,6 +597,19 @@ void test(const fs::path& dir) {
     check(publish() == 4 && masks[0].size() == profile.MaskBytes(256) && !publish(),
           "publish changed mask revisions once with mixed resolutions");
     const auto painted = masks;
+    {
+        using namespace tour::worldchannels;
+        auto& density = profile.overrides[size_t(Surface::Density)];
+        auto& coverage = profile.overrides[size_t(Surface::Coverage)];
+        std::swap(density, coverage);
+        check(profile.MaskBytes(256) == painted[0].size() && publish() == 4 && masks != painted &&
+                  !publish(),
+              "equal-sized layouts with different channels repack once");
+        std::swap(density, coverage);
+        check(publish() == 4 && masks == painted, "original layout restored exactly");
+        profile.overrides[size_t(Surface::Navigation)] = Resolution::Quarter;
+        check(!publish(), "unrelated profile changes preserve mask previews");
+    }
     check(d.sample({0, 0}) == Pixel(0, 77, 0, 0), "preserve holes");
     check(d.sample({-1, -1}) == Pixel(0, 77, 255, 255), "wetland with placement preserved");
     d.undo();

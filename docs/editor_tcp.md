@@ -252,6 +252,16 @@ redo and a second undo. Use a map location where the brush changes both
 the height and mask. These point checks cannot establish equality across
 the entire stroke.
 
+Add `--wide-paint` with `--paint` to replay a maximum-radius line for
+density, ecotope and coverage separately. Choose a start point surrounded
+by editable terrain with room for at least 2.5 radii on either side.
+The test centers each line on the first X coordinate and offsets Z by
+minus 3/16 of a radius. It prints seven RGBA samples and checks the full
+sample replies after undo, redo and a second undo. On Highlands, the
+example above straddles the 1 km tile edges at X = -1000 and X = 0.
+The printed milliseconds include TCP and frame scheduling for the whole
+line. Use the brush trace for per-frame CPU costs.
+
 The optional `--sample-corner X Z` check needs a grid intersection on a
 coarse heightfield with an unmasked round tip. It assumes a 12 cm raise
 rounds away with fitting off and raises four samples with fitting on.
