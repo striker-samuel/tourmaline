@@ -10,6 +10,7 @@
 #include "placement_canopy.hlsli"
 #include "canopy_lighting.hlsli"
 #include "local_lighting.hlsli"
+#include "surface_debug.hlsli"
 
 struct PSIn {
     float4 pos : SV_Position;
@@ -77,6 +78,11 @@ float4 mainPS(PSIn input, bool frontFace : SV_IsFrontFace,
         float snow = PlacementCrownSnow(frame.snowLine, input.worldPos.y, spray, occlusion, attachment, n, albedo);
         transmission *= 1.f - .92f * snow;
     }
+    // Coverage and tint use the same selected crown as the lit view.
+    // Debug draws bypass all lighting and atmospheric composition.
+    float3 debugColor;
+    if (DebugSurfaceColor(frame.surfaceDebugView, albedo, crown, n, frame.exposure, debugColor))
+        return float4(debugColor, 1.f);
     float nl = dot(n, l);
     float visibility = 1.f;
     if (pc.numCascades > 0 && (nl > 0.f || transmission > 0.f || footing)) {

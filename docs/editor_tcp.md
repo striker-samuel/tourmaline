@@ -349,6 +349,12 @@ redo and a second undo. Use a map location where the brush changes both
 the height and mask. These point checks cannot establish equality across
 the entire stroke.
 
+For a camera looking into a dense green or brown forest, add
+`--check-foliage`. The test toggles procedural detail over a Clay preview.
+It checks that placement is active, that vegetation changes the central
+region and that packed tree metadata does not show through as saturated
+blue. Skip this color check for water, blue-tinted biomes and sparse views.
+
 Add `--wide-paint` with `--paint` to replay a maximum-radius line for
 density, ecotope and coverage separately. Choose a start point surrounded
 by editable terrain with room for at least 2.5 radii on either side.

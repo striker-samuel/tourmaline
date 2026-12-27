@@ -13240,7 +13240,14 @@ void WorldRenderer::RecordMain(smvk::CommandBuffer& cmd,
             depth.writeEnable = false;
         }
         cmd.BindStaticVertexFmt();
-        smvk::ShaderProgram& placementProgram = placementProgramFor(draw.program);
+        // The canopy VS packs fade, impostor reach and season into COLOR.
+        // Only its surface shader can resolve atlas UVs, cutouts and the
+        // actual leaf pigment before returning a debug value.
+        const bool crownSurface = textured && rt.canopy && !procWire &&
+                                  (procDbg == DebugFs::Unlit || procDbg == DebugFs::PbrBaseColor ||
+                                   procDbg == DebugFs::PbrDiffuse || procDbg == DebugFs::Normals ||
+                                   procDbg == DebugFs::NormalsMapped);
+        auto& placementProgram = crownSurface ? draw.program : placementProgramFor(draw.program);
         cmd.BindRenderPipeline(
             placementProgram,
             ::tour::Static,

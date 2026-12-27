@@ -119,7 +119,16 @@ def verify(client, token, counts, contacts, args):
 
     clay = preview("overlay 0")
     assert clay != overlay["mean"]
-    preview("quality .5 1")
+    forest = preview("quality .5 1")
+    if args.check_foliage:
+        # Requires a forest filling the central region. The broken
+        # material path draws the packed season as a bright blue tint,
+        # while disabling detail entirely would show the same clay.
+        assert "placement" in expect(f"render {scene}")["enabled"].split(",")
+        r, g, b = map(float, forest.split(","))
+        assert b < max(r, g) + 50, ("canopy metadata visible as blue", forest)
+        assert max(abs(float(a) - float(b)) for a, b in zip(
+            clay.split(","), forest.split(","), strict=True)) > 15, ("missing canopy", forest)
     preview("quality 1 0")
     preview(f"quality {original['scale']} {original['detail']}")
     silver = preview("matcap silver -180 4")
@@ -486,6 +495,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--check-foliage", action="store_true",
+                        help="expect natural foliage covering most of the central viewport")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
                         choices=range(1, 9), metavar="RUNS",
                         help="exercise multi-tile lines around the first --paint contact "
