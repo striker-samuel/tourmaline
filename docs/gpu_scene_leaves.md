@@ -43,6 +43,23 @@ zero leaf-table uploads. Instances moving within a cell do not rewrite
 their membership rows. Cell crossing updates two leaves, not every
 instance in the world.
 
+### Reusing member ranges
+
+When many trees cross cell boundaries together, thousands of leaves can
+change length in one frame. A table initially recycles single rows on a
+stack. On the first contiguous allocation with enough free rows to try
+reuse, it switches both allocation paths to lowest-slot first fit. Each
+64-slot word has a free bitmap. A binary tree records the longest free
+prefix, suffix and interior run under each node. A request can therefore
+find a run that crosses word boundaries or reject a fragmented pool
+without sorting a copy of every free slot for every leaf.
+
+This index is CPU-only. Each table grows it on demand through the highest
+returned slot, rounded to a power of two in words. The range replacement
+order, handle generations, wire layout and per-flight dirty journals stay
+the same. Callers must use the returned handles, as individual slot
+numbers depend on the allocation history.
+
 ## Conservative-bounds policy
 
 A leaf is `LeafFlagBoundsComplete` only when ALL its instances

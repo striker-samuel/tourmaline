@@ -8,9 +8,12 @@
 #include <Engine/Renderer/material_gpu_records.h>
 #include <Engine/Renderer/probe_gpu_records.h>
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <random>
+#include <vector>
 
 namespace {
 namespace tbl = smvk::table;
@@ -159,6 +162,71 @@ void CheckMirror() {
           "clean source after reset is republished");
 }
 
+// Compare mixed single/range churn with a deliberately linear first-fit
+// oracle. Include runs across words and tree levels, holes, and growth
+// after activating the index. Every old handle must stay dead.
+void CheckRangeReuse() {
+    Packed table;
+    std::vector<Packed::Id> handles;
+    std::vector<bool> free;
+    std::array<Small, 257> values{};
+    std::array<Packed::Id, 257> batch{};
+    auto insert = [&](size_t count) {
+        size_t first = free.size();
+        size_t run = 0;
+        for (size_t i = 0; i < free.size(); ++i) {
+            run = free[i] ? run + 1 : 0;
+            if (run == count) {
+                first = i + 1 - count;
+                break;
+            }
+        }
+        if (count == 1)
+            batch[0] = table.Insert(values[0]);
+        else
+            Check(table.InsertContiguous(values.data(), count, batch.data()), "range admitted");
+        if (first == free.size()) {
+            handles.resize(first + count);
+            free.resize(first + count);
+        }
+        Check(table.Rows().size() == free.size(), "grow only on fragmentation");
+        for (size_t j = 0; j < count; ++j) {
+            const size_t slot = first + j;
+            const auto prior = handles[slot];
+            Check(batch[j].slot == slot && table.Contains(batch[j]), "first fit and adjacency");
+            Check(!table.Contains(prior) && batch[j].generation == prior.generation + 1,
+                  "retired generations cannot alias a fresh allocation");
+            handles[slot] = batch[j];
+            free[slot] = false;
+        }
+    };
+    auto release = [&](size_t start, size_t count) {
+        for (size_t slot = start; slot < free.size() && slot < start + count; ++slot) {
+            if (free[slot])
+                continue;
+            const auto id = handles[slot];
+            Check(table.Erase(id) && !table.Erase(id), "slot enters free pool once");
+            free[slot] = true;
+        }
+    };
+    insert(257);
+    release(63, 130);
+    insert(129);
+    insert(1);
+    release(0, 257);
+    insert(64);
+    insert(192);
+    insert(1);
+
+    std::mt19937 rng(823);
+    for (size_t step = 0; step < 3000; ++step) {
+        release(rng() % free.size(), 1 + rng() % 192);
+        insert(step % 5 == 0 ? 1 : 1 + rng() % 91);
+    }
+    for (size_t i = 0; i < handles.size(); ++i)
+        Check(table.Contains(handles[i]) == !free[i], "surviving handles and holes");
+}
+
 void CheckIndexedRows() {
     Indexed table;
     tbl::DescriptorStoragePublisher<Small, 2, tbl::Layout::Indexed> descriptors;
@@ -178,6 +246,7 @@ int main() {
     CheckRanges();
     CheckPackedRows();
     CheckMirror();
+    CheckRangeReuse();
     CheckIndexedRows();
     std::printf("checks=%d failures=%d\n", checks, failures);
     return failures ? 1 : 0;

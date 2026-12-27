@@ -9,6 +9,7 @@
 #include <Engine/RHI/gpu_data.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstring>
 #include <glm/glm.hpp>
@@ -144,6 +145,124 @@ template <GpuRecord Wire, uint32_t FrameCount> class TableStorage {
     uint64_t revision_ = 0;
 };
 
+// A leaf rebuild can return and request thousands of variable-sized ranges
+// in the same frame. Keep a bit per reusable slot and a tree of run lengths
+// so a first-fit search visits one path, even when no range fits. Unused
+// capacity and slots retired on generation wrap never have their bit set.
+class FreeRanges {
+    static constexpr uint32_t Bits = 64;
+    struct Runs {
+        uint32_t prefix{}, suffix{}, longest{};
+        bool operator==(const Runs&) const = default;
+    };
+    std::vector<uint64_t> words_;
+    std::vector<Runs> tree_;
+
+    static Runs Join(Runs a, Runs b, uint32_t width) {
+        return {a.prefix == width ? width + b.prefix : a.prefix,
+                b.suffix == width ? width + a.suffix : b.suffix,
+                std::max({a.longest, b.longest, a.suffix + b.prefix})};
+    }
+
+    static Runs Describe(uint64_t bits) {
+        const auto prefix = uint32_t(std::countr_one(bits));
+        const auto suffix = uint32_t(std::countl_one(bits));
+        uint32_t longest = std::max(prefix, suffix);
+        while (bits) {
+            bits >>= std::countr_zero(bits);
+            const auto run = uint32_t(std::countr_one(bits));
+            longest = std::max(longest, run);
+            if (run == Bits)
+                break;
+            bits >>= run;
+        }
+        return {prefix, suffix, longest};
+    }
+
+    void Update(size_t word) {
+        size_t node = words_.size() + word;
+        auto next = Describe(words_[word]);
+        uint32_t width = Bits;
+        while (tree_[node] != next) {
+            tree_[node] = next;
+            if (node == 1)
+                break;
+            node /= 2;
+            next = Join(tree_[2 * node], tree_[2 * node + 1], width);
+            width *= 2;
+        }
+    }
+
+    void Grow(size_t size) {
+        const auto n = std::bit_ceil(size);
+        words_.resize(n);
+        tree_.assign(2 * n, {});
+        for (size_t i = 0; i < n; ++i)
+            tree_[n + i] = Describe(words_[i]);
+        uint32_t width = Bits;
+        for (size_t level = n / 2; level; level /= 2, width *= 2)
+            for (size_t node = level; node < level * 2; ++node)
+                tree_[node] = Join(tree_[node * 2], tree_[node * 2 + 1], width);
+    }
+
+    uint32_t Find(uint32_t count) const {
+        size_t node = 1;
+        for (size_t half = words_.size() / 2; half; half /= 2) {
+            node *= 2;
+            const auto& left = tree_[node];
+            if (left.longest >= count)
+                continue;
+            if (left.suffix + tree_[node + 1].prefix >= count)
+                return uint32_t(((node + 1) * half - words_.size()) * Bits) - left.suffix;
+            ++node;
+        }
+        const auto word = node - words_.size();
+        auto bits = words_[word];
+        uint32_t first = uint32_t(word * Bits);
+        while (bits) {
+            const auto gap = std::countr_zero(bits);
+            bits >>= gap;
+            first += gap;
+            const auto run = uint32_t(std::countr_one(bits));
+            if (run >= count)
+                return first;
+            bits >>= run;
+            first += run;
+        }
+        return InvalidIndex;
+    }
+
+  public:
+    bool Active() const {
+        return !words_.empty();
+    }
+
+    void Release(uint32_t slot) {
+        const size_t word = slot / Bits;
+        if (word >= words_.size())
+            Grow(word + 1);
+        words_[word] |= uint64_t(1) << (slot % Bits);
+        Update(word);
+    }
+
+    uint32_t Take(uint32_t count) {
+        if (!Active() || tree_[1].longest < count)
+            return InvalidIndex;
+        const auto first = Find(count);
+        assert(first != InvalidIndex);
+        for (uint32_t slot = first; count;) {
+            const auto offset = slot % Bits;
+            const auto chunk = std::min(count, Bits - offset);
+            const auto mask = UINT64_MAX >> (Bits - chunk);
+            words_[slot / Bits] &= ~(mask << offset);
+            Update(slot / Bits);
+            slot += chunk;
+            count -= chunk;
+        }
+        return first;
+    }
+};
+
 template <typename T, Layout Kind>
 using WireRow = std::conditional_t<Kind == Layout::WithIdentity, Row<T>, T>;
 } // namespace detail
@@ -177,11 +296,12 @@ class Table : public detail::TableStorage<detail::WireRow<Payload, Kind>, FrameC
     }
 
     [[nodiscard]] Id Insert(const Payload& value) {
-        uint32_t slot;
+        uint32_t slot = ranges_.Take(1);
         if (!free_.empty()) {
             slot = free_.back();
             free_.pop_back();
-        } else {
+        }
+        if (slot == InvalidIndex) {
             if (rows_.size() >= InvalidIndex)
                 return {};
             slot = static_cast<uint32_t>(rows_.size());
@@ -203,27 +323,16 @@ class Table : public detail::TableStorage<detail::WireRow<Payload, Kind>, FrameC
     [[nodiscard]] bool InsertContiguous(const Payload* payloads, size_t count, Id* ids) {
         if (!payloads || !ids || count == 0 || count > InvalidIndex)
             return false;
-        uint32_t first = InvalidIndex;
+        // Ordinary single-slot tables keep the inexpensive free stack.
+        // On the first range reuse attempt, switch to lowest-slot first
+        // fit for both APIs so they cannot issue the same slot twice.
         if (free_.size() >= count) {
-            // Scratch belongs to FrameArena; no malloc-backed temporary sort.
-            auto* ordered = static_cast<uint32_t*>(
-                smvk::FrameArena().Allocate(free_.size() * sizeof(uint32_t), 16));
-            std::copy(free_.begin(), free_.end(), ordered);
-            std::sort(ordered, ordered + free_.size());
-            for (size_t i = 0; i + count <= free_.size(); ++i) {
-                if (ordered[i + count - 1] - ordered[i] == count - 1) {
-                    first = ordered[i];
-                    break;
-                }
-            }
+            for (auto slot : free_)
+                ranges_.Release(slot);
+            std::vector<uint32_t>().swap(free_);
         }
-        if (first != InvalidIndex) {
-            const uint64_t end = uint64_t(first) + count;
-            free_.erase(std::remove_if(free_.begin(),
-                                       free_.end(),
-                                       [&](uint32_t slot) { return slot >= first && slot < end; }),
-                        free_.end());
-        } else {
+        uint32_t first = ranges_.Take(static_cast<uint32_t>(count));
+        if (first == InvalidIndex) {
             if (count > size_t(InvalidIndex) - rows_.size())
                 return false;
             first = static_cast<uint32_t>(rows_.size());
@@ -278,7 +387,10 @@ class Table : public detail::TableStorage<detail::WireRow<Payload, Kind>, FrameC
         // instead of allowing a decades-old handle to become valid again.
         if (identity.x != UINT32_MAX) {
             ++identity.x;
-            free_.push_back(id.slot);
+            if (ranges_.Active())
+                ranges_.Release(id.slot);
+            else
+                free_.push_back(id.slot);
         }
         Touch(id.slot);
         return true;
@@ -290,6 +402,7 @@ class Table : public detail::TableStorage<detail::WireRow<Payload, Kind>, FrameC
     struct NoSidecar {};
     std::conditional_t<Packed, std::vector<glm::uvec2>, NoSidecar> identities_;
     std::vector<uint32_t> free_;
+    detail::FreeRanges ranges_;
     uint32_t liveCount_ = 0;
 
     static auto& PayloadOf(auto& entry) noexcept {
