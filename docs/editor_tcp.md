@@ -527,6 +527,19 @@ grid back to the viewport within one input pixel. Scatter
 markers are drawn later by ImGui, so placement changes are verified by
 stamp counts and tile queries. Keep animated detail out of the comparison.
 
+Add `--present mailbox` to request Mailbox during the whole hidden run.
+Other choices are `fifo`, `immediate` and `relaxed`. Omitting this option
+keeps the editor default. The script prints the requested mode and the
+active mode reported over TCP. On a fast machine, Mailbox can reduce the
+time spent waiting for a frame boundary between queries.
+
+The hidden TCP replay starts with 1,810 measured frames. After the pointer
+phase, each authenticated command keeps at least 256 frames available
+for the next check, up to 8,192 measured frames in total. This lets the
+client compare captures while the editor keeps rendering. Idle sessions
+still exit automatically. Interactive sessions and ordinary fixed-cycle
+brush benchmarks keep their own timing.
+
 Add `--check-pacing` to switch through all four presentation modes,
 verify a fresh Unlit region after each change and restore both settings.
 This replay checks configuration and swapchain changes. Measure FPS

@@ -15,6 +15,16 @@ void EditorApp::PumpTcp() {
     }
     std::optional<tcp::Result> result;
     if (const auto action = m_tcp.take()) {
+        // Only the disposable replay has a TCP phase after pointer input.
+        // In Mailbox a client can spend many frames checking a single PNG.
+        // Keep some frames in reserve for the next authenticated request,
+        // with a hard stop even if a broken test keeps sending commands.
+        if (m_replay.tcpFollowup && m_replay.passed) {
+            constexpr uint64_t reserve = 256, maxFrames = 8192;
+            const auto deadline = std::min(InputTick() + reserve, maxFrames);
+            if (deadline > uint64_t(GetFrameBudget()))
+                SetFrameBudget(int(deadline));
+        }
         try {
             brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);

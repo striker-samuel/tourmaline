@@ -82,6 +82,9 @@ def verify(client, token, counts, contacts, args):
     client.authenticate(token)
     scene = expect("state")["scene"]
     assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
+    if args.present:
+        startup = expect(f"pacing {scene}", requested=args.present, pending=0, benchmark=1)
+        print("Startup presentation", startup, flush=True)
 
     def registry(term):
         cursor = "0"
@@ -703,6 +706,8 @@ def run(args, prefs):
     exe = args.exe.resolve()
     cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
            "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
+    if args.present:
+        cmd.extend(["--present", args.present])
     # Redirect both streams to a fresh log. Never leave a full pipe behind.
     with args.log.open("xb") as log, subprocess.Popen(
             cmd, cwd=exe.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -753,6 +758,8 @@ if __name__ == "__main__":
     parser.add_argument("--check-pixels", type=Path, metavar="NEW_DIR",
                         help="save pointer captures and compare RGB regions after each TCP action "
                              "(needs Pillow and a stable preview)")
+    parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
+                        help="request a presentation mode and report the active mode on startup")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
     parser.add_argument("--check-box", action="store_true",
