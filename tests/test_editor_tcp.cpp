@@ -212,6 +212,13 @@ void protocol() {
     const auto contact = action("v2 ground 1 4 origin").action;
     assert(contact && contact->verb == Verb::Ground && contact->node == 4 && !contact->groundBase);
     assert(action("v2 ground 1 4 base").action->groundBase);
+    assert(!contact->groundField && !action("v2 snap 1 base bed").action->groundField);
+    assert(action("v2 ground 1 4 origin field").action->groundField);
+    assert(action("v2 snap 1 origin field").action->groundField);
+    assert(action("v2 snap 1 base 0 39 field").action->groundField);
+    assert(!action("v2 snap 1 field").action && !action("v2 ground 1 4 field").action);
+    assert(!action("v2 snap 1 origin bed field").action &&
+           !action("v2 ground 1 4 base pond").action);
     const auto snap = action("v2 snap 1 base -0.125").action;
     assert(snap && snap->verb == Verb::Snap && snap->groundBase && snap->points[0] == -.125f);
     assert(action("v2 snap 1 origin").action->points[0] == 0.f);
@@ -690,7 +697,9 @@ void queries() {
            format(r).size() <= maxReply);
     r.data = GroundInfo{42, true, {1, 2, 3}, 2.5f, 8, {0, 1, 0}};
     assert(format(r).ends_with(
-        " node=42 anchor=base point=1,2,3 height=2.5 gap=-0.5 span=8 normal=0,1,0\n"));
+        " node=42 anchor=base point=1,2,3 height=2.5 gap=-0.5 span=8 normal=0,1,0 surface=bed\n"));
+    std::get<GroundInfo>(r.data).rawField = true;
+    assert(format(r).ends_with(" surface=field\n"));
     r.data = GroundInfo{
         UINT32_MAX - 1, false, {1.e25f, -1.e25f, -1.e30f}, 1.e26f, 3.e26f, {-.7f, .5f, -.5f}};
     assert(format(r).size() <= maxReply);

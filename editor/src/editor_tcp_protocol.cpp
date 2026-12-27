@@ -205,6 +205,8 @@ Request control(Text rest, Text token, bool& authorized) {
                                     : Verb::Scale;
     } else if (cmd == "ground" || cmd == "snap") {
         const bool query = cmd == "ground";
+        if (args[n - 1] == "field" || args[n - 1] == "bed")
+            a.groundField = args[--n] == "field";
         if (query) {
             if (n != 4 || !node())
                 return {bad, {}};
@@ -912,7 +914,8 @@ std::string format(const Result& r) {
         return prefix + " node=" + std::to_string(g->node) +
                " anchor=" + (g->base ? "base" : "origin") + " point=" + vec(g->point) +
                " height=" + decimal(g->height) + " gap=" + decimal(g->point[1] - g->height) +
-               " span=" + decimal(g->span) + " normal=" + vec(g->normal) + "\n";
+               " span=" + decimal(g->span) + " normal=" + vec(g->normal) +
+               " surface=" + (g->rawField ? "field" : "bed") + "\n";
     if (auto* g = std::get_if<GizmoInfo>(&r.data))
         return prefix + " mode=" + g->mode + " space=" + (g->local ? "local" : "world") +
                " axes=" + (g->localAxes ? "local" : "world") +

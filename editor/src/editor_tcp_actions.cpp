@@ -216,7 +216,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         break;
     }
     case Verb::Snap:
-        if (const auto error = SnapToTerrain(a.groundBase, a.points[0], a.points[1]))
+        if (const auto error = SnapToTerrain(a.groundBase, a.points[0], a.points[1], a.groundField))
             return {error};
         break;
     case Verb::Offset:

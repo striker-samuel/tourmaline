@@ -8,6 +8,8 @@
 #include "editor_app.h"
 #include "editor_gizmo_rotation.h"
 #include "editor_transform_trs.h"
+#include <Engine/Graph/world_effects.h>
+#include <Engine/Placement/terrain_bed.h>
 #include <Engine/Renderer/vertex_layouts.h>
 
 #include <cfloat>
@@ -244,7 +246,9 @@ const char* EditorApp::TerrainContact(uint32_t node,
                                       bool base,
                                       glm::vec3& point,
                                       float& height,
-                                      float* span) const {
+                                      float* span,
+                                      bool rawField,
+                                      glm::vec3* normal) const {
     if (!m_world || !m_landscape.loaded() || !m_world->terrainSource.hasTerrain)
         return "no_terrain";
     const auto& scene = m_world->m_hierarchy;
@@ -272,11 +276,30 @@ const char* EditorApp::TerrainContact(uint32_t node,
     if (!transform::Finite(point) || point.x < m.originX || point.x > m.originX + m.worldSize ||
         point.z < m.originZ || point.z > m.originZ + m.worldSize)
         return "outside_map";
-    height = smvk::terrain::SampleHeight(field, point.x, point.z);
+    if (rawField) {
+        height = smvk::terrain::SampleHeight(field, point.x, point.z);
+        if (normal)
+            *normal = smvk::terrain::SampleNormal(field, point.x, point.z);
+    } else {
+        const auto& fx = m_world->terrainSource.effects;
+        tour::TerrainBed bed{0.f, m_landscape.water};
+        if (fx && fx->ecotopes.altitudeLine > 0) {
+            bed.bumps = fx->bumps;
+            if (!bed.water)
+                bed.water = fx->water;
+        }
+        const auto sample = bed.Sample(field, {point.x, point.z});
+        height = sample.height;
+        if (normal)
+            *normal = glm::normalize(glm::vec3(-sample.slope.x, 1.f, -sample.slope.y));
+    }
     return std::isfinite(point.y - height) ? nullptr : "invalid_transform";
 }
 
-const char* EditorApp::SnapToTerrain(bool base, float clearance, float embedPercent) {
+const char* EditorApp::SnapToTerrain(bool base,
+                                     float clearance,
+                                     float embedPercent,
+                                     bool rawField) {
     if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
         return "not_selecting";
     if (!m_world || m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
@@ -296,7 +319,8 @@ const char* EditorApp::SnapToTerrain(bool base, float clearance, float embedPerc
         const auto error =
             snap.node == 0
                 ? "scene_root"
-                : TerrainContact(snap.node, base, point, height, embedPercent ? &span : nullptr);
+                : TerrainContact(
+                      snap.node, base, point, height, embedPercent ? &span : nullptr, rawField);
         if (error) {
             m_dragRoots.clear();
             return error;

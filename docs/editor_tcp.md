@@ -446,8 +446,8 @@ stays the same.
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
-| `ground S N origin\|base` | Measure one node's vertical gap to the current heightfield without selecting or moving it. |
-| `snap S origin\|base [OFFSET [EMBED]]` | Lower each anchor by a percentage of its subtree's height and apply a signed offset in metres. Both default to zero. |
+| `ground S N origin\|base [SURFACE]` | Measure one node's vertical gap to the placement surface without selecting or moving it. |
+| `snap S origin\|base [OFFSET [EMBED]] [SURFACE]` | Lower each anchor by a percentage of its subtree's height and apply a signed offset in metres. Both default to zero. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
 | `resize S FACTOR` | Scale uniformly around the current gizmo pivot by a factor from 0.05 to 50. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
@@ -645,14 +645,22 @@ python tools/editor_tcp.py 49321 undo 3 tour
 is above ground. `span` is the vertical extent of the subtree's world
 bounds in metres, including its current rotation and scale. The target
 gap is `OFFSET - span * EMBED / 100`. A locator with zero span only
-uses the offset. This samples one point on the live heightfield. It
-ignores other props, water and GPU-only displacement. On a slope, check
-the edges of wide objects separately.
+uses the offset. On a slope, check the edges of wide objects separately.
+
+The default `surface=bed` samples the finest terrain triangles and
+permanent surface bumps, including their fade near the waterline.
+The normal follows the slope of that surface. Camera motion, transient
+tracks, displacement textures, water meshes and other props do not
+affect the anchor. To sample editable heights and normals exactly as
+`terrain` does, check **Raw heightfield** in Q or pass `--surface field`
+on both `ground` and `snap`. The optional last wire argument is `bed` or
+`field`. Both surfaces reflect live sculpt edits.
 
 For the Highlands ridge rocks, the placement rule buries the origin
 by 39% of each upright rock's height. Repeat that placement after
-moving the selection with `python tools/editor_tcp.py 49321 snap 3 origin --embed 39`.
-The corresponding wire request is `v2 snap 3 origin 0 39`. The client
+moving the selection with
+`python tools/editor_tcp.py 49321 snap 3 origin --embed 39 --surface field`.
+The corresponding wire request is `v2 snap 3 origin 0 39 field`. The client
 uses explicit or default values on every request, independently of
 the current Q menu controls.
 
@@ -663,7 +671,8 @@ The offset range is -4096 to 4096 metres. Embed accepts 0 to 100 percent.
 A scene root, an invalid transform or an anchor outside the terrain
 rejects the entire edit.
 Use `--check-ground A B` in the replay with two independent props over
-terrain to check both anchors, signed offsets, repeat, undo and redo.
+terrain to check both anchors and surfaces, signed offsets, repeat,
+undo and redo.
 
 ### Find a world point on screen
 

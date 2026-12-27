@@ -347,6 +347,8 @@ def main():
         elif name in ("ground", "snap"):
             cmd.add_argument("mode", choices=("origin", "base"),
                              help="node origin or bottom center of subtree bounds")
+            cmd.add_argument("--surface", choices=("bed", "field"),
+                             help="static near terrain (default) or raw editable heights")
             if name == "snap":
                 cmd.add_argument("clearance", nargs="?", type=float,
                                  help="signed vertical offset in metres, defaults to zero")
@@ -652,6 +654,8 @@ def main():
                         fields.append(str(args.clearance or 0.0))
                     if args.embed is not None:
                         fields.append(str(args.embed))
+                if args.command in ("ground", "snap") and args.surface:
+                    fields.append(args.surface)
                 if args.command == "gizmo" and args.mode:
                     fields.append(args.value)
                 if args.command == "brush" and args.value is not None:

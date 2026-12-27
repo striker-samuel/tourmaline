@@ -203,6 +203,7 @@ struct Action {
     std::optional<unsigned> present;
     unsigned maxFps{};
     bool groundBase{};
+    bool groundField{};
     GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
@@ -352,6 +353,7 @@ struct GroundInfo {
     Triple point;
     float height, span;
     Triple normal;
+    bool rawField{};
 };
 struct GizmoInfo {
     uint32_t primary = UINT32_MAX;

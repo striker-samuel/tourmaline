@@ -376,6 +376,10 @@ void EditorApp::DrawSelectionRadial() {
     if (m_landscape.loaded() && m_tool == Tool::Select && m_selMode == SelMode::Mesh) {
         ImGui::Separator();
         ImGui::TextDisabled("Snap to terrain");
+        ImGui::Checkbox("Raw heightfield", &m_snapRawField);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Off uses near terrain triangles and permanent surface bumps.\n"
+                              "On samples the editable heights directly.");
         ImGui::SetNextItemWidth(92.f);
         ImGui::DragFloat("Offset (m)",
                          &m_terrainClearance,
@@ -400,8 +404,8 @@ void EditorApp::DrawSelectionRadial() {
         ImGui::BeginDisabled(m_selection.empty() || m_gizmoDragging || m_transposeDrag);
         for (bool base : {false, true}) {
             if (ImGui::Selectable(base ? "Snap bases" : "Snap origins")) {
-                if (const auto error =
-                        SnapToTerrain(base, m_terrainClearance, m_terrainEmbedPercent)) {
+                if (const auto error = SnapToTerrain(
+                        base, m_terrainClearance, m_terrainEmbedPercent, m_snapRawField)) {
                     const std::string_view reason(error);
                     if (reason == "outside_map")
                         Log("Nothing moved. A selected anchor is outside the terrain.");

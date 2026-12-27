@@ -22,6 +22,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/placement_terrain.h>
+#include <Engine/Placement/terrain_bed.h>
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
@@ -74,6 +75,39 @@ smvk::terrain::TerrainHField MakeField(float fillH01) {
 } // namespace
 
 int main() {
+    {
+        auto f = MakeField(0);
+        f.meta.baseY = 0;
+        f.meta.range = 64;
+        f.meta.gBlock = 2048; // 16 m grid, 32 m field texels
+        const tour::TerrainBed bed{};
+        const glm::vec2 p(f.meta.originX + 16, f.meta.originZ + 16);
+        const auto upper = p + 12.f;
+        Check(bed.Sample(f, upper).height == 0, "bed starts flat");
+        f.tiles[0][4 * 33] = f.tiles[0][4 * 33 + 1] = 255;
+        Check(Near(bed.Sample(f, p + 4.f).height, 0) && Near(bed.Sample(f, p + 8.f).height, 0) &&
+                  Near(smvk::terrain::SampleHeight(f, p.x + 8, p.y + 8), 4),
+              "bed follows the lower triangle and diagonal");
+        const auto raised = bed.Sample(f, upper);
+        Check(Near(raised.height, 8) && Near(raised.slope.x, 1) && Near(raised.slope.y, 1),
+              "bed reacts to a sculpt on the upper triangle");
+        f.tiles.back()[4 * 1023] = f.tiles.back()[4 * 1023 + 1] = 255;
+        Check(Near(bed.Sample(f, {2048, 2048}).height, 64), "bed includes last map corner");
+        const auto dry = tour::TerrainBed{.48f, {}}.Sample(f, upper);
+        const auto wet = tour::TerrainBed{.48f, 8.f}.Sample(f, upper);
+        Check(Near(dry.height, 8 + tour::SurfaceBumps{48}.At(upper * .25f).height) &&
+                  dry.height > 8 && wet.height == 8 && wet.slope == raised.slope,
+              "bed fades permanent bumps at the waterline");
+        const tour::TerrainBed shore{.48f, 7.25f};
+        const auto gradient = shore.Sample(f, upper).slope;
+        for (auto step : {glm::vec2(.015625f, 0), glm::vec2(0, .015625f)})
+            Check(
+                Near(glm::dot(gradient, step) * 64.f,
+                     (shore.Sample(f, upper + step).height - shore.Sample(f, upper - step).height) *
+                         32.f,
+                     .002f),
+                "bed normal includes shore fade and bump slope");
+    }
     {
         const auto volume = tour::clouds::ShapeVolume();
         constexpr auto side = tour::clouds::Side;

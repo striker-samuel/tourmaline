@@ -3389,8 +3389,11 @@ class EditorApp : public tour::App {
                                bool base,
                                glm::vec3& point,
                                float& height,
-                               float* span = nullptr) const;
-    const char* SnapToTerrain(bool base, float clearance, float embedPercent);
+                               float* span = nullptr,
+                               bool rawField = false,
+                               glm::vec3* normal = nullptr) const;
+    const char* SnapToTerrain(bool base, float clearance, float embedPercent, bool rawField);
+    bool m_snapRawField = false;
     float m_terrainClearance = 0.f;
     float m_terrainEmbedPercent = 0.f;
     void FinishTransformSelection(GizmoMode mode);
