@@ -57,31 +57,56 @@ inline std::vector<uint8_t> CookMasks(std::span<const uint8_t> rgba,
         return {};
     if (profile.MaskBytes(full) == rgba.size())
         return {rgba.begin(), rgba.end()};
-    std::vector<uint8_t> out(profile.MaskBytes(full));
+    // Resolve the packed layout once per tile. Consecutive samples of a
+    // lane are one physical texel apart, even across a row boundary.
+    const auto layout = profile.Textures(full);
+    std::vector<uint8_t> out(layout.Bytes());
+    const auto start = profile.MaskOffsets(0, 0, full);
+    const auto write = [&]<unsigned step>(unsigned c, unsigned stride) {
+        size_t dst = start[c];
+        for (unsigned z = 0; z < full; z += step)
+            for (unsigned x = 0; x < full; x += step, dst += stride) {
+                const auto* src = rgba.data() + (size_t(z) * full + x) * 4 + c;
+                if constexpr (step == 1) {
+                    out[dst] = *src;
+                } else {
+                    unsigned sum = 0, least = 255;
+                    for (unsigned dz = 0; dz < step; ++dz)
+                        for (unsigned dx = 0; dx < step; ++dx) {
+                            const unsigned v = src[(dz * full + dx) * 4];
+                            sum += v;
+                            least = std::min(v, least);
+                        }
+                    // A hole or an excluded building site must stay excluded.
+                    auto value = (sum + step * step / 2) / (step * step);
+                    if (c == 3 || (c == 1 && !least))
+                        value = least;
+                    // Blue and red always share a plane. Preserve their
+                    // complementary weights after independent rounding.
+                    if (c == 2)
+                        value = std::min(value, 255u - out[dst - start[2] + start[0]]);
+                    out[dst] = uint8_t(value);
+                }
+            }
+    };
     constexpr Surface channels[]{
         Surface::Ecotope, Surface::Density, Surface::Ecotope, Surface::Coverage};
     for (unsigned c = 0; c < 4; ++c) {
-        const auto step = unsigned(profile.Get(channels[c]));
-        for (unsigned z = 0; z < full; z += step)
-            for (unsigned x = 0; x < full; x += step) {
-                unsigned sum = 0, least = 255;
-                for (unsigned dz = 0; dz < step; ++dz)
-                    for (unsigned dx = 0; dx < step; ++dx) {
-                        auto v = unsigned(rgba[((z + dz) * full + x + dx) * 4 + c]);
-                        sum += v;
-                        least = std::min(v, least);
-                    }
-                // A hole or an excluded building site must stay excluded.
-                const auto o = profile.MaskOffsets(x, z, full);
-                auto value = (sum + step * step / 2) / (step * step);
-                if (c == 3 || (c == 1 && !least))
-                    value = least;
-                // R and B are complementary ecotope weights. Avoid a one
-                // byte overshoot from two independent rounding operations.
-                if (c == 2 && step > 1)
-                    value = std::min(value, 255u - out[o[0]]);
-                out[o[c]] = uint8_t(value);
-            }
+        // One RGBA plane, two RG planes, or RG plus two scalar planes.
+        const unsigned stride = layout.count == 1 ? 4 : layout.count == 2 || !(c & 1) ? 2 : 1;
+        switch (profile.Get(channels[c])) {
+        case Resolution::Full:
+            write.template operator()<1>(c, stride);
+            break;
+        case Resolution::Half:
+            write.template operator()<2>(c, stride);
+            break;
+        case Resolution::Quarter:
+            write.template operator()<4>(c, stride);
+            break;
+        default:
+            return {};
+        }
     }
     return out;
 }

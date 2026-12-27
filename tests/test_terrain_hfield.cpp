@@ -312,6 +312,36 @@ int main() {
                     const auto size = 2 * pixels(e) + pixels(d) + pixels(a);
                     const auto payload = terraincook::CookMasks(src, side, p);
                     Check(layout.Bytes() == size && payload.size() == size, "mask.exact-bytes");
+                    // Independent address and reduction oracle. Include nonconstant
+                    // texels, density exclusions, holes and complementary overshoot.
+                    auto varied = src;
+                    for (size_t i = 0; i < varied.size(); ++i)
+                        varied[i] = uint8_t((i * 97 + i / 7) % 256);
+                    varied[5] = varied[11] = 0;
+                    std::vector<uint8_t> expected(size);
+                    const unsigned steps[]{unsigned(e), unsigned(d), unsigned(e), unsigned(a)};
+                    for (unsigned c = 0; c < 4; ++c) {
+                        const auto step = steps[c];
+                        for (unsigned z = 0; z < side; z += step)
+                            for (unsigned x = 0; x < side; x += step) {
+                                unsigned total = 0, minimum = 255;
+                                for (unsigned j = z; j < z + step; ++j)
+                                    for (unsigned i = x; i < x + step; ++i) {
+                                        const unsigned v = varied[(j * side + i) * 4 + c];
+                                        total += v;
+                                        minimum = std::min(minimum, v);
+                                    }
+                                const auto offset = p.MaskOffsets(x, z, side);
+                                auto value = (total + step * step / 2) / (step * step);
+                                if (c == 3 || (c == 1 && !minimum))
+                                    value = minimum;
+                                if (c == 2 && step > 1)
+                                    value = std::min(value, 255u - expected[offset[0]]);
+                                expected[offset[c]] = uint8_t(value);
+                            }
+                    }
+                    Check(terraincook::CookMasks(varied, side, p) == expected,
+                          "mask.packed-reduction-bytes");
                     Check(layout.count == (e == d && d == a ? 1
                                            : d == a         ? 2
                                                             : 3) &&
