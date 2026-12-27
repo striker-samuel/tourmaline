@@ -6,7 +6,7 @@
 #include <string>
 
 namespace editor {
-bool ClipTimeline::draw(const tour::Clip& c) {
+ClipTimeline::Input ClipTimeline::draw(const tour::Clip& c, int selectedCue) {
     bool changed = false;
     if (ImGui::Button(playing ? "Pause" : "Play")) {
         if (playing)
@@ -54,21 +54,93 @@ bool ClipTimeline::draw(const tour::Clip& c) {
         playing = false;
         changed = true;
     }
-    const auto left = ImGui::GetItemRectMin();
-    const float width = ImGui::GetItemRectSize().x;
-    ImGui::Dummy({width, 14});
-    auto* list = ImGui::GetWindowDrawList();
-    const float top = ImGui::GetItemRectMin().y;
-    for (const auto& cue : c.cues) {
-        const float x = left.x + width * float(cue.time / c.duration);
-        const bool sound = cue.kind == tour::CueKind::Sound;
-        const float y = top + (sound ? 0.f : 7.f);
-        list->AddLine({x, y},
-                      {x, y + 6},
-                      sound ? IM_COL32(92, 192, 255, 255) : IM_COL32(255, 177, 80, 255),
-                      3);
+    auto input = cueTrack(c, selectedCue);
+    input.changed |= changed;
+    return input;
+}
+
+ClipTimeline::Input ClipTimeline::cueTrack(const tour::Clip& c, int selectedCue) {
+    Input input;
+    if (c.cues.empty() || !(c.duration > 0) || !std::isfinite(c.duration))
+        return input;
+
+    // One active item owns the drag even outside the strip. Resolve the lane
+    // and marker on press only so crossing a second tag cannot select it.
+    const float lane = ImGui::GetTextLineHeight() + 2;
+    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x - 1);
+    ImGui::InvisibleButton("##cueTrack", {width, 2 * lane});
+    const auto origin = ImGui::GetItemRectMin();
+    const float pad = std::min(width * .25f, lane * .4f);
+    const float span = width - 2 * pad;
+    const auto xAt = [&](double t) { return origin.x + pad + span * float(t / c.duration); };
+    const auto& io = ImGui::GetIO();
+    const float x = io.MousePos.x;
+    const bool hovered = ImGui::IsItemHovered();
+    const bool dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(0);
+    const bool soundLane = io.MousePos.y < origin.y + lane;
+    const auto sound = [](const auto& cue) { return cue.kind == tour::CueKind::Sound; };
+
+    int hit = -1;
+    if (hovered && !dragging) {
+        float closest = .55f * lane;
+        // Start after the current row to cycle through coincident tags.
+        for (int n = 0; n < int(c.cues.size()); ++n) {
+            const int i = (selectedCue + 1 + n) % int(c.cues.size());
+            const auto& cue = c.cues[size_t(i)];
+            const float distance = std::abs(xAt(cue.time) - x);
+            if (sound(cue) == soundLane && distance < closest) {
+                hit = i;
+                closest = distance;
+            }
+        }
     }
-    return changed;
+
+    if (ImGui::IsItemActivated() && hit >= 0) {
+        selectedCue = input.pickedCue = hit;
+        seek(c, c.cues[size_t(hit)].time);
+        input.changed = true;
+    } else if (ImGui::IsItemActivated() || dragging) {
+        const double seconds = c.duration * std::clamp(double(x - xAt(0)) / span, 0., 1.);
+        const double frame = std::round(seconds * fps(c)) / fps(c);
+        // Keep a fractional final frame reachable.
+        const double snapped =
+            c.duration - seconds < std::abs(frame - seconds) ? c.duration : frame;
+        seek(c, io.KeyShift ? seconds : snapped);
+        input.changed = true;
+    }
+
+    auto* list = ImGui::GetWindowDrawList();
+    for (int row = 0; row < 2; ++row) {
+        const float y = origin.y + row * lane;
+        list->AddRectFilled(
+            {origin.x, y}, {origin.x + width, y + lane - 1}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    }
+    const auto indicator = ImGui::GetColorU32(ImGuiCol_Text);
+    list->AddLine({xAt(time), origin.y}, {xAt(time), origin.y + 2 * lane}, indicator);
+    for (int i = 0; i < int(c.cues.size()); ++i) {
+        const auto& cue = c.cues[size_t(i)];
+        const float cx = xAt(cue.time);
+        const float y = origin.y + (sound(cue) ? 0.f : lane);
+        list->AddRectFilled({cx - 2, y + 2},
+                            {cx + 2, y + lane - 3},
+                            sound(cue) ? IM_COL32(92, 192, 255, 255) : IM_COL32(255, 177, 80, 255));
+        if (i == selectedCue || i == hit)
+            list->AddRect({cx - 4, y}, {cx + 4, y + lane - 1}, indicator);
+    }
+    if (dragging || hit >= 0) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (dragging)
+            ImGui::SetTooltip("%.5f s   %s", time, io.KeyShift ? "Free" : "Frame snap");
+        else {
+            const auto& cue = c.cues[size_t(hit)];
+            ImGui::SetTooltip(
+                "%s   %.5f s   %s\nClick to seek, drag to scrub. Shift disables frame snap.",
+                sound(cue) ? "Sound" : "Effect",
+                cue.time,
+                cue.tag.c_str());
+        }
+    }
+    return input;
 }
 
 void ClipTimeline::samples(const tour::Clip& clip, int& selected) const {

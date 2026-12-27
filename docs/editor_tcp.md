@@ -104,7 +104,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `clip S reload` | Reread the selected animation from disk, including the attached pose. Use the returned scene generation for subsequent actions. A failed reload detaches the pose and returns `reload_failed`. This command takes no path and cannot reload graph bindings. |
 | `clip S play`, `pause`, `next`, `prev`, `seek SECONDS` | Play or pause the active clip. Stepping and seeking pause. |
 | `clip S loop 0/1`, `clip S rate FACTOR` | Set preview loop and speed (0.05 to 4). |
-| `clip S cue INDEX` | Seek and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. |
+| `clip S cue INDEX` | Pause at the exact marker and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. A local cue save invalidates S because it may reorder markers. |
 | `clip S follow 0/1` | Toggle horizontal camera tracking for the prefab. The clip and graph share this preview preference. |
 | `clip S prefab 0/1`, `clip S joint INDEX` | Detach or attach the selected motion to a skinned preview. Query its page-local transform by node index, with basis columns x, y, z and origin o. |
 | `machine S state NAME`, `machine S param NAME TYPE` | Add a state or a parameter to the open graph. Types are bool, int, float and trigger. |

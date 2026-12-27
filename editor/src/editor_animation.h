@@ -63,8 +63,12 @@ struct ClipTimeline {
                 seek(c, c.duration);
         }
     }
-    // Returns true for explicit transport input.
-    bool draw(const tour::Clip& clip);
+    struct Input {
+        bool changed = false;
+        int pickedCue = -1;
+    };
+    Input draw(const tour::Clip& clip, int selectedCue = -1);
+    Input cueTrack(const tour::Clip& clip, int selectedCue);
     void samples(const tour::Clip& clip, int& track) const;
 };
 } // namespace editor

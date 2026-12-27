@@ -24,8 +24,10 @@ Reloading does not rewrite graph bindings or save uncommitted tag text.
 
 Use **New Animation Clip** to create a timed event track without any motion.
 [Sound and effect tags](animation_cues.md) are the editable part of a clip.
-Selecting a tag seeks to it and pauses. The scene undo stack does not own
-these file changes.
+Click the blue sound markers or orange effect markers to pause at a cue.
+Drag on the strip to scrub by frame. Hold Shift to scrub freely. The graph
+preview uses the same controls for silent inspection. Only the clip inspector
+can save tag edits. These file changes have no scene undo history.
 
 ## Author and test a state graph
 

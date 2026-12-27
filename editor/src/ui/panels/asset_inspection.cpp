@@ -188,7 +188,9 @@ void EditorApp::DrawAssetGenericPage() {
             } else {
                 draft.advance(clip, ImGui::GetIO().DeltaTime);
             }
-            const bool transport = draft.draw(clip);
+            const auto input = draft.draw(clip, draft.selected);
+            if (input.pickedCue >= 0 && input.pickedCue != draft.selected)
+                InspectCue(clip, input.pickedCue);
             draft.samples(clip, m_animationInspectTrack);
             bool seek = false;
             if (ImGui::BeginListBox("##cues",
@@ -201,6 +203,8 @@ void EditorApp::DrawAssetGenericPage() {
                         InspectCue(clip, i);
                         seek = true;
                     }
+                    if (input.pickedCue == i)
+                        ImGui::SetScrollHereY();
                     char label[320];
                     std::snprintf(label,
                                   sizeof(label),
@@ -214,7 +218,7 @@ void EditorApp::DrawAssetGenericPage() {
                 }
                 ImGui::EndListBox();
             }
-            if (seek || transport)
+            if (seek || input.changed)
                 SyncClipTransport();
             ImGui::Combo("Type", &draft.kind, "Sound\0Effect\0");
             ImGui::InputText("Tag", draft.tag, sizeof(draft.tag));
@@ -264,6 +268,7 @@ void EditorApp::DrawAssetGenericPage() {
                 draft.error =
                     SaveClipCues(path, m_animationSourceText, size_t(m_animationInspectClip), cues);
                 if (draft.error.empty()) {
+                    ++m_tcpScene; // Saving can reorder the cue indices used by queued requests.
                     m_animationInspectDoc.reset();
                     m_assetGenericPreview = ReadBrowserFilePreview(path);
                     const ClipTimeline transport = draft;

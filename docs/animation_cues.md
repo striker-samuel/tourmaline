@@ -13,8 +13,11 @@ emitter or socket. Scrubbing and graph previews are silent.
    slider to pause at foot contact. The slider also works without a prefab.
 3. Choose Sound, enter foot.left and click **Add and save**. Add an Effect
    named dust.left at the same time. Blue marks sound and orange marks effects.
-   The list keeps simultaneous tags individually selectable.
-4. Select a row to seek, retime or rename it. **Save changes** and **Delete and
+   Click a marker to pause at its exact time. Click again to cycle through
+   simultaneous tags in that lane, or select a specific row in the list.
+4. Drag across the strip to retime the selected tag. It snaps to source frames.
+   Hold Shift for subframe timing. The original marker stays in place while
+   the playhead shows the proposed time. **Save changes** and **Delete and
    save** write immediately. **New tag** clears the selection. Reload to pick
    up external edits. These file edits have no scene undo history.
 

@@ -58,6 +58,73 @@ void graphCanvas() {
     frame(110, 70, false);
 }
 
+void cueTrack() {
+    tour::Clip clip;
+    clip.duration = 2.01;
+    clip.fps = 30;
+    clip.cues = {{0., tour::CueKind::Sound, "start"},
+                 {.501, tour::CueKind::Sound, "left"},
+                 {.501, tour::CueKind::Sound, "right"},
+                 {.501, tour::CueKind::Effect, "dust"},
+                 {clip.duration, tour::CueKind::Effect, "end"}};
+    editor::ClipTimeline clock;
+    clock.play(clip);
+    int selected = -1;
+    ImVec2 origin;
+    float lane = 0, span = 0;
+    const auto frame = [&](float x, float y, bool down) {
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(x, y);
+        io.AddMouseButtonEvent(0, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("timeline", nullptr, ImGuiWindowFlags_NoDecoration);
+        const auto input = clock.cueTrack(clip, selected);
+        origin = ImGui::GetItemRectMin();
+        lane = ImGui::GetItemRectSize().y / 2;
+        origin.x += lane * .4f;
+        span = ImGui::GetItemRectSize().x - .8f * lane;
+        if (input.pickedCue >= 0)
+            selected = input.pickedCue;
+        ImGui::End();
+        ImGui::Render();
+        return input;
+    };
+    for (int i = 0; i < 3; ++i)
+        frame(0, 0, false);
+    const auto xAt = [&](double t) { return origin.x + span * float(t / clip.duration); };
+    const float top = origin.y + .5f * lane, bottom = top + lane;
+    const auto click = [&](double time, float y) {
+        frame(xAt(time), y, false);
+        const auto input = frame(xAt(time), y, true);
+        frame(xAt(time), y, false);
+        return input.changed && !clock.playing && clock.time == time;
+    };
+    require(click(0, top) && selected == 0, "first marker");
+    require(click(.501, top) && selected == 1, "preserve subframe timing on click");
+    require(click(.501, top) && selected == 2, "cycle tied sounds");
+    require(click(.501, bottom) && selected == 3, "independent effect lane");
+    require(click(clip.duration, bottom) && selected == 4, "last marker");
+    frame(xAt(.501), top, false);
+    frame(xAt(.501), top, true);
+    frame(xAt(.505), bottom, true);
+    frame(xAt(.535), bottom, true);
+    require(selected == 1 && clock.time == 16. / 30., "scrub without switching lanes");
+    // ImGui processes modifier changes before subsequent pointer movement.
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+    frame(xAt(.535), bottom, true);
+    frame(xAt(.581), top, true);
+    require(std::abs(clock.time - .581) < .003, "free scrub");
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    frame(xAt(.581), top, true);
+    frame(xAt(3), top, true);
+    require(clock.time == clip.duration, "reach fractional end");
+    frame(-50, top, true);
+    frame(-50, top, false);
+    require(clock.time == 0 && clip.cues[1].time == .501, "scrub only changes the draft");
+}
+
 void previewReload() {
     tour::AnimDoc source;
     source.clips.resize(2);
@@ -119,6 +186,7 @@ int main() {
     try {
         previewReload();
         graphCanvas();
+        cueTrack();
         graphDocument();
     } catch (const std::exception& e) {
         ImGui::DestroyContext();
