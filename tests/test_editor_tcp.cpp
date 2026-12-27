@@ -423,6 +423,19 @@ void protocol() {
     assert(!action("v2 clip 1 joint -1").action);
     assert(action("v2 clip 1 seek 1.25").action->animationValue == 1.25);
     assert(action("v2 clip 1 cue 2").action->cursor == 2);
+    assert(action("v2 machine 1 state airborne").action->animation == AnimationOp::AddState);
+    assert(action("v2 machine 1 param jump trigger").action->animation == AnimationOp::AddParam);
+    assert(action("v2 machine 1 move airborne -10 150").action->points[0] == -10.f);
+    assert(!action("v2 machine 1 move airborne 0 100001").action);
+    assert(!action("v2 machine 1 param jump banana").action);
+    assert(!action("v2 machine 1 state *").action);
+    assert(action("v2 machine 1 connect * airborne jump").action->animation ==
+           AnimationOp::Connect);
+    assert(action("v2 machine 1 connect idle run speed > 1.5").action->animationValue == 1.5);
+    assert(action("v2 machine 1 connect idle run speed").action);
+    assert(!action("v2 machine 1 connect idle run speed >").action);
+    assert(!action("v2 machine 1 connect idle * speed").action);
+    assert(!action("v2 machine 1 connect idle run speed ?? 1").action);
     assert(action("v2 machine 1 set start 1").action->verb == Verb::Machine);
     auto motion = action("v2 machine 1 bind idle " + guid + " 2 once 1.25").action;
     assert(motion && motion->motionGuid.data() == guid && motion->cursor == 2 && !motion->loop &&

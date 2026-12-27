@@ -23,10 +23,13 @@ struct CanvasState {
     float panX = 32, panY = 32, zoom = 1.0f;
     int selectedNode = -1, selectedLink = -1;
     int pendingFrom = -1;
+    uint32_t dragNode = UINT32_MAX;
     std::string pendingPort;
 };
 struct CanvasEvent {
-    bool moved = false;
+    uint32_t moveNode = UINT32_MAX;
+    CanvasPosition destination;
+    bool beginMove = false;
     bool connect = false;
     uint32_t from = UINT32_MAX, to = UINT32_MAX;
     std::string output, input;
@@ -38,6 +41,8 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                               ImVec2 size,
                               uint32_t activeNode = UINT32_MAX) {
     CanvasEvent event;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        state.dragNode = UINT32_MAX;
     ImGui::BeginChild(
         id, size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -164,19 +169,8 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                       IM_COL32(242, 243, 247, 255),
                       n.type.c_str());
         ImGui::PushID(int(nodeId));
-        ImGui::SetCursorScreenPos(pos);
-        ImGui::InvisibleButton("##nodebody", ImVec2(w, h));
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            state.selectedNode = int(nodeId);
-            state.selectedLink = -1;
-        }
-        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f) &&
-            state.pendingFrom < 0) {
-            auto& place = state.positions[nodeId];
-            place.x += ImGui::GetIO().MouseDelta.x / scale;
-            place.y += ImGui::GetIO().MouseDelta.y / scale;
-            event.moved = true;
-        }
+        // Register the smaller hit targets first. An overlapping body
+        // button otherwise eats the input half of each pin.
         for (const auto& port : n.ports) {
             const ImVec2 p = pin(nodeId, port.name, port.direction);
             draw->AddCircleFilled(p, 5.4f * scale, IM_COL32(117, 208, 227, 255));
@@ -216,6 +210,21 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                 }
             }
             ImGui::PopID();
+        }
+        ImGui::SetCursorScreenPos(pos);
+        ImGui::InvisibleButton("##nodebody", ImVec2(w, h));
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            state.selectedNode = int(nodeId);
+            state.selectedLink = -1;
+        }
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f) &&
+            state.pendingFrom < 0) {
+            const auto& place = state.positions[nodeId];
+            event.moveNode = nodeId;
+            event.beginMove = state.dragNode != nodeId;
+            state.dragNode = nodeId;
+            event.destination = {place.x + ImGui::GetIO().MouseDelta.x / scale,
+                                 place.y + ImGui::GetIO().MouseDelta.y / scale};
         }
         ImGui::PopID();
     }

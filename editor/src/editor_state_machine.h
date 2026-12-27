@@ -27,6 +27,20 @@ class StateMachineGraphEditor {
     void Undo();
     void Redo();
     void StopPreview();
+    bool Wiring() const {
+        return m_canvas.pendingFrom >= 0;
+    }
+    const tour::StateMachineAsset& Document() const {
+        return m_doc;
+    }
+    bool AddState(std::string_view name);
+    bool AddParameter(std::string_view name, std::string_view type);
+    bool Connect(std::string_view from,
+                 std::string_view to,
+                 std::string_view parameter,
+                 std::string_view compare = {},
+                 double threshold = 0);
+    bool Move(std::string_view name, graphui::CanvasPosition dst, bool begin = true);
     bool HasDocument() const {
         return m_hasDoc;
     }

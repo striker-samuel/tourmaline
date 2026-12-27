@@ -263,9 +263,10 @@ def main():
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name in ("machine", "clip"):
             cmd.add_argument("operation", nargs="*", help=(
+                "state NAME | param NAME TYPE | connect FROM TO PARAM [OP VALUE] | move STATE X Y | "
                 "reset | tick | stop | set NAME VALUE | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
-                "select INDEX | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | joint INDEX"))
+                "select INDEX | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "workspace":
             cmd.add_argument("mode", nargs="?", choices=("world", "assets", "animation", "graph"))
         elif name == "select":
@@ -419,8 +420,10 @@ def main():
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
     if args.command in ("machine", "clip"):
-        if any(not re.fullmatch(r"[a-zA-Z0-9_+.-]+", part) for part in args.operation):
-            parser.error("animation arguments must be individual identifiers or numbers")
+        operators = {"*", "==", "!=", "<", ">", "<=", ">="} if args.command == "machine" else set()
+        if any(part not in operators and not re.fullmatch(r"[a-zA-Z0-9_+.-]+", part)
+               for part in args.operation):
+            parser.error("expected animation identifiers, comparison operators or numbers")
     if args.command in ("resolve", "openasset", "openprefab") and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
         parser.error("expected a 32-digit lowercase hexadecimal project GUID")
     if args.command == "asset":

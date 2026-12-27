@@ -106,10 +106,30 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `clip S cue INDEX` | Seek and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. |
 | `clip S follow 0/1` | Toggle horizontal camera tracking for the prefab. The clip and graph share this preview preference. |
 | `clip S prefab 0/1`, `clip S joint INDEX` | Detach or attach the selected motion to a skinned preview. Query its page-local transform by node index, with basis columns x, y, z and origin o. |
+| `machine S state NAME`, `machine S param NAME TYPE` | Add a state or a parameter to the open graph. Types are bool, int, float and trigger. |
+| `machine S connect FROM TO PARAM [OP VALUE]` | Append a transition. Use `*` for any source. Omit the condition for triggers. Defaults are true for bool and greater than zero for numbers. |
+| `machine S move NAME X Y` | Move a state or the wildcard to absolute canvas coordinates. The entire edit is one undo step. |
 | `machine S`, `machine S reset`, `machine S tick`, `machine S stop` | Inspect, enter the initial state, evaluate one step or end preview. An inactive machine reports `active=-`. |
 | `machine S set NAME VALUE` | Set a live input. Use 0 or 1 for booleans and 1 to fire a trigger. |
 | `machine S bind STATE GUID INDEX loop/once SPEED`, `machine S unbind STATE` | Edit one state's motion using a registered clip and positive playback speed up to 100. Choose one of the two loop policies. |
 | `machine S undo`, `machine S redo` | Use graph history independently of the scene. Save graph edits in the editor. |
+
+For example, after opening a graph with an `idle` state, these actions add
+a second state and test the transition. Substitute the current generation
+for `S`. Quote comparison operators and the wildcard in a shell.
+
+```text
+machine S state jog
+machine S param speed float
+machine S connect idle jog speed > 0.1
+machine S reset
+machine S set speed 1
+machine S tick
+```
+
+Graph responses include `states`, `params` and `transitions` counts. A bool
+condition accepts `==` or `!=` with 0 or 1. Numeric comparisons also support
+`<`, `<=`, `>` and `>=`. Saving still requires the editor.
 
 For a GPU-backed loopback check run
 `python tests/editor_animation_replay.py <Editor> <fresh-output-directory>`.

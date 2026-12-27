@@ -1008,7 +1008,7 @@ void EditorApp::DrawAssetWorkspace() {
     // and never dispatches viewport hotkeys, picking or tool gestures.
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput &&
         !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
-        !TaskWindowBlocking()) {
+        !TaskWindowBlocking() && !(m_workspace == Workspace::Graph && m_stateGraph.Wiring())) {
         if (m_workspace == Workspace::Graph && m_stateGraph.Player())
             m_stateGraph.StopPreview();
         else if (m_world)

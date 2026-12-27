@@ -186,7 +186,35 @@ bool animationAction(const auto& args, size_t n, Action& a) {
             return op(Op::Undo);
         if (sub == "redo")
             return op(Op::Redo);
-    } else if (n >= 4 && graphName(args[3], a.term)) {
+    } else if (n >= 4) {
+        if (args[3] == "*" && (sub == "connect" || sub == "move"))
+            a.term[0] = '*';
+        else if (!graphName(args[3], a.term))
+            return false;
+        if (sub == "state" && n == 4)
+            return op(Op::AddState);
+        if (sub == "param" && n == 5 &&
+            (args[4] == "bool" || args[4] == "int" || args[4] == "float" || args[4] == "trigger"))
+            return graphName(args[4], a.parameter) && op(Op::AddParam);
+        if (sub == "move" && n == 6) {
+            for (int i = 0; i < 2; ++i)
+                if (!number(args[4 + i], a.points[i]) || !std::isfinite(a.points[i]) ||
+                    std::abs(a.points[i]) > 100000)
+                    return false;
+            return op(Op::MoveState);
+        }
+        if (sub == "connect" && (n == 6 || n == 8) && graphName(args[4], a.destination) &&
+            graphName(args[5], a.parameter)) {
+            if (n == 8) {
+                const auto cmp = args[6];
+                if ((cmp != "==" && cmp != "!=" && cmp != "<" && cmp != ">" && cmp != "<=" &&
+                     cmp != ">=") ||
+                    !value(args[7]))
+                    return false;
+                std::copy(cmp.begin(), cmp.end(), a.comparison.begin());
+            }
+            return op(Op::Connect);
+        }
         if (sub == "set" && n == 5)
             return value(args[4]) && op(Op::Set);
         if (sub == "unbind" && n == 4)
@@ -1215,6 +1243,9 @@ std::string format(const Result& r) {
         if (anim->state[0]) {
             return prefix + " active=" + anim->state.data() +
                    " dirty=" + std::to_string(anim->dirty) +
+                   " states=" + std::to_string(anim->states) +
+                   " params=" + std::to_string(anim->parameters) +
+                   " transitions=" + std::to_string(anim->transitions) +
                    " guid=" + (anim->guid[0] ? anim->guid.data() : "none") +
                    " clip=" + (anim->clip == UINT32_MAX ? "none" : std::to_string(anim->clip)) +
                    "\n";

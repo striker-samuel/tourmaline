@@ -275,6 +275,108 @@ bool StateMachineGraphEditor::Save() {
     return true;
 }
 
+bool StateMachineGraphEditor::AddState(std::string_view name) {
+    if (!m_hasDoc || !state_detail::Name(name) || m_doc.State(name) != UINT32_MAX ||
+        m_doc.states.size() >= 65534) {
+        m_error = "State names must be unique identifiers.";
+        return false;
+    }
+    PushUndo();
+    const auto id = uint32_t(m_doc.states.size()) + 1;
+    m_doc.states.emplace_back(name);
+    // Keep a manually positioned wildcard in place as the state IDs grow.
+    auto wildcard = m_canvas.positions.extract(id);
+    if (!wildcard.empty()) {
+        const auto& p = wildcard.mapped();
+        if (p.x != float((id - 1) % 4) * 255.f || p.y != float((id - 1) / 4) * 152.f) {
+            wildcard.key() = id + 1;
+            m_canvas.positions.insert(std::move(wildcard));
+        }
+    }
+    // Find a free grid cell even when the previous last node was dragged.
+    graphui::CanvasPosition next{};
+    for (uint32_t i = id - 1;; ++i) {
+        next = {float(i % 4) * 255.f, float(i / 4) * 152.f};
+        if (std::none_of(
+                m_canvas.positions.begin(), m_canvas.positions.end(), [&](const auto& pair) {
+                    const auto& p = pair.second;
+                    return std::abs(next.x - p.x) < 190 && std::abs(next.y - p.y) < 90;
+                }))
+            break;
+    }
+    m_canvas.positions[id] = next;
+    m_canvas.selectedNode = int(id);
+    m_canvas.selectedLink = -1;
+    m_canvas.pendingFrom = -1;
+    m_renameTarget = -1;
+    m_error.clear();
+    return true;
+}
+
+bool StateMachineGraphEditor::AddParameter(std::string_view name, std::string_view type) {
+    const auto* kind = std::find(std::begin(kParamKinds), std::end(kParamKinds), type);
+    if (!m_hasDoc || kind == std::end(kParamKinds) || !state_detail::Name(name) ||
+        m_doc.Parameter(name) != UINT32_MAX || m_doc.parameters.size() >= 65535) {
+        m_error = "Choose a parameter type and a unique identifier.";
+        return false;
+    }
+    PushUndo();
+    m_doc.parameters.push_back(
+        {std::string(name), StateParamKind(kind - std::begin(kParamKinds)), 0});
+    m_error.clear();
+    return true;
+}
+
+bool StateMachineGraphEditor::Connect(std::string_view from,
+                                      std::string_view to,
+                                      std::string_view parameter,
+                                      std::string_view compare,
+                                      double threshold) {
+    StateTransition t;
+    t.from = m_doc.State(from);
+    t.to = m_doc.State(to);
+    t.parameter = m_doc.Parameter(parameter);
+    if (!m_hasDoc || (from != "*" && t.from == UINT32_MAX) || t.to == UINT32_MAX ||
+        t.parameter == UINT32_MAX) {
+        m_error = m_doc.parameters.empty() ? "Create a parameter before connecting two states."
+                                           : "Choose existing states and a parameter.";
+        return false;
+    }
+    const auto kind = m_doc.parameters[t.parameter].kind;
+    t.compare = DefaultCompare(kind);
+    t.threshold = kind == StateParamKind::Bool ? 1 : 0;
+    if (!compare.empty()) {
+        if (kind == StateParamKind::Trigger ||
+            !state_detail::Comparison(std::string(compare), t.compare) ||
+            !std::isfinite(threshold) ||
+            (kind == StateParamKind::Bool &&
+             ((compare != "==" && compare != "!=") || (threshold != 0 && threshold != 1))) ||
+            (kind == StateParamKind::Integer && (threshold < INT32_MIN || threshold > INT32_MAX ||
+                                                 std::trunc(threshold) != threshold))) {
+            m_error = "The condition does not match the parameter type.";
+            return false;
+        }
+        t.threshold = threshold;
+    }
+    PushUndo();
+    m_doc.transitions.push_back(t);
+    m_canvas.selectedLink = int(m_doc.transitions.size());
+    m_canvas.selectedNode = -1;
+    m_error.clear();
+    return true;
+}
+
+bool StateMachineGraphEditor::Move(std::string_view name, graphui::CanvasPosition dst, bool begin) {
+    const auto id = name == "*" ? uint32_t(m_doc.states.size() + 1) : m_doc.State(name) + 1;
+    if (!m_hasDoc || !id || !std::isfinite(dst.x) || !std::isfinite(dst.y) ||
+        std::abs(dst.x) > 100000 || std::abs(dst.y) > 100000)
+        return false;
+    if (begin)
+        PushUndo();
+    m_canvas.positions[id] = dst;
+    return true;
+}
+
 void StateMachineGraphEditor::RemoveState(uint32_t index) {
     if (index >= m_doc.states.size() || m_doc.states.size() <= 1)
         return;
@@ -372,16 +474,8 @@ void StateMachineGraphEditor::DrawParams() {
     }
     ImGui::InputText("New parameter", m_newParam.data(), m_newParam.size());
     ImGui::Combo("Type", &m_newParamKind, kParamKinds, 4);
-    if (ImGui::Button("Add parameter")) {
-        const std::string name(m_newParam.data());
-        if (!state_detail::Name(name) || m_doc.Parameter(name) != UINT32_MAX) {
-            m_error = "Parameter names must be unique identifiers.";
-        } else {
-            PushUndo();
-            m_doc.parameters.push_back({name, StateParamKind(m_newParamKind), 0});
-            m_error.clear();
-        }
-    }
+    if (ImGui::Button("Add parameter"))
+        AddParameter(m_newParam.data(), kParamKinds[m_newParamKind]);
 }
 
 void StateMachineGraphEditor::DrawSelection() {
@@ -575,43 +669,24 @@ void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
                                            "##state_canvas",
                                            ImVec2(-side - 8.0f, -1.0f),
                                            m_player ? m_player->Current() + 1u : UINT32_MAX);
-    if (event.moved)
-        m_dirty = true;
-    if (event.connect) {
-        if (m_doc.parameters.empty()) {
-            m_error = "Create a parameter before connecting two states.";
-        } else if (event.to >= 1 && event.to <= m_doc.states.size() && event.from >= 1 &&
-                   event.from <= m_doc.states.size() + 1) {
-            PushUndo();
-            StateTransition t;
-            t.from = event.from == m_doc.states.size() + 1 ? UINT32_MAX : event.from - 1;
-            t.to = event.to - 1;
-            t.parameter = 0;
-            t.compare = DefaultCompare(m_doc.parameters[0].kind);
-            t.threshold = m_doc.parameters[0].kind == StateParamKind::Bool ? 1 : 0;
-            m_doc.transitions.push_back(t);
-            m_canvas.selectedLink = int(m_doc.transitions.size());
-            m_canvas.selectedNode = -1;
-            m_error.clear();
-        }
-    }
+    const auto nodeName = [&](uint32_t id) -> std::string_view {
+        if (id == anyId)
+            return "*";
+        return id && id <= m_doc.states.size() ? std::string_view(m_doc.states[id - 1]) : "";
+    };
+    if (event.moveNode != UINT32_MAX)
+        Move(nodeName(event.moveNode), event.destination, event.beginMove);
+    if (event.connect)
+        Connect(nodeName(event.from),
+                nodeName(event.to),
+                m_doc.parameters.empty() ? "" : m_doc.parameters.front().name);
     ImGui::SameLine();
     ImGui::BeginChild("##state_sidebar", ImVec2(-1, -1), true);
     ImGui::TextDisabled("Drag nodes, MMB pan, wheel zoom.");
     ImGui::TextDisabled("Click out pin, then an in pin to connect.");
     ImGui::InputText("State name", m_newState.data(), m_newState.size());
-    if (ImGui::Button("Add state")) {
-        const std::string name(m_newState.data());
-        if (!state_detail::Name(name) || m_doc.State(name) != UINT32_MAX ||
-            m_doc.states.size() >= 65534) {
-            m_error = "State names must be unique identifiers.";
-        } else {
-            PushUndo();
-            m_doc.states.push_back(name);
-            m_canvas.selectedNode = int(m_doc.states.size());
-            m_error.clear();
-        }
-    }
+    if (ImGui::Button("Add state"))
+        AddState(m_newState.data());
     DrawSelection();
     if (registry)
         DrawPreview(*registry, asset, clip);

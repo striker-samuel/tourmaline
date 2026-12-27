@@ -64,6 +64,26 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
                 return {"invalid_binding"};
             break;
         }
+        case Op::AddState:
+            if (!graph.AddState(a.term.data()))
+                return {"invalid_state"};
+            break;
+        case Op::AddParam:
+            if (!graph.AddParameter(a.term.data(), a.parameter.data()))
+                return {"invalid_parameter"};
+            break;
+        case Op::Connect:
+            if (!graph.Connect(a.term.data(),
+                               a.destination.data(),
+                               a.parameter.data(),
+                               a.comparison.data(),
+                               a.animationValue))
+                return {"invalid_transition"};
+            break;
+        case Op::MoveState:
+            if (!graph.Move(a.term.data(), {a.points[0], a.points[1]}))
+                return {"invalid_state"};
+            break;
         case Op::Undo:
             graph.Undo();
             break;
@@ -76,6 +96,9 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
             return {"bad_request"};
         }
         info.dirty = graph.Dirty();
+        info.states = graph.Document().states.size();
+        info.parameters = graph.Document().parameters.size();
+        info.transitions = graph.Document().transitions.size();
         const auto* player = graph.Player();
         const std::string_view name = player ? player->CurrentName() : std::string_view("-");
         if (name.size() >= info.state.size())

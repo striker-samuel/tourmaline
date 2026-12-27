@@ -26,7 +26,8 @@ these file changes.
    fresh path in the project for Save As.
 2. Add a state named `run` and a float parameter named `speed`. Connect the
    output on `idle` to the input on `run`. Select the link and choose the
-   condition `speed > 0.1`. Transition order determines priority.
+   condition `speed > 0.1`. Transition order determines priority. Escape
+   cancels a pending connection. A node drag is one undo step.
 3. Select `run`. Single-click a registered animation in the library and
    choose **Bind selected clip**. For a multi-clip file select the take
    in **Animation clips** first, then return to the **State graph** tab.
