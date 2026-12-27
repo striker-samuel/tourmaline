@@ -204,10 +204,8 @@ void EditorApp::DrawAssetGenericPage() {
             auto& draft = m_cueDraft;
             const bool previewing = PrefabPlayingClip();
             if (previewing) {
-                draft.playing = m_prefabAnimationPlaying;
-                draft.speed = m_prefabAnimationSpeed;
-                draft.loop = m_prefabAnimationLoop;
-                draft.time = std::clamp(double(m_prefabAnimationTime), 0.0, clip.duration);
+                static_cast<ClipTimeline&>(draft) = m_prefabTimeline;
+                draft.time = std::clamp(draft.time, 0.0, clip.duration);
             } else {
                 draft.advance(clip, ImGui::GetIO().DeltaTime);
             }
@@ -289,7 +287,9 @@ void EditorApp::DrawAssetGenericPage() {
                 if (draft.error.empty()) {
                     m_animationInspectDoc.reset();
                     m_assetGenericPreview = ReadBrowserFilePreview(path);
+                    const ClipTimeline transport = draft;
                     draft = {};
+                    static_cast<ClipTimeline&>(draft) = transport;
                     return;
                 }
             }

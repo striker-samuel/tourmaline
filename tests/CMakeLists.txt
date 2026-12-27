@@ -229,6 +229,18 @@ set_target_properties(TourAnimTests PROPERTIES
 
 add_test(NAME touranim_tests COMMAND TourAnimTests)
 
+# Real graph hit testing without a display, renderer or loaded scene.
+add_executable(EditorAnimationTests
+    test_editor_animation.cpp
+    ../editor/src/editor_animation.cpp
+    ../editor/src/editor_motion_graph.cpp
+    ../editor/src/editor_state_machine.cpp
+)
+target_include_directories(EditorAnimationTests PRIVATE ../editor/src)
+target_link_libraries(EditorAnimationTests PRIVATE engine artifact_cache)
+set_target_properties(EditorAnimationTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME editor_animation_tests COMMAND EditorAnimationTests)
+
 # The .audiograph authored-format parser + the miniaudio instance
 # engine (deviceless, deterministic offline rendering — no device, no
 # thread, no wall clock).
@@ -1473,6 +1485,7 @@ tourmaline_stage_sdl3(LightCookieTests)
 tourmaline_stage_sdl3(AudioGraphTests)
 tourmaline_stage_sdl3(SourceImportTests)
 tourmaline_stage_sdl3(KnightAnimTests)
+tourmaline_stage_sdl3(EditorAnimationTests)
 tourmaline_stage_sdl3(AssetOpsTests)
 tourmaline_stage_sdl3(WorldEntityTests)
 tourmaline_stage_sdl3(PlacementTests)

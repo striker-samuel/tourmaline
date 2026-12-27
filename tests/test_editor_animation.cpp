@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include "editor_state_machine.h"
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+// Click the pin centers where the node body overlaps the input hit box.
+void graphCanvas() {
+    namespace ui = editor::graphui;
+    tour::StateMachineAsset doc;
+    doc.states = {"idle", "run"};
+    auto topology = tour::StateMachineTopology(doc);
+    ui::CanvasState canvas;
+    const auto frame = [&](float x, float y, bool down) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(x, y);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("graph", nullptr, ImGuiWindowFlags_NoDecoration);
+        auto event = ui::DrawCanvas(topology, canvas, "test", {0, 0});
+        ImGui::End();
+        ImGui::Render();
+        return event;
+    };
+    ImGui::GetStyle().WindowPadding = {0, 0};
+    ImGui::GetStyle().WindowBorderSize = 0;
+    ImGui::GetStyle().ChildBorderSize = 0;
+    for (int i = 0; i < 3; i++)
+        frame(0, 0, false);
+    const auto click = [&](float x) {
+        const float y = canvas.panY + 43;
+        frame(x, y, false);
+        const auto result = frame(x, y, true);
+        frame(x, y, false);
+        return result;
+    };
+    click(canvas.panX + 178);
+    require(canvas.pendingFrom == 1, "arm output");
+    auto wire = click(canvas.panX + 255);
+    require(wire.connect && wire.from == 1 && wire.to == 2 && canvas.pendingFrom == -1,
+            "connect pins");
+    frame(70, 50, false);
+    frame(70, 50, true);
+    auto start = frame(90, 60, true);
+    auto drag = frame(110, 70, true);
+    require(start.beginMove && start.moveNode == 1 && drag.moveNode == 1 && !drag.beginMove,
+            "one drag");
+    frame(110, 70, false);
+}
+
+void graphDocument() {
+    editor::StateMachineGraphEditor graph;
+    graph.New();
+    require(graph.HasDocument() && graph.Dirty(), "new graph");
+    require(graph.AddState("run") && !graph.AddState("run"), "unique states");
+    require(graph.AddParameter("speed", "float") && graph.AddParameter("halt", "trigger"),
+            "add parameters");
+    require(!graph.Connect("idle", "missing", "speed") &&
+                !graph.Connect("*", "idle", "halt", "==", 1),
+            "invalid conditions");
+    require(graph.Connect("idle", "run", "speed", ">", .1) && graph.Connect("*", "idle", "halt"),
+            "add transitions");
+    require(graph.Move("run", {20, 40}) && graph.Move("run", {30, 50}, false), "move");
+    graph.Undo();
+    require(graph.Document().transitions.size() == 2, "drag undo must keep wires");
+    graph.Undo();
+    require(graph.Document().transitions.size() == 1, "undo wire");
+    graph.Redo();
+    smvk::cache::AssetDatabase registry;
+    require(graph.Preview(registry, true, false), "preview without clip, world or registry");
+    const auto tick = [&](const char* param, double value, const char* state) {
+        return graph.SetInput(param, value) && graph.Preview(registry, false, true) &&
+               graph.Player() && graph.Player()->CurrentName() == state;
+    };
+    require(tick("speed", .1, "idle") && tick("speed", .11, "run"), "threshold");
+    require(tick("halt", 1, "idle") && tick("speed", .5, "run"), "trigger consumed once");
+    graph.Undo();
+    require(!graph.Player(), "undo stops preview");
+}
+} // namespace
+
+int main() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {900, 600};
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    try {
+        graphCanvas();
+        graphDocument();
+    } catch (const std::exception& e) {
+        ImGui::DestroyContext();
+        std::cerr << "Animation graph test failed: " << e.what() << '\n';
+        return 1;
+    }
+    ImGui::DestroyContext();
+    return 0;
+}

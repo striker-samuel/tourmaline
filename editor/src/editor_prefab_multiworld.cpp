@@ -276,10 +276,8 @@ bool EditorApp::StartPrefabAnimation(const tour::Clip& clip, bool graph) {
             m_prefabAnimationClip = clip;
             m_prefabAnimationSource = m_assetsSel;
             m_previewClipIndex = m_animationInspectClip;
-            m_prefabAnimationPlaying = true;
-            m_prefabAnimationTime = float(m_cueDraft.time >= clip.duration ? 0 : m_cueDraft.time);
-            m_prefabAnimationLoop = m_cueDraft.loop;
-            m_prefabAnimationSpeed = float(m_cueDraft.speed);
+            m_prefabTimeline = m_cueDraft;
+            m_prefabTimeline.play(clip);
         }
         m_prefabAnimationPreview = true;
         m_showPrefabWindow = true;
@@ -308,8 +306,7 @@ void EditorApp::StopPrefabAnimation() {
     RestorePreviewJoints();
     m_graphPose = false;
     m_prefabAnimationPreview = false;
-    m_prefabAnimationPlaying = false;
-    m_prefabAnimationTime = 0;
+    m_prefabTimeline = {};
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
     m_prefabAnimationClip = {};
@@ -333,8 +330,8 @@ void EditorApp::SamplePrefabAnimation() {
     for (const auto& track : clip->tracks)
         if (track.joint < m_prefabAnimationRest.size())
             m_posedJoints.push_back(track.joint);
-    page.SampleAnimationAt(
-        *clip, m_graphPose ? m_stateGraph.Timeline().time : double(m_prefabAnimationTime));
+    page.SampleAnimationAt(*clip,
+                           m_graphPose ? m_stateGraph.Timeline().time : m_prefabTimeline.time);
 }
 
 void EditorApp::RequestOpenPrefab(const std::string& path) {
@@ -413,8 +410,7 @@ bool EditorApp::LoadPrefabWorld(const std::string& path) {
     m_graphPose = false;
     m_posedJoints.clear();
     m_prefabAnimationPreview = false;
-    m_prefabAnimationPlaying = false;
-    m_prefabAnimationTime = 0.0f;
+    m_prefabTimeline = {};
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
     m_prefab.path = path;
@@ -507,8 +503,7 @@ void EditorApp::ClosePrefabWorld() {
     m_graphPose = false;
     m_posedJoints.clear();
     m_prefabAnimationPreview = false;
-    m_prefabAnimationPlaying = false;
-    m_prefabAnimationTime = 0.0f;
+    m_prefabTimeline = {};
     m_prefabAnimationRest.clear();
     m_prefabAnimationSource.clear();
     m_prefab.world.reset();
@@ -855,18 +850,8 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
     m_prefabRenderer->SetSceneFovY(45.0f);
     m_prefabRenderer->SetSelectedNode(m_prefab.selected);
     if (m_prefabAnimationPreview && m_prefabAnimationClusterIndex < m_prefab.world->pages.size()) {
-        if (!m_graphPose) {
-            const float duration = float(m_prefabAnimationClip.duration);
-            if (m_prefabAnimationPlaying && duration > 0) {
-                m_prefabAnimationTime += std::max(0.f, dt) * m_prefabAnimationSpeed;
-                if (m_prefabAnimationLoop)
-                    m_prefabAnimationTime = std::fmod(m_prefabAnimationTime, duration);
-                else if (m_prefabAnimationTime >= duration) {
-                    m_prefabAnimationTime = duration;
-                    m_prefabAnimationPlaying = false;
-                }
-            }
-        }
+        if (!m_graphPose)
+            m_prefabTimeline.advance(m_prefabAnimationClip, dt);
         SamplePrefabAnimation();
         // Derive the target from this sample, never the previous camera.
         // Backward seeks and loop wraps must frame the same pose identically.
@@ -1079,29 +1064,11 @@ void EditorApp::DrawPrefabWindow() {
             ImGui::SeparatorText("Animation preview");
             ImGui::TextWrapped("%s", m_prefabAnimationClip.name.c_str());
             ImGui::TextDisabled("Preview only - changes are not saved to the prefab");
-            if (ImGui::Button(m_prefabAnimationPlaying ? "Pause##anim" : "Play##anim"))
-                m_prefabAnimationPlaying = !m_prefabAnimationPlaying;
-            ImGui::SameLine();
-            if (ImGui::Button("Restart##anim")) {
-                m_prefabAnimationTime = 0.0f;
-                m_prefabAnimationPlaying = true;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Stop preview##anim"))
+            ImGui::PushID("prefabTransport");
+            m_prefabTimeline.draw(m_prefabAnimationClip);
+            if (ImGui::Button("Stop preview"))
                 StopPrefabAnimation();
-            if (m_prefabAnimationPreview) {
-                ImGui::SameLine();
-                ImGui::Checkbox("Loop##anim", &m_prefabAnimationLoop);
-                ImGui::SetNextItemWidth(120);
-                ImGui::SliderFloat("Speed##anim", &m_prefabAnimationSpeed, 0.1f, 3.0f, "%.2fx");
-                const float end = float(std::max(0.0, m_prefabAnimationClip.duration));
-                if (ImGui::SliderFloat("Time##anim",
-                                       &m_prefabAnimationTime,
-                                       0.0f,
-                                       std::max(end, 0.001f),
-                                       "%.3f s"))
-                    m_prefabAnimationPlaying = false;
-            }
+            ImGui::PopID();
         }
         ImGui::Separator();
         const float side = std::clamp(ImGui::GetContentRegionAvail().x * 0.42f, 175.0f, 360.0f);

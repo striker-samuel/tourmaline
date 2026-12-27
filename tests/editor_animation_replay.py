@@ -203,6 +203,16 @@ def exercise(client, knight=None, capture=None):
         send("machine stop")
         send("openasset " + knight)
         send("clip joint 8", o=rest)
+        # Repeated round trips across the prefab and the inspector must
+        # not round to the preceding frame at non-integral frame times.
+        send("clip prefab 1", pose=1)
+        send("clip seek 0.5")
+        for frame in range(16, 46):
+            send("clip next", playing=0, time=frame / 30.)
+        for frame in range(44, 14, -1):
+            send("clip prev", playing=0, time=frame / 30.)
+        send("clip prefab 0", pose=0)
+        send("clip joint 8", o=rest)
 
 
 def check_pixels(capture):

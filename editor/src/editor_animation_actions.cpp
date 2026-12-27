@@ -5,9 +5,25 @@
 
 namespace editor {
 void EditorApp::InspectClip(int index) {
+    const bool attached = PrefabPlayingClip();
+    if (attached && index == m_animationInspectClip)
+        return;
     m_animationInspectClip = index;
     m_cueDraft = {};
     m_animationInspectTrack = 0;
+    if (attached && m_animationInspectDoc && size_t(index) < m_animationInspectDoc->clips.size()) {
+        // Keep the preview attached when switching takes in this file.
+        // Preserve the transport controls and start the next take at zero.
+        const auto& clip = m_animationInspectDoc->clips[size_t(index)];
+        if (!(clip.duration > 0) || !std::isfinite(clip.duration)) {
+            StopPrefabAnimation();
+            return;
+        }
+        m_prefabAnimationClip = clip;
+        m_previewClipIndex = index;
+        m_prefabTimeline.time = 0;
+        static_cast<ClipTimeline&>(m_cueDraft) = m_prefabTimeline;
+    }
 }
 
 void EditorApp::InspectCue(const tour::Clip& clip, int index) {
@@ -20,17 +36,14 @@ void EditorApp::InspectCue(const tour::Clip& clip, int index) {
 }
 
 bool EditorApp::PrefabPlayingClip() const {
-    return m_prefabAnimationPreview && m_prefabAnimationSource == m_assetsSel &&
+    return m_prefabAnimationPreview && !m_graphPose && m_prefabAnimationSource == m_assetsSel &&
            m_previewClipIndex == m_animationInspectClip;
 }
 
 void EditorApp::SyncClipTransport() {
     if (!PrefabPlayingClip())
         return;
-    m_prefabAnimationTime = float(m_cueDraft.time);
-    m_prefabAnimationPlaying = m_cueDraft.playing;
-    m_prefabAnimationLoop = m_cueDraft.loop;
-    m_prefabAnimationSpeed = float(m_cueDraft.speed);
+    m_prefabTimeline = m_cueDraft;
 }
 
 tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {

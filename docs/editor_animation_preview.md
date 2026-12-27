@@ -70,7 +70,9 @@ mesh and choose **Edit as prefab world...**. In the clip inspector choose
 **Preview on prefab**. To preview a graph, enter a state with a motion and
 choose **Preview graph on prefab**. The prefab follows the graph timeline.
 A state with no motion restores the starting pose. Stop preview to release
-the skeleton. Neither path requires a parent level.
+the skeleton. Switching takes within a clip file keeps the prefab attached
+and moves the playhead to the start of the selected take. Neither path
+requires a parent level.
 
 **Follow motion** tracks the horizontal displacement of the joint center
 from its starting pose. This keeps moving characters in view without

@@ -2507,10 +2507,7 @@ class EditorApp : public tour::App {
     bool m_prefabRectFresh = false;
     // Non-destructive animation playback in the separate prefab world.
     bool m_prefabAnimationPreview = false;
-    bool m_prefabAnimationPlaying = false;
-    bool m_prefabAnimationLoop = true;
-    float m_prefabAnimationSpeed = 1.0f;
-    float m_prefabAnimationTime = 0.0f;
+    ClipTimeline m_prefabTimeline;
     // Accumulated shader clock for the prefab preview (the #423 refactor
     // moved world timing out of WorldRenderer::Tick; the preview now owns
     // its clock and publishes it via SetNextRenderTiming).

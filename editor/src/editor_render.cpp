@@ -2155,10 +2155,9 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             static uint32_t stable = 0, captures = 0;
             static double last = -1;
             static bool graph = false;
-            const auto time =
-                m_graphPose ? m_stateGraph.Timeline().time : double(m_prefabAnimationTime);
+            const auto time = m_graphPose ? m_stateGraph.Timeline().time : m_prefabTimeline.time;
             const bool playing =
-                m_graphPose ? m_stateGraph.Timeline().playing : m_prefabAnimationPlaying;
+                m_graphPose ? m_stateGraph.Timeline().playing : m_prefabTimeline.playing;
             stable = (!playing && graph == m_graphPose && time == last) ? stable + 1 : 0;
             last = time;
             graph = m_graphPose;
