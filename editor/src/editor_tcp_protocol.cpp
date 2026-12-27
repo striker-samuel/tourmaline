@@ -89,9 +89,9 @@ template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& o
     out = T(it - options.begin());
     return true;
 }
-// Decode one opaque display name. It is compared with the picker's keys,
-// never interpreted as an asset path or a command.
-bool presetLabel(Text text, std::array<char, 128>& label) {
+// Decode an opaque display label or literal registry search term.
+// Callers never interpret it as a file path or a command.
+template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
     size_t i = 0;
     while (!text.empty()) {
         unsigned c = static_cast<unsigned char>(text.front());
@@ -187,7 +187,7 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {{}, a};
             }
             if (a.setting == BrushSetting::Preset) {
-                if (n != 4 || !presetLabel(args[3], a.presetName))
+                if (n != 4 || !decodeLabel(args[3], a.presetName))
                     return {bad, {}};
                 return {{}, a};
             }
@@ -348,6 +348,18 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::View;
         if (n == 3 && (!choice(args[2], views, a.view) || a.view > View::Baked))
             return {bad, {}};
+    } else if (cmd == "resolve" && n == 3) {
+        if (args[2].size() != 32 || !std::all_of(args[2].begin(), args[2].end(), [](char c) {
+                return digit(c) || (c >= 'a' && c <= 'f');
+            }))
+            return {bad, {}};
+        a.verb = Verb::AssetId;
+        std::copy(args[2].begin(), args[2].end(), a.term.begin());
+    } else if (cmd == "asset" && n == 5 && args[3] == "text") {
+        if (!number(args[2], a.cursor) || a.cursor < 0 || !decodeLabel(args[4], a.term) ||
+            Text(a.term.data()).find_first_of("/\\") != Text::npos)
+            return {bad, {}};
+        a.verb = Verb::Asset;
     } else if (cmd == "asset" && n == 4) {
         if (!number(args[2], a.cursor) || a.cursor < 0 || args[3].size() >= a.term.size() ||
             !std::all_of(
@@ -767,7 +779,9 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
             // 127 bytes can expand to 381 percent-encoded characters.
             const bool preset = line.starts_with("v2 brush ") && count <= 448 &&
                                 line.find(" preset ") != Text::npos;
-            if (!authorized || count > maxBrushLine || !(path || preset))
+            const bool search =
+                line.starts_with("v2 asset ") && count <= 256 && line.find(" text ") != Text::npos;
+            if (!authorized || count > maxBrushLine || !(path || preset || search))
                 return false;
         }
         if (!lf) {

@@ -394,11 +394,14 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         t.weight = mix.weight;
         return result;
     }
-    if (a.verb == Verb::Asset) {
+    if (a.verb == Verb::Asset || a.verb == Verb::AssetId) {
         smvk::cache::AssetRecord record;
         auto& info = result.data.emplace<tcp::AssetInfo>();
         info.next = a.cursor;
-        if (!m_assetDb.FindNext(a.term.data(), info.next, record))
+        const bool ok = a.verb == Verb::AssetId
+                            ? m_assetDb.FindGuid(a.term.data(), record)
+                            : m_assetDb.FindNext(a.term.data(), info.next, record);
+        if (!ok)
             return {"registry_unavailable"};
         if (!record.guid.empty()) {
             if (!smvk::cache::IsValidAssetGuid(record.guid))

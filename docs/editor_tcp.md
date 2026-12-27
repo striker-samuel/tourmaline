@@ -51,7 +51,8 @@ Send one ASCII line with LF or CRLF. Use single spaces. Each connection
 receives ordered replies of at most 256 bytes. Requests are limited to
 128 bytes before LF, counting CR. Once authenticated, the client can send
 up to 4096 bytes for one `v2 paint` or `v2 stroke` request and 448 bytes
-for `v2 brush S preset NAME` with a percent-encoded name. Exceeding the
+for `v2 brush S preset NAME` with a percent-encoded name. The encoded
+`v2 asset S CURSOR text TERM` form allows 256 bytes. Exceeding the
 applicable limit closes the connection. In v1, only
 `v1 ping` and `v1 editor.status` succeed.
 
@@ -288,7 +289,9 @@ stays the same.
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
-| `asset S CURSOR TERM` | Scan up to 128 project registry rows for one literal path or kind substring or exact GUID. Use a single printable ASCII token of up to 64 bytes or `*` for all. |
+| `asset S CURSOR TERM` | Scan up to 128 registry entries for a literal path or kind substring or exact GUID. Use a printable ASCII token of up to 64 bytes or `*` for all. |
+| `asset S CURSOR text TERM` | Search for a percent-encoded term of up to 64 decoded UTF-8 bytes. The CLI chooses this form for spaces and non-ASCII text. Both forms reject path separators and control characters. |
+| `resolve S GUID` | Look up a stored project registry row by its primary key. Use 32 lowercase hexadecimal digits. Returns one asset or `guid=none`, with `next=0`. |
 
 Ray results use `terrain`, `mesh:N`, `bounds:N` or `miss`. These CPU tests
 combine the editable heightfield with visible static mesh picks. A mesh
@@ -352,6 +355,40 @@ duplicates. Both keep the primary node if it survives, otherwise they
 use the last selected node. In other tools or subobject modes, the
 marquee returns `not_selecting`.
 
+### Inspect a screen location
+
+Use the CLI to combine the live queries into one JSON report on the
+existing authenticated connection. To inspect the center of the primary
+viewport and sample the central quarter of its area, run
+
+```sh
+python tools/editor_tcp.py 49321 inspect 3 .5 .5 --span .5 --pixels --neighbors
+```
+
+The report includes the center ray, a 3×3 grid of nearby hits, the
+currently active view, terrain layer, configured render passes and
+preview settings. A terrain hit adds height, normal, mask bytes,
+painted palette rows with their raw weights and the remaining unpainted
+`base_weight` out of 255. A mesh or bounds hit adds the
+Outliner node and its enclosing reference asset if it has a GUID.
+The enclosing asset can be a whole scene. The pick uses editor geometry
+and can differ from what the GPU draws.
+
+`--span` is the width and height in normalized viewport units, from
+0.001 to 1, default 0.05. The grid and optional pixel readback use the
+same rectangle, clipped at screen edges. The ray always uses the supplied
+coordinates. Add `--neighbors` to resolve the other distinct mesh and
+bounds hits in the grid. The report lists them under `neighbors` and
+groups their enclosing assets by GUID under `references`. Each shared
+reference is queried once. Omit `--pixels` for CPU queries only. Picking leaves selection,
+camera and tools unchanged.
+
+Keep the camera still. The report spans several frames. Check
+`render.frame`, `end_frame` and `consistent`. The client returns 2 if
+the repeated ray or settings changed or the sampled views disagree.
+A match cannot rule out changes between samples. A protocol error
+returns 1.
+
 ### From a pick to a project asset
 
 A mesh or bounds hit includes a live node ID. Use `node` to inspect it
@@ -372,7 +409,15 @@ a secondary selection.
 
 `ref` is the closest tracked scene reference placeholder on the current
 parent chain, including the node itself. Use `node` on that ID to see the
-group label. Look up its `guid` with `asset` to get the registry entry.
+group label. Use `resolve` with its `guid` for an indexed lookup. For
+example, substitute the GUID returned by the node query in
+
+```sh
+python tools/editor_tcp.py 49321 resolve 3 6ca43930d45fe2a47ea8b74863d833bf
+python tools/editor_tcp.py 49321 asset 3 "Shore stones"
+```
+
+The indexed lookup reads the registry even if the source is offline.
 This identifies the enclosing reference, which can change on reparenting.
 The root scene has no placeholder. Missing placeholders and GUIDs are
 reported as `none`. No filename or namespace is used to infer identity.
@@ -466,7 +511,9 @@ Start asset searches at cursor zero. Repeat with the returned `next` while
 nonzero, including when a scan returns `guid=none`. Use the GUID for identity.
 The kind and basename are percent-encoded display labels. Check `truncated`
 before using a label. Restart scans after registry changes. The CLI takes
-the term first and an optional `--cursor`. No request runs a disk rescan.
+the term first and an optional `--cursor`. The plain ASCII form keeps
+percent signs literal. Text matching folds ASCII case only. No request
+runs a disk rescan.
 
 ### Checking scatter placement
 

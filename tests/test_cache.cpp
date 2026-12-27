@@ -341,6 +341,12 @@ void TestAssetDatabase() {
           "assetdb.path.for.guid");
     int64_t cursor = 0;
     AssetRecord match;
+    Check(adb.FindGuid(guid, match) && match.guid == guid && match.kind == "model" &&
+              !match.path.empty(),
+          "assetdb.query.by_id");
+    Check(adb.FindGuid(std::string(32, 'f'), match) && match.guid.empty() && match.path.empty(),
+          "assetdb.query.missing_id");
+    Check(!adb.FindGuid("wrong", match), "assetdb.query.invalid_id");
     Check(adb.FindNext("MoDeL", cursor, match) && cursor > 0 && match.guid == guid,
           "assetdb.query.kind");
     Check(adb.FindNext("model", cursor, match) && cursor == 0 && match.guid.empty(),

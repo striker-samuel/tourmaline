@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: MIT
 """Query or control a running, explicitly enabled Tourmaline Editor over loopback."""
 import argparse
+import json
 import math
 import os
 import re
 import socket
 import sys
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 MAX_CONTACTS = 64
 MAX_BRUSH_LINE = 4096
@@ -34,6 +35,8 @@ class Client:
         limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
         if line.startswith("v2 brush ") and " preset " in line:
             limit = 448
+        if line.startswith("v2 asset ") and " text " in line:
+            limit = 256
         if len(line) > limit or not re.fullmatch(r"[ -~]+", line):
             raise ValueError(f"expected one printable ASCII request of up to {limit} bytes")
         self.socket.sendall(line.encode("ascii") + b"\n")
@@ -52,6 +55,88 @@ class Client:
             raise PermissionError("actions disabled or authentication failed")
 
 
+def asset_search(scene, cursor, term):
+    """Preserve raw ASCII terms, including literal percent signs, on the original wire verb."""
+    if not 0 <= cursor < 2**63:
+        raise ValueError("use a nonnegative signed 64-bit asset cursor")
+    if (not 1 <= len(term.encode("utf-8")) <= 64
+            or any(ord(c) < 32 or ord(c) == 127 or c in "/\\" for c in term)):
+        raise ValueError("use 1 to 64 UTF-8 bytes without control characters or path separators")
+    label = term if re.fullmatch(r"[!-~]+", term) else "text " + quote(term, safe="")
+    return f"v2 asset {scene} {cursor} {label}"
+
+
+def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False):
+    """Collect live queries on one connection. This is a multi-frame report."""
+    if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
+        raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
+
+    def query(verb, *args):
+        reply = client.request(" ".join(map(str, ("v2", verb, scene, *args))))
+        if not reply.startswith("v2 ok "):
+            raise ValueError(f"{verb} failed with {reply}")
+        values = dict(item.split("=", 1) for item in reply.split()[2:])
+        if values.pop("scene", None) != str(scene):
+            raise ValueError("scene changed during inspection")
+        for key in ("name", "kind"):
+            if key in values:
+                values[key] = unquote(values[key])
+        return values
+
+    view = query("view")
+    render = query("render")
+    ray = query("ray", u, v)
+    half = span * .5
+    rect = (max(0, u - half), max(0, v - half), min(1, u + half), min(1, v + half))
+    region = query("region", *rect)
+    hits = region["hits"].split(",")
+    report = dict(scene=scene, uv=[u, v], rect=rect, view=view, render=render, ray=ray,
+                  grid=[hits[i:i+3] for i in (0, 3, 6)])
+
+    references = {}
+
+    def inspect_node(surface):
+        index = int(surface.split(":")[1])
+        node = query("node", index)
+        guid = node["guid"]
+        if guid != "none" and guid not in references:
+            references[guid] = query("resolve", guid)
+        return node
+
+    hit = ray["hit"]
+    if hit == "terrain":
+        x, _, z = map(float, ray["point"].split(","))
+        surface = report["terrain"] = query("terrain", x, z)
+        report["ecotopes"] = []
+        if surface["mix"] != "none":
+            for entry in surface["mix"].split(","):
+                index, weight = map(int, entry.split(":"))
+                row = query("ecotope", index) if index < int(surface["rows"]) else {"index": str(index)}
+                report["ecotopes"].append(dict(row, weight=weight))
+        report["base_weight"] = max(0, 255 - sum(row["weight"] for row in report["ecotopes"]))
+    elif hit != "miss":
+        node = report["node"] = inspect_node(hit)
+        if node["guid"] != "none":
+            report["reference_asset"] = references[node["guid"]]
+    if neighbors:
+        report["neighbors"] = {key: inspect_node(key) for key in dict.fromkeys(hits)
+                               if key not in (hit, "miss", "terrain")}
+        report["references"] = references
+    if pixels:
+        report["pixels"] = query("pixels", *rect)
+    # Detect a new view or moving target between queries. Keep the two
+    # frame numbers visible even when the sampled settings agree.
+    last_ray = query("ray", u, v)
+    last = query("render")
+    report["end_frame"] = last["frame"]
+    report["consistent"] = (
+        query("view") == view and last_ray == ray and region["view"] == render["view"] == view["view"]
+        and all(last.get(k) == val for k, val in render.items() if k != "frame")
+        and (not pixels or all(report["pixels"][k] == render[k]
+                               for k in ("view", "profile", "terrain", "scale"))))
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", type=int)
@@ -61,7 +146,7 @@ def main():
     nodes = ("select", "toggle", "range", "node", "transform", "translate", "rotate", "scale")
     counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "pacing", "asset",
+    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -110,10 +195,25 @@ def main():
         elif name == "view":
             cmd.add_argument("mode", nargs="?", choices=("lit", "unlit", "matcap", "meshlets",
                              "cascades", "lods", "colors", "uv0", "uv1", "pom", "baked"))
+        elif name == "resolve":
+            cmd.add_argument("guid", help="exact lowercase project asset GUID")
+        elif name == "inspect":
+            cmd.add_argument("u", type=float)
+            cmd.add_argument("v", type=float)
+            cmd.add_argument("--span", type=float, default=.05, help="region size in normalized UV")
+            cmd.add_argument("--neighbors", action="store_true", help="resolve other mesh hits in the grid")
+            cmd.add_argument("--pixels", action="store_true", help="also read back RGB from this crop")
         elif name == "asset":
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "resolve" and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
+        parser.error("expected a 32-digit lowercase hexadecimal project GUID")
+    if args.command == "asset":
+        try:
+            search = asset_search(args.scene, args.cursor, args.term)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.command in ("stroke", "paint"):
         step = 3 if args.path else 2
         count, partial = divmod(len(args.points), step)
@@ -202,6 +302,11 @@ def main():
                 reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
             else:
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                if args.command == "inspect":
+                    report = inspect_view(client, args.scene, args.u, args.v, args.span,
+                                          args.pixels, args.neighbors)
+                    print(json.dumps(report, indent=2))
+                    return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]
                 if args.command != "state":
                     fields.append(str(args.scene))
@@ -226,9 +331,9 @@ def main():
                 if args.command == "box":
                     fields.append(str(args.cursor))
                 if args.command == "asset":
-                    if not re.fullmatch(r"[!-~]{1,64}", args.term):
-                        parser.error("use a single ASCII search token")
-                    fields.extend((str(args.cursor), args.term))
+                    fields = search.split()
+                if args.command == "resolve":
+                    fields.append(args.guid)
                 if hasattr(args, "points"):
                     fields.extend(map(str, args.points))
                 reply = client.request(" ".join(fields))

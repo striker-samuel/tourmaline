@@ -44,7 +44,14 @@ positions even when several arrive in the same frame. Dragging off the
 map breaks the line. Returning with the button held starts a new segment
 within the same undo entry. Release outside to keep the last valid contact.
 
-Pen pressure controls radius and strength independently. The World Channels
+Each tool keeps its own pressure switches for radius and strength.
+Switching from Clay Buildup to Dense Foliage and back preserves the
+full sculpt radius. Opening the preset menu refreshes the available
+presets. The list stays stable until you close it, even if a preset
+file changes on disk. The [TCP preset commands](editor_tcp.md#presets-and-pen-controls)
+load the same display names and report the active tip.
+
+The World Channels
 eraser restores the active layers like Ctrl-paint. Pressure and eraser
 state travel with each queued contact, so lifting the pen before the
 next frame preserves the taper. See [TCP pressure paths](editor_tcp.md#pressure-paths)

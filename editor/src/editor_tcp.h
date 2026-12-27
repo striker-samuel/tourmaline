@@ -55,6 +55,7 @@ enum class Verb {
     AddMarquee,
     Pixels,
     Asset,
+    AssetId,
     Render,
     Preview,
     Pacing,

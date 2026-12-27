@@ -159,6 +159,9 @@ class AssetDatabase {
     // stored path. `path` stays the STORED form (project-relative or
     // absolute) — resolve for display/opening via ResolvePath.
     bool All(std::vector<AssetRecord>& out, std::string& err);
+    // Indexed identity lookup of the stored row, including missing sources.
+    // Success with an empty record means the GUID is unknown.
+    bool FindGuid(const std::string& guid, AssetRecord& out);
     // Inspect at most 128 registry entries per call, without touching files.
     // Resume after the returned cursor, zero means end of this scan.
     bool FindNext(const std::string& term, int64_t& cursor, AssetRecord& out);

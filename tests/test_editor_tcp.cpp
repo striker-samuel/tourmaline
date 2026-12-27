@@ -178,6 +178,14 @@ void protocol() {
     assert(!action("v2 render 1 lit").action);
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
+    const std::string guid = "0123456789abcdef0123456789abcdef";
+    const auto resolved = action("v2 resolve 1 " + guid).action;
+    assert(resolved && resolved->verb == Verb::AssetId && resolved->term.data() == guid);
+    const auto term = action("v2 asset 1 2 text Foret%20%C3%A9%25").action;
+    assert(term && term->verb == Verb::Asset && term->cursor == 2 &&
+           std::string_view(term->term.data()) == "Foret \xC3\xA9%");
+    assert(std::string_view(action("v2 asset 1 0 %20").action->term.data()) == "%20");
+    assert(!action("v2 asset 1 0 text " + std::string(65, 'x')).action);
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
     std::string trail = "v2 paint 2 line path";
     for (size_t i = 0; i < maxContacts; ++i)
@@ -262,6 +270,12 @@ void protocol() {
                          "v2 terrain 1 0 0 0",
                          "v2 ecotope 1 -1",
                          "v2 ecotope 1 2.2",
+                         "v2 resolve 1 0123456789abcdef0123456789abcdeg",
+                         "v2 resolve 1 rock",
+                         "v2 asset 2 0 text %2Ffoo",
+                         "v2 asset 2 0 text ..%5Cfoo",
+                         "v2 asset 2 0 text a%00b",
+                         "v2 asset 2 0 text a%b",
                          "v2 asset 2 0 ../foo",
                          "v2 asset 1 -1 x",
                          "v2 paint 2 dab path 0,1,1 2,3,1",
@@ -536,6 +550,17 @@ void framing() {
     assert(feed(c, bridge, {}) && !c.ticket);
     assert(!feed(c, bridge, "v2 brush 3 profile " + std::string(128, 'a')));
 
+    std::string term = "v2 asset 3 0 text ";
+    for (int i = 0; i < 64; ++i)
+        term += "%25";
+    c = {};
+    assert(!feed(c, bridge, term));
+    c = {};
+    assert(feed(c, bridge, "v2 auth " + key + "\n" + term + "\n"));
+    const auto search = bridge.take(start);
+    assert(search && search->verb == Verb::Asset && search->term.data() == std::string(64, '%'));
+    bridge.publish({}, Result{}, start);
+    assert(feed(c, bridge, {}) && !c.ticket);
     // A partial line must wait for more data instead of busy polling.
     std::string path = "v2 stroke 3 line path";
     for (size_t i = 0; i < maxContacts; ++i)

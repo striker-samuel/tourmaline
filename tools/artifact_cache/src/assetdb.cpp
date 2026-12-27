@@ -710,6 +710,27 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
     return true;
 }
 
+bool AssetDatabase::FindGuid(const std::string& guid, AssetRecord& out) {
+    out = {};
+    if (!m_impl || !m_impl->db || !IsValidAssetGuid(guid))
+        return false;
+    try {
+        SQLite::Statement q(*m_impl->db,
+                            "SELECT path, kind, size, mtime FROM assets WHERE guid=?1");
+        q.bind(1, guid);
+        if (q.executeStep()) {
+            out.guid = guid;
+            out.path = q.getColumn(0).getString();
+            out.kind = q.getColumn(1).getString();
+            out.size = q.getColumn(2).getInt64();
+            out.mtime = q.getColumn(3).getInt64();
+        }
+        return true;
+    } catch (const SQLite::Exception&) {
+        return false;
+    }
+}
+
 bool AssetDatabase::FindNext(const std::string& term, int64_t& cursor, AssetRecord& out) {
     out = {};
     if (!m_impl || !m_impl->db || cursor < 0)

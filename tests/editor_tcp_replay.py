@@ -14,7 +14,7 @@ import time
 from urllib.parse import quote, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from editor_tcp import Client
+from editor_tcp import Client, asset_search, inspect_view
 
 
 def check_pointer_history(directory):
@@ -150,10 +150,12 @@ def verify(client, token, counts, contacts, args):
         startup = expect(f"pacing {scene}", requested=args.present, pending=0, benchmark=1)
         print("Startup presentation", startup, flush=True)
 
-    def registry(term):
+    def registry(term, *, encoded=False):
         cursor = "0"
         for _ in range(128):
-            row = expect(f"asset {scene} {cursor} {term}")
+            request = (f"asset {scene} {cursor} text {quote(term, safe='')}" if encoded else
+                       asset_search(scene, int(cursor), term).removeprefix("v2 "))
+            row = expect(request)
             if row["guid"] != "none":
                 assert re.fullmatch(r"[a-f0-9]{32}", row["guid"])
                 return row
@@ -373,6 +375,15 @@ def verify(client, token, counts, contacts, args):
     if args.check_pixels:
         previous = expect("state")
         extent = tuple(map(int, expect(f"view {scene}")["viewport"].split("x")))
+        report = inspect_view(client, scene, .5, .5, .5, pixels=True, neighbors=True)
+        assert report["consistent"] and report["ray"]["hit"] == center["hit"], report
+        assert report["pixels"]["view"] == "unlit"
+        assert sum(report["grid"], []) == hits
+        if center["hit"] == "terrain":
+            assert report["terrain"]["source"] in ("document", "packed")
+            assert all(row["weight"] > 0 for row in report["ecotopes"])
+            assert 0 <= report["base_weight"] <= 255
+        print("Inspection", report, flush=True)
         errors = []
         for i, surface in enumerate(hits):
             u, v = (.25 + (i % 3 + .5) / 6), (.25 + (i // 3 + .5) / 6)
@@ -419,6 +430,8 @@ def verify(client, token, counts, contacts, args):
             if args.asset and ref["guid"] != "none":
                 match = registry(ref["guid"])
                 assert match and match["guid"] == ref["guid"]
+                direct = expect(f"resolve {scene} {ref['guid']}", next=0)
+                assert direct == dict(match, next="0")
                 print("Container", match, flush=True)
         assert expect("state") == replace
         other = box(right)
@@ -740,6 +753,9 @@ def verify(client, token, counts, contacts, args):
     if args.asset:
         row = registry(args.asset)
         assert row, "asset not registered"
+        assert expect(f"resolve {scene} {row['guid']}") == dict(row, next="0")
+        if args.asset != "*":
+            assert registry(args.asset, encoded=True) == row
         print("Registry", row, flush=True)
 
     if args.check_presets:

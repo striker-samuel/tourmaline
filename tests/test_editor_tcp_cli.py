@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import editor_tcp
@@ -88,6 +88,9 @@ class EditorClientTests(unittest.TestCase):
             ("marquee 3 add 0 0 1 1", "v2 marquee 3 add 0.0 0.0 1.0 1.0"),
             ("region 3 0 0 1 1", "v2 region 3 0.0 0.0 1.0 1.0"),
             ("pixels 3 0 0 1 1", "v2 pixels 3 0.0 0.0 1.0 1.0"),
+            (["asset", "3", "Moss \u00e9%"], "v2 asset 3 0 text Moss%20%C3%A9%25"),
+            ("asset 3 %20", "v2 asset 3 0 %20"),
+            ("resolve 3 " + "a"*32, "v2 resolve 3 " + "a"*32),
             ("asset 3 tree --cursor 4", "v2 asset 3 4 tree"),
         ):
             with self.subTest(command=command):
@@ -146,6 +149,56 @@ class EditorClientTests(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()
+
+    def test_asset_search_limits(self):
+        for term in ("", "a" * 65, "\u00e9" * 33, "..\\file", "a/b", "abc\n"):
+            with self.assertRaises(ValueError):
+                editor_tcp.asset_search(1, 0, term)
+        self.assertEqual(editor_tcp.asset_search(4, 6, "a b"), "v2 asset 4 6 text a%20b")
+
+    def test_inspect_mesh_and_moving_target(self):
+        guid = "a" * 32
+        view = "view=lit viewport=200x100"
+        render = "view=lit profile=full scale=1 terrain=material frame="
+        hit = "hit=mesh:13 point=4,5,6 distance=1"
+        for end in (hit, "hit=miss"):
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit, "view=lit hits=" + ",".join(["mesh:13"] * 9),
+                    f"node=13 guid={guid} name=Forest%20Tree",
+                    f"guid={guid} kind=model name=Tree%20A", end, render+"10", view)]
+            result = editor_tcp.inspect_view(client, 8, 0, .99, .1)
+            self.assertEqual(result["consistent"], hit == end)
+            self.assertEqual(result["rect"], (0, .94, .05, 1))
+            self.assertEqual(result["node"]["name"], "Forest Tree")
+            self.assertEqual(result["reference_asset"]["name"], "Tree A")
+            self.assertEqual(len(result["grid"]), 3)
+            self.assertNotIn("pixels", result)
+            self.assertEqual(client.request.call_args_list[5].args, ("v2 resolve 8 " + guid,))
+            verbs = [call.args[0].split()[1] for call in client.request.call_args_list]
+            self.assertEqual(set(verbs), {"view", "render", "region", "ray", "node", "resolve"})
+
+    def test_inspect_painted_terrain_and_shared_references(self):
+        client = Mock()
+        view = "view=matcap viewport=800x600"
+        render = "view=matcap profile=editing scale=0.75 terrain=matcap frame="
+        hit = "hit=terrain point=4,5,6 distance=1"
+        guid = "b" * 32
+        client.request.side_effect = [
+            "v2 ok scene=8 " + row for row in (
+                view, render+"1", hit,
+                "view=matcap hits=mesh:9,bounds:3,mesh:9,miss,terrain,mesh:9,terrain,miss,miss",
+                "mix=4:25,5:75 rows=7", "index=4 name=Copper%20foothills", "index=5 name=Cedar",
+                f"node=9 guid={guid}", f"guid={guid} kind=mesh name=Island",
+                f"node=3 guid={guid}", hit, render+"15", view)]
+        report = editor_tcp.inspect_view(client, 8, .5, .5, neighbors=True)
+        self.assertTrue(report["consistent"])
+        self.assertEqual(report["base_weight"], 155)
+        self.assertEqual(report["ecotopes"][0]["name"], "Copper foothills")
+        self.assertEqual(list(report["neighbors"]), ["mesh:9", "bounds:3"])
+        self.assertEqual(list(report["references"]), [guid])
+        client.request.assert_any_call("v2 terrain 8 4.0 6.0")
 
     def test_no_retry_after_disconnect(self):
         with patch("socket.create_connection") as connect:
