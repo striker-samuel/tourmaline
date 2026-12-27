@@ -49,7 +49,7 @@ bool IsDerivedFamilyFile(const std::string& name) {
     // (<stem>.gltf.meta / .glb.meta / .obj.meta — see
     // IsMeshSourceMetaSidecar), not just the glTF spelling.
     return endsWith(".geometry") || smvk::assets::IsMeshSourceMetaSidecar(name) ||
-           endsWith(".material") || endsWith(".anim") || endsWith(".packed.png") ||
+           endsWith(".material") || endsWith(".packed.png") ||
            endsWith(".packed.texture");
 }
 
@@ -540,6 +540,22 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         }
     }
 
+    // A standalone .anim is authored content. Only the previous manifest
+    // establishes ownership. Check for collisions before removing any files.
+    std::set<std::string> ownedAnimations;
+    if (haveLedger)
+        for (const auto& entry : prevLedger.entries)
+            if (entry.kind == smvk::assets::AssetKind::Anim && entry.file.ends_with(".anim"))
+                ownedAnimations.insert(entry.file);
+    for (const auto& entry : manifest.entries) {
+        if (entry.kind != smvk::assets::AssetKind::Anim || ownedAnimations.contains(entry.file))
+            continue;
+        if (fs::exists(destDir / entry.file, ec) || ec) {
+            err = "Cannot publish over an unowned animation clip: " + entry.file;
+            return false;
+        }
+    }
+
     // ---- publish ------------------------------------------------------------
     // The derived family is REPLACED (a changed source may drop or rename
     // .material/.anim files — stale ones must not linger for cooks to
@@ -550,7 +566,7 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         if (ec || !e.is_regular_file(ec))
             continue;
         const std::string name = e.path().filename().generic_string();
-        if (IsDerivedFamilyFile(name))
+        if (IsDerivedFamilyFile(name) || ownedAnimations.contains(name))
             fs::remove(e.path(), ec);
     }
     // RECURSIVE: dependency copies keep their relative subpaths

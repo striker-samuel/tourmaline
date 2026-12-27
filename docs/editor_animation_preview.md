@@ -1,15 +1,18 @@
 # Animation clip preview in the editor
 
-The asset browser's Inspector recognizes `.tourAnim` animation documents and
-loads the complete document (not the generic 64 KiB text preview).
+The Assets panel groups imported and standalone clips under **Animation Clips**.
+New imports and **New Animation Clip** use `.anim`. Choose a duration in seconds
+to create an empty clip for [timed tags](animation_cues.md). Import a model
+for skeletal motion. The inspector loads the complete document, including
+legacy `.tourAnim` files. Saving tags keeps existing paths and references intact.
 
-1. Select a `.tourAnim` asset in the Assets panel. The Inspector lists its
+1. Select an `.anim` asset in the Assets panel. The Inspector lists its
    named clips, duration, authoring FPS, source reference, and individual joint
    tracks with channel, interpolation, and key counts.
 2. Select a `.tour` prefab in the Assets panel and choose **Edit as prefab
    world...**. The prefab must contain a skinned mesh/skeleton.
 3. Re-select the animation asset, choose the clip, and click **Preview clip
-   in prefab world**. The inspector keeps animation assets read-only.
+   in prefab world**. Motion tracks remain read-only.
 4. In the Prefab World pane, use **Play/Pause**, **Restart**, **Loop**,
    **Speed**, and the **Time** slider. Moving the slider pauses playback,
    making it easy to inspect a particular pose.

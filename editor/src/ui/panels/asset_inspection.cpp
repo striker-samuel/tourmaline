@@ -103,9 +103,10 @@ void EditorApp::DrawAssetGenericPage() {
     }
     // Animation assets have their own multi-clip inspector, not just a
     // truncated source preview. Parse once per asset selection.
+    const bool animation = !m_assetGenericPreview.isDirectory &&
+                           ClassifyBrowserInspector(path) == BrowserInspectorKind::AnimationClip;
     if (m_assetGenericPath == m_assetsSel) {
-        const std::string ext = path.extension().string();
-        if (ext == ".tourAnim" || ext == ".touranim" || ext == ".anim") {
+        if (animation) {
             if (!m_animationInspectDoc && m_animationInspectError.empty()) {
                 m_animationInspectDoc.emplace();
                 m_animationInspectWarnings.clear();
@@ -127,10 +128,9 @@ void EditorApp::DrawAssetGenericPage() {
     ImGui::TextWrapped("%s", path.filename().string().c_str());
     ImGui::TextDisabled("%s", m_assetsSel.c_str());
     ImGui::Separator();
-    ImGui::Text("Type: %s",
-                preview.isDirectory
-                    ? "Directory"
-                    : (path.extension().empty() ? "File" : path.extension().string().c_str()));
+    const auto type = preview.isDirectory ? "Directory" : animation ? "Animation Clip"
+                      : path.extension().empty() ? "File" : path.extension().string();
+    ImGui::Text("Type: %s", type.c_str());
     if (preview.readOk && !preview.isDirectory)
         ImGui::Text("Size: %llu bytes", static_cast<unsigned long long>(preview.fileSize));
     if (!preview.error.empty())

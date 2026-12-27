@@ -417,8 +417,16 @@ void TestImportLifecycle() {
         req.settings.lodRatios = {0.5f, 0.25f};
         smvk::project::ImportResult r3;
         std::string err;
+        const auto standalone = family / "impact.anim";
+        const std::string authored = "clip -name \"impact\" -duration 1 -fps 30;\n"
+                                     "cue 0.5 sound \"hit\";\n";
+        std::ofstream(standalone, std::ios::binary) << authored;
         Check(smvk::project::ImportProjectAsset(req, r3, err) && r3.derived,
               "import.settings-change-rederives");
+        std::ifstream saved(standalone, std::ios::binary);
+        std::string contents;
+        std::getline(saved, contents, '\0');
+        Check(contents == authored, "import.preserves-standalone-animation");
         // The published chain honors the new ratios: fewer levels.
         smvk::assets::MeshAsset asset;
         std::string aerr;

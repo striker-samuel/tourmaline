@@ -8,7 +8,8 @@ No new asset database, graph, curve editor or keyframe editing is required.
 
 ## Try a footstep
 
-1. Select an .anim or .tourAnim file in Assets and choose the walk clip.
+1. Open **Animation Clips** in Assets and choose the walk clip. Both new
+   .anim files and legacy .tourAnim files use the same inspector.
 2. Open the matching prefab world and start the clip preview. Drag the seconds
    slider to pause at foot contact. The slider also works without a prefab.
 3. Choose Sound, enter foot.left and click **Add and save**. Add an Effect
