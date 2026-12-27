@@ -16,12 +16,18 @@
 // Hand-rolled runner (no test framework dependency): each check prints
 // PASS/FAIL, the process exits nonzero on any failure.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <ktx.h>
+#include <vector>
 
+#include "../engine/src/Renderer/ktx_initial_tail.h"
 #include "../tools/pak_cooker/ecotope_collections.h"
+#include <Engine/Asset/ktx_decode.h>
 #include <Engine/Placement/canopy_projection.h>
 #include <Engine/RHI/streaming_copy.h>
 #include <Engine/Renderer/gpu_scene_texture_demand.h>
@@ -387,6 +393,94 @@ void TestNativeMipTails() {
     }
 }
 
+void TestInitialTail() {
+    using namespace tour::streaming;
+    using Tails = tour::TextureStreamer::MipTails;
+    for (uint32_t format : {37u, 43u, 145u}) {
+        ktxTextureCreateInfo ci{};
+        ci.vkFormat = format;
+        ci.baseWidth = 129;
+        ci.baseHeight = 63;
+        ci.baseDepth = ci.numLayers = ci.numFaces = 1;
+        ci.numDimensions = 2;
+        ci.numLevels = 8;
+        ktxTexture2* raw{};
+        if (ktxTexture2_Create(&ci, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw) != KTX_SUCCESS) {
+            Check(false, "initial tail fixture");
+            return;
+        }
+        KtxImage original(raw);
+        for (size_t i = 0; i < raw->dataSize; ++i)
+            raw->pData[i] = uint8_t(i * 17 + i / 233);
+        Check(!ReadInitialTail(*raw, 1), "initial tail leaves uncompressed data alone");
+        if (ktxTexture2_DeflateZstd(raw, 3) != KTX_SUCCESS) {
+            Check(false, "initial tail fixture compression");
+            return;
+        }
+        ktx_uint8_t* data{};
+        ktx_size_t bytes{};
+        if (ktxTexture_WriteToMemory(ktxTexture(raw), &data, &bytes) != KTX_SUCCESS) {
+            Check(false, "initial tail fixture encoding");
+            return;
+        }
+        std::unique_ptr<ktx_uint8_t, decltype(&std::free)> encoded(data, std::free);
+        auto read = [&](auto flags) -> KtxImage {
+            ktxTexture2* image{};
+            if (!tour::IsKtx2Magic(data, bytes) ||
+                ktxTexture2_CreateFromMemory(data, bytes, flags, &image) != KTX_SUCCESS)
+                return {};
+            return KtxImage(image);
+        };
+        auto full = read(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT);
+        if (!full) {
+            Check(false, "initial tail reference");
+            return;
+        }
+        const auto all = Tails::FromKtx(*full);
+        for (uint32_t first : {1u, 2u, 4u, 7u}) {
+            auto source = read(KTX_TEXTURE_CREATE_NO_FLAGS);
+            if (!source) {
+                Check(false, "initial tail header");
+                return;
+            }
+            Check(!ReadInitialTail(*source, 0) && !ReadInitialTail(*source, ci.numLevels),
+                  "initial tail declines a full or empty chain");
+            auto tail = ReadInitialTail(*source, first);
+            if (!tail) {
+                Check(false, "initial tail loads native Zstd levels");
+                continue;
+            }
+            const auto part = Tails::FromKtx(*tail);
+            bool same = tail->numLevels == ci.numLevels - first && tail->vkFormat == format &&
+                        ktxTexture2_GetTransferFunction_e(tail.get()) ==
+                            ktxTexture2_GetTransferFunction_e(full.get()) &&
+                        Tails::FromKtx(*source).bytes == all.bytes;
+            for (uint32_t l = 0; same && l < tail->numLevels; ++l) {
+                ktx_size_t f{}, t{};
+                const auto n = ktxTexture_GetImageSize(ktxTexture(full.get()), l + first);
+                same = part.bytes[l] == all.bytes[l + first] &&
+                       ktxTexture_GetImageSize(ktxTexture(tail.get()), l) == n &&
+                       ktxTexture2_GetImageOffset(full.get(), l + first, 0, 0, &f) == KTX_SUCCESS &&
+                       ktxTexture2_GetImageOffset(tail.get(), l, 0, 0, &t) == KTX_SUCCESS &&
+                       !std::memcmp(full->pData + f, tail->pData + t, n);
+            }
+            Check(same, "initial tail matches full decode bytes, transfer, dimensions and budget");
+        }
+        // The serialized Zstd payload starts with the smallest mip. Damage its
+        // frame header while keeping the KTX index intact.
+        const auto start = std::search(data, data + bytes, raw->pData, raw->pData + raw->dataSize);
+        if (start == data + bytes) {
+            Check(false, "initial tail fixture payload");
+            return;
+        }
+        *start ^= 0xff;
+        auto corrupt = read(KTX_TEXTURE_CREATE_NO_FLAGS);
+        Check(corrupt && !ReadInitialTail(*corrupt, 3) &&
+                  !read(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT),
+              "initial tail and full decode reject a damaged resident level");
+    }
+}
+
 void TestFutureView() {
     tour::TextureWarmup shot;
     glm::mat4 view(1);
@@ -598,6 +692,7 @@ int main() {
     TestStreamingCopyBudget();
     TestResidentBytes();
     TestNativeMipTails();
+    TestInitialTail();
     TestInstanceDemand();
     TestAdmission();
     TestFutureView();

@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "ktx.h"
+#include "ktx_initial_tail.h"
 #include <Engine/Asset/ktx_decode.h> // IsKtx2Magic (fail-closed KTX2 magic gate)
 
 // Lives in tour (ENGINE-OWNED policy; the header carries the smvk
@@ -25,33 +26,13 @@
 // the old enclosing-smvk lookup does not exist from namespace tour.
 
 namespace tour {
-namespace {
-
-// Destroys the KTX object on scope exit (decode failures, upload throws).
-struct KtxGuard {
-    ktxTexture2* tex = nullptr;
-    explicit KtxGuard(ktxTexture2* t) : tex(t) {}
-    ~KtxGuard() {
-        if (tex)
-            ktxTexture2_Destroy(tex);
-    }
-    KtxGuard(const KtxGuard&) = delete;
-    KtxGuard& operator=(const KtxGuard&) = delete;
-};
-
-} // namespace
 
 // A Zstd KTX can cost tens of milliseconds to inflate, even for a tiny
 // mip tail. Each of two workers owns its decoded KTX through destruction.
 // Only the render thread touches the continuation and the GPU handles.
 struct TextureStreamer::Decodes {
-    struct FreeKtx {
-        void operator()(ktxTexture2* t) const {
-            ktxTexture2_Destroy(t);
-        }
-    };
     struct Result {
-        std::unique_ptr<ktxTexture2, FreeKtx> texture;
+        streaming::KtxImage texture;
         KTX_error_code status = KTX_SUCCESS;
         double decodeMs = 0;
     };
@@ -310,23 +291,35 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
                   << std::endl;
         return {};
     }
-    ktxTexture2* ktxTex = nullptr;
-    const KTX_error_code loadRes =
-        ktxTexture2_CreateFromMemory(static_cast<const ktx_uint8_t*>(payload),
-                                     static_cast<ktx_size_t>(payloadSize),
-                                     KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
-                                     &ktxTex);
-    if (loadRes != KTX_SUCCESS) {
-        std::cerr << "TextureStreamer: failed to decode " << debugName << " code " << loadRes
-                  << std::endl;
+    const auto decode = [&](ktxTextureCreateFlags flags) -> streaming::KtxImage {
+        ktxTexture2* image = nullptr;
+        const auto result = ktxTexture2_CreateFromMemory(
+            static_cast<const ktx_uint8_t*>(payload), payloadSize, flags, &image);
+        if (result != KTX_SUCCESS || !image) {
+            std::cerr << "TextureStreamer: failed to decode " << debugName << " code " << result
+                      << std::endl;
+            return {};
+        }
+        return streaming::KtxImage(image);
+    };
+    auto ktxTex = decode(KTX_TEXTURE_CREATE_NO_FLAGS);
+    if (!ktxTex)
         return {};
-    }
-    KtxGuard guard(ktxTex);
-
     const uint32_t fullMips = std::max(1u, ktxTex->numLevels);
     const uint32_t baseW = std::max(1u, ktxTex->baseWidth);
     const uint32_t baseH = std::max(1u, ktxTex->baseHeight);
     uint32_t base = initialBaseFor(fullMips, std::max(baseW, baseH));
+    auto tail = streaming::ReadInitialTail(*ktxTex, base);
+    const uint32_t uploadOrigin = tail ? base : 0;
+    if (!tail) {
+        // Full chain, unsupported layout or a failed partial read.
+        ktxTex = decode(KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT);
+        if (!ktxTex)
+            return {};
+    }
+    // The streamer always tracks full-chain mip numbers, even on a retry
+    // with fewer resident levels. Only the temporary upload is rebased.
+    auto& upload = tail ? *tail : *ktxTex;
 
     try {
         smvk::ImageCreateInfo ci = imageCI;
@@ -335,7 +328,7 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
         for (;;) {
             try {
                 holder = ctx_.CreateStreamingTexture(
-                    *ktxTex, base, fullMips - base, debugName.c_str(), ci);
+                    upload, base - uploadOrigin, fullMips - base, debugName.c_str(), ci);
                 break;
             } catch (const std::bad_alloc&) {
                 if (base >= maxBaseFor(fullMips))
@@ -707,7 +700,7 @@ bool TextureStreamer::retarget(Entry& e, uint32_t newBase, uint32_t frameIndex) 
                          e.name.c_str());
             return false;
         }
-        KtxGuard pinkGuard(pink);
+        streaming::KtxImage pinkGuard(pink);
         try {
             ctx_.RetargetStreamingTexture(
                 e.handle, *pink, newBase, e.fullMips - newBase, e.name.c_str());
