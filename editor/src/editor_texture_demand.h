@@ -5,6 +5,7 @@
 #include "editor_parallel.h"
 #include <Engine/App/world.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -17,6 +18,13 @@ namespace editor {
 // request ages can change between ticks even when every mesh stays put.
 class TextureDemand {
   public:
+    // Same order as the editor texture query. Only x and y in textures2
+    // are slots. The remaining fields encode strength and channel selectors.
+    static std::array<int, 6> Slots(const tour::MaterialValues& values) {
+        const auto& t = values.textures;
+        return {t.x, t.y, t.z, t.w, values.textures2.x, values.textures2.y};
+    }
+
     std::unordered_map<uint32_t, float> BySlot(const tour::World& world, glm::vec3 eye) {
         std::unordered_map<uint32_t, float> minDist;
         minDist.reserve(256);
@@ -36,8 +44,7 @@ class TextureDemand {
             if (!mat)
                 continue;
             const float dist = std::max(1.0f, std::sqrt(nearest[i]));
-            const auto& t = mat->values.textures;
-            for (int slot : {t.x, t.y, t.z, t.w, mat->values.textures2.x})
+            for (int slot : Slots(mat->values))
                 note(slot, dist);
         }
         return minDist;

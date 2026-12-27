@@ -999,6 +999,50 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Textures) {
+        using Mode = tcp::TextureInfo::Mode;
+        using State = tcp::TextureInfo::Map::State;
+        auto& info = result.data.emplace<tcp::TextureInfo>();
+        info.node = a.node;
+        info.frame = m_frameCounter;
+        info.mode = !m_textureStreamer             ? Mode::Off
+                    : !m_textureStreamingEnabled   ? Mode::Paused
+                    : m_texMode == TexMode::Coarse ? Mode::Coarse
+                                                   : Mode::Streaming;
+        const tour::World& world = *m_world;
+        const auto* row = tour::FindMaterial(world.m_hierarchy, a.node);
+        const auto* material = row ? world.GetMaterial(row->material) : nullptr;
+        if (!material)
+            return result;
+        info.material = row->material;
+        const auto slots = TextureDemand::Slots(material->values);
+        static_assert(slots.size() == std::tuple_size_v<decltype(info.maps)>);
+        // Observe an existing snapshot only. Do not refresh demand or request
+        // new residency when inspecting a distant object.
+        const auto entries = m_textureStreamer ? m_textureStreamer->GetEntriesDebug()
+                                               : std::vector<tour::TextureStreamEntryDebug>{};
+        for (size_t i = 0; i < slots.size(); ++i) {
+            if (slots[i] < 0)
+                continue;
+            auto& map = info.maps[i];
+            map.state = State::Untracked;
+            if (!m_textureStreamer)
+                continue;
+            const auto handle = m_texHandleBySlot.find(uint32_t(slots[i]));
+            if (handle == m_texHandleBySlot.end() || handle->second.empty()) {
+                map.state = State::Unmapped;
+                continue;
+            }
+            for (const auto& entry : entries) {
+                if (entry.handleIndex == handle->second.index() &&
+                    entry.handleGen == handle->second.gen()) {
+                    map = {State::Tracked, entry.residentBase, entry.desiredBase, entry.fullMips};
+                    break;
+                }
+            }
+        }
+        return result;
+    }
     if (a.verb == Verb::Node) {
         const auto& scene = m_world->m_hierarchy;
         auto& info = result.data.emplace<tcp::NodeInfo>();

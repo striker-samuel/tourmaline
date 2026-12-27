@@ -174,6 +174,10 @@ void protocol() {
     assert(action("v2 redo 1 channels").action->history == History::Channels);
     assert(!action("v2 node 1").action && !action("v2 node 1 4 extra").action);
     assert(!action("v2 node 1 4294967295").action);
+    assert(!action("v2 textures 1").action && !action("v2 textures 1 2 extra").action);
+    assert(!action("v2 textures 1 4294967295").action);
+    const auto textures = action("v2 textures 1 2").action;
+    assert(textures && textures->verb == Verb::Textures && textures->node == 2);
     const auto node = action("v2 node 1 0").action;
     assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);
@@ -786,6 +790,18 @@ void queries() {
     assert(format(r).ends_with(" requested=mailbox active=fifo limit=90 benchmark=0 pending=1\n"));
     r.data = PacingInfo{0, 4};
     assert(format(r) == "v2 error invalid_mode\n");
+    auto& maps = r.data.emplace<TextureInfo>();
+    maps.frame = UINT64_MAX;
+    maps.node = UINT32_MAX - 1;
+    maps.material = UINT32_MAX - 1;
+    maps.mode = TextureInfo::Mode::Streaming;
+    maps.maps[0] = {TextureInfo::Map::State::Tracked, 10, 4, 12};
+    maps.maps[1].state = TextureInfo::Map::State::Unmapped;
+    maps.maps[5].state = TextureInfo::Map::State::Untracked;
+    assert(format(r).ends_with(" mode=streaming base=10/4/12 mr=unmapped normal=none ao=none "
+                               "emissive=none cavity=untracked\n"));
+    maps.maps.fill({TextureInfo::Map::State::Tracked, 31, 31, 32});
+    assert(format(r).size() <= maxReply);
     auto& node = r.data.emplace<NodeInfo>();
     std::copy_n("globals:A B", 11, node.name.data());
     assert(format(r).ends_with(" node=0 parent=none mesh=0 visible=0 selected=0 ref=none"

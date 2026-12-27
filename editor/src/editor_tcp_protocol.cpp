@@ -165,10 +165,11 @@ Request control(Text rest, Text token, bool& authorized) {
     if (n == 3 && cmd == "select" && args[2] == "world") {
         a.verb = Verb::SelectWorld;
     } else if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
-                          cmd == "transform" || cmd == "matrix")) {
+                          cmd == "textures" || cmd == "transform" || cmd == "matrix")) {
         if (!node())
             return {bad, {}};
         a.verb = cmd == "node"        ? Verb::Node
+                 : cmd == "textures"  ? Verb::Textures
                  : cmd == "matrix"    ? Verb::Matrix
                  : cmd == "transform" ? Verb::Transform
                  : cmd == "toggle"    ? Verb::Toggle
@@ -844,6 +845,27 @@ std::string format(const Result& r) {
                " size=" + std::to_string(px->width) + "x" + std::to_string(px->height) +
                " min=" + vec(px->minimum) + " mean=" + vec(px->mean) + " max=" + vec(px->maximum) +
                " fnv=" + std::string(hex, end) + "\n";
+    }
+    if (auto* info = std::get_if<TextureInfo>(&r.data)) {
+        constexpr const char* modes[] = {"off", "streaming", "coarse", "paused"};
+        constexpr const char* names[] = {"base", "mr", "normal", "ao", "emissive", "cavity"};
+        prefix += " frame=" + std::to_string(info->frame) + " node=" + std::to_string(info->node) +
+                  " material=" +
+                  (info->material == UINT32_MAX ? "none" : std::to_string(info->material)) +
+                  " mode=" + modes[size_t(info->mode)];
+        for (size_t i = 0; i < info->maps.size(); ++i) {
+            const auto& map = info->maps[i];
+            using State = TextureInfo::Map::State;
+            prefix += std::string(" ") + names[i] + "=";
+            if (map.state == State::Tracked)
+                prefix += std::to_string(map.resident) + "/" + std::to_string(map.desired) + "/" +
+                          std::to_string(map.levels);
+            else
+                prefix += map.state == State::None       ? "none"
+                          : map.state == State::Unmapped ? "unmapped"
+                                                         : "untracked";
+        }
+        return prefix + "\n";
     }
     if (auto* item = std::get_if<NodeInfo>(&r.data)) {
         const auto id = [](uint32_t n) { return n == UINT32_MAX ? "none" : std::to_string(n); };

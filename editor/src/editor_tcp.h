@@ -48,6 +48,7 @@ enum class Verb {
     Undo,
     Redo,
     Node,
+    Textures,
     Transform,
     Matrix,
     Gizmo,
@@ -320,6 +321,18 @@ struct NodeInfo {
     std::array<char, 33> guid{};
     std::array<char, 101> name{};
 };
+struct TextureInfo {
+    enum class Mode { Off, Streaming, Coarse, Paused };
+    struct Map {
+        enum class State { None, Unmapped, Untracked, Tracked };
+        State state{};
+        uint32_t resident{}, desired{}, levels{};
+    };
+    uint64_t frame{};
+    uint32_t node{}, material = UINT32_MAX;
+    Mode mode{};
+    std::array<Map, 6> maps{};
+};
 struct TransformInfo {
     uint32_t node;
     Triple translation, rotation, scale;
@@ -510,6 +523,7 @@ struct Result {
                  PinInfo,
                  PinValue,
                  NodeInfo,
+                 TextureInfo,
                  TransformInfo,
                  MatrixInfo,
                  GizmoInfo,

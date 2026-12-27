@@ -783,6 +783,19 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
         print("Marquee replace", replace["primary"], *first, flush=True)
         picked = expect(f"node {scene} {first[-1]}", mesh=1, selected=1, node=first[-1])
         print("Picked", picked, flush=True)
+        assert client.request(f"v2 textures {scene} 4294967294") == "v2 error invalid_node"
+        maps = expect(f"textures {scene} {first[-1]}", node=first[-1])
+        assert maps["mode"] in ("off", "streaming", "coarse", "paused")
+        for lane in ("base", "mr", "normal", "ao", "emissive", "cavity"):
+            if maps[lane] not in ("none", "unmapped", "untracked"):
+                resident, desired, levels = map(int, maps[lane].split("/"))
+                assert 0 <= resident < levels and 0 <= desired < levels, maps
+        print("Texture residency", maps, flush=True)
+        area = inspect_view(client, scene, (x0+x1)/2, (y0+y1)/2, span=.025,
+                            neighbors=True, textures=True)
+        for index, data in area["textures"].items():
+            assert index == data["node"] and "material" in data
+        print("Texture region", area["textures"], area["consistent"], flush=True)
         if picked["parent"] != "none":
             parent = expect(f"node {scene} {picked['parent']}", node=picked["parent"])
             assert parent["node"] != picked["node"]

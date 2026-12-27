@@ -39,7 +39,13 @@ void TestEdits() {
     Check(slots.size() == 5 && slots.at(0) == 1 && slots.at(2) == 5 && slots.at(7) == 1,
           "one-metre floor and minimum across shared slots");
     page->materials.get(world.materialLocations[1].handle)->values.textures2.x = 19;
+    auto& secondary = page->materials.get(world.materialLocations[1].handle)->values.textures2;
+    secondary.y = 31;
+    secondary.z = 750;
+    secondary.w = 122;
     slots = demand.BySlot(world, eye);
+    Check(slots.size() == 6 && slots.at(31) == 5 && !slots.contains(750) && !slots.contains(122),
+          "cavity map participates without interpreting numeric controls as texture slots");
     Check(!slots.contains(8) && slots.at(19) == 5, "slot retarget on a stationary frame");
 
     models[0][3].x = 10;

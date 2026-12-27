@@ -106,6 +106,7 @@ class EditorClientTests(unittest.TestCase):
             ("select 3 0", "v2 select 3 0"),
             ("select 3 world", "v2 select 3 world"),
             ("node 3 0", "v2 node 3 0"),
+            ("textures 3 19", "v2 textures 3 19"),
             ("render 3", "v2 render 3"),
             ("gpu 3", "v2 gpu 3"),
             ("rayscene 3", "v2 rayscene 3"),
@@ -403,6 +404,27 @@ class EditorClientTests(unittest.TestCase):
             verbs = [call.args[0].split()[1] for call in client.request.call_args_list]
             self.assertEqual(set(verbs), {"view", "render", "region", "ray", "node", "resolve"})
 
+    def test_inspect_texture_changes_and_repeated_hits(self):
+        view = "view=lit viewport=200x100"
+        render = "view=lit profile=full scale=1 terrain=material frame="
+        hit = "hit=mesh:9 point=4,5,6 distance=1"
+        for final in ("3/0/11", "1/0/11"):
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit,
+                    "view=lit hits=mesh:9,mesh:9,bounds:3,mesh:9,miss,miss,miss,miss,mesh:9",
+                    "node=9 guid=none", "frame=3 node=9 material=14 base=3/0/11",
+                    "node=3 guid=none", "frame=4 node=3 material=none base=none",
+                    f"frame=5 node=9 material=14 base={final}",
+                    "frame=6 node=3 material=none base=none", hit, render+"8", view)]
+            report = editor_tcp.inspect_view(client, 8, .5, .5, textures=True, neighbors=True)
+            self.assertEqual(report["consistent"], final == "3/0/11")
+            self.assertEqual(report["textures"]["9"]["base"], "3/0/11")
+            self.assertEqual(report["textures"]["3"]["material"], "none")
+            calls = [c.args[0] for c in client.request.call_args_list if " textures " in c.args[0]]
+            self.assertEqual(calls, ["v2 textures 8 9", "v2 textures 8 3"] * 2)
+
     def test_inspect_painted_terrain_and_shared_references(self):
         client = Mock()
         view = "view=matcap viewport=800x600"
@@ -461,7 +483,7 @@ class EditorClientTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(editor_tcp.main(), 0)
                 client = start.return_value.__enter__.return_value
-                inspect.assert_called_once_with(client, 8, .3, .51, .05, False, False, False, None, op, pressure)
+                inspect.assert_called_once_with(client, 8, .3, .51, .05, False, False, False, None, op, pressure, False)
 
     def test_inspect_terrain_and_sculpt(self):
         view = "view=matcap viewport=800x600"

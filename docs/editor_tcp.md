@@ -433,6 +433,7 @@ stays the same.
 | `children S N CURSOR` | Read up to 12 immediate children in scene order. Use zero to start and pass back `next` until it is zero. |
 | `group S`, `parent S`, `unparent S` | Apply Ctrl+G, P or Shift+P to the current object selection. |
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
+| `textures S N` | Inspect the node's material and current texture streaming levels. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
@@ -816,6 +817,39 @@ The indexed lookup reads the registry even if the source is offline.
 This identifies the enclosing reference, which can change on reparenting.
 The root scene has no placeholder. Missing placeholders and GUIDs are
 reported as `none`. No filename or namespace is used to infer identity.
+
+### Check texture detail at a screen point
+
+For a blurry object, inspect its live material by node ID or pick a screen
+point and include the surrounding hits.
+
+```sh
+python tools/editor_tcp.py 49321 textures 3 188595
+python tools/editor_tcp.py 49321 inspect 3 .57 .50 --span .025 --textures --neighbors --pixels
+```
+
+`textures` reports the frame, node, world material index and streaming mode
+(`streaming`, `coarse`, `paused` or `off`). The six fields are `base` for
+base color, `mr` for metallic and roughness, `normal`, `ao` for ambient
+occlusion, `emissive` and `cavity`. A value of `3/1/11` means the sharpest
+resident mip is 3, the streamer wants mip 1 and the full chain contains 11
+levels. Mip zero is the sharpest. Shared textures reflect demand across
+objects, including cooldown. These values describe residency. They cannot
+tell you which mip a GPU sample used.
+
+* `none` means the slot is empty. With `material=none` there is no resolved
+  material on this node. Inspect a mesh child if you selected a group.
+* `unmapped` means the material slot has no current editor handle while
+  streaming is active.
+* `untracked` means there is no matching streamer entry or streaming is off.
+
+The query reads the node's primary material slots. Additional material
+layers, terrain maps and per-instance overrides are outside its scope.
+It leaves demand, selection and history unchanged. `inspect --textures`
+adds a `textures` object keyed by node ID for the center mesh or bounds hit.
+Combine it with `--neighbors` for the other distinct nodes in the grid.
+The client reads each result again and marks the report inconsistent if
+any field except the frame number changed, including a mip upgrade.
 
 ### Inspect the landscape
 

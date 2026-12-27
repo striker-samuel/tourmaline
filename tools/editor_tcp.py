@@ -146,7 +146,7 @@ def inspect_screen(client, scene, node=None, pixels=False):
 
 
 def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False,
-                 nearby=None, brush=None, pressure=None):
+                 nearby=None, brush=None, pressure=None, textures=False):
     """Collect live queries on one connection. This is a multi-frame report."""
     if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
         raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
@@ -182,10 +182,13 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
                   grid=[hits[i:i+3] for i in (0, 3, 6)])
 
     references = {}
+    residency = {}
 
     def inspect_node(surface):
         index = int(surface.split(":")[1])
         node = query("node", index)
+        if textures and str(index) not in residency:
+            residency[str(index)] = query("textures", index)
         guid = node["guid"]
         if guid != "none" and guid not in references:
             references[guid] = query("resolve", guid)
@@ -224,12 +227,19 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
     same_nearby = "nearby" not in report or query("nearby", x, z, nearby) == report["nearby"]
     same_brush = "brush" not in report or brush_at(x, z) == report["brush"]
     same_terrain = "terrain" not in report or query("terrain", x, z) == report["terrain"]
+    same_textures = True
+    if textures:
+        report["textures"] = residency
+        for index, before in residency.items():
+            after = query("textures", index)
+            if any(after.get(k) != val for k, val in before.items() if k != "frame"):
+                same_textures = False
     last_ray = query("ray", u, v)
     last = query("render")
     report["end_frame"] = last["frame"]
     report["consistent"] = (
         query("view") == view and last_ray == ray and same_scatter and same_nearby
-        and same_brush and same_terrain
+        and same_brush and same_terrain and same_textures
         and region["view"] == render["view"] == view["view"]
         and all(last.get(k) == val for k, val in render.items() if k != "frame")
         and (not pixels or all(report["pixels"][k] == render[k]
@@ -243,7 +253,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
-    nodes = ("select", "toggle", "range", "node", "children", "transform", "matrix", "translate", "rotate", "scale")
+    nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
@@ -357,6 +367,8 @@ def main():
             cmd.add_argument("v", type=float)
             cmd.add_argument("--span", type=float, default=.05, help="region size in normalized UV")
             cmd.add_argument("--neighbors", action="store_true", help="resolve other mesh hits in the grid")
+            cmd.add_argument("--textures", action="store_true",
+                             help="include material and streaming mips for inspected mesh hits")
             cmd.add_argument("--brush", nargs="?", const="dab", choices=FOOTPRINT_TYPES,
                              help="predict a single Sculpt or World Channels contact at a terrain hit")
             cmd.add_argument("--pressure", type=float, help="pen pressure for --brush in [0,1], default 1")
@@ -610,7 +622,7 @@ def main():
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
                                           args.pixels, args.neighbors, args.scatter, args.nearby,
-                                          args.brush, args.pressure)
+                                          args.brush, args.pressure, args.textures)
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]
