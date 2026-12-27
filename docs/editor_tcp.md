@@ -82,6 +82,7 @@ live editor slots and can change on structural edits.
 | `brush S history` | Read World Channels undo and redo depths, snapshot sizes and Restore storage. |
 | `brush S SETTING VALUE` | Change one live setting and return the updated brush. See the table below for units and bounds. |
 | `stroke S U0 V0 U1 V1` | Press then release on the primary landscape viewport. Coordinates start at the top left and lie in [0,1). Both hits must land on terrain. |
+| `footprint S TYPE X Z PRESSURE` | Predict one World Map sculpt dab using the active tip. Leaves terrain, brush and history untouched. |
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
 
@@ -256,6 +257,33 @@ out-of-map coordinate rejects the request. Each path is one gesture.
 Spacing and ridge breaks work as in the corresponding editor tool.
 Inspect `changed` before undoing. A path never holds a brush between
 requests.
+
+### Preview a sculpt dab
+
+With Sculpt active on a landscape, use `footprint` before a World Map
+stroke to check whether the tip reaches any height samples. The CLI
+defaults to `--type dab` and `--pressure 1`. The wire form requires both.
+For example, to preview and then apply one half-pressure dab, run
+
+```sh
+python tools/editor_tcp.py 49321 footprint 3 -415 -8801 --pressure .5
+python tools/editor_tcp.py 49321 paint 3 --type dab --path -415 -8801 .5
+```
+
+`predicted` counts changed samples after grid fitting, masking, height
+clamping and rounding. `raised` and `lowered` split that count by direction.
+`peak_up` and `peak_down` give the largest change in each direction as a
+positive distance in metres, or zero. `bounds` lists the minimum X and Z
+then maximum X and Z of the changed sample centers, or `none` for a no-op.
+`radius` is the effective radius in metres.
+
+Use `dab` for the current tool operation. The other types are `erase`,
+`raise`, `lower`, `flatten`, `smooth` and `rake`. Each previews the first contact
+with no travel direction. Flatten samples its target height there. A later
+contact can depend on previous edits and the direction of travel. This
+query does not reserve the scene between commands. A radius above 128
+height sample spacings returns `footprint_too_large` to bound work on the
+UI thread. The limit applies only to this query.
 
 ### Brush results
 

@@ -151,6 +151,38 @@ def check_presets(client, expect, scene, path):
             expect(f"{cmd} depth {depth:g} -1.5", imbed=-1.5)
             tip = expect(f"{cmd} depth {depth:g} 0", depth=f"{depth:g}", imbed=0)
         assert expect(f"{cmd} tip") == tip
+        if tool == "sculpt":
+            # Compare the read-only sample preview to the actual editor command,
+            # including any no-op that must leave the preceding undo entry alone.
+            def compare_dab(index, operation):
+                x, z, pressure = path[index]
+                point = f"{x:.9g},{z:.9g},{pressure:g}"
+                start = expect("state")
+                probe = f"terrain {scene} {x:.9g} {z:.9g}"
+                prior = expect(probe)
+                predicted = expect(f"footprint {scene} {operation} {point.replace(',', ' ')}")
+                assert expect("state") == start and expect(probe) == prior
+                count = int(predicted["predicted"])
+                assert count == int(predicted["raised"]) + int(predicted["lowered"])
+                for key, peak in (("raised", "peak_up"), ("lowered", "peak_down")):
+                    assert (int(predicted[key]) > 0) == (float(predicted[peak]) > 0)
+                assert (predicted["bounds"] == "none") == (count == 0)
+                # Typed line overrides require two contacts. Equal endpoints
+                # deposit just the initial dab.
+                points = point if operation == "dab" else f"{point} {point}"
+                expect(f"paint {scene} {operation} path {points}", changed=count)
+                if count:
+                    expect(f"undo {scene} tour", heights=start["heights"])
+                assert expect("state")["tour_undo"] == start["tour_undo"]
+                assert expect(probe) == prior and expect(f"{cmd} tip") == tip
+                print("Footprint", index, operation, predicted, flush=True)
+
+            for i in range(len(path)):
+                compare_dab(i, "dab")
+            for operation in ("erase", "raise", "lower", "flatten", "smooth", "rake"):
+                compare_dab(0, operation)
+        else:
+            assert client.request(f"v2 footprint {scene} dab {path[0][0]} {path[0][1]} 1") == "v2 error no_brush"
         gesture(names[0], tip, custom=True)
     # Leave the channel overlay before checking the material view.
     expect(f"tool {scene} select")
@@ -745,11 +777,15 @@ def verify(client, token, counts, contacts, args):
         expect(query + " spacing .25", spacing=0.25)
         small = expect(query + " fit 0", fit=0)
         dab = f"paint {scene} raise {x} {z} {x} {z}"
+        predict = f"footprint {scene} raise {x} {z} 1"
+        expect(predict, predicted=0, bounds="none")
         expect(dab, changed=0, tour_undo=initial["tour_undo"], heights=0)
         fitted = expect(query + " fit 1", fit=1, radius=3, limited=0)
         assert float(small["effective"]) < float(fitted["effective"])
+        expect(predict, predicted=4, raised=4, lowered=0)
         touched = expect(dab, changed=4, heights=4)
         expect(query + " strength .01")
+        expect(predict, predicted=0, bounds="none")
         expect(dab, changed=0, heights=4, tour_undo=touched["tour_undo"])
         expect(f"undo {scene} tour", heights=0, tour_undo=initial["tour_undo"])
         for setting in ("radius", "strength", "spacing", "fit"):

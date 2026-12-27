@@ -352,7 +352,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                      grid.limited};
         return result;
     }
-    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter) {
+    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter ||
+        a.verb == Verb::Footprint) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
             return {"no_terrain"};
@@ -378,6 +379,49 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (x < m.originX || x > m.originX + m.worldSize || z < m.originZ ||
             z > m.originZ + m.worldSize)
             return {"outside_map"};
+        if (a.verb == Verb::Footprint) {
+            if (m_tool != Tool::Sculpt || !BrushOnLandscape())
+                return {"no_brush"};
+            const auto scale = TipPressure(p[2]);
+            const int op = a.sculptOperation(m_paintOp);
+            const brush::SculptGrid grid(
+                m, m_paintRadius * scale.radius, m_terrainTip, op, m_fitSculptGrid);
+            // Bound synchronous work on fine grids. Partial counts would
+            // defeat the point of a preflight query.
+            if (grid.radius > 128.f * grid.pitch)
+                return {"footprint_too_large"};
+            const float y = smvk::terrain::SampleHeight(f, x, z);
+            const brush::SculptDab dab{{x, y, z},
+                                       grid.radius,
+                                       m_paintStrength * scale.strength,
+                                       op,
+                                       a.stroke == tcp::Stroke::Erase,
+                                       y,
+                                       m_terrainTip};
+            auto& out = result.data.emplace<tcp::FootprintInfo>();
+            out.radius = grid.radius;
+            dab.visit(f, [&](const brush::SculptDab::Change& sample) {
+                auto& b = out.bounds;
+                const auto pos = sample.position;
+                if (!out.raised && !out.lowered)
+                    b = {pos.x, pos.z, pos.x, pos.z};
+                else {
+                    b[0] = std::min(b[0], pos.x);
+                    b[1] = std::min(b[1], pos.z);
+                    b[2] = std::max(b[2], pos.x);
+                    b[3] = std::max(b[3], pos.z);
+                }
+                const int steps = int(sample.after) - int(sample.before);
+                if (steps > 0) {
+                    ++out.raised;
+                    out.peakUp = std::max(out.peakUp, steps * grid.quantum);
+                } else {
+                    ++out.lowered;
+                    out.peakDown = std::max(out.peakDown, -steps * grid.quantum);
+                }
+            });
+            return result;
+        }
         if (a.verb == Verb::Scatter) {
             if (m_tool != Tool::Scatter || !BrushOnLandscape())
                 return {"no_brush"};

@@ -67,7 +67,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
     } else if (a.stroke >= tcp::Stroke::Raise) {
         if (m_tool != Tool::Sculpt)
             return "wrong_tool";
-        m_paintOp = int(a.stroke) - int(tcp::Stroke::Raise);
+        m_paintOp = a.sculptOperation(m_paintOp);
     }
     const bool eraser = a.stroke == tcp::Stroke::Erase;
     if (!a.contactCount || a.contactCount > a.contacts.size())

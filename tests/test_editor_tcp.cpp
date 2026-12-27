@@ -161,6 +161,11 @@ void protocol() {
     assert(point && point->verb == Verb::Project && point->scene == 42 &&
            point->points[0] == -415 && point->points[1] == 980.5f && point->points[2] == -8801);
     assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
+    const auto footprint = action("v2 footprint 1 dab -415 -8801 .5").action;
+    assert(footprint && footprint->verb == Verb::Footprint && footprint->points[2] == .5f);
+    assert(footprint->sculptOperation(3) == 3);
+    assert(action("v2 footprint 1 erase -1 0 0").action->stroke == Stroke::Erase);
+    assert(action("v2 footprint 1 rake -1 0 1").action->sculptOperation(0) == 4);
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
@@ -282,6 +287,13 @@ void protocol() {
                          "v2 project 1 nan 0 0",
                          "v2 project 1 0 0",
                          "v2 project 1 1 2 3 4",
+                         "v2 footprint 1 line 0 0 1",
+                         "v2 footprint 1 bad 0 0 1",
+                         "v2 footprint 1 dab 0 0",
+                         "v2 footprint 1 dab 0 0 nan",
+                         "v2 footprint 1 dab inf 0 1",
+                         "v2 footprint 1 erase 0 0 1.01",
+                         "v2 footprint 1 lower 1 1 -1",
                          "v2 terrain 1 0 inf",
                          "v2 terrain 1 42",
                          "v2 terrain 1 0 0 0",
@@ -487,6 +499,19 @@ void queries() {
     assert(format(r).ends_with(
         " profile=editing scale=0.75 target=16384x16384 enabled=detail,placement\n"));
     v.shadows = v.motion = v.bloom = v.blur = v.dof = v.ssr = v.fog = v.particles = true;
+    assert(format(r).size() <= maxReply);
+    auto& footprint = r.data.emplace<FootprintInfo>();
+    assert(format(r).ends_with(
+        " radius=0 predicted=0 raised=0 lowered=0 peak_up=0 peak_down=0 bounds=none\n"));
+    footprint = {12, 3, 5, .25f, .5f, {-415, -8801, -401, -8791}};
+    assert(format(r).ends_with(" radius=12 predicted=8 raised=3 lowered=5 peak_up=0.25 "
+                               "peak_down=0.5 bounds=-415,-8801,-401,-8791\n"));
+    footprint = {255.12345f,
+                 65536,
+                 65536,
+                 1.23456789e-8f,
+                 1.23456789e8f,
+                 {-1.23456789e19f, -1.23456789e-19f, -1.23456789e9f, -1.23456789e-20f}};
     assert(format(r).size() <= maxReply);
     auto& t = r.data.emplace<TerrainInfo>();
     assert(format(r).ends_with(" rows=0 mix=none\n"));

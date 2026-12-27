@@ -302,6 +302,11 @@ Request control(Text rest, Text token, bool& authorized) {
         a.contactCount = dab || mapTap ? 1 : 2;
         for (size_t i = 0; i < a.contactCount; ++i)
             a.contacts[i] = {a.points[2 * i], a.points[2 * i + 1]};
+    } else if (cmd == "footprint" && coords(3, 3)) {
+        if (!choice(args[2], strokes, a.stroke) || a.stroke == Stroke::Line || a.points[2] < 0 ||
+            a.points[2] > 1)
+            return {bad, {}};
+        a.verb = Verb::Footprint;
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
     } else if (cmd == "terrain" && coords(2, 2)) {
@@ -571,6 +576,17 @@ std::string format(const Result& r) {
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
                " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";
+    if (auto* f = std::get_if<FootprintInfo>(&r.data)) {
+        const auto count = f->raised + f->lowered;
+        auto line = prefix + " radius=" + decimal(f->radius) +
+                    " predicted=" + std::to_string(count) + " raised=" + std::to_string(f->raised) +
+                    " lowered=" + std::to_string(f->lowered) + " peak_up=" + decimal(f->peakUp) +
+                    " peak_down=" + decimal(f->peakDown) + " bounds=";
+        if (!count)
+            return line + "none\n";
+        return line + decimal(f->bounds[0]) + "," + decimal(f->bounds[1]) + "," +
+               decimal(f->bounds[2]) + "," + decimal(f->bounds[3]) + "\n";
+    }
     if (auto* t = std::get_if<TerrainInfo>(&r.data)) {
         auto line = prefix + " height=" + decimal(t->height) + " normal=" + vec(t->normal) +
                     " spacing=" + decimal(t->spacing) +

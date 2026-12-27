@@ -44,6 +44,8 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 focus -.95", "v2 brush 3 focus -.95"),
             ("brush 3 invert 1", "v2 brush 3 invert 1"),
             ("brush 3 reset_tip", "v2 brush 3 reset_tip"),
+            ("footprint 3 -415 -8801", "v2 footprint 3 dab -415.0 -8801.0 1.0"),
+            ("footprint 3 --type rake -1 0 --pressure .2", "v2 footprint 3 rake -1.0 0.0 0.2"),
             ("brush 3 tip", "v2 brush 3 tip"),
             ("brush 3 presets", "v2 brush 3 presets"),
             ("brush 3 presets 5", "v2 brush 3 presets 5"),
@@ -112,6 +114,14 @@ class EditorClientTests(unittest.TestCase):
                      "weights 0 0 0", "weights .2 -1 .2", "weights 1 1", "weights .1 nan 0"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_bad_footprint(self):
+        for args in ("0 nan", "inf 1", "1 2 --pressure 2", "1 2 --pressure nan", "0 1 --type line"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "footprint", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

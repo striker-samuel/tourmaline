@@ -48,6 +48,7 @@ enum class Verb {
     Project,
     Trace,
     Terrain,
+    Footprint,
     Ecotope,
     Region,
     Box,
@@ -138,6 +139,10 @@ struct Action {
     std::array<char, 65> term{};
     unsigned tipIndex{};
     std::array<char, 128> presetName{};
+
+    int sculptOperation(int current) const {
+        return stroke >= Stroke::Raise ? int(stroke) - int(Stroke::Raise) : current;
+    }
 };
 
 using Triple = std::array<float, 3>;
@@ -204,6 +209,12 @@ struct ProjectionInfo {
     uint64_t frame;
     enum class Clip { Inside, Outside, Behind, TooClose, TooFar } clip;
     float u{}, v{}, depth{};
+};
+struct FootprintInfo {
+    float radius{};
+    uint32_t raised{}, lowered{};
+    float peakUp{}, peakDown{};
+    std::array<float, 4> bounds{}; // min XZ, max XZ of changed sample centers
 };
 struct TerrainInfo {
     float height, spacing;
@@ -295,6 +306,7 @@ struct Result {
                  TransformInfo,
                  RayInfo,
                  ProjectionInfo,
+                 FootprintInfo,
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,

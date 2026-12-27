@@ -147,7 +147,7 @@ def main():
     counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name in nodes:
@@ -171,6 +171,12 @@ def main():
                              "weights ECOTOPE DENSITY COVERAGE or targets DENSITY COVERAGE")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
+        elif name == "footprint":
+            cmd.add_argument("--type", dest="mode", choices=("dab", "erase", "raise", "lower",
+                             "flatten", "smooth", "rake"), default="dab")
+            cmd.add_argument("x", type=float, help="World Map X in metres for a sculpt dab")
+            cmd.add_argument("z", type=float, help="World Map Z in metres for a sculpt dab")
+            cmd.add_argument("--pressure", type=float, default=1.0)
         elif name in ("stroke", "paint"):
             cmd.add_argument("--type", dest="mode", choices=("line", "dab", "erase", "raise",
                              "lower", "flatten", "smooth", "rake"), default="line")
@@ -215,6 +221,10 @@ def main():
             search = asset_search(args.scene, args.cursor, args.term)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.command == "footprint":
+        if not (math.isfinite(args.x) and math.isfinite(args.z)) or not 0 <= args.pressure <= 1:
+            parser.error("expected finite map coordinates and pressure in [0,1]")
+        args.points = [args.x, args.z, args.pressure]
     if args.command in ("stroke", "paint"):
         step = 3 if args.path else 2
         count, partial = divmod(len(args.points), step)
