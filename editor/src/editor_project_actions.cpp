@@ -7,38 +7,36 @@
 #include <filesystem>
 
 namespace editor {
-namespace {
-uint64_t SourceVersion(std::string_view source) {
-    // Revision of the exact source including comments, independent of file timestamps.
-    uint64_t version = 14695981039346656037ull;
-    for (unsigned char c : source)
-        version = (version ^ c) * 1099511628211ull;
-    return version;
-}
-} // namespace
-
 void EditorApp::NotifyAssetChanged(const std::string& path,
                                    AssetUpdates::Kind kind,
-                                   bool background) {
+                                   AssetUpdates::Source source,
+                                   uint64_t version) {
     std::string guid;
-    if (!m_assetDb.IsOpen() || !m_assetDb.GuidForPath(path, guid))
+    if (!m_assetDb.IsOpen() || !m_assetDb.GuidForPath(path, guid) ||
+        !m_assetChanges.publish(guid, kind, source, version))
         return;
-    if (kind == AssetUpdates::Kind::Animation) {
+    if (kind == AssetUpdates::Kind::Animation || kind == AssetUpdates::Kind::Graph) {
         std::string error;
-        if (!m_assetDb.AdoptFile(path, guid, "anim", error))
-            Log("Animation saved but registry refresh failed: " + error);
+        if (!m_assetDb.AdoptFile(
+                path, guid, kind == AssetUpdates::Kind::Animation ? "anim" : "statemachine", error))
+            Log("Registry refresh failed: " + error);
     }
-    m_assetChanges.publish(guid, kind, background);
-    if (!background)
+    if (source == AssetUpdates::Source::Editor)
         return;
-    // Invalidate only the matching preview. Do not select, reopen, or switch workspaces.
+    // Keep an active draft and playback intact even during external re-export.
+    // Inactive inspectors load the new bytes when opened again.
     std::string cached;
     if (!m_assetGenericPath.empty() && m_assetDb.GuidForPath(m_assetGenericPath, cached) &&
-        cached == guid)
-        m_assetGenericPath.clear();
-    m_assetUpdateNotice = std::filesystem::path(path).filename().string();
+        cached == guid) {
+        if (m_assetGenericPath != m_assetsSel)
+            m_assetGenericPath.clear();
+        else if (kind == AssetUpdates::Kind::Animation)
+            m_animationSourceChanged =
+                !version || version != AssetUpdates::revision(m_animationSourceText);
+    }
+    m_assetUpdateGuid = guid;
     if (ImGui::GetCurrentContext())
-        m_assetNoticeUntil = ImGui::GetTime() + 5;
+        m_assetNoticeUntil = ImGui::GetTime() + 8;
 }
 
 tcp::Result EditorApp::TcpProject(const tcp::Action& a) {
@@ -87,7 +85,7 @@ tcp::Result EditorApp::TcpProject(const tcp::Action& a) {
         return {"asset_too_large"};
     if (!ReadCueSource(path, source))
         return {"read_failed"};
-    auto version = SourceVersion(source);
+    auto version = AssetUpdates::revision(source);
     if (write && version != a.version)
         return {"stale_asset"};
     tour::AnimDoc doc;
@@ -131,9 +129,10 @@ tcp::Result EditorApp::TcpProject(const tcp::Action& a) {
         std::string saved;
         if (!SaveClipCues(path, source, a.take, cues, &saved).empty())
             return {"save_failed"};
-        version = SourceVersion(saved);
+        version = AssetUpdates::revision(saved);
         if (saved != source)
-            NotifyAssetChanged(path, AssetUpdates::Kind::Animation, true);
+            NotifyAssetChanged(
+                path, AssetUpdates::Kind::Animation, AssetUpdates::Source::Background, version);
     }
     result.data = tcp::AnimationAssetInfo{
         version, m_assetChanges.cursor(), cues.size(), doc.clips.size(), clip.duration, clip.fps};

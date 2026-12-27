@@ -71,8 +71,6 @@ void EditorApp::DrawAssetsPanel() {
         return;
     }
     namespace fs = std::filesystem;
-    if (!m_assetUpdateNotice.empty() && ImGui::GetTime() < m_assetNoticeUntil)
-        ImGui::TextDisabled("Updated in background: %s", m_assetUpdateNotice.c_str());
     const auto clearAssetSelection = [&]() {
         ClearAssetBrowserSelection(m_assetsSel, m_assetsSelSet, m_assetsAnchor);
     };
@@ -984,7 +982,17 @@ void EditorApp::DrawAssetsPanel() {
             }
         }
         // Registered-asset badge (green dot, bottom-right of icon).
-        if (!e.dir && guidByAbs.contains(e.abs.Str())) {
+        const auto registered = guidByAbs.find(e.abs.Str());
+        const bool changed = registered != guidByAbs.end() &&
+                             registered->second == m_assetUpdateGuid &&
+                             ImGui::GetTime() < m_assetNoticeUntil;
+        if (!e.dir && registered != guidByAbs.end()) {
+            if (changed)
+                dl->AddCircle(ImVec2(ico.x + iconS - 3.f, ico.y + iconS - 3.f),
+                              6.5f,
+                              IM_COL32(255, 194, 81, 255),
+                              16,
+                              2.f);
             dl->AddCircleFilled(ImVec2(ico.x + iconS - 3.0f, ico.y + iconS - 3.0f),
                                 3.5f,
                                 IM_COL32(90, 220, 120, 255),
@@ -1170,13 +1178,13 @@ void EditorApp::DrawAssetsPanel() {
             } else if (e.back) {
                 ImGui::SetTooltip("Double-click to return.");
             } else {
-                const auto git = guidByAbs.find(e.abs.Str());
-                ImGui::SetTooltip("%s\n%s\n%s",
+                ImGui::SetTooltip("%s\n%s\n%s%s",
                                   e.name.data(),
                                   e.abs.data(),
-                                  (git != guidByAbs.end() && !git->second.empty())
-                                      ? git->second.c_str()
-                                      : "(no asset uuid)");
+                                  (registered != guidByAbs.end() && !registered->second.empty())
+                                      ? registered->second.c_str()
+                                      : "(no asset uuid)",
+                                  changed ? "\nRecently updated on disk" : "");
             }
         }
         // Navigation chrome (back/collection) has no Delete menu.

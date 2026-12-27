@@ -18,6 +18,7 @@
 // project, adopts its GUID and cooks show the result with the full
 // render pipeline — no manual staging, no global cache.
 
+#include "editor_animation_cues.h"
 #include "editor_app.h"
 #include "editor_asset_creation.h"
 #include "editor_hot_reload_targets.h"
@@ -208,7 +209,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_showPrefabWindow = false;
     ++m_tcpScene;
     ++m_projectGeneration;
-    m_assetUpdateNotice.clear();
+    m_assetUpdateGuid.clear();
+    m_animationSourceChanged = false;
     m_assetChanges = {};
     m_assetsSel.clear();
     m_assetsAnchor.clear();
@@ -229,7 +231,10 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_stateGraph.published = [this](const std::string& path) {
         if (!ProjectRelativePath(path).empty()) {
             AdoptProjectAsset(path, "statemachine");
-            NotifyAssetChanged(path, AssetUpdates::Kind::Graph);
+            NotifyAssetChanged(path,
+                               AssetUpdates::Kind::Graph,
+                               AssetUpdates::Source::Editor,
+                               AssetUpdates::revision(m_stateGraph.SavedSource()));
         }
     };
     m_projectRoot = root;
@@ -1018,6 +1023,20 @@ void EditorApp::ConsumeWatchedProjectChanges() {
         Log("Content server: " + batch.warning);
     if (batch.recoveredOverflow)
         Log("Content server: recovered missed source events after overflow.");
+    // A single publish can include hundreds of sidecars. Reconcile
+    // them before routing any source, irrespective of lexical order.
+    if (std::any_of(batch.changes.begin(), batch.changes.end(), [](const auto& change) {
+            return change.route == editor::WatchRoute::MetaSidecar;
+        })) {
+        smvk::cache::RescanStats stats;
+        std::string rerr;
+        if (m_assetDb.RescanProject(stats, rerr)) {
+            m_assetsMetaScanDir.clear();
+            Log("Watcher reconciled " + std::to_string(stats.adopted) + " new and " +
+                std::to_string(stats.moved) + " moved assets.");
+        } else
+            Log("Watcher rescan failed (" + rerr + ").");
+    }
     for (const EditorContentServer::Change& c : batch.changes) {
         const std::string name = std::filesystem::path(c.path).filename().generic_string();
         // A removed source keeps its rows (the registry heals on the
@@ -1036,20 +1055,26 @@ void EditorApp::ConsumeWatchedProjectChanges() {
             // so the switch is exhaustive over the classifier.
             break;
         case editor::WatchRoute::MetaSidecar:
-            // Identity sidecars (incl. the .gltf.meta ledger): rescan.
-            {
-                smvk::cache::RescanStats stats;
-                std::string rerr;
-                if (m_assetDb.RescanProject(stats, rerr))
-                    Log("Watcher: identity sidecar '" + name +
-                        "' — "
-                        "rescanned (" +
-                        std::to_string(stats.adopted) + " adopted, " + std::to_string(stats.moved) +
-                        " re-pointed).");
-                else
-                    Log("Watcher: rescan failed (" + rerr + ").");
-            }
+            break; // Already reconciled once for this batch.
+        case editor::WatchRoute::AnimationSource:
+        case editor::WatchRoute::GraphSource: {
+            const bool clip = c.route == editor::WatchRoute::AnimationSource;
+            std::string bytes;
+            std::error_code ec;
+            uint64_t version = 0;
+            if (std::filesystem::file_size(c.path, ec) <= 16u * 1024u * 1024u && !ec &&
+                ReadCueSource(c.path, bytes))
+                version = AssetUpdates::revision(bytes);
+            NotifyAssetChanged(c.path,
+                               clip ? AssetUpdates::Kind::Animation : AssetUpdates::Kind::Graph,
+                               AssetUpdates::Source::Watcher,
+                               version);
+            if (!clip && !m_stateGraph.Path().empty() &&
+                std::filesystem::equivalent(c.path, m_stateGraph.Path(), ec) &&
+                (!version || bytes != m_stateGraph.SavedSource()))
+                Log("Graph changed on disk. Reload " + name + " to see the new version.");
             break;
+        }
         case editor::WatchRoute::GltfSource: {
             Log("Watcher: published mesh source '" + name + "' changed — checking the artifact.");
             bool rederived = false;

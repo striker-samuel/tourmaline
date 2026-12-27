@@ -97,6 +97,7 @@ void EditorApp::DrawAssetGenericPage() {
         m_animationInspectError.clear();
         m_animationInspectWarnings.clear();
         m_animationInspectClip = 0;
+        m_animationSourceChanged = false;
         m_animationSourceText.clear();
         m_cueDraft = {};
         m_animationInspectTrack = 0;
@@ -265,10 +266,14 @@ void EditorApp::DrawAssetGenericPage() {
                     cues[size_t(draft.selected)] = cue;
                 else
                     cues.push_back(cue);
-                draft.error =
-                    SaveClipCues(path, m_animationSourceText, size_t(m_animationInspectClip), cues);
+                std::string saved;
+                draft.error = SaveClipCues(
+                    path, m_animationSourceText, size_t(m_animationInspectClip), cues, &saved);
                 if (draft.error.empty()) {
-                    NotifyAssetChanged(m_assetsSel, AssetUpdates::Kind::Animation);
+                    NotifyAssetChanged(m_assetsSel,
+                                       AssetUpdates::Kind::Animation,
+                                       AssetUpdates::Source::Editor,
+                                       AssetUpdates::revision(saved));
                     ++m_tcpScene; // Saving can reorder the cue indices used by queued requests.
                     m_animationInspectDoc.reset();
                     m_assetGenericPreview = ReadBrowserFilePreview(path);
@@ -281,6 +286,9 @@ void EditorApp::DrawAssetGenericPage() {
             if (!draft.error.empty())
                 ImGui::TextWrapped("%s", draft.error.c_str());
         }
+        if (m_animationSourceChanged)
+            ImGui::TextWrapped("This clip changed on disk. Reload to see the new version and "
+                               "discard the current cue draft.");
         if (ImGui::Button("Reload animation")) {
             LoadInspectedAnimation();
             return;

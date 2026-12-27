@@ -875,7 +875,7 @@ std::string format(const Result& r) {
         return prefix + " next=" + decimal(c->next) + " latest=" + decimal(c->latest) +
                " reset=" + std::to_string(c->reset) +
                " guid=" + (c->guid[0] ? c->guid.data() : "none") + " kind=" + c->kind +
-               " source=" + c->source + "\n";
+               " source=" + c->source + " version=" + decimal(c->version) + "\n";
     if (auto* a = std::get_if<AnimationAssetInfo>(&r.data))
         return prefix + " version=" + decimal(a->version) + " cursor=" + decimal(a->cursor) +
                " takes=" + decimal(a->takes) + " cues=" + decimal(a->cues) +

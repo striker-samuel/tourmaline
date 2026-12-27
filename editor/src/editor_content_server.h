@@ -8,6 +8,7 @@
 // All actual world/texture mutations remain on EditorApp's update boundary.
 #include "editor_watch_routes.h"
 #include <Engine/Utils/file_watcher.h>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -39,11 +40,21 @@ class EditorContentServer {
         }
         auto watcher = std::make_unique<smvk::FileWatcher>();
         auto policy = smvk::FileWatcher::Policy::ProjectDefault();
+        std::error_code ec;
+        policy.filterRoot =
+            std::filesystem::absolute(projectRoot, ec).lexically_normal().generic_string();
+        if (ec) {
+            err = ec.message();
+            return false;
+        }
         for (const char* dir : {"artifacts", "gi"})
             policy.ignoredDirNames.emplace_back(dir);
         // Editor-only authoring link metadata cannot trigger a source
         // reimport or a self-induced watcher feedback loop.
         policy.ignoredExtensions.emplace_back(".dccsource");
+        // Standalone authored clips now use .anim too. Manifest-derived
+        // siblings have no individual sidecar and are filtered below.
+        std::erase(policy.ignoredExtensions, ".anim");
         if (!watcher->Start(policy, err) || !watcher->AddDirectory(projectRoot, err))
             return false;
         // Establish the baseline once; later reconciliation is reserved
@@ -72,11 +83,15 @@ class EditorContentServer {
         std::vector<Change> result;
         result.reserve(latest.size());
         for (const auto& [path, change] : latest) {
-            result.push_back({path,
-                              change.event,
-                              change.event == smvk::FileWatcher::Event::Removed
-                                  ? WatchRoute::Removed
-                                  : ClassifyWatchedChange(std::filesystem::path(path))});
+            auto route = change.event == smvk::FileWatcher::Event::Removed
+                             ? WatchRoute::Removed
+                             : ClassifyWatchedChange(std::filesystem::path(path));
+            if (route == WatchRoute::AnimationSource) {
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(path + ".meta", ec))
+                    continue;
+            }
+            result.push_back({path, change.event, route});
         }
         return result;
     }

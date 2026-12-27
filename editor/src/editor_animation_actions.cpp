@@ -55,6 +55,7 @@ bool EditorApp::LoadInspectedAnimation() {
         }
     }
     m_animationInspectClip = matched ? index : 0;
+    m_animationSourceChanged = false;
     m_animationSourceText = std::move(source);
     m_animationInspectDoc = std::move(next);
     if (sameSource) {

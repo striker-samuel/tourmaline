@@ -393,7 +393,7 @@ def check_pixels(capture):
         raise ValueError("repeat seek or state graph does not reproduce the rendered pose")
 
 
-def exercise_work(active, port, key, writes):
+def exercise_work(active, port, key, writes, content):
     def send(client, command, error=None, **expected):
         reply = client.request("v2 " + command)
         print(command, reply, flush=True)
@@ -438,7 +438,7 @@ def exercise_work(active, port, key, writes):
                 send(bg, add, "stale_asset")
                 send(bg, query + " cue 1", tag="boot%20right", kind="sound")
                 send(bg, f"changes {p} {job['cursor']}", source="background", guid=clip,
-                     next=changed["cursor"], reset=0, kind="animation")
+                     next=changed["cursor"], reset=0, kind="animation", version=changed["version"])
                 send(active, f"workspace {scene}", workspace="animation", asset=other, world=0)
                 send(active, f"clip {scene}", clip=1, cues=2)
                 updated = send(bg, f"{query} set 1 {changed['version']} 1.25 effect dust%20right",
@@ -450,6 +450,33 @@ def exercise_work(active, port, key, writes):
                 restored = send(bg, f"{query} remove 1 {updated['version']}", cues=2, version=version)
                 send(bg, f"changes {p} {restored['cursor']}", guid="none", reset=0)
                 send(bg, f"changes {p} {int(restored['cursor'])+1}", reset=1)
+                # A settled OS notification for our own save must not duplicate
+                # the event. An external same-size edit must produce a new one.
+                time.sleep(.4)
+                cursor = restored["cursor"]
+                send(bg, f"changes {p} {cursor}", guid="none", reset=0)
+                path = content / "guest.anim"
+                original_bytes = path.read_bytes()
+                try:
+                    path.write_bytes(original_bytes.replace(b"dust", b"mist"))
+                    deadline = time.monotonic() + 4
+                    while True:
+                        time.sleep(.075)
+                        event = send(bg, f"changes {p} {cursor}")
+                        if event["guid"] != "none":
+                            break
+                        if time.monotonic() > deadline:
+                            raise ValueError("missed external clip change")
+                    if event["source"] != "watcher" or event["guid"] != clip:
+                        raise ValueError(f"wrong change {event}")
+                    send(bg, query, version=event["version"])
+                    send(active, f"workspace {scene}", asset=other)
+                    scene = send(active, f"openasset {scene} {clip}", asset=clip)["scene"]
+                    send(active, f"clip {scene} select 1", cues=2)
+                    send(active, f"clip {scene} cue 1", tag="mist")
+                finally:
+                    path.write_bytes(original_bytes)
+                scene = send(active, f"openasset {scene} {other}", asset=other)["scene"]
         send(bg, "work", mode="none", owner=0)
         send(active, f"workspace {scene} assets", workspace="assets")
     print("PASS concurrent work, conflict checks, asset invalidation and refresh")
@@ -481,6 +508,7 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
     cmd = [exe, "--project", root, "--editor-tcp", "0", "--editor-tcp-actions"]
     if work == "write":
+        env["TOURMALINE_EDITOR_WATCH"] = "1"
         cmd.append("--editor-tcp-project")
     if present:
         cmd.extend(["--present", present])
@@ -501,7 +529,7 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
             with Client(int(port[1]), timeout=30) as client:
                 client.authenticate(key)
                 if work:
-                    exercise_work(client, int(port[1]), key, work == "write")
+                    exercise_work(client, int(port[1]), key, work == "write", root / "content")
                 exercise(client, root / "content", knight, capture, round_trips, present)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")

@@ -124,6 +124,16 @@ void TestLive(const fs::path& root) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     Write(source, "{}");
     Check(Await(server, source, Route::GltfSource), "new source delivered as typed change");
+    const auto clip = root / "content" / "hero.anim";
+    const auto derived = root / "content" / "hero.anim.0.anim";
+    Check(Server::RouteChanges({{derived.generic_string(), Event::Modified}}).empty(),
+          "derived animation remains silent");
+    Write(clip.generic_string() + ".meta", "guid=cccccccccccccccccccccccccccccccc");
+    Write(clip, "clip");
+    Check(Await(server, clip, Route::AnimationSource), "standalone clip update delivered");
+    const auto graph = root / "content" / "idle.statemachine";
+    Write(graph, "statemachine 1");
+    Check(Await(server, graph, Route::GraphSource), "graph update delivered");
     server.Stop();
     Check(!server.Running(), "stop releases watcher");
     Check(server.Poll().changes.empty(), "stopped server is silent");
@@ -142,7 +152,8 @@ int main() {
     TestRouting(root);
     TestBindingTargets(root);
     TestRegistryView(root);
-    TestLive(root);
+    // Only directories inside the explicit project root should be filtered.
+    TestLive(root / "out" / "nested-project");
     fs::remove_all(root, ec);
     return failures ? 1 : 0;
 }

@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace editor {
@@ -89,6 +90,9 @@ class StateMachineGraphEditor {
     }
     [[nodiscard]] const std::string& Path() const {
         return m_path;
+    }
+    std::string_view SavedSource() const {
+        return m_original;
     }
     [[nodiscard]] const std::string& Error() const {
         return m_error;

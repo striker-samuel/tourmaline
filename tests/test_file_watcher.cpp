@@ -126,6 +126,16 @@ void TestPolicy() {
     // The generated header (no stable extension) rides the NAME rule.
     Check(pol.Ignored((tmp / "generated" / "GameProject" / "project.h").generic_string()),
           "policy.ignores-generated-header");
+    // A project may itself live below an ignored directory. Nested
+    // output folders and generated artifacts must remain invisible.
+    auto scoped = pol;
+    auto project = tmp / "out" / "playground";
+    scoped.filterRoot = project.generic_string();
+    Check(!scoped.Ignored((project / "content" / "hero.gltf").generic_string()) &&
+              scoped.Ignored((project / "out" / "hero.gltf").generic_string()) &&
+              scoped.Ignored((project / "content" / "hero.anim").generic_string()) &&
+              scoped.Ignored((tmp / "out" / "other" / "hero.gltf").generic_string()),
+          "policy.respects-directory-scope");
     // Atomic-save temps.
     Check(pol.Ignored((tmp / "scene.tour~tmp").generic_string()), "policy.ignores-save-temp");
 }

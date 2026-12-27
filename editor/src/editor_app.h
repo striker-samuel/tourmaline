@@ -2608,11 +2608,12 @@ class EditorApp : public tour::App {
     void SetTcpOwner(uint64_t owner);
     uint64_t m_projectGeneration{};
     AssetUpdates m_assetChanges;
-    std::string m_assetUpdateNotice;
+    std::string m_assetUpdateGuid;
     double m_assetNoticeUntil{};
     void NotifyAssetChanged(const std::string& path,
                             AssetUpdates::Kind kind,
-                            bool background = false);
+                            AssetUpdates::Source source,
+                            uint64_t version);
     tcp::Result TcpProject(const tcp::Action& a);
     tour::TerrainChannelView m_previewTerrainView = tour::TerrainChannelView::Material;
     // Valid only until the end of this frame on the editor thread.
@@ -2809,6 +2810,7 @@ class EditorApp : public tour::App {
     // .tourAnim documents may exceed the generic 64 KiB text-preview cap.
     std::optional<tour::AnimDoc> m_animationInspectDoc;
     std::string m_animationInspectError;
+    bool m_animationSourceChanged{};
     std::vector<std::string> m_animationInspectWarnings;
     int m_animationInspectClip = 0;
     int m_animationInspectTrack = 0;

@@ -96,10 +96,12 @@ struct FileInfo {
 // ---- the policy ---------------------------------------------------------
 
 bool FileWatcher::Policy::Ignored(const std::string& absPath) const {
-    const fs::path p(Norm(absPath));
-    // Directory components: an ignored dir NAME anywhere in the path
-    // prunes the whole subtree (regardless of physical location —
-    // "exclude generated outputs wherever they sit").
+    fs::path p(Norm(absPath));
+    if (!filterRoot.empty()) {
+        auto relative = p.lexically_relative(filterRoot);
+        if (!relative.empty() && *relative.begin() != "..")
+            p = std::move(relative);
+    }
     for (const auto& part : p.parent_path()) {
         const std::string comp = part.generic_string();
         for (const std::string& name : ignoredDirNames)
@@ -726,8 +728,9 @@ bool FileWatcher::AddDirectory(const std::string& dir, std::string& err) {
         {
             std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
             const uint64_t before = m_impl->rebuildGeneration;
-            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500),
-                                       [&] { return m_impl->rebuildGeneration != before; });
+            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500), [&] {
+                return m_impl->rebuildGeneration != before;
+            });
         }
 #else
         // ARM INLINE on the caller thread BEFORE the wake: the watch
@@ -765,8 +768,9 @@ bool FileWatcher::AddFile(const std::string& file, std::string& err) {
         {
             std::unique_lock<std::mutex> lock(m_impl->rebuildMtx);
             const uint64_t before = m_impl->rebuildGeneration;
-            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500),
-                                       [&] { return m_impl->rebuildGeneration != before; });
+            m_impl->rebuildCv.wait_for(lock, std::chrono::milliseconds(500), [&] {
+                return m_impl->rebuildGeneration != before;
+            });
         }
 #else
         // ARM INLINE (the AddDirectory add-race fix's twin): the

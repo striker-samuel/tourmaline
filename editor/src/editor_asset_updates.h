@@ -10,7 +10,7 @@ namespace editor {
 // Project-local, editor-thread invalidations. Identity stays in assets.db.
 // Slow readers must re-query the registry after a gap, never infer deletions.
 struct AssetChange {
-    uint64_t next{}, latest{};
+    uint64_t next{}, latest{}, version{};
     std::array<char, 33> guid{};
     const char* kind = "none";
     const char* source = "none";
@@ -19,19 +19,43 @@ struct AssetChange {
 class AssetUpdates {
   public:
     enum class Kind { Animation, Graph, Asset };
+    enum class Source { Editor, Background, Watcher };
+    // Opaque revision of the complete animation or graph source, including comments.
+    static uint64_t revision(std::string_view bytes) {
+        uint64_t version = 14695981039346656037ull;
+        for (unsigned char c : bytes)
+            version = (version ^ c) * 1099511628211ull;
+        return version;
+    }
     uint64_t cursor() const {
         return last;
     }
-    void publish(std::string_view guid, Kind kind, bool background) {
+    bool publish(std::string_view guid, Kind kind, Source source, uint64_t version = 0) {
         if (guid.size() != 32)
-            return;
+            return false;
+        // A self-save can return via the settled watcher much later. Compare
+        // only the latest revision of this GUID so undoing a change still emits.
+        if (source == Source::Watcher && version) {
+            for (size_t i = 0; i < changes.size() && i < last; ++i) {
+                const auto& prior = changes[(last - 1 - i) % changes.size()];
+                if (guid != prior.guid.data())
+                    continue;
+                if (prior.version == version)
+                    return false;
+                break;
+            }
+        }
         auto& event = changes[last % changes.size()];
         event.next = ++last;
         std::copy(guid.begin(), guid.end(), event.guid.begin());
         event.kind = kind == Kind::Animation ? "animation"
                      : kind == Kind::Graph   ? "graph"
                                              : "asset";
-        event.source = background ? "background" : "editor";
+        event.version = version;
+        event.source = source == Source::Background ? "background"
+                       : source == Source::Watcher  ? "watcher"
+                                                    : "editor";
+        return true;
     }
     AssetChange after(uint64_t cursor) const {
         AssetChange event;

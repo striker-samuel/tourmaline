@@ -74,6 +74,9 @@ class FileWatcher {
         std::vector<std::string> ignoredExtensions;
         // File NAME substrings never reported (atomic-save temps).
         std::vector<std::string> ignoredNameContains;
+        // Optional normalized absolute path. Directory exclusions apply
+        // below this root, so a parent named "out" cannot hide a project.
+        std::string filterRoot;
 
         // The canonical project policy (the checklist's exclusion
         // set): content sources + .meta + .tour/.tourrecipe + shader

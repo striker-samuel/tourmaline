@@ -1248,14 +1248,18 @@ void workSessions() {
     editor::AssetUpdates updates;
     using Kind = editor::AssetUpdates::Kind;
     assert(!updates.after(0).reset && !updates.after(0).guid[0]);
-    updates.publish(guid, Kind::Graph, false);
+    using Source = editor::AssetUpdates::Source;
+    updates.publish(guid, Kind::Graph, Source::Editor);
     for (int i = 1; i < 128; ++i)
-        updates.publish(guid, Kind::Animation, true);
+        updates.publish(guid, Kind::Animation, Source::Background);
     auto first = updates.after(0);
     assert(first.next == 1 && first.latest == 128 && std::string_view(first.kind) == "graph");
-    updates.publish(guid, Kind::Animation, true);
+    updates.publish(guid, Kind::Animation, Source::Background, 8);
     assert(updates.after(0).reset && updates.after(0).next == 129 && updates.after(130).reset);
     assert(updates.after(1).next == 2 && !updates.after(1).reset);
+    assert(!updates.publish(guid, Kind::Animation, Source::Watcher, 8) && updates.cursor() == 129);
+    assert(updates.publish(guid, Kind::Animation, Source::Watcher, 9) &&
+           updates.publish(guid, Kind::Animation, Source::Watcher, 8) && updates.cursor() == 131);
     assert(updates.after(128).next == 129 &&
            std::string_view(updates.after(128).source) == "background");
 }
