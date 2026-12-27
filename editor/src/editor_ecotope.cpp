@@ -247,9 +247,9 @@ struct RowBlend {
     }
 };
 
-// Bound scratch memory during long interpolated drags. This
-// is a batch size, never a limit on the number of dabs in a stroke.
-constexpr size_t batchSize = 16;
+// Keep the contact list on the stack. A stroke can span any number
+// of batches. The distance budget below bounds the row buffers too.
+constexpr size_t batchSize = 128;
 
 // Equal byte counts need not have the same packing (e.g. swapping
 // quarter-resolution density and full-resolution coverage). Include
@@ -843,8 +843,7 @@ void Document::finish() {
     pending.clear();
     // Budget either direction of a swap equally. Even one enormous
     // gesture must be undoable in full.
-    while (past.size() > 1 &&
-           (past.size() > History::maxGestures || pastBytes > History::budget)) {
+    while (past.size() > 1 && (past.size() > History::maxGestures || pastBytes > History::budget)) {
         pastBytes -= past.front().bytes;
         past.pop_front();
     }
@@ -899,6 +898,10 @@ void Document::strokePath(std::span<const glm::vec2> points,
                        program.evaluation == tour::brush::Evaluation::Parallel;
     Brush oriented = b;
     std::array<glm::vec2, batchSize> contacts;
+    // Dense paths reuse most of the same rows. Coalesce them, but
+    // limit the swept distance to four mask tiles per batch so sparse
+    // drags cannot allocate a world-sized scratch rectangle.
+    const size_t limit = std::min(batchSize, 1 + size_t(4.f * side * pitch() / step));
     size_t n = 0;
     auto flush = [&] {
         if (n)
@@ -911,7 +914,7 @@ void Document::strokePath(std::span<const glm::vec2> points,
             return;
         }
         contacts[n++] = center;
-        if (n == contacts.size())
+        if (n == limit)
             flush();
     };
     for (const auto p : points) {

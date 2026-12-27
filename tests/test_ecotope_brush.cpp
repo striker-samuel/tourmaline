@@ -954,7 +954,7 @@ void wideBrush(const fs::path& dir) {
 
     // A reference with a permissive height filter evaluates one dab at a
     // time. Check every source pixel, paint tuple, packed tile and revision
-    // across a diagonal drag that spans several batches, then reverse.
+    // across a diagonal drag, then reverse.
     auto sweep = [&](Brush tip) {
         auto single = tip;
         single.filterHeight = true;
@@ -1030,6 +1030,12 @@ void wideBrush(const fs::path& dir) {
     mixed.spacing = .1f;
     sweep(mixed);
     trail(mixed);
+    // More than 500 overlapping contacts in one event. Exercise both the
+    // stack limit and a reversal without dropping coverage or history.
+    auto dense = mixed;
+    dense.radius = 24.f;
+    dense.spacing = .05f;
+    sweep(dense);
     for (auto profile : {tour::brush::Profile::Bell,
                          tour::brush::Profile::Linear,
                          tour::brush::Profile::Plateau,
