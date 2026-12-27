@@ -6,15 +6,39 @@
 #include <span>
 
 namespace editor {
+bool EditorApp::AcceptLiveInput(const tour::Event& e) {
+    if (!m_tcpOwner)
+        return true;
+    if (e.type == tour::EventType::KeyDown && e.key == tour::Key::Escape && !e.repeat)
+        m_tcpInterrupt = true;
+    return false;
+}
+
+void EditorApp::SetTcpOwner(uint64_t owner) {
+    if (m_tcpOwner == owner)
+        return;
+    m_tcpOwner = owner;
+    m_tcpInterrupt = false;
+    m_brushPath.count = 0;
+    if (ImGui::GetCurrentContext()) {
+        auto& io = ImGui::GetIO();
+        io.ClearEventsQueue();
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+        io.SetAppAcceptingEvents(owner == 0);
+    }
+}
+
 void EditorApp::PumpTcp() {
     if (m_tcp.failed()) {
+        SetTcpOwner(0);
         m_tcp.stop();
         m_tcpConfig.port.reset();
         Log("Editor TCP worker stopped unexpectedly.");
         return;
     }
     std::optional<tcp::Result> result;
-    if (const auto action = m_tcp.take()) {
+    if (const auto action = m_tcp.take(m_tcpInterrupt)) {
         // Only the disposable replay has a TCP phase after pointer input.
         // In Mailbox a client can spend many frames checking a single PNG.
         // Keep some frames in reserve for the next authenticated request,
@@ -31,13 +55,14 @@ void EditorApp::PumpTcp() {
             brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);
         } catch (const std::exception& e) {
-            if (m_interaction)
+            if (action->mode != tcp::WorkMode::Background && m_interaction)
                 CancelGesture();
             Log(std::string("Editor TCP action failed: ") + e.what());
             result = tcp::Result{"action_failed"};
         }
     }
     m_tcp.publish({m_tourDirty, m_selection.size()}, result);
+    SetTcpOwner(m_tcp.owner());
 }
 
 // One complete transaction per request. Never leave a mouse button or
@@ -129,6 +154,26 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     using tcp::Verb;
     if (m_replayingTour || m_replay.cycles)
         return {"not_ready"};
+    const auto work = [&](tcp::WorkMode mode) {
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        result.data = tcp::WorkInfo{mode, a.session, m_projectGeneration, m_assetChanges.cursor()};
+        return result;
+    };
+    if (a.verb == Verb::End)
+        return work(tcp::WorkMode::None);
+    if (a.mode == tcp::WorkMode::Background && a.verb != Verb::State) {
+        if (a.verb == Verb::Start) {
+            if (a.scene != m_tcpScene)
+                return {"stale_scene"};
+            if (!m_assetDb.IsOpen())
+                return {"registry_unavailable"};
+            return work(a.mode);
+        }
+        if (a.project != m_projectGeneration || a.scene != a.project)
+            return {"stale_project"};
+        return TcpProject(a);
+    }
     if (a.verb != Verb::State) {
         if (a.scene != m_tcpScene)
             return {"stale_scene"};
@@ -142,6 +187,20 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
               ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))
             return {"busy"};
     }
+    if (a.verb == Verb::Start) {
+        if (m_showExitPrompt || !m_pendingDropFiles.empty() || m_input.pen().down ||
+            TaskWindowBlocking())
+            return {"busy"};
+        for (int i = 0; i < tour::Input::KeyCount; ++i)
+            if (m_input.isKeyHeld(i))
+                return {"busy"};
+        for (int i = 0; i < tour::Input::MouseButtonCount; ++i)
+            if (m_input.isMouseButtonHeld(i))
+                return {"busy"};
+        return work(a.mode);
+    }
+    if (a.verb == Verb::Changes)
+        return TcpProject(a);
     // Project operations and window pacing are available without a world.
     if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing)
         return TcpInspect(a);

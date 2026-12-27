@@ -1190,6 +1190,76 @@ void actions() {
     reader.join();
 }
 
+void workSessions() {
+    Bridge b;
+    auto acquire = [&](uint64_t who, Time now, bool busy = false) {
+        Action job;
+        job.verb = Verb::Start;
+        job.mode = WorkMode::Active;
+        job.session = who;
+        auto id = b.submit(job, now);
+        assert(id && b.take(now));
+        b.publish({}, busy ? Result{"busy"} : Result{}, now);
+        assert(b.receive(id, now));
+        assert(b.owner() == (busy ? 0 : who));
+    };
+    acquire(1, start, true);
+    acquire(2, start);
+    Action held;
+    held.mode = WorkMode::Active;
+    held.session = 2;
+    held.verb = Verb::Clear;
+    auto id = b.submit(held, start + 14s);
+    assert(!b.take(start + 15s) && !b.owner());
+    assert(std::string_view(b.receive(id, start + 15s)->error) == "work_lost");
+    acquire(2, start + 16s);
+    id = b.submit(held, start + 17s);
+    assert(b.take(start + 17s));
+    b.disconnect(2, id);
+    b.publish({}, Result{}, start + 18s);
+    assert(!b.owner());
+    acquire(3, start + 19s);
+    b.disconnect(2, 0);
+    assert(b.owner() == 3);
+    b.disconnect(3, 0);
+    assert(!b.owner());
+
+    bool auth = true;
+    auto parse = [&](std::string_view s) { return decode(s, {}, start, key, auth).action; };
+    const auto guid = std::string(32, 'a');
+    const auto anim = "v2 anim 1 " + guid + " 0 ";
+    auto add = parse(anim + "add 123 0.75 effect ice%20step");
+    assert(add && add->edit == CueEdit::Add && add->version == 123 &&
+           std::string_view(add->tag.data()) == "ice step");
+    for (auto invalid :
+         {"cue -1", "set 0 1 nan sound whoosh", "add 1 1 sound %00", "remove -2 1", "remove 0"})
+        assert(!parse(anim + invalid));
+    assert(!parse("v2 start 3 preview") && !parse("v2 end 2") && !parse("v2 changes 1 -2"));
+    Client bg;
+    bg.mode = WorkMode::Background;
+    bg.session = 5;
+    bg.project = 1;
+    assert(!bg.prepare(*add, 3) && add->session == 5 && add->project == 1);
+    for (auto cmd :
+         {"v2 select 1 2", "v2 workspace 1 graph", "v2 undo 1", "v2 clear 1", "v2 clip 1"}) {
+        auto a = parse(cmd);
+        assert(a && std::string_view(bg.prepare(*a, 3)) == "background_only");
+    }
+    editor::AssetUpdates updates;
+    using Kind = editor::AssetUpdates::Kind;
+    assert(!updates.after(0).reset && !updates.after(0).guid[0]);
+    updates.publish(guid, Kind::Graph, false);
+    for (int i = 1; i < 128; ++i)
+        updates.publish(guid, Kind::Animation, true);
+    auto first = updates.after(0);
+    assert(first.next == 1 && first.latest == 128 && std::string_view(first.kind) == "graph");
+    updates.publish(guid, Kind::Animation, true);
+    assert(updates.after(0).reset && updates.after(0).next == 129 && updates.after(130).reset);
+    assert(updates.after(1).next == 2 && !updates.after(1).reset);
+    assert(updates.after(128).next == 129 &&
+           std::string_view(updates.after(128).source) == "background");
+}
+
 void lifetime() {
     Config config;
     assert(config.parsePort("0"));
@@ -1233,10 +1303,17 @@ int main(int argc, char** argv) {
         while (std::getline(std::cin, line) && line != "stop") {
             if (line == "publish")
                 server.publish({true, 2});
-            if (line == "step") {
-                if (auto action = server.take())
-                    server.publish({false, 1},
-                                   Result{.scene = 7, .primary = action->node, .selected = 1});
+            if (line == "step" || line == "interrupt") {
+                if (auto action = server.take(line == "interrupt")) {
+                    Result result{.scene = 7, .primary = action->node, .selected = 1};
+                    if (action->verb == Verb::Start || action->verb == Verb::End)
+                        result.data =
+                            WorkInfo{action->verb == Verb::Start ? action->mode : WorkMode::None,
+                                     action->session,
+                                     2,
+                                     0};
+                    server.publish({false, 1}, result);
+                }
             }
             std::cout << "ok" << std::endl;
         }
@@ -1250,6 +1327,7 @@ int main(int argc, char** argv) {
     pixels();
     framing();
     actions();
+    workSessions();
     lifetime();
     std::cout << "PASS TCP codec, framing, sample coherence, actions, lifecycle\n";
 }

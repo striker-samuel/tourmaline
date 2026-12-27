@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Query or control a running, explicitly enabled Tourmaline Editor over loopback."""
 import argparse
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -34,6 +35,8 @@ class Client:
 
     def request(self, line):
         limit = MAX_BRUSH_LINE if line.startswith(("v2 paint ", "v2 stroke ")) else 128
+        if line.startswith("v2 anim "):
+            limit = 896
         if line.startswith("v2 brush ") and " preset " in line:
             limit = 448
         if line.startswith("v2 asset ") and " text " in line:
@@ -49,11 +52,64 @@ class Client:
             raise OSError("unexpected editor reply")
         return reply
 
+    @contextmanager
+    def work(self, scene, mode="active"):
+        """Reserve live input or use the project only. Successful edits persist on error."""
+        if mode not in ("active", "background") or not 0 < int(scene) < 2**64:
+            raise ValueError("invalid work mode or scene")
+        reply = self.request(f"v2 start {int(scene)} {mode}")
+        if not reply.startswith("v2 ok "):
+            raise ValueError(reply)
+        try:
+            job = dict(item.split("=", 1) for item in reply.split()[2:])
+            if job.get("mode") != mode or job.get("scene") != str(scene):
+                raise ValueError("unexpected work session")
+            yield job
+        except BaseException:
+            try:
+                self._end()
+            except (OSError, ValueError):
+                pass  # Preserve the original failure.
+            raise
+        else:
+            self._end()
+
+    def _end(self):
+        try:
+            reply = self.request("v2 end")
+            if not reply.startswith("v2 ok ") or "mode=none" not in reply.split():
+                raise ValueError(reply)
+        except BaseException:
+            # Drop the connection if delivery or ownership is uncertain.
+            self.__exit__()
+            raise
+
     def authenticate(self, token):
         if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
             raise ValueError("set TOURMALINE_EDITOR_TCP_TOKEN to the session key")
         if self.request("v2 auth " + token) != "v2 ok authenticated":
             raise PermissionError("actions disabled or authentication failed")
+
+
+def block(client, scene, mode, lines):
+    """Run v2 command bodies sequentially. Abort and release at the first error."""
+    with client.work(scene, mode) as job:
+        for line in lines:
+            command = line.strip()
+            if not command or command.startswith("#"):
+                continue
+            verb = command.split()[0]
+            if verb in ("auth", "start", "end", "v1", "v2"):
+                raise ValueError("expected a command body without auth or block framing")
+            command = command.replace("{scene}", job["scene"]).replace("{project}", job["project"])
+            reply = client.request("v2 " + command)
+            print(reply, flush=True)
+            if not reply.startswith("v2 ok "):
+                return 1
+            if mode == "active":
+                job.update(field.split("=", 1) for field in reply.split()[2:]
+                           if field.startswith("scene="))
+    return 0
 
 
 def asset_search(scene, cursor, term):
@@ -251,8 +307,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", type=int)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("ping", "status", "state"):
+    for name in ("ping", "status", "state", "work"):
         sub.add_parser(name)
+    batch = sub.add_parser("block", help="read v2 command bodies from stdin in one session")
+    batch.add_argument("scene", type=int)
+    batch.add_argument("--mode", choices=("active", "background"), default="active")
     nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "ground", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
@@ -641,6 +700,8 @@ def main():
                 reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
             else:
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                if args.command == "block":
+                    return block(client, args.scene, args.mode, sys.stdin)
                 if args.command == "screen" and (args.region or args.pixels):
                     report = inspect_screen(client, args.scene, args.mode, args.pixels)
                     print(json.dumps(report, indent=2))
@@ -655,7 +716,7 @@ def main():
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]
-                if args.command != "state":
+                if args.command not in ("state", "work"):
                     fields.append(str(args.scene))
                 if hasattr(args, "node"):
                     fields.append(str(args.node))

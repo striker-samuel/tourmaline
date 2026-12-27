@@ -71,8 +71,7 @@ struct Peer {
     void close(Bridge& bridge) {
         if (socket == invalid)
             return;
-        if (io.ticket)
-            bridge.cancel(io.ticket);
+        bridge.disconnect(io.session, io.ticket);
         closeSocket(socket);
         socket = invalid;
         io = {};
@@ -87,6 +86,7 @@ struct Endpoint::Server {
     Socket listener = invalid;
     std::array<Peer, 4> peers{};
     uint16_t port = 0;
+    uint64_t nextSession = 0;
     std::thread worker;
 #ifdef _WIN32
     bool winsock = false;
@@ -193,6 +193,7 @@ struct Endpoint::Server {
                 continue;
             }
             slot->socket = s;
+            slot->io.session = ++nextSession;
             slot->io.activity = Clock::now();
         }
     }
@@ -289,10 +290,13 @@ bool Endpoint::failed() const {
 uint16_t Endpoint::port() const {
     return server ? server->port : 0;
 }
-std::optional<Action> Endpoint::take() {
+uint64_t Endpoint::owner() const {
+    return server ? server->bridge.owner() : 0;
+}
+std::optional<Action> Endpoint::take(bool interrupt) {
     if (!server || server->token.empty())
         return {};
-    return server->bridge.take(Clock::now());
+    return server->bridge.take(Clock::now(), interrupt);
 }
 void Endpoint::publish(Status status, std::optional<Result> result) {
     if (server)

@@ -53,11 +53,12 @@ inline bool ReadCueSource(const std::filesystem::path& path, std::string& source
 inline std::string SaveClipCues(const std::filesystem::path& path,
                                 const std::string& original,
                                 size_t index,
-                                const std::vector<tour::AnimationCue>& cues) {
+                                const std::vector<tour::AnimationCue>& cues,
+                                std::string* saved = nullptr) {
     std::string current;
     if (!ReadCueSource(path, current) || current != original)
         return "Animation changed on disk. Reload before editing.";
-    const auto replacement = ReplaceClipCues(original, index, cues);
+    auto replacement = ReplaceClipCues(original, index, cues);
     auto temp = path;
     temp += ".cues.tmp";
     std::error_code ec;
@@ -69,9 +70,16 @@ inline std::string SaveClipCues(const std::filesystem::path& path,
     out << replacement;
     out.close();
     if (out) {
+        if (!ReadCueSource(path, current) || current != original) {
+            std::filesystem::remove(temp, ec);
+            return "Animation changed on disk. Reload before editing.";
+        }
         std::filesystem::rename(temp, path, ec);
-        if (!ec)
+        if (!ec) {
+            if (saved)
+                *saved = std::move(replacement);
             return {};
+        }
     }
     std::filesystem::remove(temp, ec);
     return "Could not replace the animation file.";

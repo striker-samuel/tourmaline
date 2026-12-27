@@ -268,6 +268,7 @@ void EditorApp::DrawAssetGenericPage() {
                 draft.error =
                     SaveClipCues(path, m_animationSourceText, size_t(m_animationInspectClip), cues);
                 if (draft.error.empty()) {
+                    NotifyAssetChanged(m_assetsSel, AssetUpdates::Kind::Animation);
                     ++m_tcpScene; // Saving can reorder the cue indices used by queued requests.
                     m_animationInspectDoc.reset();
                     m_assetGenericPreview = ReadBrowserFilePreview(path);

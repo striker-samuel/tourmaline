@@ -207,6 +207,9 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_prefabRequestClose = bool(m_prefab.world);
     m_showPrefabWindow = false;
     ++m_tcpScene;
+    ++m_projectGeneration;
+    m_assetUpdateNotice.clear();
+    m_assetChanges = {};
     m_assetsSel.clear();
     m_assetsAnchor.clear();
     m_assetsSelSet.clear();
@@ -224,8 +227,10 @@ bool EditorApp::OpenProject(const std::string& dir) {
                   : UniqueAssetCreatePath(dir, "New State Graph", ".statemachine").generic_string();
     };
     m_stateGraph.published = [this](const std::string& path) {
-        if (!ProjectRelativePath(path).empty())
+        if (!ProjectRelativePath(path).empty()) {
             AdoptProjectAsset(path, "statemachine");
+            NotifyAssetChanged(path, AssetUpdates::Kind::Graph);
+        }
     };
     m_projectRoot = root;
     m_projectName = ReadProjectName(root);

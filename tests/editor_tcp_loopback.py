@@ -70,6 +70,32 @@ def exercise(server, stack):
     assert stream.readline().startswith(b"v2 ok scene=7 selected_nodes=1 primary=11 ")
     assert stream.readline() == b"v1 ok pong\n"
 
+    def action(conn, source, request):
+        conn.sendall(b"v2 " + request + b"\n")
+        for _ in range(60):
+            command("step")
+            if select.select([conn], [], [], 0.02)[0]:
+                return source.readline()
+        raise AssertionError(request)
+
+    assert b"mode=active" in action(sock, stream, b"start 7")
+    assert action(other, reader, b"clear 7") == b"v2 error locked\n"
+    assert action(other, reader, b"end") == b"v2 error no_work\n"
+    assert action(sock, stream, b"start 7") == b"v2 error already_started\n"
+    assert b"mode=background" in action(other, reader, b"start 7 background")
+    assert action(other, reader, b"clear 7") == b"v2 error background_only\n"
+    assert b"scene=7" in action(other, reader, b"asset 2 0 *")
+    assert b"mode=none" in action(other, reader, b"end")
+    assert b"mode=none" in action(sock, stream, b"end")
+    assert b"mode=active" in action(other, reader, b"start 7 active")
+    other.sendall(b"v2 clear 7\n")
+    time.sleep(.04)
+    command("interrupt")
+    assert reader.readline() == b"v2 error work_lost\n"
+    assert action(other, reader, b"clear 7") == b"v2 error work_lost\n"
+    assert b"mode=active" in action(sock, stream, b"start 7")
+    assert b"mode=none" in action(sock, stream, b"end")
+
     partial, _ = peer()
     partial.sendall(b"v1 pi")
     slow, lines = peer()

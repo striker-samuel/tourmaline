@@ -373,8 +373,9 @@ void PrintUsage(const char* prog) {
         << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
            " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]"
            " [--present fifo|mailbox|immediate|relaxed] [--max-fps N]"
-           " [--editor-tcp PORT [--editor-tcp-actions]]\n"
+           " [--editor-tcp PORT [--editor-tcp-actions [--editor-tcp-project]]]\n"
         << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
+        << "  --editor-tcp-project also permits registered clip cue writes in background blocks.\n"
         << "  --editor-tcp-actions requires TOURMALINE_EDITOR_TCP_TOKEN (64 lowercase hex "
            "digits).\n"
         << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
@@ -499,6 +500,8 @@ int main(int argc, const char* argv[]) {
             }
         } else if (std::strcmp(a, "--editor-tcp-actions") == 0 && !tcpActions) {
             tcpActions = true;
+        } else if (std::strcmp(a, "--editor-tcp-project") == 0 && !tcp.projectWrites) {
+            tcp.projectWrites = true;
         } else if (std::strcmp(a, "--unlit") == 0) {
             unlit = true;
             matCap.reset();
@@ -561,6 +564,10 @@ int main(int argc, const char* argv[]) {
     // never picks a project itself — the launcher (EditorLauncher.exe)
     // owns selection (recents + New/Browse) and spawns this exe with
     // --project. The old in-editor blocking modal is gone with the flow.
+    if (tcp.projectWrites && !tcpActions) {
+        PrintUsage(argv[0]);
+        return EXIT_FAILURE;
+    }
     if (tcpActions) {
         const auto* key = std::getenv("TOURMALINE_EDITOR_TCP_TOKEN");
         if (!key || !tcp.setToken(key)) {

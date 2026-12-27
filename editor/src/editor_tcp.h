@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_asset_updates.h"
 #include "editor_ground.h"
 #include "editor_workspace.h"
 #include <array>
@@ -18,6 +19,7 @@ using Clock = std::chrono::steady_clock;
 using Time = Clock::time_point;
 struct Config {
     std::optional<uint16_t> port;
+    bool projectWrites = false;
     std::string token; // empty is read-only, never log or persist
     bool parsePort(std::string_view value);
     bool setToken(std::string_view value);
@@ -28,8 +30,15 @@ struct Status {
     size_t selected = 0;
 };
 
+enum class WorkMode { None, Active, Background };
+enum class CueEdit { Inspect, Read, Add, Set, Remove };
 enum class Verb {
     State,
+    Start,
+    End,
+    Work,
+    Changes,
+    AnimationAsset,
     Select,
     SelectWorld,
     Toggle,
@@ -262,6 +271,14 @@ struct Action {
     unsigned tipIndex{};
     std::array<char, 128> presetName{};
 
+    // The transport supplies the session identity, never the wire.
+    WorkMode mode = WorkMode::None;
+    uint64_t session{}, project{};
+    CueEdit edit{};
+    uint64_t version{};
+    uint32_t take{};
+    bool sound{};
+    std::array<char, 256> tag{};
     std::array<char, 16> traceVerb{}; // Validated command name only, no arguments.
 
     int sculptOperation(int current) const {
@@ -584,6 +601,16 @@ struct AssetInfo {
     bool truncated = false;
 };
 
+struct WorkInfo {
+    WorkMode mode{};
+    uint64_t session{}, project{}, cursor{};
+};
+using ChangeInfo = AssetChange;
+struct AnimationAssetInfo {
+    uint64_t version{}, cursor{};
+    size_t cues{}, takes{};
+    double duration{}, fps{};
+};
 struct Result {
     const char* error = nullptr; // static protocol codes only
     uint64_t scene = 0;
@@ -643,6 +670,9 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 WorkInfo,
+                 ChangeInfo,
+                 AnimationAssetInfo,
                  AssetInfo>
         data{};
     std::optional<size_t> changed{};
@@ -660,7 +690,8 @@ class Endpoint {
     uint16_t port() const;
     void stop();
     bool failed() const;
-    std::optional<Action> take();
+    std::optional<Action> take(bool interrupt = false);
+    uint64_t owner() const;
     void publish(Status status, std::optional<Result> result = {});
 
   private:

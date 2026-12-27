@@ -1109,6 +1109,21 @@ void EditorApp::DrawAssetWorkspace() {
 }
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
+    if (m_tcpOwner) {
+        const auto* vp = ImGui::GetMainViewport();
+        auto* dl = ImGui::GetForegroundDrawList();
+        char message[128];
+        std::snprintf(message,
+                      sizeof(message),
+                      "TCP session %llu controls the editor    Esc to take control",
+                      static_cast<unsigned long long>(m_tcpOwner));
+        const auto size = ImGui::CalcTextSize(message);
+        const ImVec2 p(vp->Pos.x + std::max(10.f, (vp->Size.x - size.x) * .5f),
+                       vp->Pos.y + vp->Size.y - size.y - 14);
+        dl->AddRectFilled(
+            {p.x - 8, p.y - 5}, {p.x + size.x + 8, p.y + size.y + 5}, IM_COL32(23, 37, 48, 248), 5);
+        dl->AddText(p, IM_COL32(255, 209, 111, 255), message);
+    }
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty
     // font atlas upload. Pack the printable Latin label set together when the

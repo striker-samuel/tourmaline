@@ -390,6 +390,11 @@ class App {
     // events — e.g. the editor's OS drag-and-drop (tour::EventType::FileDrop)
     // — override this instead of duplicating the pump. Default: no-op.
     virtual void OnInputEvent(const tour::Event&) {}
+    // A host can reserve local interaction while still servicing resize,
+    // close and rendering. Leave deterministic tape playback unchanged.
+    virtual bool AcceptLiveInput(const tour::Event&) {
+        return true;
+    }
 #pragma endregion
 };
 

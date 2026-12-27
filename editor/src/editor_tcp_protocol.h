@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "editor_tcp.h"
+#include <atomic>
 #include <mutex>
 
 namespace editor::tcp {
@@ -30,14 +31,20 @@ class Bridge {
     void publish(Status status, std::optional<Result> result, Time now);
     uint64_t submit(const Action& action, Time now);
     void cancel(uint64_t id);
-    std::optional<Action> take(Time now);
+    std::optional<Action> take(Time now, bool interrupt = false);
+    uint64_t owner() const {
+        return active.load();
+    }
+    void disconnect(uint64_t session, uint64_t id);
     std::optional<Result> receive(uint64_t id, Time now);
 
   private:
     std::mutex mutex;
     Sample sample{};
     uint64_t next = 0, ticket = 0, executing = 0;
-    Time deadline{};
+    Time deadline{}, idleUntil{};
+    std::atomic<uint64_t> active{};
+    static constexpr auto workIdle = std::chrono::seconds(15);
     Action pending{};
     std::optional<Result> reply, completed;
 };
@@ -49,6 +56,9 @@ struct Client {
     std::array<char, 4096> output{};
     size_t used = 0, offset = 0, end = 0;
     bool authorized = false;
+    uint64_t session{}, project{};
+    WorkMode mode{};
+    const char* prepare(Action& a, uint64_t owner) const;
     uint64_t ticket = 0;
     Time activity{}, progress{};
     std::optional<Time> partial, paused;

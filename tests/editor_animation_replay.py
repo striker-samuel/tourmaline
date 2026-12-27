@@ -393,10 +393,77 @@ def check_pixels(capture):
         raise ValueError("repeat seek or state graph does not reproduce the rendered pose")
 
 
-def run(exe, output, knight_dir=None, round_trips=0, present=None):
+def exercise_work(active, port, key, writes):
+    def send(client, command, error=None, **expected):
+        reply = client.request("v2 " + command)
+        print(command, reply, flush=True)
+        if error:
+            if reply != "v2 error " + error:
+                raise ValueError(f"expected {error}, got {reply}")
+            return
+        if not reply.startswith("v2 ok "):
+            raise ValueError(reply)
+        data = dict(item.split("=", 1) for item in reply.split()[2:])
+        if not all(data.get(k) == str(v) for k, v in expected.items()):
+            raise ValueError(f"expected {expected}, got {data}")
+        return data
+
+    clip = "e" * 32
+    other = "a" * 32
+    scene = send(active, "state")["scene"]
+    with Client(port) as bg:
+        bg.authenticate(key)
+        with active.work(scene) as owner:
+            send(bg, f"workspace {scene}", "locked")
+            send(bg, "work", owner=owner["session"], mode="none")
+            with bg.work(scene, "background") as job:
+                p = job["project"]
+                send(bg, f"openasset {scene} {clip}", "background_only")
+                send(bg, f"resolve {p} {clip}", guid=clip, kind="anim")
+                send(bg, f"resolve {p} " + "b" * 32, kind="statemachine")
+                send(bg, f"resolve {int(p)+1} {clip}", "stale_project")
+                query = f"anim {p} {clip} 1"
+                original = send(bg, query, cues=2, takes=2)
+                version = original["version"]
+                add = f"{query} add {version} 1 sound boot%20right"
+                if not writes:
+                    send(bg, add, "project_read_only")
+                    send(bg, query, version=version)
+                    return
+                scene = send(active, f"openasset {scene} {clip}", asset=clip)["scene"]
+                send(bg, add, "asset_busy")
+                scene = send(active, f"openasset {scene} {other}", asset=other)["scene"]
+                send(active, f"clip {scene} select 1", cues=2)
+                changed = send(bg, add, cues=3)
+                send(bg, add, "stale_asset")
+                send(bg, query + " cue 1", tag="boot%20right", kind="sound")
+                send(bg, f"changes {p} {job['cursor']}", source="background", guid=clip,
+                     next=changed["cursor"], reset=0, kind="animation")
+                send(active, f"workspace {scene}", workspace="animation", asset=other, world=0)
+                send(active, f"clip {scene}", clip=1, cues=2)
+                updated = send(bg, f"{query} set 1 {changed['version']} 1.25 effect dust%20right",
+                               cues=3)
+                scene = send(active, f"openasset {scene} {clip}", asset=clip)["scene"]
+                send(active, f"clip {scene} select 1", cues=3)
+                send(active, f"clip {scene} cue 1", tag="dust%20right", kind="effect", time="1.25")
+                scene = send(active, f"openasset {scene} {other}", asset=other)["scene"]
+                restored = send(bg, f"{query} remove 1 {updated['version']}", cues=2, version=version)
+                send(bg, f"changes {p} {restored['cursor']}", guid="none", reset=0)
+                send(bg, f"changes {p} {int(restored['cursor'])+1}", reset=1)
+        send(bg, "work", mode="none", owner=0)
+        send(active, f"workspace {scene} assets", workspace="assets")
+    print("PASS concurrent work, conflict checks, asset invalidation and refresh")
+
+
+def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
     output.mkdir(parents=True, exist_ok=False)
     root = output / "project"
     fixture(root)
+    if work:
+        guest = root / "content/guest.anim"
+        guest.write_bytes(guest.with_name("hero.anim").read_text(encoding="utf-8").encode("utf-8"))
+        guest.with_suffix(".anim.meta").write_text(
+            "guid=" + "e" * 32 + "\nimporter=anim\nversion=1\n", encoding="utf-8")
     knight = knight_fixture(root, knight_dir) if knight_dir else None
     originals = {path: path.read_bytes() for path in (root / "content").iterdir()
                  if path.suffix in (".anim", ".statemachine", ".tour")}
@@ -413,6 +480,8 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None):
         capture.mkdir()
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
     cmd = [exe, "--project", root, "--editor-tcp", "0", "--editor-tcp-actions"]
+    if work == "write":
+        cmd.append("--editor-tcp-project")
     if present:
         cmd.extend(["--present", present])
     log = output / "editor.log"
@@ -431,6 +500,8 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None):
                 raise RuntimeError(f"No listener, check {log}")
             with Client(int(port[1]), timeout=30) as client:
                 client.authenticate(key)
+                if work:
+                    exercise_work(client, int(port[1]), key, work == "write")
                 exercise(client, root / "content", knight, capture, round_trips, present)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")
@@ -454,7 +525,8 @@ if __name__ == "__main__":
                         help="alternate the Knight and a sparse take, reporting TCP request latency")
     parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
                         help="request a presentation mode and report the active mode on startup")
+    parser.add_argument("--work", choices=("read", "write"), help="test concurrent work on a disposable clip")
     args = parser.parse_args()
     if args.round_trips < 0 or (args.round_trips and not args.knight):
         parser.error("--round-trips needs --knight and a nonnegative count")
-    run(args.editor.resolve(), args.output.resolve(), args.knight, args.round_trips, args.present)
+    run(args.editor.resolve(), args.output.resolve(), args.knight, args.round_trips, args.present, args.work)

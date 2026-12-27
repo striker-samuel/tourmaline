@@ -261,6 +261,10 @@ Request control(Text rest, Text token, bool& authorized) {
         rest.remove_prefix(sep + 1);
     }
     Action a;
+    if (n == 1 && (args[0] == "work" || args[0] == "end")) {
+        a.verb = args[0] == "work" ? Verb::Work : Verb::End;
+        return {{}, a};
+    }
     if (args[0] == "state" && n == 1)
         return {{}, a};
     if (n < 2 || !number(args[1], a.scene) || !a.scene)
@@ -277,7 +281,33 @@ Request control(Text rest, Text token, bool& authorized) {
         return true;
     };
     const auto cmd = args[0];
-    if (n == 3 && cmd == "select" && args[2] == "world") {
+    if (cmd == "start" &&
+        (n == 2 || (n == 3 && (args[2] == "active" || args[2] == "background")))) {
+        a.verb = Verb::Start;
+        a.mode = n == 3 && args[2] == "background" ? WorkMode::Background : WorkMode::Active;
+    } else if (cmd == "changes" && n == 3 && number(args[2], a.version)) {
+        a.verb = Verb::Changes;
+    } else if (cmd == "anim" && n >= 4 && projectGuid(args[2]) && number(args[3], a.take)) {
+        a.verb = Verb::AnimationAsset;
+        std::copy(args[2].begin(), args[2].end(), a.motionGuid.begin());
+        if (n == 4)
+            return {{}, a};
+        auto row = [&] { return number(args[5], a.cursor) && a.cursor >= 0; };
+        if (n == 6 && args[4] == "cue" && row()) {
+            a.edit = CueEdit::Read;
+        } else if (n == 7 && args[4] == "remove" && row() && number(args[6], a.version)) {
+            a.edit = CueEdit::Remove;
+        } else if ((n == 9 && args[4] == "add") || (n == 10 && args[4] == "set" && row())) {
+            a.edit = n == 9 ? CueEdit::Add : CueEdit::Set;
+            if (!number(args[n - 4], a.version) || !number(args[n - 3], a.animationValue) ||
+                !std::isfinite(a.animationValue) || a.animationValue < 0 ||
+                (args[n - 2] != "sound" && args[n - 2] != "effect") ||
+                !decodeLabel(args[n - 1], a.tag))
+                return {bad, {}};
+            a.sound = args[n - 2] == "sound";
+        } else
+            return {bad, {}};
+    } else if (n == 3 && cmd == "select" && args[2] == "world") {
         a.verb = Verb::SelectWorld;
     } else if (n == 3 && (cmd == "select" || cmd == "toggle" || cmd == "range" || cmd == "node" ||
                           cmd == "textures" || cmd == "transform" || cmd == "matrix")) {
@@ -834,6 +864,22 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
+    if (auto* w = std::get_if<WorkInfo>(&r.data)) {
+        const auto mode = w->mode == WorkMode::Active       ? "active"
+                          : w->mode == WorkMode::Background ? "background"
+                                                            : "none";
+        return prefix + " mode=" + mode + " session=" + decimal(w->session) +
+               " project=" + decimal(w->project) + " cursor=" + decimal(w->cursor) + "\n";
+    }
+    if (auto* c = std::get_if<ChangeInfo>(&r.data))
+        return prefix + " next=" + decimal(c->next) + " latest=" + decimal(c->latest) +
+               " reset=" + std::to_string(c->reset) +
+               " guid=" + (c->guid[0] ? c->guid.data() : "none") + " kind=" + c->kind +
+               " source=" + c->source + "\n";
+    if (auto* a = std::get_if<AnimationAssetInfo>(&r.data))
+        return prefix + " version=" + decimal(a->version) + " cursor=" + decimal(a->cursor) +
+               " takes=" + decimal(a->takes) + " cues=" + decimal(a->cues) +
+               " duration=" + decimal(a->duration) + " fps=" + decimal(a->fps) + "\n";
     if (auto* info = std::get_if<PresetInfo>(&r.data)) {
         bool cut = false;
         const auto label = field(info->name.data(), 148, cut);
@@ -1324,8 +1370,17 @@ void Bridge::publish(Status status, std::optional<Result> result, Time now) {
         return;
     sample = {sample.number + 1, now, status};
     if (completed) {
-        if (executing && executing == ticket)
+        if (executing && executing == ticket) {
+            if (!completed->error && pending.verb == Verb::Start &&
+                pending.mode == WorkMode::Active)
+                active = pending.session;
+            if (pending.session && active == pending.session) {
+                idleUntil = now + workIdle;
+                if (pending.verb == Verb::End && !completed->error)
+                    active = 0;
+            }
             reply = completed;
+        }
         executing = 0;
         completed.reset();
     }
@@ -1346,10 +1401,31 @@ void Bridge::cancel(uint64_t id) {
         reply.reset();
     }
 }
-std::optional<Action> Bridge::take(Time now) {
+void Bridge::disconnect(uint64_t session, uint64_t id) {
+    std::lock_guard lock(mutex);
+    if (session && active == session)
+        active = 0;
+    if (id && ticket == id) {
+        ticket = 0;
+        reply.reset();
+    }
+}
+
+std::optional<Action> Bridge::take(Time now, bool interrupt) {
     std::unique_lock lock(mutex, std::try_to_lock);
-    if (!lock || !ticket || executing || reply || now >= deadline)
+    if (!lock)
         return {};
+    if (active && (interrupt || now >= idleUntil))
+        active = 0;
+    if (!ticket || executing || reply || now >= deadline)
+        return {};
+    // Recheck at execution. A local takeover or timeout can happen
+    // after the socket worker queued a command, even in this frame.
+    if (pending.mode == WorkMode::Active && pending.verb != Verb::Start &&
+        pending.session != active) {
+        reply = Result{"work_lost"};
+        return {};
+    }
     executing = ticket;
     return pending;
 }
@@ -1397,10 +1473,44 @@ void Client::append(Text line, Time now) {
     std::memcpy(output.data() + end, line.data(), line.size());
     end += line.size();
 }
+const char* Client::prepare(Action& a, uint64_t owner) const {
+    a.session = session;
+    if (mode == WorkMode::Active && owner != session)
+        return "work_lost"; // reconnect explicitly, never continue unlocked
+    if (a.verb == Verb::Start) {
+        if (mode != WorkMode::None)
+            return "already_started";
+        if (!session)
+            return "not_ready";
+        return a.mode == WorkMode::Active && owner ? "locked" : nullptr;
+    }
+    a.mode = mode;
+    a.project = project;
+    if (a.verb == Verb::End)
+        return mode == WorkMode::None ? "no_work" : nullptr;
+    if (a.verb == Verb::State)
+        return nullptr;
+    if (mode == WorkMode::Background) {
+        if (a.verb != Verb::Asset && a.verb != Verb::AssetId && a.verb != Verb::Changes &&
+            a.verb != Verb::AnimationAsset)
+            return "background_only";
+    } else {
+        if (owner && owner != session)
+            return "locked";
+        if (a.verb == Verb::AnimationAsset)
+            return "background_required";
+    }
+    return nullptr;
+}
+
 bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
     if (ticket) {
         if (auto r = bridge.receive(ticket, now)) {
             ticket = 0;
+            if (const auto* work = std::get_if<WorkInfo>(&r->data); work && !r->error) {
+                mode = work->mode;
+                project = work->project;
+            }
             append(format(*r), now);
         }
     }
@@ -1417,7 +1527,8 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
                                 line.find(" preset ") != Text::npos;
             const bool search =
                 line.starts_with("v2 asset ") && count <= 256 && line.find(" text ") != Text::npos;
-            if (!authorized || count > maxBrushLine || !(path || preset || search))
+            const bool animation = line.starts_with("v2 anim ") && count <= 896;
+            if (!authorized || count > maxBrushLine || !(path || preset || search || animation))
                 return false;
         }
         if (!lf) {
@@ -1430,10 +1541,22 @@ bool Client::parse(Bridge& bridge, Text token, Time now, unsigned& lines) {
         --lines;
         partial.reset();
         const auto sample = line.starts_with("v1 editor.status") ? bridge.read() : Sample{};
-        const auto request = decode(line, sample, now, token, authorized);
+        auto request = decode(line, sample, now, token, authorized);
+        if (!authorized && mode != WorkMode::None)
+            return false;
         if (request.action) {
-            ticket = bridge.submit(*request.action, now);
-            if (!ticket)
+            const auto owner = bridge.owner();
+            if (request.action->verb == Verb::Work) {
+                const auto scope = mode == WorkMode::Background ? "background"
+                                   : mode != WorkMode::Active   ? "none"
+                                   : session == owner           ? "active"
+                                                                : "lost";
+                append(std::string("v2 ok mode=") + scope + " session=" + decimal(session) +
+                           " owner=" + decimal(owner) + "\n",
+                       now);
+            } else if (const auto* error = prepare(*request.action, owner))
+                append(std::string("v2 error ") + error + "\n", now);
+            else if (!(ticket = bridge.submit(*request.action, now)))
                 append("v2 error busy\n", now);
         } else
             append(request.reply, now);

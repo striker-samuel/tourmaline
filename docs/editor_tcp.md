@@ -45,6 +45,72 @@ Keep it out of arguments, project files and logs. Editor clears the token
 environment variable before launching child tools. Ordinary editor autosave
 and save-on-exit apply to TCP edits. Use disposable project copies in tests.
 
+## Active and background work
+
+After authenticating, keep one connection open for the entire block. Use
+`v2 state` to obtain the live scene generation S. Run `v2 work` for this
+connection's mode and session number plus the current active owner. The
+server assigns these numbers. They do not grant access.
+
+| Request | Scope |
+| --- | --- |
+| `v2 start S active` | Acquire the live editor if the user is idle. Omitting the mode also selects active. Workspace, selection, brush, preview and undo commands act on the visible editor. |
+| `v2 start S background` | Bind to the current project without reserving local input or switching windows. The reply includes project generation P and change cursor C. |
+| `v2 end` | Release this connection's work. Completed commands retain their usual undo and save behavior. There is no group rollback. |
+
+An active owner blocks competing live edits and local input. A visible
+banner gives the user **Escape** to take back control. A disconnect or
+15 seconds without an owner action also releases control. Send `v2 state`
+to renew an active reservation. Status and `work` do not renew it.
+Reconnect after `work_lost`. Nested starts fail with `already_started`.
+Single requests remain available when no one owns the editor.
+
+Background work can run alongside an active block. Both modes share the
+bounded frame-boundary queue and can receive `busy`. A background block
+allows only status, `state`, `work`, `end`, lookups (`asset`, `resolve`),
+`changes` and `anim`. For project requests use P in place of S, even when
+the user switches tabs. A project change yields `stale_project`. End the
+block and verify the new project before starting again.
+
+| Background request body | Result |
+| --- | --- |
+| `changes P C` | Next saved asset's GUID, kind, source, next cursor and latest cursor. Active clients can use `changes S C`. |
+| `anim P GUID TAKE` | Source version, current cursor, take and cue counts, duration and FPS. Take and row indices start at zero. |
+| `anim P GUID TAKE cue ROW` | Cue time in seconds, kind, encoded tag and truncation flag. |
+| `anim P GUID TAKE add VERSION TIME KIND TAG` | Insert a sound or effect cue and return the updated version. |
+| `anim P GUID TAKE set ROW VERSION TIME KIND TAG` | Replace a cue. Re-read indices after changing time. |
+| `anim P GUID TAKE remove ROW VERSION` | Remove a cue from that take. |
+
+Launch with **both** `--editor-tcp-actions` and `--editor-tcp-project`
+to allow the three disk edits. All authenticated clients share this opt-in.
+Use `sound` or `effect` and percent-encode a UTF-8 tag of up to 255 bytes.
+Only registered project animation files up to 16 MiB are accepted. Writes
+reject the selected or playing asset, a running cook, and stale source
+versions. Read the version as an opaque decimal string. Each edit saves
+immediately, independent of world undo. The source is checked again
+before replacement. Avoid simultaneous external writes to that file.
+
+The editor keeps identity and file metadata in the existing project
+database. Clip cue and state graph saves publish GUIDs to a 128-event
+in-memory list. The browser invalidates a changed cached preview without
+changing the selected asset. Advance C to `next` until `next=latest`.
+`guid=none` means no event. If `reset=1`, refresh from the registry and
+resume from `latest`. Discard old cursors across project opens and editor
+restarts. The list covers these saves only.
+
+The Python client supports `with client.work(scene, "background") as job`.
+Read `job["project"]` and `job["cursor"]` inside the block. The CLI
+accepts one command body per line, substitutes the generation values,
+and releases work on the first failure or EOF.
+
+```powershell
+"asset {project} 0 hero", "changes {project} 0" | python tools/editor_tcp.py 49321 block 3 --mode background
+```
+
+Run `tests/editor_animation_replay.py EDITOR NEW_DIRECTORY --work write`
+for concurrent clients on disposable clips, then use a different directory
+with `--work read` to check the default write restriction.
+
 ## Requests
 
 Send one ASCII line with LF or CRLF. Use single spaces. Each connection
@@ -52,7 +118,8 @@ receives ordered replies of at most 256 bytes. Requests are limited to
 128 bytes before LF, counting CR. Once authenticated, the client can send
 up to 4096 bytes for one `v2 paint` or `v2 stroke` request and 448 bytes
 for `v2 brush S preset NAME` with a percent-encoded name. The encoded
-`v2 asset S CURSOR text TERM` form allows 256 bytes. Exceeding the
+`v2 asset S CURSOR text TERM` form allows 256 bytes. The authenticated
+`v2 anim` form allows 896 bytes. Exceeding the
 applicable limit closes the connection. In v1, only
 `v1 ping` and `v1 editor.status` succeed.
 

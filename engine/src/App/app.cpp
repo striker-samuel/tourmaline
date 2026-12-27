@@ -240,6 +240,9 @@ bool tour::App::PollEvents() {
                  inputEvent.type == tour::EventType::WindowClose) &&
                 !AllowWindowClose())
                 continue;
+            if (inputEvent.type != tour::EventType::Quit &&
+                inputEvent.type != tour::EventType::WindowClose && !AcceptLiveInput(inputEvent))
+                continue;
             if (m_inputTapeMode == InputTapeMode::Record &&
                 !m_inputTape.Record(inputEvent, m_inputTapeError)) {
                 windowShouldClose_ = true;

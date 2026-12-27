@@ -31,6 +31,31 @@ class EditorClientTests(unittest.TestCase):
                 client.authenticate.assert_called_once_with("a" * 64)
             self.assertNotIn("a" * 64, output.getvalue())
 
+    def test_work(self):
+        self.invoke("work", "v2 work")
+        client = editor_tcp.Client.__new__(editor_tcp.Client)
+        opened = "v2 ok scene=7 mode=active session=2 project=4 cursor=0"
+        ended = "v2 ok scene=8 mode=none session=2 project=4 cursor=0"
+        client.request = Mock(side_effect=[opened, "v2 ok scene=8", "v2 error no_world", ended])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(editor_tcp.block(client, 7, "active",
+                ["workspace {scene} graph", "workspace {scene}", "clear {scene}"]), 1)
+        self.assertEqual([x.args[0] for x in client.request.call_args_list], [
+            "v2 start 7 active", "v2 workspace 7 graph", "v2 workspace 8", "v2 end"])
+        client.request = Mock(side_effect=["v2 error locked"])
+        with self.assertRaisesRegex(ValueError, "locked"), client.work(7):
+            self.fail()
+        client.request.assert_called_once()
+        client.request = Mock(side_effect=[opened.replace("active", "background"), ended])
+        with self.assertRaisesRegex(ValueError, "framing"):
+            editor_tcp.block(client, 7, "background", ["end"])
+        self.assertEqual(client.request.call_args.args[0], "v2 end")
+        client.request = Mock(side_effect=[opened, "v2 error work_lost"])
+        client.socket, client.stream = Mock(), Mock()
+        with self.assertRaisesRegex(ValueError, "work_lost"), client.work(7):
+            pass
+        client.socket.close.assert_called_once()
+
     def test_commands(self):
         for command, wire in (
             ("status", "v1 editor.status"),

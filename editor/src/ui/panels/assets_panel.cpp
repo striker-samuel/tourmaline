@@ -71,6 +71,8 @@ void EditorApp::DrawAssetsPanel() {
         return;
     }
     namespace fs = std::filesystem;
+    if (!m_assetUpdateNotice.empty() && ImGui::GetTime() < m_assetNoticeUntil)
+        ImGui::TextDisabled("Updated in background: %s", m_assetUpdateNotice.c_str());
     const auto clearAssetSelection = [&]() {
         ClearAssetBrowserSelection(m_assetsSel, m_assetsSelSet, m_assetsAnchor);
     };

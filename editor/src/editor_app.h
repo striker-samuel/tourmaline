@@ -2600,6 +2600,18 @@ class EditorApp : public tour::App {
     tcp::Endpoint m_tcp;
     uint64_t m_tcpScene = 1;
     bool m_tcpActions = false;
+    bool AcceptLiveInput(const tour::Event& e) override;
+    uint64_t m_tcpOwner{};
+    bool m_tcpInterrupt{};
+    void SetTcpOwner(uint64_t owner);
+    uint64_t m_projectGeneration{};
+    AssetUpdates m_assetChanges;
+    std::string m_assetUpdateNotice;
+    double m_assetNoticeUntil{};
+    void NotifyAssetChanged(const std::string& path,
+                            AssetUpdates::Kind kind,
+                            bool background = false);
+    tcp::Result TcpProject(const tcp::Action& a);
     tour::TerrainChannelView m_previewTerrainView = tour::TerrainChannelView::Material;
     // Valid only until the end of this frame on the editor thread.
     struct TcpPreview {
