@@ -683,6 +683,30 @@ void wideBrush(const fs::path& dir) {
         check(serial.changed == concurrent.changed && serial.tiles == concurrent.tiles &&
                   serial.holes == concurrent.holes && wide.masks == packed,
               "mixed preview and all packed tiles match the serial reference");
+        // The second dab crosses the existing mixed rows. Holes, the
+        // untouched end of each row and disabled planes must survive a
+        // complete row commit and the corresponding sparse history patch.
+        auto over = tip;
+        over.channels.coverage = 0;
+        over.channels.useRows(2);
+        over.channels.ecotopeOp = "blend";
+        over.channels.densityOp = "add";
+        const auto second = checkDab(over, {92, 0});
+        check(second.ecotope && second.density && !second.coverage,
+              "an offset dab touches both planes without filling the prior holes");
+        wide.publish();
+        const auto layered = wide.masks;
+        wide.doc.undo();
+        wide.publish();
+        ordinal = 0;
+        compareSource([&](auto v) {
+            check(v == expected.at(ordinal++), "partial rows preserve palette entries and holes");
+        });
+        check(wide.masks == packed, "partial row undo matches the first dab");
+        wide.doc.redo();
+        wide.publish();
+        check(wide.masks == layered && layered != packed, "partial row redo restores both planes");
+        wide.doc.undo();
         wide.doc.undo();
         wide.publish();
         check(wide.masks == reference.masks, "mixed brush undo restores every packed tile");

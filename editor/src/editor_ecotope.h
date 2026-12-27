@@ -283,14 +283,16 @@ class Document {
     float toNext = 0;
     void exchange(Edit& change);
     Tile& editTile(int id, uint64_t revision, uint64_t pixels, uint64_t paint);
+    struct Row;
     void paintRun(std::span<const glm::vec2> centers, const Brush& brush);
     void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
-    template <bool Preview, class Put>
+    template <bool Preview, class Put, class Commit = std::nullptr_t>
     void visitDab(glm::vec2 center,
                   const Brush& brush,
                   const smvk::terrain::TerrainHField* surface,
                   const editor::brush::MaskProgram& bound,
-                  Put put) const;
+                  Put put,
+                  Commit commit = nullptr) const;
     int tile(int x, int z) const {
         return z / side * blocks + x / side;
     }

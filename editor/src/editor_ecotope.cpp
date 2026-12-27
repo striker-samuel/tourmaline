@@ -869,6 +869,27 @@ Document::Tile& Document::editTile(int id, uint64_t revision, uint64_t pixels, u
     return t;
 }
 
+struct Document::Row {
+    int id, start;
+    uint64_t pixelsChanged{}, paintChanged{};
+    uint32_t used{};
+    std::array<Pixel, side> pixels;
+    std::array<EcotopeMix, side> paint;
+
+    void commit(Document& doc) const {
+        auto& dst = doc.editTile(id, doc.serial, pixelsChanged, paintChanged);
+        if (pixelsChanged)
+            std::copy_n(pixels.data(), side, dst.pixels.data() + start);
+        if (paintChanged) {
+            if (dst.paint.empty())
+                dst.paint.resize(side * side);
+            dst.paintRevision = doc.serial;
+            dst.used |= used;
+            std::copy_n(paint.data(), side, dst.paint.data() + start);
+        }
+    }
+};
+
 // A fast drag can cross many spacing intervals in a single event. Process
 // each tile row in order of contact, retaining byte rounding after every
 // dab. No worker modifies the document or touches the undo stack.
@@ -912,13 +933,6 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
             span.first = std::min(span.first, stamp.lo.x / side);
             span.last = std::max(span.last, stamp.hi.x / side);
         }
-    struct Row {
-        int id, start;
-        uint64_t pixelsChanged{}, paintChanged{};
-        uint32_t used{};
-        std::array<Pixel, side> pixels;
-        std::array<EcotopeMix, side> paint;
-    };
     std::array<std::vector<Row>, parallel::maxParts> output;
     parallel::runParts(parts, [&](size_t part) {
         auto& rows = output[part];
@@ -997,18 +1011,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
     });
     serial += centers.size();
     for (const auto& rows : output)
-        for (const auto& row : rows) {
-            auto& dst = editTile(row.id, serial, row.pixelsChanged, row.paintChanged);
-            if (row.pixelsChanged)
-                std::copy_n(row.pixels.data(), side, dst.pixels.data() + row.start);
-            if (row.paintChanged) {
-                if (dst.paint.empty())
-                    dst.paint.resize(side * side);
-                dst.paintRevision = serial;
-                dst.used |= row.used;
-                std::copy_n(row.paint.data(), side, dst.paint.data() + row.start);
-            }
-        }
+        for (const auto& row : rows)
+            row.commit(*this);
 }
 
 namespace {
@@ -1086,7 +1090,7 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     dst.used |= 1u << paint.index[k];
         }
     };
-    visitDab<false>(center, b, surface, program, put);
+    visitDab<false>(center, b, surface, program, put, [&](const Row& row) { row.commit(*this); });
 }
 
 void DabPreview::label(char* text, size_t size) const {
@@ -1191,12 +1195,13 @@ DabPreview Document::footprint(glm::vec2 center,
 }
 
 // Only the paint consumer needs ordered writes, history and a revision.
-template <bool Preview, class Put>
+template <bool Preview, class Put, class Commit>
 void Document::visitDab(glm::vec2 center,
                         const Brush& b,
                         const smvk::terrain::TerrainHField* surface,
                         const editor::brush::MaskProgram& bound,
-                        Put put) const {
+                        Put put,
+                        Commit commit) const {
     const tour::brush::TipSampler sampler(b.tip);
     const auto& c = bound.properties;
     const float radius = std::max(pitch(), b.radius);
@@ -1207,11 +1212,6 @@ void Document::visitDab(glm::vec2 center,
     const auto lo = box(center - radius), hi = box(center + radius);
     const TerrainFilter filter{*this, b, surface};
     const float datum = b.tip.depth > 0 ? filter.height(center) : 0;
-    struct Change {
-        int x, z;
-        Pixel value;
-        EcotopeMix paint;
-    };
     // Paged heights can mutate their resident cache. A mask-only dab
     // needs no height access unless it has an elevation, depth or slope limit.
     const bool samplesHeight = b.filterHeight || b.tip.depth > 0 || filter.limitsSlope();
@@ -1221,14 +1221,14 @@ void Document::visitDab(glm::vec2 center,
     const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
     const int grain = c.ecotope > 0 ? 4096 : 8192;
     const auto parts = independent ? parallel::partCount(std::max(1, width * rows / grain)) : 1;
-    std::array<std::vector<Change>, parallel::maxParts> changes;
+    std::array<std::vector<Row>, parallel::maxParts> changes;
     const bool buffered = !Preview && (parts > 1 || b.mode == Mode::Smooth);
     parallel::runParts(parts, [&](size_t part) {
         const int first = lo.y + int(rows * part / parts);
         const int end = lo.y + int(rows * (part + 1) / parts);
         auto& output = changes[part];
         if (buffered)
-            output.reserve(size_t(end - first) * width);
+            output.reserve(size_t(end - first) * (hi.x / side - lo.x / side + 1));
         for (int z = first; z < end; ++z)
             for (int x = lo.x; x <= hi.x; ++x) {
                 const auto& live = tiles[tile(x, z)].live;
@@ -1331,11 +1331,37 @@ void Document::visitDab(glm::vec2 center,
                 }
                 if (strength.a > 0)
                     out.a = channelByte(mix.a);
-                if (out != pixel || paint != result) {
-                    if (buffered)
-                        output.push_back({x, z, out, result});
-                    else
-                        put(part, x, z, out, result);
+                if (out == pixel && paint == result)
+                    continue;
+                if (!buffered) {
+                    put(part, x, z, out, result);
+                    continue;
+                }
+                // A worker owns the entire tile row. Copy a plane only on its
+                // first change so holes and filtered cells survive the commit.
+                const int id = tile(x, z), i = index(x, z), offset = x % side;
+                const int start = i - offset;
+                if (output.empty() || output.back().id != id || output.back().start != start) {
+                    auto& row = output.emplace_back();
+                    row.id = id;
+                    row.start = start;
+                }
+                auto& row = output.back();
+                const auto bit = uint64_t{1} << block(i);
+                if (out != pixel) {
+                    if (!row.pixelsChanged)
+                        std::copy_n(live.pixels.data() + start, side, row.pixels.data());
+                    row.pixels[offset] = out;
+                    row.pixelsChanged |= bit;
+                }
+                if (paint != result) {
+                    if (!row.paintChanged && !live.paint.empty())
+                        std::copy_n(live.paint.data() + start, side, row.paint.data());
+                    row.paint[offset] = result;
+                    row.paintChanged |= bit;
+                    for (unsigned k = 0; k < 4; ++k)
+                        if (result.weight[k])
+                            row.used |= 1u << result.index[k];
                 }
             }
     });
@@ -1343,8 +1369,8 @@ void Document::visitDab(glm::vec2 center,
     // snapshots and changes to the live document belong to the caller.
     if constexpr (!Preview) {
         for (size_t i = 0; i < parts; ++i)
-            for (const auto& change : changes[i])
-                put(i, change.x, change.z, change.value, change.paint);
+            for (const auto& row : changes[i])
+                commit(row);
     }
 }
 } // namespace editor::ecotope
