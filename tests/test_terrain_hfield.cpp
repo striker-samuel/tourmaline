@@ -196,6 +196,23 @@ int main() {
         Check(SceneTerrain::crossesRidge(ridge, eye, start, end, 12) &&
                   !SceneTerrain::crossesRidge(ridge, eye, start, end, 1100),
               "landscape brushes break across a hidden valley unless footprints overlap");
+        SceneTerrain stroke;
+        stroke.width = 128;
+        for (int z = 62; z <= 66; ++z)
+            stroke.before.emplace(z * 128 + 52, 0);
+        const auto direction = glm::normalize(glm::vec3(720, -240, 0));
+        glm::vec3 pristine{}, live{}, anchored{};
+        Check(SceneTerrain::intersect(field, eye, direction, 1000, pristine) &&
+                  SceneTerrain::intersect(ridge, eye, direction, 1000, live) &&
+                  SceneTerrain::intersect(ridge, eye, direction, 1000, anchored, &stroke) &&
+                  glm::distance(pristine, live) > 5 && anchored == pristine &&
+                  !SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),
+              "sculpt ray and hidden ridge test ignore self-displacement across a tile seam");
+        stroke.before.clear();
+        Check(SceneTerrain::intersect(ridge, eye, direction, 1000, anchored, &stroke) &&
+                  anchored == live &&
+                  SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),
+              "the next stroke sees the committed ridge");
         const auto old = SceneTerrain::set(field, 32, 65535);
         Check(old == 0 && Near(smvk::terrain::GlobalH01At(field, 32, 0), 1) &&
                   Near(smvk::terrain::GlobalH01At(field, 31, 0), 0),

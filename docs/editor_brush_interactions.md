@@ -94,6 +94,15 @@ not consume the budget. The final cursor is processed separately.
 The input bridge retains pressure for the most recent 256 ImGui event IDs.
 Older contacts fall back to the current pressure.
 
+## Sculpting in perspective
+
+When editing a scene heightfield in the viewport, each drag follows the
+terrain as it was when you pressed. Raising or carving underneath a held
+cursor cannot trigger another dab by itself. The guide follows the live
+relief at the anchored footprint. Release and press again to pick against
+the new surface. TCP viewport strokes use the same rule. World Map strokes
+already use map coordinates and need no projection.
+
 ## Sculpt on a coarse grid
 
 **Fit tip to grid** is on by default for scene heightfields in the World

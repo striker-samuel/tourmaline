@@ -714,6 +714,31 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     assert [expect(q) for q in checks] == (prior if verb == "undo" else edited)
                 print("64 contacts", tool, field, total, "atomic rejection and history OK", flush=True)
 
+    if args.check_path:
+        # Keep the mouse still while a strong dab raises the ground under
+        # its viewing ray. Repeated contacts must not paint toward the eye.
+        expect(f"tool {scene} sculpt", heights=0)
+        brush = f"brush {scene}"
+        defaults = expect(brush)
+        expect(brush + " radius 12")
+        expect(brush + " spacing .12")
+        expect(brush + " strength 16")
+        u, v, _ = contacts["channels"]  # original terrain under the first contact
+        probe = f"terrain {scene} {u} {v}"
+        original = expect(probe)
+        single = expect(f"stroke {scene} dab path .3,.51,1")
+        raised = expect(probe)
+        assert int(single["changed"]) > 0 and raised != original
+        expect(f"undo {scene} tour", heights=0)
+        held = expect(f"stroke {scene} line path " + " ".join([".3,.51,1"] * 32))
+        assert held["changed"] == single["changed"] and expect(probe) == raised, (held, single)
+        expect(f"undo {scene} tour", heights=0)
+        assert expect(probe) == original
+        for key in ("radius", "spacing", "strength"):
+            expect(f"{brush} {key} {defaults[key]}")
+        expect(f"tool {scene} channels")
+        print("Stationary sculpt held for 32 contacts matched one dab", single["changed"], flush=True)
+
     # Queries are direct, with no synthetic camera or selection manipulation.
     settings = expect(f"view {scene}", view="matcap")
     assert all(key in settings for key in ("viewport", "ssr", "ao", "aa", "tonemap"))

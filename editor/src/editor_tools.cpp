@@ -232,7 +232,13 @@ bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
     }
     const auto group = m_terrainGroups.find(TerrainGroupOf(m_selected));
     if (BrushOnLandscape())
-        return SceneTerrain::intersect(m_world->terrainSource.hfield, origin, ray, FLT_MAX, point);
+        return SceneTerrain::intersect(m_world->terrainSource.hfield,
+                                       origin,
+                                       ray,
+                                       FLT_MAX,
+                                       point,
+                                       m_tool == Tool::Sculpt && m_brushPressed ? &m_landscape
+                                                                                : nullptr);
     const auto* field = m_tool == Tool::Scatter          ? &pv.terrainField
                         : group != m_terrainGroups.end() ? &group->second.data.heights
                                                          : nullptr;

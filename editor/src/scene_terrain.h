@@ -97,6 +97,27 @@ struct SceneTerrain {
         return old;
     }
 
+    // Use the sparse undo patch to pick against the terrain as it was
+    // at press. Otherwise a raised dab moves the next hit toward the eye
+    // even when the pointer has not moved. Keep live height sampling for
+    // the brush outline, sculpt operations and unrelated picks.
+    static float pickHeight(const smvk::terrain::TerrainHField& f,
+                            float x,
+                            float z,
+                            const SceneTerrain* stroke) {
+        if (!stroke || stroke->before.empty())
+            return smvk::terrain::SampleHeight(f, x, z);
+        const auto old = [stroke](const auto& field, int32_t ix, int32_t iz) {
+            const int end = int(stroke->width) - 1;
+            const uint32_t key =
+                uint32_t(std::clamp(iz, 0, end)) * stroke->width + uint32_t(std::clamp(ix, 0, end));
+            const auto it = stroke->before.find(key);
+            return it == stroke->before.end() ? smvk::terrain::GlobalH01At(field, ix, iz)
+                                              : it->second * (1.f / 65535.f);
+        };
+        return f.meta.baseY + smvk::terrain::SampleH01With(f, x, z, old) * f.meta.range;
+    }
+
     // A small pointer delta across a silhouette can put the next hit
     // kilometres beyond a ridge. Avoid painting hidden ground between
     // the hits without imposing a speed limit on a visible stroke.
@@ -104,17 +125,18 @@ struct SceneTerrain {
                              glm::vec3 eye,
                              glm::vec2 last,
                              glm::vec2 hit,
-                             float radius) {
+                             float radius,
+                             const SceneTerrain* stroke = nullptr) {
         const auto delta = hit - last;
         if (glm::dot(delta, delta) <= 4 * radius * radius)
             return false;
         const auto mid = (last + hit) * .5f;
         const glm::vec3 toGround =
-            glm::vec3(mid.x, smvk::terrain::SampleHeight(f, mid.x, mid.y), mid.y) - eye;
+            glm::vec3(mid.x, pickHeight(f, mid.x, mid.y, stroke), mid.y) - eye;
         const float distance = glm::length(toGround);
         glm::vec3 blocker;
         return distance > radius &&
-               intersect(f, eye, toGround / distance, distance - radius, blocker);
+               intersect(f, eye, toGround / distance, distance - radius, blocker, stroke);
     }
 
     // Clip first so a near-horizontal ray never marches beyond the map.
@@ -122,7 +144,8 @@ struct SceneTerrain {
                           glm::vec3 origin,
                           glm::vec3 ray,
                           float limit,
-                          glm::vec3& point) {
+                          glm::vec3& point,
+                          const SceneTerrain* stroke = nullptr) {
         const auto& m = f.meta;
         const glm::vec3 lo(m.originX, m.baseY, m.originZ);
         const glm::vec3 hi = lo + glm::vec3(m.worldSize, m.range, m.worldSize);
@@ -143,7 +166,7 @@ struct SceneTerrain {
             return false;
         auto above = [&](float t) {
             const auto p = origin + t * ray;
-            return p.y - smvk::terrain::SampleHeight(f, p.x, p.z);
+            return p.y - pickHeight(f, p.x, p.z, stroke);
         };
         const float span = (limit - start) * std::max(std::abs(ray.x), std::abs(ray.z));
         const int steps = std::max(1, int(std::ceil(2 * span * m.hRes / m.hTileSize)));
@@ -160,7 +183,7 @@ struct SceneTerrain {
                         b = mid;
                 }
                 point = origin + ray * b;
-                point.y = smvk::terrain::SampleHeight(f, point.x, point.z);
+                point.y = pickHeight(f, point.x, point.z, stroke);
                 return true;
             }
             prev = d;

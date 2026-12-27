@@ -2074,7 +2074,8 @@ void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brus
                                            glm::vec3(vp.frame.cameraPos),
                                            *last,
                                            xz,
-                                           BrushRadius(brushRadiusScale))) {
+                                           BrushRadius(brushRadiusScale),
+                                           m_tool == Tool::Sculpt ? &m_landscape : nullptr)) {
                 m_interaction->gap(*this);
             }
         }
