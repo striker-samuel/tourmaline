@@ -10,7 +10,9 @@
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <glm/gtc/color_space.hpp>
 
@@ -237,6 +239,47 @@ void Panel::setTargets(float density, float coverage) {
     c.coverageTarget = coverage;
 }
 
+bool Panel::setElevation(float low, float high) {
+    if (!doc || !std::isfinite(low) || !std::isfinite(high) || low > high ||
+        low < doc->meta.baseY || high > doc->meta.baseY + doc->meta.range)
+        return false;
+    brush.low = low;
+    brush.high = high;
+    brush.filterHeight = true;
+    return true;
+}
+
+bool Panel::setSlope(float degrees) {
+    if (!(degrees >= 0 && degrees <= 90))
+        return false;
+    brush.slope = degrees;
+    brush.filterSlope = true;
+    return true;
+}
+
+void Panel::terrainFilters() {
+    // Use the entire terrain extent even on a narrow dock. Ctrl-click
+    // provides exact metre values without dragging across a mountain.
+    const float lo = doc->meta.baseY, hi = lo + doc->meta.range;
+    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+    ImGui::Checkbox("Height range (m)", &brush.filterHeight);
+    if (brush.filterHeight) {
+        float low = brush.low, high = brush.high;
+        if (ImGui::SliderFloat("Min height", &low, lo, hi, "%.2f m", clamp))
+            setElevation(low, std::clamp(high, low, hi));
+        ImGui::SetItemTooltip("Ctrl-click to type an exact elevation.");
+        if (ImGui::SliderFloat("Max height", &high, lo, hi, "%.2f m", clamp))
+            setElevation(std::clamp(brush.low, lo, high), high);
+        ImGui::SetItemTooltip("Ctrl-click to type an exact elevation.");
+    }
+    ImGui::Checkbox("Limit slope", &brush.filterSlope);
+    if (brush.filterSlope) {
+        float slope = brush.slope;
+        if (ImGui::SliderFloat("Max slope", &slope, 0, 90, "%.1f deg", clamp))
+            setSlope(slope);
+    }
+}
+
 void Panel::channelControls(glm::vec2 p) {
     if (!doc)
         return;
@@ -364,18 +407,7 @@ void Panel::channelControls(glm::vec2 p) {
         }
     }
     if (ImGui::TreeNode("Elevation and slope")) {
-        ImGui::Checkbox("Height range", &brush.filterHeight);
-        if (brush.filterHeight)
-            ImGui::DragFloatRange2("Height",
-                                   &brush.low,
-                                   &brush.high,
-                                   .5f,
-                                   doc->meta.baseY,
-                                   doc->meta.baseY + doc->meta.range);
-        ImGui::Checkbox("Limit slope", &brush.filterSlope);
-        if (brush.filterSlope)
-            ImGui::SliderFloat(
-                "Max slope", &brush.slope, 0, 90, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+        terrainFilters();
         ImGui::TreePop();
     }
     ImGui::PushItemWidth(-145.f);
@@ -793,19 +825,7 @@ void Panel::controls() {
     if (ImGui::TreeNode("Spacing, terrain filters and overlay")) {
         ImGui::SliderFloat(
             "Spacing", &brush.spacing, 0.05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox("Height range (m)", &brush.filterHeight);
-        if (brush.filterHeight)
-            ImGui::DragFloatRange2("Elevation",
-                                   &brush.low,
-                                   &brush.high,
-                                   0.25f,
-                                   d.meta.baseY,
-                                   d.meta.baseY + d.meta.range,
-                                   "%.2f");
-        ImGui::Checkbox("Limit slope", &brush.filterSlope);
-        if (brush.filterSlope)
-            ImGui::SliderFloat(
-                "Max slope", &brush.slope, 0, 90, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+        terrainFilters();
         ImGui::SliderFloat("Overlay", &overlay, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         ImGui::TextWrapped("Alt picks. Shift smooths. Ctrl restores. Esc cancels the stroke. "
                            "Middle or right drag pans.");

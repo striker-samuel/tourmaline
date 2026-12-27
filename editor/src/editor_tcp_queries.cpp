@@ -551,6 +551,28 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                                   : nullptr;
         };
         switch (a.setting) {
+        case BrushSetting::Elevation:
+        case BrushSetting::Slope:
+        case BrushSetting::Filters:
+            if (a.setting == BrushSetting::Elevation) {
+                if (a.filterOff)
+                    b.filterHeight = false;
+                else if (!m_ecotopes.setElevation(p[0], p[1]))
+                    return {"bad_request"};
+            } else if (a.setting == BrushSetting::Slope) {
+                if (a.filterOff)
+                    b.filterSlope = false;
+                else if (!m_ecotopes.setSlope(p[0]))
+                    return {"bad_request"};
+            }
+            result.data = tcp::ChannelFilters{b.filterHeight,
+                                              b.filterSlope,
+                                              b.low,
+                                              b.high,
+                                              b.slope,
+                                              doc->meta.baseY,
+                                              doc->meta.baseY + doc->meta.range};
+            return result;
         case BrushSetting::History: {
             const auto h = doc->history();
             result.data = tcp::ChannelHistory{

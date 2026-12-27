@@ -126,6 +126,13 @@ void protocol() {
            pressure->points[1] == 1);
     assert(action("v2 brush 7 profile crease").action->tipIndex == 3);
     assert(action("v2 brush 7 alpha chisel").action->tipIndex == 2);
+    assert(action("v2 brush 7 filters").action->setting == BrushSetting::Filters);
+    auto limits = action("v2 brush 7 elevation -512 990").action;
+    assert(limits && limits->setting == BrushSetting::Elevation && !limits->filterOff &&
+           limits->points[0] == -512 && limits->points[1] == 990);
+    assert(action("v2 brush 7 elevation off").action->filterOff);
+    assert(action("v2 brush 7 slope off").action->filterOff);
+    assert(action("v2 brush 7 slope 0").action->setting == BrushSetting::Slope);
     assert(action("v2 brush 7 history").action->setting == BrushSetting::History);
     assert(action("v2 brush 7 inputs").action->setting == BrushSetting::Inputs);
     const auto pick = action("v2 brush 7 pick -415 -8801").action;
@@ -418,6 +425,14 @@ void protocol() {
                          "v2 brush 7 pressure 0 .4",
                          "v2 brush 7 profile 5",
                          "v2 brush 7 alpha image",
+                         "v2 brush 7 slope 91",
+                         "v2 brush 7 slope -1",
+                         "v2 brush 7 slope nan",
+                         "v2 brush 7 elevation 2 1",
+                         "v2 brush 7 elevation off 0",
+                         "v2 brush 7 filters 10",
+                         "v2 brush 7 elevation 5",
+                         "v2 brush 7 slope",
                          "v2 brush 7 history 1",
                          "v2 brush 7 inputs 0",
                          "v2 brush 7 pick 1",
@@ -656,6 +671,9 @@ void queries() {
     r.data = ChannelHistory{3, 5, 12000, 18000, 6000, 128, 134217728};
     assert(format(r).ends_with(" undo=3 redo=5 undo_bytes=12000 redo_bytes=18000 "
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
+    r.data = ChannelFilters{true, false, -512, 900, 60, -512, 4608};
+    assert(
+        format(r).ends_with(" height=1 low=-512 high=900 slope=0 degrees=60 base=-512 top=4608\n"));
     r.data = ChannelHistory{128, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 128, 134217728};
     assert(format(r).size() <= maxReply);
     r.data = GraphInfo{UINT64_MAX,

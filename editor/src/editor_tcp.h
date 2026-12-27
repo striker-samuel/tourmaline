@@ -107,6 +107,9 @@ enum class BrushSetting {
     Targets,
     Pick,
     History,
+    Filters,
+    Elevation,
+    Slope,
     Presets,
     Preset,
     Tip,
@@ -187,6 +190,7 @@ struct Action {
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};
     BrushSetting setting = BrushSetting::Current;
+    bool filterOff{};
     Channel channel = Channel::Ecotope;
     int firstRow = -1, secondRow = -1;
     View view = View::Current;
@@ -231,6 +235,10 @@ struct ChannelInfo {
     int firstRow = -1, secondRow = -1;
     float blend = 0;
     bool picked = false;
+};
+struct ChannelFilters {
+    bool height{}, slope{};
+    float low{}, high{}, degrees{}, base{}, top{};
 };
 struct ChannelHistory {
     size_t undo, redo, undoBytes, redoBytes, restoreBytes, maxGestures, budget;
@@ -470,6 +478,7 @@ struct Result {
                  TipInfo,
                  ChannelInfo,
                  ChannelInputs,
+                 ChannelFilters,
                  ChannelHistory,
                  ScatterInfo,
                  NearbyInfo,

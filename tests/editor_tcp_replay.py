@@ -1021,10 +1021,30 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             if int(rgba[lane]) == byte:
                 target, byte = 1, 255
             expect(f"{brush} target {target}", target=target)
+            if args.check_filters and layer == "density":
+                # Match the World Map clicks on the Highlands hillside.
+                limits = expect(brush + " filters", height=0, slope=0)
+                lo, hi = limits["base"], limits["top"]
+                for bad in (f"elevation {float(lo)-1} {hi}", f"elevation {hi} {lo}", "slope 91"):
+                    assert client.request(f"v2 {brush} {bad}") == "v2 error bad_request"
+                    assert expect(brush + " filters") == limits
+                history = expect(brush + " history")
+                expect(f"{brush} elevation {lo} {lo}", height=1, high=lo)
+                expect(f"paint {scene} dab {x} {z}", changed=0)
+                assert expect(probe) == original and expect(brush + " history") == history
+                expect(f"{brush} elevation {lo} {hi}", high=hi)
+                expect(brush + " slope 0", height=1, slope=1, degrees=0)
+                expect(f"paint {scene} dab {x} {z}", changed=0)
+                assert expect(probe) == original and expect(brush + " history") == history
+                expect(brush + " slope 90", degrees=90)
+                print("World Channels elevation and slope rejected both dabs without history", flush=True)
             expect(f"paint {scene} dab {x} {z}")
             rgba[lane] = str(byte)
             snapshots.append(expect(probe, rgba=",".join(rgba), mix=original["mix"]))
             expect(f"{brush} target {active['target']}")
+        if args.check_filters:
+            expect(brush + " elevation off", height=0, slope=1)
+            assert expect(brush + " slope off") == limits
         for old in reversed(snapshots[:-1]):
             expect(f"undo {scene} channels")
             assert expect(probe) == old
@@ -1618,6 +1638,8 @@ if __name__ == "__main__":
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-history", action="store_true",
                         help="paint 9144 dabs across 72 rows around --paint and check undo/redo")
+    parser.add_argument("--check-filters", action="store_true",
+                        help="verify blocked dabs on a sloped Highlands paint contact above base height")
     parser.add_argument("--check-wiring", action="store_true",
                         help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",

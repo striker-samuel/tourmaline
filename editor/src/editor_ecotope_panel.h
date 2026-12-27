@@ -56,6 +56,8 @@ class Panel {
     bool pick(glm::vec2 p);
     void setWeights(float ecotope, float density, float coverage);
     void setTargets(float density, float coverage);
+    bool setElevation(float low, float high);
+    bool setSlope(float degrees);
     bool showOverlay = true;
     int previewChannel() const {
         return previewMode;
@@ -81,6 +83,7 @@ class Panel {
     float overlay = 0.85f, water = 0;
     char folder[1024]{};
     editor::brush::PresetMenu presetMenu{"Custom", {}};
+    void terrainFilters();
     void ecotopeControls();
     void presets();
     void resolutions();

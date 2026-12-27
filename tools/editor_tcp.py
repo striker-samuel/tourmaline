@@ -275,8 +275,8 @@ def main():
             cmd.add_argument("index", type=int)
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
-                             "layer", "flow", "hardness", "target", "rows", "inputs", "history",
-                             "pick", "weights", "targets", "presets", "preset", "tip",
+                             "layer", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
+                             "elevation", "slope", "pick", "weights", "targets", "presets", "preset", "tip",
                              "pressure", "profile", "alpha", "focus", "orientation", "invert",
                              "depth", "reset_tip"))
             cmd.add_argument("value", nargs="?")
@@ -470,11 +470,27 @@ def main():
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
     if args.command == "brush":
-        query = args.mode in (None, "inputs", "history", "tip", "reset_tip")
+        query = args.mode in (None, "inputs", "history", "filters", "tip", "reset_tip")
         if args.mode != "presets" and query != (args.value is None):
-            parser.error("brush, inputs, history, tip and reset_tip take no values, presets takes an optional cursor")
+            parser.error("brush, inputs, history, filters, tip and reset_tip take no values, presets takes an optional cursor")
     if args.command == "brush" and args.value is not None:
-        if args.mode in ("pick", "weights", "targets"):
+        if args.mode in ("elevation", "slope"):
+            if args.value == "off":
+                if args.extra:
+                    parser.error("off takes no further values")
+            else:
+                try:
+                    values = list(map(float, [args.value, *args.extra]))
+                except ValueError:
+                    parser.error("expected a numeric brush limit or off")
+                if not all(map(math.isfinite, values)):
+                    parser.error("brush limits must be finite")
+                if args.mode == "slope" and (len(values) != 1 or not 0 <= values[0] <= 90):
+                    parser.error("brush slope takes the maximum angle in degrees [0,90]")
+                if args.mode == "elevation" and (len(values) != 2 or values[0] > values[1]):
+                    parser.error("brush elevation takes ordered LOW HIGH limits in metres")
+                args.value, *args.extra = values
+        elif args.mode in ("pick", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2
             try:
                 values = [float(v) for v in [args.value, *args.extra]]

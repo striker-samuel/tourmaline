@@ -147,6 +147,36 @@ scalar input for the selected density or coverage operation. Ecotope
 palette rows use the controls below. Coverage below 0.5 opens
 holes in the terrain. Use `terrain S X Z` to inspect the resulting bytes.
 
+### Restrict paint by elevation and slope
+
+With World Channels active, open **Elevation and slope** in the viewport
+brush controls or **Spacing, terrain filters and overlay** on the World
+Map. Drag across the full terrain height range or Ctrl-click a slider
+to type metres. The two panels share a brush.
+
+| Command | Effect |
+| --- | --- |
+| `brush S filters` | Read both enabled flags, the stored limits and the terrain's `base` and `top` in metres. |
+| `brush S elevation LOW HIGH` | Enable an inclusive height band within the terrain's vertical extent. |
+| `brush S slope DEGREES` | Enable the maximum incline from 0 to 90 degrees. Zero limits painting to flat ground. |
+| `brush S elevation off`, `brush S slope off` | Disable one filter and retain its values. |
+
+Each mask sample must pass both enabled filters. The scene uses live
+heights, including sculpt edits. A stroke that changes no samples
+reports `changed=0` and leaves paint history intact. Changing brush
+controls does not add a paint stroke. For example, on Highlands, paint
+only gently sloping ground within a 200 m band.
+
+```sh
+python tools/editor_tcp.py 49321 tool 3 channels
+python tools/editor_tcp.py 49321 brush 3 filters
+python tools/editor_tcp.py 49321 brush 3 elevation 900 1100
+python tools/editor_tcp.py 49321 brush 3 slope 25
+python tools/editor_tcp.py 49321 paint 3 --type dab -415 -8801
+python tools/editor_tcp.py 49321 brush 3 elevation off
+python tools/editor_tcp.py 49321 brush 3 slope off
+```
+
 ### Sample and paint several channels
 
 World Map and the viewport share a one-shot **Pick** tool. Click either

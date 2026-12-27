@@ -69,11 +69,12 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 26> settings{
-    "current",  "radius",      "strength", "spacing", "fit",      "layer",   "flow",
-    "hardness", "target",      "rows",     "inputs",  "weights",  "targets", "pick",
-    "history",  "presets",     "preset",   "tip",     "pressure", "profile", "alpha",
-    "focus",    "orientation", "invert",   "depth",   "reset_tip"};
+constexpr std::array<Text, 29> settings{
+    "current", "radius",      "strength", "spacing",  "fit",       "layer",
+    "flow",    "hardness",    "target",   "rows",     "inputs",    "weights",
+    "targets", "pick",        "history",  "filters",  "elevation", "slope",
+    "presets", "preset",      "tip",      "pressure", "profile",   "alpha",
+    "focus",   "orientation", "invert",   "depth",    "reset_tip"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -230,6 +231,17 @@ Request control(Text rest, Text token, bool& authorized) {
         if (n > 2) {
             if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
                 return {bad, {}};
+            if (a.setting == BrushSetting::Elevation || a.setting == BrushSetting::Slope) {
+                a.filterOff = n == 4 && args[3] == "off";
+                if (!a.filterOff) {
+                    if (a.setting == BrushSetting::Slope) {
+                        if (!coords(3, 1) || a.points[0] < 0 || a.points[0] > 90)
+                            return {bad, {}};
+                    } else if (!coords(3, 2) || a.points[0] > a.points[1])
+                        return {bad, {}};
+                }
+                return {{}, a};
+            }
             if (a.setting == BrushSetting::Presets) {
                 if (n != 3 &&
                     (n != 4 || !number(args[3], a.cursor) || a.cursor < 0 || a.cursor > UINT32_MAX))
@@ -276,7 +288,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {{}, a};
             }
             if (a.setting == BrushSetting::Inputs || a.setting == BrushSetting::History ||
-                a.setting == BrushSetting::Tip || a.setting == BrushSetting::ResetTip) {
+                a.setting == BrushSetting::Filters || a.setting == BrushSetting::Tip ||
+                a.setting == BrushSetting::ResetTip) {
                 if (n != 3)
                     return {bad, {}};
                 return {{}, a};
@@ -690,6 +703,11 @@ std::string format(const Result& r) {
                " restore_bytes=" + std::to_string(h->restoreBytes) +
                " max_strokes=" + std::to_string(h->maxGestures) +
                " budget_bytes=" + std::to_string(h->budget) + "\n";
+    if (auto* f = std::get_if<ChannelFilters>(&r.data))
+        return prefix + " height=" + std::to_string(f->height) + " low=" + decimal(f->low) +
+               " high=" + decimal(f->high) + " slope=" + std::to_string(f->slope) +
+               " degrees=" + decimal(f->degrees) + " base=" + decimal(f->base) +
+               " top=" + decimal(f->top) + "\n";
     if (auto* c = std::get_if<ChannelInputs>(&r.data))
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
