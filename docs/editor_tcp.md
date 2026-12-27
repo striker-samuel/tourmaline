@@ -200,6 +200,7 @@ stays the same.
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
+| `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
 | `asset S CURSOR TERM` | Scan up to 128 project registry rows for one literal path or kind substring or exact GUID. Use a single printable ASCII token of up to 64 bytes or `*` for all. |
@@ -230,6 +231,32 @@ or `none`. The unpainted source contributes the remainder out of 255.
 Use the returned `rows` count to enumerate the palette. Names are display
 labels. Preserve the ordinal as the identity.
 
+### Editing quality and debug views
+
+`preview S` reads the live editor controls. The following requests change
+one group of controls and return the new settings. They preserve the
+current camera, active tool, selection, terrain and scene render settings.
+
+| Command | Values |
+| --- | --- |
+| `preview S quality SCALE DETAIL` | Linear scale 0.5, 0.75 or 1. Set procedural detail to 0 or 1. Applies to Unlit, MatCap and LODs. |
+| `preview S matcap FINISH ANGLE RELIEF` | `clay`, `silver` or `terracotta`. Light angle from -180 to 180 degrees. Relief from 0.5 to 4. |
+| `preview S overlay FLAG` | Set to 0 to see the surface while painting, or 1 to show the active channel. |
+
+To inspect the same surface under a different light, save the original
+`preview` reply, select MatCap and turn off the channel overlay. Check
+`render` after the viewport updates. Restore the saved settings afterwards.
+
+```sh
+python tools/editor_tcp.py 49321 preview 3
+python tools/editor_tcp.py 49321 view 3 matcap
+python tools/editor_tcp.py 49321 preview 3 overlay 0
+python tools/editor_tcp.py 49321 preview 3 quality .75 0
+python tools/editor_tcp.py 49321 preview 3 matcap silver -90 2
+python tools/editor_tcp.py 49321 render 3
+python tools/editor_tcp.py 49321 pixels 3 .25 .25 .75 .75
+```
+
 Use `view` for the authored look and `render` for the current preview.
 For example, the scene may save `ssr=1` while the Unlit editing profile
 has `enabled=none`. The available profiles are `full`, `editing` and
@@ -248,7 +275,8 @@ Use `pixels` for image checks on demand. It reads the 8-bit RGB output
 before ImGui composition. Values are stored display codes in [0,255].
 Both `view` and `pixels` report the rendered `terrain` layer. During world
 channel painting the ecotope, density or coverage overlay takes precedence
-over albedo or MatCap. Switch to `tool S select` to see the base layer.
+over albedo or MatCap when enabled. Use `preview S overlay 0` to see
+the base layer without leaving the tool.
 The primary F5 view (`view S lods`) shows the actual terrain patch grid
 alongside mesh LODs. It reports `terrain=lods` even during channel painting.
 A view change can report `pending` until the next render. A debug viewport

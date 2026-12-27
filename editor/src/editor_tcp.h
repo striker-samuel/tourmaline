@@ -51,8 +51,11 @@ enum class Verb {
     Pixels,
     Asset,
     Render,
+    Preview,
     View
 };
+enum class PreviewSetting { Current, Quality, MatCap, Overlay };
+enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
     Current,
     Radius,
@@ -100,6 +103,8 @@ struct Action {
     Channel channel = Channel::Ecotope;
     int firstRow = -1, secondRow = -1;
     View view = View::Current;
+    PreviewSetting preview = PreviewSetting::Current;
+    Finish finish = Finish::Clay;
     History history = History::Focus;
     int64_t cursor = 0;
     std::array<char, 65> term{};
@@ -181,6 +186,12 @@ struct RenderInfo {
     bool shadows{}, detail{}, placement{}, motion{}, bloom{}, blur{}, dof{}, ssr{}, fog{},
         particles{};
 };
+struct PreviewInfo {
+    float scale;
+    bool detail, overlay;
+    Finish finish;
+    float angle, relief;
+};
 struct PixelInfo {
     View view;
     uint64_t frame;
@@ -216,6 +227,7 @@ struct Result {
                  RegionInfo,
                  ViewInfo,
                  RenderInfo,
+                 PreviewInfo,
                  PixelInfo,
                  AssetInfo>
         data{};

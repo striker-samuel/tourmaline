@@ -54,7 +54,7 @@ def main():
     nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
     counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4}
-    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "asset",
+    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "asset",
                  "ray", "trace", "terrain", "scatter", "ecotope", "region", "pixels"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -80,6 +80,16 @@ def main():
                              help="start and end in normalized viewport UV or map XZ metres")
         elif name in ("undo", "redo"):
             cmd.add_argument("mode", nargs="?", choices=("focus", "tour", "scatter", "channels"))
+        elif name == "preview":
+            controls = cmd.add_subparsers(dest="mode")
+            quality = controls.add_parser("quality")
+            quality.add_argument("scale", type=float, choices=(.5, .75, 1))
+            quality.add_argument("detail", type=int, choices=(0, 1))
+            matcap = controls.add_parser("matcap")
+            matcap.add_argument("finish", choices=("clay", "silver", "terracotta"))
+            matcap.add_argument("angle", type=float, help="light direction in degrees (-180 to 180)")
+            matcap.add_argument("relief", type=float, help="slope exaggeration (0.5 to 4)")
+            controls.add_parser("overlay").add_argument("overlay", type=int, choices=(0, 1))
         elif name == "view":
             cmd.add_argument("mode", nargs="?", choices=("lit", "unlit", "matcap", "meshlets",
                              "cascades", "lods", "colors", "uv0", "uv1", "pom", "baked"))
@@ -87,6 +97,9 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "preview" and args.mode == "matcap":
+        if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
+            parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
     if args.command == "brush":
         if (args.mode in (None, "inputs")) != (args.value is None):
             parser.error("brush and brush inputs take no values, other settings require values")
@@ -141,6 +154,13 @@ def main():
                 if args.command == "brush" and args.value is not None:
                     fields.append(str(args.value))
                     fields.extend(map(str, args.extra))
+                if args.command == "preview":
+                    if args.mode == "quality":
+                        fields.extend((str(args.scale), str(args.detail)))
+                    elif args.mode == "matcap":
+                        fields.extend((args.finish, str(args.angle), str(args.relief)))
+                    elif args.mode == "overlay":
+                        fields.append(str(args.overlay))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
                 if args.command == "asset":

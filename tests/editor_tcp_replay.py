@@ -94,6 +94,43 @@ def verify(client, token, counts, contacts, args):
     print("Scene settings", settings, flush=True)
     assert settings["terrain"] in ("ecotope", "density", "coverage")
     overlay = expect(f"pixels {scene} .25 .25 .75 .75", terrain=settings["terrain"])
+    controls = f"preview {scene}"
+    original = expect(controls, finish="clay", overlay=1)
+    for invalid in ("quality .6 0", "matcap silver 0 4.1", "overlay 2"):
+        assert client.request(f"v2 {controls} {invalid}") == "v2 error bad_request"
+        assert expect(controls) == original
+
+    def preview(command, layer="matcap"):
+        reply = expect(f"{controls} {command}")
+        assert expect(controls) == reply
+        for _ in range(4):
+            expect("state")
+        render = expect(f"render {scene}", view="matcap", terrain=layer,
+                        scale=reply["scale"], profile="editing")
+        if reply["detail"] == "0":
+            assert render["enabled"] == "none", render
+        else:
+            assert set(render["enabled"].split(",")) <= {"none", "detail", "placement"}, render
+        sample = expect(f"pixels {scene} .25 .25 .75 .75", view="matcap", terrain=layer)
+        print("Preview", *(reply[name] for name in (
+            "scale", "detail", "overlay", "finish", "angle", "relief")),
+              render["enabled"], sample["mean"], flush=True)
+        return sample["mean"]
+
+    clay = preview("overlay 0")
+    assert clay != overlay["mean"]
+    preview("quality .5 1")
+    preview("quality 1 0")
+    preview(f"quality {original['scale']} {original['detail']}")
+    silver = preview("matcap silver -180 4")
+    terracotta = preview("matcap terracotta 180 .5")
+    assert len({clay, silver, terracotta}) == 3
+    reset = preview(f"matcap clay {original['angle']} {original['relief']}")
+    assert all(abs(float(a) - float(b)) < 2 for a, b in zip(
+        clay.split(","), reset.split(","), strict=True)), (clay, reset)
+    preview("overlay 1", settings["terrain"])
+    assert expect(controls) == original
+    assert expect(f"view {scene}") == settings
     expect(f"view {scene} lods", view="lods")
     for _ in range(4):
         expect("state")

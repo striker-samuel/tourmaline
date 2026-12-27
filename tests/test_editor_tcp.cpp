@@ -77,6 +77,14 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(action("v2 preview 7").action->verb == Verb::Preview);
+    assert(action("v2 preview 7 overlay 0").action->preview == PreviewSetting::Overlay);
+    const auto quality = action("v2 preview 7 quality .5 1").action;
+    assert(quality && quality->preview == PreviewSetting::Quality && quality->points[0] == .5f &&
+           quality->points[1] == 1.f);
+    const auto cap = action("v2 preview 7 matcap silver -180 4").action;
+    assert(cap && cap->preview == PreviewSetting::MatCap && cap->finish == Finish::Silver &&
+           cap->points[0] == -180 && cap->points[1] == 4);
     assert(action("v2 brush 7").action->setting == BrushSetting::Current);
     assert(action("v2 brush 7 radius 256").action->setting == BrushSetting::Radius);
     assert(action("v2 brush 7 strength .01").action->points[0] == .01f);
@@ -126,6 +134,15 @@ void protocol() {
                          "v2 brush 7 radius 40001",
                          "v2 brush 7 radius 0",
                          "v2 brush 7 layer mix",
+                         "v2 preview 7 matcap green 0 1",
+                         "v2 preview 7 matcap silver 0",
+                         "v2 preview 7 matcap silver -181 1",
+                         "v2 preview 7 matcap silver 0 4.1",
+                         "v2 preview 7 matcap silver 0 nan",
+                         "v2 preview 7 quality .6 0",
+                         "v2 preview 7 quality .5 1.1",
+                         "v2 preview 7 overlay -1",
+                         "v2 preview 7 overlay 1 0",
                          "v2 brush 7 inputs 0",
                          "v2 brush 7 pick 1",
                          "v2 brush 7 pick 0 nan",
@@ -229,6 +246,9 @@ void queries() {
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
     assert(format(r).size() <= maxReply);
+    r.data = PreviewInfo{.75f, false, true, Finish::Terracotta, -35, 2.25f};
+    assert(format(r).ends_with(
+        " scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25\n"));
     auto& v = r.data.emplace<RenderInfo>();
     v.view = View::Meshlets;
     v.frame = UINT64_MAX;

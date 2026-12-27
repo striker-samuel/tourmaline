@@ -65,6 +65,36 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Preview) {
+        // Edit the same session controls as DrawPreviewSettings. The
+        // live view applies them at the next renderer boundary. Render
+        // reports effective settings, which may differ in Lit or F5.
+        using Finish = tour::TerrainMatCap::Finish;
+        static_assert(int(Finish::Clay) == int(tcp::Finish::Clay) &&
+                      int(Finish::Silver) == int(tcp::Finish::Silver) &&
+                      int(Finish::Terracotta) == int(tcp::Finish::Terracotta));
+        switch (a.preview) {
+        case tcp::PreviewSetting::Current:
+            break;
+        case tcp::PreviewSetting::Quality:
+            m_unlitScale = p[0];
+            m_unlitDetail = p[1] != 0;
+            break;
+        case tcp::PreviewSetting::MatCap:
+            m_matCap = {Finish(a.finish), p[0], p[1]};
+            break;
+        case tcp::PreviewSetting::Overlay:
+            m_ecotopes.showOverlay = p[0] != 0;
+            break;
+        }
+        result.data = tcp::PreviewInfo{m_unlitScale,
+                                       m_unlitDetail,
+                                       m_ecotopes.showOverlay,
+                                       tcp::Finish(m_matCap.finish),
+                                       m_matCap.angle,
+                                       m_matCap.relief};
+        return result;
+    }
     if (a.verb == Verb::Brush && m_tool == Tool::Channels) {
         using tcp::BrushSetting;
         using tcp::Channel;

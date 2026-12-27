@@ -54,6 +54,10 @@ class EditorClientTests(unittest.TestCase):
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("view 3", "v2 view 3"),
             ("render 3", "v2 render 3"),
+            ("preview 3", "v2 preview 3"),
+            ("preview 3 overlay 0", "v2 preview 3 overlay 0"),
+            ("preview 3 matcap silver -90 2", "v2 preview 3 matcap silver -90.0 2.0"),
+            ("preview 3 quality .5 1", "v2 preview 3 quality 0.5 1"),
             ("view 3 matcap", "v2 view 3 matcap"),
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
@@ -74,6 +78,15 @@ class EditorClientTests(unittest.TestCase):
                      "weights 0 0 0", "weights .2 -1 .2", "weights 1 1", "weights .1 nan 0"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_bad_preview_controls(self):
+        for args in ("quality .8 1", "quality 1 2", "overlay 2", "matcap stone 0 1",
+                     "matcap silver 181 1", "matcap clay nan 2", "matcap clay 45 .49"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "preview", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

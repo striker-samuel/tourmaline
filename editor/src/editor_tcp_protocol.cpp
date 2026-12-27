@@ -75,6 +75,7 @@ constexpr std::array<Text, 14> views{"current",
                                      "baked",
                                      "flat_uv0",
                                      "flat_uv1"};
+constexpr std::array<Text, 3> finishes{"clay", "silver", "terracotta"};
 constexpr std::array<Text, 4> histories{"focus", "tour", "scatter", "channels"};
 template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& options, T& out) {
     auto it = std::find(options.begin(), options.end(), text);
@@ -223,6 +224,25 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "region" ? Verb::Region : Verb::Pixels;
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
+            return {bad, {}};
+    } else if (cmd == "preview") {
+        a.verb = Verb::Preview;
+        if (n == 2)
+            return {{}, a};
+        if (args[2] == "quality" && coords(3, 2)) {
+            a.preview = PreviewSetting::Quality;
+            if ((a.points[0] != .5f && a.points[0] != .75f && a.points[0] != 1) ||
+                (a.points[1] != 0 && a.points[1] != 1))
+                return {bad, {}};
+        } else if (args[2] == "matcap" && coords(4, 2) && choice(args[3], finishes, a.finish)) {
+            a.preview = PreviewSetting::MatCap;
+            if (a.points[0] < -180 || a.points[0] > 180 || a.points[1] < .5f || a.points[1] > 4)
+                return {bad, {}};
+        } else if (args[2] == "overlay" && coords(3, 1)) {
+            a.preview = PreviewSetting::Overlay;
+            if (a.points[0] != 0 && a.points[0] != 1)
+                return {bad, {}};
+        } else
             return {bad, {}};
     } else if (cmd == "render" && n == 2) {
         a.verb = Verb::Render;
@@ -418,6 +438,11 @@ std::string format(const Result& r) {
         }
         return line + "\n";
     }
+    if (auto* v = std::get_if<PreviewInfo>(&r.data))
+        return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
+               " overlay=" + std::to_string(v->overlay) +
+               " finish=" + std::string(finishes[size_t(v->finish)]) +
+               " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) + "\n";
     if (auto* v = std::get_if<RenderInfo>(&r.data)) {
         auto line = prefix + " frame=" + std::to_string(v->frame) +
                     " view=" + std::string(views[size_t(v->view)]) + " terrain=" + v->terrain +
