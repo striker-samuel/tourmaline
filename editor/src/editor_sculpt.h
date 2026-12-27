@@ -11,6 +11,44 @@
 
 namespace editor::brush {
 
+// A cursor at a cell corner is pitch / sqrt(2) from the nearest sample.
+// Merely reaching that sample can leave almost no force after falloff.
+// Fit the half-strength core without changing the preset or amplifying
+// weak strokes. Alpha, texture, inversion and depth still mask the result.
+struct SculptGrid {
+    float pitch, quantum, radius;
+    bool limited = false;
+
+    SculptGrid(const smvk::terrain::TerrainMeta& m,
+               float requested,
+               const tour::brush::Tip& tip,
+               int operation,
+               bool fit)
+        : pitch(m.hTileSize / m.hRes), quantum(m.range / 65535.f),
+          radius(std::max(requested, .8f * pitch)) {
+        const float cap = std::min(8.f * pitch, 256.f);
+        if (!fit || radius >= cap)
+            return;
+        const tour::brush::TipSampler sampler(tip);
+        float lo = 0, hi = 1;
+        for (int i = 0; i < 12; ++i) {
+            const float d = (lo + hi) * .5f;
+            if (sampler.falloff(d, operation < 2) >= .5f)
+                lo = d;
+            else
+                hi = d;
+        }
+        if (!tip.invert && tip.stencil != tour::brush::Stencil::None)
+            lo = std::min(lo, tip.stencil == tour::brush::Stencil::Chisel ? .25f : .73f);
+        float minimum = pitch * std::sqrt(.5f) / std::max(lo, .001f);
+        // Give each rake tooth a full sample across its half-strength width.
+        if (operation == 4)
+            minimum = std::max(minimum, pitch * tip.teeth / tip.width);
+        limited = minimum > cap;
+        radius = std::max(radius, std::min(minimum, cap));
+    }
+};
+
 // One terrain dab. Both the cursor and the write path evaluate the same
 // quantized sample changes. Visiting never mutates the field, so smooth
 // always reads the complete old neighborhood, including across tile seams.

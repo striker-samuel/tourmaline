@@ -1384,6 +1384,7 @@ class EditorApp : public tour::App {
     void DrawTerrainHelpers(ImDrawList* dl);
     bool BrushOnLandscape() const;
     float BrushRadius(float radiusScale) const;
+    float LandscapeRadius(float requested) const;
     bool BrushHit(int vp, float x, float y, glm::vec3& point) const;
     bool FocusTerrain(int vp, float x, float y, float nearest);
     struct BrushContact {
@@ -1403,6 +1404,7 @@ class EditorApp : public tour::App {
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
     bool m_showSculptSamples = true;
+    bool m_fitSculptGrid = true;
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
@@ -1959,7 +1961,7 @@ class EditorApp : public tour::App {
     void FinishTerrainStroke(bool cancel = false);
     void SculptTerrain(glm::vec3 point,
                        float strengthScale,
-                       float radiusScale,
+                       float radius,
                        bool eraser,
                        const tour::brush::Tip& tip);
     void ReplayTerrainStroke(const EditCmd& cmd, bool forward);

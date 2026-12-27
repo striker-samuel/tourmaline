@@ -473,11 +473,41 @@ void EditorApp::DrawWorldMapPanel() {
             ImGui::EndPopup();
         }
         if (scatter) {
-            ImGui::DragFloat("Radius (m)", &m_scatterBrushRadius, .25f, .5f, 256.f);
-            ImGui::SliderFloat("Strength", &m_scatterBrushStrength, .01f, 1.f);
+            ImGui::DragFloat("Radius (m)",
+                             &m_scatterBrushRadius,
+                             .25f,
+                             .5f,
+                             256.f,
+                             "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Strength",
+                               &m_scatterBrushStrength,
+                               .01f,
+                               1.f,
+                               "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
         } else {
-            ImGui::DragFloat("Radius (m)", &m_paintRadius, .25f, .5f, 256.f);
-            ImGui::DragFloat("Strength", &m_paintStrength, .01f, .01f, 64.f);
+            ImGui::DragFloat("Radius (m)",
+                             &m_paintRadius,
+                             .25f,
+                             .5f,
+                             256.f,
+                             "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Strength",
+                             &m_paintStrength,
+                             .01f,
+                             .01f,
+                             64.f,
+                             "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp);
+            if (field)
+                brush::GridControls(field->meta,
+                                    m_paintRadius,
+                                    m_paintStrength,
+                                    m_terrainTip,
+                                    m_paintOp,
+                                    m_fitSculptGrid);
         }
     }
 
@@ -608,10 +638,9 @@ void EditorApp::DrawWorldMapPanel() {
         penOnMap && m_penPressureToRadius ? 0.05f + 0.95f * mapPressure : 1.0f;
     const float mapStrengthScale =
         penOnMap && m_penPressureToStrength ? 0.05f + 0.95f * mapPressure : 1.0f;
-    const float radius =
-        scatter ? BrushRadius(mapRadiusScale)
-        : field ? SceneTerrain::sculptRadius(field->meta, m_paintRadius * mapRadiusScale)
-                : m_paintRadius * mapRadiusScale;
+    const float radius = scatter ? BrushRadius(mapRadiusScale)
+                         : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
+                                 : m_paintRadius * mapRadiusScale;
     const bool validDomain = !scatter || BrushOnLandscape();
     if (paint && scatter && validDomain) {
         if (m_placement.preview.dirty)

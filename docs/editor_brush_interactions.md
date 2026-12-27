@@ -18,6 +18,27 @@ F5 takes priority over channel overlays. **F2** restores Unlit editing and
 **Shift+F2** restores MatCap. A baked viewport keeps priority for the single
 live renderer, so close it or change its mode to inspect the primary terrain.
 
+## Sculpt on a coarse grid
+
+**Fit tip to grid** is on by default for scene heightfields in the World
+Map and the viewport. It widens a small tip until a sample at the worst
+position, a grid corner, reaches the half-strength core. A narrow crease
+needs more room than a round tip. Rakes also need a sample across each
+tooth. Expansion stops at eight sample spacings or 256 m, whichever is
+smaller. Switch fitting off to keep just the 0.8 spacing minimum.
+
+The panel shows the effective radius at full pressure. The cursor, dab
+spacing and writes use the same footprint under pressure. The requested
+radius remains in the preset. On a 40 km, 4096-sample terrain, a 3 m
+smooth round tip reaches 13.81 m with fitting on and 7.81 m with it off.
+
+The stored height step is the terrain height range divided by 65,535.
+A 5,120 m range gives a 7.81 cm step. Even a direct hit with less than
+3.91 cm of additive force can round away. Fitting preserves the requested
+force, alpha, depth mask and texture. **Show affected samples** previews
+the changes after rounding when zoomed in. Gold dots rise and cyan dots
+fall. Smooth and Flatten can leave already level ground unchanged.
+
 ## Use the existing interfaces
 
 1. **Resolve a contact.** The viewport supplies a world hit and pressure.

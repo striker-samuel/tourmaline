@@ -206,19 +206,14 @@ bool EditorApp::FocusTerrain(int vp, float x, float y, float nearest) {
 
 void EditorApp::SculptTerrain(glm::vec3 hit,
                               float strengthScale,
-                              float radiusScale,
+                              float radius,
                               bool eraser,
                               const tour::brush::Tip& tip) {
     auto& field = m_world->terrainSource.hfield;
     if (m_paintLast.x < -1e8f)
         m_landscape.flatten = hit.y;
-    const brush::SculptDab dab{hit,
-                               SceneTerrain::sculptRadius(field.meta, m_paintRadius * radiusScale),
-                               m_paintStrength * strengthScale,
-                               m_paintOp,
-                               eraser,
-                               m_landscape.flatten,
-                               tip};
+    const brush::SculptDab dab{
+        hit, radius, m_paintStrength * strengthScale, m_paintOp, eraser, m_landscape.flatten, tip};
     std::vector<std::pair<uint32_t, uint16_t>> stamp;
     dab.visit(field, [&](const brush::SculptDab::Change& change) {
         stamp.emplace_back(change.index, change.after);
@@ -232,6 +227,7 @@ void EditorApp::SculptTerrain(glm::vec3 hit,
 }
 
 void EditorApp::FinishTerrainStroke(bool cancel) {
+    m_landscape.lastStrokeSamples = 0;
     if (!m_groupStroke.dabs.empty()) {
         EditCmd cmd{};
         cmd.verb = EditVerb::TerrainPaint;
@@ -268,6 +264,7 @@ void EditorApp::FinishTerrainStroke(bool cancel) {
         m_landscape.edited[index] = value;
     }
     m_landscape.before.clear();
+    m_landscape.lastStrokeSamples = cmd.landscapePatch.size();
     if (cmd.landscapePatch.empty())
         return;
     if (brush_trace::current)

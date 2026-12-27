@@ -197,6 +197,43 @@ int main() {
             lowered |= c.after < c.before;
         }
         Check(raised && lowered, "crease preview distinguishes banks from the cut");
+        // On a coarse island, just reaching the closest sample can still
+        // round a useful additive stroke all the way down to zero.
+        using editor::brush::SculptGrid;
+        plateau.meta.range = 5120;
+        dab = {{0, 0, 0}, 3.f, .12f, 0, false, 0, {}};
+        auto fit = [&](bool enabled) {
+            const SculptGrid grid(plateau.meta, 3.f, dab.tip, dab.operation, enabled);
+            dab.radius = grid.radius;
+            return grid;
+        };
+        Check(Near(fit(false).radius, 25.6f) && !inspect(plateau),
+              "legacy footprint loses all four taps at a grid corner");
+        const auto grid = fit(true);
+        Check(Near(grid.radius, std::sqrt(2.f) * 32.f) && inspect(plateau) == 4 &&
+                  Near(grid.quantum, 5120.f / 65535.f),
+              "grid fit reaches the half-force core across four tiles");
+        Check(Near(SculptGrid(plateau.meta, 91.f, dab.tip, 0, true).radius, 91.f),
+              "grid fit preserves larger brushes");
+        dab.tip.alpha = std::make_shared<tour::brush::Alpha>();
+        Check(!inspect(plateau), "fit never bypasses a black alpha");
+        dab.tip.alpha.reset();
+        dab.strength = .01f;
+        Check(!inspect(plateau), "fit never boosts weak pressure");
+        dab.strength = .12f;
+        dab.tip.profile = tour::brush::Profile::Crease;
+        dab.tip.focus = .1f;
+        dab.operation = 1;
+        Check(fit(true).radius > grid.radius && inspect(plateau) == 4 &&
+                  changes[0].before > changes[0].after,
+              "narrow crease still cuts at cell corners");
+        dab.tip = {};
+        dab.operation = 4;
+        dab.tip.width = .65f;
+        Check(!fit(true).limited && dab.radius > grid.radius && inspect(plateau),
+              "rake fits the tooth width");
+        dab.tip.teeth = 24;
+        Check(fit(true).limited && dab.radius == 256, "grid fit limits extreme rake expansion");
         const auto jump = editor::StampSegment::spacing(930, .5f, 64);
         const auto shortDrag = editor::StampSegment::spacing(2.6f, .5f, 64);
         Check(jump.count == 64 && Near(jump.count * jump.step, 930) && shortDrag.count == 5 &&

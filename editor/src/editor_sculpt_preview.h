@@ -6,6 +6,29 @@
 #include <imgui.h>
 
 namespace editor::brush {
+inline void GridControls(const smvk::terrain::TerrainMeta& meta,
+                         float requested,
+                         float strength,
+                         const tour::brush::Tip& tip,
+                         int operation,
+                         bool& fit) {
+    ImGui::Checkbox("Fit tip to grid", &fit);
+    ImGui::SetItemTooltip("Expand the tip so samples reach its core even at grid corners. "
+                          "The preset and strength stay unchanged. Turn off to keep only "
+                          "the minimum footprint of 0.8 sample spacings.");
+    const SculptGrid grid(meta, requested, tip, operation, fit);
+    ImGui::SameLine();
+    ImGui::TextDisabled("Radius %.2f m", grid.radius);
+    ImGui::SetItemTooltip("Effective radius at full pressure");
+    if ((operation < 2 || operation == 4) && strength < .5f * grid.quantum)
+        ImGui::TextColored(
+            {1, .74f, .28f, 1}, "Below %.2f cm rounding threshold", 50 * grid.quantum);
+    else if (grid.limited)
+        ImGui::TextColored({1, .74f, .28f, 1}, "Fit capped. Widen the tip.");
+    else
+        ImGui::TextDisabled("%.2f m/sample   %.2f cm height step", grid.pitch, 100 * grid.quantum);
+}
+
 inline void SampleToggle(bool& enabled) {
     ImGui::Checkbox("Show affected samples", &enabled);
     ImGui::SetItemTooltip("Gold raises, cyan lowers. Dots show changes after height rounding "

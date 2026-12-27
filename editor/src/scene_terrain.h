@@ -32,6 +32,7 @@ struct SceneTerrain {
     // Rendering and the map consume changes on independent schedules.
     tour::terrain_lod::HeightEdit dirtyHeights, mapHeights;
     uint64_t heightRevision{};
+    size_t lastStrokeSamples{};
     uint16_t paint(smvk::terrain::TerrainHField& field, uint32_t index, uint16_t value) {
         const auto old = set(field, index, value);
         if (old != value) {
@@ -46,11 +47,6 @@ struct SceneTerrain {
         return ready;
     }
 
-    static float sculptRadius(const smvk::terrain::TerrainMeta& m, float requested) {
-        // At least the nearest sample even at a cell corner. Use this same
-        // footprint for the cursor, spacing and the actual dab.
-        return std::max(requested, .8f * (m.hTileSize / m.hRes));
-    }
     // Only the editor's owned, unpaged TRM3 source can be painted.
     static uint16_t set(smvk::terrain::TerrainHField& f, uint32_t index, uint16_t value) {
         const auto n = f.tilesPerAxis(), r = f.meta.hRes;

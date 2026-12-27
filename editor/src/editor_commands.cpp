@@ -7783,9 +7783,7 @@ void EditorApp::StampTerrainHit(uint32_t group,
     const glm::vec2 from = first ? hit : last;
     const glm::vec2 delta = hit - from;
     const float requested = m_paintRadius * radiusScale;
-    const float radius =
-        landscape ? SceneTerrain::sculptRadius(m_world->terrainSource.hfield.meta, requested)
-                  : requested;
+    const float radius = landscape ? LandscapeRadius(requested) : requested;
     const float spacing = std::max(radius * m_paintStrokeSpacing, .1f);
     const float distance = glm::length(delta);
     if (!first && distance < spacing)
@@ -7803,7 +7801,7 @@ void EditorApp::StampTerrainHit(uint32_t group,
         const auto p = first ? hit : from + delta * (i * segment.step / distance);
         if (landscape) {
             // Scene assets keep a single height patch for the entire stroke.
-            SculptTerrain({p.x, sceneHeight, p.y}, strengthScale, radiusScale, penEraser, tip);
+            SculptTerrain({p.x, sceneHeight, p.y}, strengthScale, radius, penEraser, tip);
             last = p;
             continue;
         }

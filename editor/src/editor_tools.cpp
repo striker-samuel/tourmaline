@@ -166,6 +166,15 @@ bool EditorApp::BrushOnLandscape() const {
     return m_tool == Tool::Channels || !m_terrainGroups.contains(TerrainGroupOf(m_selected));
 }
 
+float EditorApp::LandscapeRadius(float requested) const {
+    return brush::SculptGrid(m_world->terrainSource.hfield.meta,
+                             requested,
+                             m_terrainTip,
+                             m_paintOp,
+                             m_fitSculptGrid)
+        .radius;
+}
+
 float EditorApp::BrushRadius(float radiusScale) const {
     if (m_tool == Tool::Channels) {
         const auto* doc = m_ecotopes.bound(m_landscape.directory);
@@ -174,9 +183,7 @@ float EditorApp::BrushRadius(float radiusScale) const {
     if (m_tool == Tool::Scatter)
         return std::clamp(m_scatterBrushRadius * radiusScale, .5f, 256.f);
     const float requested = m_paintRadius * radiusScale;
-    return BrushOnLandscape()
-               ? SceneTerrain::sculptRadius(m_world->terrainSource.hfield.meta, requested)
-               : requested;
+    return BrushOnLandscape() ? LandscapeRadius(requested) : requested;
 }
 
 bool EditorApp::BrushHit(int index, float x, float y, glm::vec3& point) const {
@@ -264,10 +271,8 @@ void EditorApp::DrawBrushSettings() {
         };
     const bool terrain =
         !scatter && m_landscape.loaded() && TerrainGroupOf(m_selected) == UINT32_MAX;
-    float minRadius = .5f;
     if (terrain) {
         const auto& meta = m_world->terrainSource.hfield.meta;
-        minRadius = SceneTerrain::sculptRadius(meta, minRadius);
         if (ImGui::Button("Terrain shading"))
             ImGui::OpenPopup("Shading");
         if (ImGui::BeginPopup("Shading")) {
@@ -277,18 +282,10 @@ void EditorApp::DrawBrushSettings() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", ViewModeName(m_viewports[0].viewMode));
         brush::SampleToggle(m_showSculptSamples);
-        ImGui::TextDisabled("%.2f m/sample   %.2f cm height step",
-                            meta.hTileSize / meta.hRes,
-                            100.f * meta.range / 65535.f);
-        if (m_paintRadius < minRadius)
-            ImGui::TextDisabled("Effective radius %.1f m (terrain minimum)", minRadius);
+        brush::GridControls(
+            meta, m_paintRadius, m_paintStrength, m_terrainTip, m_paintOp, m_fitSculptGrid);
     }
-    control("Radius",
-            scatter ? m_scatterBrushRadius : m_paintRadius,
-            .25f,
-            minRadius,
-            std::max(256.f, minRadius),
-            "%.1f m");
+    control("Radius", scatter ? m_scatterBrushRadius : m_paintRadius, .25f, .5f, 256.f, "%.1f m");
     control("Strength",
             scatter ? m_scatterBrushStrength : m_paintStrength,
             .01f,
