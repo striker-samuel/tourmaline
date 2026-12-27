@@ -239,7 +239,7 @@ def check_scatter_pin(client, expect, scene, x, z):
           [(r["node"], r["value"]) for r in rows], flush=True)
 
 
-def verify(client, token, counts, contacts, mouse_boxes, args):
+def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
     def expect(line, **expected):
         reply = client.request("v2 " + line)
         if not reply.startswith("v2 ok "):
@@ -390,6 +390,18 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
             assert int(after) > int(before), (tool, before, after)
             if method == "stroke":
                 assert after == counts[tool], (tool, after, counts)
+            pin = None
+            if method == "stroke" and tool == "scatter" and mouse_pin:
+                u_pin, v_pin, stable, index, values = mouse_pin
+                start = expect("state")
+                pin = expect(f"pin {scene} pick {u_pin} {v_pin}", state="ready",
+                             stable=stable, index=index)
+                for slot, scalar in enumerate(values):
+                    row = expect(f"pin {scene} value {slot}", stable=stable,
+                                 slot=slot, total=len(values))
+                    assert math.isclose(float(row["value"]), scalar, rel_tol=1e-7), row
+                assert expect("state") == start
+                print("Pointer trace matched TCP", pin, values, flush=True)
             if compare_pixels:
                 # The UI samples the first contact on the edited heightfield
                 # before undoing its gesture. Recover the pointer from world XYZ.
@@ -419,9 +431,16 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 expect(f"{verb} {scene}", **{field: value})
                 assert expect(probe) == (original if verb == "undo" else changed)
                 assert [expect(q) for q in checks] == (prior if verb == "undo" else samples)
+                if pin:
+                    if verb == "undo":
+                        expect(f"pin {scene}", state="missing", stable=pin["stable"])
+                    else:
+                        assert expect(f"pin {scene}") == pin
                 if compare_pixels:
                     rgb = check_pixels(expect, args.check_pixels, scene, tool, verb)
                     assert rgb == (before_rgb if verb == "undo" else after_rgb)
+            if pin:
+                expect(f"pin {scene} clear", state="none")
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
             if checks:
                 # Replay a full motion queue as one gesture. A bad final
@@ -1375,8 +1394,18 @@ def run(args, prefs):
                 r"\[MarqueeReplay\] (quick|replace|add) ([0-9 ]+)", text)}
             if args.check_box:
                 assert mouse_boxes.keys() == {"quick", "replace", "add"}, mouse_boxes.keys()
+            markers = re.findall(r"\[BrushMarker\] (\S+) (\S+)", text)
+            pins = re.findall(r"\[BrushPin\] ([0-9a-f]{32}) (\d+)", text)
+            mouse_pin = None
+            assert len(markers) == len(pins) <= 1, (markers, pins)
+            if markers:
+                rows = re.findall(r"\[BrushValue\] (\d+) (\S+)", text)
+                assert [int(i) for i, _ in rows] == list(range(len(rows))), rows
+                mouse_pin = (*markers[0], *pins[0], [float(v) for _, v in rows])
+            if args.check_scatter_focus:
+                assert mouse_pin and mouse_pin[-1], "aim the camera at a visible Scatter stroke"
             with Client(int(port)) as client:
-                verify(client, key, counts, contacts, mouse_boxes, args)
+                verify(client, key, counts, contacts, mouse_boxes, mouse_pin, args)
             if editor.wait(timeout=180):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
             if args.check_pixels:

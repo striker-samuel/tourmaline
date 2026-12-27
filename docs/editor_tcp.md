@@ -1003,8 +1003,11 @@ gesture, then after undo, redo and a second undo. It compares all 75
 sets of RGB statistics and fingerprints with the pointer captures.
 It also projects the recorded brush contacts and the hits of a 3×3 Unlit pick
 grid back to the viewport within one input pixel. Scatter
-markers are drawn later by ImGui, so placement changes are verified by
-stamp counts and tile queries. Keep animated detail out of the comparison.
+markers are drawn later by ImGui. The pointer replay Shift-clicks a
+visible Scatter dot when one is available. The TCP client picks the same
+viewport coordinates, compares the stable ID, trace index and instruction
+values, then checks the pin through undo and redo. Keep animated detail
+out of the RGB comparison.
 
 Add `--present mailbox` to request Mailbox during the whole hidden run.
 Other choices are `fifo`, `immediate` and `relaxed`. Omitting this option
@@ -1085,8 +1088,11 @@ angle. Reloading preserves the order of the dabs, including erasers.
 Use a current editor to reopen these files. Earlier builds may skip
 grouped points or pressure changes and lose paint when saving again.
 
-Add `--check-scatter-focus` with `--paint` to replay a 64-contact Scatter
-path in both directions. Allow 1,120 m on either side of the first X
+Add `--check-scatter-focus` with `--paint` to require a visible viewport
+stroke with a traceable placement and to repeat the pin test across
+the World Map, viewport and stable ID. Aim at the first map contact.
+The test moves a second dab 52 m west, checks the same trace through
+eraser and undo, then replays a 64-contact Scatter path in both directions. Allow 1,120 m on either side of the first X
 coordinate and 160 m either side of Z. Each run checks that the endpoint
 remains visible after release and redo, even after querying the other end.
 

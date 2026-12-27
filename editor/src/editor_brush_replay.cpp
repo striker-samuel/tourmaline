@@ -197,6 +197,48 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         pointer.held = i < last;
         pointer.released = i == last;
     }
+    if (run.tcpFollowup && tool == Tool::Scatter) {
+        auto& preview = m_placement.preview;
+        // The pointer phase runs before the TCP client connects. Pick a
+        // displayed dot and report the input independently of the result.
+        if (i == 12) {
+            const auto& vp = m_viewports[0];
+            const placement::MarkerSample shown{preview.accepted.size()};
+            for (const auto& point : preview.accepted) {
+                if (!shown.includes(point.id))
+                    continue;
+                const auto uv = placement::ProjectMarker(vp.viewProj, point.p);
+                if (!uv || !(uv->x > .05f && uv->x < .95f && uv->y > .05f && uv->y < .95f))
+                    continue;
+                pointer.x = vp.rect.w * uv->x;
+                pointer.y = vp.rect.h * uv->y;
+                pointer.screenX = vp.rect.x + pointer.x;
+                pointer.screenY = vp.rect.y + pointer.y;
+                pointer.inViewport = pointer.pressed = pointer.released = pointer.shift = true;
+                std::fprintf(stderr, "[BrushMarker] %.9g %.9g\n", uv->x, uv->y);
+                break;
+            }
+        }
+        if (i == 13) {
+            if (const auto* point = preview.traced()) {
+                const auto& id = point->id.w;
+                std::fprintf(stderr,
+                             "[BrushPin] %08x%08x%08x%08x %d\n",
+                             id[0],
+                             id[1],
+                             id[2],
+                             id[3],
+                             preview.picked);
+                const auto values = preview.traceValues();
+                for (size_t slot = 0; slot < values.size(); ++slot)
+                    std::fprintf(stderr, "[BrushValue] %zu %.9g\n", slot, values[slot]);
+            }
+        }
+        if (preview.traceId && ((i == 40 && preview.traced()) || (i == 47 && !preview.traced())))
+            return stop("FAILED: scatter trace did not follow history");
+        if (i == 69)
+            preview.clearTrace();
+    }
     if (i == 32 || i == 48) {
         if (i == 32) {
             run.after = count();
