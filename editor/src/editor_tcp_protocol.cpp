@@ -832,6 +832,35 @@ Request control(Text rest, Text token, bool& authorized) {
             a.resolution = ResolutionOp::Preset;
         else if (n != 2)
             return {bad, {}};
+    } else if (cmd == "pages") {
+        a.verb = Verb::Pages;
+        auto& p = a.plan;
+        if (n == 2)
+            a.pages = PageOp::Status;
+        else if (n == 3 && args[2] == "pause")
+            a.pages = PageOp::Pause;
+        else if (n == 3 && args[2] == "resume")
+            a.pages = PageOp::Resume;
+        else if (n == 3 && args[2] == "refresh")
+            a.pages = PageOp::Refresh;
+        else if (n == 3 && args[2] == "export")
+            a.pages = PageOp::Export;
+        else if (n == 4 && args[2] == "hour" && coords(3, 1) && a.points[0] >= 0 &&
+                 a.points[0] < 24)
+            a.pages = PageOp::Hour;
+        else if (n == 9 && (args[2] == "plan" || args[2] == "start")) {
+            a.pages = args[2] == "plan" ? PageOp::Plan : PageOp::Start;
+            constexpr std::array<Text, 3> areas{"pivot", "terrain", "pins"};
+            if (!choice(args[3], areas, p.area) || !number(args[4], p.cascade) || p.cascade < 0 ||
+                p.cascade > 1 || !number(args[5], p.radius) || p.radius < 0 || p.radius > 4 ||
+                (p.area == PageArea::Pins && p.radius) ||
+                (args[6] != "solar" && args[6] != "fixed") || !number(args[7], p.iterations) ||
+                p.iterations < 1 || p.iterations > 64 || !number(args[8], p.budget) ||
+                p.budget < 1 || p.budget > 1024)
+                return {bad, {}};
+            p.solar = args[6] == "solar";
+        } else
+            return {bad, {}};
     } else if (cmd == "probe") {
         a.verb = Verb::Probe;
         if (n == 2)
@@ -1552,6 +1581,21 @@ std::string format(const Result& r) {
             return prefix + " job=" + v->job + " asset=" + v->terrain +
                    " scene_asset=" + v->sceneAsset + "\n";
         return line + "\n";
+    }
+    if (auto* v = std::get_if<PageInfo>(&r.data)) {
+        if (!v->folder.empty())
+            return prefix + " published=" + std::to_string(v->published) + " folder=" + v->folder +
+                   "\n";
+        return prefix + " pages=" + std::to_string(v->count) + " add=" + std::to_string(v->added) +
+               " slots=" + std::to_string(v->slots) + " bytes=" + std::to_string(v->bytes) +
+               " keys=" + std::to_string(v->keys) + " clear=" + std::to_string(v->weather[0]) +
+               " storm=" + std::to_string(v->weather[1]) +
+               " heavy=" + std::to_string(v->weather[2]) +
+               " total=" + std::to_string(v->registered) +
+               " pending=" + std::to_string(v->pending) +
+               " published=" + std::to_string(v->published) + " key=" + std::to_string(v->key) +
+               " running=" + std::to_string(v->running) + " rt=" + std::to_string(v->ready) +
+               " hour=" + decimal(v->hour) + " issue=" + (v->issue ? v->issue : "none") + "\n";
     }
     if (auto* v = std::get_if<ProbeInfo>(&r.data)) {
         auto line = prefix + " armed=" + std::to_string(v->armed) +

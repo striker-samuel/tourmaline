@@ -38,6 +38,7 @@
 #include <Engine/Asset/bake_asset.h>
 #include <Engine/Asset/cluster_serializer.h>
 #include <Engine/Asset/pak.h>
+#include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h>
 #include <Engine/Memory/alloc_config.h> // (#148) scoped snapshot buffer sizing
 #include <Engine/Memory/arena.h>
@@ -141,9 +142,24 @@ struct DdgiBakeFingerprintCache {
     struct Mesh {
         glm::vec3 center;
         float radius;
+        uint32_t mesh, node;
+        std::array<char, 16> hash{};
+    };
+    struct Texture {
+        size_t page;
+        std::string uri;
         std::string hash;
+        BakeByteCursor bytes{};
+    };
+    struct Geometry {
+        std::string hash;
+        BakeByteCursor vertices, indices;
     };
     std::vector<Mesh> meshes;
+    std::unordered_map<const StaticMesh*, Geometry> geometry;
+    std::set<smvk::ddgi::BakePageKey> prepared;
+    size_t rows = 0;
+    std::unordered_map<uint32_t, Texture> textures;
     uint64_t lightsHash = 0;
 };
 
@@ -4149,6 +4165,7 @@ void WorldRenderer::onDetach() {
     m_ddgiBakeVolume.Destroy(*m_rendergraph);
     m_ddgiBakePendingDownload.reset();
     m_ddgiBakeQueue.Clear();
+    m_pageBakeFault = nullptr;
     m_ddgiBakeAutoStarted = false;
     m_ddgiBakeAuto = false;
     m_ddgiSolarBake.reset();
@@ -5063,98 +5080,198 @@ void WorldRenderer::LoadGiRegularVolumes() {
 }
 
 // ---------------------------------------------------------------------------
+static worldchannels::WeatherSample SampleWeather(
+    const World& world,
+    glm::vec3 eye,
+    float daylight,
+    const AtmosphereSettings& air,
+    float previous,
+    float dt,
+    std::optional<worldchannels::WeatherState> forced);
+
+static glm::vec3 PageCenter(smvk::ddgi::BakePageKey key) {
+    return (glm::vec3(key.x, key.y, key.z) + 0.5f) *
+           (float(gi::kDdgiPageDim - 1) * gi::DdgiPageSpacing(key.cascade));
+}
+
+uint8_t WorldRenderer::PageClimate(smvk::ddgi::BakePageKey key) const {
+    if (!m_world)
+        return 0;
+    return uint8_t(SampleWeather(*m_world,
+                                 PageCenter(key),
+                                 1.f,
+                                 m_settings.Atmosphere().Sanitized(),
+                                 -1.f,
+                                 0.f,
+                                 m_headlessPins.weatherProfile)
+                       .state);
+}
+
 // Cache compact mesh fingerprints once per scene revision. Runtime worlds
 // can discard CPU uploads, so even those meshes contribute their identity,
 // bounds, counts, material and merged world transform.
-void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
-    auto& cache = m_ddgiBakeFingerprintCache;
-    if (!cache || cache->world != m_world ||
-        cache->topologyRevision != m_world->gpuSceneTopologyRevision) {
+static bool PageRegion(std::shared_ptr<DdgiBakeFingerprintCache>& cache,
+                       const World* worldData,
+                       const glm::vec3& lo,
+                       const glm::vec3& hi,
+                       float influence,
+                       std::string* region,
+                       smvk::ddgi::BakePageKey key = {}) {
+    // Loads and exports need the digest now. Interactive baking first
+    // budgets the large immutable inputs over successive preview frames.
+    size_t budget = region ? SIZE_MAX : 1024 * 1024;
+    if (!cache || cache->world != worldData ||
+        cache->topologyRevision != worldData->gpuSceneTopologyRevision) {
         cache = std::make_shared<DdgiBakeFingerprintCache>();
-        cache->world = m_world;
-        cache->topologyRevision = m_world->gpuSceneTopologyRevision;
+        cache->world = worldData;
+        cache->topologyRevision = worldData->gpuSceneTopologyRevision;
         std::string lights;
         // Parallel texture uploads assign different pool indices on each
         // launch. Resolve those indices back to persistent asset identities
         // before hashing any material. ListTextureUris sorts aliases by URI.
-        std::unordered_map<uint32_t, std::string> textures;
-        for (const auto& page : m_world->pages) {
+        for (size_t index = 0; index < worldData->pages.size(); ++index) {
+            const auto& page = worldData->pages[index];
             if (!page)
                 continue;
             lights += BakeLightsHash(*page);
-            for (const auto& [uri, handle] : page->ListTextureUris()) {
-                std::string identity = uri.Str();
-                if (const auto* bytes = page->GetTextureSource(uri); bytes && !bytes->empty())
-                    identity += BakeInputHash(bytes->data(), bytes->size());
-                textures.try_emplace(uint32_t(handle.index()), BakeInputHash(identity));
-            }
+            for (const auto& [uri, handle] : page->ListTextureUris())
+                cache->textures.try_emplace(
+                    uint32_t(handle.index()),
+                    DdgiBakeFingerprintCache::Texture{index, uri.Str(), {}});
         }
         cache->lightsHash = smvk::ddgi::BakePageHash64(lights);
 
-        const auto& scene = m_world->m_hierarchy;
-        std::vector<std::string> meshes(m_world->meshLocations.size());
-        for (const auto& row : scene.tables.meshes) {
-            const auto* mesh = m_world->GetMesh(row.mesh);
-            if (!mesh || row.node >= scene.globalTransform.size())
+        cache->meshes.reserve(worldData->m_hierarchy.tables.meshes.size());
+    }
+    if (!region && cache->prepared.contains(key))
+        return true;
+    const auto& scene = worldData->m_hierarchy;
+    const size_t count = scene.tables.meshes.size();
+    const size_t end = region ? count : std::min(count, cache->rows + 32768);
+    for (; cache->rows < end; ++cache->rows) {
+        const auto& row = scene.tables.meshes[cache->rows];
+        const auto* mesh = worldData->GetMesh(row.mesh);
+        if (!mesh || row.node >= scene.globalTransform.size())
+            continue;
+        const auto& g = mesh->geometry;
+        auto& item = cache->meshes.emplace_back();
+        smvk::MeshBoundsToWorld(
+            scene.globalTransform[row.node], g.aabbMin, g.aabbMax, item.center, item.radius);
+        item.mesh = row.mesh;
+        item.node = row.node;
+    }
+    if (end < count)
+        return false;
+    for (auto& item : cache->meshes) {
+        const glm::vec3 delta = item.center - glm::clamp(item.center, lo, hi);
+        const float reach = item.radius + influence;
+        if (!(glm::dot(delta, delta) <= reach * reach))
+            continue;
+
+        // meshLocations is per instance. Hash only relevant source assets,
+        // once per distinct physical mesh in this revision. Preserve leaf
+        // order and the full source bytes used by the package validator.
+        if (!item.hash[0]) {
+            const auto& loc = worldData->meshLocations[item.mesh];
+            const auto* mesh = worldData->GetMesh(item.mesh);
+            if (!mesh)
                 continue;
-            const auto& loc = m_world->meshLocations[row.mesh];
-            auto& meshHash = meshes[row.mesh];
+            auto& source = cache->geometry[mesh];
+            auto& meshHash = source.hash;
             if (meshHash.empty()) {
-                const auto uri = loc.cluster->GetMeshUri(loc.handle);
-                std::string data = uri.Str();
+                std::string data = loc.cluster->GetMeshUri(loc.handle).Str();
                 const auto& g = mesh->geometry;
                 data += BakeInputHash(&g.aabbMin, sizeof(g.aabbMin));
                 data += BakeInputHash(&g.aabbMax, sizeof(g.aabbMax));
                 AppendDdgiHashWord(data, g.vertexCount);
                 AppendDdgiHashWord(data, g.indexCount);
                 if (const auto* upload = loc.cluster->GetRetainedUpload(loc.handle)) {
-                    data += BakeInputHash(upload->vertices.data(),
-                                          upload->vertices.size() * sizeof(MeshVertex));
-                    data += BakeInputHash(upload->indices.data(),
-                                          upload->indices.size() * sizeof(uint32_t));
+                    if (!source.vertices.append(data,
+                                                upload->vertices.data(),
+                                                upload->vertices.size() * sizeof(MeshVertex),
+                                                budget) ||
+                        !source.indices.append(data,
+                                               upload->indices.data(),
+                                               upload->indices.size() * sizeof(uint32_t),
+                                               budget))
+                        return false;
                 }
                 meshHash = BakeInputHash(data);
             }
-            const auto& world = scene.globalTransform[row.node];
+            const auto& world = scene.globalTransform[item.node];
             std::string leaf = meshHash + BakeInputHash(&world, sizeof(world));
-            if (const auto* binding = FindMaterial(scene, row.node)) {
+            if (const auto* binding = FindMaterial(scene, item.node)) {
                 if (const auto* mat =
-                        static_cast<const World&>(*m_world).GetMaterial(binding->material)) {
+                        static_cast<const World&>(*worldData).GetMaterial(binding->material)) {
                     auto values = mat->values;
+                    bool ready = true;
                     auto texture = [&](int32_t& slot) {
-                        if (slot < 0)
+                        if (!ready || slot < 0)
                             return;
-                        if (const auto it = textures.find(uint32_t(slot)); it != textures.end()) {
-                            leaf += it->second;
-                            slot = -2; // identified by URI, distinct from an absent texture
+                        const auto it = cache->textures.find(uint32_t(slot));
+                        if (it == cache->textures.end())
+                            return;
+                        auto& entry = it->second;
+                        if (entry.hash.empty()) {
+                            std::string identity = entry.uri;
+                            const auto& page = worldData->pages[entry.page];
+                            if (const auto* bytes =
+                                    page->GetTextureSource(smvk::StringViewT(entry.uri.c_str()));
+                                bytes && !bytes->empty() &&
+                                !entry.bytes.append(
+                                    identity, bytes->data(), bytes->size(), budget)) {
+                                ready = false;
+                                return;
+                            }
+                            entry.hash = BakeInputHash(identity);
                         }
+                        leaf += entry.hash;
+                        slot = -2; // identified by URI, distinct from an absent texture
                     };
                     for (int i = 0; i < 4; ++i)
                         texture(values.textures[i]);
                     texture(values.textures2.x);
                     texture(values.textures2.y);
+                    if (!ready)
+                        return false;
                     leaf += BakeInputHash(&values, sizeof(values));
                     AppendDdgiHashWord(leaf, uint32_t(mat->alphaMode));
                     AppendDdgiHashWord(leaf, std::bit_cast<uint32_t>(mat->alphaCutoff));
                     AppendDdgiHashWord(leaf, mat->castsShadows);
                 }
             }
-            const auto& g = mesh->geometry;
-            auto& item = cache->meshes.emplace_back();
-            smvk::MeshBoundsToWorld(world, g.aabbMin, g.aabbMax, item.center, item.radius);
-            item.hash = BakeInputHash(leaf);
+            const std::string digest = BakeInputHash(leaf);
+            std::copy_n(digest.data(), item.hash.size(), item.hash.data());
         }
+        if (region)
+            region->append(item.hash.data(), item.hash.size());
     }
+    if (!region)
+        cache->prepared.insert(key);
+    return true;
+}
+
+void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
+    auto& cache = m_ddgiBakeFingerprintCache;
     const glm::vec3 lo(h.origin[0], h.origin[1], h.origin[2]);
     const glm::vec3 hi = lo + glm::vec3(h.dims[0] - 1, h.dims[1] - 1, h.dims[2] - 1) * h.spacing;
     const float influence = smvk::ddgi::BakeInfluenceRadius(
         m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, h.spacing);
     std::string region = DdgiStem();
-    for (const auto& mesh : cache->meshes) {
-        const glm::vec3 delta = mesh.center - glm::clamp(mesh.center, lo, hi);
-        const float reach = mesh.radius + influence;
-        if (glm::dot(delta, delta) <= reach * reach)
-            region += mesh.hash;
+    PageRegion(cache, m_world, lo, hi, influence, &region);
+    // A page is local to one resolved climate. Keep that in its regional
+    // fingerprint, not the shared sun hash (neighbours may have other skies).
+    if (m_world->terrainSource.effects && m_world->terrainSource.effects->weather) {
+        const auto w = SampleWeather(*m_world,
+                                     (lo + hi) * .5f,
+                                     1.f,
+                                     m_settings.Atmosphere().Sanitized(),
+                                     -1.f,
+                                     0.f,
+                                     m_headlessPins.weatherProfile);
+        AppendDdgiHashWord(region, uint32_t(w.state));
+        for (auto v : {w.storm, w.iblScale, w.extinction, w.fogDensityScale, w.sunScatterScale})
+            AppendDdgiHashWord(region, std::bit_cast<uint32_t>(v));
     }
     h.sceneHash = smvk::ddgi::BakePageHash64(region);
     const auto sun = DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay()));
@@ -5167,7 +5284,7 @@ void WorldRenderer::FillDdgiBakeFingerprints(smvk::ddgi::BakePageHeader& h) {
 
     // Iteration budget controls convergence quality. A reader can consume
     // the same layout and transport settings at any convergence budget.
-    std::string config = "ddgi-transport-v3;"; // explicit diffuse paths
+    std::string config = "ddgi-transport-v4;"; // page-local weather and extended sun reach
     AppendDdgiHashWord(config, m_headlessPins.ddgiBounces);
     if (h.Solar()) {
         for (auto angle : gi::SolarElevations)
@@ -5281,6 +5398,69 @@ void WorldRenderer::LoadBakedDdgiPages() {
               << manifestPath << "'\n";
 }
 
+WorldRenderer::PageBatch WorldRenderer::PlanBakePages(std::span<const smvk::ddgi::BakePageKey> keys,
+                                                      bool solar,
+                                                      uint64_t byteLimit) const {
+    PageBatch plan{};
+    plan.keys = solar ? gi::SolarKeyCount : 1;
+    std::set<smvk::ddgi::BakePageKey> unique;
+    for (const auto& key : keys) {
+        if (key.cascade > 1)
+            plan.error = "invalid_cascade";
+        if (!m_ddgiBakeQueue.Reserved(key))
+            unique.insert(key);
+    }
+    plan.added = uint32_t(unique.size());
+    plan.slots = uint32_t(m_ddgiBakeQueue.ReservedCount()) + plan.added;
+    // The allocator grows one chunk at a time. Include the unused tail of
+    // loaded pools and the minimum allocation for fixed-light pages.
+    size_t reserved = 0;
+    for (const auto& pool : m_ddgiPagePools)
+        reserved += pool.count;
+    while (reserved < plan.slots && reserved < smvk::ddgi::kDdgiMaxBakedPages)
+        reserved += gi::DdgiPoolChunk(reserved, plan.slots, solar);
+    plan.bytes = reserved * gi::DdgiPageBytes(solar);
+    if (keys.empty())
+        plan.error = "no_pages";
+    else if (plan.slots > smvk::ddgi::kDdgiMaxBakedPages || plan.bytes > byteLimit)
+        plan.error = "over_budget";
+    else if ((!m_ddgiBakedPages.empty() && m_ddgiBakedPages.front().header.Solar() != solar) ||
+             (BakePageCount() && BakeSolar() != solar))
+        plan.error = "mixed_schedules";
+    else if (m_ddgiBakeAuto)
+        plan.error = "auto_bake";
+    return plan;
+}
+
+WorldRenderer::PageBatch WorldRenderer::StartBakePages(
+    std::span<const smvk::ddgi::BakePageKey> keys,
+    bool solar,
+    uint64_t byteLimit,
+    uint32_t iterations) {
+    auto plan = PlanBakePages(keys, solar, byteLimit);
+    if (!plan.error && (!m_context || !m_context->SupportsRayQueries()))
+        plan.error = "ray_queries_required";
+    if (!plan.error && BakeBusy())
+        plan.error = "busy";
+    if (!plan.error && !solar && m_settings.TimeOfDay().enabled && m_settings.TimeOfDay().playing)
+        plan.error = "clock_playing";
+    if (plan.error)
+        return plan;
+    if (solar && !m_ddgiSolarBake)
+        m_ddgiSolarBake.emplace();
+    if (!solar)
+        m_ddgiSolarBake.reset();
+    if (!solar && BakePageCount() &&
+        m_ddgiBakeSun != DdgiSunKey(daynight::Evaluate(m_settings.TimeOfDay())))
+        InvalidateBakeAll();
+    m_pageBakeFault = nullptr;
+    SetBakeIterations(iterations);
+    for (const auto& key : keys)
+        m_ddgiBakeQueue.Register(key);
+    SetBakeEnabled(BakePendingCount() != 0);
+    return plan;
+}
+
 void WorldRenderer::RegisterBakePage(int32_t x, int32_t y, int32_t z, uint32_t cascade) {
     if (!m_ddgiBakeQueue.Register({x, y, z, cascade}))
         std::cerr << "[DDGI] bake page limit reached (" << smvk::ddgi::kDdgiMaxBakedPages << ")\n";
@@ -5372,10 +5552,7 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
         chunk.first = index;
         // A solar page stores ten irradiance grids and one distance grid.
         // Limit each buffer to 64 MiB, and avoid reserving unused solar slots.
-        const size_t wanted = std::max(index + 1, expectedPages) - index;
-        const size_t perBuffer = (64u << 20) / std::max(hdr.irradianceBytes, hdr.distanceBytes);
-        const size_t minimum = hdr.Solar() ? 1u : 8u;
-        chunk.count = std::min(limit - index, std::clamp(wanted, minimum, perBuffer));
+        chunk.count = gi::DdgiPoolChunk(index, expectedPages, hdr.Solar());
         chunk.irradiance = m_context->CreateBuffer(
             hdr.irradianceBytes * chunk.count, smvk::BufferType_Storage, "ddgi baked irr pool");
         chunk.distance = m_context->CreateBuffer(
@@ -5433,6 +5610,59 @@ bool WorldRenderer::PublishBakedPage(const smvk::ddgi::BakePageHeader& hdr,
             return page.header.envHash == hdr.envHash;
         });
     return true;
+}
+
+// Write into a newly created directory only. The flat manifest is the
+// commit point, so Cook can never accept a partially written set.
+const char* WorldRenderer::ExportBakePages(const std::string& directory) {
+    namespace fs = std::filesystem;
+    if (!m_world || m_ddgiBakedPages.empty())
+        return "no_pages";
+    if (BakeBusy() || BakePendingCount())
+        return "pending_pages";
+    if (!m_ddgiBakedPagesLoaded)
+        return "inconsistent_pages";
+    const auto& first = m_ddgiBakedPages.front().header;
+    const auto prefix = "gi/" + DdgiStem() + ".";
+    std::vector<std::pair<std::string, std::span<const uint8_t>>> files;
+    std::string manifest;
+    for (const auto& page : m_ddgiBakedPages) {
+        const auto& hdr = page.header;
+        const auto name = gi::DdgiPageName(hdr);
+        const auto blob = m_world->ReadBakeBytes(prefix + name);
+        smvk::ddgi::BakePageHeader check{};
+        const uint8_t *irr, *dist, *off;
+        if (!smvk::ddgi::UnpackBakePage(blob.data(), blob.size(), check, irr, dist, off) ||
+            !gi::DdgiPageLayoutMatches(check) || gi::DdgiPageName(check) != name ||
+            check.revision != hdr.revision || check.version != first.version ||
+            check.envHash != first.envHash || check.lightsHash != first.lightsHash)
+            return "inconsistent_pages";
+        auto expected = hdr;
+        FillDdgiBakeFingerprints(expected);
+        if (check.configHash != expected.configHash || check.sceneHash != expected.sceneHash ||
+            check.envHash != expected.envHash || check.lightsHash != expected.lightsHash)
+            return "stale_pages";
+        manifest += name + "\n";
+        files.emplace_back(name, blob);
+    }
+
+    std::error_code ec;
+    const fs::path dir(directory);
+    if (!fs::create_directory(dir, ec))
+        return "create_failed";
+    const auto write = [&](const std::string& name, const void* data, size_t size) {
+        std::ofstream out(dir / name, std::ios::binary);
+        out.write(static_cast<const char*>(data), std::streamsize(size));
+        out.close();
+        return out.good();
+    };
+    for (const auto& [name, data] : files)
+        if (!write(name, data.data(), data.size()))
+            return "write_failed";
+    if (!write("manifest.tmp", manifest.data(), manifest.size()))
+        return "write_failed";
+    fs::rename(dir / "manifest.tmp", dir / "ddgimanifest", ec);
+    return ec ? "write_failed" : nullptr;
 }
 
 // Persist a published page into the runtime dynamic cluster (so the reader
@@ -5511,6 +5741,8 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         m_ddgiBakeVolume.grid.indirectScale = m_ddgiIndirectScale;
         m_ddgiBakeVolume.grid.sunScale = m_ddgiSunScale;
         m_ddgiBakeTopology = m_world->gpuSceneTopologyRevision;
+        if (!m_ddgiBakePendingDownload)
+            return; // the invalidation can change the next page's climate
     }
     if (m_ddgiBakePendingDownload) {
         const auto pending = *m_ddgiBakePendingDownload;
@@ -5530,6 +5762,10 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                   0};
         if (!m_context->DownloadDataFromBuffers(std::span<const smvk::BufferDownload>(dls, 2))) {
             m_ddgiBakeQueue.Complete(pending, false);
+            if (!m_ddgiBakeAuto) {
+                m_pageBakeFault = "download_failed";
+                m_ddgiBakeEnabled = false;
+            }
             std::cerr << "[DDGI] bake page download failed\n";
             return;
         }
@@ -5558,7 +5794,11 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                 m_ddgiBakeQueue.Complete(pending, false);
                 m_ddgiBakeEnabled = false;
                 solar.key = 0;
-                throw std::runtime_error("Solar DDGI bake requires static visibility");
+                if (m_ddgiBakeAuto)
+                    throw std::runtime_error("Solar DDGI bake requires static visibility");
+                m_pageBakeFault = "visibility_changed";
+                InvalidateBakeAll();
+                return;
             }
             if (solar.key < gi::SolarKeyCount) {
                 m_ddgiBakeQueue.Complete(pending, true);
@@ -5573,15 +5813,21 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
         hdr.distanceBytes = dist->size();
         hdr.offsetBytes = 0; // each irradiance record already carries its offset
         FillDdgiBakeFingerprints(hdr);
-        if (!PublishBakedPage(hdr, irr->data(), dist->data(), BakePageCount())) {
+        if (!PublishBakedPage(hdr, irr->data(), dist->data(), m_ddgiBakeQueue.ReservedCount())) {
             m_ddgiBakeQueue.Complete(pending, false);
-            if (m_ddgiSolarBake)
+            if (m_ddgiSolarBake && m_ddgiBakeAuto)
                 throw std::runtime_error("Solar DDGI bake page publication failed");
+            m_pageBakeFault = "publish_failed";
+            m_ddgiBakeEnabled = false;
+            if (m_ddgiSolarBake)
+                InvalidateBakeAll();
             std::cerr << "[DDGI] bake page publication failed\n";
             return;
         }
         m_ddgiBakeQueue.Complete(pending, true);
         WriteBakedPage(hdr, irr->data(), dist->data());
+        if (!m_ddgiBakeAuto && !BakePendingCount())
+            m_ddgiBakeEnabled = false;
         if (m_ddgiSolarBake && !BakePendingCount()) {
             std::cerr << "[DDGI] solar bake complete: " << BakePageCount() << " pages, "
                       << unsigned(gi::SolarKeyCount) << " keys per page\n";
@@ -5644,6 +5890,10 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                      grid,
                                      64u << 20,
                                      smvk::ddgi::TraceBackend::HardwareRT)) {
+            if (!m_ddgiBakeAuto) {
+                m_pageBakeFault = "volume_failed";
+                m_ddgiBakeEnabled = false;
+            }
             std::cerr << "[DDGI] bake volume create failed\n";
             m_ddgiBakeQueue.Complete(*job, false);
             return;
@@ -5660,6 +5910,10 @@ void WorldRenderer::UpdateDdgiBake(uint64_t frameUniformsAddress,
                                           rayMaterials,
                                           positions,
                                           indices)) {
+        if (!m_ddgiBakeAuto) {
+            m_pageBakeFault = "dispatch_failed";
+            m_ddgiBakeEnabled = false;
+        }
         m_ddgiBakeQueue.Complete(*job, false);
         return;
     }
@@ -18451,7 +18705,28 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     // tile cache) independent of the animated lighting.
     auto& clock = m_settings.TimeOfDay();
     daynight::Advance(clock, m_renderTiming.shaderDeltaSeconds);
-    const bool bakingSun = m_ddgiSolarBake && (!m_ddgiBakeAutoStarted || m_ddgiBakeEnabled);
+    bool bakingSun =
+        m_ddgiSolarBake && ((m_ddgiBakeAuto && !m_ddgiBakeAutoStarted) || m_ddgiBakeEnabled);
+    // Resolve weather at the next page, independent of the artist's camera.
+    // The registration frame of a headless bake has no known key yet.
+    auto climateJob = m_ddgiBakeEnabled && !m_ddgiBakePendingDownload &&
+                              (bakingSun || !clock.enabled || !clock.playing)
+                          ? m_ddgiBakeQueue.Peek({}, DdgiPageIterations())
+                          : std::nullopt;
+    if (climateJob && !m_ddgiBakeAuto && m_world) {
+        const auto& key = climateJob->key;
+        const float spacing = gi::DdgiPageSpacing(key.cascade);
+        const float side = float(gi::kDdgiPageDim - 1) * spacing;
+        const glm::vec3 lo = glm::vec3(key.x, key.y, key.z) * side;
+        const float influence = smvk::ddgi::BakeInfluenceRadius(
+            m_ddgiBakeMaxDistance, m_headlessPins.ddgiBounces, spacing);
+        if (!PageRegion(
+                m_ddgiBakeFingerprintCache, m_world, lo, lo + side, influence, nullptr, key)) {
+            climateJob.reset();
+            bakingSun = false;
+        }
+    }
+    const bool bakeClimate = climateJob.has_value() || bakingSun;
     const auto lighting = !m_headlessPins.probeSweep.empty() ? gi::BakeSun(m_probeSweepKey)
                           : bakingSun ? gi::BakeSun(m_ddgiSolarBake->key)
                                       : daynight::Evaluate(clock, m_giBlendAlpha);
@@ -18484,18 +18759,19 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
     const auto climate =
         m_world && m_passes.terrain && m_terrainEnabled && m_terrain.valid
             ? SampleWeather(*m_world,
-                            m_cameraPositioner.cameraPosition_,
+                            climateJob ? PageCenter(climateJob->key)
+                                       : glm::vec3(m_cameraPositioner.cameraPosition_),
                             daylight,
                             atmosphere,
-                            m_headlessPins.probeSweep.empty() && !bakingSun ? m_previousStorm
-                                                                            : -1.f,
+                            m_headlessPins.probeSweep.empty() && !bakeClimate ? m_previousStorm
+                                                                              : -1.f,
                             m_renderTiming.shaderDeltaSeconds,
                             m_headlessPins.weatherProfile)
             : worldchannels::WeatherSample{};
     // Fog and sky lighting follow the ecotope blend. Smooth fast crossings
     // but keep each bake station independent of the previous view.
     glm::vec3 climateScale(climate.fogDensityScale, climate.sunScatterScale, climate.iblScale);
-    if (m_headlessPins.probeSweep.empty() && !bakingSun) {
+    if (m_headlessPins.probeSweep.empty() && !bakeClimate) {
         if (m_previousStorm >= 0.f)
             climateScale =
                 glm::mix(climateScale,
@@ -25279,7 +25555,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         // iteration into the frame's rendergraph, then complete/download/
         // publish converged pages. Runs after the dynamic passes so the bake's
         // own trace/blend slots are independent of the camera-following field.
-        UpdateDdgiBake(frameUniformsAddress, rayMaterials, positions, indices);
+        if (climateJob || m_ddgiBakePendingDownload)
+            UpdateDdgiBake(frameUniformsAddress, rayMaterials, positions, indices);
     }
     if (!ddgiRecorded)
         m_ddgiReset = true;

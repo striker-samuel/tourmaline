@@ -242,6 +242,32 @@ Use `tests/editor_tcp_replay.py --check-probes` with an island camera facing
 terrain to compare three ray contacts with created world positions, test
 the camera pin and duplicate guard, and undo the lot.
 
+### Local diffuse pages
+
+Open **View > GI probe viz > DDGI pages** in Lit mode. Set the camera pivot
+by clicking the terrain. Use `pages S` to poll progress and `pages S plan`
+with the same arguments as `start` to estimate a batch without registering
+anything. All other operations require active work.
+
+| Action after `pages S` | Result |
+| --- | --- |
+| `plan terrain 1 1 solar 16 64` | Preview a 3 × 3 patch of broad pages following the local ground. |
+| `start pivot 0 0 solar 16 64` | Add one fine page at the pivot, using adaptive sun samples. |
+| `start pins 0 0 fixed 16 64` | Add the unique cells containing reflection pins under a paused sun. |
+| `pause` or `resume` | Stop after draining the pending readback, or continue dirty work. |
+| `refresh` | Invalidate and rebuild every registered page at its existing schedule. |
+| `hour H` | Pause the preview clock at 0 ≤ H < 24 while idle. |
+| `export` | Save the complete page set to a new project folder. Requires `--editor-tcp-project`. |
+
+After the area, specify cascade (0 for 2 m, 1 for 4 m), radius (0–4 pages,
+always 0 for pins), solar or fixed, iterations per sun key (1–64), and the
+total published pool cap (1–1024 MiB). Each page gets one local weather
+profile. The clear, storm and heavy counts sum to the proposed area. The
+budget includes existing pools and their unused capacity. A refused batch
+queues nothing. A session uses one sun schedule. Changing iterations on
+an accepted request invalidates earlier work. See the
+[interactive bake guide](ddgi_interactive_baking.md).
+
 ### Particle Lab
 
 Use `workspace S particles` to author an effect without a scene. To reopen

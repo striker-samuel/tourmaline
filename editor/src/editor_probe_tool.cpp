@@ -120,6 +120,8 @@ void EditorApp::DrawProbeTool() {
     } else if (armed)
         ImGui::TextWrapped("Click terrain or a mesh to place. Alt navigates. Esc finishes.");
     ImGui::Separator();
+    if (ImGui::CollapsingHeader("DDGI pages"))
+        DrawPageBakeTool();
 }
 
 tcp::Result EditorApp::TcpProbe(const tcp::Action& a) {

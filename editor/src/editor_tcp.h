@@ -97,6 +97,7 @@ enum class Verb {
     WorkspaceMode,
     Layout,
     Probe,
+    Pages,
     Resolution,
     Panel,
     OpenAsset,
@@ -153,6 +154,13 @@ enum class BrushSetting {
     ResetTip
 };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
+enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
+enum class PageArea { Pivot, Terrain, Pins };
+struct PagePlan {
+    PageArea area = PageArea::Pivot;
+    bool solar = true;
+    int cascade = 0, radius = 0, iterations = 16, budget = 64;
+};
 enum class Probe { Status, Arm, Off, Camera, Place, Set };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll };
 enum class Channel { Ecotope, Density, Coverage, Mix };
@@ -274,6 +282,8 @@ struct Action {
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     Probe probe = Probe::Status;
+    PageOp pages = PageOp::Status;
+    PagePlan plan{};
     Layout layout = Layout::Current;
     ResolutionOp resolution = ResolutionOp::Query;
     uint32_t gridWidth{};
@@ -616,6 +626,15 @@ struct ResolutionInfo {
     const char* job = "idle";
     std::string terrain, sceneAsset;
 };
+struct PageInfo {
+    uint32_t count{}, added{}, slots{}, keys{}, pending{}, registered{}, published{}, key{};
+    std::array<uint32_t, 3> weather{};
+    uint64_t bytes{};
+    bool running{}, ready{};
+    float hour{};
+    const char* issue{};
+    std::string folder;
+};
 struct ProbeInfo {
     bool armed{};
     uint32_t count{}, selected = UINT32_MAX;
@@ -716,6 +735,7 @@ struct Result {
                  CueInfo,
                  WorkspaceInfo,
                  ProbeInfo,
+                 PageInfo,
                  LayoutInfo,
                  ResolutionInfo,
                  PanelInfo,

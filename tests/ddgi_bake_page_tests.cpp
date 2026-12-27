@@ -3,8 +3,8 @@
 // (ddgi_bake_page.h): the immutable, world-space, versioned on-disk form the
 // interactive bake persists and the non-RT / far-cascade reader reloads.
 #include <Engine/GI/ddgi_page.h>
-#include <Engine/Rendergraph/ddgi_types.h>
 #include <Engine/Rendergraph/ddgi_bake_pages.h>
+#include <Engine/Rendergraph/ddgi_types.h>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +14,12 @@
 using namespace smvk::ddgi;
 
 int main() {
+    static_assert(tour::gi::DdgiPoolChunk(0, 1, false) == 8);
+    static_assert(tour::gi::DdgiPoolChunk(0, 1, true) == 1);
+    static_assert(tour::gi::DdgiPoolChunk(0, 65, false) == 64);
+    static_assert(tour::gi::DdgiPoolChunk(64, 65, false) == 8);
+    static_assert(tour::gi::DdgiPoolChunk(kDdgiMaxBakedPages - 1, kDdgiMaxBakedPages, false) == 1);
+    static_assert(tour::gi::DdgiPageBytes(true) > tour::gi::DdgiPageBytes(false));
     // A carried cell must be refreshed once every four updates even if the
     // camera moves exactly one probe per frame in either direction.
     for (int step : {-1, 0, 1}) {

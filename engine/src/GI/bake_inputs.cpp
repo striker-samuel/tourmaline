@@ -4,6 +4,7 @@
 // See bake_inputs.h for the model (the unit hash, the merkle, the 1 m
 // bound's case, the observed-reach sweep, the no-compat contract).
 
+#include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h>
 
 #include <algorithm>
@@ -24,59 +25,7 @@ using namespace ::smvk;
 
 namespace {
 
-// FNV-1a 64 with a length finish — byte-identical to the artifact cache's
-// HashBytes (local-cache grade, deterministic across runs/platforms).
-uint64_t Fnv64(const void* data, size_t size) {
-    const auto* bytes = static_cast<const uint8_t*>(data);
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < size; ++i) {
-        h ^= bytes[i];
-        h *= 1099511628211ull;
-    }
-    h ^= uint64_t(size) * 0x9E3779B97F4A7C15ull;
-    h *= 0xFF51AFD7ED558CCDull;
-    h ^= h >> 32;
-    return h;
-}
-
-void AppendHex(std::string& out, uint64_t v) {
-    static const char kHex[] = "0123456789abcdef";
-    for (int i = 15; i >= 0; --i)
-        out.push_back(kHex[(v >> (4 * i)) & 0xF]);
-}
-
-// Streaming hasher: the unit hashes fold labeled fields (domain tags
-// make collisions between differently-shaped inputs structurally
-// impossible, and the length finish separates concatenations).
-struct Hasher {
-    uint64_t h = 1469598103934665603ull;
-    size_t bytes = 0;
-    void feed(const void* data, size_t size) {
-        const auto* p = static_cast<const uint8_t*>(data);
-        for (size_t i = 0; i < size; ++i) {
-            h ^= p[i];
-            h *= 1099511628211ull;
-        }
-        bytes += size;
-    }
-    void feed(const std::string& s) {
-        feed(s.data(), s.size());
-    }
-    template <typename T> void feedPod(const T& v) {
-        static_assert(std::is_trivially_copyable_v<T>);
-        feed(&v, sizeof(v));
-    }
-    std::string str() const {
-        uint64_t f = h;
-        f ^= uint64_t(bytes) * 0x9E3779B97F4A7C15ull;
-        f *= 0xFF51AFD7ED558CCDull;
-        f ^= f >> 32;
-        std::string out;
-        out.reserve(16);
-        AppendHex(out, f);
-        return out;
-    }
-};
+using Hasher = BakeInputDigest;
 
 inline int32_t CellOf(float v) {
     return int32_t(std::floor(v / BakeCellGrid::kCell));
@@ -85,10 +34,9 @@ inline int32_t CellOf(float v) {
 } // namespace
 
 std::string BakeInputHash(const void* data, size_t size) {
-    std::string out;
-    out.reserve(16);
-    AppendHex(out, Fnv64(data, size));
-    return out;
+    BakeInputDigest digest;
+    digest.feed(data, size);
+    return digest.str();
 }
 
 // ---------------------------------------------------------------------------

@@ -439,6 +439,17 @@ void protocol() {
                              "v2 resolution 1 grid 20.5",
                              "v2 resolution 1 preset /x"})
         assert(!action(line).action);
+    assert(action("v2 pages 1").action->pages == PageOp::Status);
+    const auto plan = action("v2 pages 1 plan terrain 1 4 solar 16 512");
+    assert(plan.action && plan.action->plan.area == PageArea::Terrain &&
+           plan.action->plan.radius == 4);
+    assert(action("v2 pages 1 start pins 0 0 fixed 1 16").action->pages == PageOp::Start);
+    assert(action("v2 pages 1 hour 12.5").action->points[0] == 12.5f);
+    assert(!action("v2 pages 1 hour nan").action && !action("v2 pages 1 hour 24").action);
+    assert(!action("v2 pages 1 start pins 0 4 solar 1 64").action);
+    assert(!action("v2 pages 1 plan terrain 0 5 solar 1 64").action);
+    assert(!action("v2 pages 1 plan pivot -1 0 solar 0 64").action);
+    assert(!action("v2 pages 1 plan pivot 0 0 solar 1 1025").action);
     assert(action("v2 probe 1").action->verb == Verb::Probe);
     assert(action("v2 probe 1 arm").action->probe == Probe::Arm);
     assert(action("v2 probe 1 camera").action->probe == Probe::Camera);

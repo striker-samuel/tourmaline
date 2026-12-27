@@ -3,6 +3,7 @@
 #include <Engine/GI/solar_probe.h>
 #include <Engine/Rendergraph/ddgi_bake_page.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <span>
@@ -21,14 +22,32 @@ inline constexpr float kDdgiPageSpacing = 2.f;
 inline constexpr float DdgiPageSpacing(uint32_t cascade) {
     return kDdgiPageSpacing * (cascade == 1 ? 2.f : 1.f);
 }
+inline constexpr uint64_t DdgiPageBytes(bool solar) {
+    constexpr uint64_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
+    return probes *
+           ((solar ? SolarKeyCount : 1u) * smvk::ddgi::kIrrStride * sizeof(smvk::ddgi::Irradiance) +
+            smvk::ddgi::kDistanceBins * sizeof(smvk::ddgi::DistanceMoments));
+}
+
+// Model the allocator exactly, including the tail of the final 64 MiB block.
+inline constexpr size_t DdgiPoolChunk(size_t first, size_t pages, bool solar) {
+    constexpr size_t probes = kDdgiPageDim * kDdgiPageDim * kDdgiPageDim;
+    constexpr size_t distance =
+        probes * smvk::ddgi::kDistanceBins * sizeof(smvk::ddgi::DistanceMoments);
+    const size_t largest = std::max<size_t>(distance, DdgiPageBytes(solar) - distance);
+    const size_t perBuffer = (64u << 20) / largest;
+    const size_t wanted = std::max(first + 1, pages) - first;
+    return std::min<size_t>(smvk::ddgi::kDdgiMaxBakedPages - first,
+                            std::clamp<size_t>(wanted, solar ? 1u : 8u, perBuffer));
+}
+
 inline uint32_t DdgiPageCascade(const smvk::ddgi::BakePageHeader& h) {
     return h.spacing == DdgiPageSpacing(1) ? 1u : 0u;
 }
 
 inline std::string DdgiPageName(const smvk::ddgi::BakePageHeader& h) {
-    return (DdgiPageCascade(h) ? "c1_" : "") +
-           std::to_string(h.keyX) + "_" + std::to_string(h.keyY) + "_" + std::to_string(h.keyZ) +
-           ".ddgipage";
+    return (DdgiPageCascade(h) ? "c1_" : "") + std::to_string(h.keyX) + "_" +
+           std::to_string(h.keyY) + "_" + std::to_string(h.keyZ) + ".ddgipage";
 }
 
 inline bool DdgiPageLayoutMatches(const smvk::ddgi::BakePageHeader& h) {

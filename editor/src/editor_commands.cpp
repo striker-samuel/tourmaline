@@ -5284,6 +5284,24 @@ void EditorApp::InvalidateBakeForEdit(const EditCmd& c) {
         m_ddgiBakeEditHandled = false;
         return;
     }
+    // A pin can be a parent or share a transform with scene geometry.
+    // Only skip transform invalidation for isolated reflection pins.
+    const auto pin = [&](uint32_t node) {
+        const auto& scene = m_world->m_hierarchy;
+        return node < scene.hierarchy.size() && scene.hierarchy[node].firstChild < 0 &&
+               FindCubemap(scene, node) && !FindMesh(scene, node) && !FindLight(scene, node);
+    };
+    const bool transform =
+        c.verb == EditVerb::Translate || c.verb == EditVerb::Rotate || c.verb == EditVerb::Scale;
+    if (c.verb == EditVerb::CreateCubemap || c.verb == EditVerb::SetCubemapAttr ||
+        (transform && pin(c.node)) ||
+        (c.verb == EditVerb::TransformGesture && !c.transforms.empty() &&
+         std::all_of(c.transforms.begin(), c.transforms.end(), [&](const auto& change) {
+             return pin(change.node);
+         }))) {
+        m_ddgiBakeEditHandled = true;
+        return;
+    }
     if (c.hierarchy) {
         m_wysiwyg->InvalidateBakeAll();
         m_ddgiBakeEditHandled = true;

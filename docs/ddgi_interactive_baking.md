@@ -124,27 +124,69 @@ for incremental updates only.
 
 ## Editor and scheduling
 
-- Use the GI panel to register the scene bounds, select the iteration budget
-  and enable baking. The renderer processes one full iteration each frame.
-  One working volume stays on the same page until convergence. Its grid
-  has 8 × 8 × 8 probes at 2 m spacing, with 64 rays per probe per iteration.
+Open **View > GI probe viz > DDGI pages** or the DDGI section of the
+Bake panel. Keep a Lit viewport active. Click terrain to place the camera
+pivot, or place reflection pins in rooms. Choose the pivot plane, a
+terrain patch, or one cell per pin. The terrain option samples the ground
+at each cell centre plus 1.6 m. A radius of one covers a 3 × 3 patch.
+Use the 4 m grid for broad coverage and the 2 m grid for details.
+
+**Bake area** adds new pages and updates dirty work. **Pause bake** finishes
+a pending readback. **Update pending** resumes without registering the
+current camera patch. **Refresh all** deliberately restarts the registered
+pages. Changing the iteration count restarts previous work on acceptance.
+
+The interactive renderer first checks up to 32,768 instance bounds per
+frame. It reads at most 1 MiB of retained geometry and texture data per
+frame for the local fingerprint. Instances share one geometry digest.
+The renderer keeps the preview clock during preparation. The sun sweep
+begins after those inputs are ready.
+
+The GPU cap covers existing and proposed immutable page pools, including
+unused slots in allocation chunks. It excludes the working volume, CPU
+snapshots and other viewport memory. A batch that would exceed the cap
+or the 512-key limit is refused in full. One solar page stores ten
+irradiance grids and one shared distance grid (6.08 MiB). A 3 × 3 solar
+patch fits a fresh 64 MiB budget. Use one sun schedule per session.
+
+Weather comes from the ecotope blend at each page centre, respecting
+the world's active profile and any forced override. The preview counts
+one resolved climate per page. This avoids multiplying every grid by
+three weather variants. Changes to the sampled profile or its lighting
+response require a refresh. Solar pages support scrubbing the clock
+without baking again. A fixed-light bake needs a stopped clock. The
+renderer traces one full iteration each frame, with 64 rays per probe
+and one shared working volume. Its readback still blocks at each key.
+
 - `EditorApp::InvalidateBakeForEdit` approximates transform edits with a
   buffered world-space sphere. The edit region and page fingerprint use
   the same reach for the primary ray, diffuse continuations and final sun
   ray, plus one cell for relocation and offsets. Three continuations at
-  60 m with 2 m spacing give 302 m. Pages with newly included meshes
-  require rebaking. Other edits and unknown bounds invalidate the queue. Exact old
+  60 m with a 200 m sun reach and 2 m spacing give 442 m. Pages with newly included meshes
+  require rebaking. Placing or configuring a reflection pin leaves diffuse
+  pages alone. Unknown bounds invalidate the queue. Exact old
   and new bounds for long moves remain open.
 - After the last iteration, `DownloadDataFromBuffers` blocks until the copy
   completes. An intervening edit discards that result. Recording, download
   or allocation failures leave work pending. Progress counts published
   pages, independent of optional disk output.
-- Loaded and registered pages share a limit of 512 unique keys. A warning
-  reports partial coverage. Pool growth appends buffer pairs, keeping
+- Loaded and registered pages share a limit of 512 unique keys. The automatic
+  full-scene path warns about partial coverage. Pool growth appends buffer pairs, keeping
   earlier addresses valid. Both slots of a page descriptor point to its
   published data, separate from the working volume.
 
 ## Persistence and compatibility
+
+**Export pages** creates a fresh project folder under `bakes/`.
+The button becomes available when all registered pages are complete.
+The exporter checks the stored page headers against the live fingerprints,
+then publishes the manifest last. Add the reported project-relative
+folder as a `ddgi-pages` line immediately after the matching world in
+the recipe. Use the source tour filename without the extension as the
+world name. The editor leaves the recipe untouched. Runtime validation
+still requires matching cooked geometry, materials, lighting and weather.
+A successful editor export alone does not verify that a cooked scene
+matches. Check for rejected fingerprints on a cold launch.
 
 `WriteBakedPage` injects the page and manifest into the world. Setting
 `SetBakeOutputDir` or `TOURMALINE_DDGI_BAKE` also requests disk output

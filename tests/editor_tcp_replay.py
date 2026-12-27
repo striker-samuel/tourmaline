@@ -2092,6 +2092,72 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             if initial_panel == "0":
                 expect(panel + " hide", open=0)
         print("Probe placement, camera, duplicate guard, undo/redo passed", flush=True)
+    if args.check_pages or args.export_pages:
+        pages = f"pages {scene}"
+        assert client.request(f"v2 {pages} pause") == "v2 error active_required"
+        with client.work(scene):
+            expect(f"view {scene} lit")
+            initial = expect(pages, pending=0, running=0, total=0)
+            expect(f"{pages} hour 11.25", hour=11.25)
+            fixed = expect(f"{pages} plan pivot 0 0 fixed 1 64", pages=1, keys=1)
+            assert int(fixed["bytes"]) >= 8 * 1024**2
+            large = expect(f"{pages} plan terrain 1 4 solar 2 64", pages=81, keys=10, issue="over_budget")
+            assert sum(int(large[k]) for k in ("clear", "storm", "heavy")) == 81
+            assert client.request(f"v2 {pages} start terrain 1 4 solar 2 64") == "v2 error over_budget"
+            expect(pages, total=0, pending=0, published=initial["published"])
+            pin = f"probe {scene}"
+            expect(f"{pin} camera")
+            expect(f"{pages} plan pins 0 0 solar 1 64", pages=1)
+            expect(f"undo {scene} tour")
+            expect(f"{pages} plan pins 0 0 solar 1 64", pages=0, issue="no_pages")
+            small = expect(f"{pages} plan terrain 1 0 solar 2 64", pages=1, keys=10, issue="none")
+            print("Page plans", fixed, large, small, flush=True)
+            expect(f"{pages} start terrain 1 0 solar 2 64", total=1, pending=1, running=1)
+            expect(f"{pages} pause", running=0, pending=1)
+            expect(f"{pages} resume", running=1)
+
+            def complete():
+                start = time.monotonic()
+                seen = set()
+                while time.monotonic() - start < 80:
+                    state = expect(pages, total=1, keys=10, issue="none")
+                    if state["pending"] == "0":
+                        assert state["running"] == "0" and int(state["published"]) > 0, state
+                        print("Solar page published", state, "observed keys", sorted(seen),
+                              "seconds", round(time.monotonic() - start, 3), flush=True)
+                        return
+                    assert state["published"] == initial["published"] or state["published"] == "1"
+                    seen.add(int(state["key"]))
+                    time.sleep(.025)
+                raise TimeoutError(f"Page did not publish: {state}, keys {seen}")
+            complete()
+            if args.export_pages or args.copy_resolution:
+                saved = expect(f"{pages} export", published=1)
+                assert re.fullmatch(r"bakes/ddgi-[0-9]+", saved["folder"])
+                output = args.project_copy / saved["folder"]
+                names = (output / "ddgimanifest").read_text().splitlines()
+                assert len(names) == 1 and re.fullmatch(r"c1_-?\d+_-?\d+_-?\d+\.ddgipage", names[0])
+                payload = (output / names[0]).read_bytes()
+                assert len(payload) == int(small["bytes"]) + 120
+                assert int.from_bytes(payload[:4], "little") == 0x44444750
+                assert int.from_bytes(payload[4:8], "little") == 2
+                assert any(payload[120:]), "empty GPU payload"
+                print("Solar export", saved, names, len(payload), flush=True)
+            else:
+                assert client.request(f"v2 {pages} export") == "v2 error project_read_only"
+            expect(f"{pages} hour 18.5", pending=0, hour=18.5)
+            expect(f"{pages} plan pivot 0 0 fixed 1 64", issue="mixed_schedules")
+            expect(f"{pin} camera")
+            expect(pages, pending=0)
+            expect(f"offset {scene} 0 1 0")
+            expect(pages, pending=0)
+            expect(f"undo {scene} tour")
+            expect(f"undo {scene} tour")
+            expect(pages, pending=0)
+            expect(f"{pages} refresh", running=1, pending=1)
+            complete()
+            expect(f"{pages} hour {initial['hour']}")
+        print("DDGI pages: budget, local climate, pause, complete, retime, pins, refresh passed", flush=True)
     if args.check_particles:
         lab = f"particle {scene}"
         panel = f"panel {scene} particles"
@@ -2346,7 +2412,7 @@ def run(args, prefs):
     exe = args.exe.resolve()
     cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
            "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
-    if args.copy_resolution:
+    if args.copy_resolution or args.export_pages:
         cmd.append("--editor-tcp-project")
     if args.present:
         cmd.extend(["--present", args.present])
@@ -2447,6 +2513,10 @@ if __name__ == "__main__":
                         help="exercise grid, spacing and channel presets without saving")
     parser.add_argument("--copy-resolution", action="store_true",
                         help="also create a new terrain and scene in the disposable project")
+    parser.add_argument("--export-pages", action="store_true",
+                        help="also save and inspect a new DDGI bake folder in the disposable project")
+    parser.add_argument("--check-pages", action="store_true",
+                        help="exercise local DDGI page budgeting and solar publication (needs ray queries)")
     parser.add_argument("--check-probes", action="store_true",
                         help="place pinned cubemaps over terrain, verify positions and undo")
     parser.add_argument("--check-particles", action="store_true",
@@ -2527,6 +2597,8 @@ if __name__ == "__main__":
         options.check_operations = options.profile = True
     if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):
         parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
+    if options.export_pages and options.check_resolution and not options.copy_resolution:
+        parser.error("--export-pages enables writes and cannot test read-only resolution copies")
     if options.check_windows:
         options.check_path = True
         if options.check_box:

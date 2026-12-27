@@ -316,7 +316,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "resolution", "particle", "effect", "probe", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -327,6 +327,10 @@ def main():
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
+        elif name == "pages":
+            cmd.add_argument("operation", nargs="*", help=(
+                "plan|start pivot|terrain|pins CASCADE RADIUS solar|fixed ITERATIONS MIB | "
+                "pause | resume | refresh | hour H | export. Export also needs --editor-tcp-project."))
         elif name == "probe":
             cmd.add_argument("operation", nargs="*", help="arm | off | camera | place U V | set LIFT RADIUS")
         elif name == "effect":
@@ -498,7 +502,7 @@ def main():
                    "pivot": ("node", "bounds")}[args.mode]
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
-    if args.command in ("machine", "clip", "particle", "effect", "probe"):
+    if args.command in ("machine", "clip", "particle", "effect", "probe", "pages"):
         operators = {"*", "==", "!=", "<", ">", "<=", ">="} if args.command == "machine" else set()
         if any(part not in operators and not re.fullmatch(r"[a-zA-Z0-9_+.-]+", part)
                for part in args.operation):
@@ -785,7 +789,7 @@ def main():
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()
-                if args.command in ("machine", "clip", "resolution", "particle", "effect", "probe"):
+                if args.command in ("machine", "clip", "resolution", "particle", "effect", "probe", "pages"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

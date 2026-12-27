@@ -299,6 +299,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         return TcpPanel(a);
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
+    if (a.verb == Verb::Pages)
+        return TcpPages(a);
     if (a.verb == Verb::Probe)
         return TcpProbe(a);
     if (a.verb == Verb::Resolution)

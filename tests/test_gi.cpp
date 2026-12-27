@@ -27,6 +27,7 @@
 #include <Engine/App/world_page.h>    // WorldPage (static-bake-light harvest test)
 #include <Engine/Asset/compression.h> // Lz4Compress (payload fixtures)
 #include <Engine/GI/bake.h>
+#include <Engine/GI/bake_digest.h>
 #include <Engine/GI/bake_inputs.h> // RecordCaptureReach (the reach sweep)
 #include <Engine/GI/bc6h.h>
 #include <Engine/GI/cubemap_volume.h>
@@ -3495,6 +3496,19 @@ void TestGiVolumeBc6hRoundTrip() {
 // this: flipping the white-world override or the firefly clamp kept
 // matching old records, so the A/B compared a stale bake).
 void TestBakeInputHashFolds() {
+    // A resumed editor fingerprint and a synchronous cooked read must agree.
+    for (size_t step : {1u, 3u, 16u, 27u}) {
+        tour::BakeByteCursor cursor;
+        const std::string input = "ordered source bytes";
+        std::string parts;
+        for (size_t i = 0; i <= input.size(); ++i) {
+            size_t budget = step;
+            if (cursor.append(parts, input.data(), input.size(), budget))
+                break;
+            Check(!budget && parts.empty(), "page digest pauses only at the byte limit");
+        }
+        Check(parts == tour::BakeInputHash(input), "incremental page digest matches cook");
+    }
     // HEAP-constructed (the world-entity-tests convention): ::tour::WorldPage is
     // far too large for a stack frame — a by-value instance overflowed
     // the stack at the function prologue (0xC00000FD before the first

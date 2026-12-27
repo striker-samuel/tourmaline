@@ -22,6 +22,7 @@
 #include "editor_brush_trace.h"
 #include <Engine/Renderer/vertex_layouts.h>
 #include <Engine/Rendergraph/ddgi_types.h>
+#include <Engine/WorldPartition/env_tile_pak.h>
 #include <stb_image_write.h>
 
 #include <algorithm>
@@ -2855,6 +2856,11 @@ void EditorApp::LaunchWysiwyg() {
     // changes) show up per frame with no rebinding. The editor's
     // stop/relaunch owns the lifetime (DriveWysiwygLive's witnesses).
     m_wysiwyg->SetBorrowedWorld(m_world.get());
+    const auto worldName = std::filesystem::path(m_tourPath).stem().string();
+    m_wysiwyg->SetPageBakeStem(
+        tour::SceneBakeStem(worldName.empty() ? SceneIdForHost() : worldName));
+    m_pageExport.clear();
+    m_pageIssue = nullptr;
     m_wysiwyg->SetInlineOutput(true);
     // Editor previews intentionally stay on the PCF shadow path.
     // EVSM's MSAA depth/moment/blur atlases are not supported in this

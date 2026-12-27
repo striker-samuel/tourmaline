@@ -5,17 +5,22 @@
 int main() {
     using namespace smvk::ddgi;
     // Even with no diffuse continuation a remote sun blocker can affect a hit.
-    static_assert(BakeInfluenceRadius(60.f, 0, 2.f) == 122.f);
+    static_assert(BakeInfluenceRadius(60.f, 0, 2.f) == 262.f);
     constexpr float influence = BakeInfluenceRadius(60.f, 3, 2.f);
-    static_assert(influence == 302.f);
+    static_assert(influence == 442.f);
     BakePageQueue remote;
     assert(remote.Register({0, 0, 0}));
+    static_assert(BakeInfluenceRadius(300, 0, 2) == 602.f);
+    auto peek = remote.Peek({0, 0, 0}, 1);
+    assert(peek && !remote.Current(*peek) && remote.ReservedCount() == 1);
+    assert(remote.Reserved({0, 0, 0}) && !remote.Reserved({0, 1, 0}));
     auto job = remote.Acquire({0, 0, 0}, 1);
+    assert(job && remote.Current(*peek) && !remote.Peek({0, 0, 0}, 1));
     assert(job && remote.Complete(*job, true));
     // The page ends at x=14. Include the boundary and exclude edits beyond it.
-    remote.InvalidateRegion({317, 0, 0}, {318, 1, 1}, 14, influence);
+    remote.InvalidateRegion({457, 0, 0}, {458, 1, 1}, 14, influence);
     assert(remote.DirtyCount(1) == 0);
-    remote.InvalidateRegion({316, 0, 0}, {317, 1, 1}, 14, influence);
+    remote.InvalidateRegion({456, 0, 0}, {457, 1, 1}, 14, influence);
     assert(remote.DirtyCount(1) == 1);
 
     BakePageQueue q;

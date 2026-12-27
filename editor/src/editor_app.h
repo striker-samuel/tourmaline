@@ -1844,6 +1844,12 @@ class EditorApp : public tour::App {
     void ProbePointer(float x, float y, bool hover, bool pressed);
     const char* DropProbe(std::optional<glm::vec3> contact, bool camera);
     void DrawProbeTool();
+    tcp::PagePlan m_pagePlan;
+    const char* m_pageIssue = nullptr;
+    std::string m_pageExport;
+    tcp::PageInfo PageAction(tcp::PageOp op, const tcp::PagePlan& plan, float hour = 0);
+    void DrawPageBakeTool();
+    tcp::Result TcpPages(const tcp::Action& action);
     tcp::Result TcpProbe(const tcp::Action& action);
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
     // node + node-local ::tour::SceneGiVolume definition. ExecCreateGiVolume records
