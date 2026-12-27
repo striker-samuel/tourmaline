@@ -547,7 +547,8 @@ std::span<const uint32_t> EditorApp::CollectBoxNodes(const EditorViewport& vp,
     const glm::uvec2 ext(uint32_t(vp.rect.w), uint32_t(vp.rect.h));
     const auto& world = *m_world;
     const auto& scene = world.m_hierarchy;
-    const PickBounds::BoxQuery query{vp.viewProj, {x0, y0, x1, y1}, ext, scene.hierarchy.size()};
+    const PickBounds::BoxQuery query{
+        vp.viewProj, {x0, y0, x1, y1}, ext, scene.hierarchy.size(), HelperMain(vp)};
     return PickCandidates().BoxNodes(
         query, scene.hidden, [&](const PickBounds::Entry& item, bool inside) {
             if (!tour::IsVisibleNode(scene, int(item.node)))
@@ -649,6 +650,11 @@ void EditorApp::DrawViewportChrome() {
     for (int i = 0; i < count; ++i) {
         const EditorViewport& vp = m_viewports[i];
         const bool active = (i == m_activeVp);
+        if (HelperMain(vp) && vp.rect.w >= 165 && vp.rect.h >= 65)
+            dl->AddText({origin.x + vp.rect.x + 8,
+                         origin.y + vp.rect.y + vp.rect.h - ImGui::GetTextLineHeight() - 6},
+                        IM_COL32(241, 195, 115, 245),
+                        "Main frustum only");
         dl->AddRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                     ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
                     active ? IM_COL32(120, 200, 255, 220) : IM_COL32(70, 70, 76, 180),

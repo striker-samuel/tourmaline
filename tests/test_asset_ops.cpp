@@ -470,6 +470,19 @@ void TestPickBounds() {
     moved[3].x = -100.f;
     blocks.ClipDraws(moved, draws);
     Check(draws.empty(), "helpers.clip.camera-change-clears-list");
+    blocks.ClipDraws(glm::mat4(1), draws, moved);
+    Check(draws.empty(), "helpers.clip.primary-outside");
+    blocks.ClipDraws(glm::mat4(1), draws, glm::mat4(1));
+    Check(draws == std::vector<uint32_t>{32, 68}, "helpers.clip.primary-changed");
+    blocks.ClipDraws(moved, draws, glm::mat4(1));
+    Check(draws.empty(), "helpers.clip.shared-primary-different-helper");
+    blocks.Rebuild(1, [&](auto& rows) {
+        auto row = item(42, .25f);
+        row.item = 17;
+        rows.push_back(row);
+    });
+    blocks.ClipDraws(glm::mat4(1), draws, glm::mat4(1));
+    Check(draws == std::vector<uint32_t>{17}, "helpers.clip.invalidate-primary-on-rebuild");
     blocks.Rebuild(1, [&](auto& rows) { rows.push_back(item(7, -3.f)); });
     gather(1.f);
     Check(!tested, "pick.rebuild-discards-old-bounds");
@@ -512,6 +525,11 @@ void TestPickBounds() {
     Check(selected().empty(), "marquee.camera-invalidation");
     query.viewProj = glm::mat4(1.f);
     Check(selected().size() == 3, "marquee.restored-camera");
+    query.main = glm::mat4(1);
+    (*query.main)[3].x = 10.f;
+    Check(selected().empty(), "marquee.helpers-main");
+    query.main.reset();
+    Check(selected().size() == 3, "marquee.helpers-all");
     blocks.Rebuild(33002, [&](auto& rows) {
         for (uint32_t n = 33001; n > 0; --n)
             rows.push_back(box(n));

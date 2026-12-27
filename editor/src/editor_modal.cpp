@@ -500,7 +500,9 @@ void EditorApp::ModalFrameHistogramToggle() {
 }
 
 void EditorApp::ModalVpLayoutToggle() {
-    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
+    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_mapPainting ||
+        m_brushPressed || m_interaction || (doc && doc->drawing()))
         return;
     m_vpLayout = (m_vpLayout == 0) ? 1 : 0;
     // Single layout shows viewport 0 only: make it the current one so
@@ -524,14 +526,19 @@ void EditorApp::ModalCommandPalette() {
 }
 
 void EditorApp::ModalUiToggle() {
-    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging)
+    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_mapPainting ||
+        m_brushPressed || m_interaction || (doc && doc->drawing()))
         return;
     m_dockStageDetached = false;
     m_uiMode = !m_uiMode;
-    // When restoring the workspace, recapture the viewport dock content
-    // instead of trusting a rect left over from fullscreen rendering.
-    if (m_uiMode)
-        m_dockViewportVisible = false;
+    if (!m_uiMode) {
+        m_worldMapVisible = m_mapSceneFocused = false;
+        m_ecotopes.deactivate();
+    }
+    // Focus mode never writes the dock rectangle. Reuse it until the
+    // restored panel measures itself, avoiding an intermediate allocation.
+    m_dockViewportHovered = false;
 }
 
 void EditorApp::ModalDelete() {

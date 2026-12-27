@@ -414,6 +414,9 @@ void protocol() {
     assert(action("v2 layout 1 quad").action->layout == Layout::Quad);
     assert(action("v2 layout 1 focus").action->layout == Layout::Focus);
     assert(action("v2 layout 1 panels").action->layout == Layout::Panels);
+    assert(action("v2 layout 1 helpers-main").action->layout == Layout::HelpersMain);
+    assert(action("v2 layout 1 helpers-all").action->layout == Layout::HelpersAll);
+    assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
     const auto panel = action("v2 panel 1 channels hide").action;
     assert(panel && panel->verb == Verb::Panel && panel->panelOpen == false &&

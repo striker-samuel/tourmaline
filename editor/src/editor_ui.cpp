@@ -1142,10 +1142,11 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawAssetWorkspace();
         return;
     }
-    DrawIntersectionToolsWindow();
+    if (m_uiMode)
+        DrawIntersectionToolsWindow();
     // Options is a large standalone settings window, not a dock tab.
     // Render settings retain their existing live-update/autosave behavior.
-    if (m_showRenderSettingsPanel) {
+    if (m_uiMode && m_showRenderSettingsPanel) {
         ImGui::SetNextWindowSize(ImVec2(900.0f, 700.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Options", &m_showRenderSettingsPanel, ImGuiWindowFlags_NoDocking)) {
             if (ImGui::BeginTabBar("OptionsTabs")) {
@@ -1538,13 +1539,19 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         }
     }
 
-    if (m_showComponentTable)
+    if (m_uiMode && m_showComponentTable)
         DrawComponentTable();
     DrawInsetTag();
     DrawViewportChrome(); // borders, camera chips, box-select rect
     // The live renderer follows the same rectangle as the viewport overlay.
     DrawLiveViewStage();
     DrawVerbToast();
+    if (!m_uiMode) {
+        m_prefabRectFresh = false;
+        DrawSelectionRadial();
+        DrawCommandPalette();
+        return;
+    }
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
@@ -2767,6 +2774,9 @@ void EditorApp::DrawMenuBar() {
             ModalVpLayoutToggle();
         if (ImGui::MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) && m_vpLayout != 1)
             ModalVpLayoutToggle();
+        ImGui::MenuItem("Limit helpers to main camera", nullptr, &m_helpersMainOnly);
+        ImGui::SetItemTooltip("Clip orthographic meshes and picks to the main camera frustum. "
+                              "Disable to place objects beyond the current shot.");
         if (ImGui::BeginMenu("Panels")) {
             DrawPanelMenu();
             ImGui::EndMenu();

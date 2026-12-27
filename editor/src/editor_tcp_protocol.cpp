@@ -763,6 +763,10 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.layout = Layout::Focus;
             else if (args[2] == "panels")
                 a.layout = Layout::Panels;
+            else if (args[2] == "helpers-main")
+                a.layout = Layout::HelpersMain;
+            else if (args[2] == "helpers-all")
+                a.layout = Layout::HelpersAll;
             else
                 return {bad, {}};
         }
@@ -1396,7 +1400,7 @@ std::string format(const Result& r) {
     if (auto* v = std::get_if<LayoutInfo>(&r.data))
         return prefix + " layout=" + (v->quad ? "quad" : "single") +
                " panels=" + std::to_string(v->panels) + " active=" + std::to_string(v->active) +
-               "\n";
+               " helpers=" + (v->helpersMain ? "main" : "all") + "\n";
     if (auto* p = std::get_if<PanelInfo>(&r.data))
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +

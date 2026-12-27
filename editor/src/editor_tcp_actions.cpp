@@ -273,9 +273,11 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             ModalVpLayoutToggle();
         if ((a.layout == Layout::Focus && m_uiMode) || (a.layout == Layout::Panels && !m_uiMode))
             ModalUiToggle();
+        if (a.layout == Layout::HelpersMain || a.layout == Layout::HelpersAll)
+            m_helpersMainOnly = a.layout == Layout::HelpersMain;
         tcp::Result result;
         result.scene = m_tcpScene;
-        result.data = tcp::LayoutInfo{m_vpLayout == 1, m_uiMode, m_activeVp};
+        result.data = tcp::LayoutInfo{m_vpLayout == 1, m_uiMode, m_activeVp, m_helpersMainOnly};
         return result;
     }
     if (a.verb == Verb::Panel)

@@ -137,6 +137,14 @@ editor window. Check `view S` for primary viewport dimensions and
 `render S` for the settled render target on subsequent frames. Rays
 and screen coordinates continue to address the primary viewport.
 
+In quad mode, **View > Limit helpers to main camera** limits orthographic
+draws, picks and marquee selection to objects whose bounds intersect the
+primary live camera frustum. `layout S helpers-main` selects this mode.
+`layout S helpers-all` restores independent clipping (default). The
+`helpers` field reports the preference. The filter does not use GPU
+occlusion or change the full live renderer. UV and meshlet views are
+unaffected. Use independent views for positioning outside the shot.
+
 ### Live panels
 
 In the world workspace, query `panel S KEY`. The `open` field matches

@@ -604,7 +604,9 @@ class EditorApp : public tour::App {
     };
     using PickBounds = picking::PickBounds;
     mutable PickBounds m_pickBounds;
-    std::optional<PickHit> PickRay(glm::vec3 origin, glm::vec3 dir) const;
+    std::optional<PickHit> PickRay(glm::vec3 origin,
+                                   glm::vec3 dir,
+                                   const std::optional<glm::mat4>& main = {}) const;
     const PickBounds& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
@@ -691,7 +693,25 @@ class EditorApp : public tour::App {
     std::vector<EditorCam> m_editorCams; // Persp + Top + Side + Front defaults
     EditorViewport m_viewports[kMaxViewports];
     // Owned until graph recording completes. An empty culled list draws nothing.
-    std::array<std::vector<uint32_t>, kMaxViewports> m_helperDraws;
+    struct HelperDraws {
+        glm::mat4 camera{1.f};
+        std::optional<glm::mat4> main;
+        bool valid = false;
+        std::vector<uint32_t> indices;
+    };
+    mutable std::array<HelperDraws, kMaxViewports> m_helperDraws;
+    bool m_helpersMainOnly = false;
+    bool CullHelper(const EditorViewport& vp) const {
+        return &vp != &m_viewports[0] && vp.frame.proj[3][3] > .5f &&
+               vp.viewMode != ViewMode::Meshlets && vp.viewMode != ViewMode::Uv0 &&
+               vp.viewMode != ViewMode::Uv1 && vp.viewMode != ViewMode::FlatUv0 &&
+               vp.viewMode != ViewMode::FlatUv1;
+    }
+    std::optional<glm::mat4> HelperMain(const EditorViewport& vp) const {
+        if (m_helpersMainOnly && CullHelper(vp) && LiveViewViewport() == 0)
+            return m_viewports[0].viewProj;
+        return {};
+    }
     int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
     int m_activeVp = 0; // hovered/last-active viewport index
     int ViewportCount() const {

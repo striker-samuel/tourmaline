@@ -122,6 +122,7 @@ class EditorClientTests(unittest.TestCase):
             ("layout 3", "v2 layout 3"),
             ("layout 3 quad", "v2 layout 3 quad"),
             ("layout 3 focus", "v2 layout 3 focus"),
+            ("layout 3 helpers-main", "v2 layout 3 helpers-main"),
             ("frame 3", "v2 frame 3"),
             ("frame 3 all", "v2 frame 3 all"),
             ("bounds 3", "v2 bounds 3"),

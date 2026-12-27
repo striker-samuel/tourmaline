@@ -328,7 +328,7 @@ def main():
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "layout":
-            cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels"),
+            cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels", "helpers-main", "helpers-all"),
                              help="select the viewport grid or hide/restore the workspace")
         elif name == "panel":
             cmd.add_argument("mode", help="panel key to inspect, use block to show or hide")

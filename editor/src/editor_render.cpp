@@ -1728,11 +1728,18 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     // The full renderer owns its own culling. Orthographic helpers use
     // direct draws, so reject bounds once before recording any material
     // pass. UV layouts and meshlet diagnostics use different projections.
-    if (vpIdx > 0 && m_world && !meshletDbg && !uvDbg && mode != ViewMode::FlatUv0 &&
-        mode != ViewMode::FlatUv1 && m_viewports[vpIdx].frame.proj[3][3] > .5f) {
+    const auto& helper = m_viewports[vpIdx];
+    if (m_world && CullHelper(helper)) {
+        const auto& candidates = PickCandidates(); // invalidates lists on rebuild
         auto& draws = m_helperDraws[vpIdx];
-        PickCandidates().ClipDraws(m_viewports[vpIdx].viewProj, draws);
-        frame.draws = &draws;
+        const auto main = HelperMain(helper);
+        if (!draws.valid || draws.camera != helper.viewProj || draws.main != main) {
+            candidates.ClipDraws(helper.viewProj, draws.indices, main);
+            draws.camera = helper.viewProj;
+            draws.main = main;
+            draws.valid = true;
+        }
+        frame.draws = &draws.indices;
     }
     pass.SetRecordFn(&EditorApp::RecordMainDraw, this);
     // The authored GI probe lattice is an HDR overlay. It MUST be

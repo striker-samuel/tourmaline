@@ -136,6 +136,8 @@ const EditorApp::PickBounds& EditorApp::PickCandidates() const {
     const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
                                                         tour::IteratorFlagBit_StaticVertexFmt);
     const auto& indices = m_world->ItemIndicesFor(req);
+    for (auto& helper : m_helperDraws)
+        helper.valid = false;
     cache.Rebuild(indices.size(), [&](auto& rows) {
         for (auto index : indices) {
             const auto& item = m_world->drawItems[index];
@@ -161,12 +163,17 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
     if (!m_world || m_world->m_hierarchy.hierarchy.empty())
         return std::nullopt;
     glm::vec3 origin;
-    const glm::mat4 viewProj = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)].viewProj;
-    const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, viewProj, origin);
-    return PickRay(origin, dir);
+    const auto& vp = m_viewports[std::clamp(vpIdx, 0, kMaxViewports - 1)];
+    const glm::vec3 dir = MouseRay(mouseX, mouseY, extent, vp.viewProj, origin);
+    return PickRay(origin, dir, HelperMain(vp));
 }
 
-std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin, glm::vec3 dir) const {
+std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
+                                                     glm::vec3 dir,
+                                                     const std::optional<glm::mat4>& main) const {
+    std::optional<PickBounds::Frustum> inMain;
+    if (main)
+        inMain.emplace(*main);
     const glm::vec3 inv(1.0f / dir.x, 1.0f / dir.y, 1.0f / dir.z);
 
     PickHit best{};
@@ -180,7 +187,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin, glm::vec3
     PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
         float entry;
         if (!RayAabb(origin, inv, item.bounds.mn, item.bounds.mx, entry) || entry >= best.t ||
-            !tour::IsVisibleNode(scene, int(item.node)))
+            (inMain && !(*inMain)(item.bounds)) || !tour::IsVisibleNode(scene, int(item.node)))
             return;
         const auto& model = scene.globalTransform[item.node];
         float tHit = FLT_MAX;

@@ -146,7 +146,7 @@ enum class BrushSetting {
     Depth,
     ResetTip
 };
-enum class Layout { Current, Single, Quad, Focus, Panels };
+enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Pin { Current, Clear, Pick, Map, Id, Value };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -596,6 +596,7 @@ struct CueInfo {
 struct LayoutInfo {
     bool quad, panels;
     int active;
+    bool helpersMain;
 };
 struct PanelInfo {
     const char* key;

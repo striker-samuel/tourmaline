@@ -1991,11 +1991,14 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 print("Layout", split, panels, extent, target, "frames", initial["frame"],
                       result["frame"], end["frame"], ray["hit"], flush=True)
             measure("single", "single", 1)
-            for _ in range(2):
+            for mode in ("all", "main"):
+                expect(layout + " helpers-" + mode, helpers=mode)
                 measure("focus", "single", 0)
                 measure("quad", "quad", 0)
                 measure("panels", "quad", 1)
                 measure("single", "single", 1)
+                expect(layout, helpers=mode)
+            expect(layout + " helpers-all", helpers="all")
             for full, small in ((("single", 0), ("single", 1)),
                                 (("single", 0), ("quad", 0)),
                                 (("single", 1), ("quad", 1))):

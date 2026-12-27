@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -32,6 +33,7 @@ class PickBounds {
     // Updating the block on every draw would serialize the transform loop.
     template <class Populate> void Rebuild(size_t capacity, Populate populate) {
         valid = false;
+        mainClip.reset();
         rows.clear();
         rows.reserve(capacity);
         populate(rows);
@@ -61,20 +63,53 @@ class PickBounds {
         }
     }
 
+    struct Frustum {
+        glm::vec4 planes[6];
+        explicit Frustum(const glm::mat4& viewProj) {
+            const auto m = glm::transpose(viewProj);
+            planes[0] = m[3] + m[0];
+            planes[1] = m[3] - m[0];
+            planes[2] = m[3] + m[1];
+            planes[3] = m[3] - m[1];
+            // Vulkan depth spans [0,w] even when the projection uses reverse Z.
+            planes[4] = m[2];
+            planes[5] = m[3] - m[2];
+        }
+        bool operator()(const tour::Aabb& b) const {
+            return tour::aabbInFrustum(planes, 6, b);
+        }
+    };
+
     // Camera-space rendering needs draw indices, including repeated meshes
     // of the same node. Keep the original material order and test visibility
     // at draw time, since hide/isolate changes don't rebuild these bounds.
-    void ClipDraws(const glm::mat4& viewProj, std::vector<uint32_t>& out) const {
+    void ClipDraws(const glm::mat4& viewProj,
+                   std::vector<uint32_t>& out,
+                   const std::optional<glm::mat4>& main = {}) const {
         out.clear();
-        const auto m = glm::transpose(viewProj);
-        // Vulkan depth spans [0,w] even when the projection uses reverse Z.
-        const glm::vec4 planes[] = {
-            m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[2], m[3] - m[2]};
-        auto visible = [&](const tour::Aabb& b) { return tour::aabbInFrustum(planes, 6, b); };
-        ForEachCandidate(visible, [&](const Entry& entry) {
+        const Frustum visible(viewProj);
+        auto emit = [&](const Entry& entry) {
             if (visible(entry.bounds))
                 out.push_back(entry.item);
-        });
+        };
+        if (!main) {
+            ForEachCandidate(visible, emit);
+            return;
+        }
+        // The live GPU scene's transient meshlet indices are not CPU draw
+        // indices. Share the main frustum test across helpers without a GPU
+        // readback. Occluded items remain available for positioning.
+        if (main != mainClip) {
+            const Frustum inMain(*main);
+            mainRows.clear();
+            ForEachCandidate(inMain, [&](const Entry& entry) {
+                if (inMain(entry.bounds))
+                    mainRows.push_back(uint32_t(&entry - rows.data()));
+            });
+            mainClip = main;
+        }
+        for (const auto i : mainRows)
+            emit(rows[i]);
     }
 
     struct BoxQuery {
@@ -82,6 +117,7 @@ class PickBounds {
         glm::vec4 pixels; // sorted left, top, right, bottom
         glm::uvec2 extent;
         size_t nodeCount;
+        std::optional<glm::mat4> main = {};
         bool operator==(const BoxQuery&) const = default;
     };
 
@@ -112,11 +148,14 @@ class PickBounds {
                                     matrix[3] - matrix[2]};
         // Only surviving blocks need work. If the opposite extreme is
         // inside too, every member fits and only visibility needs testing.
+        std::optional<Frustum> inMain;
+        if (query.main)
+            inMain.emplace(*query.main);
         std::vector<Block> candidates;
         candidates.reserve(blocks.size());
         for (size_t i = 0; i < blocks.size(); ++i) {
             const auto& b = blocks[i];
-            if (!tour::aabbInFrustum(planes, 6, b))
+            if ((inMain && !(*inMain)(b)) || !tour::aabbInFrustum(planes, 6, b))
                 continue;
             bool inside = true;
             for (const auto& plane : planes) {
@@ -143,7 +182,7 @@ class PickBounds {
                     const auto& row = rows[block.first + j];
                     if (row.node < query.nodeCount && row.bounds.mn.x <= row.bounds.mx.x &&
                         (block.inside || tour::aabbInFrustum(planes, 6, row.bounds)) &&
-                        match(row, block.inside))
+                        (!inMain || (*inMain)(row.bounds)) && match(row, block.inside))
                         block.mask |= 1u << j;
                 }
             }
@@ -170,6 +209,8 @@ class PickBounds {
         bool inside;
         uint32_t mask = 0;
     };
+    mutable std::optional<glm::mat4> mainClip;
+    mutable std::vector<uint32_t> mainRows;
     mutable bool valid = false;
     mutable BoxQuery last{};
     mutable std::vector<uint8_t> lastHidden;
