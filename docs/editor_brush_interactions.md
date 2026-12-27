@@ -39,6 +39,15 @@ force, alpha, depth mask and texture. **Show affected samples** previews
 the changes after rounding when zoomed in. Gold dots rise and cyan dots
 fall. Smooth and Flatten can leave already level ground unchanged.
 
+## Check scatter density
+
+Hover over the landscape with Scatter active. The World Map and the
+viewport overlay show the painted mask under the cursor and the number
+of accepted placements out of all candidates in that 128 m tile. The
+mask is one input to the graph. Filtering and minimum spacing can still
+remove candidates. A painted tile outside the 16-tile preview window
+is labelled separately from an unpainted tile.
+
 ## Use the existing interfaces
 
 1. **Resolve a contact.** The viewport supplies a world hit and pressure.

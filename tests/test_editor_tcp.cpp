@@ -94,6 +94,8 @@ void protocol() {
     assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
     assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
+    assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
+    assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 ecotope 1 0").action->verb == Verb::Ecotope);
     assert(action("v2 ecotope 1 15").action->cursor == 15);
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
@@ -165,6 +167,12 @@ void queries() {
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};
     assert(format(r).ends_with(" radius=3 effective=14 strength=0.125 spacing=0.5 pitch=10 "
                                "quantum=0.0625 fit=1 limited=0\n"));
+    r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
+    assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
+    r.data = ScatterInfo{-1, 0, 0, 0, 0, true};
+    assert(format(r).ends_with(" tile=-1,0 preview=outside\n"));
+    r.data = ScatterInfo{-1, 0, 0, 0, 0, false};
+    assert(format(r).ends_with(" tile=-1,0 preview=empty mask=0 accepted=0 candidates=0\n"));
     auto& asset = r.data.emplace<AssetInfo>();
     asset.next = INT64_MAX;
     std::fill_n(asset.guid.data(), 32, 'a');

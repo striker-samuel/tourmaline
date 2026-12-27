@@ -74,8 +74,8 @@ live editor slots and can change on structural edits.
 | `state` | Read scene generation, selection, tool, tour undo and redo depths, edited height entries, active scatter stamps, dirty masks and tour dirty bit. |
 | `select S N`, `toggle S N`, `range S N`, `clear S` | Use Outliner selection handlers. Range needs a visible anchor and target in the completed Outliner order. |
 | `tool S NAME` | Activate select, sculpt, scatter or channels with current settings. Scatter can initialize a graph as it does in the UI. |
-| `brush S` | Read the active scene sculpt brush at full pressure. Returns requested `radius`, `effective` radius, `strength`, `spacing`, sample `pitch`, height `quantum`, `fit` and `limited`. Lengths are metres. |
-| `brush S SETTING VALUE` | Change one live setting and return the same fields. Accepts `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii) or `fit` (0 or 1). Requires the landscape sculpt tool. |
+| `brush S` | Read the active scene brush at full pressure. Scatter returns `tool=scatter`, radius, strength and spacing. Sculpt returns requested `radius`, `effective` radius, `strength`, `spacing`, sample `pitch`, height `quantum`, `fit` and `limited`. Lengths are metres. |
+| `brush S SETTING VALUE` | Change one live setting and return the same fields. Accepts `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii) or `fit` (0 or 1). Scatter accepts radius, spacing and strength up to 1. Only Sculpt accepts grid fitting. |
 | `stroke S U0 V0 U1 V1` | Press then release on the primary landscape viewport. Coordinates start at the top left and lie in [0,1). Both hits must land on terrain. |
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
@@ -109,6 +109,7 @@ all overrides in the document, including entries edited previously.
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
+| `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
@@ -181,6 +182,24 @@ The kind and basename are percent-encoded display labels. Check `truncated`
 before using a label. Restart scans after registry changes. The CLI takes
 the term first and an optional `--cursor`. No request runs a disk rescan.
 
+### Checking scatter placement
+
+With the scene Scatter brush active, use `python tools/editor_tcp.py 49321 scatter 3 -415 -8801`.
+The mask is a local value from 0 to 1. The accepted count covers the
+whole 128 m preview tile after the graph and cross-tile spacing filter.
+The candidate count includes the editor preview cap. These are preview
+results, which can differ from the live game's streamed instances.
+
+* `preview=ready` means the tile is resident. A fully erased mask can
+  still have a resident tile.
+* `preview=empty` means no stamps overlap the tile.
+* `preview=outside` means painted but outside the nearest 16 preview tiles.
+  The reply omits measurements. The query leaves preview focus unchanged.
+
+A dirty preview returns `not_ready` until the editor refreshes it. Keep
+the overlay visible or open the World Map in Scatter mode. The same
+readout appears when hovering over the terrain in either view.
+
 ### Scheduling
 
 Actions run on the editor thread at a frame boundary. Only one request
@@ -211,7 +230,14 @@ Replace the example nodes, expected range size, asset term and map coordinates f
 your scene or omit those checks. The hidden run uses private preferences,
 discards on exit and first injects brush pointer input. It then repeats
 the gestures through a real authenticated socket on the same document.
-It compares changed entry counts, ground height and channel bytes at the
-pointer contact. The test samples again after undo, redo and a second undo.
-Use a map location where the brush changes both the height and mask.
-These point checks cannot establish equality across the entire stroke.
+It compares changed entry counts, height, scatter mask, tile acceptance
+and channel bytes at the pointer contact. It samples again after undo,
+redo and a second undo. Use a map location where the brush changes both
+the height and mask. These point checks cannot establish equality across
+the entire stroke.
+
+The optional `--sample-corner X Z` check needs a grid intersection on a
+coarse heightfield with an unmasked round tip. It assumes a 12 cm raise
+rounds away with fitting off and raises four samples with fitting on.
+A 1 cm raise at the same spot must leave the preceding undo entry intact.
+On the 40 km Highlands test copy, use `--sample-corner -400.390625 -8808.59375`.

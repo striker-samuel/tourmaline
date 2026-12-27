@@ -76,6 +76,48 @@ namespace dg = editor::dg;
 
 } // namespace
 
+SceneScatterPreview::Sample SceneScatterPreview::sample(glm::vec2 p) const {
+    // At a closed upper world edge, take the last cell with nonzero area.
+    const auto hi = indexedOrigin + indexedSize;
+    const auto tile = key(glm::min(
+        p,
+        glm::vec2(std::nextafter(hi.x, indexedOrigin.x), std::nextafter(hi.y, indexedOrigin.y))));
+    const auto it = cells.find(tile);
+    if (it == cells.end())
+        return {tile, 0, 0, 0, bins.contains(tile)};
+    const auto& cell = it->second;
+    return {tile, cell.paint.mask.Sample(0, p.x, p.y), cell.accepted, previousCount};
+}
+
+void SceneScatterPreview::Sample::label(char* out, size_t capacity) const {
+    if (outsidePreview)
+        std::snprintf(out, capacity, "Painted tile outside preview");
+    else if (!candidates)
+        std::snprintf(out, capacity, "Unpainted tile");
+    else
+        std::snprintf(out,
+                      capacity,
+                      "Mask %.1f%%   Tile %d,%d   %u/%u placed",
+                      100 * weight,
+                      tile.first,
+                      tile.second,
+                      accepted,
+                      candidates);
+}
+
+std::optional<SceneScatterPreview::Sample> EditorDoc::scatterAt(glm::vec2 point) const {
+    if (!preview.ok || preview.dirty || preview.compiled.terrainBind != kSceneTerrain ||
+        preview.domainKind != tour::DomainKind::Heightfield)
+        return {};
+    if (preview.useScatterCells)
+        return preview.scatter.sample(point);
+    // Undo of the first stroke keeps cells warm for redo. Never expose them.
+    const auto it = paintStamps.find(active);
+    if (it != paintStamps.end() && !it->second.empty())
+        return {};
+    return SceneScatterPreview::Sample{SceneScatterPreview::key(point)};
+}
+
 bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                                  const std::vector<PaintStamp>& stamps,
                                  glm::vec2 center,
@@ -160,7 +202,11 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     layer.config.minSpacing = 0; // one shared spacing filter across cell seams
     std::vector<tour::RenderInstance> all;
     std::vector<tour::StableID> ids;
-    std::vector<tour::TileID> owners;
+    struct Owner {
+        tour::TileID tile;
+        Cell* cell;
+    };
+    std::vector<Owner> owners;
     std::vector<PaintStamp> local;
     for (const auto& id : order) {
         const auto& indices = bins.at(id);
@@ -178,7 +224,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
             local.push_back(stamps[i]);
         const tour::TileID tile{id.first, 0, id.second};
         const auto offset = uint32_t(owners.size()) * n;
-        owners.push_back(tile);
+        cell.accepted = 0;
+        owners.push_back({tile, &cell});
         if (cell.paint.update(local, lo, hi - lo) || cell.field.heights != heights.heights ||
             cell.field.origin != heights.origin || cell.field.spacing != heights.spacing) {
             ++rebuilt;
@@ -214,8 +261,9 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     tour::SortInstancesForDraw(all, ids);
     for (size_t i = 0; i < all.size(); ++i) {
         const auto& p = all[i];
-        accepted.push_back(
-            {p.position, p.prototypeId, p.customB % n, ids[i], owners[p.customB / n]});
+        const auto& owner = owners[p.customB / n];
+        ++owner.cell->accepted;
+        accepted.push_back({p.position, p.prototypeId, p.customB % n, ids[i], owner.tile});
     }
     return true;
 }

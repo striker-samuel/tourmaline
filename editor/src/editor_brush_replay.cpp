@@ -129,7 +129,7 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
             run.after = count();
             // The follow-up client can compare actual values, even when two
             // strokes happen to touch the same number of samples or tiles.
-            if (run.tcpFollowup && tool != Tool::Scatter) {
+            if (run.tcpFollowup) {
                 const auto& rect = m_viewports[0].rect;
                 glm::vec3 hit;
                 if (!BrushHit(0, .3f * rect.w, .51f * rect.h, hit))
@@ -137,7 +137,18 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
                 if (tool == Tool::Sculpt)
                     std::fprintf(
                         stderr, "[BrushContact] sculpt %.9g %.9g %.9g\n", hit.x, hit.z, hit.y);
-                else {
+                else if (tool == Tool::Scatter) {
+                    const auto sample = m_placement.scatterAt({hit.x, hit.z});
+                    if (!sample || sample->outsidePreview)
+                        return stop("FAILED: scatter preview unavailable");
+                    std::fprintf(stderr,
+                                 "[BrushContact] scatter %.9g %.9g %.9g,%u,%u\n",
+                                 hit.x,
+                                 hit.z,
+                                 sample->weight,
+                                 sample->accepted,
+                                 sample->candidates);
+                } else {
                     const auto pixel = doc->sample({hit.x, hit.z});
                     std::fprintf(stderr,
                                  "[BrushContact] channels %.9g %.9g %u,%u,%u,%u\n",

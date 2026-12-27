@@ -47,38 +47,41 @@ def verify(client, token, counts, contacts, args):
     for method, points in gestures:
         for tool, field in (("sculpt", "heights"), ("scatter", "stamps"), ("channels", "masks")):
             before = expect(f"tool {scene} {tool}", tool=tool)[field]
-            check_point = tool in ("sculpt", "channels")
-            if check_point:
-                u, v, ui_value = contacts[tool]
-                x, z = (u, v) if method == "stroke" else args.paint[:2]
-                probe = f"terrain {scene} {x} {z}"
-                original = expect(probe)
+            u, v, ui_value = contacts[tool]
+            x, z = (u, v) if method == "stroke" else args.paint[:2]
+            query = "scatter" if tool == "scatter" else "terrain"
+            probe = f"{query} {scene} {x} {z}"
+            original = expect(probe)
             reply = expect(f"{method} {scene} {points}")
             after = reply[field]
+            changed = expect(probe)
             if tool == "sculpt":
                 assert reply["changed"] == after, reply
-            if check_point:
-                changed = expect(probe)
-                if tool == "sculpt":
-                    assert changed["height"] != original["height"], (original, changed)
-                    if method == "stroke":
-                        assert math.isclose(float(changed["height"]), float(ui_value), rel_tol=1e-7)
-                else:
-                    assert changed["source"] == "document"
-                    assert len(changed["packed"].split(",")) == 4
-                    assert changed["packed"] != original["packed"], (original, changed)
-                    if method == "stroke":
-                        assert changed["rgba"] == ui_value, (changed, ui_value)
-                    assert any(changed[k] != original[k] for k in ("rgba", "mix")), (
-                        original, changed)
-                print("Sample", tool, x, z, changed, flush=True)
+                assert changed["height"] != original["height"], (original, changed)
+                if method == "stroke":
+                    assert math.isclose(float(changed["height"]), float(ui_value), rel_tol=1e-7)
+            elif tool == "scatter":
+                assert original["preview"] == "empty", original
+                assert changed["preview"] == "ready" and float(changed["mask"]) > 0, changed
+                if method == "stroke":
+                    mask, accepted, candidates = ui_value.split(",")
+                    assert math.isclose(float(changed["mask"]), float(mask), rel_tol=1e-7)
+                    assert (changed["accepted"], changed["candidates"]) == (accepted, candidates)
+            else:
+                assert changed["source"] == "document"
+                assert len(changed["packed"].split(",")) == 4
+                assert changed["packed"] != original["packed"], (original, changed)
+                if method == "stroke":
+                    assert changed["rgba"] == ui_value, (changed, ui_value)
+                assert any(changed[k] != original[k] for k in ("rgba", "mix")), (
+                    original, changed)
+            print("Sample", tool, x, z, changed, flush=True)
             assert int(after) > int(before), (tool, before, after)
             if method == "stroke":
                 assert after == counts[tool], (tool, after, counts)
             for verb, value in (("undo", before), ("redo", after), ("undo", before)):
                 expect(f"{verb} {scene}", **{field: value})
-                if check_point:
-                    assert expect(probe) == (original if verb == "undo" else changed)
+                assert expect(probe) == (original if verb == "undo" else changed)
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
 
     # Queries are direct, with no synthetic camera or selection manipulation.
@@ -147,6 +150,31 @@ def verify(client, token, counts, contacts, args):
             coords = f"{x} {z}" if stroke == "dab" else " ".join(map(str, args.paint))
             assert int(expect(f"paint {scene} {stroke} {coords}")["heights"]) > 0
             expect(f"undo {scene} tour", heights=0)
+        expect(f"tool {scene} select")
+        expect(f"tool {scene} scatter")
+        brush = f"brush {scene}"
+        default = expect(brush, tool="scatter")
+        assert client.request(f"v2 {brush} fit 0") == "v2 error wrong_tool"
+        assert client.request(f"v2 {brush} strength 1.01") == "v2 error bad_request"
+        assert expect(brush) == default
+        expect(brush + " radius 25", radius=25)
+        expect(brush + " strength .5", strength=0.5)
+        expect(brush + " spacing .25", spacing=0.25)
+        x, z = args.paint[:2]
+        expect(f"paint {scene} dab {x} {z}", stamps=1)
+        preview = f"scatter {scene} {x} {z}"
+        added = expect(preview, preview="ready")
+        assert .49 < float(added["mask"]) <= .5
+        expect(f"paint {scene} erase {x} {z} {x} {z}", stamps=2)
+        expect(preview, mask=0, accepted=0)
+        expect(f"undo {scene} scatter", stamps=1)
+        assert expect(preview) == added
+        expect(f"undo {scene} scatter", stamps=0)
+        expect(preview, preview="empty", mask=0, accepted=0)
+        for setting in ("radius", "strength", "spacing"):
+            expect(f"{brush} {setting} {default[setting]}")
+        assert expect(brush) == default
+        print("Scatter mask dab, erase, undo and restore OK", added, flush=True)
         expect(f"tool {scene} select")
     if args.sample_corner:
         # Coarse R16 fixture with a known four-sample junction and an unmasked tip.
@@ -250,7 +278,7 @@ def run(args, prefs):
             assert len(counts) == 3, counts
             contacts = {tool: (x, z, value) for tool, x, z, value in re.findall(
                 r"\[BrushContact\] (\w+) (\S+) (\S+) (\S+)", text)}
-            assert contacts.keys() == {"sculpt", "channels"}, contacts
+            assert contacts.keys() == {"sculpt", "scatter", "channels"}, contacts
             print("Pointer replay", counts, contacts, flush=True)
             with Client(int(port)) as client:
                 verify(client, key, counts, contacts, args)

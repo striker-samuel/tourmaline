@@ -674,7 +674,10 @@ void EditorApp::DrawWorldMapPanel() {
     char info[80]{};
     if (paint && !validDomain)
         std::snprintf(info, sizeof(info), "Bind the scatter graph to the scene terrain to paint.");
-    else if (bound)
+    else if (canvas.hovered && paint && scatter && ground) {
+        if (auto sample = m_placement.scatterAt(cursor))
+            sample->label(info, sizeof(info));
+    } else if (bound)
         std::snprintf(info, sizeof(info), "Locked scene camera");
     else if (interval > 0)
         std::snprintf(info, sizeof(info), "Contours %g m", interval);

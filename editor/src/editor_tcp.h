@@ -34,6 +34,7 @@ enum class Verb {
     Clear,
     Tool,
     Brush,
+    Scatter,
     Stroke,
     Paint,
     Undo,
@@ -90,6 +91,13 @@ using Triple = std::array<float, 3>;
 struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;
     bool fit, limited;
+    bool scatter = false;
+};
+struct ScatterInfo {
+    int x, z;
+    float weight;
+    uint32_t accepted, candidates;
+    bool outsidePreview;
 };
 struct TransformInfo {
     uint32_t node;
@@ -166,6 +174,7 @@ struct Result {
     bool tourDirty = false;
     std::variant<std::monostate,
                  BrushInfo,
+                 ScatterInfo,
                  TransformInfo,
                  RayInfo,
                  TerrainInfo,

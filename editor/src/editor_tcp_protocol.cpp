@@ -153,6 +153,8 @@ Request control(Text rest, Text token, bool& authorized) {
             a.points[2] = a.points[0];
             a.points[3] = a.points[1];
         }
+    } else if (cmd == "scatter" && coords(2, 2)) {
+        a.verb = Verb::Scatter;
     } else if (cmd == "terrain" && coords(2, 2)) {
         a.verb = Verb::Terrain;
     } else if (cmd == "ecotope" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0) {
@@ -268,11 +270,23 @@ std::string format(const Result& r) {
     if (r.error)
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
-    if (auto* b = std::get_if<BrushInfo>(&r.data))
+    if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
+        auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
+        if (s->outsidePreview)
+            return line + " preview=outside\n";
+        return line + (s->candidates ? " preview=ready" : " preview=empty") +
+               " mask=" + decimal(s->weight) + " accepted=" + std::to_string(s->accepted) +
+               " candidates=" + std::to_string(s->candidates) + "\n";
+    }
+    if (auto* b = std::get_if<BrushInfo>(&r.data)) {
+        if (b->scatter)
+            return prefix + " tool=scatter radius=" + decimal(b->radius) +
+                   " strength=" + decimal(b->strength) + " spacing=" + decimal(b->spacing) + "\n";
         return prefix + " radius=" + decimal(b->radius) + " effective=" + decimal(b->effective) +
                " strength=" + decimal(b->strength) + " spacing=" + decimal(b->spacing) +
                " pitch=" + decimal(b->pitch) + " quantum=" + decimal(b->quantum) +
                " fit=" + std::to_string(b->fit) + " limited=" + std::to_string(b->limited) + "\n";
+    }
     if (auto* px = std::get_if<PixelInfo>(&r.data))
         return prefix + " frame=" + std::to_string(px->frame) +
                " view=" + std::string(views[size_t(px->view)]) + " terrain=" + px->terrain +

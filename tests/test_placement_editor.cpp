@@ -627,7 +627,16 @@ void TestSceneScatter() {
     };
     Check(update() && !accepted.empty() && preview.rebuilt == 1, "pe.scene.first-mask");
     auto first = accepted;
-    Check(update() && !preview.rebuilt, "pe.scene.reuse");
+    const auto sample = preview.sample({-64, -64});
+    Check(sample.tile == SceneScatterPreview::Key{-1, -1} && sample.weight > .99f &&
+              sample.accepted == first.size() && sample.candidates == 4096 &&
+              !sample.outsidePreview,
+          "pe.scene.inspect-painted");
+    const auto bare = preview.sample({2, 2});
+    Check(!bare.candidates && !bare.accepted && !bare.outsidePreview && bare.weight == 0,
+          "pe.scene.inspect-unpainted");
+    Check(update() && !preview.rebuilt && preview.sample({-64, -64}).accepted == first.size(),
+          "pe.scene.reuse");
     for (auto& [id, node] : graph.nodes)
         if (node.kind == NodeKind::Density)
             node.f[0] = std::nextafter(node.f[0], 2.f);
@@ -667,6 +676,12 @@ void TestSceneScatter() {
             valid &= glm::distance(a.p, accepted[j].p) >= 3.f;
     }
     Check(valid, "pe.scene.trace-and-min-spacing-across-seam");
+    const auto left = preview.sample({-.001f, -64});
+    const auto right = preview.sample({0, -64});
+    Check(left.tile.first == -1 && right.tile.first == 0 &&
+              left.accepted + right.accepted == accepted.size() &&
+              std::abs(left.weight - right.weight) < .001f,
+          "pe.scene.sample-after-spacing-across-seam");
     for (int i = -15; i < 15; ++i)
         stamps.push_back({128.f * i + 64, 64, 15, 1});
     layer.config.candidatesPerTile = 128;
@@ -675,6 +690,12 @@ void TestSceneScatter() {
     Check(update({1840, 64}) && preview.cells.contains({14, 0}) &&
               !preview.cells.contains({-1, -1}),
           "pe.scene.move-preview-interest");
+    Check(preview.sample({-64, -64}).outsidePreview &&
+              !preview.sample({-1280, -1400}).outsidePreview,
+          "pe.scene.inspect-evicted-distinct-from-empty");
+    stamps = {{2048, 2048, 32, 1}};
+    Check(update({2048, 2048}) && preview.sample({2048, 2048}).weight > .99f,
+          "pe.scene.inspect-closed-upper-edge");
 }
 
 int main() {

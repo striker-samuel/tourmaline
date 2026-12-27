@@ -66,23 +66,39 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     tcp::Result result;
     result.scene = m_tcpScene;
     if (a.verb == Verb::Brush) {
-        if (m_tool != Tool::Sculpt || !BrushOnLandscape())
+        const bool scatter = m_tool == Tool::Scatter;
+        if ((!scatter && m_tool != Tool::Sculpt) || !BrushOnLandscape())
             return {"no_brush"};
+        if (scatter && a.setting == tcp::BrushSetting::Fit)
+            return {"wrong_tool"};
+        if (scatter && a.setting == tcp::BrushSetting::Strength && p[0] > 1)
+            return {"bad_request"};
+        auto& radius = scatter ? m_scatterBrushRadius : m_paintRadius;
+        auto& strength = scatter ? m_scatterBrushStrength : m_paintStrength;
+        auto& spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
         switch (a.setting) {
         case tcp::BrushSetting::Current:
             break;
         case tcp::BrushSetting::Radius:
-            m_paintRadius = p[0];
+            radius = p[0];
             break;
         case tcp::BrushSetting::Strength:
-            m_paintStrength = p[0];
+            strength = p[0];
             break;
         case tcp::BrushSetting::Spacing:
-            m_paintStrokeSpacing = p[0];
+            spacing = p[0];
             break;
         case tcp::BrushSetting::Fit:
             m_fitSculptGrid = p[0] != 0;
             break;
+        }
+        if (scatter) {
+            auto& info = result.data.emplace<tcp::BrushInfo>();
+            info.scatter = true;
+            info.radius = radius;
+            info.strength = strength;
+            info.spacing = spacing;
+            return result;
         }
         const brush::SculptGrid grid(m_world->terrainSource.hfield.meta,
                                      m_paintRadius,
@@ -99,7 +115,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                      grid.limited};
         return result;
     }
-    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope) {
+    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
             return {"no_terrain"};
@@ -125,6 +141,20 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (x < m.originX || x > m.originX + m.worldSize || z < m.originZ ||
             z > m.originZ + m.worldSize)
             return {"outside_map"};
+        if (a.verb == Verb::Scatter) {
+            if (m_tool != Tool::Scatter || !BrushOnLandscape())
+                return {"no_brush"};
+            const auto sample = m_placement.scatterAt({x, z});
+            if (!sample)
+                return {"not_ready"};
+            result.data = tcp::ScatterInfo{sample->tile.first,
+                                           sample->tile.second,
+                                           sample->weight,
+                                           sample->accepted,
+                                           sample->candidates,
+                                           sample->outsidePreview};
+            return result;
+        }
         auto& t = result.data.emplace<tcp::TerrainInfo>();
         t.height = smvk::terrain::SampleHeight(f, x, z);
         t.normal = xyz(smvk::terrain::SampleNormal(f, x, z));

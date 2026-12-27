@@ -297,10 +297,19 @@ struct SceneScatterPreview {
         std::vector<tour::RenderInstance> points;
         std::vector<tour::StableID> ids;
         std::vector<PreviewPoint> rejected;
+        uint32_t accepted = 0; // after cross-cell spacing
         tour::HeightfieldDomain domain() const {
             return {&field, paint.mask.origin, paint.mask.origin + paint.mask.spacing * 255.f};
         }
     };
+    struct Sample {
+        Key tile{};
+        float weight{};
+        uint32_t accepted{}, candidates{};
+        bool outsidePreview = false;
+        void label(char* out, size_t capacity) const;
+    };
+    Sample sample(glm::vec2 p) const;
     std::map<Key, Cell> cells;
     Key focus{};
     bool limited = false;
@@ -390,6 +399,8 @@ struct EditorDoc {
     const GraphDoc* current() const;
     uint64_t addGraph(const std::string& name);
     PreviewCache preview;
+    // Inspect only the active scene brush, without generating or moving any cells.
+    std::optional<SceneScatterPreview::Sample> scatterAt(glm::vec2 point) const;
     bool painting() const {
         return stroke.has_value();
     }

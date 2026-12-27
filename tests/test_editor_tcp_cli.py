@@ -46,6 +46,7 @@ class EditorClientTests(unittest.TestCase):
             ("view 3", "v2 view 3"),
             ("render 3", "v2 render 3"),
             ("view 3 matcap", "v2 view 3 matcap"),
+            ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),

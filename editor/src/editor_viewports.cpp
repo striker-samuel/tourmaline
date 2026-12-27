@@ -754,6 +754,19 @@ void EditorApp::DrawViewportChrome() {
                                            return OverlayPx(clip, rect);
                                        });
                 }
+                if (scatter && sceneField && m_placement.showOverlay) {
+                    if (const auto sample = m_placement.scatterAt({center.x, center.z})) {
+                        char label[96];
+                        sample->label(label, sizeof(label));
+                        const auto size = ImGui::CalcTextSize(label);
+                        const auto pos = OverlayScreenPx(rect.x + 12, rect.y + rect.h - 36);
+                        dl->AddRectFilled({pos.x - 5, pos.y - 3},
+                                          {pos.x + size.x + 5, pos.y + size.y + 3},
+                                          IM_COL32(0, 0, 0, 165),
+                                          3.f);
+                        dl->AddText(pos, color, label);
+                    }
+                }
                 if (pointer.pen) {
                     const ImVec2 cursor = ImVec2(pointer.screenX + 14.0f, pointer.screenY + 10.0f);
                     char pressure[32];
