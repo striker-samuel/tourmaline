@@ -48,6 +48,9 @@ enum class Verb {
     Terrain,
     Ecotope,
     Region,
+    Box,
+    Marquee,
+    AddMarquee,
     Pixels,
     Asset,
     Render,
@@ -167,6 +170,12 @@ struct RegionInfo {
     View view;
     std::array<Hit, 9> samples{};
 };
+struct BoxInfo {
+    View view;
+    uint32_t total{}, next{};
+    std::array<uint32_t, 12> nodes{};
+    size_t count{};
+};
 struct ViewInfo {
     View view;
     int width, height;
@@ -225,6 +234,7 @@ struct Result {
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,
+                 BoxInfo,
                  ViewInfo,
                  RenderInfo,
                  PreviewInfo,

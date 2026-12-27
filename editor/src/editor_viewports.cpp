@@ -462,13 +462,20 @@ void EditorApp::FinishBoxSelect() {
     if (!m_world)
         return;
     const EditorViewport& vp = m_viewports[std::clamp(m_vpBoxVp, 0, kMaxViewports - 1)];
-    const float x0 = std::min(m_vpBoxX0, m_vpBoxX1);
-    const float x1 = std::max(m_vpBoxX0, m_vpBoxX1);
-    const float y0 = std::min(m_vpBoxY0, m_vpBoxY1);
-    const float y1 = std::max(m_vpBoxY0, m_vpBoxY1);
+    ApplyBoxSelect(vp, {m_vpBoxX0, m_vpBoxY0}, {m_vpBoxX1, m_vpBoxY1}, m_vpBoxAdditive);
+}
+
+bool EditorApp::CollectBoxNodes(const EditorViewport& vp,
+                                glm::vec2 start,
+                                glm::vec2 end,
+                                std::vector<uint32_t>& nodes) const {
+    const float x0 = std::min(start.x, end.x);
+    const float x1 = std::max(start.x, end.x);
+    const float y0 = std::min(start.y, end.y);
+    const float y1 = std::max(start.y, end.y);
     const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
     if (!ext.width || !ext.height)
-        return;
+        return false;
     // Reject against the four selection planes first. Preserve the exact
     // projected-corner and behind-camera policy for the survivors.
     const auto rows = glm::transpose(vp.viewProj);
@@ -503,20 +510,30 @@ void EditorApp::FinishBoxSelect() {
             return false;
         return true;
     };
-    if (!m_vpBoxAdditive)
-        m_selection.clear();
     std::vector<uint8_t> selected(scene.hierarchy.size());
-    for (auto node : m_selection)
+    for (auto node : nodes)
         if (node < selected.size())
             selected[node] = 1;
     PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
         if (item.node < selected.size() && !selected[item.node] && matches(item)) {
             selected[item.node] = 1;
-            m_selection.push_back(item.node);
+            nodes.push_back(item.node);
         }
     });
+    return m_selected < selected.size() && selected[m_selected];
+}
+
+void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
+                               glm::vec2 start,
+                               glm::vec2 end,
+                               bool additive) {
+    if (vp.rect.w < 1 || vp.rect.h < 1)
+        return;
+    if (!additive)
+        m_selection.clear();
+    const bool keepPrimary = CollectBoxNodes(vp, start, end, m_selection);
     // Primary: keep the previous primary when still selected, else last.
-    if (m_selected >= selected.size() || !selected[m_selected])
+    if (!keepPrimary)
         m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();
     ClearSubSelection(); // box select is node-level (mesh mode)
     if (!m_selection.empty())

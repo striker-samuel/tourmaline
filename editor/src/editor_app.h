@@ -814,8 +814,13 @@ class EditorApp : public tour::App {
     bool m_vpBoxDragging = false;
     bool m_vpBoxAdditive = false; // Shift = add to current selection
     float m_vpBoxX0 = 0, m_vpBoxY0 = 0, m_vpBoxX1 = 0, m_vpBoxY1 = 0;
-    int m_vpBoxVp = 0;         // viewport the box started in
-    void FinishBoxSelect();    // apply on release
+    int m_vpBoxVp = 0;      // viewport the box started in
+    void FinishBoxSelect(); // apply on release
+    bool CollectBoxNodes(const EditorViewport& vp,
+                         glm::vec2 start,
+                         glm::vec2 end,
+                         std::vector<uint32_t>& nodes) const;
+    void ApplyBoxSelect(const EditorViewport& vp, glm::vec2 start, glm::vec2 end, bool additive);
     void DrawViewportChrome(); // borders + labels + box rect (ImGui)
 
     // ---- modal operation (editor_modal.cpp + modal_bindings.h) ----

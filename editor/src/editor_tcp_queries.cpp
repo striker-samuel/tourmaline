@@ -534,6 +534,21 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || vp.viewMode == ViewMode::FlatUv0 ||
         vp.viewMode == ViewMode::FlatUv1)
         return {"no_viewport"};
+    if (a.verb == Verb::Box) {
+        std::vector<uint32_t> nodes;
+        CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h}, nodes);
+        if (uint64_t(a.cursor) > nodes.size())
+            return {"invalid_cursor"};
+        auto& info = result.data.emplace<tcp::BoxInfo>();
+        info.view = viewName(vp.viewMode);
+        info.total = uint32_t(nodes.size());
+        const size_t start = size_t(a.cursor);
+        info.count = std::min(info.nodes.size(), nodes.size() - start);
+        std::copy_n(nodes.begin() + start, info.count, info.nodes.begin());
+        if (start + info.count < nodes.size())
+            info.next = uint32_t(start + info.count);
+        return result;
+    }
     const smvk::Extent2D extent{uint32_t(rect.w), uint32_t(rect.h)};
     const auto screen = [&](float u, float v) {
         glm::vec3 origin;

@@ -157,6 +157,44 @@ def verify(client, token, counts, contacts, args):
     hits = region["hits"].split(",")
     assert len(hits) == 9 and hits[4] == center["hit"], (center, hits)
     print("Region", hits, "round trip ms", round((time.perf_counter() - start)*1000, 2), flush=True)
+    if args.check_box:
+        # Keep the camera fixed. Pages are live queries on successive frames.
+        left, right = ".125 .125 .625 .625", ".5 .25 .875 .75"
+
+        def box(rect):
+            ids = []
+            for _ in range(64):
+                page = expect(f"box {scene} {len(ids)} {rect}", view="unlit")
+                if page["nodes"] != "none":
+                    ids.extend(page["nodes"].split(","))
+                if page["next"] == "0":
+                    assert len(ids) == len(set(ids)) == int(page["total"]), page
+                    return ids
+                assert len(ids) == int(page["next"]), page
+            raise AssertionError("use a view with at most 768 mesh nodes per test rectangle")
+
+        initial = expect(f"clear {scene}", selected_nodes=0)
+        first = box(left)
+        assert first, "choose a view with an editable mesh in the first rectangle"
+        expect(f"box {scene} {len(first)} {left}", total=len(first), nodes="none", next=0)
+        assert client.request(f"v2 box {scene} {len(first)+1} {left}") == "v2 error invalid_cursor"
+        assert expect("state") == initial
+        replace = expect(f"marquee {scene} replace {left}", selected_nodes=len(first),
+                         primary=first[-1])
+        print("Marquee replace", replace["primary"], *first, flush=True)
+        other = box(right)
+        assert expect("state") == replace
+        union = list(dict.fromkeys(first + other))
+        assert len(union) > len(first), "choose a second rectangle adding a mesh"
+        added = expect(f"marquee {scene} add {right}", selected_nodes=len(union),
+                       primary=first[-1])
+        print("Marquee add", added["primary"], *union, flush=True)
+        assert expect(f"marquee {scene} add {right}") == added
+        assert expect(f"clear {scene}") == initial
+        sculpt = expect(f"tool {scene} sculpt")
+        assert client.request(f"v2 marquee {scene} replace {left}") == "v2 error not_selecting"
+        assert expect("state") == sculpt
+        expect(f"tool {scene} select")
     means = {}
     for mode, layer in (("unlit", "albedo"), ("lods", "lods"), ("matcap", "matcap")):
         expect(f"view {scene} {mode}", view=mode)
@@ -495,6 +533,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--check-box", action="store_true",
+                        help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,

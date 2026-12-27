@@ -156,6 +156,22 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             SetSelection(a.node);
         m_revealNode = m_selected;
         break;
+    case Verb::Marquee:
+    case Verb::AddMarquee: {
+        const auto& vp = m_viewports[0];
+        const auto& rect = vp.rect;
+        if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 ||
+            vp.viewMode == ViewMode::FlatUv0 || vp.viewMode == ViewMode::FlatUv1)
+            return {"no_viewport"};
+        if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+            return {"not_selecting"};
+        const auto& p = a.points;
+        ApplyBoxSelect(vp,
+                       {p[0] * rect.w, p[1] * rect.h},
+                       {p[2] * rect.w, p[3] * rect.h},
+                       a.verb == Verb::AddMarquee);
+        break;
+    }
     case Verb::Clear:
         ClearSelection();
         m_revealNode = UINT32_MAX;

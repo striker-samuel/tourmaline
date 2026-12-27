@@ -198,6 +198,8 @@ stays the same.
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
+| `box S CURSOR U0 V0 U1 V1` | List mesh nodes intersecting the selection rectangle in the primary viewport. Leaves selection untouched. |
+| `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
@@ -211,6 +213,40 @@ without retained geometry uses its bounds. The samples do not test texture
 alpha, procedural GPU vegetation or the final depth buffer. Thin objects
 can fall between rays. Use `region` for orientation and individual rays for
 precise targeting.
+
+### Inspect a selection rectangle
+
+Use `box` to find small meshes between the nine `region` rays. It tests
+projected mesh bounds in the same order as dragging a selection rectangle.
+Hidden nodes are skipped. Occluded meshes can be included because this
+is a bounds test. It excludes terrain, GPU-only placements and icons.
+As in the viewport, a mesh with a bounds corner behind the camera is skipped.
+
+Start at cursor 0. Read `total` for the whole rectangle and `nodes` for
+up to 12 node IDs in draw order, or `none`. Use `next` as the next offset
+until it is zero. Each request reevaluates the rectangle. Keep the camera
+and scene fixed while paging. An offset past the last entry returns
+`invalid_cursor`.
+
+The CLI supplies the initial cursor. For example, inspect the upper left
+of the viewport, then select that set and extend it to the lower right.
+
+```sh
+python tools/editor_tcp.py 49321 box 3 .125 .125 .625 .625
+python tools/editor_tcp.py 49321 tool 3 select
+python tools/editor_tcp.py 49321 marquee 3 replace .125 .125 .625 .625
+python tools/editor_tcp.py 49321 marquee 3 add .5 .25 .875 .75
+```
+
+Append `--cursor 12` to the first command if the previous page reported
+`next=12`. Both corners use normalized viewport coordinates, from the
+upper left to the lower right. An explicit marquee bypasses the mouse
+drag threshold. Replace clears the selection on an empty hit. Add skips
+duplicates. Both keep the primary node if it survives, otherwise they
+use the last selected node. In other tools or subobject modes, the
+marquee returns `not_selecting`.
+
+### Inspect the landscape
 
 Use `terrain` to check a brush contact without moving the camera. It samples
 the CPU heightfield even under trees or a terrain hole. Height and spacing
@@ -348,6 +384,11 @@ and channel bytes at the pointer contact. It samples again after undo,
 redo and a second undo. Use a map location where the brush changes both
 the height and mask. These point checks cannot establish equality across
 the entire stroke.
+
+Add `--check-box` to test inspection, paging, replace and additive
+selection using the two rectangles above. The first must contain at
+least one mesh, the second must add one, and each must contain at most
+768 nodes within the replay frame budget.
 
 For a camera looking into a dense green or brown forest, add
 `--check-foliage`. The test toggles procedural detail over a Clay preview.

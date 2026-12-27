@@ -220,8 +220,21 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Trace;
         if (a.points[3] == 0 && a.points[4] == 0 && a.points[5] == 0)
             return {bad, {}};
-    } else if ((cmd == "region" || cmd == "pixels") && coords(2, 4)) {
-        a.verb = cmd == "region" ? Verb::Region : Verb::Pixels;
+    } else if (cmd == "region" || cmd == "pixels" || cmd == "box" || cmd == "marquee") {
+        if (cmd == "box") {
+            if (!coords(3, 4) || !number(args[2], a.cursor) || a.cursor < 0 ||
+                a.cursor > UINT32_MAX)
+                return {bad, {}};
+            a.verb = Verb::Box;
+        } else if (cmd == "marquee") {
+            if (!coords(3, 4) || (args[2] != "replace" && args[2] != "add"))
+                return {bad, {}};
+            a.verb = args[2] == "add" ? Verb::AddMarquee : Verb::Marquee;
+        } else {
+            if (!coords(2, 4))
+                return {bad, {}};
+            a.verb = cmd == "region" ? Verb::Region : Verb::Pixels;
+        }
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
             return {bad, {}};
@@ -428,6 +441,19 @@ std::string format(const Result& r) {
                     ? ""
                     : " point=" + vec(ray->point) + " distance=" + decimal(ray->distance)) +
                "\n";
+    if (auto* box = std::get_if<BoxInfo>(&r.data)) {
+        auto line = prefix + " view=" + std::string(views[size_t(box->view)]) +
+                    " total=" + std::to_string(box->total) + " next=" + std::to_string(box->next) +
+                    " nodes=";
+        if (!box->count)
+            line += "none";
+        for (size_t i = 0; i < std::min(box->count, box->nodes.size()); ++i) {
+            if (i)
+                line += ',';
+            line += std::to_string(box->nodes[i]);
+        }
+        return line + "\n";
+    }
     if (auto* region = std::get_if<RegionInfo>(&r.data)) {
         auto line =
             prefix + " view=" + std::string(views[size_t(region->view)]) + " grid=3x3 hits=";
