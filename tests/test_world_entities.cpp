@@ -99,8 +99,12 @@ void TestSelectionBounds() {
           "selection.local.mirrored-shear");
     Check(bounds.world.mn == glm::vec3(31, -8, -6) && bounds.world.mx == glm::vec3(37, 6, 10),
           "selection.oriented.excludes-sibling");
+    const auto env = world.ComputeSceneBounds();
     scene.globalTransform[child][3].x += 10;
     ++scene.globalTransformRevision;
+    Check(env.mn.x == 31 && world.ComputeLiveSceneBounds().mn.x == 41 &&
+              world.ComputeSceneBounds().mn.x == 31,
+          "framing.live-motion-preserves-environment");
     bounds = world.ComputeSubtreeBounds(group);
     Check(bounds.world.mn.x == 41 && bounds.local.mn.y == -7, "selection.after-transform");
     g.aabbMax.y = 6;

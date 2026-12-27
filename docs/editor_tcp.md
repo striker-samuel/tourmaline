@@ -315,7 +315,9 @@ stays the same.
 | `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
 | `gizmo S space world\|local` | Choose handle orientation. Scale always uses local axes. |
 | `gizmo S mode move\|rotate\|scale` | Choose the W, E or R transform tool. |
-| `frame S` | Fit the selection in the primary orbit viewport and return its target, distance, projection and far clip. |
+| `frame S [all]` | Fit the selection (F) or all mesh instances (Shift+F) in the primary orbit viewport. Returns target, distance, projection and far clip. |
+| `bounds S [N]` | Read the world-space minimum and maximum XYZ of the selection or a node subtree without changing selection. |
+| `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
@@ -381,6 +383,8 @@ v2 tool S select
 v2 select S 56
 v2 toggle S 58
 v2 matrix S 58
+v2 bounds S 58
+v2 bounds S
 v2 gizmo S pivot bounds
 v2 gizmo S space world
 v2 gizmo S mode scale
@@ -393,6 +397,12 @@ explicit `offset` and `spin` commands always take world vectors. The
 `gizmo` query reports `active=1` in object selection mode, where changes
 to the gizmo are allowed. Without a selected node, `center=none`.
 The pivot and mode controls leave scene history unchanged.
+
+Each selected subtree contributes its mesh bounds. A subtree without
+meshes contributes its root origin, including in mixed selections. The
+`all` scope walks the mesh table on demand and omits the terrain heightfield,
+GPU procedural detail and standalone locators. Use it for explicit inspection
+of an edited scene and avoid polling it every frame on large worlds.
 
 Framing uses the viewport aspect, lens and combined world bounds even
 with the pivot set to `node`. The editor can extend the orbit far clip for

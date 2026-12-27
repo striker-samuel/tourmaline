@@ -161,8 +161,13 @@ Request control(Text rest, Text token, bool& authorized) {
                  : cmd == "toggle"    ? Verb::Toggle
                  : cmd == "range"     ? Verb::Range
                                       : Verb::Select;
-    } else if (cmd == "frame" && n == 2) {
-        a.verb = Verb::Frame;
+    } else if (cmd == "frame" && (n == 2 || (n == 3 && args[2] == "all"))) {
+        a.verb = n == 2 ? Verb::Frame : Verb::FrameAll;
+    } else if (cmd == "bounds" && (n == 2 || n == 3)) {
+        const bool all = n == 3 && args[2] == "all";
+        if (!all && n == 3 && !node())
+            return {bad, {}};
+        a.verb = all ? Verb::SceneBounds : Verb::Bounds;
     } else if (cmd == "gizmo" && (n == 2 || n == 4)) {
         a.verb = Verb::Gizmo;
         if (n == 4) {
@@ -619,6 +624,12 @@ std::string format(const Result& r) {
                " selected_nodes=" + std::to_string(g->selected) +
                " primary=" + (g->primary == UINT32_MAX ? "none" : std::to_string(g->primary)) +
                " center=" + (g->primary == UINT32_MAX ? "none" : vec(g->center)) + "\n";
+    if (auto* b = std::get_if<BoundsInfo>(&r.data)) {
+        const auto scope = b->all                  ? "all"
+                           : b->node == UINT32_MAX ? "selection"
+                                                   : std::to_string(b->node);
+        return prefix + " scope=" + scope + " min=" + vec(b->min) + " max=" + vec(b->max) + "\n";
+    }
     if (auto* f = std::get_if<FrameInfo>(&r.data))
         return prefix + " target=" + vec(f->target) + " distance=" + decimal(f->distance) +
                " far=" + decimal(f->farClip) + " projection=" +

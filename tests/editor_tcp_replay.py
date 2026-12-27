@@ -921,6 +921,7 @@ def verify(client, token, counts, contacts, args):
         expect(f"tool {scene} select")
         expect(f"clear {scene}")
         assert client.request(f"v2 frame {scene}") == "v2 error no_selection"
+        assert client.request(f"v2 bounds {scene}") == "v2 error no_selection"
         initial = expect(f"gizmo {scene}", center="none", active=1)
         expect(f"gizmo {scene} space local", axes="local")
         expect(f"gizmo {scene} mode scale", axes="local")
@@ -935,7 +936,22 @@ def verify(client, token, counts, contacts, args):
         def world(node):
             return expect(f"matrix {scene} {node}", node=node)
 
+        def corners(row):
+            return [tuple(map(float, row[k].split(","))) for k in ("min", "max")]
+
+        def check_corners(row):
+            box = corners(row)
+            for i in range(8):
+                point = " ".join(str(box[(i >> j) & 1][j]) for j in range(3))
+                expect(f"project {scene} {point}", clip="inside")
+
         poses = [world(n) for n in args.check_frame]
+        group = expect(f"bounds {scene}", scope="selection")
+        objects = [corners(expect(f"bounds {scene} {n}", scope=n)) for n in args.check_frame]
+        for side, combine in enumerate((min, max)):
+            for axis, value in enumerate(corners(group)[side]):
+                assert value == combine(obj[side][axis] for obj in objects)
+        full = expect(f"bounds {scene} all", scope="all")
         expect(f"gizmo {scene} pivot node", center=poses[1]["o"])
         bounds = expect(f"gizmo {scene} pivot bounds", primary=second, selected_nodes=2)
         camera = expect(f"frame {scene}", target=bounds["center"])
@@ -943,16 +959,30 @@ def verify(client, token, counts, contacts, args):
         target = camera["target"].replace(",", " ")
         projection = expect(f"project {scene} {target}", clip="inside")
         assert all(abs(float(v) - .5) < .001 for v in projection["uv"].split(",")), projection
+        check_corners(group)
         expect("state", tour_undo=cursor)
         # World-space offset also moves a selected descendant through its parent.
-        expect(f"offset {scene} 2 3 -1", tour_undo=cursor+1)
+        delta_xyz = args.check_frame_delta
+        expect(f"offset {scene} {' '.join(map(str, delta_xyz))}", tour_undo=cursor+1)
         for node, before in zip(args.check_frame, poses):
             after = world(node)
             assert all(after[k] == before[k] for k in ("x", "y", "z"))
-            for old, new, delta in zip(before["o"].split(","), after["o"].split(","), (2, 3, -1)):
+            for old, new, delta in zip(before["o"].split(","), after["o"].split(","), delta_xyz):
                 assert abs(float(old) + delta - float(new)) < .01, (before, after)
+        moved = expect(f"bounds {scene}", scope="selection")
+        for old, new in zip(corners(group), corners(moved)):
+            assert all(abs(a + d - b) < .02 for a, d, b in zip(old, delta_xyz, new))
+        changed = expect(f"bounds {scene} all", scope="all")
+        overview = expect(f"frame {scene} all")
+        for a, b, target in zip(*corners(changed), map(float, overview["target"].split(","))):
+            assert abs((a + b) * .5 - target) < .01, (changed, overview)
+        print("Frame all after offset", delta_xyz, overview, flush=True)
+        check_corners(changed)
         expect(f"undo {scene} tour", tour_undo=cursor)
         assert [world(n) for n in args.check_frame] == poses
+        assert expect(f"bounds {scene} all") == full
+        assert expect(f"bounds {scene}") == group
+        print("Selection and scene bounds, 16 projected corners and restoration OK", flush=True)
         for key in ("mode", "space", "pivot"):
             expect(f"gizmo {scene} {key} {initial[key]}")
         expect(f"clear {scene}")
@@ -1037,6 +1067,8 @@ if __name__ == "__main__":
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
+    parser.add_argument("--check-frame-delta", type=float, nargs=3, metavar=("X", "Y", "Z"),
+                        default=(2, 3, -1), help="replay a measured gizmo translation for --check-frame")
     parser.add_argument("--check-frame", type=int, nargs=2, metavar=("A", "B"),
                         help="frame two movable nodes and verify their world matrices and pivot")
     parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),

@@ -1959,19 +1959,22 @@ bool EditorApp::FrameSelection() {
     if (!m_world)
         return false;
     tour::Aabb bounds;
-    return FrameBounds(SelectionBox(bounds) ? bounds : m_world->ComputeSceneBounds());
+    return SelectionBox(bounds) ? FrameBounds(bounds) : FrameAll();
+}
+
+tour::Aabb EditorApp::NodeBox(uint32_t node) const {
+    auto bounds = m_world->ComputeSubtreeBounds(node).world;
+    if (bounds.mx.x < bounds.mn.x && node < m_world->m_hierarchy.globalTransform.size())
+        bounds.expand(glm::vec3(m_world->m_hierarchy.globalTransform[node][3]));
+    return bounds;
 }
 
 bool EditorApp::SelectionBox(tour::Aabb& bounds) {
     if (!m_world || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
         return false;
     if (m_selection.size() <= 1) {
-        bounds = m_world->ComputeSubtreeBounds(m_selected).world;
-        if (bounds.mx.x < bounds.mn.x) {
-            const glm::vec3 origin(m_world->m_hierarchy.globalTransform[m_selected][3]);
-            bounds = {origin, origin};
-        }
-        return true;
+        bounds = NodeBox(m_selected);
+        return bounds.mn.x <= bounds.mx.x;
     }
     const auto& scene = m_world->m_hierarchy;
     auto& pivot = m_multiPivot;
@@ -1980,15 +1983,16 @@ bool EditorApp::SelectionBox(tour::Aabb& bounds) {
         pivot.transforms != scene.globalTransformRevision || pivot.roots != m_selection) {
         // Overlapping selections share descendants. Mark on visit, including
         // each root itself, and visit every mesh at most once.
+        constexpr uint8_t visited = 1, hasGeometry = 2;
         std::vector<uint8_t> seen(scene.hierarchy.size());
         std::vector<uint32_t> pending(m_selection);
         pivot.bounds = tour::Aabb::empty();
         while (!pending.empty()) {
             const uint32_t n = pending.back();
             pending.pop_back();
-            if (!tour::IsLiveSlot(scene, n) || seen[n])
+            if (!tour::IsLiveSlot(scene, n) || (seen[n] & visited))
                 continue;
-            seen[n] = 1;
+            seen[n] |= visited;
             for (int c = scene.hierarchy[n].firstChild; c >= 0; c = scene.hierarchy[c].nextSibling)
                 pending.push_back(uint32_t(c));
             const auto* row = FindMesh(scene, n);
@@ -1996,26 +2000,33 @@ bool EditorApp::SelectionBox(tour::Aabb& bounds) {
             if (mesh && n < scene.globalTransform.size()) {
                 const auto& g = mesh->geometry;
                 const tour::Aabb box{g.aabbMin, g.aabbMax};
-                pivot.bounds.expand(box.transformed(scene.globalTransform[n]));
+                const auto transformed = box.transformed(scene.globalTransform[n]);
+                if (transformed.mn.x > transformed.mx.x)
+                    continue;
+                pivot.bounds.expand(transformed);
+                // A selected locator without mesh descendants contributes its
+                // origin even in a mixed selection. Avoid dragging a populated
+                // group's distant parent origin into its actual geometry.
+                for (uint32_t p = n; p < seen.size() && !(seen[p] & hasGeometry);
+                     p = uint32_t(scene.hierarchy[p].parent))
+                    seen[p] |= hasGeometry;
             }
         }
+        for (auto node : m_selection)
+            if (node < scene.globalTransform.size() && tour::IsLiveSlot(scene, node) &&
+                !(seen[node] & hasGeometry))
+                pivot.bounds.expand(glm::vec3(scene.globalTransform[node][3]));
         pivot.roots = m_selection;
         pivot.topology = m_world->gpuSceneTopologyRevision;
         pivot.geometry = m_world->meshBoundsRevision;
         pivot.transforms = scene.globalTransformRevision;
     }
     bounds = pivot.bounds;
-    if (bounds.mn.x > bounds.mx.x) {
-        for (auto node : m_selection)
-            if (tour::IsLiveSlot(scene, node))
-                bounds.expand(glm::vec3(scene.globalTransform[node][3]));
-    }
     return bounds.mn.x <= bounds.mx.x;
 }
 
-void EditorApp::FrameAll() {
-    if (m_world)
-        FrameBounds(m_world->ComputeSceneBounds());
+bool EditorApp::FrameAll() {
+    return m_world && FrameBounds(m_world->ComputeLiveSceneBounds());
 }
 
 void EditorApp::DrawFrame() {

@@ -44,6 +44,9 @@ enum class Verb {
     Matrix,
     Gizmo,
     Frame,
+    FrameAll,
+    Bounds,
+    SceneBounds,
     Translate,
     Rotate,
     Scale,
@@ -214,6 +217,11 @@ struct GizmoInfo {
     bool local{}, localAxes{}, bounds{}, active{};
     Triple center{};
 };
+struct BoundsInfo {
+    uint32_t node = UINT32_MAX;
+    bool all{};
+    Triple min, max;
+};
 struct FrameInfo {
     Triple target;
     float distance, halfHeight, farClip;
@@ -336,6 +344,7 @@ struct Result {
                  MatrixInfo,
                  GizmoInfo,
                  FrameInfo,
+                 BoundsInfo,
                  RayInfo,
                  ProjectionInfo,
                  FootprintInfo,

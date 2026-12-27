@@ -527,6 +527,20 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    if (a.verb == Verb::Bounds || a.verb == Verb::SceneBounds) {
+        tour::Aabb box;
+        const bool all = a.verb == Verb::SceneBounds;
+        if (all)
+            box = m_world->ComputeLiveSceneBounds();
+        else if (a.node != UINT32_MAX)
+            box = NodeBox(a.node);
+        else if (!SelectionBox(box))
+            return {"no_selection"};
+        if (box.mx.x < box.mn.x || !transform::Finite(box.mn) || !transform::Finite(box.mx))
+            return {"no_bounds"};
+        result.data = tcp::BoundsInfo{a.node, all, xyz(box.mn), xyz(box.mx)};
+        return result;
+    }
     if (a.verb == Verb::Matrix) {
         const auto& scene = m_world->m_hierarchy;
         if (a.node >= scene.globalTransform.size() ||
@@ -697,7 +711,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"readback_failed"};
         return result;
     }
-    if (a.verb == Verb::View || a.verb == Verb::Frame) {
+    if (a.verb == Verb::View || a.verb == Verb::Frame || a.verb == Verb::FrameAll) {
         // Most keyboard commands address the hovered view. Script coordinates
         // always refer to the primary view, without changing user focus.
         struct Restore {
@@ -708,10 +722,13 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             }
         } restore{m_activeVp, m_activeVp};
         m_activeVp = 0;
-        if (a.verb == Verb::Frame) {
-            if (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+        if (a.verb != Verb::View) {
+            const bool all = a.verb == Verb::FrameAll;
+            if (!all &&
+                (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected)))
                 return {"no_selection"};
-            if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || !FrameSelection())
+            if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 ||
+                !(all ? FrameAll() : FrameSelection()))
                 return {"no_viewport"};
             const auto& cam = ActiveCam();
             result.data = tcp::FrameInfo{xyz(cam.target),

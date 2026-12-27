@@ -154,6 +154,10 @@ void protocol() {
     assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);
     assert(action("v2 frame 1").action->verb == Verb::Frame);
+    assert(action("v2 frame 1 all").action->verb == Verb::FrameAll);
+    assert(action("v2 bounds 1").action->verb == Verb::Bounds);
+    assert(action("v2 bounds 1 4").action->node == 4);
+    assert(action("v2 bounds 1 all").action->verb == Verb::SceneBounds);
     assert(action("v2 matrix 1 42").action->verb == Verb::Matrix);
     assert(action("v2 gizmo 1").action->gizmo == GizmoSetting::Current);
     assert(action("v2 gizmo 1 pivot node").action->gizmo == GizmoSetting::Node);
@@ -233,6 +237,9 @@ void protocol() {
                          "v2 pacing 7 immediate 1001",
                          "v2 pacing 7 fifo 4294967296",
                          "v2 frame 1 5",
+                         "v2 bounds 1 4294967295",
+                         "v2 bounds 1 -2",
+                         "v2 bounds 1 all 0",
                          "v2 gizmo 1 mode",
                          "v2 gizmo 1 mode local",
                          "v2 gizmo 1 space bounds",
@@ -445,6 +452,8 @@ void queries() {
     gizmo.localAxes = true;
     gizmo.mode = "scale";
     assert(format(r).find("mode=scale space=world axes=local") != std::string::npos);
+    r.data = BoundsInfo{4, false, {-1, -2, -3}, {2, 3, 4}};
+    assert(format(r).ends_with(" scope=4 min=-1,-2,-3 max=2,3,4\n"));
     r.data = FrameInfo{{3, 4, 5}, 12, 3, 42, true};
     assert(
         format(r).ends_with(" target=3,4,5 distance=12 far=42 projection=ortho half_height=3\n"));

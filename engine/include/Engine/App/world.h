@@ -1424,6 +1424,9 @@ struct World {
     // fit procedural content (e.g. the Forward+ demo light grid) to the
     // loaded scene. Empty (infinities) when the world holds no geometry.
     ::tour::Aabb ComputeSceneBounds() const;
+    // Explicit, on-demand framing after transform-only edits. Scans current
+    // poses without changing the environment's topology-based cache.
+    ::tour::Aabb ComputeLiveSceneBounds() const;
     // The gizmo, live outline and framing camera consume the same geometry.
     // local is relative to the selected root, world is axis-aligned in the scene.
     struct SubtreeBounds {

@@ -2320,10 +2320,11 @@ class EditorApp : public tour::App {
     // and Alt-navigation act on the ACTIVE viewport's camera.
     // Maya-style framing: F moves the orbit pivot to the selection
     // center and fits the distance; Shift+F fits the whole scene.
+    tour::Aabb NodeBox(uint32_t node) const;
     bool SelectionBox(tour::Aabb& bounds);
     bool FrameBounds(const tour::Aabb& bounds);
     bool FrameSelection(); // frames the ACTIVE viewport's camera
-    void FrameAll();
+    bool FrameAll();
 
     // ---- environment (scene definition, NEVER a render setting) ----
     // The authored look lives in the SCENE (smvktour::SceneEnv, see

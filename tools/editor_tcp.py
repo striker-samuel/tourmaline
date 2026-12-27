@@ -151,7 +151,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "bounds", "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -194,6 +194,11 @@ def main():
         elif name == "pacing":
             cmd.add_argument("mode", nargs="?", choices=("fifo", "mailbox", "immediate", "relaxed"))
             cmd.add_argument("limit", nargs="?", type=int, help="interactive FPS cap in 0..1000 (0 disables)")
+        elif name == "bounds":
+            cmd.add_argument("mode", nargs="?", metavar="NODE|all",
+                             help="node subtree or all mesh instances, default is selection")
+        elif name == "frame":
+            cmd.add_argument("mode", nargs="?", choices=("all",))
         elif name == "gizmo":
             cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
             cmd.add_argument("value", nargs="?")
@@ -224,6 +229,9 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "bounds" and args.mode is not None and args.mode != "all":
+        if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
+            parser.error("bounds expects a node ID or all")
     if args.command == "gizmo" and args.mode:
         allowed = {"mode": ("move", "rotate", "scale"), "space": ("world", "local"),
                    "pivot": ("node", "bounds")}[args.mode]

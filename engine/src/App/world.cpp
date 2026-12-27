@@ -3782,6 +3782,13 @@ World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
 ::tour::Aabb World::ComputeSceneBounds() const {
     if (sceneBoundsCacheValid_ && sceneBoundsRevision_ == gpuSceneTopologyRevision)
         return sceneBoundsCache_;
+    sceneBoundsCache_ = ComputeLiveSceneBounds();
+    sceneBoundsCacheValid_ = true;
+    sceneBoundsRevision_ = gpuSceneTopologyRevision;
+    return sceneBoundsCache_;
+}
+
+::tour::Aabb World::ComputeLiveSceneBounds() const {
     ::tour::Aabb out = ::tour::Aabb::empty();
     for (const ::tour::MeshRow& row : m_hierarchy.tables.meshes) {
         if (row.mesh >= meshLocations.size())
@@ -3796,9 +3803,6 @@ World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
             continue;
         out.expand(WorldAabbForMesh(base, m_hierarchy.globalTransform[row.node]));
     }
-    sceneBoundsCache_ = out;
-    sceneBoundsCacheValid_ = true;
-    sceneBoundsRevision_ = gpuSceneTopologyRevision;
     return out;
 }
 
