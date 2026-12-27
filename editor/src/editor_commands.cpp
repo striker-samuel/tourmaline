@@ -3107,6 +3107,7 @@ bool EditorApp::WriteNodeLightAttr(uint32_t node,
     ::tour::SceneLight* L = loc.cluster->lights.get(loc.handle);
     if (!L)
         return false;
+    ++m_lightRevision; // Include coalesced inspector drags before mouse-up.
     if (attr == "color") {
         L->color = glm::vec3(v4.x, v4.y, v4.z);
     } else if (attr == "intensity") {
@@ -5386,6 +5387,9 @@ void EditorApp::RecordSceneChange(const EditCmd& c, bool undo) {
     change.source.kind = SceneSourceKind::Instance;
     change.source.id = c.node;
     change.sourceRevision = ++m_sceneChangeRevision;
+    if (c.verb == EditVerb::CreateLight || c.verb == EditVerb::Delete ||
+        c.verb == EditVerb::SetLightAttr)
+        ++m_lightRevision;
 
     switch (c.verb) {
     case EditVerb::Translate:

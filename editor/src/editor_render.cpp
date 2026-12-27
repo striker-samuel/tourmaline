@@ -134,6 +134,8 @@ bool EditorApp::EnsureShaders() {
                              .stage = smvk::ShaderStage::Fragment}},
                 .shaderCount = 2};
     };
+    tryDebugView(
+        "content/shaders/editor_light_clay.frag.hlsl.spv", "editorClayFS", m_clayFs, m_clayProgram);
     tryDebugView("content/shaders/default_uv0_debug.frag.hlsl.spv",
                  "editorUv0FS",
                  m_uv0FsModule,
@@ -671,18 +673,34 @@ glm::mat4 EditorCamProj(const EditorCam& c, float aspect) {
 bool EditorApp::BoundCameraPoseFor(int vp, BoundCameraPose& out) const {
     if (!m_world || vp < 0 || vp >= kMaxViewports)
         return false;
-    const int bound = m_viewports[vp].boundNode;
-    if (bound < 0 || bound >= int(m_world->m_hierarchy.hierarchy.size()))
+    const bool helper = m_vpLayout == 2 && vp == 1;
+    const int bound = helper ? int(m_selected) : m_viewports[vp].boundNode;
+    if (bound < 0 || !tour::IsNodeAlive(m_world->m_hierarchy, uint32_t(bound)) ||
+        size_t(bound) >= m_world->m_hierarchy.globalTransform.size())
         return false;
-    const ::tour::SceneCamera* C = FindNodeCamera(uint32_t(bound));
-    const ::tour::SceneLight* L = FindNodeLight(uint32_t(bound));
-    // Spotlights can be previewed through their -Z axis, just like
-    // authored cameras. A point light has no single look direction.
-    if (!C && (!L || L->type != ::tour::SceneLight::Type::Spot))
-        return false;
-    const glm::mat4& G = m_world->m_hierarchy.globalTransform[uint32_t(bound)];
+    const auto* C = helper ? nullptr : FindNodeCamera(uint32_t(bound));
+    glm::vec3 aim{};
+    const auto* L = FindNodeLight(uint32_t(bound), &aim);
+    const auto& G = m_world->m_hierarchy.globalTransform[uint32_t(bound)];
     out.eye = glm::vec3(G[3]);
-    out.fwd = glm::vec3(G * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f));
+    if (helper && L && L->type == tour::SceneLight::Type::Point) {
+        // World-axis cube faces, upright for editing on horizontal views.
+        static constexpr glm::vec3 axes[] = {
+            {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        out.fwd = axes[m_lightFace];
+        out.up = m_lightFace == 2   ? glm::vec3(0, 0, -1)
+                 : m_lightFace == 3 ? glm::vec3(0, 0, 1)
+                                    : glm::vec3(0, 1, 0);
+        out.fovYDeg = 90.f;
+        out.farClip = L->range > 0 ? L->range : 1000.f;
+        out.nearClip = std::min(.05f, out.farClip * .1f);
+        out.orthoHalfH = 0;
+        return true;
+    }
+    if (!C && (!L || L->type != tour::SceneLight::Type::Spot))
+        return false;
+    // Use the resolved authoring basis, including the glTF coordinate fix.
+    out.fwd = C ? -glm::vec3(G[2]) : aim;
     if (!(glm::length(out.fwd) > 1e-6f))
         return false;
     out.fwd = glm::normalize(out.fwd);
@@ -706,9 +724,9 @@ bool EditorApp::BoundCameraPoseFor(int vp, BoundCameraPose& out) const {
     } else {
         // The authored cone is a HALF angle; the projection needs
         // its full vertical aperture.
-        out.nearClip = 0.05f;
-        out.farClip = L->range > out.nearClip ? L->range : 1000.0f; // zero range means unbounded
-        out.fovYDeg = glm::degrees(2.0f * std::clamp(L->outerConeAngle, 0.01f, 1.55f));
+        out.farClip = L->range > 0 ? L->range : 1000.f;
+        out.nearClip = std::min(.05f, out.farClip * .1f);
+        out.fovYDeg = 2.f * std::clamp(glm::degrees(L->outerConeAngle), .1f, 89.f);
         out.orthoHalfH = 0.0f;
     }
     return true;
@@ -795,6 +813,14 @@ void EditorApp::SetupDefaultCameras() {
 // and the aspect must not depend on which window hosts the stage.
 ViewportRect EditorApp::StageViewportRect(const ViewportRect& area, int vp, int layout) {
     ViewportRect r{};
+    if (layout == 2) {
+        // A square for an undistorted light cone or one 90-degree face.
+        const float side = std::max(1.f, std::floor(std::min(area.h, area.w * .43f)));
+        const float gap = area.w > 12 ? 4.f : 0.f;
+        if (vp == 1)
+            return {area.x + area.w - side, area.y + std::floor((area.h - side) * .5f), side, side};
+        return {area.x, area.y, std::max(1.f, area.w - side - gap), area.h};
+    }
     if (layout == 1) {
         // Quad: 2x2 grid.
         const float halfW = area.w * 0.5f;
@@ -879,7 +905,7 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
     // modes and the World panel's camera section edited a camera no
     // panel shows (chip/content desync), and m_vp picked its stale
     // rect. Clamp to the visible range.
-    if (m_activeVp >= count)
+    if (m_activeVp >= count || m_vpLayout == 2)
         m_activeVp = 0;
     for (int i = 0; i < kMaxViewports; ++i)
         m_viewports[i].hovered = false;
@@ -888,6 +914,8 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
         // projection and hit-test rectangle together, never stretch a 4:3 image.
         const auto r = !m_uiMode && !m_vpLayout ? area : StageViewportRect(area, i, m_vpLayout);
         m_viewports[i].rect = r;
+        if (m_vpLayout == 2 && i == 1)
+            continue; // a read-only lens
         m_viewports[i].hovered = mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h;
         if (m_viewports[i].hovered && !m_gizmoDragging && !m_transposeDrag && !m_vpBoxDragging &&
             m_dragVp < 0)
@@ -1555,13 +1583,27 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
         }
         return;
     }
-    smvk::ShaderProgram& prog = self->MainProgram(mode);
+    if (f.lightGround) {
+        cmd.BindRenderPipeline(self->m_clayGroundProgram,
+                               tour::Empty,
+                               smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual},
+                               smvk::StencilSettings::DefaultDisabled(),
+                               smvk::BlendSettings::Opaque(),
+                               smvk::MSAASettings::Count1(),
+                               smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+        const uint64_t ground[] = {pc.frameUniforms, f.lightGround};
+        cmd.PushConstants(0, sizeof(ground), ground, smvk::ShaderStage::All);
+        cmd.Draw(96 * 96 * 6, 1, 0, 0);
+    }
+    if (f.clay && (!self->HasDrawItems() || (f.draws && f.draws->empty())))
+        return;
+    smvk::ShaderProgram& prog = f.clay ? self->m_clayProgram : self->MainProgram(mode);
     const smvk::VertexLayoutDesc& fmt = self->HasDrawItems() ? ::tour::Static : ::tour::Empty;
     if (&fmt == &::tour::Static)
         cmd.BindStaticVertexFmt();
     const smvk::DepthSettings depth{
         .depthFunc = smvk::CompareOp::GreaterEqual, .writeEnable = true, .depthTestEnable = true};
-    const bool wireAll = self->m_wireframeAll && self->m_wireProgram.shaderCount == 2;
+    const bool wireAll = !f.clay && self->m_wireframeAll && self->m_wireProgram.shaderCount == 2;
     smvk::ShaderProgram& scene = wireAll ? self->m_wireProgram : prog;
     for (int masked = 0; masked <= 1; ++masked) {
         const bool maskedPhase = (masked == 1);
@@ -1647,6 +1689,73 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
     }
 }
 
+// The positioning view samples only the local heightfield. Cache a
+// bounded grid per flight so light rotation and camera motion are free.
+uint64_t EditorApp::PrepareLightGround(smvk::RenderPass& pass, uint32_t flight) {
+    if (!m_world || !m_world->terrainSource.hfield.valid() || flight >= m_lightGround.size())
+        return 0;
+    if (m_clayGroundProgram.shaderCount != 2) {
+        try {
+            m_clayGroundVs = m_context->CreateShaderModule(
+                LoadSpv("content/shaders/editor_light_ground.vert.hlsl.spv"), "editorGroundVS");
+        } catch (...) {
+            return 0;
+        }
+        if (m_clayGroundVs.empty())
+            return 0;
+        m_clayGroundProgram = m_clayProgram;
+        m_clayGroundProgram.shaders[0].module = m_clayGroundVs;
+    }
+    const auto& h = m_world->terrainSource.hfield;
+    const auto& f = m_viewports[1].frame;
+    const auto center = glm::vec2(f.cameraPos.x, f.cameraPos.z);
+    const glm::vec2 lo = glm::max(center - f.farPlane, glm::vec2(h.meta.originX, h.meta.originZ));
+    const glm::vec2 hi =
+        glm::min(center + f.farPlane, glm::vec2(h.meta.originX, h.meta.originZ) + h.meta.worldSize);
+    if (hi.x <= lo.x || hi.y <= lo.y)
+        return 0;
+    const glm::vec4 bounds{lo, (hi - lo) / 96.f};
+    struct Patch {
+        glm::vec4 bounds;
+        float heights[97 * 97];
+    };
+    static_assert(offsetof(Patch, heights) == 16);
+    auto& slot = m_lightGround[flight];
+    if (slot.data.empty()) {
+        slot.data =
+            m_context->CreateBuffer(sizeof(Patch), smvk::BufferType_Uniform, "Light ground");
+        if (slot.data.empty())
+            return 0;
+        slot.logical = m_rendergraph->AddExternalBuffer(slot.data, "Light ground");
+        if (slot.logical.empty()) {
+            slot.data = {};
+            return 0;
+        }
+    }
+    if (slot.bounds != bounds || slot.scene != m_tcpScene ||
+        slot.revision != m_landscape.heightRevision) {
+        Patch patch{};
+        patch.bounds = bounds;
+        for (int z = 0; z <= 96; ++z)
+            for (int x = 0; x <= 96; ++x)
+                patch.heights[z * 97 + x] =
+                    smvk::terrain::SampleHeight(h, lo.x + x * bounds.z, lo.y + z * bounds.w);
+        m_context->UploadDataToBuffer(slot.data,
+                                      &patch,
+                                      sizeof(patch),
+                                      smvk::PipelineStageBit_Vertex,
+                                      smvk::AccessFlags::ShaderRead);
+        slot.bounds = bounds;
+        slot.scene = m_tcpScene;
+        slot.revision = m_landscape.heightRevision;
+    }
+    smvk::BufferSyncRequest use{};
+    use.barrierMasks.stageMask = smvk::PipelineStageBit_Vertex;
+    use.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+    pass.AddBufferHint(slot.logical, use);
+    return m_context->GetBufferDeviceAddress(slot.data);
+}
+
 void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
                                int vpIdx,
                                uint32_t flight,
@@ -1655,8 +1764,12 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
         return; // no scene pass behind an inactive dock tab
     const ViewportRect& vp = m_viewports[vpIdx].rect;
     // View mode is PER VIEWPORT (UV views are panel types too).
-    const ViewMode mode = m_viewports[vpIdx].viewMode;
-    smvk::ShaderProgram& prog = MainProgram(mode);
+    const bool clay = m_vpLayout == 2 && vpIdx == 1;
+    BoundCameraPose pose{};
+    if (clay && !BoundCameraPoseFor(vpIdx, pose))
+        return;
+    const ViewMode mode = clay ? ViewMode::Unlit : m_viewports[vpIdx].viewMode;
+    smvk::ShaderProgram& prog = clay ? m_clayProgram : MainProgram(mode);
     // Meshlet view has its own program + draw path (no material legs).
     const bool meshletDbg = (mode == ViewMode::Meshlets) && m_meshDebugProgram.shaderCount == 2;
     if (!meshletDbg && prog.shaderCount != 2)
@@ -1706,9 +1819,10 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
     // Reinhard + gamma display mapping and stays direct. HDR/tonemapper
     // unavailable (creation failure) falls back to the direct write
     // (washed out, but never dead).
-    const bool viaHdr = !bakedOnly && m_previewTonemap.ShadersValid() && m_sceneHdr.Valid();
+    const bool viaHdr =
+        !clay && !bakedOnly && m_previewTonemap.ShadersValid() && m_sceneHdr.Valid();
     const smvk::LogicalImageViewHandle colorTarget = viaHdr ? m_sceneHdr.logicalView : swapView;
-    auto& pass = m_rendergraph->AddPass("EditorMain")
+    auto& pass = m_rendergraph->AddPass(clay ? "EditorLightClay" : "EditorMain")
                      .SetOffset(uint32_t(vp.x), uint32_t(vp.y))
                      .SetExtent(smvk::Extent2D{uint32_t(vp.w), uint32_t(vp.h)})
                      .SetColor({colorTarget},
@@ -1721,7 +1835,9 @@ void EditorApp::RecordMainPass(smvk::LogicalImageViewHandle swapView,
                                smvk::ClearDepthStencil(0.0f, 0)); // reversed-Z
     MainPassFrame& frame = m_rendergraph->PassFrameData<MainPassFrame>(pass);
     frame.pc = pc;
-    frame.selectedWireOverlay = selectedWireOverlay;
+    frame.clay = clay;
+    frame.lightGround = clay ? PrepareLightGround(pass, flight) : 0;
+    frame.selectedWireOverlay = !clay && selectedWireOverlay;
     frame.bakedOnly = bakedOnly;
     frame.meshletDbg = meshletDbg;
     frame.uvDbg = uvDbg;
@@ -1763,7 +1879,7 @@ void EditorApp::RecordInsetPass(smvk::LogicalImageViewHandle swapView, uint32_t 
     // layout only; same camera, strip aspect via the inset frame slice).
     // Color loads (empty areas keep the main view = PiP); depth clears
     // in the strip because the aspect differs from the main pass.
-    if (!SecondViewActive() || m_vpLayout == 1)
+    if (!SecondViewActive() || m_vpLayout != 0)
         return;
     smvk::ShaderProgram& prog = InsetProgram();
     if (prog.shaderCount != 2)
@@ -2816,6 +2932,9 @@ bool EditorApp::EnsureLegacyStageTarget(smvk::Extent2D extent) {
 }
 
 void EditorApp::ApplyPreviewQuality() {
+#if defined(DS_DEBUG_VIZ)
+    ++m_lightReport.settings;
+#endif
     auto quality = m_renderQuality;
     if (m_previewUnlit)
         quality.renderScale = m_unlitScale;
@@ -3061,6 +3180,13 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     }
     if (m_wysiwygGiReloadPending && !m_bakeRunning)
         m_wysiwygGiReloadPending = false;
+#if defined(DS_DEBUG_VIZ)
+    if ((!wantLive || !m_wysiwygValid) && m_lightReport.active()) {
+        if (m_wysiwyg)
+            m_wysiwyg->SetDsTileObserver(nullptr);
+        m_lightReport.invalidate("Requires a live Fully Lit viewport");
+    }
+#endif
     if (!wantLive)
         return; // PARK: skip the tick/record; keep the renderer + its state
     if (!m_wysiwyg || !m_wysiwygValid)
@@ -3102,6 +3228,13 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // editor-only lightmap shader, which now unconditionally outputs
     // black. Isolate baked contributions regardless of the Render
     // tab's ambient selection; restore session quality on exit.
+    const auto& hierarchy = m_world->m_hierarchy;
+    if (m_previewLights != m_lightRevision ||
+        m_lightTransforms != hierarchy.globalTransformRevision) {
+        m_previewLights = m_lightRevision;
+        m_lightTransforms = hierarchy.globalTransformRevision;
+        m_wysiwyg->InvalidateSceneLights();
+    }
     const bool baked = m_viewports[liveVp].viewMode == ViewMode::Baked;
     m_wysiwyg->SetAmbientMode(m_previewUnlit ? tour::AmbientMode::Off
                               : baked ? tour::AmbientMode::Baked
@@ -3112,9 +3245,34 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // the runtime viewer. Drive the borrowed-world renderer directly,
     // never fake tile counts in the editor's legacy preview path.
     // A baked-irradiance view takes precedence over diagnostics.
-    m_wysiwyg->SetDsDebugVisualization((baked || m_previewUnlit) ? tour::DsDebugViz::Off
-                                                                 : m_dsTileVizMode,
-                                       m_dsTileVizOverlay,
+    auto& report = m_lightReport;
+    const bool inspect = report.active() && !baked && !m_previewUnlit;
+    uint32_t tracked = UINT32_MAX;
+    if (inspect) {
+        report.next = {};
+        auto& next = report.next;
+        next.view.settings = report.settings;
+        next.view.scene = m_tcpScene;
+        next.revision = m_sceneChangeRevision + m_lightRevision;
+        next.frame = m_frameCounter + 1;
+        if (tour::IsNodeAlive(hierarchy, m_selected)) {
+            if (auto row = FindLight(hierarchy, m_selected)) {
+                next.view.node = m_selected;
+                next.view.component = row->light;
+                next.view.generation = tour::NodeGenerationOf(hierarchy, m_selected);
+                next.view.uuid = GetNodeUuid(hierarchy, m_selected);
+                tracked = m_selected;
+            }
+        }
+    }
+    m_wysiwyg->SetDsTileObserver(inspect ? &report : nullptr, tracked);
+    if (!inspect && report.active())
+        report.invalidate(baked ? "Baked irradiance overrides diagnostics"
+                                : "Switch to Fully Lit (F1)");
+    const auto mode =
+        report.mode == lighting::Mode::Visibility ? tour::DsDebugViz::LightVis : m_dsTileVizMode;
+    m_wysiwyg->SetDsDebugVisualization((baked || m_previewUnlit) ? tour::DsDebugViz::Off : mode,
+                                       inspect ? report.overlay : m_dsTileVizOverlay,
                                        m_dsTileVizCountCeil,
                                        m_dsTileVizLight);
 #endif
@@ -3313,7 +3471,20 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
     ef.layer = tour::LayerRect::Full();
     {
         brush_trace::Span liveTime(&brush_trace::Sample::live);
+#if defined(DS_DEBUG_VIZ)
+        if (m_lightReport.active()) {
+            if (m_lightReport.performance)
+                m_lightReport.timings = m_swapchain->GetRetiredGpuTimings();
+            m_lightReport.next.frame = m_frameCounter + 1;
+        }
+#endif
         m_wysiwyg->RenderLayerInto(ef);
+#if defined(DS_DEBUG_VIZ)
+        if (m_lightReport.active() && m_lightReport.session.current.frame != m_frameCounter + 1 &&
+            !m_previewUnlit && LiveViewViewport() >= 0 &&
+            m_viewports[LiveViewViewport()].viewMode == ViewMode::Lit)
+            m_lightReport.invalidate("Deferred shadows unavailable for this view");
+#endif
     }
     m_renderedInlineView = m_wysiwyg->InlineTargetView();
     if (m_tcpActions && LiveViewViewport() == 0 && m_wysiwygWorld == m_world.get() &&

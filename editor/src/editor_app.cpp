@@ -524,6 +524,15 @@ void EditorApp::Shutdown() {
     }
     m_legacyStageView = {};
     m_legacyStageImage = {};
+    for (auto& patch : m_lightGround) {
+        if (!patch.logical.empty())
+            m_rendergraph->FreeBuffer(patch.logical);
+        patch = {};
+    }
+    m_clayProgram = {};
+    m_clayGroundProgram = {};
+    m_clayFs = {};
+    m_clayGroundVs = {};
     m_textureStreamer.reset();
     // Fibers shutdown: deliver any queued completions, wait for
     // in-flight jobs (workers drain them), deliver the rest — all
@@ -1878,8 +1887,8 @@ void EditorApp::UpdateCamera(float dt) {
     // the transform inspector — the view tracks it). A lost node falls
     // back to orbit, where navigation works again.
     {
-        const int b = m_viewports[m_activeVp].boundNode;
-        if (b >= 0 && m_world && FindNodeCamera(uint32_t(b)) != nullptr)
+        BoundCameraPose locked{};
+        if (BoundCameraPoseFor(m_activeVp, locked))
             return;
     }
     EditorCam& cam = ActiveCam();
@@ -2255,9 +2264,13 @@ void EditorApp::DrawFrame() {
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Acquire", Optick::Color::SteelBlue);
         brush_trace::Span acquire(&brush_trace::Sample::acquire);
-        if (brush_trace::level() >= 2 && !m_brushTimers) {
-            m_swapchain->SetDetailedGpuPassTiming(true);
-            m_brushTimers = true;
+        bool detailed = brush_trace::level() >= 2;
+#if defined(DS_DEBUG_VIZ)
+        detailed |= m_lightReport.active() && m_lightReport.performance;
+#endif
+        if (detailed != m_brushTimers) {
+            m_swapchain->SetDetailedGpuPassTiming(detailed);
+            m_brushTimers = detailed;
         }
         smvk::FrameAcquireTimings timings;
         fb = m_swapchain->AcquireFramebuffer(brush_trace::current ? &timings : nullptr);

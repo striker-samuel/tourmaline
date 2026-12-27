@@ -179,6 +179,10 @@ class ResourceManager {
     Holder<BufferHandle> CreateBuffer(size_t size,
                                       BufferType bufferType,
                                       const char* debugName = "Buffer");
+    // Shader-addressable storage for GPU writes and retired CPU reads.
+    // Prefer host-cached memory. Pair with PublishComputeToHost and read
+    // through ReadRetiredBuffer after the owning flight's fence.
+    Holder<BufferHandle> CreateReadbackStorage(size_t size, const char* debugName);
     // One contiguous GPU-scene table buffer, backed by size-class VMA
     // pools when possible. Preserve existing device-address ABI.
     Holder<BufferHandle> CreateGpuSceneBuffer(size_t size, const char* debugName);

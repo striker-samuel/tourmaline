@@ -345,18 +345,21 @@ void EditorApp::DrawInspector() {
         // killed presentation.)
         if ((li->flags & ::tour::SceneLight::kSceneLightFlag_Static) != 0 && ImGui::IsItemHovered())
             ImGui::SetTooltip("STATIC: bake-only (excluded from runtime)");
-        if (li->type == ::tour::SceneLight::Type::Spot) {
+        if (li->type != tour::SceneLight::Type::Directional)
+            DrawLightViewControls();
+        if (li->type == ::tour::SceneLight::Type::Spot && m_vpLayout != 2) {
             const bool lookingThrough = m_viewports[m_activeVp].boundNode == int(node);
             if (ImGui::Button(lookingThrough ? "Return to editor camera"
-                                             : "Look through spotlight")) {
+                                             : "Bind main camera to spot")) {
                 m_viewports[m_activeVp].boundNode = lookingThrough ? -1 : int(node);
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Lock the active viewport to the spotlight's "
-                                  "position and -Z aim. The outer cone defines the view angle. "
-                                  "Move or rotate the light with its transform gizmo.");
+                ImGui::SetTooltip(
+                    "Lock the active viewport to the spotlight's "
+                    "position and emission axis. The outer cone defines the view angle. "
+                    "Move or rotate the light with its transform gizmo.");
             ImGui::SameLine();
-            ImGui::TextDisabled(lookingThrough ? "LIVE CONE VIEW" : "Preview aim");
+            ImGui::TextDisabled(lookingThrough ? "Bound" : "");
         }
 
         // ---- editable light properties (point/spot): SetLightAttr,

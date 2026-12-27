@@ -165,7 +165,7 @@ block ends. It leaves the active scene and save target in place. See
 
 ### Viewport layout
 
-In the world workspace, `layout S` reports `layout=single|quad`,
+In the world workspace, `layout S` reports `layout=single|quad|light`,
 `panels=0|1` and the zero-based active viewport. In an active work block,
 append `single` or `quad` for the V layout and `focus` or `panels` for
 the I shortcut. These settings are independent. Repeating a setting leaves
@@ -1932,3 +1932,29 @@ coarse heightfield with an unmasked round tip. It assumes a 12 cm raise
 rounds away with fitting off and raises four samples with fitting on.
 A 1 cm raise at the same spot must leave the preceding undo entry intact.
 On the 40 km Highlands test copy, use `--sample-corner -400.390625 -8808.59375`.
+
+### Lighting and the clay camera
+
+Use the current scene token in place of S. Editing and changing the UI
+require an authenticated active work session. These operations share the
+Inspector's light creation, property and undo handlers.
+
+- `lighting S point` and `lighting S spot` create and select a light.
+  `lighting S range R` sets metres in [0,500]. Spot `inner A` and `outer A`
+  set half-angles in degrees in [0,89].
+- `layout S light` opens the dual view. `lighting S lens` reports validity,
+  world eye, forward and full vertical field of view. For a point light,
+  `lighting S face N` chooses +X, -X, +Y, -Y, +Z or -Z (0 through 5).
+  `layout S single` exits the dual layout.
+- With deferred-shadow visualization compiled in, `lighting S cost`,
+  `affected`, `visibility`, `compare` or `off` select the corresponding
+  [lighting view](editor_light_tile_diagnostics.md). Use `ceiling N`
+  (1 through 96), `overlay 0|1` and `glyphs 0|1` to control the display.
+- `lighting S readback 1` opts into statistics. Poll `lighting S` for
+  a nonzero frame before using `tile X Y` (tile indices), `pin` or
+  `compare`. `clear` removes the baseline. `readback 0` drops samples and
+  the baseline and keeps a GPU-only overlay. `sorted=none` denotes an
+  unresolved light.
+- `lighting S performance 1` enables independent pass timing. Query
+  `lighting S performance` for total GPU median and p95 in milliseconds.
+  `lighting S performance 0` turns off this timing request.

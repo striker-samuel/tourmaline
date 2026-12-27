@@ -867,6 +867,56 @@ Request control(Text rest, Text token, bool& authorized) {
             p.solar = args[6] == "solar";
         } else
             return {bad, {}};
+    } else if (cmd == "lighting") {
+        a.verb = Verb::Lighting;
+        using L = Lighting;
+        if (n == 2)
+            a.lighting = L::Status;
+        else if (n == 3) {
+            constexpr std::pair<Text, L> choices[] = {{"point", L::Point},
+                                                      {"spot", L::Spot},
+                                                      {"lens", L::Lens},
+                                                      {"off", L::Off},
+                                                      {"cost", L::Cost},
+                                                      {"affected", L::Affected},
+                                                      {"compare", L::Compare},
+                                                      {"visibility", L::Visibility},
+                                                      {"pin", L::Pin},
+                                                      {"clear", L::Clear},
+                                                      {"performance", L::Performance}};
+            for (auto& [key, op] : choices)
+                if (args[2] == key)
+                    a.lighting = op;
+            if (a.lighting == L::Status)
+                return {bad, {}};
+        } else if (n == 5 && args[2] == "tile" && number(args[3], a.tileX) &&
+                   number(args[4], a.tileY))
+            a.lighting = L::Tile;
+        else if (n == 4 && coords(3, 1)) {
+            const float x = a.points[0];
+            if (args[2] == "range" && x >= 0 && x <= 500)
+                a.lighting = L::Range;
+            else if (args[2] == "inner" && x >= 0 && x <= 89)
+                a.lighting = L::Inner;
+            else if (args[2] == "outer" && x >= 0 && x <= 89)
+                a.lighting = L::Outer;
+            else if (args[2] == "face" && x >= 0 && x <= 5 && x == std::floor(x))
+                a.lighting = L::Face;
+            else if (args[2] == "ceiling" && x >= 1 && x <= 96 && x == std::floor(x))
+                a.lighting = L::Ceiling;
+            else if (args[2] == "performance" && (x == 0 || x == 1)) {
+                a.lighting = L::Performance;
+                a.panelOpen = bool(x);
+            } else if (args[2] == "overlay" && (x == 0 || x == 1))
+                a.lighting = L::Overlay;
+            else if (args[2] == "readback" && (x == 0 || x == 1))
+                a.lighting = L::Readback;
+            else if (args[2] == "glyphs" && (x == 0 || x == 1))
+                a.lighting = L::Glyphs;
+            else
+                return {bad, {}};
+        } else
+            return {bad, {}};
     } else if (cmd == "probe") {
         a.verb = Verb::Probe;
         if (n == 2)
@@ -891,6 +941,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 a.layout = Layout::Single;
             else if (args[2] == "quad")
                 a.layout = Layout::Quad;
+            else if (args[2] == "light")
+                a.layout = Layout::Light;
             else if (args[2] == "focus")
                 a.layout = Layout::Focus;
             else if (args[2] == "panels")
@@ -1634,8 +1686,60 @@ std::string format(const Result& r) {
                     " influence=" + decimal(v->influence);
         return line + "\n";
     }
+    if (auto* v = std::get_if<LightingInfo>(&r.data)) {
+        const auto id = [](uint32_t x) {
+            return x == UINT32_MAX ? std::string("none") : decimal(x);
+        };
+        auto line = prefix + " view=" + v->view + " node=" + id(v->node) + " type=" + v->type;
+        using L = Lighting;
+        line += " readback=" + decimal(unsigned(v->readback));
+        if (v->op == L::Lens || v->op == L::Face) {
+            line += " dual=" + decimal(unsigned(v->dual)) +
+                    " valid=" + decimal(unsigned(v->valid)) + " face=" + decimal(v->face);
+            if (v->valid)
+                line += " eye=" + vec(v->eye) + " forward=" + vec(v->forward) +
+                        " fov=" + decimal(v->fov);
+            return line + "\n";
+        }
+        if (v->op == L::Performance) {
+            line += " enabled=" + decimal(unsigned(v->detailed)) + " frame=" + decimal(v->frame) +
+                    " samples=" + decimal(v->samples);
+            return line +
+                   (v->samples
+                        ? " gpu_p50=" + decimal(v->gpuMedian) + " gpu_p95=" + decimal(v->gpuP95)
+                        : " gpu=unavailable") +
+                   "\n";
+        }
+        if (v->op == L::Point || v->op == L::Spot || v->op == L::Range || v->op == L::Inner ||
+            v->op == L::Outer)
+            return line + " range=" + decimal(v->range) + " inner=" + decimal(v->inner) +
+                   " outer=" + decimal(v->outer) + "\n";
+        line += " frame=" + decimal(v->frame) + " sorted=" + id(v->sorted);
+        if (v->op == L::Tile)
+            return line + " approximate=" + decimal(v->approximate) +
+                   " accurate=" + decimal(v->accurate) + " final=" + decimal(v->final) +
+                   " difference=" + decimal(int(v->approximate) - int(v->accurate)) + " member=" +
+                   (v->sorted == UINT32_MAX ? "na"
+                    : v->member             ? "yes"
+                                            : "no") +
+                   "\n";
+        if (!v->frame)
+            return line + "\n";
+        line += " size=" + decimal(v->width) + "x" + decimal(v->height) +
+                " tiles=" + decimal(v->tiles) + " pairs=" + decimal(v->pairs) +
+                " p95=" + decimal(v->p95) + " peak=" + decimal(v->peak);
+        if (v->sorted != UINT32_MAX)
+            line += " affected=" + decimal(v->affected) + " overlap=" + decimal(v->overlap);
+        if (v->baseline)
+            line += " baseline=" + decimal(v->baseline) + " added=" + decimal(v->added) +
+                    " removed=" + decimal(v->removed) + " retained=" + decimal(v->retained);
+        return line + "\n";
+    }
     if (auto* v = std::get_if<LayoutInfo>(&r.data))
-        return prefix + " layout=" + (v->quad ? "quad" : "single") +
+        return prefix + " layout=" +
+               (v->light  ? "light"
+                : v->quad ? "quad"
+                          : "single") +
                " panels=" + std::to_string(v->panels) + " active=" + std::to_string(v->active) +
                " helpers=" + (v->helpersMain ? "main" : "all") + "\n";
     if (auto* p = std::get_if<PanelInfo>(&r.data))

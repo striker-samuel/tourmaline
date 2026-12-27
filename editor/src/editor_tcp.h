@@ -97,6 +97,7 @@ enum class Verb {
     WorkspaceMode,
     Layout,
     Probe,
+    Lighting,
     Pages,
     Resolution,
     Panel,
@@ -162,7 +163,30 @@ struct PagePlan {
     int cascade = 0, radius = 0, iterations = 16, budget = 64;
 };
 enum class Probe { Status, Arm, Off, Camera, Place, Set };
-enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll };
+enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll, Light };
+enum class Lighting {
+    Status,
+    Point,
+    Spot,
+    Range,
+    Inner,
+    Outer,
+    Face,
+    Lens,
+    Off,
+    Cost,
+    Affected,
+    Compare,
+    Visibility,
+    Pin,
+    Clear,
+    Tile,
+    Performance,
+    Overlay,
+    Ceiling,
+    Readback,
+    Glyphs
+};
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Pin { Current, Clear, Pick, Map, Id, Value };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -282,6 +306,8 @@ struct Action {
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     Probe probe = Probe::Status;
+    Lighting lighting{};
+    uint32_t tileX{}, tileY{};
     PageOp pages = PageOp::Status;
     PagePlan plan{};
     Layout layout = Layout::Current;
@@ -641,10 +667,27 @@ struct ProbeInfo {
     float lift{}, radius{}, influence{};
     Triple position{};
 };
+struct LightingInfo {
+    Lighting op{};
+    uint32_t node = UINT32_MAX, sorted = UINT32_MAX;
+    uint64_t frame{}, baseline{}, pairs{};
+    uint32_t width{}, height{}, tiles{}, affected{}, overlap{}, p95{}, peak{};
+    uint32_t added{}, removed{}, retained{};
+    uint32_t approximate{}, accurate{}, final{};
+    bool member{}, detailed{}, dual{}, valid{}, readback{};
+    uint32_t face{};
+    float range{}, inner{}, outer{}, fov{};
+    Triple eye{}, forward{};
+    size_t samples{};
+    double gpuMedian{}, gpuP95{};
+    const char* type = "none";
+    const char* view = "off";
+};
 struct LayoutInfo {
     bool quad, panels;
     int active;
     bool helpersMain;
+    bool light{};
 };
 struct PanelInfo {
     const char* key;
@@ -735,6 +778,7 @@ struct Result {
                  CueInfo,
                  WorkspaceInfo,
                  ProbeInfo,
+                 LightingInfo,
                  PageInfo,
                  LayoutInfo,
                  ResolutionInfo,

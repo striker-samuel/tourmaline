@@ -303,6 +303,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         return TcpPages(a);
     if (a.verb == Verb::Probe)
         return TcpProbe(a);
+    if (a.verb == Verb::Lighting)
+        return TcpLighting(a);
     if (a.verb == Verb::Resolution)
         return TcpResolution(a);
     if (a.verb == Verb::Layout) {
@@ -311,15 +313,19 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             return {"active_required"};
         if (a.layout != Layout::Current && m_dragVp >= 0)
             return {"busy"};
-        if ((a.layout == Layout::Single && m_vpLayout) || (a.layout == Layout::Quad && !m_vpLayout))
-            ModalVpLayoutToggle();
+        if (a.layout == Layout::Single || a.layout == Layout::Quad || a.layout == Layout::Light) {
+            const int layout = a.layout == Layout::Light ? 2 : a.layout == Layout::Quad ? 1 : 0;
+            if (layout != m_vpLayout && !SetViewportLayout(layout))
+                return {"busy"};
+        }
         if ((a.layout == Layout::Focus && m_uiMode) || (a.layout == Layout::Panels && !m_uiMode))
             ModalUiToggle();
         if (a.layout == Layout::HelpersMain || a.layout == Layout::HelpersAll)
             m_helpersMainOnly = a.layout == Layout::HelpersMain;
         tcp::Result result;
         result.scene = m_tcpScene;
-        result.data = tcp::LayoutInfo{m_vpLayout == 1, m_uiMode, m_activeVp, m_helpersMainOnly};
+        result.data = tcp::LayoutInfo{
+            m_vpLayout == 1, m_uiMode, m_activeVp, m_helpersMainOnly, m_vpLayout == 2};
         return result;
     }
     if (a.verb == Verb::Panel)

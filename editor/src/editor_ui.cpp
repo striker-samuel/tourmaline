@@ -1534,6 +1534,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawCommandPalette();
         return;
     }
+#if defined(DS_DEBUG_VIZ)
+    if (m_lightReport.open)
+        DrawLightingReport();
+#endif
     DrawCookWindow();      // floating cook/bake tools (View menu)
     DrawSelectionRadial(); // Q radial: Mesh/Face/Vertex highlight modes
     DrawReferencesPanel(); // Maya-style reference list (View menu)
@@ -2833,6 +2837,19 @@ void EditorApp::DrawMenuBar() {
         // the Live Lit viewport runs the full renderer.
 #if defined(DS_DEBUG_VIZ)
         if (ImGui::BeginMenu("Light tile diagnostics (Live Lit)")) {
+            using lighting::Mode;
+            for (auto [name, value] : {std::pair{"Off", Mode::Off},
+                                       std::pair{"Lighting cost", Mode::Cost},
+                                       std::pair{"Affected tiles", Mode::Affected},
+                                       std::pair{"Compare", Mode::Compare}}) {
+                if (ImGui::MenuItem(name,
+                                    nullptr,
+                                    m_lightReport.mode == value &&
+                                        m_dsTileVizMode == tour::DsDebugViz::Off,
+                                    value != Mode::Compare || m_lightReport.session.pinned()))
+                    SetLightingMode(value);
+            }
+            ImGui::SeparatorText("Manual inspection");
             const char* modes[] = {
                 "Off",
                 "Approximate count (phase 2)",
@@ -2845,6 +2862,7 @@ void EditorApp::DrawMenuBar() {
             };
             int mode = int(m_dsTileVizMode);
             if (ImGui::Combo("Tile visualization", &mode, modes, 8)) {
+                SetLightingMode(Mode::Off);
                 m_dsTileVizMode = tour::DsDebugViz(mode);
                 if (mode != 0) {
                     ActiveViewMode() = ViewMode::Lit;
@@ -2902,9 +2920,12 @@ void EditorApp::DrawMenuBar() {
                               " bottom of the viewport, with avg/p50/p95/p99/max.");
         ImGui::Separator();
         if (ImGui::MenuItem("Single viewport", "V", m_vpLayout == 0) && m_vpLayout != 0)
-            ModalVpLayoutToggle();
+            SetViewportLayout(0);
+        if (ImGui::MenuItem(
+                "Dual view  /  Look through light", nullptr, m_vpLayout == 2, m_world != nullptr))
+            SetViewportLayout(m_vpLayout == 2 ? 0 : 2);
         if (ImGui::MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) && m_vpLayout != 1)
-            ModalVpLayoutToggle();
+            SetViewportLayout(1);
         ImGui::MenuItem("Limit helpers to main camera", nullptr, &m_helpersMainOnly);
         ImGui::SetItemTooltip("Clip orthographic meshes and picks to the main camera frustum. "
                               "Disable to place objects beyond the current shot.");

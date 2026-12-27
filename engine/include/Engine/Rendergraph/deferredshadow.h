@@ -165,7 +165,8 @@ inline float DsNearSortKey(const ForwardPlusLight& L, const glm::mat4& view) {
 
 template <typename LightAllocator>
 inline void DsSortLightsByNearDistance(std::vector<ForwardPlusLight, LightAllocator>& lights,
-                                       const glm::mat4& view) {
+                                       const glm::mat4& view,
+                                       uint32_t* tracked = nullptr) {
     const uint32_t n = (uint32_t)lights.size();
     if (n < 2)
         return;
@@ -184,6 +185,16 @@ inline void DsSortLightsByNearDistance(std::vector<ForwardPlusLight, LightAlloca
     sorted.assign(lights.begin(), lights.end());
     for (uint32_t i = 0; i < n; ++i)
         lights[i] = sorted[keys[i].second];
+    // Map the original ordinal through THIS permutation, even for
+    // coincident lights or equal keys. The normal path never scans it.
+    if (tracked && *tracked < n) {
+        for (uint32_t i = 0; i < n; ++i) {
+            if (keys[i].second == *tracked) {
+                *tracked = i;
+                break;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

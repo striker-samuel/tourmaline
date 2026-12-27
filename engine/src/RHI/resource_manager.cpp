@@ -201,6 +201,13 @@ Holder<BufferHandle> ResourceManager::CreateBuffer(size_t size,
     BufferHandle raw = h.release();
     return Holder<BufferHandle>{this, raw};
 }
+Holder<BufferHandle> ResourceManager::CreateReadbackStorage(size_t size, const char* debugName) {
+    auto h = impl_->vulkan.CreateBuffer(static_cast<VkDeviceSize>(size),
+                                        BufferType_Storage,
+                                        debugName,
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
+    return Holder<BufferHandle>{this, h.release()};
+}
 Holder<BufferHandle> ResourceManager::CreateGpuSceneBuffer(size_t size, const char* debugName) {
     auto h = impl_->vulkan.CreateBuffer(
         static_cast<VkDeviceSize>(size), BufferType_Storage, debugName, 0, true);

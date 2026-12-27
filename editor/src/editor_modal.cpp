@@ -500,15 +500,22 @@ void EditorApp::ModalFrameHistogramToggle() {
 }
 
 void EditorApp::ModalVpLayoutToggle() {
+    SetViewportLayout(m_vpLayout == 0 ? 1 : 0);
+}
+bool EditorApp::SetViewportLayout(int layout) {
     const auto* doc = m_ecotopes.bound(m_landscape.directory);
     if (m_dragVp >= 0 || m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_mapPainting ||
         m_brushPressed || m_interaction || (doc && doc->drawing()))
-        return;
-    m_vpLayout = (m_vpLayout == 0) ? 1 : 0;
-    // Single layout shows viewport 0 only: make it the current one so
-    // the active camera/view-mode/inspector track the visible panel.
-    if (m_vpLayout == 0)
-        m_activeVp = 0;
+        return false;
+    m_vpLayout = layout;
+    m_activeVp = 0;
+    if (layout == 2) {
+        // Keep the left camera independent of a prior look-through.
+        m_viewports[0].viewMode = ViewMode::Lit;
+        m_viewports[0].boundNode = -1;
+        m_litView = 0;
+    }
+    return true;
 }
 void EditorApp::ModalWorldMap() {
     if (!m_uiMode)

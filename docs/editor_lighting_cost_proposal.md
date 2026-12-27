@@ -1,6 +1,10 @@
 # TEditor lighting cost and affected tiles
 
-**Design proposal · Runtime work pending**
+**Implementation and validation record for #523**
+
+The [editor guide](editor_light_tile_diagnostics.md) describes the current
+controls. The live GPU view works with readback off. Pinning, comparisons
+and tile statistics require explicitly enabling CPU readback.
 
 A level artist widens a spotlight and sees a frame-time spike. Can they identify which tiles gained the light, see where other lights overlap, and check whether reverting the edit consistently improves GPU time? The proposed workflow keeps the camera fixed and answers those questions separately.
 
@@ -63,8 +67,67 @@ Use an optimized build on a quiet machine. Record commit, GPU, driver, resolutio
 - **Content change.** Compare original and edited light settings with diagnostics Off using the same sampling procedure. Report the signed frame and pass deltas beside the separately captured tile deltas. Only claim improvement when it exceeds control variation and repeats in at least four of five paired runs. A smaller footprint alone proves no speedup.
 - **Independent runtime check.** For reproducible cooked scenes use the [performance harness](perf_harness.md) and matched App scenarios. Reject invalid environment reports. Keep App results separate from editor overhead measurements.
 
-Attach paired overlays, selected-light identity and frame IDs, fixture test output, profiler capture and raw run summaries. Complete one row per scene and mode before marking the implementation ready.
+## Editor validation, December 2026
 
-| Scene / mode | Affected / total | Overlap | Pairs | CPU p50 / p95 ms | GPU p50 / p95 ms | Evidence / verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| Pending measurement | — | — | — | — | — | — |
+The editor test used the f1878adbc baseline and the lighting changes in the
+same working tree. These are isolated lighting measurements, not an island
+benchmark or a packaged game run. A local harness kept the editor UI
+panels hidden and the Lit view at 1920 × 1080 at 1×. It froze shader time,
+parked the orbit camera at target (0, 1.3, 0), yaw 0, pitch -0.45 radians,
+distance 16 m, and used immediate present, no cap and the shared pipeline
+cache. Release with visualization enabled, RTX 5070 Ti, driver 621.47,
+GPU Scene task/mesh, SDSM off. Results predate the final legend layout.
+
+Five interleaved runs per condition, first 120 frames excluded after each
+switch, 600 samples per run. Each number is the median of per-run values.
+CPU covers DrawFrame including acquire and present. GPU total and report
+plus overlay use retired Vulkan timestamps. Pass intervals may overlap.
+
+| Lights | View | CPU p50 / p95 ms | GPU p50 / p95 ms | Overlay GPU p95 ms |
+| --- | --- | --- | --- | --- |
+| Two points | Baseline off | 3.581 / 4.207 | 2.542 / 2.961 | — |
+| Two points | Off | 3.620 / 4.278 | 2.550 / 2.955 | — |
+| Two points | Repeat off | 3.608 / 4.305 | 2.546 / 2.962 | — |
+| Two points | Cost | 3.660 / 4.402 | 2.573 / 2.988 | 0.020 |
+| Two points | Affected | 3.655 / 4.221 | 2.574 / 2.986 | 0.020 |
+| Two points | Affected with readback | 3.720 / 4.392 | 2.579 / 2.985 | 0.031 |
+| 98 points | Baseline off | 5.818 / 6.601 | 4.527 / 5.165 | — |
+| 98 points | Off | 5.856 / 6.638 | 4.533 / 5.172 | — |
+| 98 points | Cost | 5.821 / 6.618 | 4.568 / 5.204 | 0.020 |
+| 98 points | Affected | 5.905 / 6.721 | 4.570 / 5.216 | 0.020 |
+| 98 points | Affected with readback | 5.915 / 6.763 | 4.572 / 5.249 | 0.170 |
+| Point + shadowed edge spot | Baseline off | 3.596 / 4.218 | 2.528 / 2.944 | — |
+| Point + shadowed edge spot | Off | 3.591 / 4.291 | 2.534 / 2.933 | — |
+| Point + shadowed edge spot | Cost | 3.650 / 4.340 | 2.556 / 2.973 | 0.020 |
+| Point + shadowed edge spot | Affected | 3.643 / 4.335 | 2.556 / 2.976 | 0.020 |
+| Point + shadowed edge spot | Affected with readback | 3.679 / 4.317 | 2.562 / 2.969 | 0.031 |
+
+The two identical sparse Off controls differed by 0.026 ms CPU p95 and
+0.007 ms GPU p95. All three Off differences stayed under 0.10 ms. The
+GPU-only views added at most 0.124 ms CPU and 0.044 ms GPU p95. A report
+used two 129,600-byte buffers. Off required none. Readback discarded up
+to two incompatible frames on switching, with no blocking download in
+the panel. Reading mapped upload memory had cost about 2.4 ms per frame
+in the original experiment. Optional statistics now use host-cached
+storage, separate from the default device-only path.
+
+| Selected light | Affected / 32,400 | Overlap | Pairs | Sorted slot |
+| --- | --- | --- | --- | --- |
+| Point at (2,2,0), 8 m | 11,400 | 1,825 | 13,225 | 0 |
+| Same point, 4 m | 2,386 | 1,081 | 4,211 | 1 |
+| 8 m point plus 96 more | 11,400 | 11,400 | 781,959 | 40 |
+| Edge spot at (9,2,-5), 9 m, 15°/35° | 180 | 0 | 2,005 | 1 |
+
+The other point is at (-2,2,0) with range 6 m. Reducing the selected
+range removed 9,014 tiles. With diagnostics off, CPU p95 changed by
+-0.090 ms and GPU p95 by -0.011 ms. Main p95 changed by -0.017 ms
+and the sum of DS pass intervals by -0.007 ms. The smaller footprint
+does not establish an end-to-end speedup.
+
+An independent test harness read the raw states and final lists from
+the same submitted frame after presentation. No mismatch in 9,512 tiles
+per checked 650 × 922 dual view, including the partial edges. In one
+spotlight test, frame 109 was pinned and frame 121 reported 26 added,
+47 removed and 8 retained. Mouse input and authenticated TCP both
+exercised creation, dual view, pinning, comparisons, undo and redo. The
+test-only synchronous downloads were excluded from the timing runs.

@@ -334,7 +334,12 @@ int main() {
                 rng, 1 + (trial * 37) % 1024, glm::vec3(-30, -10, -30), glm::vec3(30, 20, 30));
             std::vector<smvk::ForwardPlusLight> got = ref;
             RefSortLightsByNearDistance(ref, view);
-            smvk::DsSortLightsByNearDistance(got, view);
+            uint32_t tracked = uint32_t(trial) % uint32_t(got.size());
+            const auto selected = got[tracked];
+            smvk::DsSortLightsByNearDistance(got, view, &tracked);
+            if (tracked >= got.size() ||
+                std::memcmp(&selected, &got[tracked], sizeof(selected)) != 0)
+                allSame = false;
             if (ref.size() != got.size()) {
                 allSame = false;
                 break;
@@ -362,7 +367,10 @@ int main() {
         }
         std::vector<smvk::ForwardPlusLight> got = ref;
         RefSortLightsByNearDistance(ref, view);
-        smvk::DsSortLightsByNearDistance(got, view);
+        uint32_t tracked = 42;
+        smvk::DsSortLightsByNearDistance(got, view, &tracked);
+        Check(tracked < got.size() && ref[tracked].intensity == 42,
+              "Ties preserve tracked identity");
         bool same = true;
         for (size_t i = 0; i < ref.size(); ++i)
             same = same && ref[i].intensity == got[i].intensity;

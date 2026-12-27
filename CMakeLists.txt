@@ -279,8 +279,8 @@ endif()
 # per-Shadow-Tile light counts (see engine/shaders/deferredshadow.hlsli +
 # the "DS visualizers" ImGui block). Compiled in via DS_DEBUG_VIZ for the
 # App target (app/CMakeLists.txt) and for DXC (CompileShaders.cmake).
-#   top-level editor builds (except shipping profile) -> always available
-#   embedded/game-only builds -> auto: Debug unless overridden
+#   editor and game builds -> auto: Debug unless overridden
+#   shipping profile -> always disabled
 #   runtime compute shaders use clean base variants when visualization is off
 #   -DTOURMALINE_DS_VIZ=ON  -> force ON at any optimization level
 #                     (the x64-Release-DSViz CMakeSettings preset: release

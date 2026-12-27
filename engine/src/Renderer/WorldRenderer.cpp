@@ -4117,6 +4117,22 @@ void WorldRenderer::LoadBakedPlacementsFromWorld() {
                   << m_bakedPlacementInstances.size() << "\n";
 }
 
+#if defined(DS_DEBUG_VIZ)
+void WorldRenderer::SetDsTileObserver(DsTileObserver* observer, uint32_t node) {
+    if (m_tileObserver && m_tileObserver != observer)
+        m_tileObserver->release(*m_rendergraph);
+    m_tileObserver = observer;
+    if (!observer)
+        node = UINT32_MAX;
+    if (node != m_dsLightNode) {
+        m_dsLightNode = node;
+        m_dsAuthoredIndex = UINT32_MAX;
+        if (node != UINT32_MAX)
+            InvalidateSceneLights();
+    }
+}
+#endif
+
 void WorldRenderer::onDetach() {
     m_settings.CancelTextureWarmup();
     m_textureWarmCursor = 0;
@@ -4137,6 +4153,9 @@ void WorldRenderer::onDetach() {
     m_envCookedHashInitialized = false;
     // Ensure GPU idle before destroying ImGui Vulkan resources/Holders.
     m_host.WaitForDeviceIdle();
+#if defined(DS_DEBUG_VIZ)
+    SetDsTileObserver(nullptr);
+#endif
     if (m_effectPlayer) {
         m_effectPlayer->clear(*m_context, *m_rendergraph);
         m_effectPlayer.reset();
@@ -7706,35 +7725,10 @@ FrameUniforms WorldRenderer::UpdateFrameUniforms(uint32_t currentFrame,
         data.dsTileCountX = ds.tileCountX;
         data.dsEnabled = 1u;
 #if defined(DS_DEBUG_VIZ)
-        // Visualizer inputs (paper 5.3/5.4): the phase-1/phase-2
-        // TileGroup masks for the light-scoped modes + the panel's
-        // mode/light/overlay selection. Gated off with the pipeline
-        // so the shader never sees a mode without fresh buffers. These
-        // ride the standalone DsVizParams ring (NOT FrameUniforms).
-        {
-            DsVizParams viz{};
-            viz.tileMasks = ds.TileMasksAddress(*m_context, currentFrame);
-            viz.tileGroupMasks = ds.TileGroupMasksAddress(*m_context, currentFrame);
-            viz.mode = static_cast<uint32_t>(m_dsDebugMode);
-            viz.light = static_cast<uint32_t>(
-                std::clamp(m_dsDebugLight, 0, std::max(0, (int)m_dsLightCount - 1)));
-            viz.flags = m_dsDebugOverlay ? 1u : 0u;
-            viz.countCeil = static_cast<uint32_t>(
-                std::clamp(m_dsDebugCountCeil, 1, (int)smvk::kDsMaxLightsPerTile));
-            m_context->UploadDataToBuffer(m_resources.dsVizParamsBuffer,
-                                          &viz,
-                                          sizeof(DsVizParams),
-                                          smvk::PipelineStageBit_Vertex |
-                                              smvk::PipelineStageBit_Fragment,
-                                          smvk::AccessFlags::ShaderRead,
-                                          0,
-                                          size_t(currentFrame) * sizeof(DsVizParams));
-            // Fast-path bit for the viz overlay (lets the lit FS skip the
-            // viz BDA chase when the mode is off). Set from the same
-            // condition the shader would otherwise derive after loading.
-            if (m_dsDebugMode != DsDebugViz::Off)
-                data.flags |= kFrameFlagDsViz;
-        }
+        // The visibility readout follows this frame's sort. Fill the
+        // standalone viz ring after phase 1, before the graph is recorded.
+        if (m_dsDebugMode != DsDebugViz::Off)
+            data.flags |= kFrameFlagDsViz;
 #endif
     } else {
         data.dsTileState = 0;
@@ -10131,6 +10125,11 @@ void WorldRenderer::ResolveSceneLights() {
 // sun writes straight into a sceneless env when seedEnvSun is set
 // (bind time only); the values are never retained in m_sceneLights.
 void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
+    m_lightsDirty = false;
+#if defined(DS_DEBUG_VIZ)
+    m_dsAuthoredIndex = UINT32_MAX;
+    uint32_t pointIndex = UINT32_MAX;
+#endif
     m_sceneLights.clear();
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     const auto& lightLocs = m_world->lightLocations;
@@ -10230,6 +10229,10 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             pl.functionType = int32_t(L.functionType);
             pl.functionSpeed = L.functionSpeed;
             pl.functionScale = L.functionScale;
+#if defined(DS_DEBUG_VIZ)
+            if (node == m_dsLightNode)
+                pointIndex = uint32_t(pointCount);
+#endif
             points[pointCount++] = pl;
         } else if (L.type == ::tour::SceneLight::Type::Spot) {
             glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
@@ -10283,9 +10286,17 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
             sl.functionType = int32_t(L.functionType);
             sl.functionSpeed = L.functionSpeed;
             sl.functionScale = L.functionScale;
+#if defined(DS_DEBUG_VIZ)
+            if (node == m_dsLightNode)
+                m_dsAuthoredIndex = uint32_t(spotCount);
+#endif
             spots[spotCount++] = sl;
         }
     }
+#if defined(DS_DEBUG_VIZ)
+    if (pointIndex != UINT32_MAX)
+        m_dsAuthoredIndex = uint32_t(spotCount) + pointIndex;
+#endif
     // Spots first (per-tile slot priority): the tile lists keep only the
     // first FP_MAX_PER_TILE passing lights, so cone lights must not
     // compete with the point crowd for those slots.
@@ -10676,10 +10687,19 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
     // travel with their lights. When neither is active the
     // spots-first build order stands (the capped build list relies on
     // it). ----
+    uint32_t* tracked = nullptr;
+#if defined(DS_DEBUG_VIZ)
+    m_dsSortedIndex = UINT32_MAX;
+    if (m_tileObserver && m_dsAuthoredIndex < m_sceneLights.forwardPlusLights.size() &&
+        m_dsAuthoredIndex < FP_MAX_BUILD_LIGHTS && m_dsAuthoredIndex < lights.size()) {
+        m_dsSortedIndex = m_dsAuthoredIndex;
+        tracked = &m_dsSortedIndex;
+    }
+#endif
     const bool sortLights = (DsActive() || fpMasksFresh) && !lights.empty();
     if (sortLights) {
         SMVK_PROFILE_RENDER("ForwardPlus_SortLights");
-        smvk::DsSortLightsByNearDistance(lights, frame.view);
+        smvk::DsSortLightsByNearDistance(lights, frame.view, tracked);
     }
     // Debug overlay copy, filled POST-SORT (see the build note): the
     // marker list matches the GPU light-buffer order.
@@ -10782,6 +10802,31 @@ uint32_t WorldRenderer::UpdateForwardPlusLights(uint32_t currentFrame,
         SMVK_PROFILE_RENDER("DeferredShadows_Build");
         SMVK_PROFILE_TAG("dsLights", (uint32_t)lights.size());
         smvk::DeferredShadows& ds = m_viewportResources.deferredShadows;
+#if defined(DS_DEBUG_VIZ)
+        if (m_dsDebugMode != DsDebugViz::Off) {
+            DsVizParams viz{};
+            viz.tileMasks = ds.TileMasksAddress(*m_context, currentFrame);
+            viz.tileGroupMasks = ds.TileGroupMasksAddress(*m_context, currentFrame);
+            viz.mode = static_cast<uint32_t>(m_dsDebugMode);
+            if (m_tileObserver && m_dsSortedIndex == UINT32_MAX)
+                viz.mode = 0;
+            viz.light = m_tileObserver
+                            ? m_dsSortedIndex
+                            : static_cast<uint32_t>(std::clamp(
+                                  m_dsDebugLight, 0, std::max(0, (int)m_dsLightCount - 1)));
+            viz.flags = m_dsDebugOverlay ? 1u : 0u;
+            viz.countCeil = static_cast<uint32_t>(
+                std::clamp(m_dsDebugCountCeil, 1, (int)smvk::kDsMaxLightsPerTile));
+            m_context->UploadDataToBuffer(m_resources.dsVizParamsBuffer,
+                                          &viz,
+                                          sizeof(DsVizParams),
+                                          smvk::PipelineStageBit_Vertex |
+                                              smvk::PipelineStageBit_Fragment,
+                                          smvk::AccessFlags::ShaderRead,
+                                          0,
+                                          size_t(currentFrame) * sizeof(DsVizParams));
+        }
+#endif
         // Stats readback of the RETIRED slice moved to UpdateReadbacks
         // (async ticket, exposure pattern): the old synchronous
         // DownloadDataFromBuffer here flushed uploads + waited on the
@@ -14444,7 +14489,7 @@ void WorldRenderer::AppendDeferredShadowPhases(uint32_t frameIndex,
         auto& pass = ds.AddPhase2Pass(*m_rendergraph, depthView, fpLightsLogical, frameIndex);
         const smvk::ShaderProgram* program = &ds.phasePrograms[0];
 #if defined(DS_DEBUG_VIZ)
-        if (m_dsDebugMode != DsDebugViz::Off)
+        if (m_dsDebugMode != DsDebugViz::Off || m_tileObserver)
             program = &ds.phaseVizPrograms[0];
 #endif
         const uint32_t gx = ds.groupCountX;
@@ -14461,7 +14506,7 @@ void WorldRenderer::AppendDeferredShadowPhases(uint32_t frameIndex,
         auto& pass = ds.AddPhase3Pass(*m_rendergraph, depthView, fpLightsLogical, frameIndex);
         const smvk::ShaderProgram* program = &ds.phasePrograms[1];
 #if defined(DS_DEBUG_VIZ)
-        if (m_dsDebugMode != DsDebugViz::Off)
+        if (m_dsDebugMode != DsDebugViz::Off || m_tileObserver)
             program = &ds.phaseVizPrograms[1];
 #endif
         const uint32_t tx = ds.tileCountX;
@@ -18868,6 +18913,8 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         frameEnv.fogMode = 0;
     // Publish the same resident set to the frame fallback, tile cull and light buffer.
     UpdateCubemapStreaming(m_reflectionProbeFocus.value_or(m_cameraPositioner.cameraPosition_));
+    if (m_lightsDirty)
+        RefreshSceneLights(false, false);
     FrameUniforms frameData = UpdateFrameUniforms(fb.frameIndex, renderExtent, outExtent, frameEnv);
     tour::gpu_scene::RasterViewData cameraRaster{};
     cameraRaster.relativeViewProjection = frameData.relativeViewProj;
@@ -28629,6 +28676,20 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
         if (ssr.contrib.Valid())
             release.AddImageHint(ssr.contrib.logical, read);
     }
+
+#if defined(DS_DEBUG_VIZ)
+    if (m_tileObserver && dsOn && inlineOut && !m_inlineTargetLogical.empty()) {
+        m_tileObserver->record(*m_context,
+                               *m_rendergraph,
+                               m_viewportResources.deferredShadows,
+                               fb.frameIndex,
+                               m_dsSortedIndex,
+                               m_unjitteredViewProj,
+                               renderExtent,
+                               m_inlineTargetExtent,
+                               m_inlineTargetLogical);
+    }
+#endif
 
     // INLINE RELEASE: the host's ImGui descriptor samples this output
     // as SHADER_READ_ONLY_OPTIMAL. A read-only rendergraph hint is

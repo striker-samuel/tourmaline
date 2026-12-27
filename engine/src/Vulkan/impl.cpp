@@ -9074,6 +9074,16 @@ smvk::ImageHandle smvk::VulkanResourceManager::RecreateImage(ImageHandle handle,
         aci.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     }
 
+    // Uniform uploads are often mapped write-combined VRAM. A CPU
+    // memcpy from that heap can cost milliseconds for a small report.
+    if (bufferType == BufferType_Storage &&
+        (vmaAllocFlags & VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT)) {
+        aci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        aci.flags |= VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+        aci.requiredFlags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        aci.preferredFlags |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    }
+
     // GPU-scene tables use 64 KiB row pages in ONE contiguous BDA buffer.
     // Group their VMA allocations into separate TLSF bins, sized to hold
     // several buffers of the bin's maximum size. Do not use the linear

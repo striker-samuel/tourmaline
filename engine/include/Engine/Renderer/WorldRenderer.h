@@ -914,6 +914,22 @@ enum class DsDebugViz : int {
     LightList = 6,     // 5.3b: which light list holds the selected light
     LightVis = 7,      // selected light per-pixel visibility byte
 };
+
+// A debug host can consume this flight's real lists. The callback never
+// owns the renderer or DS resources. Release runs before graph teardown.
+struct DsTileObserver {
+    virtual ~DsTileObserver() = default;
+    virtual void record(smvk::ResourceManager&,
+                        smvk::RenderGraph&,
+                        const smvk::DeferredShadows&,
+                        uint32_t flight,
+                        uint32_t sortedLight,
+                        const glm::mat4& unjittered,
+                        smvk::Extent2D render,
+                        smvk::Extent2D output,
+                        smvk::LogicalImageViewHandle target) = 0;
+    virtual void release(smvk::RenderGraph&) = 0;
+};
 #endif
 
 // Resolved scene lights (KHR_lights_punctual via the pak/glTF import,
@@ -2380,7 +2396,13 @@ class WorldRenderer : public IRenderer {
     void SetCubemapProbePreview(bool enabled) {
         m_cubemapShowBalls = enabled;
     }
+    // A borrowed world can change between presentations. Repack once, after
+    // edits are applied, without re-seeding any authored sky settings.
+    void InvalidateSceneLights() {
+        m_lightsDirty = true;
+    }
 #if defined(DS_DEBUG_VIZ)
+    void SetDsTileObserver(DsTileObserver* observer, uint32_t node = UINT32_MAX);
     // Host-controlled diagnostics for the borrowed-world editor preview.
     // The costly phase-2/3/4 instrumentation is still build-gated; with
     // mode Off it remains dormant. Keep the sorted-light index contract.
@@ -4072,6 +4094,7 @@ class WorldRenderer : public IRenderer {
     // seedEnvSun: write the elected sun into a sceneless env (bind time
     // only - the edit path must not stomp user retouches).
     void RefreshSceneLights(bool log, bool seedEnvSun);
+    bool m_lightsDirty = false;
     // Unresolved cookie URIs already warned about (warn-once-until-
     // resolved, so a dangling cookie doesn't spam per refresh).
     std::unordered_set<std::string> m_cookieWarnedUris;
@@ -5556,6 +5579,10 @@ class WorldRenderer : public IRenderer {
     // order). ----
     // near distance AFTER the spot-shadow selection, so it differs from
     // the ImGui overlay's m_debugLights order). ----
+    DsTileObserver* m_tileObserver = nullptr;
+    uint32_t m_dsLightNode = UINT32_MAX;
+    uint32_t m_dsAuthoredIndex = UINT32_MAX;
+    uint32_t m_dsSortedIndex = UINT32_MAX;
     DsDebugViz m_dsDebugMode = DsDebugViz::Off;
     int m_dsDebugLight = 0;       // selected light (sorted index)
     bool m_dsDebugOverlay = true; // blend over lit (vs flat replace)

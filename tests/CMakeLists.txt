@@ -2033,6 +2033,10 @@ target_compile_features(GpuSceneLeafBakeTests PRIVATE cxx_std_20)
 set_target_properties(GpuSceneLeafBakeTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 add_test(NAME gpu_scene_leaf_bake_tests COMMAND GpuSceneLeafBakeTests)
 
+add_executable(EditorLightTileTests test_editor_light_tiles.cpp)
+target_include_directories(EditorLightTileTests PRIVATE ${CMAKE_SOURCE_DIR}/editor/src)
+add_test(NAME editor_light_tile_tests COMMAND EditorLightTileTests)
+
 # Declarative editor layout is CPU-only, including nested component tests.
 add_executable(EditorLayoutTests test_editor_layout.cpp
     ${CMAKE_SOURCE_DIR}/editor/src/ui/layout.cpp)

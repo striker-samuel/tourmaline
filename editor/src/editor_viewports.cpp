@@ -606,8 +606,21 @@ void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
         Log("Box select: " + std::to_string(m_selection.size()) + " node(s) selected.");
 }
 
+void EditorApp::DrawLightViewControls() {
+    bool dual = m_vpLayout == 2;
+    if (ImGui::Checkbox("Look through light in clay", &dual))
+        SetViewportLayout(dual ? 2 : 0);
+    if (m_vpLayout != 2)
+        return;
+    const auto* l = FindNodeLight(m_selected);
+    if (l && l->type == tour::SceneLight::Type::Point) {
+        ImGui::SetNextItemWidth(86.f);
+        ImGui::Combo("Point face", &m_lightFace, kLightFaces, 6);
+    }
+}
+
 void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
-    if (!m_landscape.loaded() || !m_world || ViewportCount() < 2)
+    if (m_vpLayout == 2 || !m_landscape.loaded() || !m_world || ViewportCount() < 2)
         return;
     const auto& f = m_world->terrainSource.hfield;
     for (int i = 0; i < ViewportCount(); ++i) {
@@ -682,6 +695,46 @@ void EditorApp::DrawViewportChrome() {
     for (int i = 0; i < count; ++i) {
         const EditorViewport& vp = m_viewports[i];
         const bool active = (i == m_activeVp);
+#if defined(DS_DEBUG_VIZ)
+        if (m_lightReport.active() && i == LiveViewViewport())
+            DrawLightingLegend(dl, vp.rect);
+#endif
+        if (m_vpLayout == 2 && i == 1) {
+            auto a = OverlayScreenPx(vp.rect.x, vp.rect.y);
+            auto b = OverlayScreenPx(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h);
+            dl->PushClipRect(a, b, true);
+            BoundCameraPose pose{};
+            const bool valid = BoundCameraPoseFor(1, pose);
+            const auto* light = FindNodeLight(m_selected);
+            char label[144];
+            if (valid && light) {
+                bool spot = light->type == tour::SceneLight::Type::Spot;
+                std::snprintf(label,
+                              sizeof(label),
+                              "Clay   /   %s   /   %.1f deg   /   #%u",
+                              spot ? "Spot" : kLightFaces[m_lightFace],
+                              pose.fovYDeg,
+                              m_selected);
+                if (spot) {
+                    const ImVec2 center{(a.x + b.x) * .5f, (a.y + b.y) * .5f};
+                    const float radius = std::max(1.f, (b.y - a.y) * .5f - 1);
+                    dl->AddCircle(center, radius, IM_COL32(255, 195, 103, 230), 96, 1.5f);
+                    const float inner = std::clamp(std::tan(light->innerConeAngle) /
+                                                       std::tan(.5f * glm::radians(pose.fovYDeg)),
+                                                   0.f,
+                                                   1.f);
+                    if (inner > 0 && inner < 1)
+                        dl->AddCircle(center, radius * inner, IM_COL32(255, 225, 182, 155), 96);
+                }
+            } else {
+                dl->AddRectFilled(a, b, IM_COL32(28, 32, 36, 255));
+                std::snprintf(label, sizeof(label), "Select a spot or point light");
+            }
+            dl->AddRectFilled(
+                a, {b.x, a.y + ImGui::GetTextLineHeight() + 10}, IM_COL32(15, 18, 22, 220));
+            dl->AddText({a.x + 7, a.y + 5}, IM_COL32(255, 214, 149, 255), label);
+            dl->PopClipRect();
+        }
         if (HelperMain(vp) && vp.rect.w >= 165 && vp.rect.h >= 65)
             dl->AddText({origin.x + vp.rect.x + 8,
                          origin.y + vp.rect.y + vp.rect.h - ImGui::GetTextLineHeight() - 6},
@@ -705,6 +758,8 @@ void EditorApp::DrawViewportChrome() {
         const bool isMat = payload->IsDataType("VT_ASSET_MAT");
         if (isMesh || isMat) {
             for (int i = 0; i < count; ++i) {
+                if (m_vpLayout == 2 && i == 1)
+                    continue; // read-only light lens
                 const EditorViewport& vp = m_viewports[i];
                 ImGui::SetNextWindowViewport(StageHost()->ID);
                 ImGui::SetNextWindowPos(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
@@ -990,6 +1045,8 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         return (ImU32)c;
     };
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         const auto project = [&](const glm::vec3& w, ImVec2& out) {
@@ -1218,6 +1275,8 @@ void EditorApp::DrawOctreePreviewOverlay() {
         return;
     ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -1468,6 +1527,8 @@ void EditorApp::DrawCaptureBallOverlay() {
     // layouts report the fullest view, not whichever drew last.
     m_probeDrawnLast = 0;
     for (int i = 0; i < ViewportCount(); ++i) {
+        if (m_vpLayout == 2 && i == 1)
+            continue;
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
         glm::vec3 eye(0.0f);

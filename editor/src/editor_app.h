@@ -90,6 +90,7 @@
 #include <source_import/source_formats.h> // the mesh-source gate (.gltf/.glb/.obj)
 
 // ABI-checked shared structs (offsets asserted against common.hlsli).
+#include "editor_light_report.h"
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/WorldRenderer.h>
 #include <Engine/WorldPartition/SceneChangeJournal.h>
@@ -704,20 +705,36 @@ class EditorApp : public tour::App {
     mutable std::array<HelperDraws, kMaxViewports> m_helperDraws;
     bool m_helpersMainOnly = false;
     bool CullHelper(const EditorViewport& vp) const {
+        if (m_vpLayout == 2 && &vp == &m_viewports[1])
+            return true;
         return &vp != &m_viewports[0] && vp.frame.proj[3][3] > .5f &&
                vp.viewMode != ViewMode::Meshlets && vp.viewMode != ViewMode::Uv0 &&
                vp.viewMode != ViewMode::Uv1 && vp.viewMode != ViewMode::FlatUv0 &&
                vp.viewMode != ViewMode::FlatUv1;
     }
     std::optional<glm::mat4> HelperMain(const EditorViewport& vp) const {
-        if (m_helpersMainOnly && CullHelper(vp) && LiveViewViewport() == 0)
+        if (m_vpLayout != 2 && m_helpersMainOnly && CullHelper(vp) && LiveViewViewport() == 0)
             return m_viewports[0].viewProj;
         return {};
     }
-    int m_vpLayout = 0; // 0 = single, 1 = quad (four panels)
+    int m_vpLayout = 0;  // 0 single, 1 quad, 2 live + light clay
+    int m_lightFace = 3; // point light, initially down (-Y)
+    static constexpr const char* kLightFaces[] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+    bool SetViewportLayout(int layout);
+    void DrawLightViewControls();
+    struct LightGround {
+        smvk::Holder<smvk::BufferHandle> data;
+        smvk::LogicalBufferHandle logical{};
+        glm::vec4 bounds{};
+        uint64_t scene{}, revision{};
+    };
+    std::array<LightGround, smvk::limits::MaxFramesInFlight> m_lightGround{};
+    uint64_t PrepareLightGround(smvk::RenderPass&, uint32_t flight);
+    smvk::Holder<smvk::ShaderModuleHandle> m_clayFs, m_clayGroundVs;
+    smvk::ShaderProgram m_clayProgram{}, m_clayGroundProgram{};
     int m_activeVp = 0; // hovered/last-active viewport index
     int ViewportCount() const {
-        return m_vpLayout == 1 ? kMaxViewports : 1;
+        return m_vpLayout == 1 ? kMaxViewports : m_vpLayout == 2 ? 2 : 1;
     }
     EditorCam& ActiveCam() {
         return m_editorCams[m_viewports[m_activeVp].camIdx];
@@ -1851,6 +1868,7 @@ class EditorApp : public tour::App {
     void DrawPageBakeTool();
     tcp::Result TcpPages(const tcp::Action& action);
     tcp::Result TcpProbe(const tcp::Action& action);
+    tcp::Result TcpLighting(const tcp::Action& action);
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
     // node + node-local ::tour::SceneGiVolume definition. ExecCreateGiVolume records
     // the assigned id back into the command (c.node).
@@ -1933,8 +1951,10 @@ class EditorApp : public tour::App {
         // temporal/exposure state and resumes when the mode changes.
         if (m_mode == EditorMode::Lighting && m_giVolumePreviewMode == 4)
             return -1;
+        // The clay pane never owns the full renderer. The left pane
+        // still needs its indexed path for UVs and vertex colors.
         return SelectLivePreviewViewport(
-            ViewportCount(),
+            m_vpLayout == 2 ? 1 : ViewportCount(),
             m_activeVp,
             [this](int vp) { return m_viewports[vp].viewMode; },
             ViewMode::Lit,
@@ -3215,6 +3235,7 @@ class EditorApp : public tour::App {
     // Shared scene-change journal (scene_multirepresentation RFC phase 2): the
     // editor owns it; producers append, providers read at their own cursor.
     tour::worldpartition::SceneChangeJournal m_sceneChanges{1024};
+    uint64_t m_lightRevision = 0, m_previewLights = 0, m_lightTransforms = 0;
     uint64_t m_sceneChangeRevision = 0; // global monotonic sourceRevision seed
     bool m_showExitPrompt = false;      // Esc after unsaved scene changes
     bool m_discardOnExit = false;       // bypass automatic shutdown save on Discard
@@ -3230,6 +3251,10 @@ class EditorApp : public tour::App {
     // Editor-session-only diagnostics: shared engine DS tile visualizers,
     // not part of the .tour authoring log. Off by default to avoid
     // instrumentation/read costs until explicitly requested.
+    lighting::Report m_lightReport;
+    void SetLightingMode(lighting::Mode mode);
+    void DrawLightingReport();
+    void DrawLightingLegend(ImDrawList* dl, const ViewportRect& rect);
     tour::DsDebugViz m_dsTileVizMode = tour::DsDebugViz::Off;
     bool m_dsTileVizOverlay = true;
     int m_dsTileVizCountCeil = 32;
@@ -3592,6 +3617,8 @@ class EditorApp : public tour::App {
                                const smvk::FrameContext&,
                                const smvk::PassData&);
     struct MainPassFrame {
+        uint64_t lightGround{};
+        bool clay{};
         const std::vector<uint32_t>* draws = nullptr;
         tour::IRenderer::PushConstants pc{};
         bool selectedWireOverlay = false;
