@@ -433,6 +433,13 @@ void pixels() {
     assert(summarizePixels(info, row, true));
     assert(info.minimum == Triple({3, 2, 1}) && info.maximum == Triple({6, 5, 4}) &&
            info.mean == Triple({4.5f, 3.5f, 2.5f}));
+    const auto hash = info.rgbHash;
+    assert(hash == 5501774630629123582ull);
+    constexpr uint8_t rgba[]{3, 2, 1, 0, 6, 5, 4, 255};
+    assert(summarizePixels(info, rgba, false) && info.rgbHash == hash);
+    constexpr uint8_t reversed[]{6, 5, 4, 255, 3, 2, 1, 0};
+    assert(summarizePixels(info, reversed, false) && info.rgbHash != hash);
+    assert(info.mean == Triple({4.5f, 3.5f, 2.5f}));
     assert(!summarizePixels(info, std::span(row).first(7), false));
     a.points = {.5f, 0, 1, 1};
     assert(pixelBounds(info, 4, 3, {1, 1, 2, 1}, a));
@@ -458,10 +465,12 @@ void pixels() {
     info.profile = "editing";
     info.scale = .75f;
     info.terrain = "coverage";
+    info.rgbHash = UINT64_MAX;
     info.mean.fill(1.2345678e-7f);
     info.minimum.fill(128);
     info.maximum.fill(255);
     const auto reply = format(Result{.scene = UINT64_MAX, .data = info});
+    assert(reply.ends_with(" fnv=ffffffffffffffff\n"));
     assert(reply.find(" profile=editing scale=0.75 origin=1146,859 size=1x1 ") !=
            std::string::npos);
     assert(reply.size() <= maxReply);

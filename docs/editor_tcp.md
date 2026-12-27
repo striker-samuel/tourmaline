@@ -342,7 +342,7 @@ stays the same.
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
 | `box S CURSOR U0 V0 U1 V1` | List mesh nodes intersecting the selection rectangle in the primary viewport. Leaves selection untouched. |
 | `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
-| `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the frame, view, terrain layer, profile, configured scale, pixel origin and size. |
+| `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the frame, view, terrain layer, profile, configured scale, pixel origin, size and RGB fingerprint. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
@@ -733,6 +733,12 @@ other viewports. `scale` is the configured linear render scale. The
 internal resolution may differ with dynamic scaling or reconstruction.
 Like `pixels`, `render` requires a fresh offscreen frame.
 
+Compare the `size` and `fnv` fields to spot spatial changes even when
+the RGB averages stay the same. `fnv` is 64-bit FNV-1a, in lowercase hex
+without leading zeroes, over row-major R, G, B bytes. It ignores alpha.
+Compare settled frames at the same camera and resolution. Animated effects,
+jitter and streaming can change the fingerprint from frame to frame.
+
 Use `pixels` for image checks on demand. It reads the 8-bit RGB output
 before ImGui composition. Values are stored display codes in [0,255].
 Both `view` and `pixels` report the rendered `terrain` layer. During world
@@ -872,7 +878,7 @@ across the three tools. The test compares the full RGB images before and
 after undo and redo. The TCP replay checks two corner pixels, two
 contact regions and a strip around the stroke before and after each
 gesture, then after undo, redo and a second undo. It compares all 75
-sets of RGB statistics with the corresponding pointer captures. It also
+sets of RGB statistics and fingerprints with the corresponding pointer captures. It also
 projects the recorded brush contacts and the hits of a 3×3 Unlit pick
 grid back to the viewport within one input pixel. Scatter
 markers are drawn later by ImGui, so placement changes are verified by

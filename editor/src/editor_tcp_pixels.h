@@ -82,7 +82,13 @@ inline bool summarizePixels(PixelInfo& out, std::span<const uint8_t> bytes, bool
         return false;
     static_assert(maxPixelCount * 255 <= UINT32_MAX);
     std::array<uint32_t, 3> sum{}, low{255, 255, 255}, high{};
+    // FNV-1a over row-major RGB bytes, independent of the surface format
+    // and of alpha. Rearranged pixels can have identical min/mean/max.
+    uint64_t hash = 14695981039346656037ull;
     for (size_t j = 0; j < bytes.size(); j += 4) {
+        hash = (hash ^ bytes[j + (bgra ? 2 : 0)]) * 1099511628211ull;
+        hash = (hash ^ bytes[j + 1]) * 1099511628211ull;
+        hash = (hash ^ bytes[j + (bgra ? 0 : 2)]) * 1099511628211ull;
         for (size_t c = 0; c < 3; ++c) {
             const uint32_t value = bytes[j + c];
             sum[c] += value;
@@ -90,6 +96,7 @@ inline bool summarizePixels(PixelInfo& out, std::span<const uint8_t> bytes, bool
             high[c] = std::max(high[c], value);
         }
     }
+    out.rgbHash = hash;
     for (size_t i = 0; i < 3; ++i) {
         const size_t c = bgra ? 2 - i : i;
         out.minimum[i] = float(low[c]);

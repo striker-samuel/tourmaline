@@ -334,6 +334,7 @@ struct PixelInfo {
     uint32_t x = 0, y = 0;
     const char* profile = "helper";
     float scale = 1.f;
+    uint64_t rgbHash = 0;
 };
 struct AssetInfo {
     int64_t next = 0;

@@ -55,7 +55,12 @@ def check_pixels(expect, directory, scene, tool, phase):
                             profile=frame["profile"], scale=frame["scale"],
                             origin=f"{x},{y}", size=f"{right - x}x{bottom - y}")
             assert int(sample["frame"]) >= int(frame["frame"])
-            stats = ImageStat.Stat(image.crop((x, y, right, bottom)))
+            crop = image.crop((x, y, right, bottom))
+            fingerprint = 14695981039346656037
+            for value in crop.convert("RGB").tobytes():
+                fingerprint = ((fingerprint ^ value) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+            assert sample["fnv"] == f"{fingerprint:x}", (tool, phase, box, sample, hex(fingerprint))
+            stats = ImageStat.Stat(crop)
             for key, ref in (("min", [c[0] for c in stats.extrema]),
                              ("max", [c[1] for c in stats.extrema]), ("mean", stats.mean)):
                 measured = map(float, sample[key].split(","))
@@ -1022,6 +1027,11 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         assert [world(n) for n in args.check_frame] == poses
         assert expect(f"bounds {scene} all") == full
         assert expect(f"bounds {scene}") == group
+        if args.check_pixels:
+            for _ in range(6):
+                expect("state")
+            sample = expect(f"pixels {scene} 0 0 1 1", origin="0,0")
+            print("Frame all pixels", sample, flush=True)
         print("Selection and scene bounds, 16 projected corners and restoration OK", flush=True)
         for key in ("mode", "space", "pivot"):
             expect(f"gizmo {scene} {key} {initial[key]}")

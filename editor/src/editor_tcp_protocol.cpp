@@ -604,14 +604,17 @@ std::string format(const Result& r) {
                " pitch=" + decimal(b->pitch) + " quantum=" + decimal(b->quantum) +
                " fit=" + std::to_string(b->fit) + " limited=" + std::to_string(b->limited) + "\n";
     }
-    if (auto* px = std::get_if<PixelInfo>(&r.data))
+    if (auto* px = std::get_if<PixelInfo>(&r.data)) {
+        char hex[16];
+        const auto end = std::to_chars(hex, hex + sizeof(hex), px->rgbHash, 16).ptr;
         return prefix + " frame=" + std::to_string(px->frame) +
                " view=" + std::string(views[size_t(px->view)]) + " terrain=" + px->terrain +
                " profile=" + px->profile + " scale=" + decimal(px->scale) +
                " origin=" + std::to_string(px->x) + "," + std::to_string(px->y) +
                " size=" + std::to_string(px->width) + "x" + std::to_string(px->height) +
                " min=" + vec(px->minimum) + " mean=" + vec(px->mean) + " max=" + vec(px->maximum) +
-               "\n";
+               " fnv=" + std::string(hex, end) + "\n";
+    }
     if (auto* item = std::get_if<NodeInfo>(&r.data)) {
         const auto id = [](uint32_t n) { return n == UINT32_MAX ? "none" : std::to_string(n); };
         bool cut = item->truncated;
