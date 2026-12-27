@@ -51,37 +51,33 @@ void StateMachineGraphEditor::PushUndo() {
     StopPreview();
     if (m_undo.size() == 80)
         m_undo.erase(m_undo.begin());
-    m_undo.push_back({m_doc, m_canvas});
+    m_undo.push_back({m_doc, m_canvas, m_dirty});
     m_redo.clear();
     m_dirty = true;
 }
-void StateMachineGraphEditor::Undo() {
-    if (m_undo.empty())
+void StateMachineGraphEditor::StepHistory(std::vector<Snapshot>& source,
+                                          std::vector<Snapshot>& destination) {
+    if (source.empty())
         return;
     StopPreview();
-    m_redo.push_back({m_doc, m_canvas});
-    auto state = std::move(m_undo.back());
-    m_undo.pop_back();
+    destination.push_back({std::move(m_doc), std::move(m_canvas), m_dirty});
+    auto& state = source.back();
     m_doc = std::move(state.doc);
     m_canvas = std::move(state.canvas);
+    m_dirty = state.dirty;
+    source.pop_back();
     m_canvas.pendingFrom = -1;
     m_canvas.selectedNode = -1;
     m_canvas.selectedLink = -1;
-    m_dirty = true;
+    m_canvas.dragNode = UINT32_MAX;
+    m_renameTarget = -1;
+    m_error.clear();
+}
+void StateMachineGraphEditor::Undo() {
+    StepHistory(m_undo, m_redo);
 }
 void StateMachineGraphEditor::Redo() {
-    if (m_redo.empty())
-        return;
-    StopPreview();
-    m_undo.push_back({m_doc, m_canvas});
-    auto state = std::move(m_redo.back());
-    m_redo.pop_back();
-    m_doc = std::move(state.doc);
-    m_canvas = std::move(state.canvas);
-    m_canvas.pendingFrom = -1;
-    m_canvas.selectedNode = -1;
-    m_canvas.selectedLink = -1;
-    m_dirty = true;
+    StepHistory(m_redo, m_undo);
 }
 void StateMachineGraphEditor::ResetHistory() {
     StopPreview();
@@ -268,11 +264,16 @@ bool StateMachineGraphEditor::Save() {
     }
     m_path = target.generic_string();
     m_original = std::move(text);
-    if (published)
-        published(m_path);
+    // Only the just-written state is clean. Preserve both directions,
+    // including the redo branch if the user saved partway through undo.
+    for (auto& state : m_undo)
+        state.dirty = true;
+    for (auto& state : m_redo)
+        state.dirty = true;
     m_dirty = false;
     m_error.clear();
-    ResetHistory();
+    if (published)
+        published(m_path);
     return true;
 }
 
@@ -372,7 +373,11 @@ bool StateMachineGraphEditor::Move(std::string_view name, graphui::CanvasPositio
     if (!m_hasDoc || !id || !std::isfinite(dst.x) || !std::isfinite(dst.y) ||
         std::abs(dst.x) > 100000 || std::abs(dst.y) > 100000)
         return false;
-    if (begin)
+    const auto current = m_canvas.positions.find(id);
+    if (current != m_canvas.positions.end() && current->second.x == dst.x &&
+        current->second.y == dst.y)
+        return true;
+    if (begin || !m_dirty)
         PushUndo();
     m_canvas.positions[id] = dst;
     return true;
@@ -551,7 +556,7 @@ void StateMachineGraphEditor::DrawSelection() {
             if (!state_detail::Name(name) ||
                 (m_doc.State(name) != UINT32_MAX && m_doc.State(name) != index)) {
                 m_error = "State names must be unique identifiers.";
-            } else {
+            } else if (name != m_doc.states[index]) {
                 PushUndo();
                 auto motion = m_doc.motions.extract(m_doc.states[index]);
                 if (!motion.empty()) {
@@ -563,7 +568,7 @@ void StateMachineGraphEditor::DrawSelection() {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Make entry")) {
+        if (ImGui::Button("Make entry") && m_doc.entry != index) {
             PushUndo();
             m_doc.entry = index;
         }

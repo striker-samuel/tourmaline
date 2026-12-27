@@ -189,6 +189,8 @@ void namedTakes() {
                 registry.AdoptFile(file.generic_string(), guid, "anim", error),
             "register animation");
     editor::StateMachineGraphEditor graph;
+    const auto path = (file.parent_path() / "motion.statemachine").generic_string();
+    graph.newPath = [&] { return path; };
     graph.New();
     std::vector<editor::StateMachineGraphEditor::Take> takes;
     require(graph.ReadTakes(registry, guid, takes, error) && takes.size() == 2 &&
@@ -212,6 +214,28 @@ void namedTakes() {
     graph.Redo();
     require(graph.Document().Motion("idle") && *graph.Document().Motion("idle") == motion,
             "redo take binding");
+    require(graph.Save() && !graph.Dirty(), "save motion graph");
+    graph.Undo();
+    require(graph.Dirty() && !graph.Document().Motion("idle"), "undo across save");
+    graph.Redo();
+    require(!graph.Dirty() && graph.Document().Motion("idle"), "redo to saved state");
+    require(graph.AddState("jump") && graph.AddState("land"), "two edits");
+    graph.Undo();
+    require(graph.Save() && !graph.Dirty(), "save while redo is available");
+    graph.Redo();
+    require(graph.Dirty() && graph.Document().states.size() == 3, "redo retained after save");
+    graph.Undo();
+    require(!graph.Dirty(), "undo to second saved state");
+    graph.Undo();
+    require(graph.Dirty(), "previous save is now modified");
+    require(graph.AddState("other") && graph.Dirty(), "branch at saved depth is dirty");
+    graph.Redo();
+    require(graph.Dirty() && graph.Document().states.back() == "other", "old branch discarded");
+    std::ofstream(path, std::ios::app) << "# external\n";
+    require(!graph.Save() && graph.Dirty(), "conflicting save cannot mark clean");
+    require(graph.Open(path, true) && !graph.Dirty(), "reload clean document");
+    graph.Undo();
+    require(!graph.Dirty() && graph.Document().states.back() == "jump", "reload clears history");
     registry.Close();
     fs::remove_all(root);
 }

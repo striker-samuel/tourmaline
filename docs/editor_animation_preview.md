@@ -54,7 +54,9 @@ can save tag edits. These file changes have no scene undo history.
    independently. Trigger buttons arm a
    single tick. **Reset** restores entry and defaults. Graph edits, undo
    and redo stop preview. Changes to live inputs never edit defaults.
-5. Save with Ctrl+S or **Save**. If the source changed externally, reload
+5. Save with Ctrl+S or **Save**. Saving keeps undo and redo history. The
+   asterisk clears when you return to the last saved state. Opening or
+   reloading a graph starts fresh history. If the source changed externally, reload
    it or choose a new path. Use **Discard & reload** only to abandon edits.
 
 The optional motion row stores the clip asset GUID, zero-based take index,

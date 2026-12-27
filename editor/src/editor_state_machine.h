@@ -95,8 +95,10 @@ class StateMachineGraphEditor {
     struct Snapshot {
         tour::StateMachineAsset doc;
         graphui::CanvasState canvas;
+        bool dirty;
     };
     void PushUndo();
+    void StepHistory(std::vector<Snapshot>& source, std::vector<Snapshot>& destination);
 
     void ResetHistory();
     void RemoveState(uint32_t index);
