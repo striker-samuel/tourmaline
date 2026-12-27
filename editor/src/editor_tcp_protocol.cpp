@@ -59,10 +59,11 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 21> settings{
-    "current",  "radius",  "strength", "spacing", "fit",      "layer",   "flow",
-    "hardness", "target",  "rows",     "inputs",  "weights",  "targets", "pick",
-    "history",  "presets", "preset",   "tip",     "pressure", "profile", "alpha"};
+constexpr std::array<Text, 26> settings{
+    "current",  "radius",      "strength", "spacing", "fit",      "layer",   "flow",
+    "hardness", "target",      "rows",     "inputs",  "weights",  "targets", "pick",
+    "history",  "presets",     "preset",   "tip",     "pressure", "profile", "alpha",
+    "focus",    "orientation", "invert",   "depth",   "reset_tip"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -198,6 +199,25 @@ Request control(Text rest, Text token, bool& authorized) {
                     return {bad, {}};
                 return {{}, a};
             }
+            if (a.setting == BrushSetting::Orientation) {
+                if (!coords(3, 2) || (args[3] != "0" && args[3] != "1") ||
+                    std::abs(a.points[1]) > 180)
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Depth) {
+                if (!coords(3, 2) || a.points[0] < 0 || a.points[0] > 4096 ||
+                    (a.points[0] > 0 && a.points[0] < .01f) || std::abs(a.points[1]) > 4096)
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Focus || a.setting == BrushSetting::Invert) {
+                if (!coords(3, 1) ||
+                    (a.setting == BrushSetting::Focus ? std::abs(a.points[0]) > .95f
+                                                      : (args[3] != "0" && args[3] != "1")))
+                    return {bad, {}};
+                return {{}, a};
+            }
             if (a.setting == BrushSetting::Pressure) {
                 if (n != 5 || (args[3] != "0" && args[3] != "1") ||
                     (args[4] != "0" && args[4] != "1"))
@@ -207,7 +227,7 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {{}, a};
             }
             if (a.setting == BrushSetting::Inputs || a.setting == BrushSetting::History ||
-                a.setting == BrushSetting::Tip) {
+                a.setting == BrushSetting::Tip || a.setting == BrushSetting::ResetTip) {
                 if (n != 3)
                     return {bad, {}};
                 return {{}, a};
@@ -482,7 +502,8 @@ std::string format(const Result& r) {
                " pressure_radius=" + std::to_string(t->radius) +
                " follow=" + std::to_string(t->follow) + " invert=" + std::to_string(t->invert) +
                " texture=" + std::to_string(t->texture) + " focus=" + decimal(t->focus) +
-               " angle=" + decimal(t->angle) + " depth=" + decimal(t->depth) + "\n";
+               " angle=" + decimal(t->angle) + " depth=" + decimal(t->depth) +
+               " imbed=" + decimal(t->imbed) + "\n";
     }
     if (auto* c = std::get_if<ChannelInfo>(&r.data)) {
         auto line = prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +

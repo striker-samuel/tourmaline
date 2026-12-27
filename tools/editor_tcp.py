@@ -164,7 +164,8 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
                              "layer", "flow", "hardness", "target", "rows", "inputs", "history",
                              "pick", "weights", "targets", "presets", "preset", "tip",
-                             "pressure", "profile", "alpha"))
+                             "pressure", "profile", "alpha", "focus", "orientation", "invert",
+                             "depth", "reset_tip"))
             cmd.add_argument("value", nargs="?")
             cmd.add_argument("extra", nargs="*", help="rows FIRST [SECOND BLEND], pick X Z, "
                              "weights ECOTOPE DENSITY COVERAGE or targets DENSITY COVERAGE")
@@ -242,9 +243,9 @@ def main():
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
     if args.command == "brush":
-        query = args.mode in (None, "inputs", "history", "tip")
+        query = args.mode in (None, "inputs", "history", "tip", "reset_tip")
         if args.mode != "presets" and query != (args.value is None):
-            parser.error("brush, inputs, history and tip take no values, presets takes an optional cursor")
+            parser.error("brush, inputs, history, tip and reset_tip take no values, presets takes an optional cursor")
     if args.command == "brush" and args.value is not None:
         if args.mode in ("pick", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2
@@ -270,6 +271,25 @@ def main():
                 parser.error("brush rows requires integer row indices and a numeric weight")
             if args.value < 0 or (args.extra and (args.extra[0] < 0 or not 0 <= args.extra[1] <= 1)):
                 parser.error("indices must be nonnegative and weight must be in [0,1]")
+        elif args.mode in ("depth", "orientation", "invert", "focus"):
+            try:
+                values = [float(v) for v in (args.value, *args.extra)]
+            except ValueError:
+                parser.error(f"brush {args.mode} requires numeric values")
+            if not all(map(math.isfinite, values)):
+                parser.error("brush settings must be finite")
+            if args.mode == "depth":
+                if (len(values) != 2 or not (values[0] == 0 or .01 <= values[0] <= 4096)
+                        or abs(values[1]) > 4096):
+                    parser.error("brush depth takes half-depth (0 or .01..4096 m) and imbed (-4096..4096 m)")
+            elif args.mode == "orientation":
+                if len(values) != 2 or args.value not in ("0", "1") or abs(values[1]) > 180:
+                    parser.error("brush orientation takes follow (0 or 1) and angle (-180..180 degrees)")
+            elif args.mode == "invert":
+                if len(values) != 1 or args.value not in ("0", "1"):
+                    parser.error("brush invert takes 0 or 1")
+            elif len(values) != 1 or abs(values[0]) > .95:
+                parser.error("brush focus takes one value in [-.95,.95]")
         elif args.mode == "pressure":
             if len(args.extra) != 1 or any(v not in ("0", "1") for v in (args.value, *args.extra)):
                 parser.error("brush pressure takes STRENGTH RADIUS, each 0 or 1")

@@ -101,6 +101,24 @@ def check_presets(client, expect, scene, path):
         probes = [f"{query} {scene} {x:.9g} {z:.9g}" for x, z, _ in path]
         keys = {"sculpt": ("height",), "channels": ("rgba",),
                 "scatter": ("mask", "accepted", "candidates")}[tool]
+
+        def gesture(name, tip, custom=False):
+            before = expect("state")[field]
+            prior = [expect(probe) for probe in probes]
+            edited = expect(f"paint {scene} line path {points}")
+            assert int(edited["changed"]) > 0 and int(edited[field]) > int(before), (name, edited)
+            after = [expect(probe) for probe in probes]
+            assert after != prior, name
+            print("Custom" if custom else "Preset", name, tool, before, edited[field], tip, flush=True)
+            for (x, z, _), sample in zip(path, after):
+                print("Mask sample" if custom else "Tip sample", tool, f"{x:.9g}", f"{z:.9g}",
+                      ",".join(sample[key] for key in keys), flush=True)
+            for verb, count, samples in (("undo", before, prior), ("redo", edited[field], after),
+                                         ("undo", before, prior)):
+                expect(f"{verb} {scene} {stack}", **{field: count})
+                assert [expect(probe) for probe in probes] == samples, (name, verb)
+            assert expect(f"{cmd} tip") == tip
+
         for name in names:
             tip = expect(f"{cmd} preset {quote(name, safe='')}", tool=tool, pressure_strength=1)
             assert expect(f"{cmd} tip") == tip
@@ -110,21 +128,30 @@ def check_presets(client, expect, scene, path):
                 expect(f"{cmd} preset Dense%20Foliage", pressure_radius=1)
                 expect(f"tool {scene} sculpt")
                 assert expect(f"{cmd} tip") == tip
-            before = expect("state")[field]
-            prior = [expect(probe) for probe in probes]
-            edited = expect(f"paint {scene} line path {points}")
-            assert int(edited["changed"]) > 0 and int(edited[field]) > int(before), (name, edited)
-            after = [expect(probe) for probe in probes]
-            assert after != prior, name
-            print("Preset", name, tool, before, edited[field], tip, flush=True)
-            for (x, z, _), sample in zip(path, after):
-                print("Tip sample", tool, f"{x:.9g}", f"{z:.9g}",
-                      ",".join(sample[key] for key in keys), flush=True)
-            for verb, count, samples in (("undo", before, prior), ("redo", edited[field], after),
-                                         ("undo", before, prior)):
-                expect(f"{verb} {scene} {stack}", **{field: count})
-                assert [expect(probe) for probe in probes] == samples, (name, verb)
-            assert expect(f"{cmd} tip") == tip
+            gesture(name, tip)
+
+        # Match the tip inspector after choosing Bell, Chisel, fixed 96
+        # degrees, positive focal shift and the initial depth checkbox.
+        expect(f"{cmd} preset {quote(names[0], safe='')}")
+        clean = expect(f"{cmd} reset_tip", profile="smooth", alpha="off", focus=0, follow=1,
+                       invert=0, angle=0, depth=0, imbed=0, pressure_strength=1)
+        for setting in ("invert 1", "orientation 0 96"):
+            assert client.request(f"v2 {cmd} {setting}") == "v2 error no_pattern"
+            assert expect(f"{cmd} tip") == clean
+        expect(f"{cmd} profile bell", profile="bell")
+        expect(f"{cmd} alpha chisel", alpha="chisel")
+        expect(f"{cmd} invert 1", invert=1)
+        expect(f"{cmd} invert 0", invert=0)
+        expect(f"{cmd} orientation 0 96", follow=0, angle=96)
+        tip = expect(f"{cmd} focus .29", focus=.29)
+        if tool == "scatter":
+            assert client.request(f"v2 {cmd} depth 1 0") == "v2 error wrong_tool"
+        else:
+            depth = float(expect(cmd)["radius"]) * .25
+            expect(f"{cmd} depth {depth:g} -1.5", imbed=-1.5)
+            tip = expect(f"{cmd} depth {depth:g} 0", depth=f"{depth:g}", imbed=0)
+        assert expect(f"{cmd} tip") == tip
+        gesture(names[0], tip, custom=True)
     # Leave the channel overlay before checking the material view.
     expect(f"tool {scene} select")
     print("Brush presets, pen isolation and tip history OK", flush=True)

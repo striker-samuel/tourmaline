@@ -104,6 +104,12 @@ void protocol() {
     assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
            rows->secondRow == 4 && rows->points[0] == .75f);
     assert(action("v2 brush 7 tip").action->setting == BrushSetting::Tip);
+    assert(action("v2 brush 7 reset_tip").action->setting == BrushSetting::ResetTip);
+    assert(action("v2 brush 7 orientation 0 -180").action->points[1] == -180);
+    assert(action("v2 brush 7 depth 0 0").action->setting == BrushSetting::Depth);
+    assert(action("v2 brush 7 depth 4096 -4096").action->points[1] == -4096);
+    assert(action("v2 brush 7 focus -.95").action->points[0] == -.95f);
+    assert(action("v2 brush 7 invert 1").action->points[0] == 1);
     assert(action("v2 brush 7 presets").action->cursor == 0);
     assert(action("v2 brush 7 presets 9").action->cursor == 9);
     const auto preset = action("v2 brush 7 preset Clay%20%25%3D%C3%A9").action;
@@ -216,6 +222,17 @@ void protocol() {
                          "v2 preview 7 overlay -1",
                          "v2 preview 7 overlay 1 0",
                          "v2 brush 7 tip 0",
+                         "v2 brush 7 reset_tip 0",
+                         "v2 brush 7 depth 0.001 0",
+                         "v2 brush 7 depth -1 0",
+                         "v2 brush 7 depth 1 5000",
+                         "v2 brush 7 depth 4 nan",
+                         "v2 brush 7 focus -.96",
+                         "v2 brush 7 focus nan",
+                         "v2 brush 7 orientation 1 181",
+                         "v2 brush 7 orientation 0",
+                         "v2 brush 7 orientation 2 0",
+                         "v2 brush 7 invert .5",
                          "v2 brush 7 presets -1",
                          "v2 brush 7 presets 4294967296",
                          "v2 brush 7 preset",
@@ -390,7 +407,7 @@ void queries() {
     r.data = TipInfo{"raise", 2, 1, true, false, true, false, false, .05f, 0, 0};
     assert(format(r).ends_with(" tool=sculpt op=raise profile=plateau alpha=square "
                                "pressure_strength=1 pressure_radius=0 follow=1 invert=0 "
-                               "texture=0 focus=0.05 angle=0 depth=0\n") &&
+                               "texture=0 focus=0.05 angle=0 depth=0 imbed=0\n") &&
            format(r).size() <= maxReply);
     r.tool = Tool::Other;
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};

@@ -84,7 +84,12 @@ enum class BrushSetting {
     Tip,
     Pressure,
     Profile,
-    Alpha
+    Alpha,
+    Focus,
+    Orientation,
+    Invert,
+    Depth,
+    ResetTip
 };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -144,7 +149,7 @@ struct TipInfo {
     const char* operation; // static tool operation labels only
     unsigned profile, alpha;
     bool strength, radius, follow, invert, texture;
-    float focus, angle, depth;
+    float focus, angle, depth, imbed{};
 };
 struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;

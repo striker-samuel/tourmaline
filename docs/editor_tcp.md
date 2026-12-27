@@ -104,6 +104,11 @@ python tools/editor_tcp.py 49321 tool 3 sculpt
 python tools/editor_tcp.py 49321 brush 3 presets
 python tools/editor_tcp.py 49321 brush 3 preset "Clay Buildup"
 python tools/editor_tcp.py 49321 brush 3 pressure 1 0
+python tools/editor_tcp.py 49321 brush 3 profile bell
+python tools/editor_tcp.py 49321 brush 3 alpha chisel
+python tools/editor_tcp.py 49321 brush 3 orientation 0 96
+python tools/editor_tcp.py 49321 brush 3 focus .29
+python tools/editor_tcp.py 49321 brush 3 depth 8.75 0
 python tools/editor_tcp.py 49321 brush 3 tip
 python tools/editor_tcp.py 49321 paint 3 --path -415 -8801 1 -401 -8791 .45 -390 -8810 .8 -375 -8801 .25
 ```
@@ -112,10 +117,15 @@ python tools/editor_tcp.py 49321 paint 3 --path -415 -8801 1 -401 -8791 .45 -390
 | --- | --- |
 | `brush S presets [CURSOR]` | Start at zero and follow `next` until zero. Read one display name per reply in picker order. Check `total` for an empty list and skip names with `truncated=1`. Restart after editing preset files. |
 | `brush S preset NAME` | Load an exact name from the active tool's picker. The CLI handles UTF-8 percent encoding, so `Clay Buildup` becomes `Clay%20Buildup` on the wire. Maximum 127 decoded bytes. |
-| `brush S tip` | Read the tool operation, profile, alpha, pressure switches, follow and invert switches, texture presence, focus, angle in degrees and depth in metres. |
+| `brush S tip` | Read the tool operation, profile, alpha, pressure switches, follow and invert switches, texture presence, focus, angle in degrees, half-depth and imbed in metres. |
 | `brush S pressure STRENGTH RADIUS` | Set both switches independently with 0 or 1. |
 | `brush S profile NAME` | Choose `smooth`, `bell`, `plateau`, `crease` or `linear`. |
 | `brush S alpha NAME` | Choose `off`, `square` or `chisel`. This replaces any imported alpha and clears inversion. Load an image alpha through a saved preset. |
+| `brush S orientation FOLLOW DEGREES` | Follow the stroke direction (1) or keep a fixed orientation (0). Apply a rotation of -180 to 180 degrees from world +X toward +Z or relative to the stroke direction. Requires a local alpha or a rake. |
+| `brush S invert FLAG` | Reverse the local alpha with 1 or restore it with 0. Requires an alpha. |
+| `brush S focus SHIFT` | Adjust the profile between -0.95 and 0.95. Negative values concentrate it near the center. |
+| `brush S depth HALF IMBED` | Restrict Sculpt or World Channels to a band around the dab center. Half-depth is 0.01 to 4096 m, or 0 to disable. Positive imbed moves the band down, with a range of -4096 to 4096 m. |
+| `brush S reset_tip` | Restore the default profile and clear masks, texture and rotation settings. Retain the operation, radius, strength, spacing and pressure switches. |
 
 The setters return the current tip. Use `brush S` separately to read
 radius, strength or flow and spacing. Local presets override shipped
@@ -598,7 +608,9 @@ valid request takes one undo per tool.
 Add `--check-presets` with `--check-path` and `--paint` on a disposable
 project with the stock brush presets and a placement graph. The test
 cycles through eight presets, checks pressure isolation across tool
-switches and verifies all four contacts after undo, redo and undo.
+switches and verifies all four contacts after undo, redo and undo. It then
+sets up a fixed 96-degree chisel on each tool, including depth masks
+where supported, and checks the customized strokes against their history.
 
 Add `--check-pixels NEW_DIR` with Pillow installed and a stable MatCap
 view where sculpting and channel painting are visible. Use a fresh

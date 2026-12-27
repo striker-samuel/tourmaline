@@ -158,6 +158,25 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             tip.profile = tour::brush::Profile(a.tipIndex);
         } else if (a.setting == BrushSetting::Alpha) {
             brush::SelectStencil(tip, tour::brush::Stencil(a.tipIndex));
+        } else if (a.setting == BrushSetting::Depth) {
+            if (scatter)
+                return {"wrong_tool"};
+            tip.depth = p[0];
+            tip.imbed = p[1];
+        } else if (a.setting == BrushSetting::Focus) {
+            tip.focus = p[0];
+        } else if (a.setting == BrushSetting::Orientation) {
+            if (!tip.alpha && tip.stencil == tour::brush::Stencil::None &&
+                (channels || scatter || m_paintOp != 4))
+                return {"no_pattern"};
+            tip.follow = p[0] != 0;
+            tip.angle = p[1];
+        } else if (a.setting == BrushSetting::Invert) {
+            if (!tip.alpha && tip.stencil == tour::brush::Stencil::None)
+                return {"no_pattern"};
+            tip.invert = p[0] != 0;
+        } else if (a.setting == BrushSetting::ResetTip) {
+            tip = {};
         }
         constexpr const char* sculptOps[]{"raise", "lower", "flatten", "smooth", "rake"};
         constexpr const char* channelOps[]{"paint", "smooth", "restore"};
@@ -174,7 +193,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                    bool(tip.texture),
                                    tip.focus,
                                    tip.angle,
-                                   tip.depth};
+                                   tip.depth,
+                                   tip.imbed};
         return result;
     }
     if (a.verb == Verb::Brush && m_tool == Tool::Channels) {
