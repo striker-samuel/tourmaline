@@ -7,17 +7,56 @@
 // ui::InitBackend.
 
 #include <Engine/ImGui/imgui_overlay.h>
+#include <Engine/ImGui/pen_sample.h>
 #include <Engine/Profile/profile.h>
 #include <Engine/platform.h>
 
 #include <backends/imgui_impl_sdl3.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+
+namespace tour::ui {
+namespace {
+struct RecordedPen {
+    unsigned eventId{};
+    PenSample sample;
+};
+// ImGui may consume press, motion and release on separate frames. Keep
+// bounded history independent of proximity changes and late PenUp events.
+std::array<RecordedPen, 256> penEvents;
+} // namespace
+
+std::optional<PenSample> PenAtEvent(unsigned id) {
+    const auto& entry = penEvents[id % penEvents.size()];
+    if (id && id == entry.eventId)
+        return entry.sample;
+    return {};
+}
+
+static void RecordPen(PenSample sample) {
+    const auto& queue = ImGui::GetCurrentContext()->InputEventsQueue;
+    if (queue.empty())
+        return;
+    // A pressure axis event at the same pixel as the preceding motion
+    // produces no new ImGui position. Update that queued sample in place.
+    const auto& e = queue.back();
+    auto& entry = penEvents[e.EventId % penEvents.size()];
+    if (e.Type == ImGuiInputEventType_MousePos && e.MousePos.MouseSource == ImGuiMouseSource_Pen)
+        entry = {e.EventId, sample};
+    // Hover or proximity changes after lift must not overwrite the release.
+    if (e.Type == ImGuiInputEventType_MouseButton &&
+        e.MouseButton.MouseSource == ImGuiMouseSource_Pen && e.MouseButton.Button == 0 &&
+        (e.MouseButton.Down || entry.eventId != e.EventId))
+        entry = {e.EventId, sample};
+}
+} // namespace tour::ui
 
 namespace smvk {
 
@@ -27,6 +66,7 @@ struct OverlayPenState {
     SDL_PenID id = 0;
     SDL_WindowID windowId = 0;
     float x = 0.0f, y = 0.0f;
+    float pressure = 0.f;
     bool inProximity = false;
     bool down = false;
     bool eraser = false;
@@ -52,7 +92,9 @@ void SetOverlayPenPosition(SDL_WindowID windowId, float x, float y) {
 
 void QueueOverlayPenButtons() {
     ImGuiIO& io = ImGui::GetIO();
+    io.AddMouseSourceEvent(ImGuiMouseSource_Pen);
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, g_overlayPen.inProximity && g_overlayPen.down);
+    tour::ui::RecordPen({g_overlayPen.pressure, g_overlayPen.eraser});
     io.AddMouseButtonEvent(ImGuiMouseButton_Right,
                            g_overlayPen.inProximity && g_overlayPen.barrelDown);
 }
@@ -63,6 +105,7 @@ void ApplyOverlayPenPosition() {
     ImGuiIO& io = ImGui::GetIO();
     io.AddMouseSourceEvent(ImGuiMouseSource_Pen);
     io.AddMousePosEvent(g_overlayPen.x, g_overlayPen.y);
+    tour::ui::RecordPen({g_overlayPen.pressure, g_overlayPen.eraser});
 }
 
 bool IsPenEvent(Uint32 type) {
@@ -141,6 +184,7 @@ bool ImGuiOverlay::Init(ResourceManager& ctx,
     imguiCtx_ = imguiCtx;
     ImGui::SetCurrentContext(imguiCtx);
     g_overlayPen = {};
+    tour::ui::penEvents = {};
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     // The HOST owns the keyboard (editor modal keys, placement-graph Del).
@@ -410,9 +454,12 @@ float ImGuiOverlay::GetWindowDpiScale() const {
 
 bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
     const SDL_Event& event = *static_cast<const SDL_Event*>(sdlEvent);
-    const bool backendHandled = ImGui_ImplSDL3_ProcessEvent(&event);
-    if (!ImGui::GetCurrentContext() || !IsPenEvent(event.type))
-        return backendHandled;
+    if (!ImGui::GetCurrentContext())
+        return false;
+    if (!IsPenEvent(event.type))
+        return ImGui_ImplSDL3_ProcessEvent(&event);
+    // ImGui defers motion after a button transition. Always queue the
+    // position before its button so press and release land at the tip.
 
     switch (event.type) {
     case SDL_EVENT_PEN_PROXIMITY_IN:
@@ -439,8 +486,8 @@ bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
         g_overlayPen.eraser = (event.pmotion.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
         g_overlayPen.barrelDown = (event.pmotion.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
         SetOverlayPenPosition(event.pmotion.windowID, event.pmotion.x, event.pmotion.y);
-        QueueOverlayPenButtons();
         ApplyOverlayPenPosition();
+        QueueOverlayPenButtons();
         return true;
     case SDL_EVENT_PEN_AXIS:
         g_overlayPen.id = event.paxis.which;
@@ -448,9 +495,11 @@ bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
         g_overlayPen.down = (event.paxis.pen_state & SDL_PEN_INPUT_DOWN) != 0;
         g_overlayPen.eraser = (event.paxis.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
         g_overlayPen.barrelDown = (event.paxis.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
+        if (event.paxis.axis == SDL_PEN_AXIS_PRESSURE)
+            g_overlayPen.pressure = event.paxis.value;
         SetOverlayPenPosition(event.paxis.windowID, event.paxis.x, event.paxis.y);
-        QueueOverlayPenButtons();
         ApplyOverlayPenPosition();
+        QueueOverlayPenButtons();
         return true;
     case SDL_EVENT_PEN_DOWN:
     case SDL_EVENT_PEN_UP:
@@ -461,8 +510,10 @@ bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
             event.ptouch.eraser || (event.ptouch.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
         g_overlayPen.barrelDown = (event.ptouch.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
         SetOverlayPenPosition(event.ptouch.windowID, event.ptouch.x, event.ptouch.y);
-        QueueOverlayPenButtons();
         ApplyOverlayPenPosition();
+        QueueOverlayPenButtons();
+        if (!g_overlayPen.down)
+            g_overlayPen.pressure = 0.f;
         return true;
     case SDL_EVENT_PEN_BUTTON_DOWN:
     case SDL_EVENT_PEN_BUTTON_UP:
@@ -474,11 +525,11 @@ bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
                                       ? event.type == SDL_EVENT_PEN_BUTTON_DOWN
                                       : (event.pbutton.pen_state & SDL_PEN_INPUT_BUTTON_1) != 0;
         SetOverlayPenPosition(event.pbutton.windowID, event.pbutton.x, event.pbutton.y);
-        QueueOverlayPenButtons();
         ApplyOverlayPenPosition();
+        QueueOverlayPenButtons();
         return true;
     default:
-        return backendHandled;
+        return false;
     }
 }
 

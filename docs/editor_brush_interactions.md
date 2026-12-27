@@ -37,15 +37,21 @@ a swapchain image. Timings are in milliseconds.
 
 ## Fast World Map strokes
 
-Sculpt, Scatter and World Channels follow intermediate mouse positions
-even when several arrive in the same frame. Dragging off the map breaks
-the line. Returning with the button held starts a new segment within
-the same undo entry. Release outside to keep the last valid contact.
+Sculpt, Scatter and World Channels follow intermediate mouse and pen
+positions even when several arrive in the same frame. Dragging off the
+map breaks the line. Returning with the button held starts a new segment
+within the same undo entry. Release outside to keep the last valid contact.
 
-The map samples up to 64 intermediate mouse positions per frame and
-checks every reported position for exits. The final cursor is processed
-separately. For reproducible edits with explicit pressure samples, see
-[TCP pressure paths](editor_tcp.md#pressure-paths).
+Pen pressure controls radius and strength independently. The World Channels
+eraser restores the active layers like Ctrl-paint. Pressure and eraser
+state travel with each queued contact, so lifting the pen before the
+next frame preserves the taper. See [TCP pressure paths](editor_tcp.md#pressure-paths)
+to replay the same gesture with explicit pressure values.
+
+The map samples up to 64 intermediate positions per frame and checks
+every reported position for exits. The final cursor is processed separately.
+The input bridge retains pressure for the most recent 256 ImGui event IDs.
+Older contacts fall back to the current pressure.
 
 ## Sculpt on a coarse grid
 

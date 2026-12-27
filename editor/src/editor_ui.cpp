@@ -653,9 +653,10 @@ void EditorApp::DrawWorldMapPanel() {
     canvas.camera(eye, forward);
 
     const auto& pen = m_input.pen();
-    const bool penOnMap = pen.inProximity && pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
-                          pen.x < canvas.pos.x + canvas.size.x &&
-                          pen.y < canvas.pos.y + canvas.size.y;
+    const bool penOnMap = pen.inProximity && (ImGui::GetIO().MouseSource == ImGuiMouseSource_Pen ||
+                                              (pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
+                                               pen.x < canvas.pos.x + canvas.size.x &&
+                                               pen.y < canvas.pos.y + canvas.size.y));
     const auto [mapStrengthScale, mapRadiusScale] = BrushPressure::scales(
         penOnMap ? pen.pressure() : 1.f, m_penPressureToStrength, m_penPressureToRadius);
     const float radius = scatter ? BrushRadius(mapRadiusScale)
@@ -718,16 +719,15 @@ void EditorApp::DrawWorldMapPanel() {
         MapStroke(
             canvas,
             bounds,
-            continuing && !penOnMap,
-            [&](glm::vec2 at) {
-                // The input bounds are the same ones checked by height().
+            continuing,
+            {penOnMap ? pen.pressure() : 1.f, penOnMap && pen.eraser},
+            [&](glm::vec2 at, tour::ui::PenSample sample) {
                 const auto y = at == cursor ? ground : height(at);
+                const auto scales = BrushPressure::scales(
+                    sample.pressure, m_penPressureToStrength, m_penPressureToRadius);
                 if (y)
-                    m_interaction->apply(*this,
-                                         {{at.x, *y, at.y},
-                                          mapStrengthScale,
-                                          mapRadiusScale,
-                                          penOnMap && pen.eraser});
+                    m_interaction->apply(
+                        *this, {{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});
             },
             [&] { m_interaction->gap(*this); });
     } else if (m_mapPainting) {

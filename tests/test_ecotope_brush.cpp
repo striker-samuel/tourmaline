@@ -6,8 +6,10 @@
 #include "editor_ecotope_panel.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
+#include <Engine/ImGui/imgui_overlay.h>
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
+#include <SDL3/SDL_events.h>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -148,16 +150,20 @@ void panelGesture(const fs::path& dir) {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     glm::vec3 target{};
-    auto frame = [&](float x, bool down, float y = 520) {
-        io.AddMousePosEvent(x, y);
-        io.AddMouseButtonEvent(0, down);
+    auto draw = [&](float pressure) {
         ImGui::NewFrame();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({800, 640});
         ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoDecoration);
-        panel.draw(target, 1.f, false, false);
+        panel.draw(target, pressure, true, true);
         ImGui::End();
         ImGui::Render();
+    };
+    auto frame = [&](float x, bool down, float y = 520, float pressure = 1.f) {
+        io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+        io.AddMousePosEvent(x, y);
+        io.AddMouseButtonEvent(0, down);
+        draw(pressure);
     };
     frame(400, false);
     // Compare every terrain texel after drawing the bend over four frames
@@ -208,6 +214,88 @@ void panelGesture(const fs::path& dir) {
     frame(900, false);
     check(snapshot() == exit && panel.undo() && !panel.dirty(),
           "a queued canvas exit preserves motion up to the edge");
+
+    // A stroke may already have left proximity by the time the editor
+    // draws the press. Compare each texel with a frame per contact.
+    frame(400, false);
+    frame(400, true, 520, .25f);
+    frame(480, true, 340, .75f);
+    frame(560, true, 400, .35f);
+    frame(600, false, 520, .9f);
+    const auto tapered = snapshot();
+    check(tapered != curve && panel.undo() && !panel.dirty(), "pressure changes the stroke");
+    auto emit = [](SDL_Event e) {
+        check(smvk::ImGuiOverlay::ProcessEvent(&e), "overlay handles stylus input");
+    };
+    auto point = [&](float x, float y, float pressure, bool down) {
+        SDL_Event m{};
+        m.type = SDL_EVENT_PEN_MOTION;
+        m.pmotion.which = 1;
+        m.pmotion.x = x;
+        m.pmotion.y = y;
+        m.pmotion.pen_state = down ? SDL_PEN_INPUT_DOWN : 0;
+        emit(m);
+        SDL_Event a{};
+        a.type = SDL_EVENT_PEN_AXIS;
+        a.paxis.which = 1;
+        a.paxis.x = x;
+        a.paxis.y = y;
+        a.paxis.axis = SDL_PEN_AXIS_PRESSURE;
+        a.paxis.value = pressure;
+        a.paxis.pen_state = m.pmotion.pen_state;
+        emit(a);
+    };
+    auto touch = [&](float x, bool down, bool eraser = false) {
+        SDL_Event e{};
+        e.type = down ? SDL_EVENT_PEN_DOWN : SDL_EVENT_PEN_UP;
+        e.ptouch.which = 1;
+        e.ptouch.x = x;
+        e.ptouch.y = 520;
+        e.ptouch.eraser = eraser;
+        emit(e);
+    };
+    SDL_Event proximity{};
+    proximity.type = SDL_EVENT_PEN_PROXIMITY_IN;
+    proximity.pproximity.which = 1;
+    emit(proximity);
+    point(400, 520, .25f, false);
+    touch(400, true);
+    point(480, 340, .75f, true);
+    point(560, 400, .35f, true);
+    point(600, 520, .9f, true);
+    touch(600, false);
+    point(600, 520, 0.f, false); // Zero pressure after pen-up at the same pixel.
+    proximity.type = SDL_EVENT_PEN_PROXIMITY_OUT;
+    emit(proximity);
+    draw(0.f); // ImGui consumes the press now, the release on the next frame.
+    draw(0.f);
+    check(snapshot() == tapered && panel.undo() && !panel.dirty(),
+          "queued pen path keeps per-contact pressure after lift");
+
+    frame(540, false);
+    frame(540, true);
+    frame(540, false);
+    check(panel.dirty(), "paint before erasing");
+    const auto marked = snapshot();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    frame(540, true);
+    frame(540, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    frame(540, false);
+    const auto restored = snapshot();
+    check(restored != marked && panel.undo() && snapshot() == marked, "Ctrl restores terrain");
+    proximity.type = SDL_EVENT_PEN_PROXIMITY_IN;
+    emit(proximity);
+    point(540, 520, 1.f, false);
+    touch(540, true, true);
+    touch(540, false, true);
+    proximity.type = SDL_EVENT_PEN_PROXIMITY_OUT;
+    emit(proximity);
+    draw(0.f);
+    draw(0.f);
+    check(snapshot() == restored && panel.undo() && snapshot() == marked && panel.undo() &&
+              !panel.dirty(),
+          "eraser uses the same restore and undo as Ctrl");
     frame(400, false);
     frame(400, true);
     frame(420, true);

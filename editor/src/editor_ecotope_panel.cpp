@@ -933,15 +933,18 @@ bool Panel::draw(glm::vec3& target,
     // Suppress only the remainder of the old gesture.
     if (!ImGui::IsMouseDown(0) || ImGui::IsMouseClicked(0))
         suppress = false;
-    Brush applied = brush;
-    const auto scales = BrushPressure::scales(
-        pressure, pressureFlow && pressureStrength, pressureRadius && pressureSize);
-    applied.radius = std::max(d.pitch(), applied.radius * scales.radius);
-    applied.flow *= scales.strength;
-    if (io.KeyShift)
-        applied.mode = Mode::Smooth;
-    if (io.KeyCtrl)
-        applied.mode = Mode::Restore;
+    auto tip = [&](tour::ui::PenSample sample) {
+        auto applied = brush;
+        const auto scales = BrushPressure::scales(
+            sample.pressure, pressureFlow && pressureStrength, pressureRadius && pressureSize);
+        applied.radius = std::max(d.pitch(), applied.radius * scales.radius);
+        applied.flow *= scales.strength;
+        if (io.KeyShift)
+            applied.mode = Mode::Smooth;
+        if (sample.eraser || io.KeyCtrl)
+            applied.mode = Mode::Restore;
+        return applied;
+    };
     std::optional<wm::Bounds> paintChange;
     // ImGui no longer reports IsMouseDown on the release frame. Include
     // the endpoint of a fast drag and finish one transaction on release.
@@ -968,7 +971,9 @@ bool Panel::draw(glm::vec3& target,
                 canvas,
                 bounds,
                 d.drawing(),
-                [&](glm::vec2 at) {
+                {pressure},
+                [&](glm::vec2 at, tour::ui::PenSample sample) {
+                    const auto applied = tip(sample);
                     if (incremental) {
                         // Invalidate the union of every segment in the frame.
                         const auto from = d.lastHit().value_or(at);
@@ -1080,6 +1085,7 @@ bool Panel::draw(glm::vec3& target,
                           v.w);
         }
         if (map.tool == wm::Tool::Sculpt) {
+            const auto applied = tip({pressure});
             const float radius = applied.radius * map.view.scale;
             const ImVec2 cursor = wm::pixel(canvas.mouse);
             canvas.dl->AddCircle(cursor, radius, wm::ink, 64, 3);
