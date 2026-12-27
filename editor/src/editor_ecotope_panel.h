@@ -4,8 +4,10 @@
 #pragma once
 #include "editor_ecotope.h"
 #include <Engine/App/world_map_view.h>
+#include <Engine/WorldPartition/ChannelResolution.h>
 #include <future>
 #include <memory>
+#include <string_view>
 
 namespace editor::ecotope {
 class Panel {
@@ -56,6 +58,16 @@ class Panel {
     bool pick(glm::vec2 p);
     void setWeights(float ecotope, float density, float coverage);
     void setTargets(float density, float coverage);
+    using Surface = tour::worldchannels::Surface;
+    struct Operation {
+        std::string_view key, label;
+        size_t count;
+        bool active;
+    };
+    // Omit the cursor for the current entry. Keys and labels refer to the
+    // immutable registered implementations, never to preset text.
+    std::optional<Operation> operation(Surface channel, std::optional<size_t> cursor = {}) const;
+    bool selectOperation(Surface channel, std::string_view key);
     bool setElevation(float low, float high);
     bool setSlope(float degrees);
     bool showOverlay = true;
@@ -83,6 +95,9 @@ class Panel {
     float overlay = 0.85f, water = 0;
     char folder[1024]{};
     editor::brush::PresetMenu presetMenu{"Custom", {}};
+    void channelSelector(bool viewport);
+    void channelTargets();
+    void operationControl(Surface channel, const char* label);
     void terrainFilters();
     void ecotopeControls();
     void presets();

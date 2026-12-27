@@ -275,12 +275,12 @@ def main():
             cmd.add_argument("index", type=int)
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
-                             "layer", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
+                             "layer", "op", "ops", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
                              "elevation", "slope", "test", "pick", "weights", "targets", "presets", "preset", "tip",
                              "pressure", "profile", "alpha", "focus", "orientation", "invert",
                              "depth", "reset_tip"))
             cmd.add_argument("value", nargs="?")
-            cmd.add_argument("extra", nargs="*", help="rows FIRST [SECOND BLEND], pick X Z, "
+            cmd.add_argument("extra", nargs="*", help="op CHANNEL [KEY], ops CHANNEL [CURSOR], rows FIRST [SECOND BLEND], pick X Z, "
                              "weights ECOTOPE DENSITY COVERAGE or targets DENSITY COVERAGE")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
@@ -490,6 +490,15 @@ def main():
                 if args.mode == "elevation" and (len(values) != 2 or values[0] > values[1]):
                     parser.error("brush elevation takes ordered LOW HIGH limits in metres")
                 args.value, *args.extra = values
+        elif args.mode in ("op", "ops"):
+            if args.value not in ("ecotope", "density", "coverage") or len(args.extra) > 1:
+                parser.error("use ecotope, density or coverage followed by an optional key or cursor")
+            if args.extra:
+                arg = args.extra[0]
+                if args.mode == "op" and not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", arg):
+                    parser.error("operation keys use 1 to 64 ASCII letters, digits, dots, underscores or hyphens")
+                if args.mode == "ops" and (not re.fullmatch(r"[0-9]{1,10}", arg) or int(arg) > 4294967295):
+                    parser.error("operation cursor must be an unsigned 32-bit integer")
         elif args.mode in ("pick", "test", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2
             try:

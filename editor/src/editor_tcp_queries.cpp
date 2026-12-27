@@ -573,6 +573,33 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                               doc->meta.baseY,
                                               doc->meta.baseY + doc->meta.range};
             return result;
+        case BrushSetting::Operation:
+        case BrushSetting::Operations: {
+            using tour::worldchannels::Surface;
+            const auto channel = a.channel == Channel::Ecotope   ? Surface::Ecotope
+                                 : a.channel == Channel::Density ? Surface::Density
+                                                                 : Surface::Coverage;
+            const bool listing = a.setting == BrushSetting::Operations;
+            if (!listing && a.term[0] && !m_ecotopes.selectOperation(channel, a.term.data()))
+                return {"unknown_operation"};
+            const auto op = m_ecotopes.operation(
+                channel, listing ? std::optional<size_t>(a.cursor) : std::nullopt);
+            if (!op)
+                return {listing ? "invalid_cursor" : "unknown_operation"};
+            auto& info = result.data.emplace<tcp::ChannelOperation>();
+            info.channel = a.channel;
+            info.active = op->active;
+            info.total = uint32_t(op->count);
+            if (listing && a.cursor + 1 < info.total)
+                info.next = uint32_t(a.cursor + 1);
+            // Never provide a truncated key that could select some other operation.
+            if (op->key.size() >= info.key.size())
+                info.truncated = true;
+            else
+                copyLabel(info.key, op->key);
+            info.truncated |= copyLabel(info.label, op->label);
+            return result;
+        }
         case BrushSetting::Test: {
             const auto v = doc->filterAt({p[0], p[1]}, b, &m_world->terrainSource.hfield);
             if (!v)

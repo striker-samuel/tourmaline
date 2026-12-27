@@ -111,6 +111,8 @@ enum class BrushSetting {
     Elevation,
     Slope,
     Test,
+    Operation,
+    Operations,
     Presets,
     Preset,
     Tip,
@@ -240,6 +242,12 @@ struct ChannelInfo {
 struct ChannelFilters {
     bool height{}, slope{};
     float low{}, high{}, degrees{}, base{}, top{};
+};
+struct ChannelOperation {
+    Channel channel{};
+    std::array<char, 65> key{}, label{};
+    uint32_t total{}, next{};
+    bool active{}, truncated{};
 };
 struct ChannelTest {
     float x, z, height, degrees;
@@ -485,6 +493,7 @@ struct Result {
                  ChannelInputs,
                  ChannelFilters,
                  ChannelTest,
+                 ChannelOperation,
                  ChannelHistory,
                  ScatterInfo,
                  NearbyInfo,

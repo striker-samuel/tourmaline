@@ -385,6 +385,34 @@ void panelGesture(const fs::path& dir) {
     auto& tip = panel.liveBrush();
     tip.flow = tip.hardness = 1.f;
     tip.channels.densityTarget = .8f;
+    using tour::worldchannels::Surface;
+    check(editor::brush::ScalarMasks().Register(
+              "test.boost", "Boost density", [](float v, float) noexcept { return v * 1.5f; }),
+          "register an extra project operation");
+    const auto initialOp = panel.operation(Surface::Density);
+    check(initialOp && initialOp->key == "set" && initialOp->active &&
+              !panel.operation(Surface::Density, initialOp->count) &&
+              !panel.operation(Surface::Navigation),
+          "operation catalog rejects out-of-range and non-mask surfaces");
+    bool found = false;
+    for (size_t i = 0; i < initialOp->count; ++i) {
+        const auto op = panel.operation(Surface::Density, i);
+        found |= op && op->key == "test.boost" && op->label == "Boost density" && !op->active;
+    }
+    check(found && panel.selectOperation(Surface::Density, "test.boost") &&
+              !panel.selectOperation(Surface::Density, "remove") &&
+              !panel.selectOperation(Surface::Ecotope, "test.boost") &&
+              !panel.selectOperation(Surface::Height, "set") &&
+              panel.operation(Surface::Density)->key == "test.boost" &&
+              panel.operation(Surface::Coverage)->key == "set" &&
+              panel.operation(Surface::Ecotope)->key == "blend" && !panel.dirty(),
+          "registered operations are typed, independent and leave masks alone");
+    panel.paint(contact, 1, 1, false);
+    check(!panel.selectOperation(Surface::Density, "add"),
+          "an operation cannot change during a gesture");
+    panel.finishViewport(true);
+    check(panel.selectOperation(Surface::Density, "set") && !panel.dirty(),
+          "switching after cancellation keeps the mask untouched");
     panel.paint(contact, 1, 1, false);
     panel.finishViewport(false);
     const auto painted = bound->sample(contact);

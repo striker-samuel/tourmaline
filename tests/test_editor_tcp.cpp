@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_tcp_pixels.h"
 #include "editor_tcp_protocol.h"
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstring>
@@ -126,6 +127,14 @@ void protocol() {
            pressure->points[1] == 1);
     assert(action("v2 brush 7 profile crease").action->tipIndex == 3);
     assert(action("v2 brush 7 alpha chisel").action->tipIndex == 2);
+    const auto listOps = action("v2 brush 7 ops ecotope 1").action;
+    assert(listOps && listOps->setting == BrushSetting::Operations &&
+           listOps->channel == Channel::Ecotope && listOps->cursor == 1);
+    const auto setOp = action("v2 brush 7 op density game.boost-2").action;
+    assert(setOp && setOp->setting == BrushSetting::Operation &&
+           setOp->channel == Channel::Density &&
+           std::string_view(setOp->term.data()) == "game.boost-2");
+    assert(!action("v2 brush 7 op coverage").action->term[0]);
     auto cell = action("v2 brush 7 test -415 -8801").action;
     assert(cell && cell->setting == BrushSetting::Test && cell->points[0] == -415 &&
            cell->points[1] == -8801);
@@ -433,6 +442,13 @@ void protocol() {
                          "v2 brush 7 slope nan",
                          "v2 brush 7 elevation 2 1",
                          "v2 brush 7 elevation off 0",
+                         "v2 brush 7 ops",
+                         "v2 brush 7 op mix multiply",
+                         "v2 brush 7 op ecotope bad/op",
+                         "v2 brush 7 op coverage set 1",
+                         "v2 brush 7 ops density -1",
+                         "v2 brush 7 ops density 4294967296",
+                         "v2 brush 7 ops coverage text",
                          "v2 brush 7 test 0",
                          "v2 brush 7 test 0 1 2",
                          "v2 brush 7 test nan 20",
@@ -677,6 +693,19 @@ void queries() {
     r.data = ChannelHistory{3, 5, 12000, 18000, 6000, 128, 134217728};
     assert(format(r).ends_with(" undo=3 redo=5 undo_bytes=12000 redo_bytes=18000 "
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
+    auto& operation = r.data.emplace<ChannelOperation>();
+    operation.channel = Channel::Ecotope;
+    operation.total = 3;
+    operation.next = 2;
+    operation.active = true;
+    std::copy_n("remove", 6, operation.key.begin());
+    std::copy_n("Remove selected rows", 20, operation.label.begin());
+    assert(format(r).ends_with(" channel=ecotope key=remove active=1 total=3 next=2 "
+                               "label=Remove%20selected%20rows truncated=0\n"));
+    operation.next = operation.total = UINT32_MAX;
+    std::fill_n(operation.key.begin(), 64, 'x');
+    std::fill_n(operation.label.begin(), 64, ' ');
+    assert(format(r).size() <= maxReply && format(r).ends_with(" truncated=1\n"));
     r.data = ChannelTest{-2.5f, 4, 17, 33.5f, false, true};
     assert(format(r).ends_with(
         " cell_x=-2.5 cell_z=4 height=17 degrees=33.5 height_blocked=0 slope_blocked=1\n"));

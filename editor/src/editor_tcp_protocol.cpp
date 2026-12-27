@@ -69,11 +69,12 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 30> settings{
-    "current",   "radius", "strength",    "spacing", "fit",     "layer",    "flow",     "hardness",
-    "target",    "rows",   "inputs",      "weights", "targets", "pick",     "history",  "filters",
-    "elevation", "slope",  "test",        "presets", "preset",  "tip",      "pressure", "profile",
-    "alpha",     "focus",  "orientation", "invert",  "depth",   "reset_tip"};
+constexpr std::array<Text, 32> settings{
+    "current",     "radius",  "strength",  "spacing",  "fit",     "layer",   "flow",
+    "hardness",    "target",  "rows",      "inputs",   "weights", "targets", "pick",
+    "history",     "filters", "elevation", "slope",    "test",    "op",      "ops",
+    "presets",     "preset",  "tip",       "pressure", "profile", "alpha",   "focus",
+    "orientation", "invert",  "depth",     "reset_tip"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -238,6 +239,23 @@ Request control(Text rest, Text token, bool& authorized) {
                             return {bad, {}};
                     } else if (!coords(3, 2) || a.points[0] > a.points[1])
                         return {bad, {}};
+                }
+                return {{}, a};
+            }
+            if (a.setting == BrushSetting::Operation || a.setting == BrushSetting::Operations) {
+                if ((n != 4 && n != 5) || !choice(args[3], layers, a.channel) ||
+                    a.channel == Channel::Mix)
+                    return {bad, {}};
+                if (n == 5 && a.setting == BrushSetting::Operations) {
+                    if (!number(args[4], a.cursor) || a.cursor < 0 || a.cursor > UINT32_MAX)
+                        return {bad, {}};
+                } else if (n == 5) {
+                    const auto key = args[4];
+                    if (key.size() >= a.term.size() ||
+                        key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                              "0123456789._-") != Text::npos)
+                        return {bad, {}};
+                    std::copy(key.begin(), key.end(), a.term.begin());
                 }
                 return {{}, a};
             }
@@ -707,6 +725,14 @@ std::string format(const Result& r) {
                " high=" + decimal(f->high) + " slope=" + std::to_string(f->slope) +
                " degrees=" + decimal(f->degrees) + " base=" + decimal(f->base) +
                " top=" + decimal(f->top) + "\n";
+    if (auto* op = std::get_if<ChannelOperation>(&r.data)) {
+        bool cut = op->truncated;
+        const auto label = field(op->label.data(), 64, cut);
+        return prefix + " channel=" + std::string(layers[size_t(op->channel)]) +
+               " key=" + op->key.data() + " active=" + std::to_string(op->active) +
+               " total=" + std::to_string(op->total) + " next=" + std::to_string(op->next) +
+               " label=" + label + " truncated=" + std::to_string(cut) + "\n";
+    }
     if (auto* t = std::get_if<ChannelTest>(&r.data))
         return prefix + " cell_x=" + decimal(t->x) + " cell_z=" + decimal(t->z) +
                " height=" + decimal(t->height) + " degrees=" + decimal(t->degrees) +

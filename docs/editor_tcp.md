@@ -147,6 +147,48 @@ scalar input for the selected density or coverage operation. Ecotope
 palette rows use the controls below. Coverage below 0.5 opens
 holes in the terrain. Use `terrain S X Z` to inspect the resulting bytes.
 
+### Choose the operation for each channel
+
+Use **Paint** in the World Map or the channel menu next to **3D overlay**
+in the viewport panel. **Paint only** sets one weight to 1 and the others
+to 0. **Preview weighted mix** lets you inspect one channel while painting
+several. The World Map's separate **Overlay** menu changes only the display.
+
+| Command | Result |
+| --- | --- |
+| `brush S ops CHANNEL [CURSOR]` | List one registered operation, starting at cursor 0. Follow `next` until 0. |
+| `brush S op CHANNEL` | Read the channel's current operation, including when its weight is zero. |
+| `brush S op CHANNEL KEY` | Select a registered operation and return to Paint. The weights and targets stay unchanged. |
+
+`ecotope` accepts palette operations such as `blend`, `remove` and
+`underpaint`. The latter fills unused weight without displacing existing
+rows. `density` and `coverage` accept scalar operations such as `set`,
+`add`, `subtract`, `multiply`, `min` and `max`. Each computes a target
+before flow and brush falloff. Use `key` for selection. The percent-encoded
+`label` is for display, and `active` identifies the selected operation.
+The editor resolves project operations from its registered implementations.
+An unknown or incompatible key returns `unknown_operation` without changes.
+Keys on this interface allow up to 64 ASCII letters, digits, dots, underscores
+or hyphens. Longer keys return empty with `truncated=1`. A long label can
+also set this flag. Picking a new sample resets operations to blend and set.
+
+For a mixed brush, first inspect the current operations and inputs if
+you want to restore the brush later. Undo reverts the stroke only.
+
+```sh
+python tools/editor_tcp.py 49321 tool 3 channels
+python tools/editor_tcp.py 49321 brush 3 ops ecotope
+python tools/editor_tcp.py 49321 brush 3 weights 1 1 1
+python tools/editor_tcp.py 49321 brush 3 rows 0
+python tools/editor_tcp.py 49321 brush 3 op ecotope underpaint
+python tools/editor_tcp.py 49321 brush 3 op density add
+python tools/editor_tcp.py 49321 brush 3 op coverage multiply
+python tools/editor_tcp.py 49321 brush 3 targets .2 .75
+python tools/editor_tcp.py 49321 paint 3 --type dab -415 -8801
+python tools/editor_tcp.py 49321 terrain 3 -415 -8801
+python tools/editor_tcp.py 49321 undo 3 channels
+```
+
 ### Restrict paint by elevation and slope
 
 With World Channels active, open **Elevation and slope** in the viewport

@@ -1014,6 +1014,56 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             for name, result in (("blended", painted), ("edge", border), ("smooth", smooth),
                                  ("restore", original)):
                 print("Rows", name, result["rgba"], result["mix"], flush=True)
+        if args.check_operations:
+            # Highlands, matching the World Map and viewport operation menus.
+            assert original["rgba"] == "98,3,73,255" and original["mix"] == "4:25,5:75"
+            base = expect(brush, row=0)
+            inputs = expect(brush + " inputs")
+            history = expect(brush + " history", undo=0)
+            scalar = {"add", "subtract", "multiply", "min", "max", "set"}
+            for lane, keys, default in (("ecotope", {"blend", "remove", "underpaint"}, "blend"),
+                                        ("density", scalar, "set"), ("coverage", scalar, "set")):
+                current = expect(f"{brush} op {lane}", channel=lane, key=default, active=1)
+                found = set()
+                for cursor in range(int(current["total"])):
+                    item = expect(f"{brush} ops {lane} {cursor}", channel=lane)
+                    assert int(item["next"]) == (cursor + 1) % int(current["total"])
+                    assert int(item["active"]) == (item["key"] == default)
+                    found.add(item["key"])
+                assert keys <= found
+                bad_cursor = f"v2 {brush} ops {lane} {current['total']}"
+                assert client.request(bad_cursor) == "v2 error invalid_cursor"
+                bad_key = "multiply" if lane == "ecotope" else "underpaint"
+                assert client.request(f"v2 {brush} op {lane} {bad_key}") == "v2 error unknown_operation"
+                assert expect(f"{brush} op {lane}") == current
+            assert expect(brush + " history") == history and expect(brush + " inputs") == inputs
+            expect(f"{brush} targets .2 .75")
+            for lane, key, expected in (("density", "add", "98,54,73,255"),
+                                        ("coverage", "multiply", "98,3,73,191")):
+                expect(f"{brush} layer {lane}")
+                expect(f"{brush} op {lane} {key}", active=1, key=key)
+                expect(f"paint {scene} dab {x} {z}")
+                expect(probe, rgba=expected, mix=original["mix"])
+                expect(f"undo {scene} channels")
+                assert expect(probe) == original
+            expect(brush + " layer ecotope")
+            expect(brush + " op ecotope underpaint", key="underpaint")
+            expect(brush + " weights 1 1 1")
+            expect(f"paint {scene} dab {x} {z}")
+            mixed = expect(probe, rgba="24,54,54,191", mix="0:155,5:75,4:25")
+            expect(brush + " history", undo=1)
+            expect(f"undo {scene} channels")
+            assert expect(probe) == original
+            expect(f"redo {scene} channels")
+            assert expect(probe) == mixed
+            expect(f"undo {scene} channels")
+            assert expect(probe) == original
+            for lane, key in (("density", "set"), ("coverage", "set"), ("ecotope", "blend")):
+                expect(f"{brush} op {lane} {key}")
+            expect(brush + " targets " + inputs["targets"].replace(",", " "))
+            expect(brush + " layer ecotope")
+            assert expect(brush) == base and expect(brush + " inputs") == inputs
+            print("World Channels mixed operation, undo, redo", mixed["rgba"], mixed["mix"], flush=True)
         rgba = original["rgba"].split(",")
         snapshots = [original]
         for layer, lane, target, byte in (("density", 1, .8, 204), ("coverage", 3, .75, 191)):
@@ -1648,6 +1698,8 @@ if __name__ == "__main__":
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-history", action="store_true",
                         help="paint 9144 dabs across 72 rows around --paint and check undo/redo")
+    parser.add_argument("--check-operations", action="store_true",
+                        help="check the Highlands mixed-operation stroke against the mouse at -415 -8801")
     parser.add_argument("--check-filters", action="store_true",
                         help="verify blocked dabs on a sloped Highlands paint contact above base height")
     parser.add_argument("--check-wiring", action="store_true",

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <glm/gtc/color_space.hpp>
+#include <iterator>
 
 namespace editor {
 bool NativePickFolder(std::string& path);
@@ -202,18 +203,71 @@ void Panel::finishViewport(bool cancel) {
     suppress = false;
 }
 
-template <class Operations>
-static void DrawChannelOperation(const char* label, std::string& id, const Operations& operations) {
-    const auto* op = operations.Find(id);
-    if (ImGui::BeginCombo(label, op ? op->label.c_str() : "Unavailable")) {
-        for (const auto& [key, entry] : operations.Entries()) {
-            ImGui::PushID(key.c_str());
-            if (ImGui::Selectable(entry.label.c_str(), key == id))
-                id = key;
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
+// Only the matching registry can resolve a channel operation. Keep this
+// binding shared between the menus, TCP enumeration and exact key lookup.
+template <class Paint, class Visitor>
+static void VisitOperation(Paint& paint, Panel::Surface channel, Visitor visit) {
+    switch (channel) {
+    case Panel::Surface::Ecotope:
+        visit(paint.ecotopeOp, editor::brush::PaletteMasks());
+        break;
+    case Panel::Surface::Density:
+        visit(paint.densityOp, editor::brush::ScalarMasks());
+        break;
+    case Panel::Surface::Coverage:
+        visit(paint.coverageOp, editor::brush::ScalarMasks());
+        break;
+    default:
+        break;
     }
+}
+
+std::optional<Panel::Operation> Panel::operation(Surface channel,
+                                                 std::optional<size_t> cursor) const {
+    std::optional<Operation> out;
+    VisitOperation(brush.channels, channel, [&](const auto& current, const auto& registry) {
+        const auto& entries = registry.Entries();
+        if (cursor && *cursor >= entries.size())
+            return;
+        const auto it = cursor ? std::next(entries.begin(), *cursor) : entries.find(current);
+        if (it != entries.end())
+            out = Operation{it->first, it->second.label, entries.size(), it->first == current};
+    });
+    return out;
+}
+
+bool Panel::selectOperation(Surface channel, std::string_view key) {
+    if (!doc || doc->drawing())
+        return false;
+    bool applied = false;
+    VisitOperation(brush.channels, channel, [&](auto& current, const auto& registry) {
+        if (registry.Find(key)) {
+            current = key;
+            applied = true;
+        }
+    });
+    if (applied) {
+        brush.mode = Mode::Paint;
+        map.tool = wm::Tool::Sculpt;
+        picking = suppress = false;
+    }
+    return applied;
+}
+
+void Panel::operationControl(Surface channel, const char* label) {
+    VisitOperation(brush.channels, channel, [&](const auto& id, const auto& registry) {
+        const auto* op = registry.Find(id);
+        if (ImGui::BeginCombo(label, op ? op->label.c_str() : "Unavailable")) {
+            for (const auto& [key, entry] : registry.Entries()) {
+                ImGui::PushID(key.c_str());
+                if (ImGui::Selectable(entry.label.c_str(), key == id))
+                    selectOperation(channel, key);
+                ImGui::SetItemTooltip("%s", key.c_str());
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    });
 }
 
 void Panel::paintOnly(int layer) {
@@ -228,8 +282,11 @@ void Panel::setWeights(float ecotope, float density, float coverage) {
     c.density = density;
     c.coverage = coverage;
     const float weights[]{ecotope, density, coverage};
-    if (weights[previewMode] == 0)
+    if (weights[previewMode] == 0) {
         previewMode = ecotope > 0 ? 0 : density > 0 ? 1 : 2;
+        if (overlayChannel < 3)
+            overlayChannel = previewMode;
+    }
     picking = suppress = false;
 }
 
@@ -280,33 +337,36 @@ void Panel::terrainFilters() {
     }
 }
 
-void Panel::channelControls(glm::vec2 p) {
-    if (!doc)
-        return;
-    if (!ImGui::IsMouseDown(0) && !doc->drawing())
-        suppress = false;
-    const auto sample = doc->sample(p);
-    const int meadow = std::max(0, 255 - int(sample.r) - int(sample.b));
+void Panel::channelSelector(bool viewport) {
     auto& c = brush.channels;
     const int enabled = (c.ecotope > 0) + (c.density > 0) + (c.coverage > 0);
     if (enabled == 1)
         previewMode = c.ecotope > 0 ? 0 : c.density > 0 ? 1 : 2;
     constexpr const char* names[] = {"Ecotope weights", "Placement density", "Terrain coverage"};
-    ImGui::Checkbox("3D overlay", &showOverlay);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##channel", names[previewMode])) {
+    if (viewport) {
+        ImGui::Checkbox("3D overlay", &showOverlay);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+    }
+    if (ImGui::BeginCombo(viewport ? "##channel" : "Paint",
+                          enabled ? names[previewMode] : "No channels")) {
         ImGui::SeparatorText("Paint only");
         for (int i = 0; i < 3; ++i) {
-            if (ImGui::Selectable(names[i], enabled == 1 && previewMode == i))
+            if (ImGui::Selectable(names[i], enabled == 1 && previewMode == i)) {
                 paintOnly(i);
+                if (!viewport)
+                    overlayChannel = i;
+            }
         }
         if (enabled > 1) {
             ImGui::SeparatorText("Preview weighted mix");
             ImGui::PushID("mixed");
             for (int i = 0; i < 3; ++i)
-                if (ImGui::Selectable(names[i], previewMode == i))
+                if (ImGui::Selectable(names[i], previewMode == i)) {
                     previewMode = i;
+                    if (!viewport)
+                        overlayChannel = i;
+                }
             ImGui::PopID();
         }
         ImGui::EndCombo();
@@ -316,6 +376,35 @@ void Panel::channelControls(glm::vec2 p) {
                            c.ecotope * 100.f,
                            c.density * 100.f,
                            c.coverage * 100.f);
+}
+
+void Panel::channelTargets() {
+    auto& c = brush.channels;
+    if (c.ecotope > 0)
+        ecotopeControls();
+    if (brush.mode != Mode::Paint)
+        return;
+    if (c.density > 0) {
+        operationControl(Surface::Density, "Density op");
+        ImGui::SliderFloat(
+            "Density target", &c.densityTarget, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    }
+    if (c.coverage > 0) {
+        operationControl(Surface::Coverage, "Coverage op");
+        ImGui::SliderFloat(
+            "Solid target", &c.coverageTarget, 0, 1, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::TextWrapped("Coverage below 0.5 cuts holes. Use Set with a target of 1 to fill.");
+    }
+}
+
+void Panel::channelControls(glm::vec2 p) {
+    if (!doc)
+        return;
+    if (!ImGui::IsMouseDown(0) && !doc->drawing())
+        suppress = false;
+    const auto sample = doc->sample(p);
+    const int meadow = std::max(0, 255 - int(sample.r) - int(sample.b));
+    channelSelector(true);
     // A local, north-up preview of the actual painted samples. Fixed work
     // independent of source dimensions, centered on the last brush hit.
     const float width = std::max(32.f, ImGui::GetContentRegionAvail().x);
@@ -389,23 +478,7 @@ void Panel::channelControls(glm::vec2 p) {
     ImGui::SliderFloat(
         "Spacing", &brush.spacing, .05f, .9f, "%.2f radii", ImGuiSliderFlags_AlwaysClamp);
     editor::brush::DrawTipControls(brush.tip, false, brush.radius, true, false, brush.hardness);
-    if (c.ecotope > 0)
-        ecotopeControls();
-    if (brush.mode == Mode::Paint && enabled == 1) {
-        if (previewMode != 0) {
-            DrawChannelOperation("Operation",
-                                 previewMode == 1 ? c.densityOp : c.coverageOp,
-                                 editor::brush::ScalarMasks());
-            ImGui::SliderFloat("Target",
-                               previewMode == 1 ? &c.densityTarget : &c.coverageTarget,
-                               0,
-                               1,
-                               "%.3f",
-                               ImGuiSliderFlags_AlwaysClamp);
-            if (previewMode == 2)
-                ImGui::TextWrapped("Values below 0.5 cut holes. Set 1.0 to fill.");
-        }
-    }
+    channelTargets();
     if (ImGui::TreeNode("Elevation and slope")) {
         terrainFilters();
         ImGui::TreePop();
@@ -440,7 +513,7 @@ bool Panel::selectRows(int first, int second, float blend) {
 void Panel::ecotopeControls() {
     auto& rows = doc->ecotopes.rows;
     auto& c = brush.channels;
-    DrawChannelOperation("Row operation", c.ecotopeOp, editor::brush::PaletteMasks());
+    operationControl(Surface::Ecotope, "Row operation");
     if (c.picked) {
         ImGui::TextDisabled("Sampled mix");
         for (size_t i = 0; i < c.picked->index.size(); ++i) {
@@ -564,6 +637,7 @@ bool Panel::applyPreset(const editor::brush::Preset& p) {
     std::snprintf(presetMenu.name, sizeof(presetMenu.name), "%s", p.name.c_str());
     brush.mode = Mode(p.operation);
     brush.channels = p.channels;
+    setWeights(p.channels.ecotope, p.channels.density, p.channels.coverage);
     brush.tip = p.tip;
     pressureSize = p.pressureRadius;
     pressureStrength = p.pressureStrength;
@@ -627,23 +701,14 @@ void Panel::presets() {
             }
         }
         ImGui::SeparatorText("placement.density");
-        DrawChannelOperation("Density op", c.densityOp, assets::ScalarMasks());
         float densityValue = c.density;
         if (knob("Density weight", densityValue))
             setWeights(c.ecotope, densityValue, c.coverage);
-        float densityTargetValue = c.densityTarget;
-        if (knob("Density target", densityTargetValue))
-            setTargets(densityTargetValue, c.coverageTarget);
         ImGui::SeparatorText("terrain.coverage");
-        DrawChannelOperation("Coverage op", c.coverageOp, assets::ScalarMasks());
         float coverageValue = c.coverage;
         if (knob("Coverage weight", coverageValue))
             setWeights(c.ecotope, c.density, coverageValue);
-        float coverageTargetValue = c.coverageTarget;
-        if (knob("Solid target", coverageTargetValue))
-            setTargets(c.densityTarget, coverageTargetValue);
-        ImGui::TextWrapped("Zero weight locks a channel. Coverage below 0.5 cuts holes. "
-                           "Use full coverage to fill them.");
+        ImGui::TextWrapped("Zero weight locks a channel. Adjust active targets above.");
         ImGui::Separator();
         ImGui::InputText("Asset name", presetMenu.name, sizeof(presetMenu.name));
         if (ImGui::Button("Save preset")) {
@@ -776,8 +841,9 @@ void Panel::controls() {
                           h.restoreBytes / kib);
     }
 
+    channelSelector(false);
+    channelTargets();
     resolutions();
-    ecotopeControls();
     tour::ui::DrawWorldPalette(d.palette, d.ecotopes, false);
     if (d.palette != d.meta.palette && ImGui::Button("Reset to saved palette"))
         d.palette = d.meta.palette;

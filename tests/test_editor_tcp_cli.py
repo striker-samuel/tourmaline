@@ -56,6 +56,9 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 profile bell", "v2 brush 3 profile bell"),
             ("brush 3 alpha off", "v2 brush 3 alpha off"),
             ("brush 3 test -415 -8801", "v2 brush 3 test -415.0 -8801.0"),
+            ("brush 3 op ecotope", "v2 brush 3 op ecotope"),
+            ("brush 3 ops density 3", "v2 brush 3 ops density 3"),
+            ("brush 3 op coverage game.dry-1", "v2 brush 3 op coverage game.dry-1"),
             ("brush 3 filters", "v2 brush 3 filters"),
             ("brush 3 elevation -512 1000", "v2 brush 3 elevation -512.0 1000.0"),
             ("brush 3 slope 0", "v2 brush 3 slope 0.0"),
@@ -168,6 +171,15 @@ class EditorClientTests(unittest.TestCase):
                      "4 3 x 0", "1 2 3 4 --cursor 7"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "graph", "3", "--move", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_invalid_channel_operations(self):
+        for args in ("op", "op mix set", "op ecotope bad/key", "ops density 4294967296",
+                     "ops ecotope -1", "ops density 0 1", "op coverage " + "x" * 65):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()
