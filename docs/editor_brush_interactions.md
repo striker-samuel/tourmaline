@@ -50,8 +50,10 @@ state travel with each queued contact, so lifting the pen before the
 next frame preserves the taper. See [TCP pressure paths](editor_tcp.md#pressure-paths)
 to replay the same gesture with explicit pressure values.
 
-The map samples up to 64 intermediate positions per frame and checks
-every reported position for exits. The final cursor is processed separately.
+The map samples up to 64 intermediate positions from the active pointer
+per frame and checks every reported position for exits. Longer trails
+spread those samples over the frame. Keyboard and viewport events do
+not consume the budget. The final cursor is processed separately.
 The input bridge retains pressure for the most recent 256 ImGui event IDs.
 Older contacts fall back to the current pressure.
 

@@ -4,6 +4,7 @@
 #include "editor_brush_path.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
+#include "editor_map_path.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/imgui_overlay.h>
@@ -165,6 +166,34 @@ void panelGesture(const fs::path& dir) {
         io.AddMouseButtonEvent(0, down);
         draw(pressure);
     };
+    // The final cursor is separate from the 64 intermediate samples.
+    // Thinning must retain the full budget and still observe every exit.
+    for (const int moves : {65, 66, 131, 301}) {
+        for (int i = 1; i <= moves; ++i)
+            io.AddMousePosEvent(i == 117 ? 900.f : float(i), 300);
+        ImGui::NewFrame();
+        tour::worldmap::State state;
+        state.view.scale = 1;
+        tour::worldmap::Canvas canvas{state, nullptr, {0, 0}, {800, 640}};
+        canvas.cursor = canvas.world(canvas.mouse);
+        canvas.hovered = true;
+        int contacts = 0, gaps = 0;
+        glm::vec2 last{};
+        editor::MapStroke(
+            canvas,
+            canvas.visible(),
+            true,
+            {},
+            [&](glm::vec2 point, auto) {
+                check(!contacts || point.x > last.x, "thinned trail stays in order");
+                ++contacts;
+                last = point;
+            },
+            [&] { ++gaps; });
+        check(last == canvas.cursor && contacts == 65 && gaps == int(moves > 117),
+              "motion budget retains the final cursor and observes skipped exits");
+        ImGui::Render();
+    }
     frame(400, false);
     // Compare every terrain texel after drawing the bend over four frames
     // and after delivering the same motion and release in one frame.
@@ -189,6 +218,27 @@ void panelGesture(const fs::path& dir) {
     frame(600, false);
     check(snapshot() == curve && panel.undo() && !panel.dirty(),
           "batched mouse motion preserves bends and one undo entry");
+    // A full drag with 64 contacts should be identical when unrelated
+    // events share its release frame. The first sharp corner is short
+    // enough to disappear if the input budget drops every other point.
+    const auto fullTrail = [&](bool viewportEvents) {
+        frame(400, false);
+        frame(400, true);
+        for (int i = 1; i < 63; ++i) {
+            if (viewportEvents && i == 2) {
+                io.AddMouseViewportEvent(ImGui::GetMainViewport()->ID);
+                io.AddMouseViewportEvent(0);
+            }
+            io.AddMousePosEvent(400.f + 3.f * i, i == 2 ? 340.f : 520.f);
+        }
+        frame(600, false);
+        auto result = snapshot();
+        check(panel.undo() && !panel.dirty(), "one undo restores the 64-contact drag");
+        return result;
+    };
+    const auto fullCurve = fullTrail(false);
+    check(fullTrail(true) == fullCurve, "viewport events do not thin a full brush trail");
+
     frame(400, false);
     frame(400, true);
     frame(900, true, 400); // Outside the 800-pixel map window.
