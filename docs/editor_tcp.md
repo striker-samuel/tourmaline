@@ -878,8 +878,8 @@ across the three tools. The test compares the full RGB images before and
 after undo and redo. The TCP replay checks two corner pixels, two
 contact regions and a strip around the stroke before and after each
 gesture, then after undo, redo and a second undo. It compares all 75
-sets of RGB statistics and fingerprints with the corresponding pointer captures. It also
-projects the recorded brush contacts and the hits of a 3×3 Unlit pick
+sets of RGB statistics and fingerprints with the pointer captures.
+It also projects the recorded brush contacts and the hits of a 3×3 Unlit pick
 grid back to the viewport within one input pixel. Scatter
 markers are drawn later by ImGui, so placement changes are verified by
 stamp counts and tile queries. Keep animated detail out of the comparison.
@@ -920,6 +920,16 @@ second must add one, and each must contain at most 768 nodes within
 the replay frame budget. The test inspects the primary
 node before and after clearing selection. With `--asset` it also checks
 the enclosing reference GUID against the project registry when present.
+
+Combining `--check-frame A B` with `--check-pixels NEW_DIR` also prints
+two `Overview pixels` fingerprints per mode and scale after Frame All.
+Compare these lines across runs with the same project, camera, GPU and
+editor layout. The test visits Unlit, LODs and MatCap at 0.5, 1 and 0.75
+with procedural detail disabled, then restores the previous settings.
+On the GPU Scene task/mesh path these editing views can skip meshlets
+whose expanded bounds miss every pixel center in the internal render
+target. The check leaves CPU selection and projected boxes unchanged.
+Wireframe, MSAA, shared depth, motion and full Lit profiles skip this test.
 
 Use `--check-overview` to frame the scene, sample the first four pages
 and the tail of a large rectangle, then verify the selection count and

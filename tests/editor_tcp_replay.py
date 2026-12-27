@@ -1028,10 +1028,27 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         assert expect(f"bounds {scene} all") == full
         assert expect(f"bounds {scene}") == group
         if args.check_pixels:
-            for _ in range(6):
-                expect("state")
-            sample = expect(f"pixels {scene} 0 0 1 1", origin="0,0")
-            print("Frame all pixels", sample, flush=True)
+            # At overview scale a subpixel meshlet can still hit a pixel
+            # center. Log complete RGB fingerprints for matched A/B runs
+            # instead of assuming they are portable across GPUs or scenes.
+            quality = expect(f"preview {scene}")
+            previous = expect(f"view {scene}")["view"]
+            try:
+                for scale in (".5", "1", ".75"):
+                    expect(f"preview {scene} quality {scale} 0")
+                    for mode in ("unlit", "lods", "matcap"):
+                        expect(f"view {scene} {mode}", view=mode)
+                        for _ in range(10):
+                            expect("state")
+                        for _ in range(2):
+                            sample = expect(f"pixels {scene} 0 0 1 1", origin="0,0", view=mode,
+                                            profile="editing")
+                            assert float(sample["scale"]) == float(scale), sample
+                            print("Overview pixels", scale, mode, sample["size"], sample["fnv"],
+                                  flush=True)
+            finally:
+                expect(f"preview {scene} quality {quality['scale']} {quality['detail']}")
+                expect(f"view {scene} {previous}", view=previous)
         print("Selection and scene bounds, 16 projected corners and restoration OK", flush=True)
         for key in ("mode", "space", "pivot"):
             expect(f"gizmo {scene} {key} {initial[key]}")

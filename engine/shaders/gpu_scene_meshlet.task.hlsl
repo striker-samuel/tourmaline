@@ -37,6 +37,40 @@ bool SphereVisible(float4 sphere, GpuSceneInstance inst, GsView view) {
     return true;
 }
 
+// Single-sample fill can only cover a pixel at its center. At island
+// overview scale even whole meshlets often lie between samples. Project
+// the same wind-expanded sphere as the frustum test, using the *raster*
+// eye and matrix (including jitter) and the internal target dimensions.
+// The Frobenius bound also covers sheared bases. Invalid or eye-crossing
+// spheres stay visible. A small meshlet centered on a pixel always draws.
+bool MissesPixelCenters(float4 bound, GpuSceneInstance inst, float2 extent) {
+    if (!(bound.w > 0.0f) || !all(isfinite(bound)))
+        return false;
+    const GsRasterView rv = pc.rasterView.Get();
+    const float3 a = inst.basisX.xyz, b = inst.basisY.xyz, c = inst.basisZ.xyz;
+    const float3 origin = DoubleFloatRelative(inst.worldPosition, rv.origin);
+    const float3 center = origin + a * bound.x + b * bound.y + c * bound.z;
+    const float scale = sqrt(dot(a,a) + dot(b,b) + dot(c,c));
+    const float slack = 0.02f + 2e-6f * (length(origin) + scale * length(bound.xyz));
+    const float radius = scale * bound.w + slack;
+    const float4x4 vp = rv.relativeViewProjection;
+    const float4 clip = mul(vp, float4(center, 1.0f));
+    const float3 reach = radius * float3(length(float3(vp._11, vp._12, vp._13)),
+                                         length(float3(vp._21, vp._22, vp._23)),
+                                         length(float3(vp._41, vp._42, vp._43)));
+    const float wMin = clip.w - reach.z;
+    if (!(wMin > 1e-6f) || !all(isfinite(clip)) || !all(isfinite(reach)))
+        return false;
+
+    // |(x+dx)/(w+dw) - x/w| <= (|dx| + |x/w| |dw|) / wMin.
+    // Leave 1/16 pixel on each side for rasterizer subpixel rounding.
+    const float2 ndc = clip.xy / clip.w;
+    const float2 pixels = (0.5f * extent) * (ndc + 1.0f);
+    const float2 halfWidth = (0.5f * extent) * (reach.xy + abs(ndc) * reach.z) / wMin;
+    return all(isfinite(pixels)) && all(isfinite(halfWidth)) &&
+           any(abs(frac(pixels) - 0.5f) > halfWidth + 0.0625f);
+}
+
 bool ConeCulled(GsCluster c, GpuSceneInstance inst, GsView view) {
     if (!all(isfinite(c.c)) || !all(isfinite(c.d)) ||
         c.c.w>=1.0f || c.c.w< -1.0f) return false;
@@ -153,6 +187,8 @@ void mainAS(uint3 groupId : SV_GroupID,
         keep=SphereVisible(bound,inst,view);
         if (keep && !vegetation && p.coneEnabled!=0u && (group.rasterClass&1u)==0u)
             keep=!ConeCulled(c,inst,view);
+        if (keep && p.sampleWidth!=0u && p.sampleHeight!=0u)
+            keep=!MissesPixelCenters(bound,inst,float2(p.sampleWidth,p.sampleHeight));
         if (keep && temporal && pc.temporalPhase==2u && p.hizValid!=0u)
             keep=!MeshletOccluded(bound,inst,p);
     }

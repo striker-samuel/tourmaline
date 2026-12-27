@@ -35,6 +35,8 @@ struct TaskMeshGpuParams {
     uint64_t prevTransforms = 0;
     uint32_t prevValid = 0;
     uint32_t prevSlots = 0;
+    // Main raster extent, independent of the Hi-Z pyramid and swapchain.
+    uint32_t sampleWidth = 0, sampleHeight = 0;
 };
 // Host packet for disjoint writes into the existing 256-byte scene range.
 struct TaskMeshGpuPrefix {
@@ -69,7 +71,9 @@ struct TaskMeshIndirectCommand {
     uint32_t groupCountZ;
 };
 static_assert(sizeof(TaskMeshGpuGroup) == 16);
-static_assert(sizeof(TaskMeshGpuParams) == 232);
+static_assert(sizeof(TaskMeshGpuParams) == 240);
+static_assert(offsetof(TaskMeshGpuParams, sampleWidth) == 232);
+static_assert(offsetof(TaskMeshGpuParams, sampleHeight) == 236);
 static_assert(offsetof(TaskMeshGpuParams, shading) == 80);
 static_assert(offsetof(TaskMeshGpuParams, workCount) == 96);
 static_assert(offsetof(TaskMeshGpuParams, hiz) == 144);

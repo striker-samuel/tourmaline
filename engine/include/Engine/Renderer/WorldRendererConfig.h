@@ -46,6 +46,14 @@ struct WorldRendererConfig {
     bool proceduralPlacement = true; // streamed world placement layers
     bool terrainDetail = true;       // surface scatter, water geometry and spray
 
+    // Only the single-sample editing profile opts in. Wireframe, MSAA
+    // and shared depth/history draws have different coverage requirements.
+    bool meshletSampleCull = false;
+
+    [[nodiscard]] bool TestMeshletSamples(bool wireframe) const {
+        return meshletSampleCull && !wireframe && !msaa && !forwardPlusPrepass && !motionVectors;
+    }
+
     static WorldRendererConfig All() {
         return WorldRendererConfig{};
     }
@@ -90,6 +98,7 @@ struct WorldRendererConfig {
         c.tonemap = tonemap;
         c.proceduralPlacement = showDetail && proceduralPlacement;
         c.terrainDetail = showDetail && terrainDetail;
+        c.meshletSampleCull = true;
         return c;
     }
 

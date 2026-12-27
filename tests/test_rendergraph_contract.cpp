@@ -456,6 +456,14 @@ int main() {
         Check((side & 255) == 255 && ((side >> 16) & 255) == 240 && (side >> 24) == 2,
               "contract.matcap-rotation-gain-clamp");
         const auto edit = attached.UnlitEditing(false);
+        auto multi = edit;
+        multi.msaa = true;
+        Check(edit.TestMeshletSamples(false) &&
+                  attached.UnlitEditing(true).TestMeshletSamples(false) &&
+                  !edit.TestMeshletSamples(true) && !multi.TestMeshletSamples(false) &&
+                  !attached.TestMeshletSamples(false) &&
+                  !tour::WorldRendererConfig::Minimal().TestMeshletSamples(false),
+              "contract.editor-sample-cull-single-sample-fill-only");
         Check(edit.terrain && edit.gfxFilter && edit.gfxMesh && edit.tonemap && !edit.ui &&
                   !edit.directionalShadows && !edit.spotShadows && !edit.forwardPlusCull &&
                   !edit.motionVectors && !edit.dof && !edit.volumetric && !edit.ssr &&

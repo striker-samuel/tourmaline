@@ -21763,6 +21763,10 @@ void WorldRenderer::RenderFrame(smvk::Framebuffer& fb) {
                                     inputs.totalGroups = m_gpuSceneTaskTotalGroups;
                                 }
                                 inputs.debugMode = paletteMode;
+                                if (m_passes.TestMeshletSamples(m_wireframe)) {
+                                    inputs.sampleWidth = renderExtent.width;
+                                    inputs.sampleHeight = renderExtent.height;
+                                }
                                 // One-shot: confirm the flat-debug mode is
                                 // actually reaching the task/mesh params (the
                                 // F3 "no random colors" diagnosis).

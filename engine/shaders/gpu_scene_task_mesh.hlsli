@@ -126,6 +126,8 @@ struct GsTaskMeshParams {
     GPU_PTR_READ(GsPrevTransforms) prevTransforms;
     uint prevValid; // 1 = previous history is usable
     uint prevSlots; // previous snapshot's instance count
+    uint sampleWidth;  // 232, single-sample fill target, zero disables
+    uint sampleHeight; // 236
 };
 struct GsTaskMeshPush {
     // Task/mesh has no per-draw model matrix. Bytes 0..64 carry direct

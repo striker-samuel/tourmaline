@@ -92,6 +92,8 @@ struct TaskMeshInputs {
     uint64_t prevTransforms = 0;
     uint32_t prevValid = 0;
     uint32_t prevSlots = 0;
+    // Main raster extent, independent of the Hi-Z pyramid and swapchain.
+    uint32_t sampleWidth = 0, sampleHeight = 0;
 };
 // The task path clears four masks per thread. Indexed clears one hash state.
 struct TaskMeshHistoryClearPush {
@@ -384,7 +386,9 @@ class TaskMeshRuntime {
                             in.prevView,
                             in.prevTransforms,
                             in.prevValid,
-                            in.prevSlots};
+                            in.prevSlots,
+                            in.sampleWidth,
+                            in.sampleHeight};
         ctx.UploadDataToBuffer(
             f.params,
             &p,
