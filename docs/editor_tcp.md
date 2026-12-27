@@ -13,6 +13,10 @@ Use the port in the flushed stderr line
 the OS for an available port. A decimal port from 1 to 65535 requests that
 exact port. A conflict fails startup.
 
+One editor hosts a single listener. Only one client at a time can own
+the live UI. Background clients use the same port. Locks and event
+cursors are local to the editor session.
+
 For actions, pass `--editor-tcp-actions` as well. In PowerShell, generate
 a fresh 32-byte key in the parent and share it only with the intended
 Editor and client. From the repository root, set `$editor`, `$project`,
@@ -92,14 +96,23 @@ rechecks the project, asset path, selection and playback before publishing.
 It checks the original bytes again before replacing the file. Avoid
 simultaneous external writes during the final check and rename.
 
+### Recent project changes
+
+Use **Assets → Changes** to inspect the last 128 events from this project
+session, newest first. Select a row to open the current asset by GUID.
+The list records notifications and does not store earlier file contents.
+An open animation keeps its timeline and draft after an external save.
+Use **Reload** in its inspector when ready to replace the local view.
+
 The editor keeps identity and file metadata in the existing project
-database. Clip cue and state graph saves publish GUIDs to a 128-event
-in-memory list. The project watcher also reports settled disk changes to
-registered graphs and standalone clips with sidecars. It skips generated
+database. Clip creation, cue saves, state graph saves, new textures and
+fixture bakes publish GUIDs to this in-memory list. The project watcher
+also reports settled disk changes to registered graphs and standalone clips with sidecars. It skips generated
 animation siblings. Source is one of `editor`, `background` and `watcher`. A
 zero version means the change had no available source revision.
-The browser briefly rings the updated asset badge. It invalidates inactive
-previews while leaving the selected asset and any active draft alone. Advance C to `next` until `next=latest`.
+The browser briefly highlights the updated asset badge. It invalidates
+inactive previews and leaves the selected asset alone. Advance C to
+`next` until `next=latest`.
 `guid=none` means no event. If `reset=1`, refresh from the registry and
 resume from `latest`. Discard old cursors across project opens and editor
 restarts. Use a fresh registry query for moves or deletions.

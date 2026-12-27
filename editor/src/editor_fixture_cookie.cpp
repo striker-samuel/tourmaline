@@ -326,6 +326,8 @@ void EditorApp::FinishFixtureCookie() {
             Log("Cookie metadata: " + err);
         AdoptProjectAsset(tex.generic_string(), "texture");
     }
+    NotifyAssetChanged(
+        tex.generic_string(), AssetUpdates::Kind::Texture, AssetUpdates::Source::Editor, 0);
     if (saved == m_lightCookieBakes.end())
         m_lightCookieBakes.push_back(recipe);
     else

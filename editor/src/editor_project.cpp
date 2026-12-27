@@ -676,6 +676,8 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
                 "': " + merr);
     }
     AdoptProjectAsset(texPath.generic_string(), "texture");
+    NotifyAssetChanged(
+        texPath.generic_string(), AssetUpdates::Kind::Texture, AssetUpdates::Source::Editor, 0);
     m_assetsSel = texPath.generic_string();
     Log("Create texture: '" + texPath.filename().string() + "' from '" + src.filename().string() +
         "' (edit the import settings in the "

@@ -18,7 +18,7 @@ struct AssetChange {
 };
 class AssetUpdates {
   public:
-    enum class Kind { Animation, Graph, Asset };
+    enum class Kind { Animation, Graph, Texture, Asset };
     enum class Source { Editor, Background, Watcher };
     // Opaque revision of the complete animation or graph source, including comments.
     static uint64_t revision(std::string_view bytes) {
@@ -29,6 +29,12 @@ class AssetUpdates {
     }
     uint64_t cursor() const {
         return last;
+    }
+    size_t size() const {
+        return size_t(std::min<uint64_t>(last, changes.size()));
+    }
+    AssetChange newest(size_t index) const {
+        return after(index < size() ? last - 1 - index : last);
     }
     bool publish(std::string_view guid, Kind kind, Source source, uint64_t version = 0) {
         if (guid.size() != 32)
@@ -50,6 +56,7 @@ class AssetUpdates {
         std::copy(guid.begin(), guid.end(), event.guid.begin());
         event.kind = kind == Kind::Animation ? "animation"
                      : kind == Kind::Graph   ? "graph"
+                     : kind == Kind::Texture ? "texture"
                                              : "asset";
         event.version = version;
         event.source = source == Source::Background ? "background"

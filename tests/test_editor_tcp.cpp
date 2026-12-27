@@ -1295,6 +1295,8 @@ void workSessions() {
     assert(!updates.publish(guid, Kind::Animation, Source::Watcher, 8) && updates.cursor() == 129);
     assert(updates.publish(guid, Kind::Animation, Source::Watcher, 9) &&
            updates.publish(guid, Kind::Animation, Source::Watcher, 8) && updates.cursor() == 131);
+    assert(updates.size() == 128 && updates.newest(0).next == 131 &&
+           updates.newest(127).next == 4 && !updates.newest(128).guid[0]);
     assert(updates.after(128).next == 129 &&
            std::string_view(updates.after(128).source) == "background");
 }

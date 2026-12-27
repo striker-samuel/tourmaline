@@ -58,6 +58,69 @@
 #endif
 
 namespace editor {
+namespace {
+// Resolve visible rows by identity only while the popup is open. An old
+// notification follows a renamed asset and never replays an old document.
+std::string DrawAssetChanges(const AssetUpdates& updates, smvk::cache::AssetDatabase& db) {
+    std::string chosen;
+    const auto count = int(updates.size());
+    const auto line = ImGui::GetTextLineHeightWithSpacing();
+    ImGui::SetNextWindowSize({std::min(560.f, ImGui::GetMainViewport()->WorkSize.x * .9f), 0});
+    if (!ImGui::BeginPopup("##asset_changes"))
+        return {};
+    ImGui::SeparatorText("Recent project changes");
+    if (!count) {
+        ImGui::TextDisabled("No asset changes in this session.");
+    } else if (ImGui::BeginTable("##recent",
+                                 4,
+                                 ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                                     ImGuiTableFlags_SizingStretchProp |
+                                     ImGuiTableFlags_NoSavedSettings,
+                                 {0, line * float(std::min(count, 10) + 2)})) {
+        ImGui::TableSetupColumn("Event", ImGuiTableColumnFlags_WidthFixed, line * 3);
+        ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthFixed, line * 5);
+        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, line * 4);
+        ImGui::TableSetupColumn("Asset", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin(count);
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto event = updates.newest(size_t(i));
+                const auto id = std::to_string(event.next);
+                std::string path;
+                const bool known = db.PathForGuid(event.guid.data(), path) && !path.empty() &&
+                                   !HideAssetBrowserFile(path);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::BeginDisabled(!known);
+                if (ImGui::Selectable(id.c_str(), false, ImGuiSelectableFlags_SpanAllColumns))
+                    chosen = path;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Open latest saved asset\n%s\n%s", path.c_str(), event.guid.data());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(event.source);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(event.kind);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(known
+                                           ? std::filesystem::path(path).filename().string().c_str()
+                                           : "Unavailable");
+                ImGui::EndDisabled();
+            }
+        ImGui::EndTable();
+    }
+    // A scrolling table owns a child window. Selecting a row there does
+    // not dismiss the parent popup and would swallow the next editor click.
+    if (!chosen.empty())
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return chosen;
+}
+} // namespace
+
 void EditorApp::DrawAssetsPanel() {
     // Asset browser: a GRID directory explorer of the project folder
     // (Unity Project window style). Breadcrumb + Up; folders first;
@@ -291,6 +354,12 @@ void EditorApp::DrawAssetsPanel() {
                     Log("Could not save animation clip: " + error);
                 else {
                     AdoptProjectAsset(target.generic_string(), "anim");
+                    std::string bytes;
+                    NotifyAssetChanged(target.generic_string(),
+                                       AssetUpdates::Kind::Animation,
+                                       AssetUpdates::Source::Editor,
+                                       ReadCueSource(target, bytes) ? AssetUpdates::revision(bytes)
+                                                                    : 0);
                     navigateAssetDirectory(dir.generic_string());
                     m_assetSearch.Clear();
                     m_assetsMetaScanDir.clear();
@@ -394,6 +463,23 @@ void EditorApp::DrawAssetsPanel() {
                     " derived, " + std::to_string(stats.missing) + " missing.");
             else
                 Log("Asset rescan failed: " + rerr);
+        }
+        SameLineIfFits("Changes");
+        if (ImGui::Button("Changes"))
+            ImGui::OpenPopup("##asset_changes");
+        ImGui::SetItemTooltip(
+            "Show recent saves from the editor, background sessions and project watcher.");
+        auto chosen = DrawAssetChanges(m_assetChanges, m_assetDb);
+        if (!chosen.empty()) {
+            std::error_code error;
+            if (!InProjectDir(chosen) || !fs::is_regular_file(chosen, error))
+                Log("The changed asset is no longer available in this project.");
+            else if (OpenWorkspaceAsset(chosen)) {
+                m_assetsDir = fs::path(chosen).parent_path().generic_string();
+                m_assetSearch.Clear();
+                m_assetsExpandGltf.clear();
+            } else
+                Log("Could not open the updated asset. Check for unsaved work.");
         }
     }
     // Selection actions (Open = scene files only; paks run in the App).
