@@ -186,7 +186,8 @@ class EditorClientTests(unittest.TestCase):
                     view, render+"1", hit, "view=lit hits=" + ",".join(["mesh:13"] * 9),
                     f"node=13 guid={guid} name=Forest%20Tree",
                     f"guid={guid} kind=model name=Tree%20A", end, render+"10", view)]
-            result = editor_tcp.inspect_view(client, 8, 0, .99, .1)
+            result = editor_tcp.inspect_view(client, 8, 0, .99, .1, scatter=True)
+            self.assertNotIn("scatter", result)
             self.assertEqual(result["consistent"], hit == end)
             self.assertEqual(result["rect"], (0, .94, .05, 1))
             self.assertEqual(result["node"]["name"], "Forest Tree")
@@ -217,6 +218,23 @@ class EditorClientTests(unittest.TestCase):
         self.assertEqual(list(report["neighbors"]), ["mesh:9", "bounds:3"])
         self.assertEqual(list(report["references"]), [guid])
         client.request.assert_any_call("v2 terrain 8 4.0 6.0")
+
+    def test_inspect_scatter_checks_repeated_sample(self):
+        view = "view=unlit viewport=200x100"
+        render = "view=unlit profile=editing scale=0.75 terrain=albedo frame="
+        hit = "hit=terrain point=-415,980,-8801 distance=1"
+        mask = "tile=-4,-69 preview=outside mask=0.625"
+        for end in (mask, mask.replace("0.625", "0")):
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit, "view=unlit hits=" + ",".join(["terrain"] * 9),
+                    "mix=none rows=7", mask, end, hit, render+"10", view)]
+            report = editor_tcp.inspect_view(client, 8, .5, .5, scatter=True)
+            self.assertEqual(report["consistent"], mask == end)
+            self.assertEqual(report["scatter"]["mask"], "0.625")
+            self.assertNotIn("accepted", report["scatter"])
+            client.request.assert_any_call("v2 scatter 8 -415.0 -8801.0")
 
     def test_no_retry_after_disconnect(self):
         with patch("socket.create_connection") as connect:

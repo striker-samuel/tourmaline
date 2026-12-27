@@ -328,6 +328,18 @@ def verify(client, token, counts, contacts, args):
                 y = ui_value if tool == "sculpt" else expect(f"terrain {scene} {u} {v}")["height"]
                 error = reproject(f"{u} {y} {v}", (.3, .51), settings["view"], extent)
                 print("Projected contact", tool, round(error, 4), "px", flush=True)
+                if tool == "scatter":
+                    prior_state = expect("state")
+                    report = inspect_view(client, scene, .3, .51, scatter=True, pixels=True)
+                    assert report["consistent"] and expect("state") == prior_state, report
+                    # A mesh can occlude a terrain-only brush hit.
+                    if report["ray"]["hit"] == "terrain":
+                        px, _, pz = report["ray"]["point"].split(",")
+                        sample = expect(f"scatter {scene} {px} {pz}")
+                        assert dict(report["scatter"], scene=str(scene)) == sample
+                        print("Inspected scatter", report["scatter"], flush=True)
+                    else:
+                        assert "scatter" not in report
                 after_rgb = check_pixels(expect, args.check_pixels, scene, tool, "after")
                 if tool != "scatter":
                     assert after_rgb != before_rgb, f"choose a view showing the {tool} stroke"
@@ -616,7 +628,8 @@ def verify(client, token, counts, contacts, args):
                 last = f"scatter {scene} {points[-1][0]} {points[-1][1]}"
                 end = expect(last, preview="ready")
                 assert float(end["mask"]) > .5, end
-                expect(first, preview="outside")
+                outside = expect(first, preview="outside")
+                assert float(outside["mask"]) > .5 and "accepted" not in outside, outside
                 assert expect(last) == end
                 expect(f"undo {scene} scatter", stamps=0)
                 expect(last, preview="empty")

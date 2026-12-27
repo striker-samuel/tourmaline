@@ -361,6 +361,74 @@ void EditorApp::DrawPreviewSettings() {
     ImGui::PopItemWidth();
 }
 
+static void DrawScatterMap(const tour::worldmap::Canvas& canvas,
+                           const tour::worldmap::Bounds& bounds,
+                           placement::PreviewCache& preview) {
+    namespace wm = tour::worldmap;
+    if (!preview.ok)
+        return;
+    auto* draw = canvas.dl;
+    const auto view = canvas.visible();
+    draw->PushClipRect(canvas.project(bounds.lo), canvas.project(bounds.hi), true);
+    float fraction = 1.f;
+    if (preview.useScatterCells) {
+        const auto& mask = preview.scatter.overview(view.lo, view.hi);
+        const auto grid = [&](glm::vec2 p) {
+            return glm::clamp((p - mask.origin) / mask.spacing, 0.f, float(mask.width - 1));
+        };
+        const glm::ivec2 lo(grid(view.lo)), hi(glm::ceil(grid(view.hi)));
+        auto tint = [](float weight) { return IM_COL32(255, 175, 48, int(160 * weight + .5f)); };
+        for (int z = lo.y; z < hi.y; ++z) {
+            for (int x = lo.x; x < hi.x; ++x) {
+                const auto* a = mask.weights.data() + z * mask.width + x;
+                const auto* b = a + mask.width;
+                if (a[0] + a[1] + b[0] + b[1] == 0.f)
+                    continue;
+                const auto at = mask.origin + glm::vec2(x, z) * mask.spacing;
+                draw->AddRectFilledMultiColor(canvas.project(at),
+                                              canvas.project(at + mask.spacing),
+                                              tint(a[0]),
+                                              tint(a[1]),
+                                              tint(b[1]),
+                                              tint(b[0]));
+            }
+        }
+        // Keep roughly four pixels between dots at full density. The stable
+        // subset survives panning and never changes placement or tile counts.
+        const float side = placement::SceneScatterPreview::CellSize * canvas.state.view.scale;
+        fraction = std::min(1.f, side * side / (16.f * preview.scatter.candidatesPerCell()));
+    }
+    for (const auto& instance : preview.accepted) {
+        const auto at = wm::xz(instance.p);
+        if (view.contains(at) &&
+            (fraction == 1.f ||
+             tour::Random01(instance.id, tour::RandomChannel::Rotation) < fraction))
+            draw->AddCircleFilled(canvas.project(at), 1.45f, IM_COL32(255, 238, 166, 218), 6);
+    }
+    draw->PopClipRect();
+    if (!preview.useScatterCells || canvas.size.y < 160)
+        return;
+    const auto start = canvas.pos + glm::vec2(7, canvas.size.y - 53 - ImGui::GetFontSize());
+    const auto legend = [&](glm::vec2 at, const char* text, bool density) {
+        const auto size = wm::xy(ImGui::CalcTextSize(text)) + glm::vec2(25, 6);
+        if (at.x + size.x > canvas.pos.x + canvas.size.x - 7)
+            return size.x;
+        draw->AddRectFilled(wm::pixel(at), wm::pixel(at + size), wm::ink, 3);
+        const auto center = at + glm::vec2(10, .5f * size.y);
+        if (density)
+            draw->AddRectFilled(
+                wm::pixel(center - 4.f), wm::pixel(center + 4.f), IM_COL32(255, 175, 48, 230), 1);
+        else
+            draw->AddCircleFilled(wm::pixel(center), 2.5f, IM_COL32(255, 238, 166, 255), 8);
+        draw->AddText(wm::pixel(at + glm::vec2(19, 3)), wm::paper, text);
+        return size.x;
+    };
+    const float width = legend(start, "Density", true);
+    legend(start + glm::vec2(width + 4, 0),
+           fraction < 1.f ? "Nearby placements (sample)" : "Nearby placements",
+           false);
+}
+
 // Editor world-map top view: world X is right, +Z is down. The base grid
 // uses the viewport grid at close range and metric divisions at world scale.
 void EditorApp::DrawWorldMapPanel() {
@@ -619,6 +687,89 @@ void EditorApp::DrawWorldMapPanel() {
                 draw->AddRect(canvas.project(a), canvas.project(b), IM_COL32(240, 203, 113, 196));
             }
     }
+    const auto cursor = canvas.cursor;
+    const auto ground = height(cursor);
+    const auto& pen = m_input.pen();
+    const bool penOnMap = pen.inProximity && (ImGui::GetIO().MouseSource == ImGuiMouseSource_Pen ||
+                                              (pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
+                                               pen.x < canvas.pos.x + canvas.size.x &&
+                                               pen.y < canvas.pos.y + canvas.size.y));
+    const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
+    const auto [mapStrengthScale, mapRadiusScale] =
+        penSettings.scales(penOnMap ? pen.pressure() : 1.f);
+    const float radius = scatter ? BrushRadius(mapRadiusScale)
+                         : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
+                                 : m_paintRadius * mapRadiusScale;
+    const bool validDomain = !scatter || BrushOnLandscape();
+    // Sculpt samples describe the input heightfield. Scatter dots and the
+    // inspector describe the result of this frame's dab, including mouse-up.
+    auto drawTip = [&] {
+        if (canvas.hovered && paint && ground && validDomain) {
+            const auto at = wm::pixel(canvas.mouse);
+            const auto last =
+                m_mapPainting ? (scatter ? m_scatterPaintLast : m_paintLast) : glm::vec2(-1e9f);
+            const auto guide = brush::CursorTip(
+                scatter ? m_scatterTip : m_terrainTip, cursor, last, m_brushDirection);
+            MapTipOutline(
+                canvas, guide, radius, !scatter && m_paintOp == 4, scatter ? wm::mint : wm::gold);
+            if (field && !scatter && m_showSculptSamples) {
+                brush::DrawSamples(*draw,
+                                   *field,
+                                   {{cursor.x, *ground, cursor.y},
+                                    radius,
+                                    m_paintStrength * mapStrengthScale,
+                                    m_paintOp,
+                                    penOnMap && pen.eraser,
+                                    m_landscape.flatten,
+                                    guide},
+                                   last,
+                                   [&](glm::vec3 p) -> std::optional<ImVec2> {
+                                       return canvas.project(wm::xz(p));
+                                   });
+            }
+            draw->AddCircle(at, radius * m_map.view.scale, wm::ink, 64, 3.f);
+            draw->AddCircle(
+                at, radius * m_map.view.scale, scatter ? wm::mint : wm::paper, 64, 1.5f);
+        }
+    };
+    if (!scatter)
+        drawTip();
+    const bool released = m_mapPainting && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated();
+    const bool captured = m_mapPainting && MapDragCaptured(canvas, released);
+    const bool start = !m_mapPainting && ground && canvas.painting && ImGui::IsMouseClicked(0);
+    if (paint && validDomain && !m_brushPressed && (start || captured)) {
+        if (auto* sample = brush_trace::current) {
+            sample->tool = scatter ? "map-scatter" : "map-sculpt";
+            sample->action = released ? "release" : m_mapPainting ? "drag" : "press";
+        }
+        const bool continuing = m_mapPainting;
+        if (!continuing)
+            BeginBrush(scatter ? Tool::Scatter : Tool::Sculpt, group);
+        m_mapPainting = true;
+        brush_trace::Span dab(&brush_trace::Sample::dab);
+        MapStroke(
+            canvas,
+            bounds,
+            continuing,
+            {penOnMap ? pen.pressure() : 1.f, penOnMap && pen.eraser},
+            [&](glm::vec2 at, tour::ui::PenSample sample) {
+                const auto y = at == cursor ? ground : height(at);
+                const auto scales = penSettings.scales(sample.pressure);
+                if (y)
+                    m_interaction->apply(
+                        *this, {{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});
+            },
+            [&] { m_interaction->gap(*this); });
+    } else if (m_mapPainting) {
+        m_interaction->gap(*this);
+    }
+    if (!ImGui::IsMouseDown(0) || !paint)
+        FinishMapStroke();
+    if (paint && scatter && validDomain) {
+        if (m_placement.preview.dirty)
+            RefreshPlacementPreview();
+        DrawScatterMap(canvas, bounds, m_placement.preview);
+    }
     uint32_t hit = UINT32_MAX;
     if (scene) {
         hit = wm::zones(canvas, *scene, visible).pointed;
@@ -658,8 +809,6 @@ void EditorApp::DrawWorldMapPanel() {
                            wm::gold);
         }
     }
-    const auto cursor = canvas.cursor;
-    const auto ground = height(cursor);
     if (canvas.click) {
         if (hit != UINT32_MAX)
             SetSelection(hit);
@@ -670,53 +819,8 @@ void EditorApp::DrawWorldMapPanel() {
         draw->AddCircle(canvas.project(wm::xz(camera.target)), 5, wm::mint, 16, 1.5f);
     canvas.camera(eye, forward);
 
-    const auto& pen = m_input.pen();
-    const bool penOnMap = pen.inProximity && (ImGui::GetIO().MouseSource == ImGuiMouseSource_Pen ||
-                                              (pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
-                                               pen.x < canvas.pos.x + canvas.size.x &&
-                                               pen.y < canvas.pos.y + canvas.size.y));
-    const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
-    const auto [mapStrengthScale, mapRadiusScale] =
-        penSettings.scales(penOnMap ? pen.pressure() : 1.f);
-    const float radius = scatter ? BrushRadius(mapRadiusScale)
-                         : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
-                                 : m_paintRadius * mapRadiusScale;
-    const bool validDomain = !scatter || BrushOnLandscape();
-    if (paint && scatter && validDomain) {
-        if (m_placement.preview.dirty)
-            RefreshPlacementPreview();
-        const auto view = canvas.visible();
-        for (const auto& instance : m_placement.preview.accepted) {
-            const auto at = wm::xz(instance.p);
-            if (view.contains(at))
-                draw->AddCircleFilled(canvas.project(at), 1.8f, wm::gold, 6);
-        }
-    }
-    if (canvas.hovered && paint && ground && validDomain) {
-        const auto at = wm::pixel(canvas.mouse);
-        const auto last =
-            m_mapPainting ? (scatter ? m_scatterPaintLast : m_paintLast) : glm::vec2(-1e9f);
-        const auto guide =
-            brush::CursorTip(scatter ? m_scatterTip : m_terrainTip, cursor, last, m_brushDirection);
-        MapTipOutline(
-            canvas, guide, radius, !scatter && m_paintOp == 4, scatter ? wm::mint : wm::gold);
-        if (field && !scatter && m_showSculptSamples) {
-            brush::DrawSamples(
-                *draw,
-                *field,
-                {{cursor.x, *ground, cursor.y},
-                 radius,
-                 m_paintStrength * mapStrengthScale,
-                 m_paintOp,
-                 penOnMap && pen.eraser,
-                 m_landscape.flatten,
-                 guide},
-                last,
-                [&](glm::vec3 p) -> std::optional<ImVec2> { return canvas.project(wm::xz(p)); });
-        }
-        draw->AddCircle(at, radius * m_map.view.scale, wm::ink, 64, 3.f);
-        draw->AddCircle(at, radius * m_map.view.scale, scatter ? wm::mint : wm::paper, 64, 1.5f);
-    }
+    if (scatter)
+        drawTip();
     char info[80]{};
     if (paint && !validDomain)
         std::snprintf(info, sizeof(info), "Bind the scatter graph to the scene terrain to paint.");
@@ -727,38 +831,7 @@ void EditorApp::DrawWorldMapPanel() {
         std::snprintf(info, sizeof(info), "Locked scene camera");
     else if (interval > 0)
         std::snprintf(info, sizeof(info), "Contours %g m", interval);
-    const bool released = m_mapPainting && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated();
-    const bool captured = m_mapPainting && MapDragCaptured(canvas, released);
-    const bool start = !m_mapPainting && ground && canvas.painting && ImGui::IsMouseClicked(0);
     canvas.finish(eye, height, info);
-    if (paint && validDomain && !m_brushPressed && (start || captured)) {
-        if (auto* sample = brush_trace::current) {
-            sample->tool = scatter ? "map-scatter" : "map-sculpt";
-            sample->action = released ? "release" : m_mapPainting ? "drag" : "press";
-        }
-        const bool continuing = m_mapPainting;
-        if (!continuing)
-            BeginBrush(scatter ? Tool::Scatter : Tool::Sculpt, group);
-        m_mapPainting = true;
-        brush_trace::Span dab(&brush_trace::Sample::dab);
-        MapStroke(
-            canvas,
-            bounds,
-            continuing,
-            {penOnMap ? pen.pressure() : 1.f, penOnMap && pen.eraser},
-            [&](glm::vec2 at, tour::ui::PenSample sample) {
-                const auto y = at == cursor ? ground : height(at);
-                const auto scales = penSettings.scales(sample.pressure);
-                if (y)
-                    m_interaction->apply(
-                        *this, {{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});
-            },
-            [&] { m_interaction->gap(*this); });
-    } else if (m_mapPainting) {
-        m_interaction->gap(*this);
-    }
-    if (!ImGui::IsMouseDown(0) || !paint)
-        FinishMapStroke();
 }
 
 // ---- the live-view image lane (the offscreen scene RT) ----------

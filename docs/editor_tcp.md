@@ -419,7 +419,16 @@ same rectangle, clipped at screen edges. The ray always uses the supplied
 coordinates. Add `--neighbors` to resolve the other distinct mesh and
 bounds hits in the grid. The report lists them under `neighbors` and
 groups their enclosing assets by GUID under `references`. Each shared
-reference is queried once. Omit `--pixels` for CPU queries only. Picking leaves selection,
+reference is queried once.
+
+With the Scatter tool active, add `--scatter` to include the density
+mask and available placement counts at the center terrain hit. For example,
+`python tools/editor_tcp.py 49321 inspect 3 .3 .51 --scatter --pixels`
+also samples the displayed color around that hit. A miss or an intervening
+mesh leaves out `scatter`. The client reads the mask and counts again
+before returning, and marks the report inconsistent if they change.
+
+Omit `--pixels` for CPU queries only. Picking leaves selection,
 camera and tools unchanged.
 
 Keep the camera still. The report spans several frames. Check
@@ -576,7 +585,14 @@ results, which can differ from the live game's streamed instances.
   still have a resident tile.
 * `preview=empty` means no stamps overlap the tile.
 * `preview=outside` means painted but outside the nearest 16 preview tiles.
-  The reply omits measurements. The query leaves preview focus unchanged.
+  The reply includes the same bilinear mask value as a resident tile.
+  Only the four texels around the query point are reconstructed. The
+  query leaves preview focus unchanged and omits the placement counts.
+
+On the World Map, amber shading shows an overview of the authored
+density. Fine strokes can fall between samples at wide zoom. Dots show
+nearby placements, sampled by stable ID when zoomed out. Hover or use
+the TCP query to get the full-resolution mask and available tile counts.
 
 The last stamp sets the preview center during a stroke and after release.
 Moving the camera target into a different 128 m tile resumes camera tracking.

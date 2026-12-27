@@ -442,8 +442,8 @@ void queries() {
     assert(format(r).size() <= maxReply);
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
-    r.data = ScatterInfo{-1, 0, 0, 0, 0, true};
-    assert(format(r).ends_with(" tile=-1,0 preview=outside\n"));
+    r.data = ScatterInfo{-1, 0, .375f, 0, 0, true};
+    assert(format(r).ends_with(" tile=-1,0 preview=outside mask=0.375\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, false};
     assert(format(r).ends_with(" tile=-1,0 preview=empty mask=0 accepted=0 candidates=0\n"));
     r.data = PacingInfo{1, 0, 90, false, true};

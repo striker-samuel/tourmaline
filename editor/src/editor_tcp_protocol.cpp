@@ -543,7 +543,7 @@ std::string format(const Result& r) {
     if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
         auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
         if (s->outsidePreview)
-            return line + " preview=outside\n";
+            return line + " preview=outside mask=" + decimal(s->weight) + "\n";
         return line + (s->candidates ? " preview=ready" : " preview=empty") +
                " mask=" + decimal(s->weight) + " accepted=" + std::to_string(s->accepted) +
                " candidates=" + std::to_string(s->candidates) + "\n";

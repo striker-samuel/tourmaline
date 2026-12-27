@@ -734,15 +734,39 @@ void TestSceneScatter() {
     layer.config.candidatesPerTile = 128;
     Check(update() && preview.limited && preview.cells.size() == SceneScatterPreview::MaxCells,
           "pe.scene.bounded-cache");
+    PaintStamp eraser{-58.1f, -65.2f, 19, .25f, true};
+    stamps.push_back(eraser);
+    Check(update(), "pe.scene.map-erase-before-eviction");
+    std::vector<std::pair<glm::vec2, float>> readings;
+    for (float dx : {-7.8f, .3f, 10.1f}) {
+        for (float dz : {-3.6f, .2f, 8.3f}) {
+            const glm::vec2 p(-64 + dx, -64 + dz);
+            readings.emplace_back(p, preview.sample(p).weight);
+        }
+    }
+    const auto overview = [&]() -> const auto& {
+        return preview.overview({-2048, -128}, {2048, 128});
+    };
+    Check(overview().Sample(0, -64, -64) > .7f && overview().Sample(0, -64, -64) < .99f &&
+              overview().Sample(0, 1856, 64) > .99f,
+          "pe.scene.map-spans-preview-limit");
     Check(update({1840, 64}) && preview.cells.contains({14, 0}) &&
               !preview.cells.contains({-1, -1}),
           "pe.scene.move-preview-interest");
     Check(preview.sample({-64, -64}).outsidePreview &&
               !preview.sample({-1280, -1400}).outsidePreview,
           "pe.scene.inspect-evicted-distinct-from-empty");
+    bool exact = true;
+    for (const auto& [p, weight] : readings) {
+        const auto evicted = preview.sample(p);
+        exact &= weight > 0 && evicted.weight == weight && evicted.outsidePreview &&
+                 !evicted.candidates && !evicted.accepted;
+    }
+    Check(exact && !preview.cells.contains({-1, -1}), "pe.scene.inspect-evicted-exact-mask");
     stamps = {{2048, 2048, 32, 1}};
     Check(update({2048, 2048}) && preview.sample({2048, 2048}).weight > .99f,
           "pe.scene.inspect-closed-upper-edge");
+    Check(overview().Sample(0, -64, -64) == 0.f, "pe.scene.map-clears-replaced-strokes");
 
     // Paint one cell per refresh, then generate the same 16 cells at
     // once. The spacing filter, graph trace and rejection cap all depend

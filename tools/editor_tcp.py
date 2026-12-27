@@ -66,7 +66,7 @@ def asset_search(scene, cursor, term):
     return f"v2 asset {scene} {cursor} {label}"
 
 
-def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False):
+def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False):
     """Collect live queries on one connection. This is a multi-frame report."""
     if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
         raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
@@ -107,6 +107,8 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False):
     if hit == "terrain":
         x, _, z = map(float, ray["point"].split(","))
         surface = report["terrain"] = query("terrain", x, z)
+        if scatter:
+            report["scatter"] = query("scatter", x, z)
         report["ecotopes"] = []
         if surface["mix"] != "none":
             for entry in surface["mix"].split(","):
@@ -126,11 +128,13 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False):
         report["pixels"] = query("pixels", *rect)
     # Detect a new view or moving target between queries. Keep the two
     # frame numbers visible even when the sampled settings agree.
+    same_scatter = "scatter" not in report or query("scatter", x, z) == report["scatter"]
     last_ray = query("ray", u, v)
     last = query("render")
     report["end_frame"] = last["frame"]
     report["consistent"] = (
-        query("view") == view and last_ray == ray and region["view"] == render["view"] == view["view"]
+        query("view") == view and last_ray == ray and same_scatter
+        and region["view"] == render["view"] == view["view"]
         and all(last.get(k) == val for k, val in render.items() if k != "frame")
         and (not pixels or all(report["pixels"][k] == render[k]
                                for k in ("view", "profile", "terrain", "scale"))))
@@ -209,6 +213,8 @@ def main():
             cmd.add_argument("v", type=float)
             cmd.add_argument("--span", type=float, default=.05, help="region size in normalized UV")
             cmd.add_argument("--neighbors", action="store_true", help="resolve other mesh hits in the grid")
+            cmd.add_argument("--scatter", action="store_true",
+                             help="include the active Scatter preview at a terrain hit")
             cmd.add_argument("--pixels", action="store_true", help="also read back RGB from this crop")
         elif name == "asset":
             cmd.add_argument("term", help="literal term or * for all")
@@ -334,7 +340,7 @@ def main():
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
-                                          args.pixels, args.neighbors)
+                                          args.pixels, args.neighbors, args.scatter)
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]

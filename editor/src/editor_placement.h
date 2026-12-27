@@ -310,6 +310,10 @@ struct SceneScatterPreview {
         void label(char* out, size_t capacity) const;
     };
     Sample sample(glm::vec2 p) const;
+    uint32_t candidatesPerCell() const {
+        return previousCount;
+    }
+    const tour::EcotopeMaskData& overview(glm::vec2 lo, glm::vec2 hi);
     std::map<Key, Cell> cells;
     // Keep the brush endpoint visible after release even when a 2D
     // stroke ends far from the viewport. This is transient view state.
@@ -333,6 +337,7 @@ struct SceneScatterPreview {
 
   private:
     // Keep references by index, never pointers into the growing live stroke.
+    ScatterMask mapPaint;
     std::vector<PaintStamp> indexed;
     std::map<Key, std::vector<size_t>> bins;
     glm::vec2 indexedOrigin{};

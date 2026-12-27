@@ -21,18 +21,67 @@
 #include <utility>
 
 namespace editor::placement {
+namespace {
+constexpr int kMaskSide = 256;
+constexpr float kMaskIntervals = kMaskSide - 1;
+// Rasterize either a full cell or the four texels of a single bilinear
+// query. Keep coordinates in the original tile to preserve exact weights.
+void applyStamp(const PaintStamp& stamp,
+                glm::vec2 origin,
+                glm::vec2 spacing,
+                float* data,
+                glm::ivec2 first,
+                int side) {
+    const float cx = (stamp.x - origin.x) / spacing.x;
+    const float cz = (stamp.z - origin.y) / spacing.y;
+    const float rx = stamp.radius / spacing.x;
+    const float rz = stamp.radius / spacing.y;
+    // A zoomed map may include stamps far outside its visible grid.
+    // Reject those before converting to integer coordinates.
+    if (!(stamp.radius > 0 && std::isfinite(stamp.radius) && cx + rx >= first.x - 1 &&
+          cz + rz >= first.y - 1 && cx - rx <= first.x + side && cz - rz <= first.y + side))
+        return;
+    const tour::brush::TipSampler sampler(stamp.tip);
+    const int x0 = std::max(first.x, int(std::floor(cx - rx)));
+    const int x1 = std::min(first.x + side - 1, int(std::ceil(cx + rx)));
+    const int z0 = std::max(first.y, int(std::floor(cz - rz)));
+    const int z1 = std::min(first.y + side - 1, int(std::ceil(cz + rz)));
+    // A smooth round tip only needs radial falloff. Keep the same
+    // float operations and clamp after every dab, including erasers.
+    const bool round = !stamp.tip.patterned();
+    const float signedOpacity = stamp.erase ? -stamp.opacity : stamp.opacity;
+    for (int z = z0; z <= z1; ++z) {
+        float* row = data + (z - first.y) * side;
+        const float dz = (float(z) - cz) * spacing.y;
+        for (int x = x0; x <= x1; ++x) {
+            if (row[x - first.x] == (stamp.erase ? 0.f : 1.f))
+                continue;
+            const float dx = (float(x) - cx) * spacing.x;
+            const float dist = std::sqrt(dx * dx + dz * dz) / stamp.radius;
+            const float force = round ? tour::brush::TipSampler::smooth(1.f - dist)
+                                      : sampler.influence(dist,
+                                                          dx / stamp.radius,
+                                                          dz / stamp.radius,
+                                                          origin.x + x * spacing.x,
+                                                          origin.y + z * spacing.y);
+            row[x - first.x] = std::clamp(row[x - first.x] + signedOpacity * force, 0.f, 1.f);
+        }
+    }
+}
+} // namespace
+
 // Only replay new dabs while the world-to-mask transform and the existing
 // prefix are identical. Equal lengths alone are not proof after undo, graph
 // switching or tip changes. Preserve sequential clamping for erase strokes.
 size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
                            glm::vec2 origin,
                            glm::vec2 extent) {
-    const glm::vec2 spacing(extent.x > 0 ? extent.x / 255.f : 1.f / 255.f,
-                            extent.y > 0 ? extent.y / 255.f : 1.f / 255.f);
+    const auto spacing =
+        glm::vec2(extent.x > 0 ? extent.x : 1.f, extent.y > 0 ? extent.y : 1.f) / kMaskIntervals;
     if (mask.origin != origin || mask.spacing != spacing || !mask.valid() ||
         applied.size() > stamps.size() ||
         !std::equal(applied.begin(), applied.end(), stamps.begin())) {
-        mask.width = mask.height = 256;
+        mask.width = mask.height = kMaskSide;
         mask.channels = 1;
         mask.origin = origin;
         mask.spacing = spacing;
@@ -40,39 +89,8 @@ size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
         applied.clear();
     }
     const size_t start = applied.size();
-    for (size_t i = start; i < stamps.size(); ++i) {
-        const auto& stamp = stamps[i];
-        const tour::brush::TipSampler sampler(stamp.tip);
-        const float cx = (stamp.x - origin.x) / mask.spacing.x;
-        const float cz = (stamp.z - origin.y) / mask.spacing.y;
-        const float rx = stamp.radius / mask.spacing.x;
-        const float rz = stamp.radius / mask.spacing.y;
-        const int x0 = std::max(0, int(std::floor(cx - rx)));
-        const int x1 = std::min(255, int(std::ceil(cx + rx)));
-        const int z0 = std::max(0, int(std::floor(cz - rz)));
-        const int z1 = std::min(255, int(std::ceil(cz + rz)));
-        // A smooth round tip only needs radial falloff. Keep the same
-        // float operations and clamp after every dab, including erasers.
-        const bool round = !stamp.tip.patterned();
-        const float signedOpacity = stamp.erase ? -stamp.opacity : stamp.opacity;
-        for (int z = z0; z <= z1; ++z) {
-            float* row = mask.weights.data() + size_t(z) * mask.width;
-            const float dz = (float(z) - cz) * mask.spacing.y;
-            for (int x = x0; x <= x1; ++x) {
-                if (row[x] == (stamp.erase ? 0.f : 1.f))
-                    continue;
-                const float dx = (float(x) - cx) * mask.spacing.x;
-                const float dist = std::sqrt(dx * dx + dz * dz) / stamp.radius;
-                const float force = round ? tour::brush::TipSampler::smooth(1.f - dist)
-                                          : sampler.influence(dist,
-                                                              dx / stamp.radius,
-                                                              dz / stamp.radius,
-                                                              origin.x + x * mask.spacing.x,
-                                                              origin.y + z * mask.spacing.y);
-                row[x] = std::clamp(row[x] + signedOpacity * force, 0.f, 1.f);
-            }
-        }
-    }
+    for (size_t i = start; i < stamps.size(); ++i)
+        applyStamp(stamps[i], origin, spacing, mask.weights.data(), {}, kMaskSide);
     applied.insert(applied.end(), stamps.begin() + start, stamps.end());
     return stamps.size() - start;
 }
@@ -85,6 +103,23 @@ namespace dg = editor::dg;
 
 } // namespace
 
+const tour::EcotopeMaskData& SceneScatterPreview::overview(glm::vec2 lo, glm::vec2 hi) {
+    // A display-only mask for the whole map viewport. Snap to a world
+    // lattice with a gutter so small pans can reuse the same projection.
+    // Cap replay work on zooming into thousands of overlapping strokes.
+    const auto size = hi - lo;
+    float area = 0;
+    for (const auto& stamp : indexed)
+        if (stamp.radius > 0 && stamp.radius <= 256)
+            area += stamp.radius * stamp.radius;
+    const auto pitch = std::max({.5f, size.x / 224, size.y / 224, std::sqrt(area) / 1024});
+    const float step = std::exp2(std::ceil(std::log2(pitch)));
+    const float quantum = 16 * step;
+    const auto origin = glm::floor(lo / quantum) * quantum;
+    mapPaint.update(indexed, origin, glm::vec2(kMaskIntervals * step));
+    return mapPaint.mask;
+}
+
 SceneScatterPreview::Sample SceneScatterPreview::sample(glm::vec2 p) const {
     // At a closed upper world edge, take the last cell with nonzero area.
     const auto hi = indexedOrigin + indexedSize;
@@ -92,15 +127,38 @@ SceneScatterPreview::Sample SceneScatterPreview::sample(glm::vec2 p) const {
         p,
         glm::vec2(std::nextafter(hi.x, indexedOrigin.x), std::nextafter(hi.y, indexedOrigin.y))));
     const auto it = cells.find(tile);
-    if (it == cells.end())
-        return {tile, 0, 0, 0, bins.contains(tile)};
-    const auto& cell = it->second;
-    return {tile, cell.paint.mask.Sample(0, p.x, p.y), cell.accepted, previousCount};
+    if (it != cells.end()) {
+        const auto& cell = it->second;
+        return {tile, cell.paint.mask.Sample(0, p.x, p.y), cell.accepted, previousCount};
+    }
+    const auto bin = bins.find(tile);
+    if (bin == bins.end())
+        return {tile};
+
+    // Query a nonresident painted tile without evicting any placements.
+    // Match EcotopeMaskData::SampleTexel, including closed world edges.
+    const auto base = glm::vec2(tile.first, tile.second) * CellSize;
+    const auto lo = glm::max(base, indexedOrigin);
+    const auto spacing = (glm::min(base + CellSize, hi) - lo) / kMaskIntervals;
+    const auto grid = glm::clamp((p - lo) / spacing, 0.f, float(kMaskSide) - 1.001f);
+    const glm::ivec2 first(grid);
+    float taps[4]{};
+    for (size_t i : bin->second)
+        applyStamp(indexed[i], lo, spacing, taps, first, 2);
+    const float x = grid.x - first.x, z = grid.y - first.y;
+    const float mask = taps[0] * (1 - x) * (1 - z) + taps[1] * x * (1 - z) + taps[2] * (1 - x) * z +
+                       taps[3] * x * z;
+    return {tile, mask, 0, 0, true};
 }
 
 void SceneScatterPreview::Sample::label(char* out, size_t capacity) const {
     if (outsidePreview)
-        std::snprintf(out, capacity, "Painted tile outside preview");
+        std::snprintf(out,
+                      capacity,
+                      "Mask %.1f%%   Tile %d,%d   Outside placement preview",
+                      100 * weight,
+                      tile.first,
+                      tile.second);
     else if (!candidates)
         std::snprintf(out, capacity, "Unpainted tile");
     else
