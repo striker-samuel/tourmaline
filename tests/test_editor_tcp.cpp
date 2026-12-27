@@ -179,6 +179,12 @@ void protocol() {
     assert(action("v2 gizmo 1 mode scale").action->gizmo == GizmoSetting::Scale);
     assert(action("v2 rotate 1 4 -90 0 90").action->points[2] == 90);
     assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
+    assert(action("v2 group 1").action->verb == Verb::Group);
+    assert(action("v2 parent 1").action->verb == Verb::Parent);
+    assert(action("v2 unparent 1").action->verb == Verb::Unparent);
+    assert(!action("v2 group").action);
+    assert(!action("v2 parent 1 4").action);
+    assert(!action("v2 unparent 1 all").action);
     assert(action("v2 offset 1 -2 0 1").action->verb == Verb::Offset);
     assert(action("v2 spin 1 0 2 0 45").action->verb == Verb::Spin);
     assert(action("v2 resize 1 1.5").action->verb == Verb::Resize);

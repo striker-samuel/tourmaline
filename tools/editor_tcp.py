@@ -191,7 +191,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")

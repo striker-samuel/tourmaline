@@ -194,6 +194,20 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                        a.verb == Verb::AddMarquee);
         break;
     }
+    case Verb::Group:
+    case Verb::Parent:
+    case Verb::Unparent: {
+        if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+            return {"not_selecting"};
+        if (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+            return {"no_selection"};
+        const auto parent = a.verb == Verb::Group    ? UINT32_MAX
+                            : a.verb == Verb::Parent ? m_selected
+                                                     : 0u;
+        if (!ChangeHierarchy(m_selection, parent))
+            return {"invalid_hierarchy"};
+        break;
+    }
     case Verb::Offset:
     case Verb::Spin:
     case Verb::Resize: {

@@ -203,6 +203,8 @@ Request control(Text rest, Text token, bool& authorized) {
         if (!coords(2, 1) || a.points[0] < .05f || a.points[0] > 50.f)
             return {bad, {}};
         a.verb = Verb::Resize;
+    } else if (n == 2 && (cmd == "group" || cmd == "parent" || cmd == "unparent")) {
+        a.verb = cmd == "group" ? Verb::Group : cmd == "parent" ? Verb::Parent : Verb::Unparent;
     } else if (n == 2 && cmd == "clear") {
         a.verb = Verb::Clear;
     } else if ((cmd == "undo" || cmd == "redo") && (n == 2 || n == 3)) {

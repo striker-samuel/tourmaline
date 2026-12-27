@@ -384,6 +384,42 @@ ordinary per-node transform records, including any pivot translation.
 Use `--check-group A B` in the replay with siblings or a parent and direct
 child to verify local poses through undo and redo.
 
+### Group and reparent selected objects
+
+Use authenticated actions in Select object mode. The same editor handler
+runs for Ctrl+G, P, Shift+P and Outliner drops. `S` is the current scene
+generation. Example with two editable siblings in the main scene region
+
+```text
+v2 select S 56
+v2 toggle S 58
+v2 group S
+v2 undo S tour
+v2 parent S
+v2 select S 56
+v2 unparent S
+v2 node S 56
+v2 matrix S 56
+v2 undo S tour
+v2 undo S tour
+```
+
+- `group` inserts an identity transform below the nearest shared ancestor.
+  Only selected roots move. Undo restores sibling order and selection.
+- `parent` moves selected roots under the primary node, selected last.
+- `unparent` moves selected roots to scene root 0. Ownership boundaries still apply.
+
+Each gesture adds one live undo item. On disk it expands to ordinary
+creation and parent records. When an imported child changes coordinate
+systems, `parent -type "affine" -t` stores its four local XYZ columns so
+a rotated, nonuniformly scaled parent can preserve shear. Check the
+world-space result with `matrix`. Scene globals use float precision.
+The replay option `--check-hierarchy A B` checks all three gestures,
+undo, redo, cycle rejection and world matrices on two non-root siblings.
+A rejected operation returns `no_selection`, `not_selecting` or
+`invalid_hierarchy` without appending history. Treat a cycle, a region
+crossing, a singular destination or an empty move as invalid.
+
 ### Inspect and frame a group
 
 ```text

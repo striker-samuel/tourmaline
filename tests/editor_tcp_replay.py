@@ -1028,6 +1028,70 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         expect(f"clear {scene}")
         print("Gizmo, matrix, pivot, framing and projection OK", camera, projection, flush=True)
 
+    if args.check_hierarchy:
+        a, b = args.check_hierarchy
+        expect(f"tool {scene} select")
+        initial = expect(f"clear {scene}")
+        cursor = int(initial["tour_undo"])
+        assert client.request(f"v2 group {scene}") == "v2 error no_selection"
+        expect(f"select {scene} {a}")
+        assert client.request(f"v2 parent {scene}") == "v2 error invalid_hierarchy"
+        expect(f"toggle {scene} {b}", selected_nodes=2, primary=b)
+        original = expect(f"selection {scene} 0", nodes=f"{a},{b}")
+        p = expect(f"node {scene} {a}")["parent"]
+        assert p not in ("0", "none"), "choose two movable non-root siblings"
+        expect(f"node {scene} {b}", parent=p)
+
+        def matrices():
+            return [expect(f"matrix {scene} {n}") for n in (a, b)]
+
+        before = matrices()
+        group = expect(f"group {scene}", tour_undo=cursor+1, selected_nodes=1)["primary"]
+        expect(f"node {scene} {group}", parent=p, selected=1)
+        for node in (a, b):
+            expect(f"node {scene} {node}", parent=group)
+        assert matrices() == before
+        outer = expect(f"group {scene}", tour_undo=cursor+2, selected_nodes=1)["primary"]
+        expect(f"node {scene} {group}", parent=outer)
+        expect(f"node {scene} {outer}", parent=p)
+        assert matrices() == before
+        expect(f"undo {scene} tour", selected_nodes=1, primary=group, tour_undo=cursor+1)
+        expect(f"node {scene} {group}", parent=p)
+        expect(f"undo {scene} tour", selected_nodes=2, primary=b, tour_undo=cursor)
+        assert expect(f"selection {scene} 0") == original
+        assert client.request(f"v2 node {scene} {group}") == "v2 error invalid_node"
+        expect(f"redo {scene} tour", selected_nodes=1, primary=group, tour_undo=cursor+1)
+        for node in (a, b):
+            expect(f"node {scene} {node}", parent=group)
+        expect(f"undo {scene} tour", tour_undo=cursor)
+        expect(f"parent {scene}", tour_undo=cursor+1, selected_nodes=2, primary=b)
+        expect(f"node {scene} {a}", parent=b)
+        expect(f"select {scene} {b}")
+        expect(f"toggle {scene} {a}")
+        assert client.request(f"v2 parent {scene}") == "v2 error invalid_hierarchy"
+        expect(f"select {scene} {a}", tour_undo=cursor+1)
+        parented = matrices()
+
+        def verify_pose():
+            for old, new in zip(before, matrices()):
+                for key in ("x", "y", "z", "o"):
+                    for x, y in zip(old[key].split(","), new[key].split(",")):
+                        assert abs(float(x)-float(y)) < (.002 if key == "o" else .0001), (old, new)
+
+        verify_pose()
+        expect(f"unparent {scene}", tour_undo=cursor+2)
+        expect(f"node {scene} {a}", parent=0)
+        verify_pose()
+        expect(f"undo {scene} tour", tour_undo=cursor+1)
+        assert matrices() == parented
+        expect(f"undo {scene} tour", tour_undo=cursor)
+        for node in (a, b):
+            expect(f"node {scene} {node}", parent=p)
+        assert matrices() == before
+        expect(f"clear {scene}")
+        print("Hierarchy group, undo, redo, cycle guard, parent, unparent and matrices OK",
+              a, b, p, group, flush=True)
+
     if args.check_overview:
         expect(f"tool {scene} select")
         initial = expect(f"clear {scene}", selected_nodes=0)
@@ -1147,6 +1211,8 @@ if __name__ == "__main__":
     parser.add_argument("--check-ray-cache", action="store_true",
                         help="require stable RT revisions through six Lit/MatCap cycles "
                              "(static scene with live ray tracing in Lit)")
+    parser.add_argument("--check-hierarchy", type=int, nargs=2, metavar=("A", "B"),
+                        help="group, move and restore two non-root siblings in the main scene region")
     parser.add_argument("--check-overview", action="store_true",
                         help="sample both ends of a scene-wide rectangle and select all hits")
     parser.add_argument("--check-box", action="store_true",

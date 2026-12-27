@@ -73,7 +73,10 @@ enum class Verb {
     RayScene,
     Preview,
     Pacing,
-    View
+    View,
+    Group,
+    Parent,
+    Unparent
 };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay };
