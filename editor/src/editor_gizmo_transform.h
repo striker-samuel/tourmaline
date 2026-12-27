@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -92,6 +93,16 @@ struct Snapshot {
         auto after = before;
         after[3] += glm::vec4(inverseParent * worldDelta, 0.f);
         return after;
+    }
+
+    // Resolve against the live world anchor, even for rotated parents.
+    // Avoid a new undo step for rounding noise on a repeated snap.
+    glm::mat4 grounded(float anchorY, float height, float clearance) const {
+        const float target = height + clearance;
+        const float delta = target - anchorY;
+        const float tolerance =
+            std::max(.0005f, 2 * std::numeric_limits<float>::epsilon() * std::abs(target));
+        return std::abs(delta) <= tolerance ? before : moved({0, delta, 0});
     }
 
     glm::mat4 rotated(glm::quat worldDelta) const {

@@ -290,7 +290,13 @@ void EditorApp::DrawSelectionRadial() {
     if (m_showSelRadial) {
         ImGui::OpenPopup("##selRadial");
         m_selRadialPos = ImGui::GetIO().MousePos;
-        ImGui::SetNextWindowPos(m_selRadialPos, ImGuiCond_Always);
+        // Grow towards the viewport interior so the terrain controls
+        // are reachable when Q is pressed at the bottom or right edge.
+        const auto center = ImGui::GetWindowViewport()->GetCenter();
+        ImGui::SetNextWindowPos(
+            m_selRadialPos,
+            ImGuiCond_Always,
+            {m_selRadialPos.x > center.x ? 1.f : 0.f, m_selRadialPos.y > center.y ? 1.f : 0.f});
         m_showSelRadial = false;
     }
     const bool radialOpen = ImGui::BeginPopup("##selRadial");
@@ -367,10 +373,47 @@ void EditorApp::DrawSelectionRadial() {
                               "ABOUT it (translate compensates). Falls back to the "
                               "node origin without mesh bounds.");
     }
+    if (m_landscape.loaded() && m_tool == Tool::Select && m_selMode == SelMode::Mesh) {
+        ImGui::Separator();
+        ImGui::TextDisabled("Snap to terrain");
+        ImGui::SetNextItemWidth(92.f);
+        ImGui::DragFloat("Offset (m)",
+                         &m_terrainClearance,
+                         .01f,
+                         -4096.f,
+                         4096.f,
+                         "%.3f",
+                         ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Use a negative offset to embed rocks or roots.");
+        ImGui::BeginDisabled(m_selection.empty() || m_gizmoDragging || m_transposeDrag);
+        for (bool base : {false, true}) {
+            if (ImGui::Selectable(base ? "Snap bases" : "Snap origins")) {
+                if (const auto error = SnapToTerrain(base, m_terrainClearance)) {
+                    const std::string_view reason(error);
+                    if (reason == "outside_map")
+                        Log("Nothing moved. A selected anchor is outside the terrain.");
+                    else if (reason == "scene_root")
+                        Log("Select individual objects to snap instead of the scene root.");
+                    else
+                        Log("Nothing moved. Check the selection and terrain.");
+                }
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "%s",
+                    base ? "Set the bottom center of each selected subtree's bounds on the terrain."
+                         : "Set each selected root's origin on the terrain. Children move with "
+                           "their parent.");
+        }
+        ImGui::EndDisabled();
+    }
     ImGui::Separator();
     ImGui::TextDisabled("Q reopens  |  1/2/3 picks while open");
-    // Number shortcuts while the popup is open.
-    for (int i = 0; i < 3; ++i) {
+    // Typing an offset such as -0.125 must not switch selection mode.
+    const bool typing = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
+    for (int i = 0; !typing && i < 3; ++i) {
         if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + i))) {
             m_selMode = modes[i];
             ClearSubSelection();

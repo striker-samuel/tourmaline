@@ -35,6 +35,10 @@ class EditorClientTests(unittest.TestCase):
         for command, wire in (
             ("status", "v1 editor.status"),
             ("state", "v2 state"),
+            ("ground 3 55 origin", "v2 ground 3 55 origin"),
+            ("ground 3 58 base", "v2 ground 3 58 base"),
+            ("snap 3 origin", "v2 snap 3 origin"),
+            ("snap 3 base -.125", "v2 snap 3 base -0.125"),
             ("tool 3 sculpt", "v2 tool 3 sculpt"),
             ("brush 3", "v2 brush 3"),
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),

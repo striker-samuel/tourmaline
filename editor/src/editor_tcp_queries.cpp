@@ -1092,6 +1092,19 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         result.data = tcp::BoundsInfo{a.node, all, xyz(box.mn), xyz(box.mx)};
         return result;
     }
+    if (a.verb == Verb::Ground) {
+        glm::vec3 point;
+        float height;
+        if (const auto error = TerrainContact(a.node, a.groundBase, point, height))
+            return {error};
+        const auto& field = m_world->terrainSource.hfield;
+        result.data = tcp::GroundInfo{a.node,
+                                      a.groundBase,
+                                      xyz(point),
+                                      height,
+                                      xyz(smvk::terrain::SampleNormal(field, point.x, point.z))};
+        return result;
+    }
     if (a.verb == Verb::Matrix) {
         const auto& scene = m_world->m_hierarchy;
         if (a.node >= scene.globalTransform.size() ||

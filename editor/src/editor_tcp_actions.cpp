@@ -215,6 +215,10 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             return {"invalid_hierarchy"};
         break;
     }
+    case Verb::Snap:
+        if (const auto error = SnapToTerrain(a.groundBase, a.points[0]))
+            return {error};
+        break;
     case Verb::Offset:
     case Verb::Spin:
     case Verb::Resize: {

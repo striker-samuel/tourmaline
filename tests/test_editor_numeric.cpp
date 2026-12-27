@@ -221,6 +221,13 @@ int main() {
         const auto relative = [&](glm::mat4 m) {
             return snap.parentLinear * (glm::vec3(m[3]) - snap.pivot);
         };
+        const auto settled = snap.grounded(20.f, 18.f, -.25f);
+        Check(glm::mat3(settled) == glm::mat3(snap.before) &&
+                  glm::distance(relative(settled) - relative(snap.before),
+                                glm::vec3(0, -2.25f, 0)) < 1e-4f,
+              "terrain offset follows world up through a scaled and rotated parent");
+        Check(snap.grounded(17.7501f, 18.f, -.25f) == snap.before,
+              "submillimetre snap roundoff creates no history entry");
         const auto moved = snap.moved({1, 3, 5});
         Check(glm::mat3(moved) == glm::mat3(snap.before) &&
                   glm::distance(relative(moved), glm::vec3(1, 7, 5)) < 1e-4f,

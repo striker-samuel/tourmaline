@@ -253,11 +253,11 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
-    nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "translate", "rotate", "scale")
+    nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "ground", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -344,6 +344,12 @@ def main():
                              help="node subtree or all mesh instances, default is selection")
         elif name == "frame":
             cmd.add_argument("mode", nargs="?", choices=("all",))
+        elif name in ("ground", "snap"):
+            cmd.add_argument("mode", choices=("origin", "base"),
+                             help="node origin or bottom center of subtree bounds")
+            if name == "snap":
+                cmd.add_argument("clearance", nargs="?", type=float,
+                                 help="height above terrain in metres, negative embeds the asset")
         elif name == "gizmo":
             cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
             cmd.add_argument("value", nargs="?")
@@ -634,6 +640,8 @@ def main():
                     fields.append(args.mode)
                     if args.command == "pacing":
                         fields.append(str(args.limit))
+                if args.command == "snap" and args.clearance is not None:
+                    fields.append(str(args.clearance))
                 if args.command == "gizmo" and args.mode:
                     fields.append(args.value)
                 if args.command == "brush" and args.value is not None:

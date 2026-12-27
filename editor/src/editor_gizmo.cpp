@@ -240,8 +240,68 @@ bool EditorApp::BeginTransformSelection(glm::vec3 pivot, bool primaryOnly) {
     return !m_dragRoots.empty();
 }
 
+const char* EditorApp::TerrainContact(uint32_t node,
+                                      bool base,
+                                      glm::vec3& point,
+                                      float& height) const {
+    if (!m_world || !m_landscape.loaded() || !m_world->terrainSource.hasTerrain)
+        return "no_terrain";
+    const auto& scene = m_world->m_hierarchy;
+    if (!tour::IsLiveSlot(scene, node) || node >= scene.globalTransform.size() ||
+        !transform::Finite(scene.globalTransform[node]))
+        return "invalid_transform";
+    if (base) {
+        const auto bounds = NodeBox(node); // Meshless locators fall back to their origin.
+        if (!transform::Finite(bounds.mn) || !transform::Finite(bounds.mx) ||
+            glm::any(glm::greaterThan(bounds.mn, bounds.mx)))
+            return "no_bounds";
+        point = bounds.centroid();
+        point.y = bounds.mn.y;
+    } else {
+        point = GizmoOrigin(scene, node);
+    }
+    const auto& field = m_world->terrainSource.hfield;
+    const auto& m = field.meta;
+    if (!transform::Finite(point) || point.x < m.originX || point.x > m.originX + m.worldSize ||
+        point.z < m.originZ || point.z > m.originZ + m.worldSize)
+        return "outside_map";
+    height = smvk::terrain::SampleHeight(field, point.x, point.z);
+    return std::isfinite(point.y - height) ? nullptr : "invalid_transform";
+}
+
+const char* EditorApp::SnapToTerrain(bool base, float clearance) {
+    if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+        return "not_selecting";
+    if (!m_world || m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+        return "no_selection";
+    if (m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_interaction)
+        return "busy";
+    if (!std::isfinite(clearance) ||
+        !BeginTransformSelection(GizmoOrigin(m_world->m_hierarchy, m_selected), false))
+        return "invalid_transform";
+
+    // Sample all independent roots before applying any change. An
+    // out-of-map asset must not leave the rest of the selection moved.
+    for (auto& snap : m_dragRoots) {
+        glm::vec3 point;
+        float height;
+        const auto error =
+            snap.node == 0 ? "scene_root" : TerrainContact(snap.node, base, point, height);
+        if (error) {
+            m_dragRoots.clear();
+            return error;
+        }
+        snap.pending = snap.grounded(point.y, height, clearance);
+    }
+    if (!ApplyPendingTransforms()) {
+        m_dragRoots.clear();
+        return "invalid_transform";
+    }
+    FinishTransformSelection(GizmoMode::Translate);
+    return nullptr;
+}
+
 bool EditorApp::PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation) {
-    auto& scene = m_world->m_hierarchy;
     for (auto& snap : m_dragRoots) {
         if (mode == GizmoMode::Translate)
             snap.pending = snap.moved(value);
@@ -249,6 +309,13 @@ bool EditorApp::PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::
             snap.pending = snap.scaled(value);
         else
             snap.pending = rotation == glm::quat(1, 0, 0, 0) ? snap.before : snap.rotated(rotation);
+    }
+    return ApplyPendingTransforms();
+}
+
+bool EditorApp::ApplyPendingTransforms() {
+    auto& scene = m_world->m_hierarchy;
+    for (const auto& snap : m_dragRoots) {
         const int parent = scene.hierarchy[snap.node].parent;
         if (!transform::Finite(snap.pending) ||
             (parent >= 0 && !transform::Finite(scene.globalTransform[parent] * snap.pending)))

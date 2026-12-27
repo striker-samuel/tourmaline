@@ -203,6 +203,16 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "translate" ? Verb::Translate
                  : cmd == "rotate"  ? Verb::Rotate
                                     : Verb::Scale;
+    } else if (cmd == "ground" || cmd == "snap") {
+        const bool query = cmd == "ground";
+        if (query ? (n != 4 || !node())
+                  : (n != 3 && (n != 4 || !coords(3, 1) || std::abs(a.points[0]) > 4096.f)))
+            return {bad, {}};
+        const auto anchor = args[query ? 3 : 2];
+        if (anchor != "origin" && anchor != "base")
+            return {bad, {}};
+        a.groundBase = anchor == "base";
+        a.verb = query ? Verb::Ground : Verb::Snap;
     } else if (cmd == "offset") {
         if (!coords(2, 3))
             return {bad, {}};
@@ -894,6 +904,11 @@ std::string format(const Result& r) {
     if (auto* m = std::get_if<MatrixInfo>(&r.data))
         return prefix + " node=" + std::to_string(m->node) + " x=" + vec(m->x) + " y=" + vec(m->y) +
                " z=" + vec(m->z) + " o=" + vec(m->origin) + "\n";
+    if (auto* g = std::get_if<GroundInfo>(&r.data))
+        return prefix + " node=" + std::to_string(g->node) +
+               " anchor=" + (g->base ? "base" : "origin") + " point=" + vec(g->point) +
+               " height=" + decimal(g->height) + " gap=" + decimal(g->point[1] - g->height) +
+               " normal=" + vec(g->normal) + "\n";
     if (auto* g = std::get_if<GizmoInfo>(&r.data))
         return prefix + " mode=" + g->mode + " space=" + (g->local ? "local" : "world") +
                " axes=" + (g->localAxes ? "local" : "world") +

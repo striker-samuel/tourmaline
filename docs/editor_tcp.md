@@ -446,6 +446,8 @@ stays the same.
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
+| `ground S N origin\|base` | Measure one node's vertical gap to the current heightfield without selecting or moving it. |
+| `snap S origin\|base [OFFSET]` | Place each selected root at the terrain height plus a signed offset in metres. Defaults to zero. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
 | `resize S FACTOR` | Scale uniformly around the current gizmo pivot by a factor from 0.05 to 50. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
@@ -615,6 +617,40 @@ The UI falls back to framing the scene on an empty selection. TCP returns
 `no_selection` to catch a missed pick. Check the returned target with
 `project S X Y Z` on a subsequent frame. The replay's `--check-frame A B`
 checks centering, world matrices, an offset and its undo on two movable nodes.
+
+### Place props on the terrain
+
+In Mesh selection mode, open **Q → Snap to terrain**. Use **Snap origins**
+for trees with pivots at their roots. **Snap bases** uses the bottom
+center of each subtree's world bounding box. A locator with no mesh
+descendants uses its origin. Set **Offset (m)** to a negative value to
+embed a rock or a positive value to raise a prop.
+
+For example, check a rock, embed its base by 12.5 cm, then verify the gap.
+These commands use authenticated TCP and the current scene generation.
+
+```sh
+python tools/editor_tcp.py 49321 ground 3 56 base
+python tools/editor_tcp.py 49321 tool 3 select
+python tools/editor_tcp.py 49321 select 3 56
+python tools/editor_tcp.py 49321 snap 3 base -0.125
+python tools/editor_tcp.py 49321 ground 3 56 base
+python tools/editor_tcp.py 49321 undo 3 tour
+```
+
+`point` is the world anchor before any further move. `height` and
+`normal` describe the terrain at that XZ. A positive `gap` means the anchor
+is above ground. This samples one point on the live heightfield. It
+ignores other props, water and GPU-only displacement. On a slope, check
+the edges of wide objects separately.
+
+`snap` preserves orientation, scale and horizontal position. Each
+selected parent carries its children once. The entire edit shares one
+undo step. Repeating a settled placement leaves history unchanged.
+The offset range is -4096 to 4096 metres. A scene root, an invalid
+transform or an anchor outside the terrain rejects the entire edit.
+Use `--check-ground A B` in the replay with two independent props over
+terrain to check both anchors, signed offsets, repeat, undo and redo.
 
 ### Find a world point on screen
 

@@ -56,6 +56,8 @@ enum class Verb {
     FrameAll,
     Bounds,
     SceneBounds,
+    Ground,
+    Snap,
     Translate,
     Rotate,
     Scale,
@@ -200,6 +202,7 @@ struct Action {
     View view = View::Current;
     std::optional<unsigned> present;
     unsigned maxFps{};
+    bool groundBase{};
     GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
@@ -342,6 +345,13 @@ struct TransformInfo {
 struct MatrixInfo {
     uint32_t node;
     Triple x, y, z, origin;
+};
+struct GroundInfo {
+    uint32_t node;
+    bool base;
+    Triple point;
+    float height;
+    Triple normal;
 };
 struct GizmoInfo {
     uint32_t primary = UINT32_MAX;
@@ -529,6 +539,7 @@ struct Result {
                  TransformInfo,
                  MatrixInfo,
                  GizmoInfo,
+                 GroundInfo,
                  FrameInfo,
                  BoundsInfo,
                  RayInfo,

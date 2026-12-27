@@ -449,6 +449,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
 
     assert client.request("v1 ping") == "v1 ok pong"
     assert client.request("v2 state") == "v2 error denied"
+    assert client.request("v2 snap 1 base") == "v2 error denied"
+    assert client.request("v2 ground 1 4 origin") == "v2 error denied"
     assert client.request("v2 pin 1 clear") == "v2 error denied"
     assert client.request("v2 wire 1 1 3 density clear") == "v2 error denied"
     client.authenticate(token)
@@ -1327,6 +1329,48 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             expect(f"undo {scene} tour")
             check(transform(), original)
         print("TRS and scoped history OK", flush=True)
+    if args.check_ground:
+        a, b = args.check_ground
+        expect(f"tool {scene} select")
+        expect(f"clear {scene}")
+        assert client.request(f"v2 snap {scene} base") == "v2 error no_selection"
+        assert client.request(f"v2 snap {int(scene)+1} origin") == "v2 error stale_scene"
+        expect(f"select {scene} {a}")
+        selected = expect(f"toggle {scene} {b}", selected_nodes=2, primary=b)
+        cursor = int(selected["tour_undo"])
+
+        def matrix_pair():
+            return [expect(f"matrix {scene} {n}") for n in (a, b)]
+
+        before = matrix_pair()
+        for mode, clearance in (("origin", .625), ("base", -.125)):
+            for n in (a, b):
+                row = expect(f"ground {scene} {n} {mode}", node=n, anchor=mode)
+                x, y, z = map(float, row["point"].split(","))
+                sample = expect(f"terrain {scene} {x} {z}")
+                assert row["height"] == sample["height"] and row["normal"] == sample["normal"]
+                assert abs(y - float(row["height"]) - float(row["gap"])) < .001
+            expect("state", tour_undo=cursor, selected_nodes=2, primary=b)
+            request = f"snap {scene} {mode} {clearance}"
+            expect(request, tour_undo=cursor+1, selected_nodes=2, primary=b)
+            after = matrix_pair()
+            for n, start, end in zip((a, b), before, after):
+                assert all(start[key] == end[key] for key in ("x", "y", "z"))
+                old = list(map(float, start["o"].split(",")))
+                new = list(map(float, end["o"].split(",")))
+                assert max(abs(new[i] - old[i]) for i in (0, 2)) < .001
+                contact = expect(f"ground {scene} {n} {mode}")
+                assert abs(float(contact["gap"]) - clearance) < .001, contact
+                print("Ground", mode, n, end["o"], contact["point"], contact["height"], flush=True)
+            expect(request, tour_undo=cursor+1)
+            assert matrix_pair() == after
+            expect(f"undo {scene} tour", tour_undo=cursor)
+            assert matrix_pair() == before
+            expect(f"redo {scene} tour", tour_undo=cursor+1)
+            assert matrix_pair() == after
+            expect(f"undo {scene} tour", tour_undo=cursor)
+        assert matrix_pair() == before
+        print("Ground anchors, repeat, undo and redo OK", a, b, flush=True)
     if args.check_group:
         first, second = args.check_group
         expect(f"tool {scene} select")
@@ -1847,6 +1891,8 @@ if __name__ == "__main__":
                         default=(2, 3, -1), help="replay a measured gizmo translation for --check-frame")
     parser.add_argument("--check-frame", type=int, nargs=2, metavar=("A", "B"),
                         help="frame two movable nodes and verify their world matrices and pivot")
+    parser.add_argument("--check-ground", type=int, nargs=2, metavar=("A", "B"),
+                        help="snap two independent props over terrain by their origins and bases")
     parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-history", action="store_true",

@@ -3384,6 +3384,10 @@ class EditorApp : public tour::App {
     glm::vec3 m_dragBaseT{}, m_dragBaseR{};
     bool BeginTransformSelection(glm::vec3 pivot, bool primaryOnly);
     bool PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation);
+    bool ApplyPendingTransforms();
+    const char* TerrainContact(uint32_t node, bool base, glm::vec3& point, float& height) const;
+    const char* SnapToTerrain(bool base, float clearance);
+    float m_terrainClearance = 0.f;
     void FinishTransformSelection(GizmoMode mode);
     void CancelTransformSelection();
     glm::vec3 m_dragPlaneN{0.0f, 1.0f, 0.0f};
