@@ -206,7 +206,7 @@ Request control(Text rest, Text token, bool& authorized) {
     } else if (cmd == "ground" || cmd == "snap") {
         const bool query = cmd == "ground";
         if (args[n - 1] == "field" || args[n - 1] == "bed")
-            a.groundField = args[--n] == "field";
+            a.ground.rawField = args[--n] == "field";
         if (query) {
             if (n != 4 || !node())
                 return {bad, {}};
@@ -215,9 +215,12 @@ Request control(Text rest, Text token, bool& authorized) {
             return {bad, {}};
         }
         const auto anchor = args[query ? 3 : 2];
-        if (anchor != "origin" && anchor != "base")
+        if (anchor == "contact")
+            a.ground.anchor = GroundAnchor::Contact;
+        else if (anchor == "base")
+            a.ground.anchor = GroundAnchor::Base;
+        else if (anchor != "origin")
             return {bad, {}};
-        a.groundBase = anchor == "base";
         a.verb = query ? Verb::Ground : Verb::Snap;
     } else if (cmd == "offset") {
         if (!coords(2, 3))
@@ -911,11 +914,14 @@ std::string format(const Result& r) {
         return prefix + " node=" + std::to_string(m->node) + " x=" + vec(m->x) + " y=" + vec(m->y) +
                " z=" + vec(m->z) + " o=" + vec(m->origin) + "\n";
     if (auto* g = std::get_if<GroundInfo>(&r.data))
-        return prefix + " node=" + std::to_string(g->node) +
-               " anchor=" + (g->base ? "base" : "origin") + " point=" + vec(g->point) +
-               " height=" + decimal(g->height) + " gap=" + decimal(g->point[1] - g->height) +
-               " span=" + decimal(g->span) + " normal=" + vec(g->normal) +
-               " surface=" + (g->rawField ? "field" : "bed") + "\n";
+        return prefix + " node=" + std::to_string(g->node) + " anchor=" +
+               (g->options.anchor == GroundAnchor::Contact ? "contact"
+                : g->options.anchor == GroundAnchor::Base  ? "base"
+                                                           : "origin") +
+               " point=" + vec(g->point) + " height=" + decimal(g->height) +
+               " gap=" + decimal(g->point[1] - g->height) + " span=" + decimal(g->span) +
+               " normal=" + vec(g->normal) + " surface=" + (g->options.rawField ? "field" : "bed") +
+               "\n";
     if (auto* g = std::get_if<GizmoInfo>(&r.data))
         return prefix + " mode=" + g->mode + " space=" + (g->local ? "local" : "world") +
                " axes=" + (g->localAxes ? "local" : "world") +

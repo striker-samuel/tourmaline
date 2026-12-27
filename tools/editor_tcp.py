@@ -345,8 +345,8 @@ def main():
         elif name == "frame":
             cmd.add_argument("mode", nargs="?", choices=("all",))
         elif name in ("ground", "snap"):
-            cmd.add_argument("mode", choices=("origin", "base"),
-                             help="node origin or bottom center of subtree bounds")
+            cmd.add_argument("mode", choices=("origin", "base", "contact"),
+                             help="node origin, bounding box base or static mesh contact")
             cmd.add_argument("--surface", choices=("bed", "field"),
                              help="static near terrain (default) or raw editable heights")
             if name == "snap":

@@ -9,6 +9,7 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "editor_gizmo_rotation.h"
 #include "editor_gizmo_transform.h"
+#include "editor_ground.h"
 #include "editor_isolate_visibility.h"
 #include "editor_numeric.h"
 #include "editor_project_box.h"
@@ -43,6 +44,35 @@ bool Near(float x, float y) {
 } // namespace
 
 int main() {
+    {
+        editor::ContactBudget budget;
+        budget.vertices = 8;
+        budget.indices = 9;
+        std::vector<size_t> seen;
+        const auto inspect = [&](size_t i) -> const char* {
+            seen.push_back(i);
+            return nullptr;
+        };
+        const uint32_t list[] = {2, 3, 1, 1, 3, 4};
+        Check(!budget.Visit(5, list, inspect) && seen == std::vector<size_t>{2, 3, 1, 4},
+              "contact ignores unused vertices and visits referenced vertices once");
+        seen.clear();
+        Check(!budget.Visit(3, {}, inspect) && seen == std::vector<size_t>{0, 1, 2},
+              "contact visits unindexed triangles");
+        Check(budget.Visit(3, {}, inspect) && seen.size() == 3,
+              "contact budget spans the full selection");
+        editor::ContactBudget invalid;
+        Check(invalid.Visit(4, list, inspect) && invalid.Visit(4, {}, inspect) &&
+                  invalid.Visit(0, {}, inspect),
+              "contact rejects out of range indices and incomplete triangles");
+        invalid.indices = 3;
+        Check(invalid.Visit(5, list, inspect) != nullptr, "contact bounds repeated index work");
+        Check(
+            invalid.Visit(
+                3, {}, [](size_t i) -> const char* { return i == 1 ? "outside_map" : nullptr; }) !=
+                nullptr,
+            "contact fails on any out of bounds vertex");
+    }
     {
         using editor::picking::ProjectBox;
         using Clip = editor::picking::ProjectedBox::Clip;

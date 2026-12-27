@@ -36,6 +36,8 @@ class EditorClientTests(unittest.TestCase):
             ("status", "v1 editor.status"),
             ("state", "v2 state"),
             ("ground 3 55 origin", "v2 ground 3 55 origin"),
+            ("ground 3 57 contact", "v2 ground 3 57 contact"),
+            ("snap 3 contact -.02 --surface bed", "v2 snap 3 contact -0.02 bed"),
             ("ground 3 58 base", "v2 ground 3 58 base"),
             ("snap 3 origin", "v2 snap 3 origin"),
             ("snap 3 origin --surface field --embed 39", "v2 snap 3 origin 0.0 39.0 field"),

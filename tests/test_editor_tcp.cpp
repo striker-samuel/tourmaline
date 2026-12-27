@@ -210,17 +210,25 @@ void protocol() {
     assert(!action("v2 parent 1 4").action);
     assert(!action("v2 unparent 1 all").action);
     const auto contact = action("v2 ground 1 4 origin").action;
-    assert(contact && contact->verb == Verb::Ground && contact->node == 4 && !contact->groundBase);
-    assert(action("v2 ground 1 4 base").action->groundBase);
-    assert(!contact->groundField && !action("v2 snap 1 base bed").action->groundField);
-    assert(action("v2 ground 1 4 origin field").action->groundField);
-    assert(action("v2 snap 1 origin field").action->groundField);
-    assert(action("v2 snap 1 base 0 39 field").action->groundField);
+    assert(contact && contact->verb == Verb::Ground && contact->node == 4 &&
+           contact->ground.anchor == editor::GroundAnchor::Origin);
+    assert(action("v2 ground 1 4 base").action->ground.anchor == editor::GroundAnchor::Base);
+    assert(!contact->ground.rawField && !action("v2 snap 1 base bed").action->ground.rawField);
+    assert(action("v2 ground 1 4 origin field").action->ground.rawField);
+    assert(action("v2 snap 1 origin field").action->ground.rawField);
+    assert(action("v2 snap 1 base 0 39 field").action->ground.rawField);
     assert(!action("v2 snap 1 field").action && !action("v2 ground 1 4 field").action);
     assert(!action("v2 snap 1 origin bed field").action &&
            !action("v2 ground 1 4 base pond").action);
+    const auto hit = action("v2 ground 1 4 contact").action;
+    assert(hit && hit->ground.anchor == editor::GroundAnchor::Contact && !hit->ground.rawField);
+    const auto fit = action("v2 snap 1 contact -.04 12 field").action;
+    assert(fit && fit->ground.anchor == editor::GroundAnchor::Contact && fit->ground.rawField &&
+           fit->points[1] == 12);
+    assert(!action("v2 ground 1 4 contact base").action);
     const auto snap = action("v2 snap 1 base -0.125").action;
-    assert(snap && snap->verb == Verb::Snap && snap->groundBase && snap->points[0] == -.125f);
+    assert(snap && snap->verb == Verb::Snap && snap->ground.anchor == editor::GroundAnchor::Base &&
+           snap->points[0] == -.125f);
     assert(action("v2 snap 1 origin").action->points[0] == 0.f);
     const auto embedded = action("v2 snap 1 origin -0.5 39").action;
     assert(embedded && embedded->points[0] == -.5f && embedded->points[1] == 39);
@@ -695,14 +703,19 @@ void queries() {
     screen.rect = std::array{0.f, .25f, 1.f, .75f};
     assert(format(r).ends_with(" source=mesh clip=partial rect=0,0.25,1,0.75\n") &&
            format(r).size() <= maxReply);
-    r.data = GroundInfo{42, true, {1, 2, 3}, 2.5f, 8, {0, 1, 0}};
+    r.data = GroundInfo{42, {editor::GroundAnchor::Base}, {1, 2, 3}, 2.5f, 8, {0, 1, 0}};
     assert(format(r).ends_with(
         " node=42 anchor=base point=1,2,3 height=2.5 gap=-0.5 span=8 normal=0,1,0 surface=bed\n"));
-    std::get<GroundInfo>(r.data).rawField = true;
+    std::get<GroundInfo>(r.data).options.rawField = true;
     assert(format(r).ends_with(" surface=field\n"));
-    r.data = GroundInfo{
-        UINT32_MAX - 1, false, {1.e25f, -1.e25f, -1.e30f}, 1.e26f, 3.e26f, {-.7f, .5f, -.5f}};
+    r.data = GroundInfo{UINT32_MAX - 1,
+                        {editor::GroundAnchor::Contact, true},
+                        {1.e25f, -1.e25f, -1.e30f},
+                        1.e26f,
+                        3.e26f,
+                        {-.7f, .5f, -.5f}};
     assert(format(r).size() <= maxReply);
+    assert(format(r).find(" anchor=contact ") != std::string::npos);
     r.data = BoundsInfo{4, false, {-1, -2, -3}, {2, 3, 4}};
     assert(format(r).ends_with(" scope=4 min=-1,-2,-3 max=2,3,4\n"));
     r.data = FrameInfo{{3, 4, 5}, 12, 3, 42, true};

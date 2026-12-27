@@ -446,8 +446,8 @@ stays the same.
 | `bounds S all` | Scan current mesh poses across the scene, including transform edits since the last topology change. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
-| `ground S N origin\|base [SURFACE]` | Measure one node's vertical gap to the placement surface without selecting or moving it. |
-| `snap S origin\|base [OFFSET [EMBED]] [SURFACE]` | Lower each anchor by a percentage of its subtree's height and apply a signed offset in metres. Both default to zero. |
+| `ground S N origin\|base\|contact [SURFACE]` | Measure one node's vertical gap to the placement surface without selecting or moving it. |
+| `snap S origin\|base\|contact [OFFSET [EMBED]] [SURFACE]` | Lower each anchor by a percentage of its subtree's height and apply a signed offset in metres. Both default to zero. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
 | `resize S FACTOR` | Scale uniformly around the current gizmo pivot by a factor from 0.05 to 50. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
@@ -656,6 +656,22 @@ affect the anchor. To sample editable heights and normals exactly as
 on both `ground` and `snap`. The optional last wire argument is `bed` or
 `field`. Both surfaces reflect live sculpt edits.
 
+**Snap contacts** checks static mesh vertices in the entire subtree and
+chooses the one with the smallest vertical gap. This helps on sloped
+ground where the low end of a fallen log can be far from the center of
+its box. For example, measure a log with
+`python tools/editor_tcp.py 49321 ground 3 44316 contact`. Once selected,
+`python tools/editor_tcp.py 49321 snap 3 contact -0.02` embeds its first
+contact 2 cm. The log keeps its tilt. This is a vertex test. A triangle
+can still cross terrain between its corners. Alpha masks, animation and
+collision shapes are outside this calculation.
+
+Contact mode requires retained static geometry in each selected subtree.
+An unsupported mesh or empty subtree returns `no_static_geometry`.
+The whole operation shares a budget of 4,096 nodes, 65,536 vertices
+and 393,216 indices. On `contact_limit`, try smaller selections or snap
+by base. Failure leaves all transforms and undo history intact.
+
 For the Highlands ridge rocks, the placement rule buries the origin
 by 39% of each upright rock's height. Repeat that placement after
 moving the selection with
@@ -672,7 +688,8 @@ A scene root, an invalid transform or an anchor outside the terrain
 rejects the entire edit.
 Use `--check-ground A B` in the replay with two independent props over
 terrain to check both anchors and surfaces, signed offsets, repeat,
-undo and redo.
+undo and redo. Use `--check-contact A B` for two independent static props
+that fit the contact budget together.
 
 ### Find a world point on screen
 

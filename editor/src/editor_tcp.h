@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_ground.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -202,8 +203,7 @@ struct Action {
     View view = View::Current;
     std::optional<unsigned> present;
     unsigned maxFps{};
-    bool groundBase{};
-    bool groundField{};
+    GroundOptions ground;
     GizmoSetting gizmo = GizmoSetting::Current;
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
@@ -349,11 +349,10 @@ struct MatrixInfo {
 };
 struct GroundInfo {
     uint32_t node;
-    bool base;
+    GroundOptions options;
     Triple point;
     float height, span;
     Triple normal;
-    bool rawField{};
 };
 struct GizmoInfo {
     uint32_t primary = UINT32_MAX;

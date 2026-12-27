@@ -402,13 +402,19 @@ void EditorApp::DrawSelectionRadial() {
             ImGui::SetTooltip("Lower each anchor by this percentage of its subtree's world height, "
                               "then add the offset.");
         ImGui::BeginDisabled(m_selection.empty() || m_gizmoDragging || m_transposeDrag);
-        for (bool base : {false, true}) {
-            if (ImGui::Selectable(base ? "Snap bases" : "Snap origins")) {
+        const auto snap = [&](GroundAnchor anchor, const char* label, const char* help) {
+            if (ImGui::Selectable(label)) {
                 if (const auto error = SnapToTerrain(
-                        base, m_terrainClearance, m_terrainEmbedPercent, m_snapRawField)) {
+                        {anchor, m_snapRawField}, m_terrainClearance, m_terrainEmbedPercent)) {
                     const std::string_view reason(error);
                     if (reason == "outside_map")
                         Log("Nothing moved. A selected anchor is outside the terrain.");
+                    else if (reason == "contact_limit")
+                        Log("Nothing moved. Select fewer props or use Snap bases for large "
+                            "meshes.");
+                    else if (reason == "no_static_geometry")
+                        Log("Contact requires static mesh vertices. Use Snap origins for "
+                            "locators.");
                     else if (reason == "scene_root")
                         Log("Select individual objects to snap instead of the scene root.");
                     else
@@ -417,12 +423,18 @@ void EditorApp::DrawSelectionRadial() {
                 ImGui::CloseCurrentPopup();
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "%s",
-                    base ? "Set the bottom center of each selected subtree's bounds on the terrain."
-                         : "Set each selected root's origin on the terrain. Children move with "
-                           "their parent.");
-        }
+                ImGui::SetTooltip("%s", help);
+        };
+        snap(GroundAnchor::Origin,
+             "Snap origins",
+             "Set each selected root's origin on the terrain. Children move with their parent.");
+        snap(GroundAnchor::Base,
+             "Snap bases",
+             "Set the bottom center of each selected subtree's bounds on the terrain.");
+        snap(GroundAnchor::Contact,
+             "Snap contacts",
+             "Use the static mesh vertex with the smallest vertical gap to the terrain.\n"
+             "Useful for tilted logs and stones. Keep the selection under 65,536 vertices.");
         ImGui::EndDisabled();
     }
     ImGui::Separator();

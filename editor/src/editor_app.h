@@ -3386,13 +3386,13 @@ class EditorApp : public tour::App {
     bool PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation);
     bool ApplyPendingTransforms();
     const char* TerrainContact(uint32_t node,
-                               bool base,
+                               GroundOptions options,
+                               ContactBudget& budget,
                                glm::vec3& point,
                                float& height,
                                float* span = nullptr,
-                               bool rawField = false,
                                glm::vec3* normal = nullptr) const;
-    const char* SnapToTerrain(bool base, float clearance, float embedPercent, bool rawField);
+    const char* SnapToTerrain(GroundOptions options, float clearance, float embedPercent);
     bool m_snapRawField = false;
     float m_terrainClearance = 0.f;
     float m_terrainEmbedPercent = 0.f;

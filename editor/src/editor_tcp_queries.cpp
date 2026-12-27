@@ -1093,13 +1093,13 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         return result;
     }
     if (a.verb == Verb::Ground) {
+        ContactBudget budget;
         glm::vec3 point, normal;
         float height, span;
         if (const auto error =
-                TerrainContact(a.node, a.groundBase, point, height, &span, a.groundField, &normal))
+                TerrainContact(a.node, a.ground, budget, point, height, &span, &normal))
             return {error};
-        result.data = tcp::GroundInfo{
-            a.node, a.groundBase, xyz(point), height, span, xyz(normal), a.groundField};
+        result.data = tcp::GroundInfo{a.node, a.ground, xyz(point), height, span, xyz(normal)};
         return result;
     }
     if (a.verb == Verb::Matrix) {

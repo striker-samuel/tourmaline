@@ -243,11 +243,11 @@ bool EditorApp::BeginTransformSelection(glm::vec3 pivot, bool primaryOnly) {
 }
 
 const char* EditorApp::TerrainContact(uint32_t node,
-                                      bool base,
+                                      GroundOptions options,
+                                      ContactBudget& budget,
                                       glm::vec3& point,
                                       float& height,
                                       float* span,
-                                      bool rawField,
                                       glm::vec3* normal) const {
     if (!m_world || !m_landscape.loaded() || !m_world->terrainSource.hasTerrain)
         return "no_terrain";
@@ -255,8 +255,79 @@ const char* EditorApp::TerrainContact(uint32_t node,
     if (!tour::IsLiveSlot(scene, node) || node >= scene.globalTransform.size() ||
         !transform::Finite(scene.globalTransform[node]))
         return "invalid_transform";
-    point = GizmoOrigin(scene, node);
-    if (base || span) {
+
+    const auto& field = m_world->terrainSource.hfield;
+    const auto& m = field.meta;
+    const auto& fx = m_world->terrainSource.effects;
+    tour::TerrainBed bed{0.f, m_landscape.water};
+    if (fx && fx->ecotopes.altitudeLine > 0) {
+        bed.bumps = fx->bumps;
+        if (!bed.water)
+            bed.water = fx->water;
+    }
+    bool found = false;
+    float minGap = 0;
+    const auto consider = [&](glm::vec3 p) -> const char* {
+        if (!transform::Finite(p) || p.x < m.originX || p.x > m.originX + m.worldSize ||
+            p.z < m.originZ || p.z > m.originZ + m.worldSize)
+            return "outside_map";
+        const auto sample =
+            options.rawField
+                ? tour::SurfaceBumps::Sample{smvk::terrain::SampleHeight(field, p.x, p.z), {}}
+                : bed.Sample(field, {p.x, p.z});
+        const float gap = p.y - sample.height;
+        if (!std::isfinite(gap))
+            return "invalid_transform";
+        if (!found || gap < minGap) {
+            found = true;
+            minGap = gap;
+            point = p;
+            height = sample.height;
+            if (normal)
+                *normal = options.rawField
+                              ? smvk::terrain::SampleNormal(field, p.x, p.z)
+                              : glm::normalize(glm::vec3(-sample.slope.x, 1.f, -sample.slope.y));
+        }
+        return nullptr;
+    };
+
+    if (options.anchor == GroundAnchor::Contact) {
+        // Traverse just this subtree. Include each child in its own world
+        // transform, even if the selected root is a meshless import group.
+        const auto& links = scene.hierarchy;
+        std::vector<uint32_t> pending{node};
+        while (!pending.empty()) {
+            if (!budget.nodes)
+                return "contact_limit";
+            --budget.nodes;
+            const auto n = pending.back();
+            pending.pop_back();
+            if (!tour::IsLiveSlot(scene, n) || n >= scene.globalTransform.size())
+                return "invalid_transform";
+            if (n != node && links[n].nextSibling >= 0)
+                pending.push_back(links[n].nextSibling);
+            if (links[n].firstChild >= 0)
+                pending.push_back(links[n].firstChild);
+            const auto* row = FindMesh(scene, n);
+            if (!row)
+                continue;
+            const auto* mesh = MeshUploadOf(row->mesh);
+            if (!mesh || !mesh->skin.empty())
+                return "no_static_geometry";
+            const auto& matrix = scene.globalTransform[n];
+            if (!transform::Finite(matrix))
+                return "invalid_transform";
+            if (const auto error =
+                    budget.Visit(mesh->vertices.size(), mesh->indices, [&](size_t i) {
+                        return consider(glm::vec3(matrix * glm::vec4(mesh->vertices[i].pos, 1.f)));
+                    }))
+                return error;
+        }
+        if (!found)
+            return "no_static_geometry";
+    }
+    glm::vec3 anchor = GizmoOrigin(scene, node);
+    if (options.anchor == GroundAnchor::Base || span) {
         const auto bounds = NodeBox(node); // Meshless locators fall back to their origin.
         if (!transform::Finite(bounds.mn) || !transform::Finite(bounds.mx) ||
             glm::any(glm::greaterThan(bounds.mn, bounds.mx)))
@@ -266,40 +337,15 @@ const char* EditorApp::TerrainContact(uint32_t node,
             if (!std::isfinite(*span))
                 return "no_bounds";
         }
-        if (base) {
-            point = bounds.centroid();
-            point.y = bounds.mn.y;
+        if (options.anchor == GroundAnchor::Base) {
+            anchor = bounds.centroid();
+            anchor.y = bounds.mn.y;
         }
     }
-    const auto& field = m_world->terrainSource.hfield;
-    const auto& m = field.meta;
-    if (!transform::Finite(point) || point.x < m.originX || point.x > m.originX + m.worldSize ||
-        point.z < m.originZ || point.z > m.originZ + m.worldSize)
-        return "outside_map";
-    if (rawField) {
-        height = smvk::terrain::SampleHeight(field, point.x, point.z);
-        if (normal)
-            *normal = smvk::terrain::SampleNormal(field, point.x, point.z);
-    } else {
-        const auto& fx = m_world->terrainSource.effects;
-        tour::TerrainBed bed{0.f, m_landscape.water};
-        if (fx && fx->ecotopes.altitudeLine > 0) {
-            bed.bumps = fx->bumps;
-            if (!bed.water)
-                bed.water = fx->water;
-        }
-        const auto sample = bed.Sample(field, {point.x, point.z});
-        height = sample.height;
-        if (normal)
-            *normal = glm::normalize(glm::vec3(-sample.slope.x, 1.f, -sample.slope.y));
-    }
-    return std::isfinite(point.y - height) ? nullptr : "invalid_transform";
+    return found ? nullptr : consider(anchor);
 }
 
-const char* EditorApp::SnapToTerrain(bool base,
-                                     float clearance,
-                                     float embedPercent,
-                                     bool rawField) {
+const char* EditorApp::SnapToTerrain(GroundOptions options, float clearance, float embedPercent) {
     if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
         return "not_selecting";
     if (!m_world || m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
@@ -310,6 +356,7 @@ const char* EditorApp::SnapToTerrain(bool base,
         !BeginTransformSelection(GizmoOrigin(m_world->m_hierarchy, m_selected), false))
         return "invalid_transform";
 
+    ContactBudget budget;
     // Sample all independent roots before applying any change. An
     // out-of-map asset must not leave the rest of the selection moved.
     for (auto& snap : m_dragRoots) {
@@ -320,7 +367,7 @@ const char* EditorApp::SnapToTerrain(bool base,
             snap.node == 0
                 ? "scene_root"
                 : TerrainContact(
-                      snap.node, base, point, height, embedPercent ? &span : nullptr, rawField);
+                      snap.node, options, budget, point, height, embedPercent ? &span : nullptr);
         if (error) {
             m_dragRoots.clear();
             return error;

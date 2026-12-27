@@ -1329,8 +1329,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             expect(f"undo {scene} tour")
             check(transform(), original)
         print("TRS and scoped history OK", flush=True)
-    if args.check_ground:
-        a, b = args.check_ground
+    def check_ground(pair, cases):
+        a, b = pair
         expect(f"tool {scene} select")
         expect(f"clear {scene}")
         assert client.request(f"v2 snap {scene} base") == "v2 error no_selection"
@@ -1343,12 +1343,9 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             return [expect(f"matrix {scene} {n}") for n in (a, b)]
 
         before = matrix_pair()
-        for mode, clearance, embed, surface in (
-                ("origin", .625, 0, ""), ("base", -.125, 0, "bed"),
-                ("origin", .625, 39, "bed"), ("base", -.125, 12.5, ""),
-                ("origin", .625, 39, "field"), ("base", -.125, 12.5, "field")):
+        for mode, clearance, embed, surface in cases:
             suffix = " " + surface if surface else ""
-            targets = {}
+            targets, deltas = {}, {}
             for n in (a, b):
                 row = expect(f"ground {scene} {n} {mode}{suffix}", node=n, anchor=mode,
                              surface=surface or "bed")
@@ -1363,6 +1360,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 span = float(bounds["max"].split(",")[1]) - float(bounds["min"].split(",")[1])
                 assert abs(float(row["span"]) - span) < .001
                 targets[n] = clearance - span * embed / 100
+                deltas[n] = targets[n] - float(row["gap"])
             expect("state", tour_undo=cursor, selected_nodes=2, primary=b)
             request = f"snap {scene} {mode} {clearance}" + (f" {embed}" if embed else "") + suffix
             expect(request, tour_undo=cursor+1, selected_nodes=2, primary=b)
@@ -1372,6 +1370,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 old = list(map(float, start["o"].split(",")))
                 new = list(map(float, end["o"].split(",")))
                 assert max(abs(new[i] - old[i]) for i in (0, 2)) < .001
+                assert abs(new[1] - old[1] - deltas[n]) < .001
                 contact = expect(f"ground {scene} {n} {mode}{suffix}", surface=surface or "bed")
                 assert abs(float(contact["gap"]) - targets[n]) < .001, contact
                 print("Ground", mode, n, end["o"], contact["point"], contact["height"], flush=True)
@@ -1384,6 +1383,16 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             expect(f"undo {scene} tour", tour_undo=cursor)
         assert matrix_pair() == before
         print("Ground anchors, repeat, undo and redo OK", a, b, flush=True)
+
+    if args.check_ground:
+        check_ground(args.check_ground, (
+            ("origin", .625, 0, ""), ("base", -.125, 0, "bed"),
+            ("origin", .625, 39, "bed"), ("base", -.125, 12.5, ""),
+            ("origin", .625, 39, "field"), ("base", -.125, 12.5, "field")))
+    if args.check_contact:
+        check_ground(args.check_contact, (
+            ("contact", .1, 0, ""), ("contact", -.05, 2, "bed"),
+            ("contact", -.02, 0, "field")))
     if args.check_group:
         first, second = args.check_group
         expect(f"tool {scene} select")
@@ -1906,6 +1915,8 @@ if __name__ == "__main__":
                         help="frame two movable nodes and verify their world matrices and pivot")
     parser.add_argument("--check-ground", type=int, nargs=2, metavar=("A", "B"),
                         help="snap two independent props over terrain by their origins and bases")
+    parser.add_argument("--check-contact", type=int, nargs=2, metavar=("A", "B"),
+                        help="snap two static props by their terrain contacts and verify history")
     parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-history", action="store_true",
