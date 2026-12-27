@@ -366,6 +366,17 @@ void TestAssetDatabase() {
     Check(adb.RescanProject(stats, err) && stats.moved == 1, "assetdb.rescan.moved");
     Check(adb.PathForGuid(guid, gotPath) && fs::path(gotPath) == fs::path(moved.generic_string()),
           "assetdb.rescan.healed");
+    for (const std::string kind : {"anim", "statemachine"}) {
+        const auto typed = fs::path(proj) / "content" / ("hero." + kind);
+        const auto id = std::string(32, kind == "anim" ? 'c' : 'd');
+        std::ofstream(typed) << "fixture";
+        Check(WriteAssetMeta(typed.generic_string(), id, kind, err) &&
+                  adb.AdoptFile(typed.generic_string(), id, "model", err),
+              "assetdb.typed.old_row");
+        Check(adb.RescanProject(stats, err) && adb.FindGuid(id, match) && match.kind == kind &&
+                  match.guid == id,
+              "assetdb.typed.refresh");
+    }
     // GUID-scoped store keys: same-named textures under different
     // models keep separate rows (Has gates on the hash).
     {

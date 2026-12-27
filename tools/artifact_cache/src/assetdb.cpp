@@ -126,7 +126,7 @@ void ParseManifestSidecar(const fs::path& metaPath, std::vector<ManifestEntry>& 
 // sidecars carry importer=model and keep the legacy "model" kind at
 // adoption. The importer fallback keeps cook assets collection-addressable
 // through rescans (WriteAssetMeta only writes importer=, never kind=).
-std::string BakeSidecarKind(const std::string& assetPath) {
+std::string SidecarKind(const std::string& assetPath) {
     std::ifstream in(MetaPathFor(assetPath), std::ios::binary);
     if (!in)
         return {};
@@ -147,11 +147,9 @@ std::string BakeSidecarKind(const std::string& assetPath) {
     }
     if (!kind.empty())
         return kind;
-    // Cook-asset importers double as kinds; everything else predates the
-    // field ("model", "bake", ...) — "bake" is the bake-asset writer's
-    // importer tag on files that always carry an explicit kind=, so it
-    // never reaches here with meaning; pass it through harmlessly.
-    if (importer == "gicook" || importer == "lmcook" || importer == "terrain")
+    // Only importers that double as registered asset kinds belong here.
+    if (importer == "gicook" || importer == "lmcook" || importer == "terrain" ||
+        importer == "anim" || importer == "statemachine")
         return importer;
     return {};
 }
@@ -631,7 +629,7 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
             continue; // no (valid) sidecar: adopted on import/open
         // Sidecar-declared kind wins (bake outputs: "gi"/"cubemap");
         // source sidecars predate the field and keep "model".
-        std::string kind = BakeSidecarKind(p.generic_string());
+        std::string kind = SidecarKind(p.generic_string());
         if (kind.empty())
             kind = "model";
         const auto kt = known.find(guid);
@@ -645,6 +643,11 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
             if (AdoptFile(p.generic_string(), guid, kind, aerr))
                 ++stats.moved;
             kt->second = rel;
+        } else if (kind == "anim" || kind == "statemachine") {
+            // Repair rows previously classified as models in place. The
+            // conditional upsert avoids WAL writes for unchanged assets.
+            if (!AdoptFile(p.generic_string(), guid, kind, err))
+                return false;
         }
         // DERIVED ASSETS (the gltf.meta manifest): the sidecar's
         // mesh/material/anim entries register into the same table (no
