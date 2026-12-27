@@ -189,7 +189,7 @@ def check_presets(client, expect, scene, path):
     print("Brush presets, pen isolation and tip history OK", flush=True)
 
 
-def verify(client, token, counts, contacts, args):
+def verify(client, token, counts, contacts, mouse_boxes, args):
     def expect(line, **expected):
         reply = client.request("v2 " + line)
         if not reply.startswith("v2 ok "):
@@ -519,6 +519,8 @@ def verify(client, token, counts, contacts, args):
         replace = expect(f"marquee {scene} replace {left}", selected_nodes=len(first),
                          primary=first[-1], inspector="node")
         check_selection(first, replace["primary"])
+        for label in ("quick", "replace"):
+            assert mouse_boxes[label] == [replace["primary"], *first], label
         print("Marquee replace", replace["primary"], *first, flush=True)
         picked = expect(f"node {scene} {first[-1]}", mesh=1, selected=1, node=first[-1])
         print("Picked", picked, flush=True)
@@ -543,7 +545,9 @@ def verify(client, token, counts, contacts, args):
         added = expect(f"marquee {scene} add {right}", selected_nodes=len(union),
                        primary=first[-1])
         check_selection(union, added["primary"])
+        assert mouse_boxes["add"] == [added["primary"], *union]
         print("Marquee add", added["primary"], *union, flush=True)
+        print("Pointer and TCP agree on both drags and Shift-add", len(first), len(union), flush=True)
         assert expect(f"marquee {scene} add {right}") == added
         assert expect(f"clear {scene}") == initial
         assert expect(f"node {scene} {first[-1]}") == dict(picked, selected="0")
@@ -1064,8 +1068,11 @@ def verify(client, token, counts, contacts, args):
 
 def run(args, prefs):
     key = secrets.token_hex(32)
+    mode = "tcp-path" if args.check_path else "tcp"
+    if args.check_box:
+        mode += "-box"
     env = dict(os.environ, TOURMALINE_EDITOR_PREFS_DIR=prefs,
-               TOURMALINE_EDITOR_BRUSH_REPLAY="tcp-path" if args.check_path else "tcp",
+               TOURMALINE_EDITOR_BRUSH_REPLAY=mode,
                TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
@@ -1099,8 +1106,12 @@ def run(args, prefs):
                 r"\[BrushContact\] (\w+) (\S+) (\S+) (\S+)", text)}
             assert contacts.keys() == {"sculpt", "scatter", "channels"}, contacts
             print("Pointer replay", counts, contacts, flush=True)
+            mouse_boxes = {name: row.split() for name, row in re.findall(
+                r"\[MarqueeReplay\] (quick|replace|add) ([0-9 ]+)", text)}
+            if args.check_box:
+                assert mouse_boxes.keys() == {"quick", "replace", "add"}, mouse_boxes.keys()
             with Client(int(port)) as client:
-                verify(client, key, counts, contacts, args)
+                verify(client, key, counts, contacts, mouse_boxes, args)
             if editor.wait(timeout=180):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
             if args.check_pixels:
@@ -1139,7 +1150,7 @@ if __name__ == "__main__":
     parser.add_argument("--check-overview", action="store_true",
                         help="sample both ends of a scene-wide rectangle and select all hits")
     parser.add_argument("--check-box", action="store_true",
-                        help="exercise two overlapping mesh rectangles and Shift-add")
+                        help="match one-frame and two-frame viewport drags and Shift-add over TCP")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
     parser.add_argument("--check-frame-delta", type=float, nargs=3, metavar=("X", "Y", "Z"),

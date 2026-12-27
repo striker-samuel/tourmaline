@@ -778,9 +778,10 @@ python tests/editor_tcp_replay.py <Editor> <project-copy> <scene.tour> <new-log>
 ```
 
 Replace the example nodes, expected range size, asset term and map coordinates for
-your scene or omit those checks. The hidden run uses private preferences,
-discards on exit and first injects brush pointer input. It then repeats
-the gestures through a real authenticated socket on the same document.
+your scene or omit those checks. The hidden run uses private preferences
+and discards on exit. It injects any requested marquee gestures followed
+by brush pointer input, then repeats the checks through a real authenticated
+socket on the same document.
 It compares changed entry counts, height, scatter mask, tile acceptance
 and channel bytes at the pointer contact. It samples again after undo,
 redo and a second undo. Use a map location where the brush changes both
@@ -842,9 +843,15 @@ stay fixed after the first Lit frame. Run this check on a ray-query
 device with no concurrent world edits or opacity streaming.
 
 Add `--check-box` to test inspection, paging, replace and additive
-selection using the two rectangles above. The first must contain at
-least one mesh, the second must add one, and each must contain at most
-768 nodes within the replay frame budget. The test inspects the primary
+selection using the two rectangles above. The hidden editor starts on
+World, then sends a single-frame drag, a two-frame drag and a Shift-drag
+through the viewport input handler. Extra motion after release checks
+that each rectangle ends at the button-up event. After the brush replay
+the TCP client repeats those gestures and compares all selected IDs in
+order, the primary node and the Inspector page. Keep the viewport and
+scene fixed. The first rectangle must contain at least one mesh, the
+second must add one, and each must contain at most 768 nodes within
+the replay frame budget. The test inspects the primary
 node before and after clearing selection. With `--asset` it also checks
 the enclosing reference GUID against the project registry when present.
 

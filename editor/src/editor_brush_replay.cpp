@@ -18,8 +18,10 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
         return true;
     // "tcp" runs the pointer test first, then gives the authenticated
     // test client the remaining hidden frames on the same document.
-    m_replay.penPath = std::string_view(text) == "tcp-path";
-    m_replay.tcpFollowup = m_replay.penPath || std::string_view(text) == "tcp";
+    const std::string_view mode(text);
+    m_replay.penPath = mode == "tcp-path" || mode == "tcp-path-box";
+    m_replay.checkBox = mode == "tcp-box" || mode == "tcp-path-box";
+    m_replay.tcpFollowup = m_replay.penPath || m_replay.checkBox || mode == "tcp";
     if (m_replay.tcpFollowup) {
         if (m_tcpConfig.token.empty())
             return false;
@@ -36,6 +38,67 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
     SetFrameBudget(1600 + 210 * n);
     SetBenchmarkHidden(true);
     return true;
+}
+
+// Exercise the real viewport release path before the terrain replay starts
+// at frame 100. Only the hidden, authenticated test session can request it.
+// Emit actual IDs so the client can compare every page, including order.
+void EditorApp::ReplayMarquee() {
+    const auto f = m_frameCounter;
+    if (f < 70 || f > 76 || !m_world || !m_dockViewportVisible)
+        return;
+    if (f == 70) {
+        ActivateTool(Tool::Select);
+        m_activeVp = 0;
+        SelectWorldNode();
+    }
+    if (f == 71 || f == 74 || f == 76) {
+        const auto* label = f == 71 ? "quick" : f == 74 ? "replace" : "add";
+        if (m_selection.empty() || m_selection.size() > 1536 ||
+            ActiveInspectorPage() != InspectorPage::Node || m_vpBoxDragging) {
+            std::fprintf(
+                stderr, "[MarqueeReplay] %s FAILED count=%zu\n", label, m_selection.size());
+            ++m_replay.failures;
+        } else {
+            std::string row = std::to_string(m_selected);
+            for (auto node : m_selection)
+                row += " " + std::to_string(node);
+            std::fprintf(stderr, "[MarqueeReplay] %s %s\n", label, row.c_str());
+        }
+        if (f == 71)
+            SelectWorldNode();
+        if (f == 76) {
+            ClearSelection();
+            m_replay.checkBox = false;
+        }
+        return;
+    }
+
+    const auto& rect = m_viewports[0].rect;
+    const auto send = [&](tour::EventType type, float u, float v) {
+        tour::Event e{};
+        e.type = type;
+        e.mouseButton = tour::MouseButton::Left;
+        e.x = rect.x + u * rect.w;
+        e.y = rect.y + v * rect.h;
+        OnInputEvent(e);
+        m_input.onEvent(e);
+    };
+    m_dockViewportHovered = true;
+    const bool add = f == 75;
+    if (add)
+        m_input.onKey(tour::Key::LeftShift, true);
+    if (f != 73)
+        send(tour::EventType::MouseButtonDown, add ? .5f : .125f, add ? .25f : .125f);
+    if (f != 72) {
+        send(tour::EventType::MouseButtonUp, add ? .875f : .625f, add ? .75f : .625f);
+        if (add)
+            m_input.onKey(tour::Key::LeftShift, false);
+        // Post-release motion in the same frame must not extend the box.
+        send(tour::EventType::MouseMotion, .84f, .55f);
+    } else {
+        send(tour::EventType::MouseMotion, .41f, .41f);
+    }
 }
 
 // All picking, spacing, tool activation, publication, history and

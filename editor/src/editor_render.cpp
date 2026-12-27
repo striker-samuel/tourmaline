@@ -2148,6 +2148,9 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // GizmoHandleInput(), selection, painting, etc.
     // ----------------------------------------------------
 
+    if (m_replay.checkBox)
+        ReplayMarquee();
+
     // Active-viewport mouse (viewport-local). Alt+LMB is the Maya orbit
     // gesture; clicks inside the UV inset strip use a different projection.
     const ViewportRect& vp = m_viewports[m_activeVp].rect;

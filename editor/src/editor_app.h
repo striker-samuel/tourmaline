@@ -671,10 +671,11 @@ class EditorApp : public tour::App {
     void LocateBrushPointer(BrushPointerInput& out) const;
     BrushPointerInput GetBrushPointerInput() const;
     void ApplyBrushInput(const BrushPointerInput& brushPointer, bool brushAllowed);
+    void ReplayMarquee();
     bool ReplayBrush(BrushPointerInput& pointer);
     struct {
         int cycles{}, step{}, tick{}, wait{}, failures{};
-        bool passed{}, tcpFollowup{}, penPath{};
+        bool passed{}, tcpFollowup{}, penPath{}, checkBox{};
         size_t before{}, after{};
         bool restored{};
     } m_replay;
