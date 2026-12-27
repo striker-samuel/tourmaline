@@ -157,9 +157,16 @@ to type metres. The two panels share a brush.
 | Command | Effect |
 | --- | --- |
 | `brush S filters` | Read both enabled flags, the stored limits and the terrain's `base` and `top` in metres. |
+| `brush S test X Z` | Read the mask cell centre (`cell_x`, `cell_z`), its `height` in metres, slope in `degrees`, and the independent `height_blocked` and `slope_blocked` flags. |
 | `brush S elevation LOW HIGH` | Enable an inclusive height band within the terrain's vertical extent. |
 | `brush S slope DEGREES` | Enable the maximum incline from 0 to 90 degrees. Zero limits painting to flat ground. |
 | `brush S elevation off`, `brush S slope off` | Disable one filter and retain its values. |
+
+With either filter on, hover over the map or viewport to see which
+limits block the cell under the pointer. The read-only `test` command
+samples the same cell even with both filters off. A passing cell may
+still receive no paint due to a hole, the brush tip or an unchanged
+target. Adjacent cells in a wide dab may give different results.
 
 Each mask sample must pass both enabled filters. The scene uses live
 heights, including sculpt edits. A stroke that changes no samples
@@ -172,6 +179,7 @@ python tools/editor_tcp.py 49321 tool 3 channels
 python tools/editor_tcp.py 49321 brush 3 filters
 python tools/editor_tcp.py 49321 brush 3 elevation 900 1100
 python tools/editor_tcp.py 49321 brush 3 slope 25
+python tools/editor_tcp.py 49321 brush 3 test -415 -8801
 python tools/editor_tcp.py 49321 paint 3 --type dab -415 -8801
 python tools/editor_tcp.py 49321 brush 3 elevation off
 python tools/editor_tcp.py 49321 brush 3 slope off

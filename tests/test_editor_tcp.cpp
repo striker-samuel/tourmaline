@@ -126,6 +126,9 @@ void protocol() {
            pressure->points[1] == 1);
     assert(action("v2 brush 7 profile crease").action->tipIndex == 3);
     assert(action("v2 brush 7 alpha chisel").action->tipIndex == 2);
+    auto cell = action("v2 brush 7 test -415 -8801").action;
+    assert(cell && cell->setting == BrushSetting::Test && cell->points[0] == -415 &&
+           cell->points[1] == -8801);
     assert(action("v2 brush 7 filters").action->setting == BrushSetting::Filters);
     auto limits = action("v2 brush 7 elevation -512 990").action;
     assert(limits && limits->setting == BrushSetting::Elevation && !limits->filterOff &&
@@ -430,6 +433,9 @@ void protocol() {
                          "v2 brush 7 slope nan",
                          "v2 brush 7 elevation 2 1",
                          "v2 brush 7 elevation off 0",
+                         "v2 brush 7 test 0",
+                         "v2 brush 7 test 0 1 2",
+                         "v2 brush 7 test nan 20",
                          "v2 brush 7 filters 10",
                          "v2 brush 7 elevation 5",
                          "v2 brush 7 slope",
@@ -671,6 +677,9 @@ void queries() {
     r.data = ChannelHistory{3, 5, 12000, 18000, 6000, 128, 134217728};
     assert(format(r).ends_with(" undo=3 redo=5 undo_bytes=12000 redo_bytes=18000 "
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
+    r.data = ChannelTest{-2.5f, 4, 17, 33.5f, false, true};
+    assert(format(r).ends_with(
+        " cell_x=-2.5 cell_z=4 height=17 degrees=33.5 height_blocked=0 slope_blocked=1\n"));
     r.data = ChannelFilters{true, false, -512, 900, 60, -512, 4608};
     assert(
         format(r).ends_with(" height=1 low=-512 high=900 slope=0 degrees=60 base=-512 top=4608\n"));

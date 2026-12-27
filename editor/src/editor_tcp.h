@@ -110,6 +110,7 @@ enum class BrushSetting {
     Filters,
     Elevation,
     Slope,
+    Test,
     Presets,
     Preset,
     Tip,
@@ -239,6 +240,10 @@ struct ChannelInfo {
 struct ChannelFilters {
     bool height{}, slope{};
     float low{}, high{}, degrees{}, base{}, top{};
+};
+struct ChannelTest {
+    float x, z, height, degrees;
+    bool heightBlocked, slopeBlocked;
 };
 struct ChannelHistory {
     size_t undo, redo, undoBytes, redoBytes, restoreBytes, maxGestures, budget;
@@ -479,6 +484,7 @@ struct Result {
                  ChannelInfo,
                  ChannelInputs,
                  ChannelFilters,
+                 ChannelTest,
                  ChannelHistory,
                  ScatterInfo,
                  NearbyInfo,

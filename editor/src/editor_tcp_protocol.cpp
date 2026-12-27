@@ -69,12 +69,11 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 29> settings{
-    "current", "radius",      "strength", "spacing",  "fit",       "layer",
-    "flow",    "hardness",    "target",   "rows",     "inputs",    "weights",
-    "targets", "pick",        "history",  "filters",  "elevation", "slope",
-    "presets", "preset",      "tip",      "pressure", "profile",   "alpha",
-    "focus",   "orientation", "invert",   "depth",    "reset_tip"};
+constexpr std::array<Text, 30> settings{
+    "current",   "radius", "strength",    "spacing", "fit",     "layer",    "flow",     "hardness",
+    "target",    "rows",   "inputs",      "weights", "targets", "pick",     "history",  "filters",
+    "elevation", "slope",  "test",        "presets", "preset",  "tip",      "pressure", "profile",
+    "alpha",     "focus",  "orientation", "invert",  "depth",   "reset_tip"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -294,12 +293,12 @@ Request control(Text rest, Text token, bool& authorized) {
                     return {bad, {}};
                 return {{}, a};
             }
-            if (a.setting == BrushSetting::Pick || a.setting == BrushSetting::Weights ||
-                a.setting == BrushSetting::Targets) {
+            if (a.setting == BrushSetting::Pick || a.setting == BrushSetting::Test ||
+                a.setting == BrushSetting::Weights || a.setting == BrushSetting::Targets) {
                 const auto count = a.setting == BrushSetting::Weights ? 3 : 2;
                 if (!coords(3, count))
                     return {bad, {}};
-                if (a.setting != BrushSetting::Pick) {
+                if (a.setting != BrushSetting::Pick && a.setting != BrushSetting::Test) {
                     for (int i = 0; i < count; ++i)
                         if (a.points[i] < 0 || a.points[i] > 1)
                             return {bad, {}};
@@ -708,6 +707,11 @@ std::string format(const Result& r) {
                " high=" + decimal(f->high) + " slope=" + std::to_string(f->slope) +
                " degrees=" + decimal(f->degrees) + " base=" + decimal(f->base) +
                " top=" + decimal(f->top) + "\n";
+    if (auto* t = std::get_if<ChannelTest>(&r.data))
+        return prefix + " cell_x=" + decimal(t->x) + " cell_z=" + decimal(t->z) +
+               " height=" + decimal(t->height) + " degrees=" + decimal(t->degrees) +
+               " height_blocked=" + std::to_string(t->heightBlocked) +
+               " slope_blocked=" + std::to_string(t->slopeBlocked) + "\n";
     if (auto* c = std::get_if<ChannelInputs>(&r.data))
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +

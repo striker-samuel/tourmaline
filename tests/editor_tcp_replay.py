@@ -1029,14 +1029,24 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                     assert client.request(f"v2 {brush} {bad}") == "v2 error bad_request"
                     assert expect(brush + " filters") == limits
                 history = expect(brush + " history")
+                test = f"{brush} test {x} {z}"
+                cell = expect(test, height_blocked=0, slope_blocked=0)
+                assert float(cell["height"]) > float(lo) and float(cell["degrees"]) > 0
+                assert expect(f"{brush} test {cell['cell_x']} {cell['cell_z']}") == cell
+                assert client.request(f"v2 {brush} test 90000 90000") == "v2 error outside_map"
+                print("World Channels cell", cell, flush=True)
                 expect(f"{brush} elevation {lo} {lo}", height=1, high=lo)
+                expect(test, height_blocked=1, slope_blocked=0)
                 expect(f"paint {scene} dab {x} {z}", changed=0)
                 assert expect(probe) == original and expect(brush + " history") == history
-                expect(f"{brush} elevation {lo} {hi}", high=hi)
                 expect(brush + " slope 0", height=1, slope=1, degrees=0)
+                expect(test, height_blocked=1, slope_blocked=1)
+                expect(f"{brush} elevation {lo} {hi}", high=hi)
+                expect(test, height_blocked=0, slope_blocked=1)
                 expect(f"paint {scene} dab {x} {z}", changed=0)
                 assert expect(probe) == original and expect(brush + " history") == history
                 expect(brush + " slope 90", degrees=90)
+                assert expect(test) == cell and expect(brush + " history") == history
                 print("World Channels elevation and slope rejected both dabs without history", flush=True)
             expect(f"paint {scene} dab {x} {z}")
             rgba[lane] = str(byte)

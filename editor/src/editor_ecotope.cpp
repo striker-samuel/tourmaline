@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -1008,6 +1009,59 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         }
 }
 
+namespace {
+struct TerrainFilter {
+    const Document& doc;
+    const Brush& brush;
+    const smvk::terrain::TerrainHField* surface;
+    const float h =
+        surface ? surface->meta.hTileSize / surface->meta.hRes : doc.meta.hTileSize / hSide;
+    const float rise = 2 * h * std::tan(glm::radians(std::min(brush.slope, 89.99f)));
+
+    float height(glm::vec2 p) const {
+        return surface ? smvk::terrain::SampleHeight(*surface, p.x, p.y) : doc.elevation(p);
+    }
+    float riseSquared(glm::vec2 p) const {
+        const float dx = height(p + glm::vec2(h, 0)) - height(p - glm::vec2(h, 0));
+        const float dz = height(p + glm::vec2(0, h)) - height(p - glm::vec2(0, h));
+        return dx * dx + dz * dz;
+    }
+    bool rejectsHeight(float y) const {
+        return brush.filterHeight && (y < brush.low || y > brush.high);
+    }
+    bool limitsSlope() const {
+        return brush.filterSlope && brush.slope < 90;
+    }
+    bool rejectsSlope(float squared) const {
+        return limitsSlope() && squared > rise * rise;
+    }
+};
+} // namespace
+
+std::optional<FilterSample> Document::filterAt(glm::vec2 p,
+                                               const Brush& b,
+                                               const smvk::terrain::TerrainHField* surface) const {
+    const auto first = origin(), last = first + meta.worldSize;
+    if (!blocks || !(p.x >= first.x && p.y >= first.y && p.x <= last.x && p.y <= last.y))
+        return {};
+    const auto q = glm::ivec2(glm::clamp((p - first) / pitch(), 0.f, float(blocks * side - 1)));
+    const auto cell = first + (glm::vec2(q) + 0.5f) * pitch();
+    const TerrainFilter filter{*this, b, surface};
+    const float height = filter.height(cell);
+    const float squared = filter.riseSquared(cell);
+    const float degrees = glm::degrees(std::atan2(std::sqrt(squared), 2 * filter.h));
+    return FilterSample{
+        cell, height, degrees, filter.rejectsHeight(height), filter.rejectsSlope(squared)};
+}
+
+void FilterSample::label(char* text, size_t size) const {
+    const char* status = heightBlocked
+                             ? (slopeBlocked ? "Blocked by height and slope" : "Blocked by height")
+                         : slopeBlocked ? "Blocked by slope"
+                                        : "Terrain filters pass";
+    std::snprintf(text, size, "Cell  %.2f m  %.2f deg   %s", height, degrees, status);
+}
+
 void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::TerrainHField* surface) {
     const tour::brush::TipSampler sampler(b.tip);
     const auto& c = program.properties;
@@ -1017,12 +1071,8 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
         return glm::ivec2(glm::clamp((p - origin()) / pitch(), 0.f, float(last)));
     };
     const auto lo = box(center - radius), hi = box(center + radius);
-    const auto sampleHeight = [&](glm::vec2 xz) {
-        return surface ? smvk::terrain::SampleHeight(*surface, xz.x, xz.y) : elevation(xz);
-    };
-    const float h = surface ? surface->meta.hTileSize / surface->meta.hRes : meta.hTileSize / hSide;
-    const float datum = b.tip.depth > 0 ? sampleHeight(center) : 0;
-    const float rise = 2 * h * std::tan(glm::radians(std::min(b.slope, 89.99f)));
+    const TerrainFilter filter{*this, b, surface};
+    const float datum = b.tip.depth > 0 ? filter.height(center) : 0;
     struct Change {
         int x, z;
         Pixel value;
@@ -1081,8 +1131,8 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     continue;
                 float mask = 1;
                 if (b.filterHeight || b.tip.depth > 0) {
-                    const float y = sampleHeight(p);
-                    if (b.filterHeight && (y < b.low || y > b.high))
+                    const float y = filter.height(p);
+                    if (filter.rejectsHeight(y))
                         continue;
                     mask = sampler.depthMask(y - datum);
                 }
@@ -1090,14 +1140,8 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     tipAmount(b, sampler, distance, (p - center) / radius, p, mask);
                 if (amount <= 0)
                     continue;
-                if (b.filterSlope && b.slope < 90) {
-                    const float dx =
-                        sampleHeight(p + glm::vec2(h, 0)) - sampleHeight(p - glm::vec2(h, 0));
-                    const float dz =
-                        sampleHeight(p + glm::vec2(0, h)) - sampleHeight(p - glm::vec2(0, h));
-                    if (dx * dx + dz * dz > rise * rise)
-                        continue;
-                }
+                if (filter.limitsSlope() && filter.rejectsSlope(filter.riseSquared(p)))
+                    continue;
                 glm::vec4 target = weights(pixel);
                 if (b.mode == Mode::Paint) {
                     // Saturate before applying flow. An invalid custom result

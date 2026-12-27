@@ -573,6 +573,14 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                               doc->meta.baseY,
                                               doc->meta.baseY + doc->meta.range};
             return result;
+        case BrushSetting::Test: {
+            const auto v = doc->filterAt({p[0], p[1]}, b, &m_world->terrainSource.hfield);
+            if (!v)
+                return {"outside_map"};
+            result.data = tcp::ChannelTest{
+                v->cell.x, v->cell.y, v->height, v->degrees, v->heightBlocked, v->slopeBlocked};
+            return result;
+        }
         case BrushSetting::History: {
             const auto h = doc->history();
             result.data = tcp::ChannelHistory{

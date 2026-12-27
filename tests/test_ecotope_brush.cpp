@@ -1202,6 +1202,14 @@ void test(const fs::path& dir) {
     b.flow = 0.5f;
     b.filterSlope = true;
     b.slope = 25;
+    const auto slopeCell = d.filterAt({2, 1}, b);
+    check(slopeCell && slopeCell->degrees > 25 && slopeCell->slopeBlocked &&
+              !slopeCell->heightBlocked,
+          "terrain filter uses central differences on the mask cell");
+    const auto edge = d.origin() + d.meta.worldSize;
+    const auto outer = d.filterAt(edge, b);
+    check(outer && outer->cell == edge - .5f * d.pitch() && !d.filterAt(edge + d.pitch(), b),
+          "the boundary belongs to the last cell and points beyond the map fail");
     d.stroke({2, 1}, b);
     d.finish();
     check(!d.dirtyCount(), "slope rejection");
@@ -1218,6 +1226,19 @@ void test(const fs::path& dir) {
         live.meta.hRes = 512;
         live.tiles.emplace_back(live.meta.HeightBytes(), uint8_t(3)); // flat at 771 m
         auto filtered = b;
+        filtered.filterSlope = true;
+        filtered.slope = 10;
+        const auto diskCell = d.filterAt({2, 1}, filtered);
+        const auto sculptedCell = d.filterAt({2, 1}, filtered, &live);
+        check(diskCell && diskCell->heightBlocked && diskCell->slopeBlocked && sculptedCell &&
+                  !sculptedCell->blocked() && sculptedCell->degrees == 0 &&
+                  sculptedCell->cell == diskCell->cell && !d.dirtyCount(),
+              "filter query uses the current sculpt and never edits the mask");
+        filtered.low = filtered.high = sculptedCell->height;
+        filtered.slope = 0;
+        check(!d.filterAt(sculptedCell->cell, filtered, &live)->blocked(),
+              "equal elevation and slope limits pass");
+        filtered = b;
         filtered.filterSlope = true;
         filtered.slope = 10;
         d.stroke({2, 1}, filtered, &live);

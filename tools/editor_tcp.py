@@ -276,7 +276,7 @@ def main():
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
                              "layer", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
-                             "elevation", "slope", "pick", "weights", "targets", "presets", "preset", "tip",
+                             "elevation", "slope", "test", "pick", "weights", "targets", "presets", "preset", "tip",
                              "pressure", "profile", "alpha", "focus", "orientation", "invert",
                              "depth", "reset_tip"))
             cmd.add_argument("value", nargs="?")
@@ -490,7 +490,7 @@ def main():
                 if args.mode == "elevation" and (len(values) != 2 or values[0] > values[1]):
                     parser.error("brush elevation takes ordered LOW HIGH limits in metres")
                 args.value, *args.extra = values
-        elif args.mode in ("pick", "weights", "targets"):
+        elif args.mode in ("pick", "test", "weights", "targets"):
             count = 3 if args.mode == "weights" else 2
             try:
                 values = [float(v) for v in [args.value, *args.extra]]
@@ -498,7 +498,7 @@ def main():
                 parser.error(f"brush {args.mode} requires numeric values")
             if len(values) != count or not all(map(math.isfinite, values)):
                 parser.error(f"brush {args.mode} requires {count} finite values")
-            if args.mode != "pick" and not all(0 <= v <= 1 for v in values):
+            if args.mode not in ("pick", "test") and not all(0 <= v <= 1 for v in values):
                 parser.error("each weight or target must be in [0,1]")
             if args.mode == "weights" and not any(values):
                 parser.error("at least one weight must be nonzero")

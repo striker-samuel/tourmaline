@@ -55,6 +55,7 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 pressure 1 0", "v2 brush 3 pressure 1 0"),
             ("brush 3 profile bell", "v2 brush 3 profile bell"),
             ("brush 3 alpha off", "v2 brush 3 alpha off"),
+            ("brush 3 test -415 -8801", "v2 brush 3 test -415.0 -8801.0"),
             ("brush 3 filters", "v2 brush 3 filters"),
             ("brush 3 elevation -512 1000", "v2 brush 3 elevation -512.0 1000.0"),
             ("brush 3 slope 0", "v2 brush 3 slope 0.0"),
@@ -172,7 +173,7 @@ class EditorClientTests(unittest.TestCase):
             start.assert_not_called()
 
     def test_invalid_channel_filters(self):
-        for args in ("filters 1", "slope 91", "slope -1", "slope nan", "slope 5 2",
+        for args in ("test 2", "test 3 2 4", "test inf 0", "filters 1", "slope 91", "slope -1", "slope nan", "slope 5 2",
                      "elevation", "elevation off 10", "elevation nan 5", "elevation 30 20"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \

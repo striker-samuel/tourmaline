@@ -772,17 +772,27 @@ void EditorApp::DrawViewportChrome() {
                                            return OverlayPx(clip, rect);
                                        });
                 }
+                const auto status = [&](const auto& sample, ImU32 tint) {
+                    char label[96];
+                    sample.label(label, sizeof(label));
+                    const auto size = ImGui::CalcTextSize(label);
+                    const auto pos = OverlayScreenPx(rect.x + 12, rect.y + rect.h - 36);
+                    dl->AddRectFilled({pos.x - 5, pos.y - 3},
+                                      {pos.x + size.x + 5, pos.y + size.y + 3},
+                                      IM_COL32(0, 0, 0, 165),
+                                      3.f);
+                    dl->AddText(pos, tint, label);
+                };
                 if (scatter && sceneField && m_placement.showOverlay) {
-                    if (const auto sample = m_placement.scatterAt({center.x, center.z})) {
-                        char label[96];
-                        sample->label(label, sizeof(label));
-                        const auto size = ImGui::CalcTextSize(label);
-                        const auto pos = OverlayScreenPx(rect.x + 12, rect.y + rect.h - 36);
-                        dl->AddRectFilled({pos.x - 5, pos.y - 3},
-                                          {pos.x + size.x + 5, pos.y + size.y + 3},
-                                          IM_COL32(0, 0, 0, 165),
-                                          3.f);
-                        dl->AddText(pos, color, label);
+                    if (const auto sample = m_placement.scatterAt({center.x, center.z}))
+                        status(*sample, color);
+                } else if (channels && sceneField && !m_ecotopes.pickingSample()) {
+                    const auto& b = m_ecotopes.liveBrush();
+                    const auto* doc = m_ecotopes.bound(m_landscape.directory);
+                    if (doc && (b.filterHeight || b.filterSlope)) {
+                        if (const auto cell = doc->filterAt(
+                                {center.x, center.z}, b, &m_world->terrainSource.hfield))
+                            status(*cell, cell->blocked() ? IM_COL32(255, 190, 80, 255) : color);
                     }
                 }
                 if (pointer.pen) {

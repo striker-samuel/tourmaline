@@ -72,6 +72,18 @@ struct Brush {
     bool filterHeight = false, filterSlope = false;
 };
 
+// The terrain limits apply to individual mask texels. This readout does
+// not predict coverage, tip opacity or the result across a whole dab.
+struct FilterSample {
+    glm::vec2 cell;
+    float height, degrees;
+    bool heightBlocked, slopeBlocked;
+    bool blocked() const {
+        return heightBlocked || slopeBlocked;
+    }
+    void label(char* text, size_t size) const;
+};
+
 // One terrain.meta source directory. Cooked files are never modified.
 // Keep the live planes contiguous for publication. History and the Restore
 // brush retain only modified blocks, independently for each plane.
@@ -92,6 +104,10 @@ class Document {
     }
     float elevation(glm::vec2 p) const;
     Pixel sample(glm::vec2 p) const;
+    std::optional<FilterSample> filterAt(
+        glm::vec2 p,
+        const Brush& brush,
+        const smvk::terrain::TerrainHField* surface = nullptr) const;
     EcotopeMix painted(glm::vec2 p) const;
     EcotopeTable ecotopes;
     // The viewport can supply the current sculpted surface. Source-map

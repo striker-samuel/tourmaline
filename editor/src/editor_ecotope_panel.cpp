@@ -1150,6 +1150,15 @@ bool Panel::draw(glm::vec3& target,
         if (map.tool == wm::Tool::Sculpt) {
             const auto applied = tip({pressure});
             const float radius = applied.radius * map.view.scale;
+            if (!sampling && (applied.filterHeight || applied.filterSlope) && canvas.size.y > 150) {
+                if (const auto cell = d.filterAt(p, applied, surface)) {
+                    char label[96];
+                    cell->label(label, sizeof(label));
+                    canvas.tag(canvas.pos + glm::vec2(7, 23 + 2 * ImGui::GetFontSize()),
+                               label,
+                               cell->blocked() ? wm::gold : wm::mint);
+                }
+            }
             if (!sampling)
                 MapTipOutline(canvas,
                               applied.tip.oriented(d.strokeDirection().x, d.strokeDirection().y),
