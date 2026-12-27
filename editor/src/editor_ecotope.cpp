@@ -4,6 +4,7 @@
 #include "editor_ecotope.h"
 #include "../../tools/pak_cooker/ecotope_collections.h"
 #include "../../tools/pak_cooker/terrain_channels.h"
+#include "editor_brush_jobs.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 
@@ -12,13 +13,11 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
-#include <future>
 #include <limits>
 #include <memory>
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <stdexcept>
-#include <thread>
 #include <type_traits>
 
 namespace editor::ecotope {
@@ -143,33 +142,6 @@ struct RowBlend {
 // Bound scratch memory during long interpolated drags. This
 // is a batch size, never a limit on the number of dabs in a stroke.
 constexpr size_t batchSize = 16;
-
-// Short, synchronous CPU work. Keep the editor thread on one partition
-// and join before any renderer, history or preview consumer can run.
-// Wide mask strokes can cover millions of texels in one event. Leave
-// about a quarter of larger machines available for rendering and streaming.
-// Small strokes are still bounded by row work or the number of dirty tiles.
-constexpr size_t maxParts = 24;
-size_t partCount(size_t requested) {
-    static const size_t available = [] {
-        const size_t threads = std::max(1u, std::thread::hardware_concurrency());
-        return std::min(threads, std::clamp(threads - threads / 4, size_t{8}, maxParts));
-    }();
-    return std::min(requested, available);
-}
-
-template <class Run> void runParts(size_t count, const Run& run) {
-    if (count <= 1) {
-        run(0);
-        return;
-    }
-    std::array<std::future<void>, maxParts - 1> workers;
-    for (size_t i = 1; i < count; ++i)
-        workers[i - 1] = std::async([&, i] { run(i); });
-    run(0);
-    for (size_t i = 1; i < count; ++i)
-        workers[i - 1].get();
-}
 
 // Equal byte counts need not have the same packing (e.g. swapping
 // quarter-resolution density and full-resolution coverage). Include
@@ -594,8 +566,8 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         bool membership{}, stands{};
     };
     std::vector<Effects> effects(changed.size());
-    const auto parts = partCount(changed.size());
-    runParts(parts, [&](size_t part) {
+    const auto parts = brush::partCount(changed.size());
+    brush::runParts(parts, [&](size_t part) {
         for (size_t index = part; index < changed.size(); index += parts) {
             const auto i = changed[index];
             const auto& tile = tiles[i].live;
@@ -923,7 +895,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         hi = glm::max(hi, stamps[i].hi);
     }
     const auto path = std::span(stamps).first(centers.size());
-    const auto parts = partCount(std::max<size_t>(1, work / 8192));
+    const auto parts = brush::partCount(std::max<size_t>(1, work / 8192));
     const RowBlend blend(program.selected);
     // Restrict row buffers to tiles intersecting the swept area. A long
     // diagonal would otherwise reserve both empty corners of its bounds.
@@ -944,8 +916,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         std::array<Pixel, side> pixels;
         std::array<EcotopeMix, side> paint;
     };
-    std::array<std::vector<Row>, maxParts> output;
-    runParts(parts, [&](size_t part) {
+    std::array<std::vector<Row>, brush::maxParts> output;
+    brush::runParts(parts, [&](size_t part) {
         auto& rows = output[part];
         size_t count = 0;
         for (size_t i = part; i < spans.size(); i += parts)
@@ -1086,10 +1058,10 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
          ((c.ecotope == 0 || c.ecotopeOp == "blend") && (c.density == 0 || c.densityOp == "set") &&
           (c.coverage == 0 || c.coverageOp == "set")));
     const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
-    const auto parts = independent ? partCount(std::max(1, width * rows / 8192)) : 1;
-    std::array<std::vector<Change>, maxParts> changes;
+    const auto parts = independent ? brush::partCount(std::max(1, width * rows / 8192)) : 1;
+    std::array<std::vector<Change>, brush::maxParts> changes;
     const bool buffered = parts > 1 || b.mode == Mode::Smooth;
-    runParts(parts, [&](size_t part) {
+    brush::runParts(parts, [&](size_t part) {
         const int first = lo.y + int(rows * part / parts);
         const int end = lo.y + int(rows * (part + 1) / parts);
         auto& output = changes[part];

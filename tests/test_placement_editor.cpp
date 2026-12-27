@@ -613,6 +613,37 @@ void TestScatterMask() {
     stamps.clear();
     compare(0, "pe.mask.clear");
     Check(cache.mask.Sample(0, 2, 4) == 0.f, "pe.mask.no-residue");
+
+    // Compare the smooth fast path against the general influence function.
+    // Include saturation, repeated erase, a clipped edge and an angled tip.
+    stamps = {{-13, 2, 96, .8f},
+              {-10, 5, 96, .9f},
+              {3, 0, 36, 1, true},
+              {3, 0, 36, 1, true},
+              {56, 1, 21, .5f}};
+    stamps.back().tip.stencil = tour::brush::Stencil::Chisel;
+    stamps.back().tip.angle = 45;
+    cache.update(stamps, origin, extent);
+    std::vector<float> reference(256 * 256);
+    for (const auto& stamp : stamps) {
+        const auto center = (glm::vec2(stamp.x, stamp.z) - origin) / cache.mask.spacing;
+        tour::brush::TipSampler sampler(stamp.tip);
+        for (int z = 0; z < 256; ++z) {
+            for (int x = 0; x < 256; ++x) {
+                const glm::vec2 p(x, z);
+                const auto world = origin + p * cache.mask.spacing;
+                const auto delta = (p - center) * cache.mask.spacing;
+                const float w = stamp.opacity * sampler.influence(glm::length(delta) / stamp.radius,
+                                                                  delta.x / stamp.radius,
+                                                                  delta.y / stamp.radius,
+                                                                  world.x,
+                                                                  world.y);
+                auto& v = reference[z * 256 + x];
+                v = std::clamp(v + (stamp.erase ? -w : w), 0.f, 1.f);
+            }
+        }
+    }
+    Check(cache.mask.weights == reference, "pe.mask.smooth-and-angled-reference");
 }
 
 void TestSceneScatter() {
@@ -712,6 +743,42 @@ void TestSceneScatter() {
     stamps = {{2048, 2048, 32, 1}};
     Check(update({2048, 2048}) && preview.sample({2048, 2048}).weight > .99f,
           "pe.scene.inspect-closed-upper-edge");
+
+    // Paint one cell per refresh, then generate the same 16 cells at
+    // once. The spacing filter, graph trace and rejection cap all depend
+    // on identical merge order regardless of worker completion order.
+    SceneScatterPreview serial, batch;
+    std::vector<PreviewPoint> placed, skipped;
+    stamps.clear();
+    layer.config.minSpacing = 9;
+    layer.config.candidatesPerTile = 192;
+    bool ok = true;
+    for (int z = -2; z < 2; ++z) {
+        for (int x = -2; x < 2; ++x) {
+            const float cx = x * 128.f + 64, cz = z * 128.f + 64;
+            stamps.push_back({cx, cz, 64, 1});
+            stamps.push_back({cx, cz, 42, .65f, true});
+            ok &= serial.update(terrain, stamps, {}, graph, layer, true, placed, skipped);
+            ok &= serial.rebuilt == 1;
+        }
+    }
+    Check(ok && !placed.empty() && skipped.size() == 1500, "pe.scene.serial-cells");
+    auto equal = [](const PreviewPoint& a, const PreviewPoint& b) {
+        return a.id == b.id && a.p == b.p && a.tile == b.tile && a.proto == b.proto &&
+               a.candidate == b.candidate;
+    };
+    Check(batch.update(terrain, stamps, {}, graph, layer, true, accepted, rejected) &&
+              batch.rebuilt == 16 &&
+              std::equal(placed.begin(), placed.end(), accepted.begin(), accepted.end(), equal) &&
+              std::equal(skipped.begin(), skipped.end(), rejected.begin(), rejected.end(), equal),
+          "pe.scene.parallel-order");
+    bool sameCells = serial.cells.size() == batch.cells.size();
+    for (const auto& [key, a] : serial.cells) {
+        const auto it = batch.cells.find(key);
+        sameCells &= it != batch.cells.end() && it->second.accepted == a.accepted &&
+                     it->second.paint.mask.weights == a.paint.mask.weights;
+    }
+    Check(sameCells, "pe.scene.parallel-masks-and-counts");
 }
 
 int main() {

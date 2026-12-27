@@ -7,6 +7,7 @@
 // editor_placement_ui.cpp. This TU is engine-only (unit-testable).
 
 #include "editor_placement.h"
+#include "editor_brush_jobs.h"
 #include <Engine/Placement/brush_tip_io.h>
 
 #include "editor_dg.h"
@@ -50,19 +51,27 @@ size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
         const int x1 = std::min(255, int(std::ceil(cx + rx)));
         const int z0 = std::max(0, int(std::floor(cz - rz)));
         const int z1 = std::min(255, int(std::ceil(cz + rz)));
-        for (int z = z0; z <= z1; ++z)
+        // A smooth round tip only needs radial falloff. Keep the same
+        // float operations and clamp after every dab, including erasers.
+        const bool round = !stamp.tip.patterned();
+        const float signedOpacity = stamp.erase ? -stamp.opacity : stamp.opacity;
+        for (int z = z0; z <= z1; ++z) {
+            float* row = mask.weights.data() + size_t(z) * mask.width;
+            const float dz = (float(z) - cz) * mask.spacing.y;
             for (int x = x0; x <= x1; ++x) {
+                if (row[x] == (stamp.erase ? 0.f : 1.f))
+                    continue;
                 const float dx = (float(x) - cx) * mask.spacing.x;
-                const float dz = (float(z) - cz) * mask.spacing.y;
                 const float dist = std::sqrt(dx * dx + dz * dz) / stamp.radius;
-                const float w = stamp.opacity * sampler.influence(dist,
-                                                                  dx / stamp.radius,
-                                                                  dz / stamp.radius,
-                                                                  origin.x + x * mask.spacing.x,
-                                                                  origin.y + z * mask.spacing.y);
-                float& value = mask.weights[size_t(z) * mask.width + size_t(x)];
-                value = std::clamp(value + (stamp.erase ? -w : w), 0.0f, 1.0f);
+                const float force = round ? tour::brush::TipSampler::smooth(1.f - dist)
+                                          : sampler.influence(dist,
+                                                              dx / stamp.radius,
+                                                              dz / stamp.radius,
+                                                              origin.x + x * mask.spacing.x,
+                                                              origin.y + z * mask.spacing.y);
+                row[x] = std::clamp(row[x] + signedOpacity * force, 0.f, 1.f);
             }
+        }
     }
     applied.insert(applied.end(), stamps.begin() + start, stamps.end());
     return stamps.size() - start;
@@ -153,7 +162,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     }
     indexedOrigin = origin;
     indexedSize = meta.worldSize;
-    for (size_t i = indexed.size(); i < stamps.size(); ++i) {
+    const size_t firstNew = indexed.size();
+    for (size_t i = firstNew; i < stamps.size(); ++i) {
         const auto& s = stamps[i];
         if (!std::isfinite(s.x) || !std::isfinite(s.z) || !(s.radius > 0 && s.radius <= 256))
             continue;
@@ -200,14 +210,18 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     });
     const float spacing = layer.config.minSpacing;
     layer.config.minSpacing = 0; // one shared spacing filter across cell seams
-    std::vector<tour::RenderInstance> all;
-    std::vector<tour::StableID> ids;
     struct Owner {
         tour::TileID tile;
         Cell* cell;
+        const std::vector<size_t>* indices;
+        glm::vec2 origin, extent;
+        tour::HeightfieldData heights;
+        bool terrainChanged = false;
+        bool updated = false;
     };
     std::vector<Owner> owners;
-    std::vector<PaintStamp> local;
+    owners.reserve(order.size());
+    size_t dirty = 0;
     for (const auto& id : order) {
         const auto& indices = bins.at(id);
         auto& cell = cells[id];
@@ -216,37 +230,67 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
         const glm::vec2 hi = glm::min(origin + meta.worldSize, base + CellSize);
         if (hi.x <= lo.x || hi.y <= lo.y)
             continue;
-        tour::HeightfieldData heights;
+        auto& work =
+            owners.emplace_back(Owner{{id.first, 0, id.second}, &cell, &indices, lo, hi - lo, {}});
+        auto& heights = work.heights;
         if (!tour::HarvestWorldHeightfield(world, lo, hi, 1, heights))
             return false;
-        local.clear();
-        for (size_t i : indices)
-            local.push_back(stamps[i]);
-        const tour::TileID tile{id.first, 0, id.second};
-        const auto offset = uint32_t(owners.size()) * n;
-        cell.accepted = 0;
-        owners.push_back({tile, &cell});
-        if (cell.paint.update(local, lo, hi - lo) || cell.field.heights != heights.heights ||
-            cell.field.origin != heights.origin || cell.field.spacing != heights.spacing) {
-            ++rebuilt;
-            cell.field = std::move(heights);
+        work.terrainChanged = cell.field.heights != heights.heights ||
+                              cell.field.origin != heights.origin ||
+                              cell.field.spacing != heights.spacing;
+        // Only a scheduling estimate. The exact prefix check in ScatterMask
+        // still handles undo, redo, new baselines and replaced brush tips.
+        if (work.terrainChanged || indices.back() >= firstNew)
+            ++dirty;
+    }
+
+    // One writer per independent cell. Keep brush order within the cell
+    // and join before the cross-cell spacing filter reads any candidates.
+    const auto parts = brush::partCount(std::max<size_t>(1, dirty));
+    brush::runParts(parts, [&](size_t part) {
+        std::vector<PaintStamp> local;
+        for (size_t j = part; j < owners.size(); j += parts) {
+            auto& work = owners[j];
+            auto& cell = *work.cell;
+            local.clear();
+            local.reserve(work.indices->size());
+            for (size_t i : *work.indices)
+                local.push_back(stamps[i]);
+            if (!cell.paint.update(local, work.origin, work.extent) && !work.terrainChanged)
+                continue;
+            work.updated = true;
+            cell.field = std::move(work.heights);
             const auto domain = cell.domain();
-            layer.heightfield = &domain;
-            layer.ecotope = &cell.paint.mask;
-            cell.points = tour::EvaluateTile(layer, tile, &cell.ids);
+            auto binding = layer;
+            binding.heightfield = &domain;
+            binding.ecotope = &cell.paint.mask;
+            cell.points = tour::EvaluateTile(binding, work.tile, &cell.ids);
             cell.rejected.clear();
-            const auto& program = layer.program;
+            const auto& program = binding.program;
             for (uint32_t i = 0; showRejected && i < n && cell.rejected.size() < 1500; ++i) {
-                auto stable = tour::MakeStableID(program.graphSeed, program.nodeId, tile, 0, i);
+                auto stable =
+                    tour::MakeStableID(program.graphSeed, program.nodeId, work.tile, 0, i);
                 const auto s = domain.sample(stable);
-                const auto values = tour::EvaluateProgram(program, s, layer.ecotope);
+                const auto values = tour::EvaluateProgram(program, s, binding.ecotope);
                 if (!tour::AcceptCandidate(
-                        values[program.acceptIndex], stable, layer.config.densityScale))
-                    cell.rejected.push_back({s.p, 0, i, stable, tile});
+                        values[program.acceptIndex], stable, binding.config.densityScale))
+                    cell.rejected.push_back({s.p, 0, i, stable, work.tile});
             }
-            layer.heightfield = nullptr;
-            layer.ecotope = nullptr;
         }
+    });
+    size_t total = 0;
+    for (const auto& owner : owners) {
+        total += owner.cell->points.size();
+        rebuilt += owner.updated;
+    }
+    std::vector<tour::RenderInstance> all;
+    std::vector<tour::StableID> ids;
+    all.reserve(total);
+    ids.reserve(total);
+    for (size_t j = 0; j < owners.size(); ++j) {
+        auto& cell = *owners[j].cell;
+        cell.accepted = 0;
+        const auto offset = uint32_t(j) * n;
         // Keep the originating cell through the common spacing and sort.
         for (auto point : cell.points) {
             point.customB += offset;
