@@ -534,7 +534,7 @@ stays the same.
 | `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the frame, view, terrain layer, profile, configured scale, pixel origin, size and RGB fingerprint. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
-| `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit. |
+| `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit in any workspace. No scene required. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |

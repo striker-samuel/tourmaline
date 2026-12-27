@@ -142,9 +142,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
               ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))
             return {"busy"};
     }
-    // These are project operations. Every remaining operation below needs
-    // a live scene, including scene undo and otherwise read-only rays.
-    if (a.verb == Verb::Asset || a.verb == Verb::AssetId)
+    // Project operations and window pacing are available without a world.
+    if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing)
         return TcpInspect(a);
     if (a.verb == Verb::Clip || a.verb == Verb::Machine) {
         if (m_prefabRequestClose || !m_prefabRequestedPath.empty())

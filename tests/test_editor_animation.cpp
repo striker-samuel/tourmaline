@@ -267,6 +267,29 @@ void namedTakes() {
     require(graph.Save() && graph.Open(path) && graph.RefreshTakes(registry) && !graph.Dirty() &&
                 graph.Preview(registry, true, false) && graph.PreviewClip()->name == "Run fast",
             "reopen repaired indices and refresh without dirtying");
+    require(graph.AddParameter("repeat", "trigger") && graph.Connect("idle", "idle", "repeat") &&
+                graph.Preview(registry, true, false) && graph.PreviewClip()->cues[0].tag == "step",
+            "looping state starts with original motion");
+    const auto oldTime = fs::last_write_time(file);
+    auto changed = run;
+    changed.replace(changed.find("step"), 4, "land");
+    std::ofstream(file) << stand << changed;
+    fs::last_write_time(file, oldTime);
+    require(graph.SetInput("repeat", 1) && graph.Preview(registry, false, true) &&
+                graph.PreviewClip()->cues[0].tag == "land",
+            "same length and timestamp cannot hide a new DCC export");
+    std::ofstream(file) << changed << stand;
+    require(graph.SetInput("repeat", 1) && !graph.Preview(registry, false, true) &&
+                !graph.PreviewClip(),
+            "reorder invalidates the active preview");
+    fs::remove(file);
+    require(graph.SetInput("repeat", 1) && !graph.Preview(registry, false, true) &&
+                !graph.PreviewClip(),
+            "missing source never serves a cached motion");
+    std::ofstream(file) << stand << run;
+    require(graph.SetInput("repeat", 1) && graph.Preview(registry, false, true) &&
+                graph.PreviewClip()->cues[0].tag == "step",
+            "preview recovers original version");
     registry.Close();
     fs::remove_all(root);
 }

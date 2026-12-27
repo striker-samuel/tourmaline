@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import statistics
 import subprocess
 import sys
 import time
@@ -58,7 +59,7 @@ def knight_fixture(root, source):
     return guid
 
 
-def exercise(client, content, knight=None, capture=None):
+def exercise(client, content, knight=None, capture=None, round_trips=0, present=None):
     scene = None
 
     def send(command, error=None, **expected):
@@ -85,6 +86,10 @@ def exercise(client, content, knight=None, capture=None):
     clip = "a" * 32
     graph = "b" * 32
     send("state")
+    if present:
+        pacing = send("pacing", requested=present, pending=0)
+        send(f"pacing {present} 90", requested=present, limit=90, pending=0)
+        send(f"pacing {present} {pacing['limit']}", requested=present, pending=0)
     send("workspace", workspace="assets", world=0, prefab=0)
     old = scene
     send("workspace world", error="not_ready")
@@ -288,6 +293,22 @@ def exercise(client, content, knight=None, capture=None):
         send("machine bind idle " + knight + " 0 loop 1")
         send("machine reset", active="idle", guid=knight)
         send("clip prefab 1", pose=1)
+        # Alternate a single-track take with the complete character, then
+        # check the same joint and pixels as the isolated clip inspector.
+        timings = []
+        for rep in range(round_trips):
+            send("machine set start 1")
+            send("machine tick", active="run", guid=clip)
+            send("machine set stop 1")
+            start = time.perf_counter()
+            send("machine tick", active="idle", guid=knight)
+            timings.append(1000 * (time.perf_counter() - start))
+            print(f"[Transition] n={rep+1} ms={timings[-1]:.6f}", flush=True)
+        if timings:
+            print(f"Knight transition request RTT in ms, n={len(timings)} "
+                  f"median={statistics.median(timings):.3f} "
+                  f"p95={sorted(timings)[math.ceil(.95 * len(timings))-1]:.3f} "
+                  f"max={max(timings):.3f}")
         send("clip seek 10.5")
         settle(3, "graph")
         send("clip joint 8", o=b)
@@ -372,7 +393,7 @@ def check_pixels(capture):
         raise ValueError("repeat seek or state graph does not reproduce the rendered pose")
 
 
-def run(exe, output, knight_dir=None):
+def run(exe, output, knight_dir=None, round_trips=0, present=None):
     output.mkdir(parents=True, exist_ok=False)
     root = output / "project"
     fixture(root)
@@ -392,6 +413,8 @@ def run(exe, output, knight_dir=None):
         capture.mkdir()
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
     cmd = [exe, "--project", root, "--editor-tcp", "0", "--editor-tcp-actions"]
+    if present:
+        cmd.extend(["--present", present])
     log = output / "editor.log"
     with log.open("xb") as stream, subprocess.Popen(
             cmd, env=env, cwd=exe.parent, stdout=stream, stderr=subprocess.STDOUT,
@@ -408,7 +431,7 @@ def run(exe, output, knight_dir=None):
                 raise RuntimeError(f"No listener, check {log}")
             with Client(int(port[1]), timeout=30) as client:
                 client.authenticate(key)
-                exercise(client, root / "content", knight, capture)
+                exercise(client, root / "content", knight, capture, round_trips, present)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")
         finally:
@@ -427,5 +450,11 @@ if __name__ == "__main__":
     parser.add_argument("editor", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--knight", type=Path, help="directory with imported knight.geometry, manifest and clip")
+    parser.add_argument("--round-trips", type=int, default=0,
+                        help="alternate the Knight and a sparse take, reporting TCP request latency")
+    parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
+                        help="request a presentation mode and report the active mode on startup")
     args = parser.parse_args()
-    run(args.editor.resolve(), args.output.resolve(), args.knight)
+    if args.round_trips < 0 or (args.round_trips and not args.knight):
+        parser.error("--round-trips needs --knight and a nonnegative count")
+    run(args.editor.resolve(), args.output.resolve(), args.knight, args.round_trips, args.present)

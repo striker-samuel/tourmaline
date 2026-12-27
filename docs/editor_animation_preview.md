@@ -3,7 +3,9 @@
 Open `Editor --project <directory>` and choose **Animation clips**. The editor
 starts in **Project assets** without generating a scene. **Empty scene** is
 an explicit scratch document. If a level is already open, use **Workspace**
-to switch tools. **Return to scene** resumes the same level.
+to switch tools. **Return to scene** resumes the same level. Open **Window**
+in any asset workspace to set presentation and the interactive FPS limit.
+These settings apply to the editor window across workspaces.
 
 ## Inspect imported motion
 
@@ -115,6 +117,23 @@ The preview uses the first skinned page. Joint IDs need to match its
 skeleton. There is no automatic retargeting. The preview samples the
 selected time directly, without changing the page's attached runtime clip
 or its playback clock.
+
+## Measure graph transitions
+
+With an imported Knight project, run
+
+    python tests/editor_animation_replay.py <Editor.exe> <fresh-output-dir> --knight <knight-dir> --round-trips 24
+
+The hidden editor alternates a sparse motion and the complete Knight pose.
+Each timing covers an authenticated request to return to the Knight after
+the first load. It includes frame scheduling and TCP overhead. Compare runs
+with the same display and presentation settings. Use `--present mailbox`
+to measure a separate run without strict FIFO pacing. Install Pillow to check
+pose images as well as joints.
+
+During playback the editor can reuse the last two parsed animation files
+up to 4 MiB each. Every state change checks the registered file's current
+bytes. Larger files still play. Stopping preview clears the retained takes.
 
 ## Manual verification
 

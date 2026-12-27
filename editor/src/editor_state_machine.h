@@ -118,6 +118,14 @@ class StateMachineGraphEditor {
     tour::StateMachineAsset m_doc;
     std::optional<tour::StateMachineInstance> m_player;
     std::vector<double> m_inputs;
+    struct PreviewSource {
+        std::string bytes;
+        tour::AnimDoc parsed;
+    };
+    bool LoadPreview(smvk::cache::AssetDatabase& registry,
+                     const tour::StateMotion& motion,
+                     std::string_view expectedName);
+    std::array<PreviewSource, 2> m_previewSources;
     std::optional<tour::Clip> m_motionClip;
     ClipTimeline m_timeline;
     int m_track = 0;

@@ -826,7 +826,6 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
         }
         m_prefabRenderer = std::move(renderer);
         m_prefabRendererValid = true;
-        m_prefabRenderer->PushRenderQuality(SecondaryQuality(m_renderQuality));
         const auto& scene = m_prefab.world->m_hierarchy;
         if (scene.tables.lights.empty() &&
             std::any_of(m_prefab.world->pages.begin(),
@@ -840,7 +839,11 @@ void EditorApp::UpdatePrefabBoundary(float dt) {
             look.motionBlurEnabled = false;
             look.dofEnabled = false;
             m_prefabRenderer->PushPostfxEnv(look, scene.environment);
+            // The neutral rig preset seeds AA too. Reapply explicit launch
+            // settings, then enforce the secondary renderer's RT restrictions.
+            m_prefabRenderer->ApplyHeadlessPostfxOverrides();
         }
+        m_prefabRenderer->PushRenderQuality(SecondaryQuality(m_renderQuality));
     }
     SyncPrefabPreview(); // recovers after the parent world was rebound
     const glm::vec3 offset(std::cos(m_prefab.pitch) * std::sin(m_prefab.yaw),

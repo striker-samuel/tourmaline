@@ -6,13 +6,14 @@
 #include <Engine/Asset/animation_cue.h>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 
 namespace editor {
 
 // Preserve track precision, comments outside cue statements and unknown
 // extensions. The clip index follows LoadTourAnimText, even for duplicate names.
-inline std::string ReplaceClipCues(const std::string& source, size_t index,
+inline std::string ReplaceClipCues(const std::string& source,
+                                   size_t index,
                                    const std::vector<tour::AnimationCue>& cues) {
     std::ostringstream result;
     size_t count = 0;
@@ -40,15 +41,19 @@ inline std::string ReplaceClipCues(const std::string& source, size_t index,
 }
 
 inline bool ReadCueSource(const std::filesystem::path& path, std::string& source) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    const std::streamoff size = in.tellg();
+    if (size < 0 || uint64_t(size) > source.max_size() || !in.seekg(0))
         return false;
-    source.assign(std::istreambuf_iterator<char>(in), {});
-    return !in.bad();
+    source.resize(size_t(size));
+    // Reject partial reads and growth during a concurrent re-export.
+    return in.read(source.data(), size) && in.peek() == std::char_traits<char>::eof() && !in.bad();
 }
 
-inline std::string SaveClipCues(const std::filesystem::path& path, const std::string& original,
-                                size_t index, const std::vector<tour::AnimationCue>& cues) {
+inline std::string SaveClipCues(const std::filesystem::path& path,
+                                const std::string& original,
+                                size_t index,
+                                const std::vector<tour::AnimationCue>& cues) {
     std::string current;
     if (!ReadCueSource(path, current) || current != original)
         return "Animation changed on disk. Reload before editing.";

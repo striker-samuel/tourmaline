@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_animation_cues.h"
 #include "editor_asset_inspect.h"
 #include "editor_state_machine.h"
 #include <cstdio>
@@ -15,9 +16,9 @@ StateMachineGraphEditor::Take describe(const tour::Clip& clip) {
             clip.tracks.size() + clip.blendShapes.size(),
             clip.cues.size()};
 }
-bool loadMotions(smvk::cache::AssetDatabase& registry,
+bool readMotions(smvk::cache::AssetDatabase& registry,
                  const tour::StateMotion& motion,
-                 tour::AnimDoc& doc,
+                 std::string& bytes,
                  std::string& error) {
     error.clear();
     if (!motion.Valid()) {
@@ -30,23 +31,23 @@ bool loadMotions(smvk::cache::AssetDatabase& registry,
         error = "The animation clip is missing from the project registry.";
         return false;
     }
-    if (!tour::LoadTourAnim(path, doc, error))
-        return false;
-    if (doc.clips.empty()) {
-        error = "This animation file contains no takes.";
+    if (!ReadCueSource(path, bytes)) {
+        error = "Cannot read animation. Check the source and retry.";
         return false;
     }
     return true;
 }
-bool resolveMotion(smvk::cache::AssetDatabase& registry,
-                   const tour::StateMotion& motion,
-                   tour::Clip& clip,
-                   std::string& error,
-                   std::string_view expectedName,
-                   bool* trackName = nullptr) {
-    tour::AnimDoc doc;
-    if (!loadMotions(registry, motion, doc, error))
-        return false;
+bool loadMotions(smvk::cache::AssetDatabase& registry,
+                 const tour::StateMotion& motion,
+                 tour::AnimDoc& doc,
+                 std::string& error) {
+    std::string bytes;
+    return readMotions(registry, motion, bytes, error) && tour::LoadTourAnimText(bytes, doc, error);
+}
+bool validTake(const tour::AnimDoc& doc,
+               const tour::StateMotion& motion,
+               std::string& error,
+               std::string_view expectedName) {
     if (!expectedName.empty() && UniqueTakeIndex(doc, expectedName) != int(motion.clip)) {
         error = "Take '" + std::string(expectedName) +
                 "' moved or is no longer unique. Refresh takes or choose another take.";
@@ -57,12 +58,6 @@ bool resolveMotion(smvk::cache::AssetDatabase& registry,
         error = "The requested clip is missing or has no duration.";
         return false;
     }
-    if (trackName) {
-        const auto& name = doc.clips[motion.clip].name;
-        *trackName = name.find_first_of("\r\n\0", 0, 3) == std::string::npos &&
-                     UniqueTakeIndex(doc, name) == int(motion.clip);
-    }
-    clip = std::move(doc.clips[motion.clip]);
     return true;
 }
 } // namespace
@@ -83,6 +78,7 @@ bool StateMachineGraphEditor::ReadTakes(smvk::cache::AssetDatabase& registry,
 
 void StateMachineGraphEditor::StopPreview() {
     m_player.reset();
+    m_previewSources = {};
     m_motionClip.reset();
     m_motionError.clear();
     m_refreshStatus.clear();
@@ -105,18 +101,16 @@ bool StateMachineGraphEditor::BindMotion(smvk::cache::AssetDatabase& registry,
         }
         return true;
     }
-    tour::Clip clip;
+    tour::AnimDoc source;
     const auto prior = m_takeNames.find(state);
     const std::string_view tracked =
         prior == m_takeNames.end() ? std::string_view{} : prior->second;
-    bool unique = false;
-    if (!resolveMotion(registry,
-                       *binding,
-                       clip,
-                       m_motionError,
-                       playbackOnly ? tracked : std::string_view{},
-                       &unique))
+    if (!loadMotions(registry, *binding, source, m_motionError) ||
+        !validTake(source, *binding, m_motionError, playbackOnly ? tracked : std::string_view{}))
         return false;
+    auto& clip = source.clips[binding->clip];
+    const bool unique = clip.name.find_first_of("\r\n\0", 0, 3) == std::string::npos &&
+                        UniqueTakeIndex(source, clip.name) == int(binding->clip);
     if (expected && describe(clip) != *expected) {
         m_motionError = "The animation takes changed. Open the picker again.";
         return false;
@@ -204,6 +198,41 @@ bool StateMachineGraphEditor::SetInput(std::string_view name, double value) {
     return ok;
 }
 
+bool StateMachineGraphEditor::LoadPreview(smvk::cache::AssetDatabase& registry,
+                                          const tour::StateMotion& motion,
+                                          std::string_view expectedName) {
+    // Recheck the registry and actual bytes on every transition. DCC exports
+    // can replace a take in place without changing file size or timestamp.
+    std::string bytes;
+    if (!readMotions(registry, motion, bytes, m_motionError))
+        return false;
+    for (auto& source : m_previewSources) {
+        if (source.bytes.empty() || source.bytes != bytes)
+            continue;
+        if (!validTake(source.parsed, motion, m_motionError, expectedName))
+            return false;
+        if (&source != &m_previewSources.front())
+            std::swap(source, m_previewSources.front());
+        m_motionClip = m_previewSources.front().parsed.clips[motion.clip];
+        return true;
+    }
+    tour::AnimDoc doc;
+    if (!tour::LoadTourAnimText(bytes, doc, m_motionError) ||
+        !validTake(doc, motion, m_motionError, expectedName))
+        return false;
+    // Keep a pair for back-and-forth transitions. Larger source files still
+    // play, retaining only the active take. StopPreview drops both entries.
+    constexpr size_t maxSourceBytes = 4 * 1024 * 1024;
+    if (bytes.size() > maxSourceBytes) {
+        m_motionClip = std::move(doc.clips[motion.clip]);
+    } else {
+        m_motionClip = doc.clips[motion.clip];
+        m_previewSources.back() = std::move(m_previewSources.front());
+        m_previewSources.front() = {std::move(bytes), std::move(doc)};
+    }
+    return true;
+}
+
 bool StateMachineGraphEditor::Preview(smvk::cache::AssetDatabase& registry, bool reset, bool tick) {
     if (!m_hasDoc || m_doc.entry >= m_doc.states.size())
         return false;
@@ -226,12 +255,10 @@ bool StateMachineGraphEditor::Preview(smvk::cache::AssetDatabase& registry, bool
         m_timeline = {};
         m_track = 0;
         if (const auto* motion = m_player->CurrentMotion()) {
-            tour::Clip clip;
             const auto take = m_takeNames.find(m_player->CurrentName());
             const std::string_view name =
                 take == m_takeNames.end() ? std::string_view{} : take->second;
-            if (resolveMotion(registry, *motion, clip, m_motionError, name)) {
-                m_motionClip.emplace(std::move(clip));
+            if (LoadPreview(registry, *motion, name)) {
                 m_timeline.loop = motion->loop;
                 m_timeline.speed = motion->speed;
                 m_timeline.play(*m_motionClip);
