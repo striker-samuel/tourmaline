@@ -2006,3 +2006,11 @@ add_executable(EditorLayoutTests test_editor_layout.cpp
 target_include_directories(EditorLayoutTests PRIVATE
     ${CMAKE_SOURCE_DIR}/editor/src ${CMAKE_SOURCE_DIR}/external/clay)
 add_test(NAME editor_layout_tests COMMAND EditorLayoutTests)
+
+# Editor texture demand and invalidation on a live CPU world.
+add_executable(EditorTextureDemandTests test_editor_texture_demand.cpp)
+target_include_directories(EditorTextureDemandTests PRIVATE ${CMAKE_SOURCE_DIR}/editor/src)
+target_link_libraries(EditorTextureDemandTests PRIVATE engine)
+set_target_properties(EditorTextureDemandTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+tourmaline_stage_sdl3(EditorTextureDemandTests)
+add_test(NAME editor_texture_demand_tests COMMAND EditorTextureDemandTests)

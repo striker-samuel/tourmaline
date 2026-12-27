@@ -770,6 +770,7 @@ void EditorApp::CloseScene() {
     m_worldMapGroup = UINT32_MAX;
     m_outliner = {};
     m_pickBounds = {};
+    m_textureDemand = {};
     m_multiPivot = {};
     m_revealNode = UINT32_MAX;
     m_deletedNodes.clear();
@@ -1087,6 +1088,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     m_worldMapGroup = UINT32_MAX;
     m_outliner = {};
     m_pickBounds = {};
+    m_textureDemand = {};
     m_multiPivot = {};
     m_revealNode = UINT32_MAX;
     m_deletedNodes.clear(); // fresh world: deletes die with it
@@ -1681,42 +1683,7 @@ void EditorApp::UpdateTextureStreaming(smvk::Extent2D renderExtent) {
     if ((m_frameCounter & 3u) == 0u && m_texMode == TexMode::Streaming &&
         !m_texHandleBySlot.empty()) {
         brush_trace::Span demand(&brush_trace::Sample::demand);
-        std::unordered_map<uint32_t, float> minDist;
-        minDist.reserve(256);
-        const glm::vec3 eye = EditorCamEye(ActiveCam());
-        auto note = [&](int slot, float dist) {
-            if (slot < 0)
-                return;
-            const uint32_t s = static_cast<uint32_t>(slot);
-            auto it = minDist.find(s);
-            if (it == minDist.end() || dist < it->second)
-                minDist[s] = dist;
-        };
-        // A forest may reference the same material thousands of times.
-        // Reduce over live transforms first, preserving the original iterator
-        // flags, the one-metre floor and the minimum across shared textures.
-        std::vector<float> nearest(m_world->materialLocations.size(),
-                                   std::numeric_limits<float>::infinity());
-        m_world->forEachRenderItem(
-            tour::IteratorFlagBit_Renderable, [&](const tour::World::RenderItem& item) {
-                if (item.material >= nearest.size())
-                    return;
-                const auto& model = m_world->m_hierarchy.globalTransform[item.node];
-                const glm::vec3 d = eye - glm::vec3(model[3]);
-                float& min2 = nearest[item.material];
-                min2 = std::min(min2, glm::dot(d, d));
-            });
-        for (uint32_t i = 0; i < nearest.size(); ++i) {
-            if (!std::isfinite(nearest[i]))
-                continue;
-            const auto* mat = static_cast<const tour::World&>(*m_world).GetMaterial(i);
-            if (!mat)
-                continue;
-            const float dist = std::max(1.0f, std::sqrt(nearest[i]));
-            const auto& t = mat->values.textures;
-            for (int slot : {t.x, t.y, t.z, t.w, mat->values.textures2.x})
-                note(slot, dist);
-        }
+        const auto minDist = m_textureDemand.BySlot(*m_world, EditorCamEye(ActiveCam()));
         // Per-entry chain shape for the mip math (fresh each demand tick;
         // entries only change on retarget, ~15 Hz scan over a few hundred).
         std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> chain;

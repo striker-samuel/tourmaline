@@ -8,6 +8,7 @@
 #include "editor_outliner.h"
 #include "editor_pick_bounds.h"
 #include "editor_tcp.h"
+#include "editor_texture_demand.h"
 #include "scene_terrain.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/ImGui/RenderScaleEdit.h>
@@ -3452,6 +3453,7 @@ class EditorApp : public tour::App {
     TexMode m_texMode = TexMode::Streaming;
     tour::LinearPtr<tour::TextureStreamer> m_textureStreamer;
     bool m_textureStreamingEnabled = true;
+    TextureDemand m_textureDemand;
     // RHI pool index (what MaterialValues::textures stores) -> live RHI
     // handle for demand requests. Rebuilt on every scene load; empty for
     // pak scenes (full-resident, no streamer).
