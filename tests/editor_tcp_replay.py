@@ -1090,6 +1090,11 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             assert client.request(f"v2 footprint {scene} raise {x} {z} 1") == "v2 error wrong_tool"
             expect(brush + " radius " + initial["max_radius"])
             assert client.request(f"v2 footprint {scene} dab {x} {z} 1") == "v2 error footprint_too_large"
+            expect(brush + " radius 500")
+            wide = check_mask_dab(expect, scene, x, z)
+            assert wide["tiles"] == "4" and wide["predicted"] == "51485", wide
+            expect(f"undo {scene} channels")
+            assert expect(probe) == original
             expect(brush + " radius " + initial["radius"])
             check_mask_dab(expect, scene, x, z)
             mixed = expect(probe, rgba="24,54,54,191", mix="0:155,5:75,4:25")

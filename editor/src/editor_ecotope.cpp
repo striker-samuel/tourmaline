@@ -1068,7 +1068,7 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
     // One snapshot per gesture, but a fresh version for every dab. A fast
     // drag may touch the same tile in many successive rendered frames.
     const uint64_t revision = ++serial;
-    auto put = [&](int x, int z, Pixel value, EcotopeMix paint) {
+    auto put = [&](size_t, int x, int z, Pixel value, EcotopeMix paint) {
         const int id = tile(x, z), i = index(x, z);
         const auto& live = tiles[id].live;
         const auto bit = uint64_t{1} << block(i);
@@ -1086,7 +1086,7 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     dst.used |= 1u << paint.index[k];
         }
     };
-    visitDab(center, b, surface, program, put);
+    visitDab<false>(center, b, surface, program, put);
 }
 
 void DabPreview::label(char* text, size_t size) const {
@@ -1099,7 +1099,7 @@ void DabPreview::label(char* text, size_t size) const {
     } else if (holes || filled) {
         std::snprintf(text,
                       size,
-                      "Dab   %u cells   %u tiles   Holes cut %u   Filled %u",
+                      "Dab   %u cells   Tiles %u   Holes cut %u   Filled %u",
                       changed,
                       tiles,
                       holes,
@@ -1133,7 +1133,7 @@ DabPreview Document::footprint(glm::vec2 center,
     editor::brush::MaskProgram bound;
     if (!bound.bind(b.channels, ecotopes, b.mode == Mode::Paint))
         return result;
-    if (!bound.previewable) {
+    if (b.mode == Mode::Paint && bound.evaluation == tour::brush::Evaluation::EditOnly) {
         result.state = DabPreview::State::Unsupported;
         return result;
     }
@@ -1142,31 +1142,56 @@ DabPreview Document::footprint(glm::vec2 center,
     result.mix = painted(center);
     const auto at =
         glm::ivec2(glm::clamp((center - first) / pitch(), 0.f, float(blocks * side - 1)));
-    std::bitset<maxMaskTilesPerAxis * maxMaskTilesPerAxis> touched;
-    visitDab(center, b, surface, bound, [&](int x, int z, Pixel value, const EcotopeMix& paint) {
-        const auto id = tile(x, z);
-        const auto& live = tiles[id].live;
-        const auto i = index(x, z);
-        const auto prior = live.pixels[i];
-        touched.set(id);
-        ++result.changed;
-        result.ecotope += prior.r != value.r || prior.b != value.b || live.mix(i) != paint;
-        result.density += prior.g != value.g;
-        result.coverage += prior.a != value.a;
-        result.holes += prior.a >= 128 && value.a < 128;
-        result.filled += prior.a < 128 && value.a >= 128;
-        if (x == at.x && z == at.y) {
-            result.pixel = ecotopes.Resolve(value, paint);
-            result.mix = paint;
-        }
-    });
+    // Reduce counters directly on the worker that visited each sample.
+    // Preview has no writes to replay, so never materialize a change list.
+    using TileSet = std::bitset<maxMaskTilesPerAxis * maxMaskTilesPerAxis>;
+    struct alignas(64) Partial {
+        TileSet touched;
+        unsigned changed{}, ecotope{}, density{}, coverage{}, holes{}, filled{};
+    };
+    std::array<Partial, parallel::maxParts> partials{};
+    visitDab<true>(center,
+                   b,
+                   surface,
+                   bound,
+                   [&](size_t part, int x, int z, Pixel value, const EcotopeMix& paint) {
+                       auto& counts = partials[part];
+                       const auto id = tile(x, z);
+                       const auto& live = tiles[id].live;
+                       const auto i = index(x, z);
+                       const auto prior = live.pixels[i];
+                       counts.touched.set(id);
+                       ++counts.changed;
+                       counts.ecotope +=
+                           prior.r != value.r || prior.b != value.b || live.mix(i) != paint;
+                       counts.density += prior.g != value.g;
+                       counts.coverage += prior.a != value.a;
+                       counts.holes += prior.a >= 128 && value.a < 128;
+                       counts.filled += prior.a < 128 && value.a >= 128;
+                       // The row ranges are disjoint. Only one worker owns the centre.
+                       if (x == at.x && z == at.y) {
+                           result.pixel = ecotopes.Resolve(value, paint);
+                           result.mix = paint;
+                       }
+                   });
+    TileSet touched;
+    for (const auto& counts : partials) {
+        if (!counts.changed)
+            continue;
+        touched |= counts.touched;
+        result.changed += counts.changed;
+        result.ecotope += counts.ecotope;
+        result.density += counts.density;
+        result.coverage += counts.coverage;
+        result.holes += counts.holes;
+        result.filled += counts.filled;
+    }
     result.tiles = unsigned(touched.count());
     return result;
 }
 
-// Both consumers see quantized writes in row order. Only the paint
-// consumer captures history, edits tiles and advances the revision.
-template <class Put>
+// Only the paint consumer needs ordered writes, history and a revision.
+template <bool Preview, class Put>
 void Document::visitDab(glm::vec2 center,
                         const Brush& b,
                         const smvk::terrain::TerrainHField* surface,
@@ -1187,18 +1212,17 @@ void Document::visitDab(glm::vec2 center,
         Pixel value;
         EcotopeMix paint;
     };
-    // A project callback can have editor-thread affinity. Restrict
-    // parallel evaluation to built-in blend/set or neighborhood reads.
-    // Paged terrain can mutate its resident cache on a height query.
+    // Paged heights can mutate their resident cache. A mask-only dab
+    // needs no height access unless it has an elevation, depth or slope limit.
+    const bool samplesHeight = b.filterHeight || b.tip.depth > 0 || filter.limitsSlope();
     const bool independent =
-        (!surface || !surface->pages) &&
-        (b.mode != Mode::Paint ||
-         ((c.ecotope == 0 || c.ecotopeOp == "blend") && (c.density == 0 || c.densityOp == "set") &&
-          (c.coverage == 0 || c.coverageOp == "set")));
+        (!samplesHeight || !surface || !surface->pages) &&
+        (b.mode != Mode::Paint || bound.evaluation == tour::brush::Evaluation::Parallel);
     const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
-    const auto parts = independent ? parallel::partCount(std::max(1, width * rows / 8192)) : 1;
+    const int grain = c.ecotope > 0 ? 4096 : 8192;
+    const auto parts = independent ? parallel::partCount(std::max(1, width * rows / grain)) : 1;
     std::array<std::vector<Change>, parallel::maxParts> changes;
-    const bool buffered = parts > 1 || b.mode == Mode::Smooth;
+    const bool buffered = !Preview && (parts > 1 || b.mode == Mode::Smooth);
     parallel::runParts(parts, [&](size_t part) {
         const int first = lo.y + int(rows * part / parts);
         const int end = lo.y + int(rows * (part + 1) / parts);
@@ -1311,14 +1335,16 @@ void Document::visitDab(glm::vec2 center,
                     if (buffered)
                         output.push_back({x, z, out, result});
                     else
-                        put(x, z, out, result);
+                        put(part, x, z, out, result);
                 }
             }
     });
     // Preserve row order, including for smooth across tile seams. Undo
     // snapshots and changes to the live document belong to the caller.
-    for (size_t i = 0; i < parts; ++i)
-        for (const auto& change : changes[i])
-            put(change.x, change.z, change.value, change.paint);
+    if constexpr (!Preview) {
+        for (size_t i = 0; i < parts; ++i)
+            for (const auto& change : changes[i])
+                put(i, change.x, change.z, change.value, change.paint);
+    }
 }
 } // namespace editor::ecotope

@@ -642,6 +642,50 @@ void wideBrush(const fs::path& dir) {
         checkDab(tip, wide.doc.origin());
         if (wide.doc.canUndo())
             wide.doc.undo();
+        // Compare a mixed parallel evaluation with the same callbacks
+        // explicitly restricted to the editor thread, down to every tile.
+        const auto underpaint = editor::brush::PaletteMasks().Find("underpaint")->impl;
+        check(editor::brush::PaletteMasks().Register(
+                  "test.preview", "Preview", underpaint, tour::brush::Evaluation::Preview),
+              "register a deterministic editor-thread-only preview");
+        tip.radius = 128 * wide.doc.pitch();
+        tip.channels.ecotope = .75f;
+        tip.channels.ecotopeOp = "test.preview";
+        tip.channels.densityOp = "add";
+        tip.channels.coverageOp = "multiply";
+        editor::brush::MaskProgram program;
+        check(program.bind(tip.channels, wide.doc.ecotopes, true) &&
+                  program.evaluation == tour::brush::Evaluation::Preview,
+              "an enabled thread-affine lane keeps a mixed brush on the editor thread");
+        const auto serial = checkDab(tip, {0, 0});
+        const auto compareSource = [&](auto visit) {
+            for (int z = -256; z < 256; ++z)
+                for (int x = -256; x < 256; ++x) {
+                    const glm::vec2 p(x + .5f, z + .5f);
+                    visit(std::pair(wide.doc.sample(p), wide.doc.painted(p)));
+                }
+        };
+        std::vector<std::pair<Document::Pixel, EcotopeMix>> expected;
+        compareSource([&](auto v) { expected.push_back(v); });
+        wide.publish();
+        const auto packed = wide.masks;
+        wide.doc.undo();
+        tip.channels.ecotopeOp = "underpaint";
+        check(program.bind(tip.channels, wide.doc.ecotopes, true) &&
+                  program.evaluation == tour::brush::Evaluation::Parallel,
+              "all active operations permit parallel evaluation");
+        const auto concurrent = checkDab(tip, {0, 0});
+        size_t ordinal = 0;
+        compareSource([&](auto v) {
+            check(v == expected.at(ordinal++), "serial and parallel mixed source cells match");
+        });
+        wide.publish();
+        check(serial.changed == concurrent.changed && serial.tiles == concurrent.tiles &&
+                  serial.holes == concurrent.holes && wide.masks == packed,
+              "mixed preview and all packed tiles match the serial reference");
+        wide.doc.undo();
+        wide.publish();
+        check(wide.masks == reference.masks, "mixed brush undo restores every packed tile");
     }
     const auto revision = wide.doc.previewRevision();
     for (int i = 0; i <= 12; ++i) {

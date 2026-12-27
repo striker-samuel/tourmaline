@@ -9,6 +9,11 @@
 
 namespace tour::brush {
 
+// In increasing order of freedom. Preview permits repeated, side-effect-free
+// calls on the editor thread. Parallel additionally permits concurrent calls
+// from worker threads. Keep unannotated project callbacks on the editor thread.
+enum class Evaluation { EditOnly, Preview, Parallel };
+
 // One table per interaction contract. The host installs compiled code at
 // setup. Data names an entry by its stable key and cannot supply code.
 // Entries never move or get replaced. Keep the table alive for all handles
@@ -18,20 +23,21 @@ template <class Interaction> class Interactions {
     struct Entry {
         std::string label;
         Interaction impl;
-        bool previewable;
+        Evaluation evaluation;
     };
     Interactions() = default;
     Interactions(const Interactions&) = delete;
     Interactions& operator=(const Interactions&) = delete;
 
-    // A preview may run repeatedly without an edit. Opt in only when
-    // evaluation is deterministic and has no observable side effects.
-    bool Register(std::string key, std::string label, Interaction impl, bool previewable = false) {
+    bool Register(std::string key,
+                  std::string label,
+                  Interaction impl,
+                  Evaluation evaluation = Evaluation::EditOnly) {
         if (key.empty() || label.empty() || !impl ||
             key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
                                   "0123456789._-") != std::string::npos)
             return false;
-        return entries.try_emplace(std::move(key), std::move(label), std::move(impl), previewable)
+        return entries.try_emplace(std::move(key), std::move(label), std::move(impl), evaluation)
             .second;
     }
     const Entry* Find(std::string_view key) const {

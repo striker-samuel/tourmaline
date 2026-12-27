@@ -33,12 +33,15 @@ enum class Kind { Terrain, Scatter, WorldChannels };
 // operations here at startup, before loading presets.
 struct MaskOperations : tour::brush::Interactions<tour::brush::ScalarOperation> {
     MaskOperations() {
-        Register("set", "Set", [](float, float t) noexcept { return t; }, true);
-        Register("add", "Add", [](float v, float t) noexcept { return v + t; }, true);
-        Register("subtract", "Subtract", [](float v, float t) noexcept { return v - t; }, true);
-        Register("multiply", "Multiply", [](float v, float t) noexcept { return v * t; }, true);
-        Register("min", "Minimum", [](float v, float t) noexcept { return std::min(v, t); }, true);
-        Register("max", "Maximum", [](float v, float t) noexcept { return std::max(v, t); }, true);
+        constexpr auto parallel = tour::brush::Evaluation::Parallel;
+        Register("set", "Set", [](float, float t) noexcept { return t; }, parallel);
+        Register("add", "Add", [](float v, float t) noexcept { return v + t; }, parallel);
+        Register("subtract", "Subtract", [](float v, float t) noexcept { return v - t; }, parallel);
+        Register("multiply", "Multiply", [](float v, float t) noexcept { return v * t; }, parallel);
+        Register(
+            "min", "Minimum", [](float v, float t) noexcept { return std::min(v, t); }, parallel);
+        Register(
+            "max", "Maximum", [](float v, float t) noexcept { return std::max(v, t); }, parallel);
     }
 };
 inline MaskOperations& ScalarMasks() {
@@ -55,7 +58,8 @@ using PaletteWeights = EcotopeTable::Weights;
 using PaletteOperation = void (*)(const EcotopeMix& current, PaletteWeights& target) noexcept;
 struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
     PaletteOperations() {
-        Register("blend", "Blend", [](const EcotopeMix&, PaletteWeights&) noexcept {}, true);
+        constexpr auto parallel = tour::brush::Evaluation::Parallel;
+        Register("blend", "Blend", [](const EcotopeMix&, PaletteWeights&) noexcept {}, parallel);
         Register(
             "remove",
             "Remove selected rows",
@@ -66,7 +70,7 @@ struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
                         rest.w[current.index[i]] += current.weight[i];
                 target = rest;
             },
-            true);
+            parallel);
         Register(
             "underpaint",
             "Fill unpainted weight",
@@ -84,7 +88,7 @@ struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
                     target.Add(current, 1.f);
                 }
             },
-            true);
+            parallel);
     }
 };
 inline PaletteOperations& PaletteMasks() {
@@ -149,7 +153,7 @@ struct WorldPaint {
 struct MaskProgram {
     WorldPaint properties;
     PaletteOperation palette{};
-    bool previewable = false;
+    tour::brush::Evaluation evaluation = tour::brush::Evaluation::EditOnly;
     PaletteWeights selected{};
     tour::brush::ScalarOperation density{}, coverage{};
 
@@ -160,9 +164,14 @@ struct MaskProgram {
         if (!d || !a || !e || !p.valuesValid() ||
             (painting && p.ecotope > 0 && !p.hasRows(rows.rows.size())))
             return false;
-        previewable = !painting ||
-                      ((p.density == 0 || d->previewable) && (p.coverage == 0 || a->previewable) &&
-                       (p.ecotope == 0 || e->previewable));
+        // Locked lanes cannot restrict an otherwise parallel stroke.
+        evaluation = tour::brush::Evaluation::Parallel;
+        if (p.density > 0)
+            evaluation = std::min(evaluation, d->evaluation);
+        if (p.coverage > 0)
+            evaluation = std::min(evaluation, a->evaluation);
+        if (p.ecotope > 0)
+            evaluation = std::min(evaluation, e->evaluation);
         properties = p;
         palette = e->impl;
         density = d->impl;

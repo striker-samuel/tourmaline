@@ -285,7 +285,7 @@ class Document {
     Tile& editTile(int id, uint64_t revision, uint64_t pixels, uint64_t paint);
     void paintRun(std::span<const glm::vec2> centers, const Brush& brush);
     void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
-    template <class Put>
+    template <bool Preview, class Put>
     void visitDab(glm::vec2 center,
                   const Brush& brush,
                   const smvk::terrain::TerrainHField* surface,

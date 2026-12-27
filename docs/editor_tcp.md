@@ -400,9 +400,11 @@ even when the centre stays unchanged.
 Previews leave the mask, undo stacks and publication revision alone.
 They return `footprint_too_large` above 128 mask cell spacings in radius.
 Brushes still paint at their full supported size. Project interactions
-default to `no_preview`. Only register an operation with the fourth
-argument `true` if it is deterministic and safe to evaluate repeatedly
-without side effects. A zero-weight channel never requires a callback.
+default to `no_preview`. The optional fourth argument to `Register` is a
+`tour::brush::Evaluation`. Use `Preview` for deterministic, side-effect-free
+operations restricted to the editor thread. Use `Parallel` only if they
+also allow concurrent worker calls. `EditOnly` is the default. Zero-weight
+channels never require a callback.
 
 ### Brush results
 
