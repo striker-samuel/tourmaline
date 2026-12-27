@@ -5,6 +5,7 @@
 // shares its Volk/VMA context without exposing Vulkan in the RHI API.
 // Topology and material changes use a synchronous build. Transform-only
 // updates use the acquired flight's graphics command buffer.
+#include "../RHI/blas_build_batch.h"
 #include <array>
 #include <bit>
 #include <map>
@@ -169,11 +170,18 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     if (!positions || !indices || !positions->deviceAddress || !indices->deviceAddress)
         return false;
 
+    const auto t_dedup = std::chrono::steady_clock::now();
     // Each unique indexed surface needs one BLAS. Transform-only copies
     // share that BLAS and become distinct TLAS instances.
     std::map<std::array<uint32_t, 8>, uint32_t> geometryIndex;
     std::vector<RayTracingInstance> uniqueGeometry, accepted;
     std::vector<uint32_t> blasForInstance;
+    // The renderer normally supplies only valid instances. Avoid repeatedly
+    // relocating the material and transform payload on large worlds.
+    if (input.size() <= 0x00ffffffu) {
+        accepted.reserve(input.size());
+        blasForInstance.reserve(input.size());
+    }
     for (const RayTracingInstance& inst : input) {
         if (inst.baseVertex < 0 || inst.vertexCount < 3 ||
             inst.indexCount < 3 || (inst.indexCount % 3) != 0)
@@ -187,7 +195,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
             uint32_t(inst.baseVertex), inst.vertexCount, inst.opacityMode,
             inst.opacityTextureIndex, std::bit_cast<uint32_t>(inst.opacityFactor),
             std::bit_cast<uint32_t>(inst.opacityCutoff) };
-        auto [it, added] = geometryIndex.emplace(key, uint32_t(uniqueGeometry.size()));
+        auto [it, added] = geometryIndex.try_emplace(key, uint32_t(uniqueGeometry.size()));
         if (added) uniqueGeometry.push_back(inst);
         accepted.push_back(inst);
         blasForInstance.push_back(it->second);
@@ -197,17 +205,18 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     if (accepted.size() > 0x00ffffffu)
         return false;
 
+    const auto t_idle = std::chrono::steady_clock::now();
     // Conservative synchronous update, necessary before rewriting the
     // single TLAS binding shared by all frame-in-flight descriptor sets.
     if (vkDeviceWaitIdle(device_) != VK_SUCCESS)
         return false;
+    const auto t_layout = std::chrono::steady_clock::now();
     // Offsets alone are not identities: a retired page can be replaced
     // at the same offset. Snapshot once for TLAS and BLAS cache checks.
     const auto vertexRanges = staticVertexFmtHeap.m_staticVertexBlock.SnapshotAllocations();
     const auto indexRanges = staticVertexFmtHeap.m_staticIndexBlock.SnapshotAllocations();
     TlasLayout nextLayout;
     nextLayout.geometry.resize(uniqueGeometry.size());
-    nextLayout.blasForInstance = blasForInstance;
     nextLayout.textureRevision = textureRevision;
     nextLayout.transforms.reserve(accepted.size());
     for (const auto& inst : accepted)
@@ -225,6 +234,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         nextLayout.hasMasked |= g.opacityMode == 1u;
     }
 
+    nextLayout.blasForInstance = std::move(blasForInstance);
     const bool previousReady = rtWorldReady_ && rtTlas_.handle &&
         rtBlas_.size() == uniqueGeometry.size() &&
         std::all_of(rtBlas_.begin(), rtBlas_.end(),
@@ -234,6 +244,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     const bool refit = decision.Refit();
     std::vector<bool> reused(uniqueGeometry.size(), refit);
     size_t reusedCount = refit ? uniqueGeometry.size() : 0;
+    const auto t_micromaps = std::chrono::steady_clock::now();
     if (refit) {
         ClearRtMotion();
         // Exact live layout, texture revision and instance order match.
@@ -276,6 +287,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         }
     }
 
+    const auto t_materials = std::chrono::steady_clock::now();
     // Publish hit materials in TLAS order. Both ray-query shaders index
     // this table with CommittedInstanceIndex.
     {
@@ -336,8 +348,9 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         return build;
     };
 
-    // The scratch buffer is shared between builds; barriers serialize
-    // scratch reuse. A single submission builds cache misses and the TLAS.
+    const auto t_blasAlloc = std::chrono::steady_clock::now();
+    // Size scratch for the largest individual build, including the TLAS.
+    // Small BLAS can share that allocation at disjoint aligned offsets.
     std::vector<VkAccelerationStructureBuildSizesInfoKHR> blasSizes(uniqueGeometry.size());
     // Keep pNext attachment/usage structures stable through BOTH the
     // BLAS size query and the recorded build command.
@@ -382,13 +395,16 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
         }
     }
 
+    const auto t_pack = std::chrono::steady_clock::now();
     std::vector<VkAccelerationStructureInstanceKHR> nativeInstances;
     nativeInstances.reserve(accepted.size());
     for (size_t i = 0; i < accepted.size(); ++i) {
-        nativeInstances.push_back(RayWorldInstance(device_, rtBlas_[blasForInstance[i]].handle,
-                                                   uint32_t(i), accepted[i].transform));
+        const auto blas = rtBlas_[nextLayout.blasForInstance[i]].handle;
+        nativeInstances.push_back(RayWorldInstance(device_, blas, uint32_t(i),
+                                                   accepted[i].transform));
     }
 
+    const auto t_tlasAlloc = std::chrono::steady_clock::now();
     RtBuffer instanceBuffer{}, scratchBuffer{};
     auto fail = [&]() {
         DropRtBuffer(instanceBuffer);
@@ -448,6 +464,7 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     const VkDeviceAddress scratchAddress =
         (scratchBuffer.address + alignment - 1) / alignment * alignment;
 
+    const auto t_record = std::chrono::steady_clock::now();
     const CommandSubmitHandle job = m_submitter->acquire();
     const VkCommandBuffer cmd = m_submitter->GetCommandBuffer(job);
     auto asBarrier = [&](VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
@@ -476,21 +493,51 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     inputDependency.memoryBarrierCount = 1;
     inputDependency.pMemoryBarriers = &inputBarrier;
     vkCmdPipelineBarrier2(cmd, &inputDependency);
-    for (size_t i = 0; i < uniqueGeometry.size(); ++i) {
-        if (reused[i]) continue;
-        auto geo = getGeometry(uniqueGeometry[i]);
-        attachOpacity(geo, i);
-        auto bi = getInfo(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &geo);
-        bi.dstAccelerationStructure = rtBlas_[i].handle;
-        bi.scratchData.deviceAddress = scratchAddress;
-        VkAccelerationStructureBuildRangeInfoKHR range{};
-        range.primitiveCount = uniqueGeometry[i].indexCount / 3;
-        const VkAccelerationStructureBuildRangeInfoKHR* ranges[] = { &range };
-        vkCmdBuildAccelerationStructuresKHR(cmd, 1, &bi, ranges);
+    // Each batch owns its geometry and range pointers through recording.
+    // Keep the original BLAS order and retire the last batch before the
+    // dependent TLAS, which reuses the full scratch allocation.
+    smvk::detail::BlasBuildBatch batch{scratchMax, alignment};
+    struct Build {
+        VkAccelerationStructureGeometryKHR geometry;
+        VkAccelerationStructureBuildRangeInfoKHR range;
+    };
+    std::array<Build, decltype(batch)::MaxBuilds> builds;
+    std::array<VkAccelerationStructureBuildGeometryInfoKHR, decltype(batch)::MaxBuilds> infos;
+    std::array<const VkAccelerationStructureBuildRangeInfoKHR*, decltype(batch)::MaxBuilds> ranges;
+    uint32_t batches = 0;
+    auto flush = [&]() {
+        if (!batch.count) return;
+        vkCmdBuildAccelerationStructuresKHR(cmd, batch.count, infos.data(), ranges.data());
         asBarrier(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
             VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
             VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        ++batches;
+        batch.reset();
+    };
+    for (size_t i = 0; i < uniqueGeometry.size(); ++i) {
+        if (reused[i]) continue;
+        const auto bytes = blasSizes[i].buildScratchSize;
+        uint64_t offset = 0;
+        if (!batch.append(bytes, offset)) {
+            flush();
+            // The empty batch fits every individual build by construction.
+            const bool fits = batch.append(bytes, offset);
+            assert(fits);
+            (void)fits;
+        }
+        const uint32_t j = batch.count - 1;
+        auto& build = builds[j];
+        build.geometry = getGeometry(uniqueGeometry[i]);
+        attachOpacity(build.geometry, i);
+        auto& bi = infos[j];
+        bi = getInfo(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &build.geometry);
+        bi.dstAccelerationStructure = rtBlas_[i].handle;
+        bi.scratchData.deviceAddress = scratchAddress + offset;
+        build.range = {};
+        build.range.primitiveCount = uniqueGeometry[i].indexCount / 3;
+        ranges[j] = &build.range;
     }
+    flush();
     tlasBuild.dstAccelerationStructure = rtTlas_.handle;
     tlasBuild.scratchData.deviceAddress = scratchAddress;
     VkAccelerationStructureBuildRangeInfoKHR tlasRange{};
@@ -499,8 +546,11 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     vkCmdBuildAccelerationStructuresKHR(cmd, 1, &tlasBuild, tlasRanges);
     asBarrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
         VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+    const auto t_submit = std::chrono::steady_clock::now();
     m_submitter->submit(job);
+    const auto t_wait = std::chrono::steady_clock::now();
     m_submitter->wait(job);
+    const auto t_publish = std::chrono::steady_clock::now();
     DropRtBuffer(instanceBuffer);
     DropRtBuffer(scratchBuffer);
 
@@ -514,6 +564,29 @@ bool smvk::VulkanResourceManager::BuildRayTracingWorld(
     rtTlasMaintenance_.Commit(decision);
     rtTlasLayout_ = std::move(nextLayout);
     rtWorldReady_ = true;
+    const auto t_done = std::chrono::steady_clock::now();
+    if (std::getenv("TOURMALINE_HITCH_LOG")) {
+        const auto ms = [](auto a, auto b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        std::fprintf(stderr, "[RayBuild] batches=%u scratch=%llu dedup=%.3f idle=%.3f "
+                     "layout=%.3f micromaps=%.3f materials=%.3f blasAlloc=%.3f pack=%.3f "
+                     "tlasAlloc=%.3f record=%.3f submit=%.3f wait=%.3f publish=%.3f total=%.3f\n",
+                     batches, static_cast<unsigned long long>(scratchMax),
+                     ms(t_dedup, t_idle),
+                     ms(t_idle, t_layout),
+                     ms(t_layout, t_micromaps),
+                     ms(t_micromaps, t_materials),
+                     ms(t_materials, t_blasAlloc),
+                     ms(t_blasAlloc, t_pack),
+                     ms(t_pack, t_tlasAlloc),
+                     ms(t_tlasAlloc, t_record),
+                     ms(t_record, t_submit),
+                     ms(t_submit, t_wait),
+                     ms(t_wait, t_publish),
+                     ms(t_publish, t_done),
+                     ms(t_dedup, t_done));
+    }
     std::fprintf(stderr, "[RayShadows] BLAS=%zu built=%zu reused=%zu TLAS instances=%u "
         "mode=%s reason=%s moved=%llu motion_refits=%u\n",
         rtBlas_.size(), rtBlas_.size() - reusedCount, reusedCount, instanceCount,

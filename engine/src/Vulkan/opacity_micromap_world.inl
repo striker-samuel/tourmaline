@@ -45,11 +45,9 @@ bool smvk::VulkanResourceManager::BuildOpacityMicromaps(
         ci.stage.module = shader;
         ci.stage.pName = "mainCS";
         ci.layout = defaultPipeLayout;
-        if (vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &ci,
-                nullptr, &pipeline) != VK_SUCCESS)
-            pipeline = VK_NULL_HANDLE;
+        CreateComputePipeline(ci, pipeline);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "[OMM] compute shader load failed: %s\n", e.what());
+        std::fprintf(stderr, "[OMM] classifier creation failed: %s\n", e.what());
     }
     if (!pipeline) {
         if (shader) vkDestroyShaderModule(device_, shader, nullptr);
@@ -127,9 +125,11 @@ bool smvk::VulkanResourceManager::BuildOpacityMicromaps(
         return false; // caller clears any created micromaps while idle
     };
 
+    size_t maskedCount = 0;
     for (size_t i = 0; i < uniqueGeometry.size(); ++i) {
         const RayTracingInstance& g = uniqueGeometry[i];
         if (g.opacityMode != 1u) continue;
+        ++maskedCount;
         const uint32_t triangleCount = g.indexCount / 3u;
         if (triangleCount == 0u || triangleCount > UINT32_MAX / 8u
             || triangleCount > 65535u * 64u)
@@ -284,7 +284,7 @@ bool smvk::VulkanResourceManager::BuildOpacityMicromaps(
     m_submitter->wait(job);
     destroyTmp(scratch);
     cleanup();
-    std::fprintf(stderr, "[OMM] baked %zu geometry slots\n",
-        rtOpacityMicromaps_.size());
+    std::fprintf(stderr, "[OMM] baked %zu of %zu geometry slots\n",
+        maskedCount, rtOpacityMicromaps_.size());
     return true;
 }

@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <iostream>
 
+#include "../engine/src/RHI/blas_build_batch.h"
 #include "../engine/src/RHI/ray_texture_dependencies.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/Placement/placement_draw.h>
@@ -609,6 +610,31 @@ int main() {
         const auto reset = arena.Allocate(32, 1, recycledOffset);
         Check(reset != 0 && reset != recycled && reset != first,
               "contract.rt-alloc-reset-identity");
+    }
+
+    // A single batched build has no internal ordering. Scratch must fit
+    // including padding, and a failed append leaves the current batch live.
+    {
+        smvk::detail::BlasBuildBatch batch{1024, 256};
+        uint64_t offset = UINT64_MAX;
+        Check(batch.append(257, offset) && offset == 0, "contract.blas-first-slot");
+        Check(!batch.append(513, offset) && batch.used == 257 && batch.count == 1,
+              "contract.blas-padding-overflow");
+        Check(batch.append(512, offset) && offset == 512 && batch.used == 1024,
+              "contract.blas-exact-fit");
+        Check(!batch.append(1, offset) && batch.count == 2, "contract.blas-capacity");
+        batch.reset();
+        Check(!batch.append(1025, offset) && batch.append(1024, offset) && offset == 0,
+              "contract.blas-full-buffer-after-barrier");
+        batch.reset();
+        bool fits = true;
+        for (uint32_t i = 0; i < batch.MaxBuilds; ++i)
+            fits &= batch.append(0, offset) && offset == 0;
+        Check(fits && !batch.append(0, offset) && batch.count == batch.MaxBuilds,
+              "contract.blas-max-builds");
+        smvk::detail::BlasBuildBatch large{UINT64_MAX, 512};
+        Check(large.append(UINT64_MAX - 2, offset) && !large.append(1, offset),
+              "contract.blas-no-offset-wrap");
     }
 
     // A view change can replace many unrelated images. Only descriptors
