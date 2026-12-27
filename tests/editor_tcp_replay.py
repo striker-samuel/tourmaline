@@ -642,10 +642,20 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         preview = f"scatter {scene} {x} {z}"
         added = expect(preview, preview="ready")
         assert .49 < float(added["mask"]) <= .5
+        full = f"markers {scene} 0 0 1 1"
+        painted_dots = expect(full, limited=0)
+        left = expect(f"markers {scene} 0 0 .5 1")
+        right = expect(f"markers {scene} .5 0 1 1")
+        for field in ("shown", "accepted"):
+            assert int(painted_dots[field]) == int(left[field]) + int(right[field])
+        assert painted_dots["shown"] == painted_dots["accepted"], painted_dots
         expect(f"paint {scene} erase {x} {z} {x} {z}", stamps=2)
         expect(preview, mask=0, accepted=0)
+        expect(full, shown=0, accepted=0)
         expect(f"undo {scene} scatter", stamps=1)
         assert expect(preview) == added
+        assert expect(full) == painted_dots
+        print("Scatter marker split and restore", painted_dots, flush=True)
         expect(f"undo {scene} scatter", stamps=0)
         expect(preview, preview="empty", mask=0, accepted=0)
         if args.check_path:
@@ -670,6 +680,8 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 first = f"scatter {scene} {points[0][0]} {points[0][1]}"
                 last = f"scatter {scene} {points[-1][0]} {points[-1][1]}"
                 end = expect(last, preview="ready")
+                markers = expect(full, limited=1)
+                assert int(markers["accepted"]) >= int(markers["shown"])
                 assert float(end["mask"]) > .5, end
                 outside = expect(first, preview="outside")
                 assert float(outside["mask"]) > .5 and "accepted" not in outside, outside
@@ -681,8 +693,9 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 expect(far, limited=0, nearest="none", count=0)
                 expect(f"redo {scene} scatter", stamps=result["stamps"])
                 assert expect(last) == end
+                assert expect(full) == markers
                 expect(f"undo {scene} scatter", stamps=0)
-                print("Scatter endpoint", end, flush=True)
+                print("Scatter endpoint", end, markers, flush=True)
         for setting in ("radius", "strength", "spacing"):
             expect(f"{brush} {setting} {default[setting]}")
         assert expect(brush) == default

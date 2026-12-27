@@ -1004,6 +1004,31 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"invalid_projection"};
         return result;
     }
+    if (a.verb == Verb::Markers) {
+        const auto& preview = m_placement.preview;
+        if (rect.w < 40 || rect.h < 40)
+            return {"no_viewport"};
+        if (!m_placement.showOverlay)
+            return {"no_overlay"};
+        if (!preview.ok || preview.dirty)
+            return {"not_ready"};
+        auto& info = result.data.emplace<tcp::MarkerInfo>();
+        info.view = viewName(vp.viewMode);
+        info.limited = preview.useScatterCells && preview.scatter.limited;
+        const placement::MarkerSample sample{preview.accepted.size()};
+        for (const auto& point : preview.accepted) {
+            const auto uv = placement::ProjectMarker(vp.viewProj, point.p);
+            if (!uv || !(uv->x >= p[0] && uv->y >= p[1] && uv->x < p[2] && uv->y < p[3]))
+                continue;
+            ++info.accepted;
+            if (!sample.includes(point.id))
+                continue;
+            ++info.shown;
+            for (uint32_t word : point.id.w)
+                info.order = (info.order ^ word) * 1099511628211ull;
+        }
+        return result;
+    }
     if (a.verb == Verb::Box) {
         const auto nodes =
             CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h});

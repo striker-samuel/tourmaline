@@ -1003,43 +1003,44 @@ void EditorApp::DrawPlacementOverlay() {
             continue;
         const glm::mat4 vpm = vp.viewProj;
         const auto project = [&](const glm::vec3& w, ImVec2& out) {
-            const glm::vec4 c = vpm * glm::vec4(w, 1.0f);
-            if (c.w <= 1e-6f)
+            const auto uv = ProjectMarker(vpm, w);
+            if (!uv)
                 return false;
-            // The projection's near plane (reversed-Z ZO: ndc z = 1) and
-            // the far side (z = 0): markers between the eye and near used
-            // to draw over the view through the eye-plane-only test.
-            if (c.z < 0.0f || c.z > c.w)
-                return false;
-            out.x = origin.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = origin.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = origin.x + vp.rect.x + uv->x * float(vp.rect.w);
+            out.y = origin.y + vp.rect.y + uv->y * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                          ImVec2(origin.x + vp.rect.x + vp.rect.w, origin.y + vp.rect.y + vp.rect.h),
                          true);
-        // Rejected first (under), then accepted.
-        if (m_placement.showRejected) {
-            size_t step = pv.rejected.size() > 1000 ? pv.rejected.size() / 1000 : 1;
-            for (size_t k = 0; k < pv.rejected.size(); k += step) {
-                ImVec2 s;
-                if (!project(pv.rejected[k].p, s))
+        // Rejected first (under), then accepted. Keep partially clipped
+        // markers but avoid emitting quads entirely outside the viewport.
+        auto dots = [&](const std::vector<PreviewPoint>& points,
+                        uint32_t budget,
+                        float radius,
+                        auto color) {
+            const MarkerSample sample{points.size(), budget};
+            for (const auto& point : points) {
+                if (!sample.includes(point.id))
                     continue;
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1, s.y - 1), ImVec2(s.x + 1, s.y + 1), IM_COL32(255, 70, 60, 140));
-            }
-        }
-        {
-            size_t step = pv.accepted.size() > 4000 ? pv.accepted.size() / 4000 : 1;
-            for (size_t k = 0; k < pv.accepted.size(); k += step) {
                 ImVec2 s;
-                if (!project(pv.accepted[k].p, s))
+                if (!project(point.p, s) || s.x + radius <= origin.x + vp.rect.x ||
+                    s.y + radius <= origin.y + vp.rect.y ||
+                    s.x - radius >= origin.x + vp.rect.x + vp.rect.w ||
+                    s.y - radius >= origin.y + vp.rect.y + vp.rect.h)
                     continue;
-                const ImU32 col = protoColor(pv.accepted[k].proto, 235);
-                dl->AddRectFilled(
-                    ImVec2(s.x - 1.5f, s.y - 1.5f), ImVec2(s.x + 1.5f, s.y + 1.5f), col);
+                dl->AddRectFilled(ImVec2(s.x - radius, s.y - radius),
+                                  ImVec2(s.x + radius, s.y + radius),
+                                  color(point));
             }
-        }
+        };
+        if (m_placement.showRejected)
+            dots(pv.rejected, MarkerSample::Rejected, 1.f, [](const PreviewPoint&) {
+                return IM_COL32(255, 70, 60, 140);
+            });
+        dots(pv.accepted, MarkerSample::Accepted, 1.5f, [&](const PreviewPoint& p) {
+            return protoColor(p.proto, 235);
+        });
         // Scene paint follows the landscape. A flat box around one cached
         // preview cell would incorrectly imply a boundary for the brush.
         if (pv.domainKind == ::tour::DomainKind::Grid ||

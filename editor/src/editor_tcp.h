@@ -63,6 +63,7 @@ enum class Verb {
     Footprint,
     Ecotope,
     Region,
+    Markers,
     Box,
     Selection,
     Marquee,
@@ -286,6 +287,12 @@ struct EcotopeInfo {
     std::array<char, 101> name{};
     bool truncated;
 };
+struct MarkerInfo {
+    View view;
+    uint32_t accepted{}, shown{};
+    bool limited{};
+    uint64_t order = 14695981039346656037ull;
+};
 struct RegionInfo {
     View view;
     std::array<Hit, 9> samples{};
@@ -399,6 +406,7 @@ struct Result {
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,
+                 MarkerInfo,
                  NodePage,
                  ViewInfo,
                  RaySceneInfo,

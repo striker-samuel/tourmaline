@@ -122,6 +122,7 @@ class EditorClientTests(unittest.TestCase):
             ("marquee 3 replace .1 .2 .3 .4", "v2 marquee 3 replace 0.1 0.2 0.3 0.4"),
             ("marquee 3 add 0 0 1 1", "v2 marquee 3 add 0.0 0.0 1.0 1.0"),
             ("region 3 0 0 1 1", "v2 region 3 0.0 0.0 1.0 1.0"),
+            ("markers 3 0 0 1 1", "v2 markers 3 0.0 0.0 1.0 1.0"),
             ("pixels 3 0 0 1 1", "v2 pixels 3 0.0 0.0 1.0 1.0"),
             (["asset", "3", "Moss \u00e9%"], "v2 asset 3 0 text Moss%20%C3%A9%25"),
             ("asset 3 %20", "v2 asset 3 0 %20"),

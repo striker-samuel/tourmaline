@@ -341,6 +341,7 @@ stays the same.
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
+| `markers S U0 V0 U1 V1` | Measure accepted placements and the sampled dots in a normalized screen rectangle. Requires the Placement Graph overlay. |
 | `box S CURSOR U0 V0 U1 V1` | List mesh nodes intersecting the selection rectangle in the primary viewport. Leaves selection untouched. |
 | `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the frame, view, terrain layer, profile, configured scale, pixel origin, size and RGB fingerprint. |
@@ -831,6 +832,25 @@ With no hits, the reply includes `count=0 nearest=none`. If `limited=1`,
 only the nearest 16 painted tiles to the preview focus are resident.
 Other painted tiles may contain closer points. These results refer to
 the placement preview and exclude GPU-only runtime instances.
+
+### Check placement dots in a screen region
+
+Use `python tools/editor_tcp.py 49321 markers 3 0 0 .5 1` to inspect the
+left half of the primary viewport. The result counts accepted point centers
+in the rectangle and the subset shown as placement dots. It clips centers
+to the camera depth range, includes the top and left edges, and excludes
+the bottom and right edges. Dots overlay the scene even if another surface
+occludes the point. The query excludes rejected points, the picked cross
+and the 2D World Map.
+
+The viewport samples by stable ID across the entire preview, targeting
+about 4,000 accepted markers. A sort change does not shift the sample.
+The `order` fingerprint starts at 14695981039346656037. For each shown
+marker in trace order, XOR each of its four unsigned ID words in turn
+and multiply after each word by 1099511628211 modulo 2⁶⁴. Use it to compare
+a stroke and its redo at a fixed camera. The `limited` flag has the same
+meaning as for `nearby`. A hidden overlay returns `no_overlay`. A pending
+preview returns `not_ready`.
 
 ### Inspect GPU cost
 

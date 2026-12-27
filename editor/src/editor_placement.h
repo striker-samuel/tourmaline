@@ -270,6 +270,28 @@ struct PreviewPoint {
     tour::StableID id;
     tour::TileID tile{}; // scene-terrain preview domain used by the graph trace
 };
+// A draw-list stride reshuffles the dots whenever sorting inserts a
+// placement. Rank by a uniformly mixed word of the placement ID instead.
+// These are expected marker counts, never limits on the placement graph.
+struct MarkerSample {
+    static constexpr uint32_t Accepted = 4000, Rejected = 1000;
+    uint64_t count;
+    uint32_t target = Accepted;
+
+    bool includes(const tour::StableID& id) const {
+        return count <= target || uint64_t(id.w[0]) * count < (uint64_t(target) << 32);
+    }
+};
+
+// Share the viewport's floating-point projection and reversed-Z clip
+// planes with region queries. The caller clips XY to its own rectangle.
+inline std::optional<glm::vec2> ProjectMarker(const glm::mat4& vp, glm::vec3 p) {
+    const glm::vec4 c = vp * glm::vec4(p, 1.f);
+    if (!(c.w > 1e-6f && c.z >= 0.f && c.z <= c.w))
+        return {};
+    return glm::vec2(c) / c.w * .5f + .5f;
+}
+
 // Sparse, deterministic world-space brush stamps for per-graph scatter masks.
 struct PaintStamp {
     float x = 0.0f, z = 0.0f;

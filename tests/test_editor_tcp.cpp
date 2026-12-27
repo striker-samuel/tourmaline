@@ -236,6 +236,9 @@ void protocol() {
     assert(!action("v2 marquee 1 add 0 1 1 0").action);
     assert(!action("v2 marquee 1 add 0 0 nan 1").action);
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
+    assert(action("v2 markers 1 0 0 1 1").action->verb == Verb::Markers);
+    assert(!action("v2 markers 1 0 0 1 1.1").action);
+    assert(!action("v2 markers 1 0 .4 .5 .4").action);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
@@ -629,6 +632,8 @@ void queries() {
     box.parent = 0;
     box.count = box.next = 0;
     assert(format(r).ends_with(" parent=0 count=0 next=0 nodes=none\n"));
+    r.data = MarkerInfo{View::Unlit, 6000, 3960, true, 123};
+    assert(format(r).ends_with(" view=unlit accepted=6000 shown=3960 limited=1 order=123\n"));
     auto& region = r.data.emplace<RegionInfo>();
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});

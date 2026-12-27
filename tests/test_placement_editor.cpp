@@ -694,6 +694,33 @@ void TestScatterPersistence() {
     Check(ok && restored == paint, "pe.paint.dense-pressure-and-rotation");
 }
 
+void TestPlacementMarkers() {
+    MarkerSample small{4000}, half{8000}, quarter{16000};
+    StableID last{{UINT32_MAX, 0, 0, 0}};
+    Check(small.includes(last) && !half.includes(last), "pe.dots.no-thinning-small");
+    const StableID edge{{0x80000000u, 0, 0, 0}};
+    Check(!half.includes(edge) && half.includes({{0x7fffffffu, 0, 0, 0}}), "pe.dots.rank-boundary");
+    unsigned shown = 0;
+    bool subset = true;
+    for (uint32_t i = 0; i < quarter.count; ++i) {
+        const auto id = MakeStableID(227, 3, {-5, 0, -68}, 0, i);
+        const auto reversed =
+            MakeStableID(227, 3, {-5, 0, -68}, 0, uint32_t(quarter.count - 1 - i));
+        shown += quarter.includes(id);
+        subset &= !quarter.includes(reversed) || half.includes(reversed);
+    }
+    Check(subset && shown >= 3500 && shown <= 4500, "pe.dots.nested-stable-sample");
+
+    const glm::mat4 m(1.f);
+    Check(ProjectMarker(m, {0, 0, .5f}) == glm::vec2(.5f, .5f) &&
+              ProjectMarker(m, {1, -1, 0}) == glm::vec2(1.f, 0.f) &&
+              ProjectMarker(m, {-1, 1, 1}) == glm::vec2(0.f, 1.f),
+          "pe.dots.uv");
+    Check(!ProjectMarker(m, {0, 0, 1.01f}) && !ProjectMarker(m, {0, 0, -.01f}) &&
+              !ProjectMarker(glm::mat4(0.f), {0, 0, 0}),
+          "pe.dots.depth-clip");
+}
+
 void TestScatterMask() {
     ScatterMask cache;
     std::vector<PaintStamp> stamps;
@@ -977,6 +1004,7 @@ int main() {
     TestScatterGestures();
     TestScatterHistory();
     TestScatterPersistence();
+    TestPlacementMarkers();
     TestScatterMask();
     TestLongTerrainStroke();
     TestTypedGrid();

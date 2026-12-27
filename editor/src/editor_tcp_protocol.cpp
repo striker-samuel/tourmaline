@@ -371,7 +371,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Trace;
         if (a.points[3] == 0 && a.points[4] == 0 && a.points[5] == 0)
             return {bad, {}};
-    } else if (cmd == "region" || cmd == "pixels" || cmd == "box" || cmd == "marquee") {
+    } else if (cmd == "region" || cmd == "markers" || cmd == "pixels" || cmd == "box" ||
+               cmd == "marquee") {
         if (cmd == "box") {
             if (!coords(3, 4) || !number(args[2], a.cursor) || a.cursor < 0 ||
                 a.cursor > UINT32_MAX)
@@ -384,7 +385,9 @@ Request control(Text rest, Text token, bool& authorized) {
         } else {
             if (!coords(2, 4))
                 return {bad, {}};
-            a.verb = cmd == "region" ? Verb::Region : Verb::Pixels;
+            a.verb = cmd == "region"    ? Verb::Region
+                     : cmd == "markers" ? Verb::Markers
+                                        : Verb::Pixels;
         }
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
@@ -757,6 +760,11 @@ std::string format(const Result& r) {
             line += std::to_string(page->nodes[i]);
         }
         return line + "\n";
+    }
+    if (auto* m = std::get_if<MarkerInfo>(&r.data)) {
+        return prefix + " view=" + std::string(views[size_t(m->view)]) +
+               " accepted=" + std::to_string(m->accepted) + " shown=" + std::to_string(m->shown) +
+               " limited=" + (m->limited ? "1" : "0") + " order=" + std::to_string(m->order) + "\n";
     }
     if (auto* region = std::get_if<RegionInfo>(&r.data)) {
         auto line =
