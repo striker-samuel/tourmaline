@@ -409,6 +409,11 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     const std::string guid = "0123456789abcdef0123456789abcdef";
+    const auto panel = action("v2 panel 1 channels hide").action;
+    assert(panel && panel->verb == Verb::Panel && panel->panelOpen == false &&
+           std::string_view(panel->term.data()) == "channels");
+    assert(!action("v2 panel 1 tools").action->panelOpen);
+    assert(!action("v2 panel 1 tools toggle").action && !action("v2 panel 1 ../x").action);
     const auto workspace = action("v2 workspace 1 animation").action;
     assert(workspace && workspace->verb == Verb::WorkspaceMode &&
            workspace->workspace == editor::Workspace::Animation);

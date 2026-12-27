@@ -1783,11 +1783,12 @@ void EditorApp::DrawCommandPalette() {
 void EditorApp::RunCommandPaletteAction(PaletteAction action) {
     if (CommandUnavailable(action))
         return;
-    auto show = [&](const char* title, bool& visible) {
-        if (!m_uiMode)
-            ModalUiToggle();
-        visible = true;
-        m_requestedPanel = title;
+    auto show = [&](std::string_view key) {
+        for (const auto& panel : WorkspacePanels())
+            if (panel.key == key) {
+                SetPanelOpen(panel, true);
+                return;
+            }
     };
     switch (action) {
     case PaletteAction::Save:
@@ -1931,39 +1932,39 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         ActivateTool(m_tool == Tool::Volume ? Tool::Select : Tool::Volume);
         break;
     case PaletteAction::ShowInspector:
-        show("Inspector", m_showInspectorPanel);
+        show("inspector");
         break;
     case PaletteAction::ShowViewport:
-        show("Viewport", m_showViewportPanel);
+        show("viewport");
         break;
     case PaletteAction::PaintWorldChannels:
-        show("World Channels", m_showWorldChannels);
+        show("channels");
         if (m_landscape.loaded())
             ActivateTool(Tool::Channels);
         break;
     case PaletteAction::ShowWorldMap:
-        show("World Map", m_showWorldMapPanel);
+        show("map");
         break;
     case PaletteAction::ShowOutliner:
-        show("Outliner", m_showOutlinerPanel);
+        show("outliner");
         break;
     case PaletteAction::ShowAssets:
-        show("Assets", m_showAssetsPanel);
+        show("assets");
         break;
     case PaletteAction::ShowMaterial:
-        show("Material", m_showMaterialPanel);
+        show("material");
         break;
     case PaletteAction::ShowReferences:
-        show("Reference", m_showReferencePanel);
+        show("reference");
         break;
     case PaletteAction::ShowOverrides:
-        show("Overrides", m_showOverridesPanel);
+        show("overrides");
         break;
     case PaletteAction::ShowConsole:
-        show("Console", m_showConsolePanel);
+        show("console");
         break;
     case PaletteAction::ShowTools:
-        show("Tool Settings", m_showToolSettingsPanel);
+        show("tools");
         break;
     case PaletteAction::ExportProject:
         ModalExportProject();
@@ -1993,7 +1994,7 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         m_showGiVizWindow = true;
         break;
     case PaletteAction::ViewportLayout:
-        show("Viewport", m_showViewportPanel);
+        show("viewport");
         ModalVpLayoutToggle();
         break;
     case PaletteAction::ToggleGrid:
@@ -2234,25 +2235,58 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
+std::array<EditorApp::PanelBinding, 11> EditorApp::WorkspacePanels() {
+    return {{{"viewport", "Viewport", m_showViewportPanel},
+             {"map", "World Map", m_showWorldMapPanel, "C"},
+             {"channels", "World Channels", m_showWorldChannels},
+             {"outliner", "Outliner", m_showOutlinerPanel},
+             {"assets", "Assets", m_showAssetsPanel},
+             {"inspector", "Inspector", m_showInspectorPanel},
+             {"tools", "Tool Settings", m_showToolSettingsPanel},
+             {"material", "Material", m_showMaterialPanel},
+             {"reference", "Reference", m_showReferencePanel},
+             {"overrides", "Overrides", m_showOverridesPanel},
+             {"console", "Console", m_showConsolePanel}}};
+}
+
+void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
+    panel.open = open;
+    if (open) {
+        if (!m_uiMode)
+            ModalUiToggle();
+        m_requestedPanel = panel.title;
+    } else if (m_requestedPanel == panel.title)
+        m_requestedPanel = {};
+}
+
 void EditorApp::DrawPanelMenu() {
-    auto entry = [&](const char* title, bool& visible, const char* shortcut = nullptr) {
-        if (ImGui::MenuItem(title, shortcut, &visible) && visible) {
-            if (!m_uiMode)
-                ModalUiToggle();
-            m_requestedPanel = title;
-        }
-    };
-    entry("Viewport", m_showViewportPanel);
-    entry("World Map", m_showWorldMapPanel, "C");
-    entry("World Channels", m_showWorldChannels);
-    entry("Outliner", m_showOutlinerPanel);
-    entry("Assets", m_showAssetsPanel);
-    entry("Inspector", m_showInspectorPanel);
-    entry("Tool Settings", m_showToolSettingsPanel);
-    entry("Material", m_showMaterialPanel);
-    entry("Reference", m_showReferencePanel);
-    entry("Overrides", m_showOverridesPanel);
-    entry("Console", m_showConsolePanel);
+    for (const auto& panel : WorkspacePanels())
+        if (ImGui::MenuItem(panel.title, panel.shortcut, panel.open))
+            SetPanelOpen(panel, !panel.open);
+}
+
+tcp::Result EditorApp::TcpPanel(const tcp::Action& a) {
+    if (a.panelOpen && a.mode != tcp::WorkMode::Active)
+        return {"active_required"};
+    for (const auto& panel : WorkspacePanels()) {
+        if (std::string_view(panel.key) != a.term.data())
+            continue;
+        if (a.panelOpen)
+            SetPanelOpen(panel, *a.panelOpen);
+        auto* window = ImGui::GetCurrentContext() ? ImGui::FindWindowByName(panel.title) : nullptr;
+        // The menu check and a submitted, visible tab are distinct. A
+        // requested tab may take another frame to become the selected tab.
+        bool visible =
+            m_uiMode && window && window->Active && !window->Hidden && !window->Collapsed;
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        result.data = tcp::PanelInfo{panel.key,
+                                     panel.open,
+                                     visible,
+                                     m_requestedPanel == panel.title || (!panel.open && visible)};
+        return result;
+    }
+    return {"unknown_panel"};
 }
 
 void EditorApp::DrawToolSettings() {

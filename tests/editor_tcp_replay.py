@@ -1898,11 +1898,26 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
     if args.check_workspaces:
         # The pointer replay has released the brush. Keep an active lease
         # through all workspace changes, with a second project-only reader.
+        assert client.request(f"v2 panel {scene} tools show") == "v2 error active_required"
         with Client(client.socket.getpeername()[1]) as observer, client.work(scene) as owner:
             observer.authenticate(token)
             assert observer.request(f"v2 clear {scene}") == "v2 error locked"
             with observer.work(scene, "background") as job:
                 assert owner["project"] == job["project"]
+                assert observer.request(f"v2 panel {scene} assets hide") == "v2 error background_only"
+                for panel in ("outliner", "tools"):
+                    cmd = f"panel {scene} {panel}"
+                    initial = expect(cmd)["open"]
+                    expect(cmd + " hide", open=0)
+                    expect(cmd, open=0, visible=0)
+                    expect(cmd + " show", open=1, pending=1)
+                    for _ in range(5):
+                        if expect(cmd, open=1)["visible"] == "1":
+                            break
+                    else:
+                        raise ValueError(f"{panel} never became visible")
+                    if initial == "0":
+                        expect(cmd + " hide", open=0)
                 assert observer.request(f"v2 undo {scene} channels") == "v2 error background_only"
                 changes = f"v2 changes {job['project']} {job['cursor']}"
                 x, z = args.paint[:2]

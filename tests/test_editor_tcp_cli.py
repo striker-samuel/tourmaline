@@ -60,6 +60,7 @@ class EditorClientTests(unittest.TestCase):
         for command, wire in (
             ("status", "v1 editor.status"),
             ("state", "v2 state"),
+            ("panel 3 outliner", "v2 panel 3 outliner"),
             ("ground 3 55 origin", "v2 ground 3 55 origin"),
             ("ground 3 57 contact", "v2 ground 3 57 contact"),
             ("snap 3 contact -.02 --surface bed", "v2 snap 3 contact -0.02 bed"),

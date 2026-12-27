@@ -92,6 +92,7 @@ enum class Verb {
     Asset,
     AssetId,
     WorkspaceMode,
+    Panel,
     OpenAsset,
     OpenPrefab,
     Clip,
@@ -260,6 +261,7 @@ struct Action {
     int64_t cursor = 0;
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
+    std::optional<bool> panelOpen;
     AnimationOp animation = AnimationOp::Inspect;
     uint32_t priority{};
     std::array<char, 33> motionGuid{};
@@ -588,6 +590,10 @@ struct CueInfo {
     bool sound{}, truncated{};
     double time{};
 };
+struct PanelInfo {
+    const char* key;
+    bool open, visible, pending;
+};
 struct WorkspaceInfo {
     Workspace mode;
     bool world, prefab, graphDirty;
@@ -670,6 +676,7 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 PanelInfo,
                  WorkInfo,
                  ChangeInfo,
                  AnimationAssetInfo,

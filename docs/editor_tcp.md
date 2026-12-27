@@ -111,6 +111,23 @@ and releases work on the first failure or EOF.
 "asset {project} 0 hero", "changes {project} 0" | python tools/editor_tcp.py 49321 block 3 --mode background
 ```
 
+### Live panels
+
+In the world workspace, query `panel S KEY`. The `open` field matches
+the Window menu checkmark. The `visible` field reports the last submitted
+frame, so a docked tab can be open and hidden behind another tab. A tab
+request can take another frame. Check `pending` and poll for visibility.
+
+During an active block, append `show` or `hide`. Showing a panel also
+selects its tab. The keys are `viewport`, `map`, `channels`, `outliner`,
+`assets`, `inspector`, `tools`, `material`, `reference`, `overrides` and
+`console`. A background connection cannot change or inspect these windows.
+
+```powershell
+python tools/editor_tcp.py 49321 panel 3 tools
+"panel {scene} tools show", "panel {scene} tools" | python tools/editor_tcp.py 49321 block 3
+```
+
 Run `tests/editor_animation_replay.py EDITOR NEW_DIRECTORY --work write`
 for concurrent clients on disposable clips, then use a different directory
 with `--work read` to check the default write restriction.

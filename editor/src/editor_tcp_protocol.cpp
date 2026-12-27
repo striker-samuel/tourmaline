@@ -722,6 +722,17 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "clip" ? Verb::Clip : Verb::Machine;
         if (!animationAction(args, n, a))
             return {bad, {}};
+    } else if (cmd == "panel" && (n == 3 || n == 4)) {
+        if (args[2].empty() || args[2].size() >= a.term.size() ||
+            args[2].find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != Text::npos)
+            return {bad, {}};
+        a.verb = Verb::Panel;
+        std::copy(args[2].begin(), args[2].end(), a.term.begin());
+        if (n == 4) {
+            if (args[3] != "show" && args[3] != "hide")
+                return {bad, {}};
+            a.panelOpen = args[3] == "show";
+        }
     } else if (cmd == "workspace" && (n == 2 || n == 3)) {
         a.verb = Verb::WorkspaceMode;
         if (n == 3) {
@@ -1333,6 +1344,10 @@ std::string format(const Result& r) {
                " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
                " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) + "\n";
     }
+    if (auto* p = std::get_if<PanelInfo>(&r.data))
+        return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
+               " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +
+               "\n";
     if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
         return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +
                " world=" + std::to_string(w->world) + " prefab=" + std::to_string(w->prefab) +

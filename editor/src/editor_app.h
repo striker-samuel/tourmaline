@@ -930,6 +930,15 @@ class EditorApp : public tour::App {
     const char* CommandUnavailable(ui::PaletteAction action);
     void DrawToolSettings();
     void DrawPanelMenu();
+    struct PanelBinding {
+        const char* key;
+        const char* title;
+        bool& open;
+        const char* shortcut = nullptr;
+    };
+    std::array<PanelBinding, 11> WorkspacePanels();
+    void SetPanelOpen(const PanelBinding& panel, bool open);
+    tcp::Result TcpPanel(const tcp::Action& a);
     void ResetWorkspace();
     std::vector<ui::PaletteAction> m_recentCommands;
     std::string_view m_requestedPanel;

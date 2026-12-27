@@ -246,6 +246,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
+    if (a.verb == Verb::Panel)
+        return TcpPanel(a);
     if (a.node != UINT32_MAX) {
         if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))
