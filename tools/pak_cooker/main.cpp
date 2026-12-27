@@ -2128,7 +2128,7 @@ int Run(const PakArgs& c) {
                         return 1;
                     }
                     std::string imErr;
-                    if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr)
+                    if (smvk::assets::ImportTextureAssetToCluster(*cluster, hp, nullptr, imErr, false, nullptr, ta.path)
                             .empty()) {
                         tool::err() << "Tour textureAsset import failed: '" << ta.path
                                     << "': " << imErr << "\n";

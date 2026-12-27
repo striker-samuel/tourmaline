@@ -295,6 +295,7 @@ struct EditCmd {
     // CreateLight payload (live-world domain: type 1 = point, 2 = spot;
     // cone angles in DEGREES, editor convention; position in afterVec;
     // name in afterText; parent in node2):
+    std::string lightUuid; // identity for fixture recipes on created lights
     uint32_t lightType = 0;
     glm::vec3 lightColor{1.0f, 1.0f, 1.0f};
     float lightIntensity = 0.0f;

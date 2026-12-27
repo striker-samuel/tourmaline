@@ -552,6 +552,7 @@ void EditorApp::DrawInspector() {
                         }
                     }
                 }
+                DrawFixtureCookie(node);
             }
             // Procedural light FUNCTION (points + spots): per-pixel intensity
             // modulation — flicker (candle-like time noise), pulse (sine

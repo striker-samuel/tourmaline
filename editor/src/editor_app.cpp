@@ -734,6 +734,9 @@ void EditorApp::CloseScene() {
     m_references.clear();
     m_materialAssets.clear();   // session pool-import records (fresh scene)
     m_textureAssets.clear();    // cookie/.texture pool imports (fresh scene)
+    m_cookieRequest.reset();
+    m_cookieDraft = {};
+    m_cookieStatus.clear();
     m_lightCookieBakes.clear(); // fixture-cookie recipes (fresh scene)
     m_refPhCluster.clear();
     m_envCurrent = UINT32_MAX;
@@ -2282,6 +2285,8 @@ void EditorApp::DrawFrame() {
             }
         }
     }
+    if (m_fixtureCapture)
+        FinishFixtureCookie();
     // BOUNDARY QUIESCE (the frame-boundary-aware extent-change wait):
     // any frame that recreated (or queued a recreate of) the world
     // layer's inline target — the boundary half's extent drift, the

@@ -2788,7 +2788,16 @@ class EditorApp : public tour::App {
     // import; non-.texture paths are refused with a log (raw images are
     // not cluster-registered — import them as .texture first). No-op
     // during tour replay (the tour's records replay there).
-    void ImportCookieTexture(const std::string& cookieRef);
+    bool ImportCookieTexture(const std::string& cookieRef, bool refresh = false);
+    void DrawFixtureCookie(uint32_t node);
+    struct FixtureCapture;
+    std::shared_ptr<FixtureCapture> m_fixtureCapture;
+    void RecordFixtureCookie();
+    void FinishFixtureCookie();
+    void ReportCookie(std::string message);
+    tour::LightCookieBake m_cookieDraft;
+    std::optional<tour::LightCookieBake> m_cookieRequest;
+    std::string m_cookieStatus;
     // GUID of a derived asset file (its glTF manifest entry; "" when
     // unknown). Scans the sibling .gltf.meta manifests.
     std::string DerivedAssetGuid(const std::string& assetPath);

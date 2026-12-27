@@ -621,7 +621,11 @@ set_target_properties(TourTests PROPERTIES
 
 add_test(NAME tour_tests COMMAND TourTests)
 
-# Fixture light-cookie baking (TinyBVH ray-sampled spot cookie -> .texture
+add_executable(CookieResolveTests test_cookie_resolve.cpp)
+target_link_libraries(CookieResolveTests PRIVATE engine)
+add_test(NAME cookie_resolve_tests COMMAND CookieResolveTests)
+
+# Fixture light-cookie baking (spot capture and EVSM resolve -> .texture
 # asset -> cluster pool -> cookie-uri resolution). Links source_import for the
 # shared smvk::assets texture library the bake writes through.
 project(LightCookieTests)

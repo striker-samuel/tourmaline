@@ -1579,6 +1579,9 @@ void EditorApp::ExecCreateLight(EditCmd& c) {
     // content. FindNodeLight resolves world lights through lightLocations
     // -> cluster + handle, so nothing downstream changes.
     ::tour::SceneLight def{};
+    if (c.lightUuid.empty())
+        c.lightUuid = tour::GenerateUuid();
+    tour::SetNodeUuid(scene, c.node, c.lightUuid);
     def.type = c.lightType == 2u ? ::tour::SceneLight::Type::Spot : ::tour::SceneLight::Type::Point;
     def.color = c.lightColor;
     def.intensity = std::max(c.lightIntensity, 0.0f);
@@ -4563,6 +4566,7 @@ bool EditorApp::CmdToTour(const EditorApp& app,
         }
         const glm::vec3 t = glm::vec3(app.m_world->m_hierarchy.localTransform[created][3]);
         out.verb = tour::Verb::CreateNode;
+        out.uuid = GetNodeUuid(app.m_world->m_hierarchy, created);
         out.nodeType = (L->type == ::tour::SceneLight::Type::Spot) ? "spotLight" : "pointLight";
         out.node = uint32_t(pp);
         out.parentRef = parentRefFor(liveParent);
@@ -6509,6 +6513,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.node2 = wp;
         out.afterText = tc.text;
         out.afterVec = tc.vec;
+        out.lightUuid = tc.uuid;
         out.lightType = (tc.vec4.x >= 1.5f) ? 2u : 1u;
         out.lightColor = glm::vec3(1.0f, 0.95f, 0.85f);
         out.lightIntensity = tc.vec4.y;
@@ -6551,6 +6556,7 @@ bool EditorApp::TourToCmd(EditorApp& app, const tour::Command& tc, EditCmd& out)
         out.node2 = wp;        // parent (world)
         out.afterText = tc.text;
         out.afterVec = tc.vec;
+        out.lightUuid = tc.uuid;
         out.lightType = (tc.vec4.x >= 1.5f) ? 2u : 1u;
         // Creation default (matches DraftCreateLight); a non-default
         // color always travels as its own SetLightAttr(color) command.
@@ -7125,6 +7131,9 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
     // must never erase records; restoring the file heals the next replay).
     m_textureAssets = doc.textureAssets; // session mirror (save re-emits)
     m_lightCookieBakes = doc.lightCookieBakes;
+    m_cookieDraft = {};
+    m_cookieRequest.reset();
+    m_cookieStatus.clear();
     // Replay mode FIRST: the import loops below call the shared imports,
     // and their record pushes must stay gated (the records arrive from
     // the doc here — a second push would duplicate every entry).
@@ -7144,7 +7153,7 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
             break;
         std::string imErr;
         const smvk::TextureHandle h =
-            smvk::assets::ImportTextureAssetToCluster(*cl, hp, m_context.get(), imErr);
+            smvk::assets::ImportTextureAssetToCluster(*cl, hp, m_context.get(), imErr, false, nullptr, ta.path);
         if (h.empty()) {
             Log("tour: textureAsset import failed: '" + ta.path +
                 "': " + (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +
@@ -7850,7 +7859,7 @@ std::string EditorApp::DerivedAssetGuid(const std::string& assetPath) {
     return {};
 }
 
-void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
+bool EditorApp::ImportCookieTexture(const std::string& cookieRef, bool refresh) {
     // Spot-cookie LIVE import (see the header): the cookie ref's
     // .texture lands in cluster 0's pool NOW (the live view's light
     // build resolves it through FindTextureByUri) + a textureAsset
@@ -7862,7 +7871,7 @@ void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
     // cooks cookies on any number of lights).
     if (cookieRef.empty() || m_replayingTour || !m_world || m_world->pages.empty() ||
         !m_world->pages[0] || !m_context)
-        return;
+        return false;
     {
         std::string ext = std::filesystem::path(cookieRef).extension().string();
         for (char& c : ext)
@@ -7872,7 +7881,7 @@ void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
                 "' is not a .texture asset — "
                 "reference a .texture (Browse to import an image, or "
                 "select an image file + 'Import as .texture').");
-            return;
+            return false;
         }
     }
     // Resolve: project-relative refs against the PROJECT ROOT first
@@ -7887,14 +7896,17 @@ void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
     }
     tour::WorldPage* cl = m_world->pages[0].get();
     std::string imErr;
-    const smvk::TextureHandle h =
-        smvk::assets::ImportTextureAssetToCluster(*cl, hp, m_context.get(), imErr);
+    smvk::TextureHandle previous{};
+    const auto h = smvk::assets::ImportTextureAssetToCluster(
+        *cl, hp, m_context.get(), imErr, refresh, &previous, cookieRef);
     if (h.empty()) {
         Log("Cookie: texture import failed for '" + cookieRef +
             "': " + (imErr.empty() ? "not found" : imErr) +
             " (the light renders unshadowed until it resolves).");
-        return;
+        return false;
     }
+    if (previous.valid())
+        RewireTextureSlots(previous.index(), h.index());
     RebuildTexHandleMap();
     // Record the pool import (the tour's textureAsset list — deduped by
     // path so one .texture cooks every light's cookie).
@@ -7919,6 +7931,7 @@ void EditorApp::ImportCookieTexture(const std::string& cookieRef) {
     Log("Cookie: imported '" + cookieRef +
         "' (live view + the tour's "
         "textureAsset record).");
+    return true;
 }
 
 void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
