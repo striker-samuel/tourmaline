@@ -14,6 +14,14 @@ time slider. Choose a joint or morph track to see the sampled components.
 A rotation shows quaternion components in XYZW order. The curves are
 read-only and their playhead uses the same sampler as the runtime.
 
+After an external export, choose **Reload animation**. The inspector
+pauses at the same time, clamped to the new duration, and updates the
+attached pose. It follows a reordered take only if its name is unique in
+both versions. A missing or ambiguous take stops the prefab preview.
+Select the intended take and attach it again. If the file is temporarily
+missing or invalid, use **Retry loading animation** once export finishes.
+Reloading does not rewrite graph bindings or save uncommitted tag text.
+
 Use **New Animation Clip** to create a timed event track without any motion.
 [Sound and effect tags](animation_cues.md) are the editable part of a clip.
 Selecting a tag seeks to it and pauses. The scene undo stack does not own

@@ -101,6 +101,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `openasset S GUID` | Select a registered project file. Clips open Animation and state machines open Graph. |
 | `openprefab S GUID` | Request an existing project `.tour` as a separate preview at the next frame boundary. Check `workspace` for completion. |
 | `clip S`, `clip S select INDEX` | Inspect the clock, track and cue counts or select a zero-based take. Graph preview owns its take. |
+| `clip S reload` | Reread the selected animation from disk, including the attached pose. Use the returned scene generation for subsequent actions. A failed reload detaches the pose and returns `reload_failed`. This command takes no path and cannot reload graph bindings. |
 | `clip S play`, `pause`, `next`, `prev`, `seek SECONDS` | Play or pause the active clip. Stepping and seeking pause. |
 | `clip S loop 0/1`, `clip S rate FACTOR` | Set preview loop and speed (0.05 to 4). |
 | `clip S cue INDEX` | Seek and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. |

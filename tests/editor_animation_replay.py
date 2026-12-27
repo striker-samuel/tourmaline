@@ -58,7 +58,7 @@ def knight_fixture(root, source):
     return guid
 
 
-def exercise(client, knight=None, capture=None):
+def exercise(client, content, knight=None, capture=None):
     scene = None
 
     def send(command, error=None, **expected):
@@ -108,12 +108,43 @@ def exercise(client, knight=None, capture=None):
     send("clip select 2", error="invalid_clip")
     send("clip loop 0", loop=0)
     send("clip rate 1.5", rate=1.5)
+
+    # Simulate a DCC export in this run's private fixture. Reordering
+    # takes must not leave the preview on an unrelated clip.
+    path = content / "hero.anim"
+    original = path.read_bytes()
+    split = original.index(b'clip -name "Stride"')
+    stride = (original[split:].replace(b"-duration 2", b"-duration 1")
+              .replace(b"cue 1.5 effect", b"cue 1 effect")
+              .replace(b"2.000 1 0 0", b"1.000 1 0 0"))
+    try:
+        path.write_bytes(stride + original[:split])
+        prior = scene
+        send("clip reload", clip=0, cues=2, time=1., playing=0, rate=1.5, loop=0)
+        if client.request(f"v2 clip {prior} cue 0") != "v2 error stale_scene":
+            raise ValueError("the previous take ordinals still accept requests")
+        send("clip cue 0", tag="step%20left")
+        path.write_bytes(stride + stride)
+        send("clip reload", clip=0, time=0., pose=0)
+        path.write_bytes(b"partial export")
+        send("clip reload", error="reload_failed")
+        send("clip", error="not_ready")
+        held = path.with_suffix(".anim.held")
+        path.rename(held)
+        try:
+            send("clip reload", error="reload_failed")
+        finally:
+            held.rename(path)
+    finally:
+        path.write_bytes(original)
+    send("clip reload", clip=0, tracks=1, cues=1, playing=0)
     send("openasset " + graph, workspace="graph", world=0, asset=graph)
     send("machine reset", active="idle", guid="none")
     send("machine set start 0", error="invalid_input")
     send("machine set start 1")
     send("machine tick", active="run", guid=clip, clip=1)
     send("clip", playing=1, loop=1, rate=1.25, clip=1)
+    send("clip reload", error="not_ready")
     send("clip prefab 1", error="no_skeleton")
     send("clip cue 0", time=.5, kind="sound")
     send("machine set stop 1")
@@ -211,6 +242,33 @@ def exercise(client, knight=None, capture=None):
             send("clip next", playing=0, time=frame / 30.)
         for frame in range(44, 14, -1):
             send("clip prev", playing=0, time=frame / 30.)
+
+        # Change only the pelvis translation at an exact key in the copy.
+        # The attached pose must update without another seek or attachment.
+        send("clip seek 0.25")
+        settle(4)
+        send("clip joint 8", o=a)
+        path = next(content.glob("knight.anim0*.anim"))
+        original = path.read_bytes()
+        try:
+            # Follow motion tracks XZ, so change Y to make the edit
+            # visible even when the preview camera follows the character.
+            pelvis = (rb"(?m)(^track -joint 8 [^\n]*-attr translate [^\n]*\n"
+                      rb"(?:[ \t]+[^\n]*\n)*?[ \t]+0\.25[ \t]+\S+[ \t]+)\S+")
+            changed, hits = re.subn(pelvis, rb"\g<1>105", original, count=1)
+            if hits != 1:
+                raise ValueError("expected a 0.25s pelvis key")
+            path.write_bytes(changed)
+            send("clip reload", time=.25, playing=0, pose=1)
+            settle(5)
+            moved = send("clip joint 8")["o"].split(",")
+            if float(moved[1]) != 105 or moved[::2] != a.split(",")[::2]:
+                raise ValueError(f"pose missed the reloaded pelvis key: {moved}")
+        finally:
+            path.write_bytes(original)
+        send("clip reload", time=.25, playing=0, pose=1)
+        settle(6)
+        send("clip joint 8", o=a)
         send("clip prefab 0", pose=0)
         send("clip joint 8", o=rest)
 
@@ -222,7 +280,7 @@ def check_pixels(capture):
         print("Pillow unavailable, skipping pose pixel comparisons")
         return
     images = []
-    for name in ("clip-0", "clip-1", "clip-2", "graph-3"):
+    for name in ("clip-0", "clip-1", "clip-2", "graph-3", "clip-4", "clip-5", "clip-6"):
         with Image.open(capture / (name + ".png")) as source:
             images.append(source.convert("RGB"))
     if len({im.size for im in images}) != 1:
@@ -234,6 +292,10 @@ def check_pixels(capture):
 
     motion, repeat, graph = changed(0, 1), changed(0, 2), changed(1, 3)
     print(f"Changed pixels at 12/255 or more, motion={motion} repeat={repeat} graph={graph}")
+    updated, restored = changed(4, 5), changed(4, 6)
+    print(f"Changed pixels after replacing the source key, updated={updated} restored={restored}")
+    if updated < images[4].width * images[4].height * .01 or restored > updated * .15:
+        raise ValueError("the rendered character did not follow and reverse the DCC edit")
     # Allow for differences in temporal history from approaching a pose
     # from opposite directions. A stale frame must not pass on noise alone.
     for image in images:
@@ -286,7 +348,7 @@ def run(exe, output, knight_dir=None):
                 raise RuntimeError(f"No listener, check {log}")
             with Client(int(port[1]), timeout=30) as client:
                 client.authenticate(key)
-                exercise(client, knight, capture)
+                exercise(client, root / "content", knight, capture)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")
         finally:

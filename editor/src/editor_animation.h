@@ -6,6 +6,28 @@
 #include <cmath>
 
 namespace editor {
+// Standalone files have no per-take IDs. Carry a preview across a DCC
+// export only when the name identifies one take on both sides.
+inline int MatchPreviewTake(const tour::AnimDoc& before, int index, const tour::AnimDoc& after) {
+    if (size_t(index) >= before.clips.size())
+        return -1;
+    const auto& name = before.clips[size_t(index)].name;
+    if (name.empty())
+        return -1;
+    const auto same = [&](const auto& clip) { return clip.name == name; };
+    if (std::count_if(before.clips.begin(), before.clips.end(), same) != 1)
+        return -1;
+    int match = -1;
+    for (size_t i = 0; i < after.clips.size(); ++i) {
+        if (!same(after.clips[i]))
+            continue;
+        if (match >= 0)
+            return -1;
+        match = int(i);
+    }
+    return match;
+}
+
 // Preview owns a clock only. The DCC owns every key and tangent.
 // A seek, including frame stepping, never dispatches gameplay events.
 struct ClipTimeline {

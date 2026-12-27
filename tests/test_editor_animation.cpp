@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "editor_animation.h"
 #include "editor_state_machine.h"
 #include <iostream>
 #include <stdexcept>
@@ -57,6 +58,25 @@ void graphCanvas() {
     frame(110, 70, false);
 }
 
+void previewReload() {
+    tour::AnimDoc source;
+    source.clips.resize(2);
+    source.clips[0].name = "Stand";
+    source.clips[1].name = "Walk";
+    auto next = source;
+    std::swap(next.clips[0], next.clips[1]);
+    require(editor::MatchPreviewTake(source, 1, next) == 0, "follow a reordered take");
+    require(editor::MatchPreviewTake(source, -1, next) < 0, "no original selection");
+    next.clips[0].name = "Jog";
+    require(editor::MatchPreviewTake(source, 1, next) < 0, "old take removed");
+    next.clips[0].name = "Stand";
+    require(editor::MatchPreviewTake(source, 0, next) < 0 &&
+                editor::MatchPreviewTake(next, 0, source) < 0,
+            "duplicate take names");
+    source.clips[1].name.clear();
+    require(editor::MatchPreviewTake(source, 1, source) < 0, "no stable take name");
+}
+
 void graphDocument() {
     editor::StateMachineGraphEditor graph;
     graph.New();
@@ -97,6 +117,7 @@ int main() {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     try {
+        previewReload();
         graphCanvas();
         graphDocument();
     } catch (const std::exception& e) {

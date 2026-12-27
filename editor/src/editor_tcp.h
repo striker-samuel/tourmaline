@@ -188,6 +188,7 @@ struct PrototypeRequest {
 };
 enum class AnimationOp {
     Inspect,
+    Reload,
     Play,
     Pause,
     Previous,

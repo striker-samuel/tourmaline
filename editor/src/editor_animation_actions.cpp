@@ -1,9 +1,79 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "editor_animation_cues.h"
 #include "editor_app.h"
 
 namespace editor {
+bool EditorApp::LoadInspectedAnimation() {
+    const bool replacing = m_animationInspectDoc.has_value();
+    const bool attached = PrefabPlayingClip();
+    const bool sameSource =
+        m_prefabAnimationPreview && !m_graphPose && m_prefabAnimationSource == m_assetsSel;
+    const bool retry = !m_animationInspectError.empty();
+    if (replacing || retry)
+        m_assetGenericPreview = ReadBrowserFilePreview(m_assetsSel);
+    m_animationInspectWarnings.clear();
+    m_animationInspectError.clear();
+    std::string source;
+    tour::AnimDoc next;
+    if (!ReadCueSource(m_assetsSel, source))
+        m_animationInspectError = "Cannot read animation";
+    else if (!tour::LoadTourAnimText(
+                 source, next, m_animationInspectError, &m_animationInspectWarnings) &&
+             m_animationInspectError.empty())
+        m_animationInspectError = "Invalid animation";
+    if (!m_animationInspectError.empty()) {
+        if (sameSource)
+            StopPrefabAnimation();
+        m_animationInspectDoc.reset();
+        m_animationSourceText.clear();
+        m_animationInspectClip = m_animationInspectTrack = 0;
+        m_cueDraft = {};
+        return false;
+    }
+
+    int index = m_animationInspectClip;
+    const bool changed = replacing && source != m_animationSourceText;
+    if (changed) {
+        index = MatchPreviewTake(*m_animationInspectDoc, index, next);
+        if (index < 0)
+            m_animationInspectWarnings.push_back(
+                "The previous take is missing or ambiguous. Select the intended take.");
+    }
+    if (retry || changed)
+        ++m_tcpScene; // old cue and take ordinals may no longer be valid
+    const bool matched = size_t(index) < next.clips.size();
+    if (replacing || !matched) {
+        const ClipTimeline clock =
+            attached ? m_prefabTimeline : static_cast<ClipTimeline>(m_cueDraft);
+        m_cueDraft = {};
+        m_animationInspectTrack = 0;
+        if (matched) {
+            static_cast<ClipTimeline&>(m_cueDraft) = clock;
+            m_cueDraft.seek(next.clips[size_t(index)], clock.time);
+        }
+    }
+    m_animationInspectClip = matched ? index : 0;
+    m_animationSourceText = std::move(source);
+    m_animationInspectDoc = std::move(next);
+    if (sameSource) {
+        if (!attached || !matched) {
+            StopPrefabAnimation();
+        } else {
+            const auto& clip = m_animationInspectDoc->clips[size_t(index)];
+            if (clip.duration > 0 && std::isfinite(clip.duration)) {
+                m_prefabAnimationClip = clip;
+                m_previewClipIndex = index;
+                m_prefabTimeline = m_cueDraft;
+            } else {
+                StopPrefabAnimation();
+            }
+        }
+    }
+    return true;
+}
+
 void EditorApp::InspectClip(int index) {
     const bool attached = PrefabPlayingClip();
     if (attached && index == m_animationInspectClip)
@@ -128,12 +198,20 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     ClipTimeline& clock = preview ? graph.Timeline() : m_cueDraft;
     if (preview) {
         clip = graph.PreviewClip();
-        if (!clip || a.animation == Op::Select)
+        if (!clip || a.animation == Op::Select || a.animation == Op::Reload)
             return {"not_ready"};
         info.clip = graph.Player()->CurrentMotion()->clip;
     } else {
-        if (m_workspace != Workspace::Animation || m_assetGenericPath != m_assetsSel ||
-            !m_animationInspectDoc)
+        if (m_workspace != Workspace::Animation || m_assetGenericPath != m_assetsSel)
+            return {"not_ready"};
+        if (a.animation == Op::Reload) {
+            if (ClassifyBrowserInspector(m_assetsSel) != BrowserInspectorKind::AnimationClip)
+                return {"not_ready"};
+            if (!LoadInspectedAnimation())
+                return {"reload_failed"};
+            result.scene = m_tcpScene;
+        }
+        if (!m_animationInspectDoc)
             return {"not_ready"};
         const auto& clips = m_animationInspectDoc->clips;
         if (a.animation == Op::Select) {
@@ -217,6 +295,7 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
         return result;
     }
     case Op::Select:
+    case Op::Reload:
     case Op::Inspect:
         break;
     default:

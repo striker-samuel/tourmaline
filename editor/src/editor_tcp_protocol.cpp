@@ -146,6 +146,8 @@ bool animationAction(const auto& args, size_t n, Action& a) {
     };
     if (a.verb == Verb::Clip) {
         if (n == 3) {
+            if (sub == "reload")
+                return op(Op::Reload);
             if (sub == "play")
                 return op(Op::Play);
             if (sub == "pause")

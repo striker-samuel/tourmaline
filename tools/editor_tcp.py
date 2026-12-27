@@ -266,7 +266,7 @@ def main():
                 "state NAME | param NAME TYPE | connect FROM TO PARAM [OP VALUE] | move STATE X Y | "
                 "reset | tick | stop | set NAME VALUE | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
-                "select INDEX | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
+                "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "workspace":
             cmd.add_argument("mode", nargs="?", choices=("world", "assets", "animation", "graph"))
         elif name == "select":

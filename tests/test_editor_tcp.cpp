@@ -416,6 +416,9 @@ void protocol() {
     assert(action("v2 clip 1").action->verb == Verb::Clip);
     assert(action("v2 openprefab 1 " + guid).action->verb == Verb::OpenPrefab);
     assert(!action("v2 openprefab 1 ../bad.tour").action);
+    assert(action("v2 clip 1 reload").action->animation == AnimationOp::Reload);
+    assert(!action("v2 clip 1 reload path.anim").action);
+    assert(!action("v2 machine 1 reload").action);
     assert(action("v2 clip 1 follow 1").action->animation == AnimationOp::Follow);
     assert(action("v2 clip 1 follow 0").action->cursor == 0);
     assert(!action("v2 clip 1 follow 2").action);

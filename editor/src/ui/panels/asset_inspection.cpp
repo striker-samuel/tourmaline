@@ -105,27 +105,8 @@ void EditorApp::DrawAssetGenericPage() {
     // truncated source preview. Parse once per asset selection.
     const bool animation = !m_assetGenericPreview.isDirectory &&
                            ClassifyBrowserInspector(path) == BrowserInspectorKind::AnimationClip;
-    if (m_assetGenericPath == m_assetsSel) {
-        if (animation) {
-            if (!m_animationInspectDoc && m_animationInspectError.empty()) {
-                m_animationInspectDoc.emplace();
-                m_animationInspectWarnings.clear();
-                if (!ReadCueSource(path, m_animationSourceText)) {
-                    m_animationInspectError = "Cannot read animation";
-                    m_animationInspectDoc.reset();
-                } else if (!tour::LoadTourAnimText(m_animationSourceText,
-                                                   *m_animationInspectDoc,
-                                                   m_animationInspectError,
-                                                   &m_animationInspectWarnings)) {
-                    m_animationInspectDoc.reset();
-                }
-            }
-        } else {
-            m_animationInspectDoc.reset();
-            m_animationInspectError.clear();
-            m_animationInspectWarnings.clear();
-        }
-    }
+    if (animation && !m_animationInspectDoc && m_animationInspectError.empty())
+        LoadInspectedAnimation();
     const auto& preview = m_assetGenericPreview;
     ImGui::TextWrapped("%s", path.filename().string().c_str());
     ImGui::TextDisabled("%s", m_assetsSel.c_str());
@@ -150,16 +131,14 @@ void EditorApp::DrawAssetGenericPage() {
         ImGui::SameLine();
         ImGui::TextDisabled("Opens a separate live-edit world");
     }
-    if (!preview.readOk)
+    if (!preview.readOk && !animation)
         return;
     if (m_animationInspectDoc || !m_animationInspectError.empty()) {
         ImGui::SeparatorText("Animation clips");
         if (!m_animationInspectError.empty()) {
             ImGui::TextWrapped("Cannot parse animation: %s", m_animationInspectError.c_str());
-            if (ImGui::Button("Retry loading animation")) {
-                m_animationInspectError.clear();
-                m_animationInspectDoc.reset();
-            }
+            if (ImGui::Button("Retry loading animation"))
+                LoadInspectedAnimation();
             return;
         }
         const auto& doc = *m_animationInspectDoc;
@@ -295,11 +274,10 @@ void EditorApp::DrawAssetGenericPage() {
             }
             if (!draft.error.empty())
                 ImGui::TextWrapped("%s", draft.error.c_str());
-            if (ImGui::Button("Reload animation")) {
-                m_animationInspectDoc.reset();
-                draft = {};
-                return;
-            }
+        }
+        if (ImGui::Button("Reload animation")) {
+            LoadInspectedAnimation();
+            return;
         }
         ImGui::TextDisabled("Read-only tracks; select a clip to preview.");
         if (ImGui::BeginTable("##animationTracks",

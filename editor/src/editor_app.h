@@ -2800,6 +2800,7 @@ class EditorApp : public tour::App {
         char tag[256]{};
         std::string error;
     } m_cueDraft;
+    bool LoadInspectedAnimation();
     void InspectClip(int index);
     void InspectCue(const tour::Clip& clip, int index);
     bool PrefabPlayingClip() const;

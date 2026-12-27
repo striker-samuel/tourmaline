@@ -2153,12 +2153,17 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_prefabRendererRenderable && m_prefabRenderer && m_prefabRectFresh &&
             m_prefabAnimationPreview && !m_prefabRenderer->InlineTargetImage().empty()) {
             static uint32_t stable = 0, captures = 0;
+            static uint64_t generation = 0;
             static double last = -1;
             static bool graph = false;
             const auto time = m_graphPose ? m_stateGraph.Timeline().time : m_prefabTimeline.time;
             const bool playing =
                 m_graphPose ? m_stateGraph.Timeline().playing : m_prefabTimeline.playing;
-            stable = (!playing && graph == m_graphPose && time == last) ? stable + 1 : 0;
+            // Reload can replace the sampled keys without moving the playhead.
+            stable = (!playing && graph == m_graphPose && time == last && generation == m_tcpScene)
+                         ? stable + 1
+                         : 0;
+            generation = m_tcpScene;
             last = time;
             graph = m_graphPose;
             if (stable == 8 && captures < 8) {
