@@ -33,8 +33,8 @@
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
-#include <source_import/source_formats.h>
 #include <Engine/Profile/profile.h>
+#include <source_import/source_formats.h>
 
 #include <Engine/Asset/spriteset.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath (staged export scripts)
@@ -290,6 +290,7 @@ void EditorApp::DrawAssetsPanel() {
                 else if (!tour::SaveTourAnim(target.string(), doc, error))
                     Log("Could not save animation clip: " + error);
                 else {
+                    AdoptProjectAsset(target.generic_string(), "anim");
                     navigateAssetDirectory(dir.generic_string());
                     m_assetSearch.Clear();
                     m_assetsMetaScanDir.clear();
@@ -747,7 +748,8 @@ void EditorApp::DrawAssetsPanel() {
             }
             for (const auto& clip : clips) {
                 if (!importedClips.contains(clip.generic_string()))
-                    m_assetsMetaCache.push_back({clip.generic_string(), clip.filename().string(),
+                    m_assetsMetaCache.push_back({clip.generic_string(),
+                                                 clip.filename().string(),
                                                  int(smvk::assets::AssetKind::Anim)});
             }
         }
@@ -839,8 +841,7 @@ void EditorApp::DrawAssetsPanel() {
                 // Derived geometry/material/animation files remain accessible
                 // as logical subassets through their source manifest, rather
                 // than appearing again as loose sibling files.
-                const bool generated =
-                    e == ".geometry" || e == ".mesh" || e == ".material";
+                const bool generated = e == ".geometry" || e == ".mesh" || e == ".material";
                 if (e == ".meta" || generated || HideAssetBrowserFile(p))
                     continue; // generated output or internal bake artifact
                 if (smvk::assets::IsMeshSourceExtension(e)) {
@@ -1135,7 +1136,13 @@ void EditorApp::DrawAssetsPanel() {
                     clearAssetSelection();
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
-                } else if (std::filesystem::path(e.abs.Str()).extension() == ".terrain") {
+                } else if (std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
+                           ClassifyBrowserInspector(e.abs.Str()) ==
+                               BrowserInspectorKind::AnimationClip) {
+                    if (!OpenWorkspaceAsset(e.abs.Str()))
+                        Log("Could not switch asset. Save or discard the current graph first.");
+                } else if (std::filesystem::path(e.abs.Str()).extension() == ".terrain" &&
+                           m_workspace == Workspace::World) {
                     AttachTerrainAsset(e.abs.Str());
                 } else if (isOpenable(e.abs.Str())) {
                     if (!m_cookRunning)

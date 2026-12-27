@@ -402,32 +402,6 @@ bool EditorApp::Initialize() {
         // replay (OpenScene alone fails the tour as a glTF import).
         if (!OpenAnySceneFile(p))
             std::cerr << "[Editor] failed to load '" << p << "'\n";
-    } else {
-        // A new editor session has a real, empty definition-backed scene.
-        // Keep it in the OS temporary directory rather than creating an
-        // unsolicited project asset. The normal OpenTourFile funnel builds
-        // the World and scene root, so editing, saving and live rendering
-        // follow exactly the same path as an explicit empty .tour open.
-        // An explicit CLI scene always wins over this startup fallback.
-        std::error_code tempError;
-        const auto tempDir = std::filesystem::temp_directory_path(tempError);
-        if (!tempError) {
-            const auto tempScene =
-                tempDir / ("tourmaline-editor-" + tour::GenerateUuid() + ".tour");
-            tour::Doc emptyScene;
-            std::string saveError;
-            if (tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
-                if (OpenTourFile(tempScene.string()))
-                    m_startupTempTour = tempScene.string();
-                else
-                    Log("Startup scene: could not open temporary scene '" + tempScene.string() +
-                        "'.");
-            } else {
-                Log("Startup scene: could not write temporary scene: " + saveError);
-            }
-        } else {
-            Log("Startup scene: could not locate temporary directory: " + tempError.message());
-        }
     }
 
     if (m_tcpConfig.port) {
@@ -444,6 +418,34 @@ bool EditorApp::Initialize() {
     }
     Log("Tourmaline Editor ready. File > Open scene... to load a scene.");
     return true;
+}
+
+// Explicit scratch documents retain Save As and crash recovery. Project
+// startup by itself must leave the world and terrain renderer unallocated.
+void EditorApp::OpenScratchScene() {
+    if (m_world)
+        return;
+    if (!m_startupTempTour.empty()) {
+        OpenTourFile(m_startupTempTour);
+        return;
+    }
+    std::error_code tempError;
+    const auto tempDir = std::filesystem::temp_directory_path(tempError);
+    if (!tempError) {
+        const auto tempScene = tempDir / ("tourmaline-editor-" + tour::GenerateUuid() + ".tour");
+        tour::Doc emptyScene;
+        std::string saveError;
+        if (tour::SaveTour(tempScene.string(), emptyScene, saveError)) {
+            if (OpenTourFile(tempScene.string()))
+                m_startupTempTour = tempScene.string();
+            else
+                Log("Startup scene: could not open temporary scene '" + tempScene.string() + "'.");
+        } else {
+            Log("Startup scene: could not write temporary scene: " + saveError);
+        }
+    } else {
+        Log("Startup scene: could not locate temporary directory: " + tempError.message());
+    }
 }
 
 void EditorApp::Shutdown() {
@@ -709,6 +711,7 @@ void EditorApp::CloseScene() {
     m_bakeCubemapGuid.clear();
     ++m_tcpScene;
     m_world.reset();
+    m_workspace = Workspace::Assets;
     // The material-page thumbnails' bindings reference the cluster's
     // texture views — the pool dies with the world (see TextureThumb).
     DropTextureThumbs();
@@ -871,6 +874,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     RestoreIsolation(); // node ids and saved flags belong to the old scene
     ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
+    m_workspace = Workspace::World;
     tour::WorldPage& cluster = m_world->LoadPage(*m_context);
     // CPU geometry mirror (the editor's picking/UV/placement source):
     // every mesh this import lands keeps a retained MeshData

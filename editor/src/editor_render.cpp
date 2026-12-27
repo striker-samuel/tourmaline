@@ -2100,8 +2100,6 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     const smvk::Extent2D extent{vkExt.width, vkExt.height};
     if (extent.width == 0 || extent.height == 0)
         return;
-    if (!EnsureShaders())
-        return;
     // External swap views persist in the rendergraph (like App/triangle):
     // register once, not per frame.
     if (m_swapViews.size() != m_swapchain->GetImageCount()) {
@@ -2110,6 +2108,32 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_swapViews.push_back(m_rendergraph->AddExternalImageView(
                 m_swapchain->GetImageViewHandle(i), m_swapchain->GetSurfaceFormat()));
     }
+    // Asset documents need no scene, camera, geometry buffers or depth/HDR
+    // targets. Only an explicitly opened prefab owns a preview renderer.
+    if (m_workspace != Workspace::World) {
+        RenderPrefabLayer(fb, extent);
+        m_rendergraph->NewFrame();
+        if (m_imgui && m_imgui->IsInitialized()) {
+            brush_trace::Span uiTime(&brush_trace::Sample::ui);
+            m_imgui->NewFrame(extent);
+            DrawUI(extent);
+            m_imgui->AddPass(*m_rendergraph,
+                             m_swapViews[fb.imageIndex],
+                             extent,
+                             smvk::AttachmentLoadOp::Clear,
+                             smvk::ClearColor(0.1f, 0.1f, 0.1f, 1));
+            RecordPrefabComposePass(m_swapViews[fb.imageIndex]);
+        }
+        m_context->UpdateDescriptors();
+        smvk::FrameContext fc{};
+        fc.rg = m_rendergraph.get();
+        m_rendergraph->Execute(fb, &fc);
+        m_context->ProcessDeferredTasks();
+        ++m_frameCounter;
+        return;
+    }
+    if (!EnsureShaders())
+        return;
     if (!EnsureBuffers(m_swapchain->framesInFlight()))
         return;
     if (!EnsureDepth(extent))
@@ -2796,7 +2820,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // for the REAL teardowns: the scene/world swap + the bake
     // completion relaunch (the witnesses) + CloseScene.
     const int liveVp = LiveViewViewport();
-    const bool wantLive = liveVp >= 0 && m_world && (!m_uiMode || m_dockViewportVisible);
+    const bool wantLive = m_workspace == Workspace::World && liveVp >= 0 && m_world &&
+                          (!m_uiMode || m_dockViewportVisible);
     if (wantLive && m_landscape.loaded()) {
         auto& source = m_world->terrainSource;
         if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {

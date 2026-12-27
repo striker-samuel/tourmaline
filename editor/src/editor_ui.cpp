@@ -963,6 +963,111 @@ static void FitWorkspaceDocks(ImGuiID id, ImVec2 size, ImVec2 previous) {
     visitSides([&](int axis, float& span) { span *= scale[axis]; });
 }
 
+bool EditorApp::SetWorkspace(Workspace next) {
+    if (next == m_workspace)
+        return true;
+    if ((next == Workspace::World && !m_world) || m_gameSession.Active() || m_pending.active ||
+        m_interaction || m_gizmoDragging || m_mapPainting || m_brushPressed || m_transposeDrag ||
+        m_vpBoxDragging || m_volumeBrushStage || m_volumeBrushDragging || m_dialogUp)
+        return false;
+    m_workspace = next;
+    ++m_tcpScene; // Invalidate queued scene actions on both sides of the modal switch.
+    if (next == Workspace::Animation || next == Workspace::Assets) {
+        m_assetsFilter = next == Workspace::Animation ? 3 : 0;
+        m_assetsExpandGltf.clear();
+        m_assetSearch.Clear();
+        if (next == Workspace::Animation)
+            m_assetsDir = (std::filesystem::path(m_projectRoot) / "content").generic_string();
+    }
+    return true;
+}
+
+bool EditorApp::OpenWorkspaceAsset(const std::string& path) {
+    const std::filesystem::path file(path);
+    const bool graph = file.extension() == ".statemachine";
+    const bool clip = ClassifyBrowserInspector(file) == BrowserInspectorKind::AnimationClip;
+    if (graph && m_stateGraph.Path() != path && !m_stateGraph.Open(path))
+        return false;
+    if (graph)
+        m_stateGraph.show = false;
+    if (!SetWorkspace(graph ? Workspace::Graph : clip ? Workspace::Animation : Workspace::Assets))
+        return false;
+    m_assetsSel = m_assetsAnchor = path;
+    m_assetsSelSet = {path};
+    return true;
+}
+
+void EditorApp::DrawAssetWorkspace() {
+    // Keep scene dock positions intact. Asset mode owns a separate split
+    // and never dispatches viewport hotkeys, picking or tool gestures.
+    m_dockViewportVisible = m_dockViewportHovered = false;
+    UpdateWindowTitle();
+    const auto* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowViewport(vp->ID);
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::Begin("##project_workspace",
+                 nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+    const auto tab = [&](const char* title, Workspace mode) {
+        if (ImGui::Selectable(
+                title,
+                m_workspace == mode,
+                0,
+                {ImGui::CalcTextSize(title, nullptr, true).x + 24.f, ImGui::GetFrameHeight()}))
+            SetWorkspace(mode);
+        ImGui::SameLine();
+    };
+    tab("Project assets", Workspace::Assets);
+    tab("Animation clips", Workspace::Animation);
+    tab(m_stateGraph.Dirty() ? "State graph *###graph" : "State graph###graph", Workspace::Graph);
+    if (m_world) {
+        if (ImGui::Button("Return to scene"))
+            SetWorkspace(Workspace::World);
+    } else if (ImGui::Button(m_startupTempTour.empty() ? "Empty scene" : "Resume scratch scene"))
+        OpenScratchScene();
+    ImGui::Separator();
+    if (m_workspace != Workspace::World) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextWindowSizeConstraints({std::min(width * .35f, 260.f), 0},
+                                            {width * .6f, FLT_MAX});
+        if (ImGui::BeginChild("##library",
+                              {std::min(460.f, width * .33f), 0},
+                              ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX)) {
+            DrawAssetsPanel();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        if (ImGui::BeginChild("##document", {0, 0}, ImGuiChildFlags_Borders)) {
+            if (m_workspace == Workspace::Graph) {
+                m_stateGraph.DrawBody(&m_assetDb,
+                                      m_assetsSel,
+                                      m_assetGenericPath == m_assetsSel ? m_animationInspectClip
+                                                                        : 0);
+            } else if (m_assetsSel.empty()) {
+                ImGui::SeparatorText(m_workspace == Workspace::Animation ? "Animation clips"
+                                                                         : "Project assets");
+                ImGui::TextWrapped("Choose an asset in the browser to inspect it. Double-click a "
+                                   "state machine to edit the graph.");
+                if (ImGui::Button("Import asset..."))
+                    m_showImportWindow = true;
+            } else {
+                DrawInspector();
+            }
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+    DrawPrefabWindow();
+    if (m_showParticleSourcePanel)
+        DrawParticleSourcePanel();
+    if (m_placement.showGraph)
+        DrawPlacementGraph();
+    DrawVerbToast();
+}
+
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     (void)targetExtent;
     // The pinned Vulkan backend waits for the graphics queue on every dirty
@@ -982,6 +1087,10 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // nested in ImGui's main menu-bar window stack.
     DrawProjectExportWindow();
     DrawImportWindow();
+    if (m_workspace != Workspace::World) {
+        DrawAssetWorkspace();
+        return;
+    }
     DrawIntersectionToolsWindow();
     // Options is a large standalone settings window, not a dock tab.
     // Render settings retain their existing live-update/autosave behavior.
@@ -2234,12 +2343,27 @@ void EditorApp::DrawMenuBar() {
             CloseScene();
         ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
-            if (m_tourDirty || m_ecotopes.dirty())
+            if (m_tourDirty || m_ecotopes.dirty() || m_stateGraph.Dirty())
                 m_showExitPrompt = true;
             else
                 RequestClose();
         }
         ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Workspace")) {
+        if (ImGui::MenuItem("Scene", nullptr, m_workspace == Workspace::World, m_world != nullptr))
+            SetWorkspace(Workspace::World);
+        if (ImGui::MenuItem("Project assets", nullptr, m_workspace == Workspace::Assets))
+            SetWorkspace(Workspace::Assets);
+        if (ImGui::MenuItem("Animation clips", nullptr, m_workspace == Workspace::Animation))
+            SetWorkspace(Workspace::Animation);
+        if (ImGui::MenuItem("State graph", nullptr, m_workspace == Workspace::Graph))
+            SetWorkspace(Workspace::Graph);
+        ImGui::EndMenu();
+    }
+    if (m_workspace != Workspace::World) {
+        DrawMenuDialogs();
+        return;
     }
     if (ImGui::BeginMenu("Create")) {
         // Editor-authored punctual lights (point/spot): appended as world
@@ -2717,6 +2841,10 @@ void EditorApp::DrawMenuBar() {
         ImGui::EndMenu();
     }
 
+    DrawMenuDialogs();
+}
+
+void EditorApp::DrawMenuDialogs() {
     if (m_showSaveDialog) {
         ImGui::OpenPopup("Save tour as");
         m_showSaveDialog = false;
@@ -2739,10 +2867,13 @@ void EditorApp::DrawMenuBar() {
                 ImGui::TextWrapped("World channel settings or paint have unsaved changes.");
             if (m_tourDirty)
                 ImGui::TextWrapped("The current scene has unsaved changes.");
-            ImGui::TextWrapped("Save the scene before closing Tourmaline Editor?");
+            if (m_stateGraph.Dirty())
+                ImGui::TextWrapped("The state graph has unsaved changes.");
+            ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if ((!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
+                if ((!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
+                    (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else

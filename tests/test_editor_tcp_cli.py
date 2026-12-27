@@ -414,6 +414,13 @@ class EditorClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(profile_summary("no timing"))
 
+    def test_asset_workspace(self):
+        for command in ("clip 1", "clip 1 play", "clip 1 cue 0", "clip 1 seek 1.5",
+                        "machine 1 reset", "machine 1 tick", "machine 1 set run 1",
+                        "machine 1 bind jump " + "a" * 32 + " 0 once 1", "workspace 1", "workspace 1 animation", "workspace 1 world",
+                        "workspace 1 graph", "openasset 1 " + "a" * 32):
+            self.invoke(command, "v2 " + command)
+
     def test_mixed_drag_profile(self):
         from editor_tcp_replay import profile_summary
 

@@ -126,6 +126,75 @@ template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
     label[i] = '\0';
     return i > 0;
 }
+bool projectGuid(Text text) {
+    return text.size() == 32 && text.find_first_not_of("0123456789abcdef") == Text::npos;
+}
+bool animationAction(const auto& args, size_t n, Action& a) {
+    using Op = AnimationOp;
+    if (n == 2)
+        return true;
+    const auto sub = args[2];
+    const auto row = [&](Text arg) {
+        return number(arg, a.cursor) && a.cursor >= 0 && a.cursor < UINT32_MAX;
+    };
+    const auto value = [&](Text arg) {
+        return number(arg, a.animationValue) && std::isfinite(a.animationValue);
+    };
+    auto op = [&](Op kind) {
+        a.animation = kind;
+        return true;
+    };
+    if (a.verb == Verb::Clip) {
+        if (n == 3) {
+            if (sub == "play")
+                return op(Op::Play);
+            if (sub == "pause")
+                return op(Op::Pause);
+            if (sub == "prev")
+                return op(Op::Previous);
+            if (sub == "next")
+                return op(Op::Next);
+        } else if (n == 4) {
+            if (sub == "cue")
+                return row(args[3]) && op(Op::Cue);
+            if (sub == "select")
+                return row(args[3]) && op(Op::Select);
+            if (sub == "seek")
+                return value(args[3]) && a.animationValue >= 0 && op(Op::Seek);
+            if (sub == "rate")
+                return value(args[3]) && a.animationValue >= .05 && a.animationValue <= 4 &&
+                       op(Op::Rate);
+            if (sub == "loop" && (args[3] == "0" || args[3] == "1")) {
+                a.loop = args[3] == "1";
+                return op(Op::Loop);
+            }
+        }
+    } else if (n == 3) {
+        if (sub == "reset")
+            return op(Op::Reset);
+        if (sub == "tick")
+            return op(Op::Tick);
+        if (sub == "stop")
+            return op(Op::Stop);
+        if (sub == "undo")
+            return op(Op::Undo);
+        if (sub == "redo")
+            return op(Op::Redo);
+    } else if (n >= 4 && graphName(args[3], a.term)) {
+        if (sub == "set" && n == 5)
+            return value(args[4]) && op(Op::Set);
+        if (sub == "unbind" && n == 4)
+            return op(Op::Unbind);
+        if (sub == "bind" && n == 8 && projectGuid(args[4]) && row(args[5]) &&
+            (args[6] == "loop" || args[6] == "once") && value(args[7]) && a.animationValue > 0 &&
+            a.animationValue <= 100) {
+            a.loop = args[6] == "loop";
+            std::copy(args[4].begin(), args[4].end(), a.motionGuid.begin());
+            return op(Op::Bind);
+        }
+    }
+    return false;
+}
 Request control(Text rest, Text token, bool& authorized) {
     constexpr auto bad = "v2 error bad_request\n";
     if (rest.starts_with("auth ")) {
@@ -573,12 +642,22 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::View;
         if (n == 3 && (!choice(args[2], views, a.view) || a.view > View::Baked))
             return {bad, {}};
-    } else if (cmd == "resolve" && n == 3) {
-        if (args[2].size() != 32 || !std::all_of(args[2].begin(), args[2].end(), [](char c) {
-                return digit(c) || (c >= 'a' && c <= 'f');
-            }))
+    } else if (cmd == "clip" || cmd == "machine") {
+        a.verb = cmd == "clip" ? Verb::Clip : Verb::Machine;
+        if (!animationAction(args, n, a))
             return {bad, {}};
-        a.verb = Verb::AssetId;
+    } else if (cmd == "workspace" && (n == 2 || n == 3)) {
+        a.verb = Verb::WorkspaceMode;
+        if (n == 3) {
+            const auto it = std::find(workspaceNames.begin(), workspaceNames.end(), args[2]);
+            if (it == workspaceNames.end())
+                return {bad, {}};
+            a.workspace = Workspace(it - workspaceNames.begin());
+        }
+    } else if ((cmd == "resolve" || cmd == "openasset") && n == 3) {
+        if (!projectGuid(args[2]))
+            return {bad, {}};
+        a.verb = cmd == "resolve" ? Verb::AssetId : Verb::OpenAsset;
         std::copy(args[2].begin(), args[2].end(), a.term.begin());
     } else if (cmd == "asset" && n == 5 && args[3] == "text") {
         if (!number(args[2], a.cursor) || a.cursor < 0 || !decodeLabel(args[4], a.term) ||
@@ -658,7 +737,7 @@ std::string stableId(const std::array<uint32_t, 4>& words) {
     std::snprintf(id, sizeof(id), "%08x%08x%08x%08x", words[0], words[1], words[2], words[3]);
     return id;
 }
-std::string decimal(float x) {
+std::string decimal(auto x) {
     char buf[32];
     auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), x);
     return ec == std::errc{} ? std::string(buf, p) : "invalid";
@@ -1117,6 +1196,31 @@ std::string format(const Result& r) {
                " auto_exposure=" + std::to_string(v->autoExposure) +
                " ao=" + std::to_string(v->ao) + " aa=" + std::to_string(v->aa) +
                " tonemap=" + std::to_string(v->tonemap) + " ev=" + decimal(v->exposureEv) + "\n";
+    }
+    if (auto* c = std::get_if<CueInfo>(&r.data)) {
+        bool cut = c->truncated;
+        auto tag = field(c->tag.data(), 135, cut);
+        return prefix + " time=" + decimal(c->time) + " kind=" + (c->sound ? "sound" : "effect") +
+               " tag=" + tag + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* anim = std::get_if<AnimationInfo>(&r.data)) {
+        if (anim->state[0]) {
+            return prefix + " active=" + anim->state.data() +
+                   " dirty=" + std::to_string(anim->dirty) +
+                   " guid=" + (anim->guid[0] ? anim->guid.data() : "none") +
+                   " clip=" + (anim->clip == UINT32_MAX ? "none" : std::to_string(anim->clip)) +
+                   "\n";
+        }
+        return prefix + " clip=" + std::to_string(anim->clip) +
+               " tracks=" + std::to_string(anim->tracks) + " cues=" + std::to_string(anim->cues) +
+               " time=" + decimal(anim->seconds) + " playing=" + std::to_string(anim->playing) +
+               " loop=" + std::to_string(anim->loop) + " rate=" + decimal(anim->rate) + "\n";
+    }
+    if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
+        return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +
+               " world=" + std::to_string(w->world) + " prefab=" + std::to_string(w->prefab) +
+               " graph_dirty=" + std::to_string(w->graphDirty) +
+               " asset=" + (w->selected[0] ? w->selected.data() : "none") + "\n";
     }
     if (auto* asset = std::get_if<AssetInfo>(&r.data)) {
         auto line = prefix + " next=" + std::to_string(asset->next);

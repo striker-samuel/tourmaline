@@ -127,7 +127,7 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
 
 tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     using tcp::Verb;
-    if (!m_world || m_replayingTour || m_replay.cycles)
+    if (m_replayingTour || m_replay.cycles)
         return {"not_ready"};
     if (a.verb != Verb::State) {
         if (a.scene != m_tcpScene)
@@ -141,6 +141,43 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
               ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))))
             return {"busy"};
     }
+    // These are project operations. Every remaining operation below needs
+    // a live scene, including scene undo and otherwise read-only rays.
+    if (a.verb == Verb::Asset || a.verb == Verb::AssetId)
+        return TcpInspect(a);
+    if (a.verb == Verb::Clip || a.verb == Verb::Machine)
+        return TcpAnimation(a);
+    if (a.verb == Verb::WorkspaceMode || a.verb == Verb::OpenAsset) {
+        if (a.workspace && !SetWorkspace(*a.workspace))
+            return {"not_ready"};
+        if (a.verb == Verb::OpenAsset) {
+            namespace fs = std::filesystem;
+            std::string path;
+            if (!m_assetDb.PathForGuid(a.term.data(), path) || path.empty())
+                return {"invalid_asset"};
+            std::error_code ec;
+            const auto rel = fs::relative(path, m_projectRoot, ec);
+            if (ec || rel.empty() || rel.is_absolute() || *rel.begin() == ".." ||
+                !fs::is_regular_file(path, ec))
+                return {"invalid_asset"};
+            if (!OpenWorkspaceAsset(path))
+                return {"asset_unavailable"};
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::WorkspaceInfo>();
+        info.mode = m_workspace;
+        info.world = bool(m_world);
+        info.prefab = bool(m_prefab.world);
+        info.graphDirty = m_stateGraph.Dirty();
+        std::string guid;
+        if (!m_assetsSel.empty() && m_assetDb.GuidForPath(m_assetsSel, guid) &&
+            smvk::cache::IsValidAssetGuid(guid))
+            std::copy(guid.begin(), guid.end(), info.selected.begin());
+        return result;
+    }
+    if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
+        return {"not_ready"};
     if (a.node != UINT32_MAX) {
         if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))

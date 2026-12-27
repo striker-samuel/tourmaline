@@ -102,6 +102,7 @@
 #include <Engine/Particles/source_graph.h>
 #include <Engine/Placement/placement_terrain.h>
 
+#include "editor_animation.h"
 #include "editor_ecotope_panel.h"
 #include "editor_placement.h"
 #include "editor_state_machine.h"
@@ -914,6 +915,12 @@ class EditorApp : public tour::App {
     // ---- UI (editor_ui.cpp) ----
     void DrawUI(smvk::Extent2D targetExtent);
     void DrawMenuBar();
+    void DrawMenuDialogs();
+    void DrawAssetWorkspace();
+    void OpenScratchScene();
+    bool SetWorkspace(Workspace next);
+    bool OpenWorkspaceAsset(const std::string& path);
+    Workspace m_workspace = Workspace::Assets;
     void DrawCommandPalette();
     void RunCommandPaletteAction(ui::PaletteAction action);
     const char* CommandUnavailable(ui::PaletteAction action);
@@ -2608,6 +2615,7 @@ class EditorApp : public tour::App {
     void PumpTcp();
     tcp::Result RunTcpAction(const tcp::Action& action);
     const char* TcpStroke(const tcp::Action& action);
+    tcp::Result TcpAnimation(const tcp::Action& action);
     tcp::Result TcpInspect(const tcp::Action& action);
     void ToolHistory(bool redo, Tool tool);
     tour::RunConfig m_runConfig;
@@ -2783,13 +2791,16 @@ class EditorApp : public tour::App {
     int m_animationInspectClip = 0;
     int m_animationInspectTrack = 0;
     std::string m_animationSourceText;
-    struct CueDraft {
-        double time = 0;
+    struct CueDraft : ClipTimeline {
         int kind = 0;
         int selected = -1;
         char tag[256]{};
         std::string error;
     } m_cueDraft;
+    void InspectClip(int index);
+    void InspectCue(const tour::Clip& clip, int index);
+    bool PrefabPlayingClip() const;
+    void SyncClipTransport();
     int m_previewClipIndex = -1;
     std::string m_assetInspectPath;
     std::optional<smvk::assets::MaterialAsset> m_assetInspectMat;

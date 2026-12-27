@@ -1,0 +1,169 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include "editor_app.h"
+
+namespace editor {
+void EditorApp::InspectClip(int index) {
+    m_animationInspectClip = index;
+    m_cueDraft = {};
+    m_animationInspectTrack = 0;
+}
+
+void EditorApp::InspectCue(const tour::Clip& clip, int index) {
+    const auto& cue = clip.cues[size_t(index)];
+    m_cueDraft.selected = index;
+    m_cueDraft.seek(clip, cue.time);
+    m_cueDraft.kind = cue.kind == tour::CueKind::Sound ? 0 : 1;
+    std::snprintf(m_cueDraft.tag, sizeof(m_cueDraft.tag), "%s", cue.tag.c_str());
+    m_cueDraft.error.clear();
+}
+
+bool EditorApp::PrefabPlayingClip() const {
+    return m_prefabAnimationPreview && m_prefabAnimationSource == m_assetsSel &&
+           m_previewClipIndex == m_animationInspectClip;
+}
+
+void EditorApp::SyncClipTransport() {
+    if (!PrefabPlayingClip())
+        return;
+    m_prefabAnimationTime = float(m_cueDraft.time);
+    m_prefabAnimationPlaying = m_cueDraft.playing;
+    m_prefabAnimationLoop = m_cueDraft.loop;
+    m_prefabAnimationSpeed = float(m_cueDraft.speed);
+}
+
+tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
+    using Op = tcp::AnimationOp;
+    auto& graph = m_stateGraph;
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& info = result.data.emplace<tcp::AnimationInfo>();
+    if (a.verb == tcp::Verb::Machine) {
+        if (m_workspace != Workspace::Graph || !graph.HasDocument())
+            return {"not_ready"};
+        switch (a.animation) {
+        case Op::Reset:
+        case Op::Tick:
+            if (!graph.Preview(m_assetDb, a.animation == Op::Reset, a.animation == Op::Tick))
+                return {"preview_failed"};
+            break;
+        case Op::Stop:
+            graph.StopPreview();
+            break;
+        case Op::Set:
+            if (!graph.SetInput(a.term.data(), a.animationValue))
+                return {"invalid_input"};
+            break;
+        case Op::Bind:
+        case Op::Unbind: {
+            tour::StateMotion binding{
+                a.motionGuid.data(), uint32_t(a.cursor), a.loop, a.animationValue};
+            if (!graph.BindMotion(
+                    m_assetDb, a.term.data(), a.animation == Op::Bind ? &binding : nullptr))
+                return {"invalid_binding"};
+            break;
+        }
+        case Op::Undo:
+            graph.Undo();
+            break;
+        case Op::Redo:
+            graph.Redo();
+            break;
+        case Op::Inspect:
+            break;
+        default:
+            return {"bad_request"};
+        }
+        info.dirty = graph.Dirty();
+        const auto* player = graph.Player();
+        const std::string_view name = player ? player->CurrentName() : std::string_view("-");
+        if (name.size() >= info.state.size())
+            return {"name_too_long"};
+        std::copy(name.begin(), name.end(), info.state.begin());
+        if (const auto* motion = player ? player->CurrentMotion() : nullptr) {
+            std::copy(motion->guid.begin(), motion->guid.end(), info.guid.begin());
+            info.clip = motion->clip;
+        }
+        return result;
+    }
+    const bool preview = m_workspace == Workspace::Graph;
+    const tour::Clip* clip = nullptr;
+    ClipTimeline& clock = preview ? graph.Timeline() : m_cueDraft;
+    if (preview) {
+        clip = graph.PreviewClip();
+        if (!clip || a.animation == Op::Select)
+            return {"not_ready"};
+        info.clip = graph.Player()->CurrentMotion()->clip;
+    } else {
+        if (m_workspace != Workspace::Animation || m_assetGenericPath != m_assetsSel ||
+            !m_animationInspectDoc)
+            return {"not_ready"};
+        const auto& clips = m_animationInspectDoc->clips;
+        if (a.animation == Op::Select) {
+            if (size_t(a.cursor) >= clips.size())
+                return {"invalid_clip"};
+            InspectClip(int(a.cursor));
+        }
+        info.clip = uint32_t(m_animationInspectClip);
+        if (info.clip >= clips.size())
+            return {"invalid_clip"};
+        clip = &clips[info.clip];
+    }
+    if (!std::isfinite(clip->duration) || clip->duration <= 0)
+        return {"invalid_clip"};
+    switch (a.animation) {
+    case Op::Play:
+        clock.play(*clip);
+        break;
+    case Op::Pause:
+        clock.playing = false;
+        break;
+    case Op::Next:
+    case Op::Previous:
+        clock.step(*clip, a.animation == Op::Next);
+        break;
+    case Op::Seek:
+        clock.seek(*clip, a.animationValue);
+        break;
+    case Op::Rate:
+        clock.speed = a.animationValue;
+        break;
+    case Op::Loop:
+        clock.loop = a.loop;
+        break;
+    case Op::Cue: {
+        if (size_t(a.cursor) >= clip->cues.size())
+            return {"invalid_cue"};
+        const auto& cue = clip->cues[size_t(a.cursor)];
+        if (preview)
+            clock.seek(*clip, cue.time);
+        else {
+            InspectCue(*clip, int(a.cursor));
+            SyncClipTransport();
+        }
+        auto& data = result.data.emplace<tcp::CueInfo>();
+        data.sound = cue.kind == tour::CueKind::Sound;
+        data.time = cue.time;
+        data.truncated = cue.tag.size() >= data.tag.size();
+        std::copy_n(
+            cue.tag.data(), std::min(data.tag.size() - 1, cue.tag.size()), data.tag.begin());
+        return result;
+    }
+    case Op::Select:
+    case Op::Inspect:
+        break;
+    default:
+        return {"bad_request"};
+    }
+    if (!preview && a.animation != Op::Inspect && a.animation != Op::Select)
+        SyncClipTransport();
+    info.tracks = clip->tracks.size();
+    info.cues = clip->cues.size();
+    info.playing = clock.playing;
+    info.loop = clock.loop;
+    info.seconds = clock.time;
+    info.rate = clock.speed;
+    return result;
+}
+} // namespace editor

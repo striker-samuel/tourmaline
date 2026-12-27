@@ -3,6 +3,7 @@
 #pragma once
 
 #include "editor_ground.h"
+#include "editor_workspace.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -81,6 +82,10 @@ enum class Verb {
     Pixels,
     Asset,
     AssetId,
+    WorkspaceMode,
+    OpenAsset,
+    Clip,
+    Machine,
     Render,
     RayScene,
     Gpu,
@@ -180,6 +185,27 @@ struct PrototypeRequest {
     uint32_t node{}, row{};
     PrototypeOp op{};
 };
+enum class AnimationOp {
+    Inspect,
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Seek,
+    Select,
+    Cue,
+    Rate,
+    Loop,
+    Reset,
+    Tick,
+    Stop,
+    Set,
+    Bind,
+    Unbind,
+    Undo,
+    Redo
+};
+
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -210,6 +236,11 @@ struct Action {
     History history = History::Focus;
     int64_t cursor = 0;
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
+    std::optional<Workspace> workspace;
+    AnimationOp animation = AnimationOp::Inspect;
+    std::array<char, 33> motionGuid{};
+    double animationValue = 0;
+    bool loop = true;
     std::array<char, 65> term{};
     unsigned tipIndex{};
     std::array<char, 128> presetName{};
@@ -499,6 +530,24 @@ struct PixelInfo {
     float scale = 1.f;
     uint64_t rgbHash = 0;
 };
+struct AnimationInfo {
+    std::array<char, 65> state{};
+    std::array<char, 33> guid{};
+    uint32_t clip = UINT32_MAX;
+    size_t cues{}, tracks{};
+    bool playing{}, loop{}, dirty{};
+    double seconds{}, rate{};
+};
+struct CueInfo {
+    std::array<char, 256> tag{};
+    bool sound{}, truncated{};
+    double time{};
+};
+struct WorkspaceInfo {
+    Workspace mode;
+    bool world, prefab, graphDirty;
+    std::array<char, 33> selected{};
+};
 struct AssetInfo {
     int64_t next = 0;
     std::array<char, 33> guid{};
@@ -561,6 +610,9 @@ struct Result {
                  PreviewInfo,
                  PacingInfo,
                  PixelInfo,
+                 AnimationInfo,
+                 CueInfo,
+                 WorkspaceInfo,
                  AssetInfo>
         data{};
     std::optional<size_t> changed{};

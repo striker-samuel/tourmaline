@@ -19,6 +19,15 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
     // "tcp" runs the pointer test first, then gives the authenticated
     // test client the remaining hidden frames on the same document.
     const std::string_view mode(text);
+    if (mode == "tcp-assets") {
+        const auto* prefs = std::getenv("TOURMALINE_EDITOR_PREFS_DIR");
+        if (m_tcpConfig.token.empty() || !prefs || !*prefs)
+            return false;
+        m_discardOnExit = true;
+        SetFrameBudget(1600);
+        SetBenchmarkHidden(true);
+        return true;
+    }
     m_replay.penPath = mode == "tcp-path" || mode == "tcp-path-box";
     m_replay.checkBox = mode == "tcp-box" || mode == "tcp-path-box";
     m_replay.tcpFollowup = m_replay.penPath || m_replay.checkBox || mode == "tcp";

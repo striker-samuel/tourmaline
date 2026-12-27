@@ -409,6 +409,33 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     const std::string guid = "0123456789abcdef0123456789abcdef";
+    const auto workspace = action("v2 workspace 1 animation").action;
+    assert(workspace && workspace->verb == Verb::WorkspaceMode &&
+           workspace->workspace == editor::Workspace::Animation);
+    assert(!action("v2 workspace 1").action->workspace);
+    assert(action("v2 clip 1").action->verb == Verb::Clip);
+    assert(action("v2 clip 1 seek 1.25").action->animationValue == 1.25);
+    assert(action("v2 clip 1 cue 2").action->cursor == 2);
+    assert(action("v2 machine 1 set start 1").action->verb == Verb::Machine);
+    auto motion = action("v2 machine 1 bind idle " + guid + " 2 once 1.25").action;
+    assert(motion && motion->motionGuid.data() == guid && motion->cursor == 2 && !motion->loop &&
+           motion->animationValue == 1.25);
+    for (auto invalid : {"clip 1 cue -1",
+                         "clip 1 seek nan",
+                         "clip 1 next 1",
+                         "clip 1 seek inf",
+                         "clip 1 loop 2",
+                         "clip 1 rate 0",
+                         "machine 1 set go -inf",
+                         "machine 1 set ../go 1",
+                         "machine 1 bind walk ../anim 0 loop 1",
+                         "machine 1 bind idle aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0 hold 1",
+                         "machine 1 save",
+                         "clip 1 select 4294967295"})
+        assert(!action(std::string("v2 ") + invalid).action);
+    assert(!action("v2 workspace 1 unknown").action);
+    assert(!action("v2 openasset 1 ../test.anim").action);
+    assert(action("v2 openasset 1 " + guid).action->verb == Verb::OpenAsset);
     const auto resolved = action("v2 resolve 1 " + guid).action;
     assert(resolved && resolved->verb == Verb::AssetId && resolved->term.data() == guid);
     const auto term = action("v2 asset 1 2 text Foret%20%C3%A9%25").action;

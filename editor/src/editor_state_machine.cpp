@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_state_machine.h"
+#include "editor_asset_inspect.h"
 #include <Engine/Asset/state_machine_writer.h>
 #include <algorithm>
 #include <chrono>
@@ -46,6 +47,7 @@ constexpr const char* kCompares[] = {"==", "!=", "<", "<=", ">", ">="};
 } // namespace
 
 void StateMachineGraphEditor::PushUndo() {
+    StopPreview();
     if (m_undo.size() == 80)
         m_undo.erase(m_undo.begin());
     m_undo.push_back({m_doc, m_canvas});
@@ -55,6 +57,7 @@ void StateMachineGraphEditor::PushUndo() {
 void StateMachineGraphEditor::Undo() {
     if (m_undo.empty())
         return;
+    StopPreview();
     m_redo.push_back({m_doc, m_canvas});
     auto state = std::move(m_undo.back());
     m_undo.pop_back();
@@ -68,6 +71,7 @@ void StateMachineGraphEditor::Undo() {
 void StateMachineGraphEditor::Redo() {
     if (m_redo.empty())
         return;
+    StopPreview();
     m_undo.push_back({m_doc, m_canvas});
     auto state = std::move(m_redo.back());
     m_redo.pop_back();
@@ -79,6 +83,7 @@ void StateMachineGraphEditor::Redo() {
     m_dirty = true;
 }
 void StateMachineGraphEditor::ResetHistory() {
+    StopPreview();
     m_undo.clear();
     m_redo.clear();
     m_canvas.selectedNode = -1;
@@ -255,6 +260,7 @@ void StateMachineGraphEditor::RemoveState(uint32_t index) {
     if (index >= m_doc.states.size() || m_doc.states.size() <= 1)
         return;
     PushUndo();
+    m_doc.motions.erase(m_doc.states[index]);
     m_doc.states.erase(m_doc.states.begin() + index);
     if (m_doc.entry == index)
         m_doc.entry = 0;
@@ -376,6 +382,11 @@ void StateMachineGraphEditor::DrawSelection() {
                 m_error = "State names must be unique identifiers.";
             } else {
                 PushUndo();
+                auto motion = m_doc.motions.extract(m_doc.states[index]);
+                if (!motion.empty()) {
+                    motion.key() = name;
+                    m_doc.motions.insert(std::move(motion));
+                }
                 m_doc.states[index] = name;
                 m_error.clear();
             }
@@ -484,7 +495,26 @@ void StateMachineGraphEditor::Draw() {
         ImGui::End();
         return;
     }
-    m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    DrawBody();
+    ImGui::End();
+}
+
+void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
+                                       const std::string& asset,
+                                       int clip) {
+    m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+    if (m_focused && !ImGui::GetIO().WantTextInput && ImGui::GetIO().KeyCtrl) {
+        if (ImGui::IsKeyPressed(ImGuiKey_S, false))
+            Save();
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+            if (ImGui::GetIO().KeyShift)
+                Redo();
+            else
+                Undo();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+            Redo();
+    }
     if (ImGui::Button("New"))
         New();
     ImGui::SameLine();
@@ -519,7 +549,6 @@ void StateMachineGraphEditor::Draw() {
     if (!m_hasDoc) {
         ImGui::TextWrapped("Select a .statemachine file in Assets and "
                            "click Edit graph, or press New to create one.");
-        ImGui::End();
         return;
     }
     ImGui::Separator();
@@ -576,10 +605,11 @@ void StateMachineGraphEditor::Draw() {
         }
     }
     DrawSelection();
+    if (registry)
+        DrawPreview(*registry, asset, clip);
     ImGui::Separator();
     DrawParams();
     ImGui::EndChild();
-    m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (m_focused && !ImGui::IsAnyItemActive() &&
         (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
         if (m_canvas.selectedLink > 0 &&
@@ -591,7 +621,6 @@ void StateMachineGraphEditor::Draw() {
             RemoveState(uint32_t(m_canvas.selectedNode - 1));
         }
     }
-    ImGui::End();
 }
 
 } // namespace editor

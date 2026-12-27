@@ -59,7 +59,7 @@
 
 namespace editor {
 EditorApp::InspectorPage EditorApp::ActiveInspectorPage() const {
-    if (m_world && m_materialFocus != UINT32_MAX)
+    if (m_workspace == Workspace::World && m_world && m_materialFocus != UINT32_MAX)
         return InspectorPage::Material;
     if (!m_assetsSel.empty())
         return InspectorPage::Asset;

@@ -697,7 +697,7 @@ void EditorApp::ModalEscape() {
         ActivateTool(Tool::Select);
         return;
     }
-    if (m_tourDirty || m_ecotopes.dirty())
+    if (m_tourDirty || m_ecotopes.dirty() || m_stateGraph.Dirty())
         m_showExitPrompt = true;
     else
         RequestClose();

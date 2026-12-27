@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_animation.h"
 #include "editor_graph_canvas.h"
 #include <Engine/Asset/state_machine.h>
 #include <array>
+#include <artifact_cache/assetdb.h>
 #include <string>
 #include <vector>
 
@@ -19,7 +21,30 @@ class StateMachineGraphEditor {
     bool Open(const std::string& file, bool discard = false);
     void New(bool discard = false);
     bool Save();
+    void Undo();
+    void Redo();
+    void StopPreview();
+    bool HasDocument() const {
+        return m_hasDoc;
+    }
     void Draw();
+    void DrawBody(smvk::cache::AssetDatabase* registry = nullptr,
+                  const std::string& asset = {},
+                  int clip = 0);
+    bool BindMotion(smvk::cache::AssetDatabase& registry,
+                    std::string_view state,
+                    const tour::StateMotion* binding);
+    bool SetInput(std::string_view parameter, double value);
+    bool Preview(smvk::cache::AssetDatabase& registry, bool reset, bool tick);
+    const tour::StateMachineInstance* Player() const {
+        return m_player ? &*m_player : nullptr;
+    }
+    const tour::Clip* PreviewClip() const {
+        return m_motionClip ? &*m_motionClip : nullptr;
+    }
+    ClipTimeline& Timeline() {
+        return m_timeline;
+    }
     [[nodiscard]] bool Dirty() const {
         return m_dirty;
     }
@@ -39,14 +64,21 @@ class StateMachineGraphEditor {
         graphui::CanvasState canvas;
     };
     void PushUndo();
-    void Undo();
-    void Redo();
+
     void ResetHistory();
     void RemoveState(uint32_t index);
     void RemoveParameter(uint32_t index);
     void DrawParams();
     void DrawSelection();
+    void DrawPreview(smvk::cache::AssetDatabase& registry, const std::string& asset, int clip);
+
     tour::StateMachineAsset m_doc;
+    std::optional<tour::StateMachineInstance> m_player;
+    std::vector<double> m_inputs;
+    std::optional<tour::Clip> m_motionClip;
+    ClipTimeline m_timeline;
+    int m_track = 0;
+    std::string m_motionError;
     graphui::CanvasState m_canvas;
     std::string m_path, m_error;
     std::array<char, 1024> m_pathField{};

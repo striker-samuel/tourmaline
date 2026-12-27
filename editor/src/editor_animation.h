@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <Engine/Asset/touranim.h>
+#include <algorithm>
+#include <cmath>
+
+namespace editor {
+// Preview owns a clock only. The DCC owns every key and tangent.
+// A seek, including frame stepping, never dispatches gameplay events.
+struct ClipTimeline {
+    double time = 0;
+    double speed = 1;
+    bool playing = false;
+    bool loop = true;
+
+    static double fps(const tour::Clip& c) {
+        return c.fps > 0 && std::isfinite(c.fps) ? c.fps : 30.;
+    }
+    void seek(const tour::Clip& c, double seconds) {
+        playing = false;
+        time = std::clamp(seconds, 0., std::max(0., c.duration));
+    }
+    void step(const tour::Clip& c, bool forward) {
+        const double f = time * fps(c);
+        seek(c, (forward ? std::floor(f + 1.e-7) + 1 : std::ceil(f - 1.e-7) - 1) / fps(c));
+    }
+    void play(const tour::Clip& c) {
+        if (time >= c.duration)
+            time = 0;
+        playing = c.duration > 0 && std::isfinite(c.duration);
+    }
+    void advance(const tour::Clip& c, double dt) {
+        if (!playing || !(dt > 0) || !std::isfinite(dt))
+            return;
+        time += dt * speed;
+        if (time >= c.duration) {
+            if (loop && c.duration > 0)
+                time = std::fmod(time, c.duration);
+            else
+                seek(c, c.duration);
+        }
+    }
+    // Returns true for explicit transport input.
+    bool draw(const tour::Clip& clip);
+    void samples(const tour::Clip& clip, int& track) const;
+};
+} // namespace editor
