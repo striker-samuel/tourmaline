@@ -5017,20 +5017,33 @@ void TestLightCookieBakeRecords() {
     bake.output = "content/textures/fixture_cookie.texture";
     bake.resolution = 512;
     bake.samples = 128;
+    bake.softnessPixels = 7.5f;
     bake.emitterRadius = 0.025f;
     bake.captureDistance = 3.0f;
     authored.lightCookieBakes.push_back(bake);
+    Command spot{};
+    spot.verb = Verb::CreateNode;
+    spot.nodeType = "spotLight";
+    spot.node = 0;
+    spot.text = "Fixture";
+    spot.uuid = bake.lightUuid;
+    spot.vec4 = glm::vec4(2, 100, 10, 15);
+    spot.number = 30;
+    authored.commands.push_back(spot);
     std::string err;
     const std::string path = TempTour();
     Check(SaveTour(path, authored, err), "save light cookie bake recipe");
     Doc loaded;
     Check(LoadTour(path, loaded, err), "load light cookie bake recipe");
+    Check(loaded.commands.size() == 1 && loaded.commands.front().uuid == bake.lightUuid,
+          "created spot keeps recipe identity");
     Check(loaded.lightCookieBakes.size() == 1, "light cookie bake survives roundtrip");
     if (loaded.lightCookieBakes.size() == 1) {
         const auto& actual = loaded.lightCookieBakes.front();
         Check(actual.lightUuid == bake.lightUuid && actual.occluderUuids == bake.occluderUuids &&
                   actual.output == bake.output && actual.resolution == bake.resolution &&
                   actual.samples == bake.samples && actual.emitterRadius == bake.emitterRadius &&
+                  actual.softnessPixels == bake.softnessPixels &&
                   actual.captureDistance == bake.captureDistance,
               "light cookie bake payload survives roundtrip");
     }
@@ -5044,6 +5057,13 @@ void TestLightCookieBakeRecords() {
                               loaded,
                               err),
           "light cookie bake rejects zero samples");
+    Check(!LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
+                              "-occluder mesh -softness 33;\n", loaded, err),
+          "light cookie bake rejects oversized filter");
+    Check(LoadTourFromString("lightCookieBake -light spot -output cookie.texture "
+                             "-occluder mesh;\n", loaded, err) &&
+              loaded.lightCookieBakes.size() == 1 && loaded.lightCookieBakes[0].softnessPixels == 4,
+          "legacy cookie recipe defaults");
     Check(!LoadTourFromString("lightCookieBake -light \"spot\" -output \"cookie.texture\" "
                               "-occluder \"mesh\" -resolution 300;\n",
                               loaded,

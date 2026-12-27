@@ -2552,6 +2552,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             SMVK_PROFILE_UI("Editor_UI");
             m_imgui->NewFrame(extent);
             DrawUI(extent);
+            if (m_cookieRequest)
+                RecordFixtureCookie();
             // The docked live viewport now draws the inline target as a
             // normal ImGui::Image in its own Viewport window, just like
             // detached platform windows. Do not composite into the main

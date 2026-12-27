@@ -3026,14 +3026,17 @@ smvk::TextureHandle ImportTextureAssetToCluster(tour::WorldPage& cluster,
                                                 smvk::ResourceManager* ctx,
                                                 std::string& err,
                                                 bool force,
-                                                smvk::TextureHandle* replacedHandle) {
+                                                smvk::TextureHandle* replacedHandle,
+                                                const std::string& assetUri) {
     err.clear();
     if (replacedHandle)
         *replacedHandle = {};
     TextureAsset t;
     if (!LoadTextureAsset(assetPath, t, err))
         return {};
-    const std::string uri = assetPath.generic_string();
+    // A project-root-resolved disk path can be absolute. Registry keys must
+    // match the project-relative URI carried by setLightAttr cookie.
+    const std::string uri = assetUri.empty() ? assetPath.generic_string() : assetUri;
     // Repeat import: the pool entry + stash already stand. A settings
     // change applies at the NEXT import (a fresh session, a cook, or a
     // delete + re-create — the URI-keyed reuse never re-imports).

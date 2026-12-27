@@ -626,9 +626,11 @@ struct LightCookieBake {
     std::vector<std::string> occluderUuids;
     std::string output;
     uint32_t resolution = 256;
+    // Preserve legacy trace parameters on load/save. EVSM uses softnessPixels.
     uint32_t samples = 64;
-    float emitterRadius = 0.01f;  // meters, controls soft penumbrae
+    float emitterRadius = 0.01f;
     float captureDistance = 2.0f; // meters, reference receiver distance
+    float softnessPixels = 4.0f; // EVSM filter radius in output texels
 };
 
 struct Doc {
