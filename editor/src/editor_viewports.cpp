@@ -643,6 +643,28 @@ void EditorApp::DrawViewportChrome() {
     auto* viewport = m_uiMode ? ImGui::FindWindowByName("Viewport") : nullptr;
     ImDrawList* dl = viewport ? viewport->DrawList : ImGui::GetBackgroundDrawList();
     DrawTerrainHelpers(dl);
+    if (m_world && m_showSculptChanges && !m_landscape.before.empty()) {
+        for (int i = 0; i < ViewportCount(); ++i) {
+            const auto& vp = m_viewports[i];
+            const auto& rect = vp.rect;
+            if (rect.w < 2.f || rect.h < 2.f || vp.viewMode == ViewMode::FlatUv0 ||
+                vp.viewMode == ViewMode::FlatUv1)
+                continue;
+            dl->PushClipRect(OverlayScreenPx(rect.x, rect.y),
+                             OverlayScreenPx(rect.x + rect.w, rect.y + rect.h),
+                             true);
+            brush::DrawStrokeChanges(*dl,
+                                     m_world->terrainSource.hfield,
+                                     m_landscape,
+                                     [&](glm::vec3 world) -> std::optional<ImVec2> {
+                                         const auto clip = vp.viewProj * glm::vec4(world, 1);
+                                         if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w)
+                                             return {};
+                                         return OverlayPx(clip, rect);
+                                     });
+            dl->PopClipRect();
+        }
+    }
     // Scene viewport rectangles are primary-window-local; ImGui draw lists
     // and SetNextWindowPos use desktop/global screen coordinates.
     const ImVec2 origin = ImGui::GetMainViewport()->Pos;

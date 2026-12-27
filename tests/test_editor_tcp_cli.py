@@ -75,6 +75,7 @@ class EditorClientTests(unittest.TestCase):
             ("tool 3 sculpt", "v2 tool 3 sculpt"),
             ("brush 3", "v2 brush 3"),
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),
+            ("brush 3 onion 1", "v2 brush 3 onion 1.0"),
             ("brush 3 fit 0", "v2 brush 3 fit 0.0"),
             ("brush 3 layer density", "v2 brush 3 layer density"),
             ("brush 3 orientation 1 -180", "v2 brush 3 orientation 1 -180"),

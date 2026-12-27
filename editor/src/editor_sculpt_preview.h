@@ -3,6 +3,7 @@
 #pragma once
 
 #include "editor_sculpt.h"
+#include "scene_terrain.h"
 #include <imgui.h>
 
 namespace editor::brush {
@@ -29,10 +30,64 @@ inline void GridControls(const smvk::terrain::TerrainMeta& meta,
         ImGui::TextDisabled("%.2f m/sample   %.2f cm height step", grid.pitch, 100 * grid.quantum);
 }
 
-inline void SampleToggle(bool& enabled) {
+inline void SampleToggle(bool& enabled, bool& changes) {
+    ImGui::Checkbox("Live height changes", &changes);
+    ImGui::SetItemTooltip(
+        "While sculpting, green shows raised ground and yellow shows lowered ground. "
+        "Stems connect the old and new heights. Release or cancel to clear.");
     ImGui::Checkbox("Show affected samples", &enabled);
     ImGui::SetItemTooltip("Gold raises, cyan lowers. Dots show changes after height rounding "
                           "for one dab. Zoom in to separate samples.");
+}
+
+// Draw the actual R16 delta since press. The translucent footprint
+// follows the current surface. Tethers connect it to the old surface when
+// the two points separate on screen. The 2D projection ignores elevation.
+template <class Project>
+void DrawStrokeChanges(ImDrawList& dl,
+                       const smvk::terrain::TerrainHField& field,
+                       const SceneTerrain& terrain,
+                       Project project) {
+    if (terrain.before.empty())
+        return;
+    const auto& meta = field.meta;
+    const float half = .5f * meta.hTileSize / meta.hRes;
+    const auto clipMin = dl.GetClipRectMin();
+    const auto clipMax = dl.GetClipRectMax();
+    const auto white = ImGui::GetFontTexUvWhitePixel();
+    size_t tethers = 0;
+    terrain.visitStrokeChanges(field, [&](glm::vec3 now, float oldY, int steps) {
+        const auto center = project(now);
+        if (!center || center->x < clipMin.x - 64 || center->x > clipMax.x + 64 ||
+            center->y < clipMin.y - 64 || center->y > clipMax.y + 64)
+            return;
+        const auto tint = steps > 0 ? IM_COL32(75, 235, 113, 0) : IM_COL32(255, 201, 49, 0);
+        const int fade = 52 + std::min(66, std::abs(steps) * 5);
+        const auto wash = tint | IM_COL32(0, 0, 0, fade);
+        const auto ink = tint | IM_COL32(0, 0, 0, 211);
+        const auto corner = [&](float dx, float dz) {
+            const float x = now.x + dx, z = now.z + dz;
+            return project(glm::vec3(x, smvk::terrain::SampleHeight(field, x, z), z));
+        };
+        auto a = corner(-half, -half), b = corner(half, -half);
+        auto c = corner(half, half), d = corner(-half, half);
+        if (a && b && c && d) {
+            // No anti-aliased seams between adjacent cells.
+            dl.PrimReserve(6, 4);
+            dl.PrimQuadUV(*a, *b, *c, *d, white, white, white, white, wash);
+        }
+        const auto start = project(glm::vec3(now.x, oldY, now.z));
+        if (start && tethers < 384) {
+            const float dx = center->x - start->x, dy = center->y - start->y;
+            if (dx * dx + dy * dy > 16.f) {
+                dl.AddLine(*start, *center, ink, 1.5f);
+                dl.AddCircle(*start, 2.4f, IM_COL32(248, 248, 248, 175), 6);
+                ++tethers;
+            }
+        }
+        dl.AddRectFilled(
+            {center->x - 1.5f, center->y - 1.5f}, {center->x + 1.5f, center->y + 1.5f}, ink);
+    });
 }
 
 // Keep an overview legible. Never iterate a large terrain area for an

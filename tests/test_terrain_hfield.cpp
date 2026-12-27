@@ -208,7 +208,24 @@ int main() {
                   glm::distance(pristine, live) > 5 && anchored == pristine &&
                   !SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),
               "sculpt ray and hidden ridge test ignore self-displacement across a tile seam");
+        // An onion skin compares with the initial sample, so a return to
+        // the starting height disappears even if the dab touched it twice.
+        stroke.before.emplace(62 * 128 + 53, 400);
+        stroke.before.emplace(62 * 128 + 54, 0);
+        int up = 0, down = 0;
+        auto inspectStroke = [&](glm::vec3 now, float old, int steps) {
+            up += steps > 0;
+            down += steps < 0;
+            Check((now.y > old) == (steps > 0) && (now.y < old) == (steps < 0),
+                  "onion direction agrees with the original height");
+            Check(Near(now.y, smvk::terrain::SampleHeight(ridge, now.x, now.z)),
+                  "onion centered on the current heightfield texel");
+        };
+        stroke.visitStrokeChanges(ridge, inspectStroke);
+        Check(up == 5 && down == 1, "onion ignores unchanged samples across a seam");
         stroke.before.clear();
+        stroke.visitStrokeChanges(ridge, inspectStroke);
+        Check(up == 5 && down == 1, "onion disappears as soon as the stroke ends");
         Check(SceneTerrain::intersect(ridge, eye, direction, 1000, anchored, &stroke) &&
                   anchored == live &&
                   SceneTerrain::crossesRidge(ridge, eye, start, end, 12, &stroke),

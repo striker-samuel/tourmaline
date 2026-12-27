@@ -462,8 +462,10 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     result.redo = RedoDepth();
     result.heights = m_landscape.edited.size();
     result.stamps = stampCount();
-    if (stroke && m_tool == Tool::Sculpt)
+    if (stroke && m_tool == Tool::Sculpt) {
         result.changed = m_landscape.lastStrokeSamples;
+        result.raised = m_landscape.lastStrokeRaised;
+    }
     if (stroke && m_tool == Tool::Scatter)
         result.changed = result.stamps - before;
     if (const auto* doc = m_ecotopes.bound(m_landscape.directory)) {

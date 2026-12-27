@@ -695,7 +695,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             return {"no_brush"};
         if (a.setting == tcp::BrushSetting::Radius && (p[0] < .5f || p[0] > 256))
             return {"bad_request"};
-        if (scatter && a.setting == tcp::BrushSetting::Fit)
+        if (scatter &&
+            (a.setting == tcp::BrushSetting::Fit || a.setting == tcp::BrushSetting::Onion))
             return {"wrong_tool"};
         if (scatter && a.setting == tcp::BrushSetting::Strength && p[0] > 1)
             return {"bad_request"};
@@ -713,6 +714,9 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             break;
         case tcp::BrushSetting::Spacing:
             spacing = p[0];
+            break;
+        case tcp::BrushSetting::Onion:
+            m_showSculptChanges = p[0] != 0;
             break;
         case tcp::BrushSetting::Fit:
             m_fitSculptGrid = p[0] != 0;
@@ -740,7 +744,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                      grid.pitch,
                                      grid.quantum,
                                      m_fitSculptGrid,
-                                     grid.limited};
+                                     grid.limited,
+                                     m_showSculptChanges};
         return result;
     }
     if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter ||

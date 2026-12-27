@@ -577,7 +577,7 @@ void EditorApp::DrawWorldMapPanel() {
         if (ImGui::BeginPopup("Map brush")) {
             DrawBrushPresetControls(scatter);
             if (field && !scatter)
-                brush::SampleToggle(m_showSculptSamples);
+                brush::SampleToggle(m_showSculptSamples, m_showSculptChanges);
             ImGui::DragFloat("Spacing",
                              scatter ? &m_scatterBrushSpacing : &m_paintStrokeSpacing,
                              .01f,
@@ -766,6 +766,11 @@ void EditorApp::DrawWorldMapPanel() {
     }
     if (!ImGui::IsMouseDown(0) || !paint)
         FinishMapStroke();
+    if (field && m_showSculptChanges && !m_landscape.before.empty())
+        brush::DrawStrokeChanges(
+            *draw, *field, m_landscape, [&](glm::vec3 p) -> std::optional<ImVec2> {
+                return canvas.project(wm::xz(p));
+            });
     if (paint && scatter && validDomain) {
         if (m_placement.preview.dirty)
             RefreshPlacementPreview();

@@ -227,7 +227,7 @@ void EditorApp::SculptTerrain(glm::vec3 hit,
 }
 
 void EditorApp::FinishTerrainStroke(bool cancel) {
-    m_landscape.lastStrokeSamples = 0;
+    m_landscape.lastStrokeSamples = m_landscape.lastStrokeRaised = 0;
     if (!m_groupStroke.dabs.empty()) {
         EditCmd cmd{};
         cmd.verb = EditVerb::TerrainPaint;
@@ -261,6 +261,7 @@ void EditorApp::FinishTerrainStroke(bool cancel) {
             smvk::terrain::GlobalH01At(f, index % m_landscape.width, index / m_landscape.width)));
         if (old == value)
             continue;
+        m_landscape.lastStrokeRaised += value > old;
         cmd.landscapePatch.push_back({index, old, value, m_landscape.hasOverride(index)});
     }
     m_landscape.before.clear();

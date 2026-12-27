@@ -124,6 +124,13 @@ force, alpha, depth mask and texture. **Show affected samples** previews
 the changes after rounding when zoomed in. Gold dots rise and cyan dots
 fall. Smooth and Flatten can leave already level ground unchanged.
 
+**Live height changes** shows the net change since you pressed the mouse
+or pen. Green marks raised ground and yellow marks lowered ground. In a
+side view, a small ring marks the starting height and a line connects it
+to the new height. Release or cancel the stroke to clear the overlay. The
+World Map and viewport share the setting. The overlay samples up to 4096
+cells per view on large strokes. Every changed cell still goes into undo.
+
 ## World channel radius
 
 The World Map and the viewport share a brush and one size range. The

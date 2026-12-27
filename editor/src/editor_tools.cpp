@@ -319,7 +319,7 @@ void EditorApp::DrawBrushSettings() {
         }
         ImGui::SameLine();
         ImGui::TextDisabled("%s", ViewModeName(m_viewports[0].viewMode));
-        brush::SampleToggle(m_showSculptSamples);
+        brush::SampleToggle(m_showSculptSamples, m_showSculptChanges);
         brush::GridControls(
             meta, m_paintRadius, m_paintStrength, m_terrainTip, m_paintOp, m_fitSculptGrid);
     }

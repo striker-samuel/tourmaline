@@ -118,6 +118,7 @@ enum class BrushSetting {
     Strength,
     Spacing,
     Fit,
+    Onion,
     Layer,
     Flow,
     Hardness,
@@ -305,6 +306,7 @@ struct TipInfo {
 struct BrushInfo {
     float radius, effective, strength, spacing, pitch, quantum;
     bool fit, limited;
+    bool onion = true;
     bool scatter = false;
 };
 struct ChannelInfo {
@@ -691,7 +693,7 @@ struct Result {
                  AnimationAssetInfo,
                  AssetInfo>
         data{};
-    std::optional<size_t> changed{};
+    std::optional<size_t> changed{}, raised{};
 };
 
 // One socket worker and bounded live and clip slots. Only the editor thread calls this

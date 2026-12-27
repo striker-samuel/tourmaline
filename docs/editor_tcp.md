@@ -126,6 +126,15 @@ and releases work on the first failure or EOF.
 "asset {project} 0 hero", "changes {project} 0" | python tools/editor_tcp.py 49321 block 3 --mode background
 ```
 
+### Live sculpt feedback
+
+With the sculpt tool active, `brush S onion 1` enables **Live height changes**
+in the viewport and World Map. Set it to 0 to hide the overlay. A complete
+`stroke` or `paint` request ends before the next frame, so it leaves no tint.
+The response includes `raised` and `lowered` counts of distinct height samples
+relative to the start of the stroke. Their sum equals `changed`. A sample that
+returns to its starting height counts toward neither direction.
+
 ### Viewport layout
 
 In the world workspace, `layout S` reports `layout=single|quad`,
@@ -274,7 +283,7 @@ compares the settled clip and graph images for the same pose. See the [animation
 
 | Active tool | Settings |
 | --- | --- |
-| Sculpt | `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii) and `fit` (0 or 1). Reports full-pressure `effective` radius, sample `pitch` and height `quantum` in metres. `limited=1` indicates capped fitting. |
+| Sculpt | `radius` (0.5–256 m), `strength` (0.01–64), `spacing` (0.05–2 radii), `fit` and `onion` (0 or 1). Reports full-pressure `effective` radius, sample `pitch` and height `quantum` in metres. `limited=1` indicates capped fitting. |
 | Scatter | Same radius and spacing ranges as Sculpt. `strength` is opacity (0.01–1). |
 | Channels | `radius` in metres from the reported `pitch` to `max_radius`, `flow` (0.01–1), `hardness` (0–1) and `spacing` (0.05–0.9 radii). |
 

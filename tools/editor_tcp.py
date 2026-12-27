@@ -381,7 +381,7 @@ def main():
         elif name == "ecotope":
             cmd.add_argument("index", type=int)
         elif name == "brush":
-            cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
+            cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit", "onion",
                              "layer", "op", "ops", "flow", "hardness", "target", "rows", "inputs", "history", "filters",
                              "elevation", "slope", "test", "pick", "weights", "targets", "presets", "preset", "tip",
                              "pressure", "profile", "alpha", "focus", "orientation", "invert",

@@ -57,10 +57,11 @@ struct SceneTerrain {
         if (std::all_of(patch.begin(), patch.end(), [](const TerrainChange& delta) {
                 return delta.hadOverride;
             })) {
-            auto pos = std::lower_bound(
-                edited.begin(), edited.end(), patch.front().index, [](const Sample& item, auto key) {
-                    return item.first < key;
-                });
+            auto pos =
+                std::lower_bound(edited.begin(),
+                                 edited.end(),
+                                 patch.front().index,
+                                 [](const Sample& item, auto key) { return item.first < key; });
             size_t matched = 0;
             for (const auto& delta : patch) {
                 while (pos != edited.end() && pos->first < delta.index)
@@ -92,7 +93,7 @@ struct SceneTerrain {
     // Rendering and the map consume changes on independent schedules.
     tour::terrain_lod::HeightEdit dirtyHeights, mapHeights;
     uint64_t heightRevision{};
-    size_t lastStrokeSamples{};
+    size_t lastStrokeSamples{}, lastStrokeRaised{};
     uint16_t paint(smvk::terrain::TerrainHField& field, uint32_t index, uint16_t value) {
         const auto old = set(field, index, value);
         if (old != value) {
@@ -117,6 +118,35 @@ struct SceneTerrain {
         bytes[pixel * 2] = uint8_t(value);
         bytes[pixel * 2 + 1] = uint8_t(value >> 8);
         return old;
+    }
+
+    // The undo map preserves the first value even when a dab revisits a
+    // texel. Draw a bounded sample of large patches, with no second map.
+    template <class Visit>
+    void visitStrokeChanges(const smvk::terrain::TerrainHField& field, Visit visit) const {
+        if (before.empty() || !width || width != field.tilesPerAxis() * field.meta.hRes)
+            return;
+        const auto& m = field.meta;
+        const float spacing = m.hTileSize / m.hRes;
+        const float quantum = m.range / 65535.f;
+        constexpr size_t budget = 4096;
+        const auto stride = (before.size() + budget - 1) / budget;
+        size_t skip = 0;
+        for (const auto& [index, original] : before) {
+            if (skip) {
+                --skip;
+                continue;
+            }
+            skip = stride - 1;
+            const auto x = index % width, z = index / width;
+            const int live = int(std::lround(65535.f * smvk::terrain::GlobalH01At(field, x, z)));
+            if (live != original)
+                visit(glm::vec3(m.originX + (x + .5f) * spacing,
+                                m.baseY + live * quantum,
+                                m.originZ + (z + .5f) * spacing),
+                      m.baseY + original * quantum,
+                      live - original);
+        }
     }
 
     // Use the sparse undo patch to pick against the terrain as it was

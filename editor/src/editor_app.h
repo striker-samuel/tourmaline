@@ -1468,6 +1468,7 @@ class EditorApp : public tour::App {
     int m_dragVp = -1;
     int m_paintOp = 0; // 0 raise, 1 lower, 2 flatten, 3 smooth, 4 rake
     bool m_showSculptSamples = true;
+    bool m_showSculptChanges = true;
     bool m_fitSculptGrid = true;
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;

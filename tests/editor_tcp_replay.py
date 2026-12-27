@@ -105,6 +105,11 @@ def check_presets(client, expect, scene, path):
         expect(f"tool {scene} {tool}", tool=tool)
         if tool == "sculpt":
             expect(f"{cmd} fit 1")
+            expect(f"{cmd} onion 0", onion=0)
+            expect(cmd, onion=0)
+            expect(f"{cmd} onion 1", onion=1)
+        elif tool == "scatter":
+            assert client.request(f"v2 {cmd} onion 1") == "v2 error wrong_tool"
         cursor, available = 0, set()
         while True:
             row = expect(f"{cmd} presets {cursor}", tool=tool)
@@ -133,6 +138,9 @@ def check_presets(client, expect, scene, path):
             prior = [expect(probe) for probe in probes]
             edited = expect(f"paint {scene} line path {points}")
             assert int(edited["changed"]) > 0 and int(edited[field]) > int(before), (name, edited)
+            if tool == "sculpt":
+                assert int(edited["raised"]) + int(edited["lowered"]) == int(edited["changed"])
+                print("Stroke delta", name, edited["raised"], edited["lowered"], flush=True)
             after = [expect(probe) for probe in probes]
             assert after != prior, name
             print("Custom" if custom else "Preset", name, tool, before, edited[field], tip, flush=True)
@@ -1428,7 +1436,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             anticipated = expect(f"footprint {scene} raise {ax} {az} 1")
             assert {"scene": str(scene), **report["brush"]["footprint"]} == anticipated
             print("Viewport sculpt brush", ax, az, anticipated, flush=True)
-        touched = expect(dab, changed=4, heights=4)
+        touched = expect(dab, changed=4, raised=4, lowered=0, heights=4)
         expect(query + " strength .01")
         expect(predict, predicted=0, bounds="none")
         expect(dab, changed=0, heights=4, tour_undo=touched["tour_undo"])

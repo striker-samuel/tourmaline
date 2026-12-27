@@ -69,12 +69,12 @@ std::string statusLine(const Sample& sample, Time now) {
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
-constexpr std::array<Text, 32> settings{
-    "current",     "radius",  "strength",  "spacing",  "fit",     "layer",   "flow",
-    "hardness",    "target",  "rows",      "inputs",   "weights", "targets", "pick",
-    "history",     "filters", "elevation", "slope",    "test",    "op",      "ops",
-    "presets",     "preset",  "tip",       "pressure", "profile", "alpha",   "focus",
-    "orientation", "invert",  "depth",     "reset_tip"};
+constexpr std::array<Text, 33> settings{
+    "current", "radius",      "strength", "spacing",   "fit",      "onion",   "layer",
+    "flow",    "hardness",    "target",   "rows",      "inputs",   "weights", "targets",
+    "pick",    "history",     "filters",  "elevation", "slope",    "test",    "op",
+    "ops",     "presets",     "preset",   "tip",       "pressure", "profile", "alpha",
+    "focus",   "orientation", "invert",   "depth",     "reset_tip"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -546,7 +546,8 @@ Request control(Text rest, Text token, bool& authorized) {
                  (value < 0 || value > 1)) ||
                 (a.setting == BrushSetting::Strength && (value < .01f || value > 64)) ||
                 (a.setting == BrushSetting::Spacing && (value < .05f || value > 2)) ||
-                (a.setting == BrushSetting::Fit && value != 0 && value != 1))
+                ((a.setting == BrushSetting::Fit || a.setting == BrushSetting::Onion) &&
+                 value != 0 && value != 1))
                 return {bad, {}};
         }
     } else if (cmd == "stroke" || cmd == "paint") {
@@ -1100,7 +1101,8 @@ std::string format(const Result& r) {
         return prefix + " radius=" + decimal(b->radius) + " effective=" + decimal(b->effective) +
                " strength=" + decimal(b->strength) + " spacing=" + decimal(b->spacing) +
                " pitch=" + decimal(b->pitch) + " quantum=" + decimal(b->quantum) +
-               " fit=" + std::to_string(b->fit) + " limited=" + std::to_string(b->limited) + "\n";
+               " fit=" + std::to_string(b->fit) + " limited=" + std::to_string(b->limited) +
+               " onion=" + std::to_string(b->onion) + "\n";
     }
     if (auto* px = std::get_if<PixelInfo>(&r.data)) {
         char hex[16];
@@ -1427,7 +1429,11 @@ std::string format(const Result& r) {
            " tour_undo=" + std::to_string(r.undo) + " tour_redo=" + std::to_string(r.redo) +
            " heights=" + std::to_string(r.heights) + " stamps=" + std::to_string(r.stamps) +
            " masks=" + std::to_string(r.masks) + " tour_dirty=" + std::to_string(r.tourDirty) +
-           (r.changed ? " changed=" + std::to_string(*r.changed) : "") + "\n";
+           (r.changed ? " changed=" + std::to_string(*r.changed) : "") +
+           (r.raised && r.changed ? " raised=" + std::to_string(*r.raised) +
+                                        " lowered=" + std::to_string(*r.changed - *r.raised)
+                                  : "") +
+           "\n";
 }
 
 Sample Bridge::read() {

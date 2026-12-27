@@ -154,6 +154,8 @@ void protocol() {
     assert(action("v2 brush 7 target .6").action->setting == BrushSetting::Target);
     assert(action("v2 brush 7 flow 1").action->setting == BrushSetting::Flow);
     assert(action("v2 brush 7 hardness 0").action->setting == BrushSetting::Hardness);
+    assert(action("v2 brush 7 onion 1").action->setting == BrushSetting::Onion);
+    assert(!action("v2 brush 7 onion 0.1").action && !action("v2 brush 7 onion 2").action);
     assert(action("v2 brush 7 fit 0").action->setting == BrushSetting::Fit);
     const auto tap = action("v2 stroke 1 dab .125 .75").action;
     assert(tap && tap->contactCount == 1 && tap->contacts[0].y == .75f &&
@@ -816,7 +818,7 @@ void queries() {
     r.tool = Tool::Other;
     r.data = BrushInfo{3, 14, .125f, .5f, 10, .0625f, true, false};
     assert(format(r).ends_with(" radius=3 effective=14 strength=0.125 spacing=0.5 pitch=10 "
-                               "quantum=0.0625 fit=1 limited=0\n"));
+                               "quantum=0.0625 fit=1 limited=0 onion=1\n"));
     r.data = ChannelInfo{Channel::Density, 320, 1, .5f, .25f, 2, 512, 0, "paint"};
     assert(format(r).ends_with(" tool=channels layer=density mode=paint radius=320 flow=1 "
                                "hardness=0.5 spacing=0.25 pitch=2 max_radius=512 target=0\n"));
