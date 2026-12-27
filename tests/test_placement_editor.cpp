@@ -525,6 +525,22 @@ void TestScatterGestures() {
           "pe.stroke.branch-replaces-redo");
     Check(!ed.finishPaint(false) && ed.undo() && ed.paintStamps[id].empty(),
           "pe.stroke.noop-no-history");
+
+    const glm::vec2 camera(-90, -8), end(2000, 0);
+    Check(ed.appendPaint({end.x, end.y}) && ed.scatterCenter(camera) == end &&
+              ed.finishPaint(false, camera) && ed.scatterCenter(camera) == end,
+          "pe.stroke.release-holds-endpoint");
+    Check(ed.appendPaint({-2000, 30}) && ed.scatterCenter(camera) == glm::vec2(-2000, 30) &&
+              ed.finishPaint(true, camera) && ed.scatterCenter(camera) == end,
+          "pe.stroke.cancel-restores-focus");
+    Check(ed.undo() && ed.redo() && ed.scatterCenter({-1, -1}) == end,
+          "pe.stroke.redo-in-camera-tile");
+    Check(ed.scatterCenter({0, -1}) == glm::vec2(0, -1) && ed.scatterCenter(camera) == camera,
+          "pe.stroke.camera-resumes-preview");
+    ed.appendPaint({end.x, end.y});
+    ed.finishPaint(false, camera);
+    ed.addGraph("Other");
+    Check(ed.scatterCenter(camera) == camera, "pe.stroke.focus-per-graph");
 }
 
 void TestScatterHistory() {

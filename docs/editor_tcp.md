@@ -578,6 +578,11 @@ results, which can differ from the live game's streamed instances.
 * `preview=outside` means painted but outside the nearest 16 preview tiles.
   The reply omits measurements. The query leaves preview focus unchanged.
 
+The last stamp sets the preview center during a stroke and after release.
+Moving the camera target into a different 128 m tile resumes camera tracking.
+A cancelled stroke restores the previous focus. Focus is local to the editor
+session and does not change the stored paint or move the camera.
+
 A dirty preview returns `not_ready` until the editor refreshes it. Keep
 the overlay visible or open the World Map in Scatter mode. The same
 readout appears when hovering over the terrain in either view.
@@ -700,6 +705,11 @@ For a camera looking into a dense green or brown forest, add
 It checks that placement is active, that vegetation changes the central
 region and that packed tree metadata does not show through as saturated
 blue. Skip this color check for water, blue-tinted biomes and sparse views.
+
+Add `--check-scatter-focus` with `--paint` to replay a 64-contact Scatter
+path in both directions. Allow 1,120 m on either side of the first X
+coordinate and 160 m either side of Z. Each run checks that the endpoint
+remains visible after release and redo, even after querying the other end.
 
 Add `--wide-paint` with `--paint` to replay a maximum-radius line for
 density, ecotope and coverage separately. Choose a start point surrounded

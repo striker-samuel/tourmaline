@@ -602,6 +602,28 @@ def verify(client, token, counts, contacts, args):
             print("Half pressure", half, flush=True)
             expect(f"undo {scene} scatter", stamps=0)
             expect(preview, preview="empty", mask=0, accepted=0)
+        if args.check_scatter_focus:
+            # 64 map contacts across 2 km. Neither direction should snap
+            # back to the camera or lose its last contact on mouse-up.
+            path = [(x - 1024 + 32 * i, z + 16 * (abs(i % 16 - 8) - 4)) for i in range(64)]
+            expect(f"{brush} radius 96")
+            expect(f"{brush} strength .8")
+            for points in (path, path[::-1]):
+                coords = " ".join(f"{u},{v},1" for u, v in points)
+                result = expect(f"paint {scene} line path {coords}")
+                assert int(result["changed"]) > 64, result
+                first = f"scatter {scene} {points[0][0]} {points[0][1]}"
+                last = f"scatter {scene} {points[-1][0]} {points[-1][1]}"
+                end = expect(last, preview="ready")
+                assert float(end["mask"]) > .5, end
+                expect(first, preview="outside")
+                assert expect(last) == end
+                expect(f"undo {scene} scatter", stamps=0)
+                expect(last, preview="empty")
+                expect(f"redo {scene} scatter", stamps=result["stamps"])
+                assert expect(last) == end
+                expect(f"undo {scene} scatter", stamps=0)
+                print("Scatter endpoint", end, flush=True)
         for setting in ("radius", "strength", "spacing"):
             expect(f"{brush} {setting} {default[setting]}")
         assert expect(brush) == default
@@ -928,6 +950,8 @@ if __name__ == "__main__":
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
+    parser.add_argument("--check-scatter-focus", action="store_true",
+                        help="cross the Scatter preview window in both directions around --paint")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
                         choices=range(1, 9), metavar="RUNS",
                         help="exercise multi-tile lines around the first --paint contact "
@@ -942,6 +966,8 @@ if __name__ == "__main__":
             parser.error("--check-pixels requires Pillow")
     if options.check_presets and not (options.paint and options.check_path):
         parser.error("--check-presets requires --paint and --check-path")
+    if options.check_scatter_focus and not options.paint:
+        parser.error("--check-scatter-focus requires --paint")
     if options.wide_paint and not options.paint:
         parser.error("--wide-paint requires --paint")
     if options.range_end and not options.nodes:

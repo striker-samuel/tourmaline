@@ -981,7 +981,8 @@ void EditorApp::DrawPlacementOverlay() {
     CheckSurfaceBrushPlacementChanges();
     if (pv.useScatterCells && pv.scatter.limited && !m_placement.painting()) {
         const auto& eye = ActiveCam().target;
-        if (pv.scatter.focus != SceneScatterPreview::key({eye.x, eye.z}))
+        const auto center = m_placement.scatterCenter({eye.x, eye.z});
+        if (pv.scatter.focus != SceneScatterPreview::key(center))
             pv.dirty = true;
     }
     if (pv.dirty)

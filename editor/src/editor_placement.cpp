@@ -1155,7 +1155,20 @@ bool EditorDoc::appendPaint(PaintStamp stamp) {
     return true;
 }
 
-bool EditorDoc::finishPaint(bool cancel) {
+glm::vec2 EditorDoc::scatterCenter(glm::vec2 camera) {
+    if (stroke && stroke->graph == active) {
+        const auto& stamps = paintStamps.at(active);
+        if (stamps.size() > stroke->first)
+            return {stamps.back().x, stamps.back().z};
+    }
+    auto& anchor = preview.scatter.anchor;
+    if (anchor &&
+        (anchor->graph != active || anchor->cameraTile != SceneScatterPreview::key(camera)))
+        anchor.reset();
+    return anchor ? anchor->endpoint : camera;
+}
+
+bool EditorDoc::finishPaint(bool cancel, std::optional<glm::vec2> camera) {
     if (!stroke)
         return false;
     const auto [graph, first] = *stroke;
@@ -1170,6 +1183,13 @@ bool EditorDoc::finishPaint(bool cancel) {
     } else {
         pushUndo();
         undoStack.resize(size_t(undoPos + 1));
+        auto& anchor = preview.scatter.anchor;
+        anchor.reset();
+        if (camera) {
+            const auto& last = it->second.back();
+            anchor = SceneScatterPreview::Anchor{
+                graph, SceneScatterPreview::key(*camera), {last.x, last.z}};
+        }
     }
     stroke.reset();
     return true;

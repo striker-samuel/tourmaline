@@ -311,6 +311,14 @@ struct SceneScatterPreview {
     };
     Sample sample(glm::vec2 p) const;
     std::map<Key, Cell> cells;
+    // Keep the brush endpoint visible after release even when a 2D
+    // stroke ends far from the viewport. This is transient view state.
+    struct Anchor {
+        uint64_t graph;
+        Key cameraTile;
+        glm::vec2 endpoint;
+    };
+    std::optional<Anchor> anchor;
     Key focus{};
     bool limited = false;
     size_t rebuilt = 0;
@@ -392,7 +400,8 @@ struct EditorDoc {
     // Pending stamps participate in live preview. Only release commits
     // history, so cancelling a drag preserves both undo and redo branches.
     bool appendPaint(PaintStamp stamp);
-    bool finishPaint(bool cancel);
+    bool finishPaint(bool cancel, std::optional<glm::vec2> camera = {});
+    glm::vec2 scatterCenter(glm::vec2 camera);
     bool undo();
     bool redo();
     GraphDoc* current();

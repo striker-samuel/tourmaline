@@ -347,8 +347,7 @@ void EditorApp::RefreshPlacementPreview() {
             if (m_landscape.loaded() && usesPaintMask && !stamps.empty()) {
                 const auto n = std::min(cr.config.candidatesPerTile, m_placement.previewCap);
                 lb.config.candidatesPerTile = n;
-                const auto center =
-                    m_placement.painting() ? glm::vec2(stamps.back().x, stamps.back().z) : lo;
+                const auto center = m_placement.scatterCenter(lo);
                 auto& preview = pv.scatter;
                 pv.ok = preview.update(m_world->terrainSource.hfield,
                                        stamps,
@@ -580,6 +579,7 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
 
 void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
     m_placement.finishPaint(true);
+    m_placement.preview.scatter.anchor.reset();
     m_placement.graphs.clear();
     m_placement.paintStamps.clear();
     m_placement.undoStack.clear();

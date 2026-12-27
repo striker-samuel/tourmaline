@@ -36,7 +36,9 @@ const EditorApp::SurfaceTargets& EditorApp::BrushTargets() {
                               },
                               [](EditorApp& a) { a.m_scatterPaintLast = glm::vec2(-1e9f); },
                               [](EditorApp& a, StrokeEnd end) {
-                                  if (a.m_placement.finishPaint(end == StrokeEnd::Cancel) &&
+                                  const auto& target = a.ActiveCam().target;
+                                  if (a.m_placement.finishPaint(end == StrokeEnd::Cancel,
+                                                                glm::vec2(target.x, target.z)) &&
                                       end == StrokeEnd::Commit)
                                       a.AutosaveTour();
                               }});
