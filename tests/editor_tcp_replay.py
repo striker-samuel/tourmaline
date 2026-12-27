@@ -14,7 +14,7 @@ import time
 from urllib.parse import quote, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from editor_tcp import Client, asset_search, inspect_view
+from editor_tcp import Client, asset_search, inspect_screen, inspect_view
 
 
 def check_pointer_history(directory):
@@ -481,8 +481,19 @@ def verify(client, token, counts, contacts, args):
             raise AssertionError("use a view with at most 768 mesh nodes per test rectangle")
 
         initial = expect(f"clear {scene}", selected_nodes=0)
+        assert client.request(f"v2 screen {scene}") == "v2 error no_selection"
         first = box(left)
         assert first, "choose a view with an editable mesh in the first rectangle"
+        report = inspect_screen(client, scene, first[-1], pixels=bool(args.check_pixels))
+        projected = report["screen"]
+        assert report["consistent"] and projected["clip"] in ("partial", "inside"), report
+        assert projected["scope"] == first[-1] and projected["view"] == "unlit"
+        x0, y0, x1, y1 = map(float, projected["rect"].split(","))
+        assert x1 >= .125 and y1 >= .125 and x0 <= .625 and y0 <= .625
+        assert len(report["grid"]) == 3
+        if args.check_pixels:
+            assert report["pixels"]["view"] == "unlit"
+        print("Projected marquee target", projected, report.get("pixels"), flush=True)
         expect(f"box {scene} {len(first)} {left}", total=len(first), nodes="none", next=0)
         assert client.request(f"v2 box {scene} {len(first)+1} {left}") == "v2 error invalid_cursor"
         assert expect("state") == initial
@@ -960,6 +971,10 @@ def verify(client, token, counts, contacts, args):
         projection = expect(f"project {scene} {target}", clip="inside")
         assert all(abs(float(v) - .5) < .001 for v in projection["uv"].split(",")), projection
         check_corners(group)
+        projected = expect(f"screen {scene}", clip="inside", scope="selection", source="bounds")
+        limits = list(map(float, projected["rect"].split(",")))
+        assert limits[0] < .5 < limits[2] and limits[1] < .5 < limits[3], projected
+        print("Framed selection on screen", projected, flush=True)
         expect("state", tour_undo=cursor)
         # World-space offset also moves a selected descendant through its parent.
         delta_xyz = args.check_frame_delta

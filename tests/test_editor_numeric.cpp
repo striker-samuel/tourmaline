@@ -11,6 +11,7 @@
 #include "editor_gizmo_transform.h"
 #include "editor_isolate_visibility.h"
 #include "editor_numeric.h"
+#include "editor_project_box.h"
 #include "editor_transform_trs.h"
 
 #include <cmath>
@@ -42,6 +43,45 @@ bool Near(float x, float y) {
 } // namespace
 
 int main() {
+    {
+        using editor::picking::ProjectBox;
+        using Clip = editor::picking::ProjectedBox::Clip;
+        // Reversed Z, near 1 m and far 10 m. Y orientation cannot affect
+        // these symmetric boxes.
+        const auto vp = glm::perspectiveRH_ZO(glm::radians(90.f), 1.f, 10.f, 1.f);
+        const auto depth = [&](float back, float front) {
+            return ProjectBox(vp, {-.5f, -.75f, back}, {.5f, .75f, front});
+        };
+        const auto inside = depth(-4, -2);
+        Check(inside.clip == Clip::Inside &&
+                  glm::length(inside.lo - glm::vec2(.375f, .3125f)) < 1e-5f &&
+                  glm::length(inside.hi - glm::vec2(.625f, .6875f)) < 1e-5f,
+              "marquee.inside");
+        Check(depth(-16, -11).clip == Clip::Far && depth(-.9f, -.1f).clip == Clip::Near &&
+                  depth(1, 2).clip == Clip::Behind,
+              "marquee.reject-depth");
+        const auto crossing = depth(-14, 2);
+        Check(crossing.clip == Clip::Partial &&
+                  glm::length(crossing.lo - glm::vec2(.25f, .125f)) < 1e-5f &&
+                  glm::length(crossing.hi - glm::vec2(.75f, .875f)) < 1e-5f,
+              "marquee.clip-both-depth-planes-without-any-original-corners");
+        const auto partial = ProjectBox(vp, {-4, -.25f, -3}, {1, .25f, -2});
+        Check(partial.clip == Clip::Partial && partial.lo.x == 0.f &&
+                  std::abs(partial.hi.x - .75f) < 1e-5f,
+              "marquee.clip-side");
+        Check(ProjectBox(vp, {9, 1, -2}, {10, 2, -1}).clip == Clip::Outside, "marquee.offscreen");
+        const auto flat = glm::orthoRH_ZO(-2.f, 2.f, -2.f, 2.f, 10.f, 1.f);
+        Check(ProjectBox(flat, {-1, -1, -17}, {1, 1, -11}).clip == Clip::Far &&
+                  ProjectBox(flat, {-1, -1, -3}, {1, 1, 1}).clip == Clip::Partial,
+              "marquee.ortho-depth");
+        const auto point = ProjectBox(vp, {0, 0, -2}, {0, 0, -2});
+        Check(point.clip == Clip::Inside && point.lo == point.hi, "marquee.locator");
+        auto invalid = vp;
+        invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
+        Check(ProjectBox(invalid, {0, 0, -2}, {1, 1, -1}).clip == Clip::Invalid &&
+                  ProjectBox(vp, {1, 1, -2}, {0, 0, -1}).clip == Clip::Invalid,
+              "marquee.invalid");
+    }
     using editor::transform::Finite;
     const glm::vec3 originalT(3, -2, 7);
     const glm::vec3 originalR(15, 25, 30);

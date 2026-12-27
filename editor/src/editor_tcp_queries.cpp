@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_project_box.h"
 #include "editor_sculpt.h"
 #include "editor_tcp_pixels.h"
 #include "editor_transform_trs.h"
@@ -824,6 +825,44 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || vp.viewMode == ViewMode::FlatUv0 ||
         vp.viewMode == ViewMode::FlatUv1)
         return {"no_viewport"};
+    if (a.verb == Verb::Screen) {
+        const auto& scene = m_world->m_hierarchy;
+        auto& info = result.data.emplace<tcp::ScreenInfo>();
+        info.view = viewName(vp.viewMode);
+        info.frame = m_frameCounter;
+        info.node = a.node;
+        // A leaf uses the oriented mesh bounds just like marquee selection.
+        // Frame groups by the combined world box shared with F and the gizmo.
+        const uint32_t node = a.node == UINT32_MAX && m_selection.size() == 1 ? m_selected : a.node;
+        const auto* row = tour::IsLiveSlot(scene, node) && scene.hierarchy[node].firstChild < 0
+                              ? tour::FindMesh(scene, node)
+                              : nullptr;
+        picking::ProjectedBox projected;
+        if (const auto* mesh = row ? m_world->GetMesh(row->mesh) : nullptr) {
+            if (node >= scene.globalTransform.size())
+                return {"invalid_transform"};
+            projected = picking::ProjectBox(vp.viewProj * scene.globalTransform[node],
+                                            mesh->geometry.aabbMin,
+                                            mesh->geometry.aabbMax);
+            info.mesh = true;
+        } else {
+            tour::Aabb box;
+            if (node != UINT32_MAX)
+                box = NodeBox(node);
+            else if (!SelectionBox(box))
+                return {"no_selection"};
+            projected = picking::ProjectBox(vp.viewProj, box.mn, box.mx);
+        }
+        if (projected.clip == picking::ProjectedBox::Clip::Invalid)
+            return {"invalid_projection"};
+        info.clip = projected.status();
+        if (projected.intersects()) {
+            const float u = std::floor(rect.w) / rect.w, v = std::floor(rect.h) / rect.h;
+            info.rect = std::array{
+                projected.lo.x * u, projected.lo.y * v, projected.hi.x * u, projected.hi.y * v};
+        }
+        return result;
+    }
     if (a.verb == Verb::Project) {
         auto& info = result.data.emplace<tcp::ProjectionInfo>();
         info.view = viewName(vp.viewMode);

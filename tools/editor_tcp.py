@@ -66,11 +66,7 @@ def asset_search(scene, cursor, term):
     return f"v2 asset {scene} {cursor} {label}"
 
 
-def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False):
-    """Collect live queries on one connection. This is a multi-frame report."""
-    if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
-        raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
-
+def _queries(client, scene):
     def query(verb, *args):
         reply = client.request(" ".join(map(str, ("v2", verb, scene, *args))))
         if not reply.startswith("v2 ok "):
@@ -83,6 +79,50 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
                 values[key] = unquote(values[key])
         return values
 
+    return query
+
+
+def inspect_screen(client, scene, node=None, pixels=False):
+    """Sample the projected area of a node or the current selection over several frames."""
+    query = _queries(client, scene)
+    target = () if node is None else (node,)
+    view = query("view")
+    render = query("render")
+    screen = query("screen", *target)
+    report = dict(scene=scene, view=view, render=render, screen=screen)
+    if "rect" in screen:
+        rect = tuple(map(float, screen["rect"].split(",")))
+        if len(rect) != 4 or any(not 0 <= v <= 1 for v in rect):
+            raise ValueError("invalid projected screen rectangle")
+        if rect[0] < rect[2] and rect[1] < rect[3]:
+            region = report["region"] = query("region", *rect)
+            hits = region["hits"].split(",")
+            report["grid"] = [hits[i:i+3] for i in (0, 3, 6)]
+            if pixels:
+                report["pixels"] = query("pixels", *rect)
+    last_screen = query("screen", *target)
+    last_render = query("render")
+    report["end_frame"] = last_render["frame"]
+
+    def stable(first, last):
+        return all(last.get(k) == v for k, v in first.items() if k != "frame")
+
+    report["consistent"] = (
+        query("view") == view and stable(render, last_render)
+        and stable(screen, last_screen) and screen.get("rect") == last_screen.get("rect")
+        and screen["view"] == render["view"] == view["view"]
+        and ("region" not in report or report["region"]["view"] == view["view"])
+        and ("pixels" not in report or all(report["pixels"][k] == render[k]
+                                            for k in ("view", "profile", "terrain", "scale"))))
+    return report
+
+
+def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False):
+    """Collect live queries on one connection. This is a multi-frame report."""
+    if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
+        raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
+
+    query = _queries(client, scene)
     view = query("view")
     render = query("render")
     ray = query("ray", u, v)
@@ -151,7 +191,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "bounds", "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -194,6 +234,10 @@ def main():
         elif name == "pacing":
             cmd.add_argument("mode", nargs="?", choices=("fifo", "mailbox", "immediate", "relaxed"))
             cmd.add_argument("limit", nargs="?", type=int, help="interactive FPS cap in 0..1000 (0 disables)")
+        elif name == "screen":
+            cmd.add_argument("mode", nargs="?", metavar="NODE", help="default to current selection")
+            cmd.add_argument("--region", action="store_true", help="include render settings and nine hit tests")
+            cmd.add_argument("--pixels", action="store_true", help="also read back RGB statistics for the projected area")
         elif name == "bounds":
             cmd.add_argument("mode", nargs="?", metavar="NODE|all",
                              help="node subtree or all mesh instances, default is selection")
@@ -229,6 +273,9 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "screen" and args.mode is not None:
+        if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
+            parser.error("screen expects a node ID")
     if args.command == "bounds" and args.mode is not None and args.mode != "all":
         if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
             parser.error("bounds expects a node ID or all")
@@ -355,6 +402,10 @@ def main():
                 reply = client.request("v1 ping" if args.command == "ping" else "v1 editor.status")
             else:
                 client.authenticate(os.getenv("TOURMALINE_EDITOR_TCP_TOKEN"))
+                if args.command == "screen" and (args.region or args.pixels):
+                    report = inspect_screen(client, args.scene, args.mode, args.pixels)
+                    print(json.dumps(report, indent=2))
+                    return 0 if report["consistent"] else 2
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
                                           args.pixels, args.neighbors, args.scatter)

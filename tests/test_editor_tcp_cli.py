@@ -75,6 +75,8 @@ class EditorClientTests(unittest.TestCase):
             ("frame 3", "v2 frame 3"),
             ("frame 3 all", "v2 frame 3 all"),
             ("bounds 3", "v2 bounds 3"),
+            ("screen 3", "v2 screen 3"),
+            ("screen 3 42", "v2 screen 3 42"),
             ("bounds 3 42", "v2 bounds 3 42"),
             ("bounds 3 all", "v2 bounds 3 all"),
             ("matrix 3 42", "v2 matrix 3 42"),
@@ -131,6 +133,35 @@ class EditorClientTests(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()
+
+    def test_screen_region(self):
+        view = "view=unlit viewport=800x600"
+        render = "view=unlit profile=editing scale=0.75 terrain=material frame="
+        shot = "scope=55 source=mesh view=unlit clip=partial rect=0,0.1,0.5,0.9 frame="
+        for moved in (False, True):
+            client = Mock()
+            last = shot.replace("0.5", "0.6") if moved else shot
+            client.request.side_effect = ["v2 ok scene=7 " + v for v in
+                (view, render+"1", shot+"2", "view=unlit hits="+",".join(["mesh:55"]*9),
+                 render+"4", last+"5", render+"6", view)]
+            report = editor_tcp.inspect_screen(client, 7, 55, pixels=True)
+            self.assertEqual(report["consistent"], not moved)
+            self.assertEqual(report["grid"][1][1], "mesh:55")
+            client.request.assert_any_call("v2 region 7 0.0 0.1 0.5 0.9")
+            client.request.assert_any_call("v2 pixels 7 0.0 0.1 0.5 0.9")
+
+    def test_screen_empty_rect_skips_readback(self):
+        for geometry in ("clip=behind", "clip=inside rect=0.3,0.2,0.3,0.2"):
+            client = Mock()
+            view = "view=lit"
+            render = "view=lit frame=5"
+            shot = "scope=selection source=bounds view=lit " + geometry
+            client.request.side_effect = ["v2 ok scene=7 " + v for v in
+                                          (view, render, shot, shot, render, view)]
+            report = editor_tcp.inspect_screen(client, 7, pixels=True)
+            self.assertTrue(report["consistent"])
+            self.assertNotIn("pixels", report)
+            self.assertNotIn("region", report)
 
     def test_bad_gizmo_controls(self):
         for args in ("space", "space bounds", "mode local", "pivot rotate", "mode scale 2"):

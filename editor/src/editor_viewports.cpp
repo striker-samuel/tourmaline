@@ -7,6 +7,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_outline.h"
+#include "editor_project_box.h"
 #include "editor_sculpt_preview.h"
 
 #include <algorithm>
@@ -474,14 +475,14 @@ bool EditorApp::CollectBoxNodes(const EditorViewport& vp,
     const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
     if (!ext.width || !ext.height)
         return false;
-    // Reject against the four selection planes first. Preserve the exact
-    // projected-corner and behind-camera policy for the survivors.
+    // Include reversed-Z near and far at both levels of the picking index.
+    // A surviving box can still straddle a depth plane.
     const auto rows = glm::transpose(vp.viewProj);
     const auto x = [&](float px) { return rows[0] - (2.f * px / ext.width - 1.f) * rows[3]; };
     const auto y = [&](float py) { return rows[1] - (2.f * py / ext.height - 1.f) * rows[3]; };
-    const glm::vec4 planes[] = {x(x0), -x(x1), y(y0), -y(y1)};
+    const glm::vec4 planes[] = {x(x0), -x(x1), y(y0), -y(y1), rows[2], rows[3] - rows[2]};
     const auto& scene = m_world->m_hierarchy;
-    auto overlaps = [&](const tour::Aabb& box) { return tour::aabbInFrustum(planes, 4, box); };
+    auto overlaps = [&](const tour::Aabb& box) { return tour::aabbInFrustum(planes, 6, box); };
     auto matches = [&](const PickBounds::Entry& item) {
         if (!overlaps(item.bounds) || !tour::IsVisibleNode(scene, int(item.node)))
             return false;
@@ -489,24 +490,9 @@ bool EditorApp::CollectBoxNodes(const EditorViewport& vp,
         if (!mesh)
             return false;
         const auto clip = vp.viewProj * scene.globalTransform[item.node];
-        float sx0 = FLT_MAX, sy0 = FLT_MAX, sx1 = -FLT_MAX, sy1 = -FLT_MAX;
-        for (int k = 0; k < 8; ++k) {
-            const glm::vec3 corner((k & 1) ? mesh->geometry.aabbMax.x : mesh->geometry.aabbMin.x,
-                                   (k & 2) ? mesh->geometry.aabbMax.y : mesh->geometry.aabbMin.y,
-                                   (k & 4) ? mesh->geometry.aabbMax.z : mesh->geometry.aabbMin.z);
-            const glm::vec4 c = clip * glm::vec4(corner, 1.0f);
-            if (c.w <= 1e-6f)
-                return false; // behind the camera: skip
-            const float px = (c.x / c.w * 0.5f + 0.5f) * float(ext.width);
-            const float py = (c.y / c.w * 0.5f + 0.5f) * float(ext.height);
-            sx0 = std::min(sx0, px);
-            sx1 = std::max(sx1, px);
-            sy0 = std::min(sy0, py);
-            sy1 = std::max(sy1, py);
-        }
-        if (sx1 < x0 || sx0 > x1 || sy1 < y0 || sy0 > y1)
-            return false;
-        return true;
+        const auto box = picking::ProjectBox(clip, mesh->geometry.aabbMin, mesh->geometry.aabbMax);
+        return box.intersects() && box.hi.x * ext.width >= x0 && box.lo.x * ext.width <= x1 &&
+               box.hi.y * ext.height >= y0 && box.lo.y * ext.height <= y1;
     };
     std::vector<uint8_t> selected(scene.hierarchy.size());
     for (auto node : nodes)

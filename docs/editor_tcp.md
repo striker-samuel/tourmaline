@@ -310,6 +310,7 @@ stays the same.
 | --- | --- |
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
+| `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
 | `matrix S N` | Inspect the live world affine transform. Columns `x`, `y`, `z` include scale and shear. `o` is the world origin in metres. |
 | `gizmo S` | Inspect the selection, mode, requested space, effective axes, pivot and world centre. |
 | `gizmo S pivot node\|bounds` | Choose primary origin or combined subtree bounds in the Q menu. |
@@ -438,13 +439,44 @@ For `clip=outside` (past a side edge), `behind` (at or behind the eye),
 UV and depth. Flat UV views and unavailable viewport rectangles return
 `no_viewport`. The query leaves selection, tool and history unchanged.
 
+### Inspect a projected node
+
+Use the CLI to measure a selection, inspect a named node's surroundings,
+or sample the rendered colours over its projected area.
+
+```sh
+python tools/editor_tcp.py 49321 screen 3
+python tools/editor_tcp.py 49321 screen 3 188595 --region
+python tools/editor_tcp.py 49321 screen 3 188595 --pixels
+```
+
+The wire query returns the primary view, frame, scope, source and clip
+classification. A mesh leaf uses its oriented mesh box. Groups, nodes with
+children and multiple selections use the same world bounds as F. A
+meshless locator projects to a point. Hidden and occluded nodes still
+have geometric projections. This query does not prove pixel visibility.
+
+For `inside` and `partial`, `rect=U0,V0,U1,V1` runs from the top left
+to the bottom right, clipped to the viewport. It uses the same normalized
+mouse coordinates as `box` and `pixels`. Off-screen, behind-eye and depth
+rejections return `outside`, `behind`, `near` or `far` without a rectangle.
+An empty selection returns `no_selection` when no node was specified.
+
+The CLI option `--region` includes the view, render settings and a 3×3
+grid of CPU hits. `--pixels` adds GPU RGB statistics over the same crop.
+Neither issues a crop for an absent or zero-area rectangle. These reports
+span multiple frames. The CLI repeats the projection and settings checks
+at the end and returns 2 if they disagree. Keep the camera and scene still
+during inspection.
+
 ### Inspect a selection rectangle
 
 Use `box` to find small meshes between the nine `region` rays. It tests
 projected mesh bounds in the same order as dragging a selection rectangle.
 Hidden nodes are skipped. Occluded meshes can be included because this
 is a bounds test. It excludes terrain, GPU-only placements and icons.
-As in the viewport, a mesh with a bounds corner behind the camera is skipped.
+Marquee selection and the query both clip crossing boxes to the near and
+far planes. A mesh fully outside the depth range is skipped.
 
 Start at cursor 0. Read `total` for the whole rectangle and `nodes` for
 up to 12 node IDs in draw order, or `none`. Use `next` as the next offset

@@ -350,6 +350,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
         a.verb = Verb::Ray;
+    } else if (cmd == "screen" && (n == 2 || (n == 3 && node()))) {
+        a.verb = Verb::Screen;
     } else if (cmd == "project" && coords(2, 3)) {
         a.verb = Verb::Project;
     } else if (cmd == "trace" && coords(2, 6)) {
@@ -664,6 +666,18 @@ std::string format(const Result& r) {
         return prefix + " index=" + std::to_string(e->index) + " rows=" + std::to_string(e->rows) +
                " heath=" + std::to_string(e->heath) + " wetland=" + std::to_string(e->wetland) +
                " name=" + name + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* s = std::get_if<ScreenInfo>(&r.data)) {
+        auto line = prefix + " frame=" + std::to_string(s->frame) +
+                    " view=" + std::string(views[size_t(s->view)]) +
+                    " scope=" + (s->node == UINT32_MAX ? "selection" : std::to_string(s->node)) +
+                    " source=" + (s->mesh ? "mesh" : "bounds") + " clip=" + s->clip;
+        if (s->rect) {
+            const auto& b = *s->rect;
+            line += " rect=" + decimal(b[0]) + "," + decimal(b[1]) + "," + decimal(b[2]) + "," +
+                    decimal(b[3]);
+        }
+        return line + "\n";
     }
     if (auto* p = std::get_if<ProjectionInfo>(&r.data)) {
         constexpr const char* labels[]{"inside", "outside", "behind", "near", "far"};

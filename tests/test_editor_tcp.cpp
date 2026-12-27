@@ -154,6 +154,11 @@ void protocol() {
     assert(node && node->verb == Verb::Node && node->node == 0);
     assert(action("v2 transform 1 4").action->node == 4);
     assert(action("v2 frame 1").action->verb == Verb::Frame);
+    assert(action("v2 screen 1").action->verb == Verb::Screen);
+    assert(action("v2 screen 1 11").action->node == 11);
+    assert(!action("v2 screen 1 -2").action);
+    assert(!action("v2 screen 1 4294967295").action);
+    assert(!action("v2 screen 1 2 3").action);
     assert(action("v2 frame 1 all").action->verb == Verb::FrameAll);
     assert(action("v2 bounds 1").action->verb == Verb::Bounds);
     assert(action("v2 bounds 1 4").action->node == 4);
@@ -452,6 +457,17 @@ void queries() {
     gizmo.localAxes = true;
     gizmo.mode = "scale";
     assert(format(r).find("mode=scale space=world axes=local") != std::string::npos);
+    auto& screen = r.data.emplace<ScreenInfo>();
+    screen.view = View::Unlit;
+    screen.frame = UINT64_MAX;
+    screen.clip = "far";
+    assert(format(r).ends_with(" view=unlit scope=selection source=bounds clip=far\n"));
+    screen.node = UINT32_MAX - 1;
+    screen.clip = "partial";
+    screen.mesh = true;
+    screen.rect = std::array{0.f, .25f, 1.f, .75f};
+    assert(format(r).ends_with(" source=mesh clip=partial rect=0,0.25,1,0.75\n") &&
+           format(r).size() <= maxReply);
     r.data = BoundsInfo{4, false, {-1, -2, -3}, {2, 3, 4}};
     assert(format(r).ends_with(" scope=4 min=-1,-2,-3 max=2,3,4\n"));
     r.data = FrameInfo{{3, 4, 5}, 12, 3, 42, true};

@@ -55,6 +55,7 @@ enum class Verb {
     Resize,
     Ray,
     Project,
+    Screen,
     Trace,
     Terrain,
     Footprint,
@@ -243,6 +244,14 @@ struct ProjectionInfo {
     enum class Clip { Inside, Outside, Behind, TooClose, TooFar } clip;
     float u{}, v{}, depth{};
 };
+struct ScreenInfo {
+    uint64_t frame{};
+    View view{};
+    uint32_t node = UINT32_MAX;
+    const char* clip = "outside";
+    bool mesh{};
+    std::optional<std::array<float, 4>> rect;
+};
 struct FootprintInfo {
     float radius{};
     uint32_t raised{}, lowered{};
@@ -347,6 +356,7 @@ struct Result {
                  BoundsInfo,
                  RayInfo,
                  ProjectionInfo,
+                 ScreenInfo,
                  FootprintInfo,
                  TerrainInfo,
                  EcotopeInfo,
