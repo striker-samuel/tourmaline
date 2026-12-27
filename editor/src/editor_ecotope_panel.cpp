@@ -899,7 +899,7 @@ void Panel::controls() {
 }
 
 bool Panel::draw(glm::vec3& target,
-                 float pressure,
+                 tour::ui::PenSample pen,
                  bool pressureRadius,
                  bool pressureFlow,
                  const std::filesystem::path& scene,
@@ -1097,7 +1097,7 @@ bool Panel::draw(glm::vec3& target,
                 canvas,
                 bounds,
                 d.drawing(),
-                {pressure},
+                pen,
                 [&](glm::vec2 at, MapSample sample) {
                     if (count == trail.size() || previous.pressure != sample.pressure ||
                         previous.eraser != sample.eraser || previous.shift != sample.shift ||
@@ -1207,7 +1207,7 @@ bool Panel::draw(glm::vec3& target,
                           v.w);
         }
         if (map.tool == wm::Tool::Sculpt) {
-            const auto applied = tip({{pressure}, io.KeyShift, io.KeyCtrl});
+            const auto applied = tip({pen, io.KeyShift, io.KeyCtrl});
             const float radius = applied.radius * map.view.scale;
             const bool limits = applied.filterHeight || applied.filterSlope;
             if (showDab && !sampling && !d.drawing() && !released && canvas.size.y > 175) {

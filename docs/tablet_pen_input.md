@@ -12,6 +12,13 @@ response stays at full effect. The eraser applies the tool's erase action
 for that gesture. Tilt is available to input consumers and does not rotate
 the brush.
 
+A floating World Map uses pressure and eraser state from the UI even
+when the scene has no pen in range. Crossing from the viewport into
+another panel window ends the scene stroke at its last viewport contact.
+A pen press in that panel stays local to the panel. SDL can also generate
+a mouse click from the pen for selection tools. The UI handles the raw
+contact once and ignores that extra mouse click.
+
 ## Repeatable checks without hardware
 
 Build `Editor` and `EcotopeBrushTests` with Ninja. Run the CPU suite with
@@ -30,8 +37,11 @@ python tests/editor_tcp_replay.py <Editor> <project-copy> <scene.tour> <new-log>
 
 The hidden replay queues simulated digitizer events through SDL. It checks
 hover, four contacts with varying pressure and tilt, lift and exit on all
-three tools. Scatter also exercises loss of range without an explicit
-tip-up event. The same editor then accepts an authenticated TCP replay of
+three tools. It simulates a separate panel window ID, checks that a
+gesture there leaves scene input untouched, and releases a channel
+stroke over that panel with SDL's compatibility mouse button enabled.
+Scatter exercises loss of range without an explicit tip-up event.
+The same editor then accepts an authenticated TCP replay of
 each path. The client compares counts, sampled values, history and optional
 image regions. Add `--paint X0 Z0 X1 Z1` for 2D map checks.
 

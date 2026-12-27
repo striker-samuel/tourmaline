@@ -456,6 +456,13 @@ bool ImGuiOverlay::ProcessEvent(const void* sdlEvent) {
     const SDL_Event& event = *static_cast<const SDL_Event*>(sdlEvent);
     if (!ImGui::GetCurrentContext())
         return false;
+    // Raw pen events below already feed the UI, including pressure.
+    // SDL's compatibility mouse events would change the pointer source
+    // mid-drag. The scene can still use them for ordinary mouse tools.
+    if ((event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_PEN_MOUSEID) ||
+        ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+         event.button.which == SDL_PEN_MOUSEID))
+        return true;
     if (!IsPenEvent(event.type))
         return ImGui_ImplSDL3_ProcessEvent(&event);
     // ImGui defers motion after a button transition. Always queue the
@@ -559,6 +566,13 @@ void ImGuiOverlay::ApplyDpiScale(float scale) {
 }
 
 } // namespace smvk
+
+std::optional<tour::ui::PenSample> tour::ui::CurrentPen() {
+    const auto& pen = smvk::g_overlayPen;
+    if (!pen.inProximity)
+        return {};
+    return PenSample{pen.pressure, pen.eraser};
+}
 
 // Frame-time histogram bottom strip (Engine/Profile/profile.h): lives
 // here — the engine's ImGui TU — so profile.cpp stays ImGui-free for the

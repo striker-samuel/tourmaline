@@ -203,6 +203,99 @@ smvk::SdlInputBackend::~SdlInputBackend() {
     gamepads_.clear();
 }
 
+bool smvk::SdlInputBackend::RouteWindowEvent(SDL_Event& e,
+                                             SDL_WindowID main,
+                                             const tour::Input& input) {
+    SDL_WindowID eventWindow = 0;
+    SDL_PenID pen = 0;
+    switch (e.type) {
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        eventWindow = e.window.windowID;
+        break;
+    case SDL_EVENT_PEN_PROXIMITY_IN:
+    case SDL_EVENT_PEN_PROXIMITY_OUT:
+        eventWindow = e.pproximity.windowID;
+        pen = e.pproximity.which;
+        break;
+    case SDL_EVENT_PEN_DOWN:
+    case SDL_EVENT_PEN_UP:
+        eventWindow = e.ptouch.windowID;
+        pen = e.ptouch.which;
+        break;
+    case SDL_EVENT_PEN_MOTION:
+        eventWindow = e.pmotion.windowID;
+        pen = e.pmotion.which;
+        break;
+    case SDL_EVENT_PEN_AXIS:
+        eventWindow = e.paxis.windowID;
+        pen = e.paxis.which;
+        break;
+    case SDL_EVENT_PEN_BUTTON_DOWN:
+    case SDL_EVENT_PEN_BUTTON_UP:
+        eventWindow = e.pbutton.windowID;
+        pen = e.pbutton.which;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        eventWindow = e.motion.windowID;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const auto button = e.button.button;
+        const bool local = !e.button.windowID || e.button.windowID == main;
+        if (button >= penMouse_.size())
+            return local;
+        auto& owned = penMouse_[button];
+        if (e.button.which != SDL_PEN_MOUSEID) {
+            if (local)
+                owned = false;
+            return local;
+        }
+        // SDL can echo the tip as a mouse button for ordinary selection.
+        // Release only an echo that began in this window. A pen gesture
+        // over a panel must never take ownership of a real mouse drag.
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            if (!local || input.isMouseButtonHeld(button))
+                return false;
+            owned = true;
+        } else {
+            if (!owned)
+                return false;
+            owned = false;
+            if (!input.isMouseButtonHeld(button))
+                return false;
+            if (!local) {
+                e.button.windowID = main;
+                e.button.x = float(input.getMouseX());
+                e.button.y = float(input.getMouseY());
+            }
+        }
+        return true;
+    }
+    case SDL_EVENT_MOUSE_WHEEL:
+        eventWindow = e.wheel.windowID;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        eventWindow = e.key.windowID;
+        break;
+    case SDL_EVENT_TEXT_INPUT:
+        eventWindow = e.text.windowID;
+        break;
+    default:
+        break;
+    }
+    if (!eventWindow || eventWindow == main)
+        return true;
+    if (!pen || !input.pen().inProximity || input.pen().id != pen)
+        return false;
+    // End the scene gesture at its last local pixel, even if the driver
+    // sends the only tip-up to that other window.
+    e.pproximity = {SDL_EVENT_PEN_PROXIMITY_OUT, 0, e.common.timestamp, main, pen, 0};
+    return true;
+}
+
 bool smvk::SdlInputBackend::Translate(const SDL_Event& src, tour::Event& out) {
     out = tour::Event{};
     switch (src.type) {

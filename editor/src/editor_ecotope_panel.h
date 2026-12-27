@@ -4,6 +4,7 @@
 #pragma once
 #include "editor_ecotope.h"
 #include <Engine/App/world_map_view.h>
+#include <Engine/ImGui/pen_sample.h>
 #include <Engine/WorldPartition/ChannelResolution.h>
 #include <future>
 #include <memory>
@@ -14,7 +15,7 @@ class Panel {
   public:
     bool attach(std::unique_ptr<Document> source);
     bool draw(glm::vec3& target,
-              float pressure,
+              tour::ui::PenSample pen,
               bool pressureRadius,
               bool pressureFlow,
               const std::filesystem::path& scene = {},

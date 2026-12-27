@@ -6,6 +6,7 @@
 #include "editor_ecotope_panel.h"
 #include "editor_map_path.h"
 #include "editor_pen_simulator.h"
+#include <Engine/App/input_sdl3.h>
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/imgui_overlay.h>
@@ -190,6 +191,38 @@ void penReports() {
     check(!canvas.send({}, down, [](SDL_Event) { return false; }), "report failure reaches replay");
 }
 
+void penWindowRouting() {
+    smvk::SdlInputBackend backend;
+    tour::Input input;
+    constexpr SDL_WindowID scene = 12, panel = 13;
+    const auto mouse = [&](SDL_WindowID window, SDL_MouseID device, bool down) {
+        SDL_Event event{};
+        event.button.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.windowID = window;
+        event.button.which = device;
+        event.button.down = down;
+        tour::Event e;
+        if (!backend.RouteWindowEvent(event, scene, input) || !backend.Translate(event, e))
+            return false;
+        input.onEvent(e);
+        return true;
+    };
+    check(!mouse(panel, SDL_PEN_MOUSEID, true) && !mouse(scene, SDL_PEN_MOUSEID, false),
+          "detached press never releases in the scene");
+    check(mouse(scene, 1, true) && !mouse(scene, SDL_PEN_MOUSEID, true) &&
+              !mouse(panel, SDL_PEN_MOUSEID, false) && input.isMouseButtonHeld(SDL_BUTTON_LEFT) &&
+              mouse(scene, 1, false),
+          "pen does not release a held physical mouse");
+    check(mouse(scene, SDL_PEN_MOUSEID, true) && mouse(panel, SDL_PEN_MOUSEID, false) &&
+              !input.isMouseButtonHeld(SDL_BUTTON_LEFT),
+          "a pen click ending in a panel releases the scene button");
+    check(mouse(scene, SDL_PEN_MOUSEID, true) && mouse(scene, 1, true) &&
+              !mouse(scene, SDL_PEN_MOUSEID, false) && input.isMouseButtonHeld(SDL_BUTTON_LEFT) &&
+              mouse(scene, 1, false),
+          "real mouse takes over from emulated button");
+}
+
 void fixture(const fs::path& dir) {
     std::ofstream(dir / "terrain.meta")
         << "baseY=0\nrange=65535\nworldSize=512\noriginX=-256\noriginZ=-256\nhTileSize=512\n"
@@ -253,7 +286,8 @@ void panelGesture(const fs::path& dir) {
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({800, 640});
         ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoDecoration);
-        panel.draw(target, pressure, true, true);
+        const auto axes = tour::ui::CurrentPen().value_or(tour::ui::PenSample{pressure});
+        panel.draw(target, axes, true, true);
         ImGui::End();
         ImGui::Render();
     };
@@ -435,9 +469,20 @@ void panelGesture(const fs::path& dir) {
     sendPen({});
     draw(0.f);
     draw(0.f);
-    check(snapshot() == restored && panel.undo() && snapshot() == marked && panel.undo() &&
-              !panel.dirty(),
+    check(snapshot() == restored && panel.undo() && snapshot() == marked,
           "eraser uses the same restore and undo as Ctrl");
+    sendPen({InRange, 5400, 5200});
+    sendPen({touch | Inverted, 5400, 5200, 1000});
+    draw(1.f);
+    draw(1.f); // Held pen, no new SDL events.
+    check(tour::ui::CurrentPen() && tour::ui::CurrentPen()->eraser &&
+              tour::ui::CurrentPen()->pressure == 1.f && snapshot() == restored,
+          "stationary inverted tip keeps its axes and restore operation");
+    sendPen({});
+    draw(1.f);
+    check(!tour::ui::CurrentPen() && panel.undo() && snapshot() == marked && panel.undo() &&
+              !panel.dirty(),
+          "leaving a panel releases the pen and ends one gesture");
     frame(400, false);
     frame(400, true);
     frame(420, true);
@@ -1816,6 +1861,7 @@ int main(int argc, char** argv) {
     try {
         brushContacts();
         penReports();
+        penWindowRouting();
         interruptedSave(dir / "batch");
         test(dir);
         firstMeadowDab(dir / "first_meadow");

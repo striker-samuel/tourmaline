@@ -436,9 +436,11 @@ static void DrawScatterMap(const tour::worldmap::Canvas& canvas,
 // Editor world-map top view: world X is right, +Z is down. The base grid
 // uses the viewport grid at close range and metric divisions at world scale.
 void EditorApp::DrawWorldMapPanel() {
-    const auto& stylus = m_input.pen();
+    const auto stylus = ImGui::GetIO().MouseSource == ImGuiMouseSource_Pen
+                            ? tour::ui::CurrentPen().value_or(tour::ui::PenSample{})
+                            : tour::ui::PenSample{};
     if (m_ecotopes.draw(ActiveCam().target,
-                        stylus.inProximity ? stylus.pressure() : 1.f,
+                        stylus,
                         true,
                         true,
                         m_landscape.directory,
@@ -693,14 +695,8 @@ void EditorApp::DrawWorldMapPanel() {
     }
     const auto cursor = canvas.cursor;
     const auto ground = height(cursor);
-    const auto& pen = m_input.pen();
-    const bool penOnMap = pen.inProximity && (ImGui::GetIO().MouseSource == ImGuiMouseSource_Pen ||
-                                              (pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
-                                               pen.x < canvas.pos.x + canvas.size.x &&
-                                               pen.y < canvas.pos.y + canvas.size.y));
     const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
-    const auto [mapStrengthScale, mapRadiusScale] =
-        penSettings.scales(penOnMap ? pen.pressure() : 1.f);
+    const auto [mapStrengthScale, mapRadiusScale] = penSettings.scales(stylus.pressure);
     const float radius = scatter ? BrushRadius(mapRadiusScale)
                          : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
                                  : m_paintRadius * mapRadiusScale;
@@ -723,7 +719,7 @@ void EditorApp::DrawWorldMapPanel() {
                                     radius,
                                     m_paintStrength * mapStrengthScale,
                                     m_paintOp,
-                                    penOnMap && pen.eraser,
+                                    stylus.eraser,
                                     m_landscape.flatten,
                                     guide},
                                    last,
@@ -756,7 +752,7 @@ void EditorApp::DrawWorldMapPanel() {
             canvas,
             bounds,
             continuing,
-            {penOnMap ? pen.pressure() : 1.f, penOnMap && pen.eraser},
+            stylus,
             [&](glm::vec2 at, tour::ui::PenSample sample) {
                 const auto y = at == cursor ? ground : height(at);
                 const auto scales = penSettings.scales(sample.pressure);

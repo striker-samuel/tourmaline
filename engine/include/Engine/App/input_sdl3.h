@@ -12,6 +12,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <vector>
 
 namespace smvk {
@@ -30,7 +31,12 @@ class SdlInputBackend {
     // (with the device name) so Input can track the device.
     bool Translate(const SDL_Event& src, tour::Event& out);
 
+    // After UI dispatch, keep tool-window input out of the main scene.
+    // A gesture begun in the scene can still end over a tool window.
+    bool RouteWindowEvent(SDL_Event& event, SDL_WindowID main, const tour::Input& input);
+
   private:
+    std::array<bool, tour::MouseButtonCount> penMouse_{};
     struct OpenGamepad {
         tour::GamepadId id = 0;
         SDL_Gamepad* handle = nullptr;

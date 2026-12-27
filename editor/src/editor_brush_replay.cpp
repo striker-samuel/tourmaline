@@ -4,6 +4,7 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_pen_simulator.h"
+#include <Engine/ImGui/pen_sample.h>
 #include <SDL3/SDL_video.h>
 
 #include <charconv>
@@ -178,6 +179,25 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         return it == m_placement.paintStamps.end() ? 0 : it->second.size();
     };
     const int tick = run.tick++;
+    if (run.penPath && tick >= 10 && tick <= 12) {
+        // A floating panel has its own SDL coordinates. Use a distinct
+        // synthetic window ID and overlapping local canvas coordinates.
+        using namespace pen_sim;
+        const auto& r = m_viewports[0].rect;
+        const Canvas panel{SDL_GetWindowID(GetWindow()) + 1, r.x, r.y, r.w, r.h};
+        const Report down{InRange | Tip | Inverted, 5000, 5000, 600, 4, -10};
+        if (tick != 10 && (m_input.pen().inProximity || m_input.isPenPressed() ||
+                           m_input.isPenReleased() || m_brushPath.count || m_brushPressed))
+            return stop("FAILED: detached pen reached the scene");
+        const auto axes = tour::ui::CurrentPen();
+        if ((tick == 11 && (!axes || !axes->eraser || axes->pressure != down.force())) ||
+            (tick == 12 && axes))
+            return stop("FAILED: detached pen lost its axes");
+        if (tick != 12 && !panel.send(tick == 10 ? Report{} : down,
+                                      tick == 10 ? down : Report{},
+                                      [](SDL_Event event) { return SDL_PushEvent(&event); }))
+            return stop("FAILED: cannot queue detached pen report");
+    }
     if (tick < 20)
         return true;
     const int i = (tick - 20) % 70;
@@ -199,8 +219,11 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
                                   {touch, 7000, 5900, 250, 13, 16},
                                   lift,
                                   {}};
+        // Release the channel brush over a floating panel. Only the
+        // overlay may use the panel's position or pressure.
+        const bool cross = tool == Tool::Channels;
         if (i > 0) {
-            const auto& expected = reports[i - 1];
+            const auto expected = cross && i == 6 ? Report{} : reports[i - 1];
             const auto& pen = m_input.pen();
             if (pen.inProximity != expected.has(InRange) || pen.down != expected.has(Tip) ||
                 pen.pressure() != expected.force() || pen.tiltX() != expected.tilt(0) ||
@@ -208,6 +231,8 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
                 m_input.isPenPressed() != (i == 2) || m_input.isPenReleased() != (i == 6))
                 return stop("FAILED: HID pen input");
             if (i == int(std::size(reports))) {
+                if (m_input.isMouseButtonHeld(tour::MouseButton::Left))
+                    return stop("FAILED: simulated pen mouse button stuck after lift");
                 if (m_brushPressed || m_dragVp >= 0)
                     return stop("FAILED: brush still held after lift");
                 std::fprintf(
@@ -216,11 +241,26 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         }
         if (i < int(std::size(reports))) {
             const auto& r = m_viewports[0].rect;
-            const Canvas canvas{SDL_GetWindowID(GetWindow()), r.x, r.y, r.w, r.h};
+            const Canvas canvas{
+                SDL_GetWindowID(GetWindow()) + (cross && i >= 5 ? 1u : 0u), r.x, r.y, r.w, r.h};
             if (!canvas.send(i ? reports[i - 1] : Report{}, reports[i], [](SDL_Event event) {
                     return SDL_PushEvent(&event);
                 }))
                 return stop("FAILED: cannot queue HID pen report");
+            // Exercise the default SDL compatibility mouse pair too.
+            if (i == 1 || i == 5) {
+                SDL_Event mouse{};
+                mouse.button.type =
+                    i == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                mouse.button.which = SDL_PEN_MOUSEID;
+                mouse.button.windowID = canvas.window;
+                mouse.button.down = i == 1;
+                mouse.button.button = SDL_BUTTON_LEFT;
+                mouse.button.x = r.x + r.w * (i == 1 ? .3f : .7f);
+                mouse.button.y = r.y + r.h * (i == 1 ? .51f : .59f);
+                if (!SDL_PushEvent(&mouse))
+                    return stop("FAILED: cannot queue pen mouse echo");
+            }
         }
         // Let the same hover/capture checks and contact queue as live input
         // drive editing, including an ordinary hover after the lift.
