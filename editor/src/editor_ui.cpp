@@ -16,6 +16,7 @@
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
+#include "editor_map_path.h"
 #include "editor_sculpt_preview.h"
 #include "modal_bindings.h"
 #include "ui/commands.h"
@@ -701,22 +702,34 @@ void EditorApp::DrawWorldMapPanel() {
     else if (interval > 0)
         std::snprintf(info, sizeof(info), "Contours %g m", interval);
     const bool released = m_mapPainting && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated();
+    const bool captured = m_mapPainting && MapDragCaptured(canvas, released);
+    const bool start = !m_mapPainting && ground && canvas.painting && ImGui::IsMouseClicked(0);
     canvas.finish(eye, height, info);
-    if (paint && validDomain && ground && canvas.hovered && (canvas.painting || released) &&
-        !m_brushPressed && (m_mapPainting || ImGui::IsMouseClicked(0))) {
+    if (paint && validDomain && !m_brushPressed && (start || captured)) {
         if (auto* sample = brush_trace::current) {
             sample->tool = scatter ? "map-scatter" : "map-sculpt";
             sample->action = released ? "release" : m_mapPainting ? "drag" : "press";
         }
-        if (!m_mapPainting)
+        const bool continuing = m_mapPainting;
+        if (!continuing)
             BeginBrush(scatter ? Tool::Scatter : Tool::Sculpt, group);
         m_mapPainting = true;
         brush_trace::Span dab(&brush_trace::Sample::dab);
-        m_interaction->apply(*this,
-                             {{cursor.x, *ground, cursor.y},
-                              mapStrengthScale,
-                              mapRadiusScale,
-                              penOnMap && pen.eraser});
+        MapStroke(
+            canvas,
+            bounds,
+            continuing && !penOnMap,
+            [&](glm::vec2 at) {
+                // The input bounds are the same ones checked by height().
+                const auto y = at == cursor ? ground : height(at);
+                if (y)
+                    m_interaction->apply(*this,
+                                         {{at.x, *y, at.y},
+                                          mapStrengthScale,
+                                          mapRadiusScale,
+                                          penOnMap && pen.eraser});
+            },
+            [&] { m_interaction->gap(*this); });
     } else if (m_mapPainting) {
         m_interaction->gap(*this);
     }

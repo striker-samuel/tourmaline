@@ -6,6 +6,7 @@
 #include "editor_brush_presets.h"
 #include "editor_brush_tip_ui.h"
 #include "editor_brush_trace.h"
+#include "editor_map_path.h"
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/ImGui/world_palette_controls.h>
 #include <SDL3/SDL_filesystem.h>
@@ -946,8 +947,10 @@ bool Panel::draw(glm::vec3& target,
     // the endpoint of a fast drag and finish one transaction on release.
     const bool released = d.drawing() && ImGui::IsMouseReleased(0) && ImGui::IsItemDeactivated() &&
                           map.tool == wm::Tool::Sculpt;
-    if (inside && (canvas.painting || released) && !suppress) {
-        if (picking || io.KeyAlt) {
+    const bool sampling = picking || io.KeyAlt;
+    const bool captured = d.drawing() && !sampling && MapDragCaptured(canvas, released);
+    if (((inside && (canvas.painting || released)) || captured) && !suppress) {
+        if (sampling) {
             d.finish();
             pick(p);
             suppress = true;
@@ -959,13 +962,28 @@ bool Panel::draw(glm::vec3& target,
                 sample->action = released ? "release" : d.drawing() ? "drag" : "press";
             }
             brush_trace::Span dab(&brush_trace::Sample::dab);
-            if (map.reliefKey && map.reliefKey->source.revision == d.previewRevision()) {
-                // Include every interpolated dab and the entire sampled texel.
-                const auto from = d.lastHit().value_or(p);
-                const float pad = applied.radius + d.pitch();
-                paintChange = wm::Bounds{glm::min(from, p) - pad, glm::max(from, p) + pad};
-            }
-            d.stroke(p, applied, surface);
+            const bool incremental =
+                map.reliefKey && map.reliefKey->source.revision == d.previewRevision();
+            MapStroke(
+                canvas,
+                bounds,
+                d.drawing(),
+                [&](glm::vec2 at) {
+                    if (incremental) {
+                        // Invalidate the union of every segment in the frame.
+                        const auto from = d.lastHit().value_or(at);
+                        const float pad = applied.radius + d.pitch();
+                        const auto lo = glm::min(from, at) - pad;
+                        const auto hi = glm::max(from, at) + pad;
+                        if (paintChange) {
+                            paintChange->lo = glm::min(paintChange->lo, lo);
+                            paintChange->hi = glm::max(paintChange->hi, hi);
+                        } else
+                            paintChange = wm::Bounds{lo, hi};
+                    }
+                    d.stroke(at, applied, surface);
+                },
+                [&] { d.breakSegment(); });
         }
     } else if (d.drawing() && !inside && ImGui::IsMouseDown(0)) {
         d.breakSegment();

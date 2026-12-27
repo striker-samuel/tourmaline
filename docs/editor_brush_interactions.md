@@ -35,6 +35,18 @@ open. For diagnostics, set `TOURMALINE_EDITOR_BRUSH_TRACE=1`. In each
 the frame slot, `readback` for completed data and `image` for acquiring
 a swapchain image. Timings are in milliseconds.
 
+## Fast World Map strokes
+
+Sculpt, Scatter and World Channels follow intermediate mouse positions
+even when several arrive in the same frame. Dragging off the map breaks
+the line. Returning with the button held starts a new segment within
+the same undo entry. Release outside to keep the last valid contact.
+
+The map samples up to 64 intermediate mouse positions per frame and
+checks every reported position for exits. The final cursor is processed
+separately. For reproducible edits with explicit pressure samples, see
+[TCP pressure paths](editor_tcp.md#pressure-paths).
+
 ## Sculpt on a coarse grid
 
 **Fit tip to grid** is on by default for scene heightfields in the World

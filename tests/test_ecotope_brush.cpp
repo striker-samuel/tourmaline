@@ -137,6 +137,7 @@ void panelGesture(const fs::path& dir) {
     doc->finish();
     doc->save();
     Panel panel;
+    const auto* mapDocument = doc.get();
     check(panel.attach(std::move(doc)), "open paint panel");
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -147,8 +148,8 @@ void panelGesture(const fs::path& dir) {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     glm::vec3 target{};
-    auto frame = [&](float x, bool down) {
-        io.AddMousePosEvent(x, 520);
+    auto frame = [&](float x, bool down, float y = 520) {
+        io.AddMousePosEvent(x, y);
         io.AddMouseButtonEvent(0, down);
         ImGui::NewFrame();
         ImGui::SetNextWindowPos({0, 0});
@@ -158,6 +159,55 @@ void panelGesture(const fs::path& dir) {
         ImGui::End();
         ImGui::Render();
     };
+    frame(400, false);
+    // Compare every terrain texel after drawing the bend over four frames
+    // and after delivering the same motion and release in one frame.
+    auto snapshot = [&] {
+        std::vector<Pixel> values;
+        for (int z = -256; z < 256; ++z)
+            for (int x = -256; x < 256; ++x)
+                values.push_back(mapDocument->sample({x + .5f, z + .5f}));
+        return values;
+    };
+    frame(400, true);
+    frame(480, true, 340);
+    frame(560, true, 400);
+    frame(600, false);
+    const auto curve = snapshot();
+    check(panel.undo() && !panel.dirty(), "one undo restores the curve");
+    frame(400, false);
+    io.AddMousePosEvent(480, 340); // Hover motion before the press is not part of the path.
+    frame(400, true);
+    io.AddMousePosEvent(480, 340);
+    io.AddMousePosEvent(560, 400);
+    frame(600, false);
+    check(snapshot() == curve && panel.undo() && !panel.dirty(),
+          "batched mouse motion preserves bends and one undo entry");
+    frame(400, false);
+    frame(400, true);
+    frame(900, true, 400); // Outside the 800-pixel map window.
+    frame(600, false);
+    const auto broken = snapshot();
+    check(panel.undo() && !panel.dirty(), "one undo restores the broken path");
+    frame(400, false);
+    frame(400, true);
+    io.AddMousePosEvent(900, 400);
+    frame(600, false);
+    check(snapshot() == broken && panel.undo() && !panel.dirty(),
+          "a queued canvas exit does not bridge the gap");
+
+    frame(400, false);
+    frame(400, true);
+    frame(480, true, 340);
+    frame(900, false);
+    const auto exit = snapshot();
+    check(panel.undo() && !panel.dirty(), "one undo after releasing outside the map");
+    frame(400, false);
+    frame(400, true);
+    io.AddMousePosEvent(480, 340);
+    frame(900, false);
+    check(snapshot() == exit && panel.undo() && !panel.dirty(),
+          "a queued canvas exit preserves motion up to the edge");
     frame(400, false);
     frame(400, true);
     frame(420, true);
