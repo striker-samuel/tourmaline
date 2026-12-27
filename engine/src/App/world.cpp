@@ -3455,6 +3455,9 @@ std::optional<World::MaterialLocation> World::ResolveMaterialAcrossClusters(Stri
 void World::InvalidateStaticBvh() {
     staticBvhValid_ = false;
     sceneBoundsCacheValid_ = false;
+    liveBoundsKey_ = {};
+    liveBounds_ = Aabb::empty();
+    subtreeMemo_ = {};
     staticBvhAdopted_ = false;
     staticBvh_.nodes.clear();
     staticBvh_.primIndices.clear();
@@ -3736,17 +3739,10 @@ World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
     if (!IsLiveSlot(scene, root) || root >= scene.globalTransform.size())
         return {};
     auto& memo = subtreeMemo_;
-    if (memo.root == root && memo.topology == gpuSceneTopologyRevision &&
-        memo.transforms == scene.globalTransformRevision && memo.geometry == meshBoundsRevision &&
-        memo.nodes == links.size() && memo.meshes == scene.tables.meshes.size())
+    const auto key = CurrentBoundsKey();
+    if (memo.root == root && memo.key == key)
         return memo.bounds;
-    memo = {{},
-            gpuSceneTopologyRevision,
-            scene.globalTransformRevision,
-            meshBoundsRevision,
-            links.size(),
-            scene.tables.meshes.size(),
-            root};
+    memo = {{}, key, root};
 
     const auto& frame = scene.globalTransform[root];
     const float det = glm::determinant(frame);
@@ -3789,6 +3785,9 @@ World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
 }
 
 ::tour::Aabb World::ComputeLiveSceneBounds() const {
+    const auto key = CurrentBoundsKey();
+    if (key == liveBoundsKey_)
+        return liveBounds_;
     ::tour::Aabb out = ::tour::Aabb::empty();
     for (const ::tour::MeshRow& row : m_hierarchy.tables.meshes) {
         if (row.mesh >= meshLocations.size())
@@ -3803,6 +3802,8 @@ World::SubtreeBounds World::ComputeSubtreeBounds(uint32_t root) const {
             continue;
         out.expand(WorldAabbForMesh(base, m_hierarchy.globalTransform[row.node]));
     }
+    liveBounds_ = out;
+    liveBoundsKey_ = key;
     return out;
 }
 

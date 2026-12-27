@@ -1424,7 +1424,7 @@ struct World {
     // fit procedural content (e.g. the Forward+ demo light grid) to the
     // loaded scene. Empty (infinities) when the world holds no geometry.
     ::tour::Aabb ComputeSceneBounds() const;
-    // Explicit, on-demand framing after transform-only edits. Scans current
+    // Explicit, on-demand framing after transform-only edits. Memoizes live
     // poses without changing the environment's topology-based cache.
     ::tour::Aabb ComputeLiveSceneBounds() const;
     // The gizmo, live outline and framing camera consume the same geometry.
@@ -1441,12 +1441,26 @@ struct World {
     uint64_t meshBoundsRevision = 0;
 
   private:
+    struct BoundsKey {
+        uint64_t topology{}, transforms{}, geometry{};
+        size_t nodes{}, meshes{};
+        bool operator==(const BoundsKey&) const = default;
+    };
+    BoundsKey CurrentBoundsKey() const {
+        return {gpuSceneTopologyRevision,
+                m_hierarchy.globalTransformRevision,
+                meshBoundsRevision,
+                m_hierarchy.hierarchy.size(),
+                m_hierarchy.tables.meshes.size()};
+    }
     struct BoundsMemo {
         SubtreeBounds bounds;
-        uint64_t topology = 0, transforms = 0, geometry = 0;
-        size_t nodes = 0, meshes = 0;
+        BoundsKey key;
         uint32_t root = UINT32_MAX;
     };
+    // Never evict the renderer's current selection memo when framing all.
+    mutable BoundsKey liveBoundsKey_{};
+    mutable Aabb liveBounds_ = Aabb::empty();
     mutable BoundsMemo subtreeMemo_;
 
   public:

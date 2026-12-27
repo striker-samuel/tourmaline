@@ -110,6 +110,8 @@ void TestSelectionBounds() {
     g.aabbMax.y = 6;
     world.InvalidateMeshBounds();
     Check(world.ComputeSubtreeBounds(group).world.mn.x == 39, "selection.after-remesh");
+    Check(world.ComputeLiveSceneBounds().mn.x == 39 && world.ComputeSceneBounds().mn.x == 39,
+          "framing.both-caches-after-remesh");
     scene.globalTransform[group][0] = glm::vec4(0);
     ++scene.globalTransformRevision;
     bounds = world.ComputeSubtreeBounds(group);
@@ -119,6 +121,14 @@ void TestSelectionBounds() {
     ++world.gpuSceneTopologyRevision;
     bounds = world.ComputeSubtreeBounds(group);
     Check(bounds.world.mn.x > bounds.world.mx.x, "selection.empty-after-delete");
+    Check(world.ComputeLiveSceneBounds().mn.x == 999, "framing.after-delete");
+    scene.globalTransform[sibling][3].x = 90;
+    world.InvalidateStaticBvh();
+    Check(world.ComputeLiveSceneBounds().mn.x == 89 && world.ComputeSceneBounds().mn.x == 89,
+          "framing.explicit-world-invalidation");
+    tour::RemoveMesh(scene, sibling);
+    auto empty = world.ComputeLiveSceneBounds();
+    Check(empty.mn.x > empty.mx.x, "framing.empty-table");
 }
 
 void TestUnloadAndDynamicCluster() {

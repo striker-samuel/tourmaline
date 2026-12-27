@@ -400,9 +400,12 @@ The pivot and mode controls leave scene history unchanged.
 
 Each selected subtree contributes its mesh bounds. A subtree without
 meshes contributes its root origin, including in mixed selections. The
-`all` scope walks the mesh table on demand and omits the terrain heightfield,
-GPU procedural detail and standalone locators. Use it for explicit inspection
-of an edited scene and avoid polling it every frame on large worlds.
+`all` scope omits the terrain heightfield, GPU procedural detail and standalone
+locators. Its first request after a pose, topology or geometry change scans
+the live mesh table. A following `frame S all` or `bounds S all` reuses that
+result while the scene stays unchanged. The replay accepts a measured
+`--check-frame-delta X Y Z` to reproduce a pointer translation before checking
+that the selected nodes and scene both fit their respective cameras.
 
 Framing uses the viewport aspect, lens and combined world bounds even
 with the pivot set to `node`. The editor can extend the orbit far clip for
