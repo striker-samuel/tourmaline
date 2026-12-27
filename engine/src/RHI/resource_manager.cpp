@@ -108,6 +108,12 @@ Holder<ImageHandle> ResourceManager::CreateImage(const ImageCreateInfo& ci, cons
     ImageHandle raw = h.release();
     return Holder<ImageHandle>{this, raw};
 }
+Holder<ImageHandle> ResourceManager::TryCreateImage(const ImageCreateInfo& ci,
+                                                    uint64_t maxBytes,
+                                                    uint64_t& allocatedBytes) {
+    auto h = impl_->vulkan.TryCreateImage(ci, maxBytes, allocatedBytes);
+    return Holder<ImageHandle>{this, h.release()};
+}
 Holder<TextureHandle> ResourceManager::CreateTexture(const ImageCreateInfo& ci, const void* data) {
     auto h = impl_->vulkan.CreateTexture(ci, data);
     TextureHandle raw = h.release();

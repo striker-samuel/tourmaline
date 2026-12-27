@@ -651,6 +651,22 @@ def exercise_effects(client, root, writes):
         send("particle motion 2 continuous", motion="continuous")
         send("particle undo")
         send("particle motion 2", motion="surface")
+        send("particle motion 2 fracture", motion="fracture", strength=1.)
+        send("particle motion 2 strength 1.54", strength=1.54)
+        send("particle undo")
+        send("particle motion 2", strength=1.)
+        send("particle redo")
+        send("particle motion 2", strength=1.54)
+        if writes:
+            send("effect copy", dirty=0)
+        send("particle stage restart")
+        send("particle stage", ready=1, tick=0)
+        plate = send("particle stage pixels")
+        for _ in range(13):
+            send("particle stage step")
+        send("particle stage", tick=13)
+        broken = send("particle stage pixels")
+        assert plate["fnv"] != broken["fnv"] and plate["max"] != plate["min"]
         send("particle stage off", stage="off")
         send("effect discard")
         send("workspace assets", world=0)

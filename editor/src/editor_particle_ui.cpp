@@ -113,6 +113,19 @@ void EditorApp::DrawParticleStage() {
     if (p.mode == particles::PreviewMode::Graph && lab.meshes > lab.origins.size())
         ImGui::TextDisabled("World mesh bins stay in the scene.");
     if (lab.motionSink() && m_particleStage) {
+        if (auto id = m_particleStage->screenSink) {
+            auto& s = m_particleStage->screen;
+            const auto& r = s.stats();
+            constexpr const char* phases[] = {"Idle", "Pending", "Frozen", "Retiring"};
+            ImGui::TextDisabled("#%u   %s   %u shards   %.2f MiB   %llu dropped",
+                                id,
+                                phases[size_t(s.phase())],
+                                r.pieces,
+                                double(r.bytes) / 1048576,
+                                static_cast<unsigned long long>(r.dropped));
+            if (!r.warning.empty())
+                ImGui::TextWrapped("%s", r.warning.c_str());
+        }
         for (auto& [id, burst] : m_particleStage->bursts) {
             auto& report = burst.stats();
             const auto& c = report.counts;

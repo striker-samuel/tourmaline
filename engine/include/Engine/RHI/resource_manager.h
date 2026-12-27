@@ -115,6 +115,11 @@ class ResourceManager {
 
     // Resource creation (RHI-only types, no Vk)
     Holder<ImageHandle> CreateImage(const ImageCreateInfo& ci, const void* data = nullptr);
+    // Optional resident image. Charge the real allocation, including padding.
+    // Return empty on budget denial or insufficient memory.
+    Holder<ImageHandle> TryCreateImage(const ImageCreateInfo& ci,
+                                       uint64_t maxBytes,
+                                       uint64_t& allocatedBytes);
     Holder<TextureHandle> CreateTexture(const ImageCreateInfo& ci, const void* data = nullptr);
     Holder<TextureHandle> CreateTexture(ktxTexture2& texture,
                                         const char* debugName = "Texture",

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
-#include <Engine/Particles/motion_program.h>
+#include <Engine/Particles/motion_asset.h>
 #include <array>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -59,6 +59,27 @@ int main() try {
     check(fracture && follow && follow.key != fracture.key && follow.key != wallPlan.key,
           "kernel split");
 
+    for (auto count : {1u, 3u, 15u, 256u, 373u, 65535u, 65536u}) {
+        auto parts = tour::motion::fracture(count, 7);
+        check(parts.size() == count, "fracture count");
+        double area = 0;
+        for (auto& q : parts) {
+            auto triangle = [&](glm::dvec2 a, glm::dvec2 b, glm::dvec2 c) {
+                auto u = b - a, v = c - a;
+                double twice = u.x * v.y - u.y * v.x;
+                check(twice > 0, "folded shard");
+                area += .5 * twice;
+            };
+            glm::dvec2 tl(q.top), tr(q.top.z, q.top.w), bl(q.bottom), br(q.bottom.z, q.bottom.w);
+            triangle(tl, tr, br);
+            triangle(br, bl, tl);
+        }
+        check(std::abs(area - 1) < 1e-8, "incomplete screen");
+    }
+    auto quarters = fixture(fracture);
+    check(quarters.validate().empty(), "fracture binding");
+    quarters.shards[0].top.x = -.1f;
+    check(!quarters.validate().empty(), "fracture uv");
     auto params = wallPlan.params;
     auto targets = wall(params.count, 16);
     check(targets.size() == 256 && params.lifeTicks == 300, "wall dimensions");

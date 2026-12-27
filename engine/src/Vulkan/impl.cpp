@@ -6852,7 +6852,8 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     const ImageRegionCopy3D one{region, 0};
     UploadDataToImage3DRegions(image, &one, 1, data, dataSize, dstStages, dstAccess);
 }
-[[nodiscard]] smvk::Image smvk::VulkanResourceManager::CreateImageImpl(const ImageCreateInfo& ci) {
+[[nodiscard]] smvk::Image smvk::VulkanResourceManager::CreateImageImpl(const ImageCreateInfo& ci,
+                                                                       bool optional) {
     assert(ci.format != Format::Undefined);
     assert(ci.extent.width > 0);
     assert(ci.extent.height > 0);
@@ -6946,6 +6947,9 @@ void smvk::VulkanResourceManager::UploadDataToImage3DRegion(ImageHandle image,
     const VkResult allocRes =
         vmaCreateImage(m_allocator, &vkCI, &allocCI, &image.vkImage, &image.allocation, &allocInfo);
     if (allocRes != VK_SUCCESS) {
+        if (optional &&
+            (allocRes == VK_ERROR_OUT_OF_DEVICE_MEMORY || allocRes == VK_ERROR_OUT_OF_HOST_MEMORY))
+            return {};
         // Report the failure as an smvk::Error + an actionable message (image
         // name, dimensions, format, samples, layers + an approximate byte
         // size) instead of a bare VkResult: the ::tour::App's handler surfaces it, the
@@ -7365,6 +7369,31 @@ void smvk::VulkanResourceManager::ReleaseTargetHeapClaim(TargetHeapClaimHandle c
             if (freeCount && ++*freeCount % 10 == 1)
                 std::fprintf(stderr, "[DEFER-DIAG] vmaVirtualFree RAN (frees~%d)\n", *freeCount);
         }));
+}
+
+[[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::TryCreateImage(
+    const ImageCreateInfo& ci,
+    uint64_t maxBytes,
+    uint64_t& allocatedBytes) {
+    allocatedBytes = 0;
+    if (!maxBytes)
+        return {};
+    Image image = CreateImageImpl(ci, true);
+    if (!image.vkImage)
+        return {};
+    if (!image.allocBytes || image.allocBytes > maxBytes) {
+        // Never published, so no queue can reference this allocation.
+        vmaDestroyImage(m_allocator, image.vkImage, image.allocation);
+        return {};
+    }
+    auto handle = images_.create(std::move(image));
+    if (handle.empty()) {
+        vmaDestroyImage(m_allocator, image.vkImage, image.allocation);
+        return {};
+    }
+    allocatedBytes = images_.get(handle)->allocBytes;
+    SetImageSyncState(handle, ImageGlobalSyncState{});
+    return Holder<ImageHandle>{this, handle};
 }
 
 [[nodiscard]] smvk::Holder<smvk::ImageHandle> smvk::VulkanResourceManager::CreateImage(

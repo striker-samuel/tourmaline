@@ -1238,11 +1238,14 @@ bool BenchmarkFields(GpuHost& host,
 
 } // namespace
 
-int TestParticleMotionGpu(smvk::ResourceManager&, smvk::RenderGraph&, smvk::Swapchain&, bool);
+int TestParticleMotionGpu(smvk::ResourceManager&, smvk::RenderGraph&, smvk::Swapchain&, bool, bool);
 
 int main(int argc, char** argv) {
+    const bool screen =
+        argc == 2 && (!std::strcmp(argv[1], "--screen") || !std::strcmp(argv[1], "--bench-screen"));
     const bool motion = argc == 2 && !std::strcmp(argv[1], "--motion");
-    const bool motionBench = argc == 2 && !std::strcmp(argv[1], "--bench-motion");
+    const bool motionBench = argc == 2 && (!std::strcmp(argv[1], "--bench-motion") ||
+                                           !std::strcmp(argv[1], "--bench-screen"));
     const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
     const bool canopyBench = argc == 4 && !std::strcmp(argv[1], "--bench-canopy");
     const bool island = argc == 5 && !std::strcmp(argv[3], "island");
@@ -1250,9 +1253,11 @@ int main(int argc, char** argv) {
                                                  !std::strcmp(argv[3], "dense") ||
                                                  !std::strcmp(argv[3], "small")))) &&
                        !std::strcmp(argv[1], "--bench-fields");
-    if (argc != 1 && !bench && !strictReplay && !canopyBench && !motion && !motionBench) {
+    if (argc != 1 && !bench && !strictReplay && !canopyBench && !motion && !motionBench &&
+        !screen) {
         std::fprintf(stderr,
-                     "Usage: PlacementGpuTests [--motion | --bench-motion | --strict-replay | "
+                     "Usage: PlacementGpuTests [--motion | --bench-motion | --screen | "
+                     "--bench-screen | --strict-replay | "
                      "--bench-canopy HEAD.spv PAK | "
                      "--bench-fields HEAD.spv "
                      "sparse|dense|small|island PAK]\n");
@@ -1292,8 +1297,8 @@ int main(int argc, char** argv) {
     GpuHost host{window, &rm, &swap, &rg};
     std::fprintf(stderr, "[place-gpu] stage: host up\n");
 
-    if (motion || motionBench)
-        return TestParticleMotionGpu(rm, rg, swap, motionBench);
+    if (motion || motionBench || screen)
+        return TestParticleMotionGpu(rm, rg, swap, motionBench, screen);
     if (canopyBench) {
         Check(BenchmarkCanopy(host, argv[2], argv[3]), "gpu.canopy-benchmark");
         return g_failures ? 1 : 0;

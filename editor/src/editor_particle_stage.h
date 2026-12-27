@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <Engine/Particles/frozen_frame.h>
 #include <Engine/Particles/motion_gpu.h>
 #include <Engine/Rendergraph/particles.h>
 #include <array>
@@ -30,7 +31,11 @@ struct Stage {
     smvk::Holder<smvk::ImageHandle> depth;
     smvk::Holder<smvk::ImageViewHandle> depthView;
     smvk::LogicalImageViewHandle depthLogical{};
-    void releaseMotion(smvk::RenderGraph&);
+    tour::motion::FrozenFrame screen;
+    tour::motion::CalibrationPlate plate;
+    tour::motion::CaptureBudget captures{8ull << 20};
+    uint32_t screenSink{};
+    void releaseMotion(smvk::ResourceManager&, smvk::RenderGraph&);
     bool prepareDepth(smvk::ResourceManager&, smvk::RenderGraph&);
 };
 } // namespace editor::particles

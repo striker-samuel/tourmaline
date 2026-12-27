@@ -75,3 +75,49 @@ no errors. Maximum wall position deviation from the CPU reference was
 panel test paused and culled the source, sampled every third presentation
 tick, then released on schedule or on source removal. Maximum deviation
 including coasting was 0.0204 mm.
+
+## Screen break
+
+In Particle Lab, select an emitter and choose **Behavior > Screen break**.
+Solo shows a numbered calibration plate. Pause, restart and step. The orange
+stripe moves across the live plate. Its original pixels move with the pieces.
+An impulse of zero holds the frozen image until the final fade. Tint and
+world lighting never affect a screen overlay.
+
+For playback, keep one `FrozenFrame` per view and share a `CaptureBudget`.
+Pass a prefractured binding to `request`. Send the final resolved SDR8 pass
+to the target and origin returned by `route`. Call `composite` before UI.
+Call `cancel` on view teardown while the graph is still alive. The trigger
+frame writes the post-processed scene directly to an external sampled image
+instead of reading from a swapchain attachment. Every shard samples its
+original UV. The output encoding matches the image and the UV origin is
+top left. Later frames draw the scene in the original destination. Overlap,
+unsupported formats, stale views, resize and allocation failures have
+explicit diagnostics. The budget tracks actual resident image allocations
+until the graphics timeline retires them. Mesh memory costs another 64 bytes
+per shard. The shader modules belong to the view and survive restarts.
+
+### Device test
+
+Run `PlacementGpuTests --screen` for correctness, `--bench-screen` for
+timestamps. On the same device as above, Release at 430d568fe plus the
+screen change, the calibration plate is rendered directly at display
+resolution without a 3D scene, internal scaling, AA or UI. The test
+uses 256 pieces, seed 42, one trigger every 60 frames. Three runs of
+120 warm-up and 600 timed frames each. Each row gives the median of
+the three p50/p95 pairs in microseconds. The 10 trigger frames and
+590 intervening frames are measured separately in each enabled run.
+GPU totals include the live plate. CPU covers graph declaration and
+trigger processing. No timed readbacks.
+
+| Display target | GPU plate only | GPU trigger | GPU active | Shard draw active | CPU trigger | CPU active | Peak image MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1920 × 1080 | 11.07/11.26 | 24.45/24.54 | 18.69/22.94 | 7.39/11.68 | 205.7/241.2 | .7/.8 | 16.88 |
+| 3840 × 2160 | 36.22/36.38 | 77.79/78.18 | 56.13/71.39 | 19.78/35.07 | 222.1/286.4 | .7/.8 | 63.75 |
+
+One active allocation plus one retiring allocation accounts for the peaks.
+With synchronization validation on, every channel matched exactly on the
+first and paused composites, including edges, at both sizes in sRGB and
+in a simultaneous 591 × 327 UNORM view. The fixture checks live and frozen
+stripe pixels, rejected duplicate events, resize, expiry, generation change,
+unsupported formats, budget denial and the retirement balance.

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include <Engine/Particles/frozen_frame.h>
 #include <Engine/Particles/motion_gpu.h>
 #include <Engine/RHI/swapchain.h>
 #include <chrono>
@@ -18,10 +19,14 @@ struct TargetImage {
     Holder<ImageHandle> image;
     Holder<ImageViewHandle> view;
     LogicalImageViewHandle logical{};
-    void create(ResourceManager& ctx, RenderGraph& rg, Extent2D extent, bool depth) {
+    void create(ResourceManager& ctx,
+                RenderGraph& rg,
+                Extent2D extent,
+                bool depth,
+                Format color = Format::RGBA8_UNorm) {
         ImageCreateInfo ci{};
         ci.extent = {extent.width, extent.height, 1};
-        ci.format = depth ? Format::D32_Float : Format::RGBA8_UNorm;
+        ci.format = depth ? Format::D32_Float : color;
         ci.usage = depth ? ImageUsage::DepthStencilAttachment
                          : ImageUsage::ColorAttachment | ImageUsage::TransferSrc;
         ci.mipLevels = ci.arrayLayers = 1;
@@ -37,6 +42,168 @@ struct TargetImage {
         check(!view.empty(), "view");
         logical = rg.AddExternalImageView(view, ci.format, ci.name);
         check(!logical.empty(), "graph view");
+    }
+};
+struct ScreenFixture {
+    ResourceManager& rm;
+    RenderGraph& rg;
+    Swapchain& swap;
+    View view;
+    CaptureBudget budget;
+    FrozenFrame frame;
+    CalibrationPlate plate;
+    TargetImage output;
+    std::shared_ptr<const Binding> asset;
+    ScreenFixture(ResourceManager& ctx,
+                  RenderGraph& graph,
+                  Swapchain& s,
+                  Extent2D extent,
+                  Format format,
+                  uint64_t id = 1)
+        : rm(ctx), rg(graph), swap(s), view{1, id, extent, format} {
+        output.create(rm, rg, extent, false, format);
+        asset = std::make_shared<Binding>(
+            fixture(compile("screen", 2, Program::preset(Kernel::Fracture))));
+    }
+    ~ScreenFixture() {
+        frame.cancel(rm, rg);
+        rg.FreeImageView(output.logical);
+    }
+    bool trigger(uint32_t tick, uint32_t seq = 1) {
+        return frame.request({1, 1, 1, 2, tick, seq}, view.generation, asset);
+    }
+    bool append(uint32_t tick, uint32_t variant = 0) {
+        auto path = frame.route(rm, rg, budget, view, tick, output.logical);
+        check(plate.draw(rm, rg, path.target, view.extent, tick, variant), "plate");
+        frame.composite(rg);
+        return path.capture;
+    }
+    bool run(uint32_t tick, ScreenFixture* second = nullptr) {
+        rg.NewFrame();
+        auto fb = swap.AcquireFramebuffer();
+        rm.ProcessDeferredTasks();
+        auto captured = append(tick);
+        if (second)
+            second->append(tick, 1);
+        submit(fb);
+        return captured;
+    }
+    void submit(Framebuffer& fb) {
+        rm.UpdateDescriptors();
+        FrameContext fc{};
+        fc.rg = &rg;
+        rg.Execute(fb, &fc);
+        swap.EndAndPresentFramebuffer(fb);
+    }
+    std::vector<uint8_t> pixels() {
+        std::vector<uint8_t> data(size_t(view.extent.width) * view.extent.height * 4);
+        check(rm.DownloadDataFromImage(
+                  output.image, ImageLayout::ColorAttachmentOptimal, data.data(), data.size()),
+              "read slate");
+        return data;
+    }
+    void compare(const std::vector<uint8_t>& reference) {
+        auto actual = pixels();
+        int worst = 0;
+        for (size_t i = 0; i < actual.size(); ++i)
+            worst = std::max(worst, std::abs(int(actual[i]) - reference[i]));
+        std::cerr << "[motion] " << view.extent.width << "x" << view.extent.height
+                  << " max channel difference " << worst << " bytes " << frame.stats().bytes
+                  << " peak " << budget.peak() << "\n";
+        check(worst <= 1, "first frame mismatch");
+    }
+    void verify() {
+        ScreenFixture other(rm, rg, swap, {591, 327}, Format::RGBA8_UNorm, 2);
+        other.budget = budget;
+        run(17, &other);
+        auto reference = pixels(), peer = other.pixels();
+        check(trigger(14) && !trigger(15) && other.trigger(14), "trigger admission");
+        check(run(17, &other), "pending capture");
+        compare(reference);
+        other.compare(peer);
+        check(!trigger(17, 2) && frame.stats().dropped == 2, "overlap");
+        check(!run(17), "paused recapture");
+        compare(reference);
+        check(!run(25), "active recapture");
+        auto moved = pixels();
+        size_t frozen = 0, live = 0;
+        for (size_t i = 0; i < moved.size(); i += 4) {
+            double x = (i / 4 % view.extent.width + .5) / view.extent.width;
+            if (moved[i] > 225 && moved[i + 2] < 100) {
+                frozen += x < .245;
+                live += std::abs(x - (25. / 120 + .0625)) < .018;
+            }
+        }
+        check(frozen > 100 && live > 100, "lost frozen or live stripe");
+        check(frame.stats().captures == 1 && frame.stats().started == 17, "tick timing");
+        auto previous = budget.used();
+        --other.view.extent.width;
+        run(26, &other);
+        check(other.frame.stats().dropped == 1 && other.frame.stats().bytes == 0, "resize");
+        check(!run(137) && frame.stats().expired == 256 && !trigger(14), "expiry or stale request");
+        for (int i = 0; i < 8; i++)
+            run(138 + i);
+        check(!budget.used() && !budget.retiring() && budget.peak() == previous, "capture leak");
+        check(trigger(150), "retrigger");
+        auto format = view.format;
+        view.format = Format::RGBA16_Float;
+        check(!run(150) && frame.stats().warning.find("SDR") != std::string::npos, "HDR accepted");
+        view.format = format;
+        budget = CaptureBudget(8);
+        check(trigger(151) && !run(151) && !budget.used(), "denial");
+        budget = CaptureBudget();
+        check(trigger(152), "invalidated request");
+        ++view.generation;
+        check(!run(152) && !budget.used(), "stale view");
+        std::cerr << "[motion] frozen " << frozen << " live " << live << " retired with no leak\n";
+    }
+    void benchmark() {
+        swap.SetDetailedGpuPassTiming(true);
+        using Clock = std::chrono::steady_clock;
+        std::vector<bool> capture(swap.framesInFlight());
+        uint32_t tick = 0;
+        for (bool enabled : {false, true})
+            for (int run = 1; run <= 3; ++run) {
+                std::map<std::string, std::vector<double>> samples;
+                uint64_t backlog = 0;
+                for (int i = 0; i < 720; ++i, ++tick) {
+                    rg.NewFrame();
+                    auto fb = swap.AcquireFramebuffer();
+                    rm.ProcessDeferredTasks();
+                    auto start = Clock::now();
+                    if (enabled && i % 60 == 0) {
+                        frame.cancel(rm, rg);
+                        check(trigger(tick), "restart");
+                    }
+                    bool first = append(tick);
+                    check(first == (enabled && i % 60 == 0), "capture state");
+                    auto ms =
+                        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                    if (i >= 120) {
+                        samples[first ? "triggerCpu" : "cpu"].push_back(ms);
+                        bool retired = capture.at(fb.frameIndex);
+                        auto times = swap.GetRetiredGpuTimings();
+                        if (times.frameMs >= 0)
+                            samples[retired ? "captureGpu" : "gpu"].push_back(times.frameMs);
+                        for (auto& p : times.passes)
+                            if (p.valid && std::string_view(p.name) == "FrozenShards")
+                                samples[retired ? "firstDraw" : "overlay"].push_back(
+                                    p.milliseconds);
+                        backlog = std::max(backlog, budget.retiring());
+                    }
+                    capture.at(fb.frameIndex) = first;
+                    submit(fb);
+                }
+                std::cerr << "[screen] width=" << view.extent.width << " enabled=" << enabled
+                          << " run=" << run << " bytes=" << budget.used()
+                          << " peak=" << budget.peak() << " retiring=" << backlog;
+                for (auto& [key, v] : samples) {
+                    std::sort(v.begin(), v.end());
+                    std::cerr << " " << key << "=" << v[v.size() / 2] << "/"
+                              << v[(v.size() * 95 - 1) / 100] << "/" << v.size();
+                }
+                std::cerr << "\n";
+            }
     }
 };
 struct Fixture {
@@ -328,7 +495,19 @@ struct Fixture {
 int TestParticleMotionGpu(smvk::ResourceManager& rm,
                           smvk::RenderGraph& rg,
                           smvk::Swapchain& swap,
-                          bool bench) try {
+                          bool bench,
+                          bool screen) try {
+    if (screen) {
+        for (auto extent : {Extent2D{1920, 1080}, Extent2D{3840, 2160}}) {
+            ScreenFixture f(rm, rg, swap, extent, Format::RGBA8_SRGB);
+            if (bench)
+                f.benchmark();
+            else
+                f.verify();
+            (void)f.pixels(); // retire the last submission outside the timed interval
+        }
+        return 0;
+    }
     Fixture f(rm, rg, swap);
     if (bench) {
         f.benchmark();

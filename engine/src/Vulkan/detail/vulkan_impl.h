@@ -935,6 +935,9 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     };
     TargetHeapState m_targetHeap;
     ShardedPool<TargetHeapClaimTag, TargetHeapState::Claim> targetHeapClaims_;
+    Holder<ImageHandle> TryCreateImage(const ImageCreateInfo& ci,
+                                       uint64_t maxBytes,
+                                       uint64_t& allocatedBytes);
     Holder<ImageHandle> CreateImage(ImageCreateInfo imageCreateInfo, const void* data = nullptr);
     Holder<TextureHandle> CreateTexture(ImageCreateInfo imageCreateInfo,
                                         const void* data = nullptr);
@@ -1504,7 +1507,7 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
   private:
     ImageSubresourceRange ResolveImageSubresourceRange(const Image& image,
                                                        ImageSubresourceRange range) const;
-    Image CreateImageImpl(const ImageCreateInfo& ci);
+    Image CreateImageImpl(const ImageCreateInfo& ci, bool optional = false);
 };
 
 namespace detail {

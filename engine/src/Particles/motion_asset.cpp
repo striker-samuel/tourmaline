@@ -24,13 +24,56 @@ void box(Binding& b, glm::vec3 half) {
         }
 }
 } // namespace
+std::vector<Shard> fracture(uint32_t count, uint32_t seed) {
+    std::vector<Shard> result;
+    if (!count || count > maxSlots)
+        return result;
+    result.reserve(count);
+    const auto rows = uint32_t(std::sqrt(double(count)));
+    const uint32_t base = count / rows, extra = count % rows;
+    auto random = [seed](uint32_t id) {
+        return float(mixBits(id ^ seed) >> 8) * (2.f / 16777216.f) - 1.f;
+    };
+    for (uint32_t y = 0; y < rows; ++y) {
+        const uint32_t columns = base + (y < extra);
+        auto corner = [&](uint32_t u, uint32_t v) {
+            const auto key = 2 * (v * 512 + u);
+            const bool edge = u == 0 || u == columns;
+            // Where row lengths change, keep both sides of the seam straight.
+            const float dx = edge ? 0 : .29f * random(key);
+            const float dy = v == 0 || v == rows || v == extra ? 0 : .29f * random(key + 1);
+            return glm::vec2{(u + dx) / columns, (v + dy) / rows};
+        };
+        for (uint32_t x = 0; x < columns; ++x) {
+            auto a = corner(x, y), b = corner(x + 1, y), c = corner(x, y + 1),
+                 d = corner(x + 1, y + 1);
+            const auto pivot = (a + b + c + d) * .25f;
+            const auto id = 0x100000u + 3 * uint32_t(result.size());
+            glm::vec2 speed = (pivot - glm::vec2(.5f)) * .84f +
+                              glm::vec2(.18f * random(id), -.24f + .15f * random(id + 1));
+            result.push_back({{a, b}, {c, d}, {pivot, speed}, {random(id + 2) * 4.f, 0, 0, 0}});
+        }
+    }
+    return result;
+}
 std::string Binding::validate() const {
     if (!plan)
         return plan.error.empty() ? "invalid program" : plan.error;
     if (!plan.params.count || plan.params.count > maxSlots || !plan.params.lifeTicks)
         return "invalid emission bounds";
-    if (plan.kernel == Kernel::Fracture)
-        return plan.target == "fracture.screen" ? "" : "missing fracture mesh";
+    if (plan.kernel == Kernel::Fracture) {
+        if (shards.size() != plan.params.count || !std::isfinite(plan.params.strength) ||
+            plan.params.strength < 0 || plan.params.strength > 100)
+            return "invalid fracture mesh or impulse";
+        for (auto& q : shards) {
+            if (!finite(q.top) || !finite(q.bottom) || !finite(q.pivotSpeed) || !finite(q.spin))
+                return "non-finite fracture data";
+            for (int i = 0; i < 4; i++)
+                if (q.top[i] < 0 || q.top[i] > 1 || q.bottom[i] < 0 || q.bottom[i] > 1)
+                    return "fracture UV out of bounds";
+        }
+        return {};
+    }
     if (!finite(color) || !(size > 0 && size <= 1000))
         return "invalid material or size";
     if (vertices.empty() || vertices.size() > maxSlots || indices.empty() || indices.size() % 3 ||
@@ -79,6 +122,8 @@ Binding fixture(const Plan& plan) {
         b.source = surface(corners, indices, 1);
         b.color = {0.1f, 0.62f, 0.97f, 0.17f};
     }
+    if (plan.kernel == Kernel::Fracture && plan.target == "fracture.screen")
+        b.shards = fracture(plan.params.count, plan.params.seed);
     if (plan.prototype == "brick")
         box(b, {.155f, .075f, .08f});
     if (plan.prototype == "chip")
