@@ -1146,6 +1146,15 @@ void patchHistory(const fs::path& dir) {
         doc.redo();
         check(doc.painted(p).index[0] == 1 + i % 2, "redo replays overlapping dabs in order");
     }
+    check(doc.history().undoBytes == full.undoBytes && !doc.history().redoBytes,
+          "redo restores the full gesture budget");
+    doc.undo();
+    const auto split = doc.history();
+    check(split.redoBytes && split.undoBytes + split.redoBytes == full.undoBytes,
+          "undo transfers only the last gesture's bytes");
+    dab({0, 0});
+    check(doc.history().undoBytes == full.undoBytes && !doc.history().redoBytes && !doc.canRedo(),
+          "replacing the last dab discards the redo branch without charging it twice");
     // A stroke at another site on the same tile can modify the scalar
     // plane first, then the palette, while the history limit evicts the
     // first edit. Restore still refers to imported data across a save.

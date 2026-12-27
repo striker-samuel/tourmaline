@@ -642,6 +642,26 @@ void TestSurfaceBrush() {
     Check(!AppendWorldHit(capped, glm::vec3(1), parent), "pe.surface.capacity-limit");
 }
 
+void TestTerrainRepaint() {
+    editor::SceneTerrain scene;
+    scene.edited = {{1, 10}, {3, 30}, {5, 50}, {8, 80}, {9, 90}};
+    const auto original = scene.edited;
+    const auto* storage = scene.edited.data();
+    const editor::TerrainChange repaint[] = {{3, 30, 31, true}, {8, 80, 81, true}};
+    scene.applyOverrides(repaint, true);
+    Check(scene.edited.data() == storage && scene.edited[1].second == 31 &&
+              scene.edited[2].second == 50 && scene.edited[3].second == 81,
+          "terrain repaint reuses storage across untouched samples");
+    scene.applyOverrides(repaint, false);
+    Check(scene.edited.data() == storage && scene.edited == original,
+          "terrain repaint undo restores values in place");
+    const editor::TerrainChange mixed[] = {{3, 30, 31, true}, {4, 0, 40, false}};
+    scene.applyOverrides(mixed, true);
+    Check(scene.edited.size() == 6 && scene.hasOverride(4), "mixed stroke inserts new override");
+    scene.applyOverrides(mixed, false);
+    Check(scene.edited == original, "mixed stroke undo removes only the new override");
+}
+
 void TestLongTerrainStroke() {
     using namespace editor;
     tour::TerrainGroupData grid;
@@ -1248,6 +1268,7 @@ int main() {
     TestScatterPersistence();
     TestPlacementMarkers();
     TestScatterMask();
+    TestTerrainRepaint();
     TestLongTerrainStroke();
     TestTypedGrid();
     TestPaintedCloudGraphDomain();
