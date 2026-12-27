@@ -986,6 +986,13 @@ states and the test keeps them in the temporary session until exit.
 The 16-tile preview window limits resident placement cells only. All
 authored stamps remain in the document and its recovery file.
 
+Scatter recovery stores up to 256 consecutive points with identical
+radius, strength, erase mode and brush pattern in each `place.paint`
+row. Each change of pressure or oriented tip starts a new row when
+it changes those parameters. Brush order and coordinates are preserved.
+Use a current editor to reopen these files. Earlier builds only read
+single-point rows and can silently lose paint when saving again.
+
 Add `--check-scatter-focus` with `--paint` to replay a 64-contact Scatter
 path in both directions. Allow 1,120 m on either side of the first X
 coordinate and 160 m either side of Z. Each run checks that the endpoint

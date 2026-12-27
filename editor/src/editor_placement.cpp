@@ -8,12 +8,13 @@
 
 #include "editor_placement.h"
 #include "editor_parallel.h"
-#include <Engine/Placement/brush_tip_io.h>
 
 #include "editor_dg.h"
 #include <Engine/Graph/graph.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -22,6 +23,7 @@
 
 namespace editor::placement {
 namespace {
+constexpr size_t kMaxPaintRun = 256;
 constexpr int kMaskSide = 256;
 constexpr float kMaskIntervals = kMaskSide - 1;
 // Rasterize either a full cell or the four texels of a single bilinear
@@ -69,6 +71,93 @@ void applyStamp(const PaintStamp& stamp,
     }
 }
 } // namespace
+
+void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
+                   uint64_t graph,
+                   const std::vector<PaintStamp>& stamps,
+                   tour::brush::TipStream& tips) {
+    const auto base = "place.paint." + std::to_string(graph) + ".";
+    for (size_t first = 0; first < stamps.size();) {
+        const auto& head = stamps[first];
+        const bool patterned = head.tip.patterned();
+        size_t end = first + 1;
+        while (end < stamps.size() && end - first < kMaxPaintRun) {
+            const auto& s = stamps[end];
+            // Round dabs ignore orientation, even on a curved path.
+            if (s.radius != head.radius || s.opacity != head.opacity || s.erase != head.erase ||
+                (patterned ? head.tip != s.tip : s.tip.patterned()))
+                break;
+            ++end;
+        }
+        auto& value = rows.emplace_back(base + std::to_string(first), std::string{}).second;
+        value.reserve(24 + (end - first) * 20);
+        auto number = [&](float x) {
+            char buffer[32];
+            value.append(buffer, std::to_chars(buffer, std::end(buffer), x).ptr);
+        };
+        for (const float v : {head.x, head.z, head.radius, head.opacity}) {
+            number(v);
+            value += ' ';
+        }
+        value += head.erase ? '1' : '0';
+        if (patterned) {
+            value += ' ';
+            value += tips.encode(head.tip);
+        }
+        for (size_t i = first + 1; i < end; ++i) {
+            value += '|';
+            number(stamps[i].x);
+            value += ' ';
+            number(stamps[i].z);
+        }
+        first = end;
+    }
+}
+
+bool LoadPaintRun(std::string_view value,
+                  std::vector<PaintStamp>& stamps,
+                  tour::brush::TipStream& tips) {
+    // Validate the entire run before advancing image references or appending
+    // any points. A truncated row must not leave a partial brush stroke.
+    std::array<glm::vec2, kMaxPaintRun - 1> points; // The header holds the first point.
+    size_t count = 0;
+    const auto split = value.find('|');
+    const auto head = value.substr(0, split);
+    value.remove_prefix(head.size());
+    while (!value.empty()) {
+        if (count == points.size() || value.front() != '|')
+            return false;
+        value.remove_prefix(1);
+        auto& p = points[count++];
+        const auto end = value.data() + value.size();
+        const auto x = std::from_chars(value.data(), end, p.x);
+        if (x.ec != std::errc{} || x.ptr == end || *x.ptr != ' ' || !std::isfinite(p.x))
+            return false;
+        const auto z = std::from_chars(x.ptr + 1, end, p.y);
+        if (z.ec != std::errc{} || !std::isfinite(p.y))
+            return false;
+        value.remove_prefix(size_t(z.ptr - value.data()));
+    }
+    PaintStamp stamp;
+    int erase;
+    std::istringstream in{std::string(head)};
+    if (!(in >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase) ||
+        !std::isfinite(stamp.x) || !std::isfinite(stamp.z) ||
+        !(stamp.radius >= .5f && stamp.radius <= 256.f) ||
+        !(stamp.opacity >= 0.f && stamp.opacity <= 1.f) || (erase != 0 && erase != 1))
+        return false;
+    std::string pattern;
+    if (std::getline(in >> std::ws, pattern) && !tips.decode(pattern, stamp.tip))
+        return false;
+    stamp.erase = erase != 0;
+    stamps.push_back(stamp);
+    for (size_t i = 0; i < count; ++i) {
+        stamp.x = points[i].x;
+        stamp.z = points[i].y;
+        stamps.push_back(stamp);
+    }
+    return true;
+}
 
 // Only replay new dabs while the world-to-mask transform and the existing
 // prefix are identical. Equal lengths alone are not proof after undo, graph

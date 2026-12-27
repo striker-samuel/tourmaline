@@ -589,6 +589,78 @@ void TestScatterHistory() {
           "pe.stroke.bounded-history");
 }
 
+void TestScatterPersistence() {
+    // A long drag, a pen pressure change and an eraser must keep their
+    // order, including mixed orientations and reused brush images.
+    std::vector<PaintStamp> paint;
+    for (int i = 0; i < 9144; ++i) {
+        auto& stamp = paint.emplace_back();
+        stamp.x = float(i % 127) * .013f - .505f;
+        stamp.z = float(i / 127) * -.021f;
+        stamp.radius = .5f;
+        stamp.opacity = .07f;
+        stamp.tip.angle = float(i % 360);
+    }
+    auto image = std::make_shared<tour::brush::Alpha>();
+    image->pixels.fill(211);
+    PaintStamp stamp{.0123456789f, -.3f, 1.23456789f, .8f};
+    stamp.tip.alpha = image;
+    stamp.tip.texture = image;
+    for (int i = 0; i < 8; ++i) {
+        if (i == 2)
+            stamp.radius *= .75f;
+        if (i == 3)
+            stamp.opacity /= 3.f;
+        if (i == 4)
+            stamp.erase = true;
+        if (i == 6)
+            stamp.tip.angle = 40.f;
+        stamp.z += .1f;
+        paint.push_back(stamp);
+    }
+    std::vector<std::pair<std::string, std::string>> rows;
+    tour::brush::TipStream writer, reader;
+    SavePaintRuns(rows, 19, paint, writer);
+    Check(rows.size() == 41 && rows[1].first == "place.paint.19.256" &&
+              rows.back().first == "place.paint.19.9150",
+          "pe.paint.group-by-parameters");
+    std::vector<PaintStamp> restored;
+    bool ok = true;
+    for (const auto& row : rows)
+        ok &= LoadPaintRun(row.second, restored, reader);
+    Check(ok && restored.size() == paint.size(), "pe.paint.restore-long-session");
+    if (!ok || restored.size() != paint.size())
+        return;
+    const auto& last = restored.back().tip;
+    Check(last.alpha && last.texture && last.alpha == restored[9144].tip.alpha &&
+              last.texture == restored[9144].tip.texture && last.alpha->pixels == image->pixels &&
+              last.texture->pixels == image->pixels,
+          "pe.paint.restore-shared-images");
+    ScatterMask before, after;
+    before.update(paint, {-1, -2}, {3, 3});
+    after.update(restored, {-1, -2}, {3, 3});
+    Check(before.mask.weights == after.mask.weights, "pe.paint.exact-density");
+    for (auto& s : paint) {
+        if (!s.tip.patterned())
+            s.tip = {};
+        else {
+            s.tip.alpha = last.alpha;
+            s.tip.texture = last.texture;
+        }
+    }
+    Check(restored == paint, "pe.paint.exact-coordinates-and-order");
+    bool rejected = true;
+    for (auto bad : {"1 2 4 .5 0|3 4|",
+                     "1 2 4 .5 0|nan 1",
+                     "1 2 4 .5 0|0 inf",
+                     "1 2 4 .5 0|3 4oops",
+                     "1 2 4 .5 0|0",
+                     "1 2 .3 .5 0|1 2"})
+        rejected &= !LoadPaintRun(bad, restored, reader);
+    rejected &= !LoadPaintRun(rows.front().second + "|1 2", restored, reader);
+    Check(rejected && restored == paint, "pe.paint.reject-incomplete-without-appending");
+}
+
 void TestScatterMask() {
     ScatterMask cache;
     std::vector<PaintStamp> stamps;
@@ -819,6 +891,7 @@ int main() {
     TestSceneScatter();
     TestScatterGestures();
     TestScatterHistory();
+    TestScatterPersistence();
     TestScatterMask();
     TestLongTerrainStroke();
     TestTypedGrid();

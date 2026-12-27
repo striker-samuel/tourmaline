@@ -10,7 +10,6 @@
 #include <Engine/Placement/brush_tip_io.h>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -235,7 +234,7 @@ void EditorApp::EnsureScatterMaskGraph() {
     Log("Scatter paint: connected editable density mask to Placement Graph.");
 }
 
-// ::tour::World-space stamps are stored sparsely (one line each in the .tour).
+// World-space stamps are stored sparsely in ordered runs in the .tour.
 // Both GPU and CPU placement use the EcotopeMask instruction; this is its
 // deterministic editor-side backing texture.
 bool EditorApp::PaintScatterAt(const glm::vec3& hit,
@@ -550,28 +549,8 @@ void EditorApp::SavePlacementToDoc(tour::Doc& doc) const {
             put(base + ".link." + std::to_string(lid), SerializeLink(l));
     }
     tour::brush::TipStream tips;
-    for (const auto& [gid, stamps] : m_placement.paintStamps) {
-        const std::string base = "place.paint." + std::to_string(gid) + ".";
-        for (size_t i = 0; i < stamps.size(); ++i) {
-            const PaintStamp& stamp = stamps[i];
-            // Thousands of these rows are written on every stroke release.
-            // Shortest round-trip floats keep the same text grammar without
-            // locale-sensitive printf conversions or precision loss.
-            char value[128];
-            auto* next = value;
-            for (float v : {stamp.x, stamp.z, stamp.radius, stamp.opacity}) {
-                next = std::to_chars(next, std::end(value), v).ptr;
-                *next++ = ' ';
-            }
-            *next++ = stamp.erase ? '1' : '0';
-            auto& row =
-                doc.editorSettings.emplace_back(base + std::to_string(i), std::string(value, next));
-            if (stamp.tip.patterned()) {
-                row.second += ' ';
-                row.second += tips.encode(stamp.tip);
-            }
-        }
-    }
+    for (const auto& [gid, stamps] : m_placement.paintStamps)
+        SavePaintRuns(doc.editorSettings, gid, stamps, tips);
     SaveSurfaceBrushToDoc(doc);
     put("place.ui.active", std::to_string(m_placement.active));
     put("place.ui.open", m_placement.showGraph ? "1" : "0");
@@ -642,21 +621,8 @@ void EditorApp::LoadPlacementFromDoc(const tour::Doc& doc) {
             std::string rest;
             if (!gidOf(key, 12, gid, rest))
                 continue;
-            PaintStamp stamp;
-            int erase = 0;
-            std::istringstream in(val);
-            if (in >> stamp.x >> stamp.z >> stamp.radius >> stamp.opacity >> erase &&
-                std::isfinite(stamp.x) && std::isfinite(stamp.z) && std::isfinite(stamp.radius) &&
-                stamp.radius >= 0.5f && stamp.radius <= 256.0f && std::isfinite(stamp.opacity) &&
-                stamp.opacity >= 0.0f && stamp.opacity <= 1.0f) {
-                std::string pattern;
-                if (std::getline(in >> std::ws, pattern) && !tips.decode(pattern, stamp.tip)) {
-                    Log("Invalid scatter brush alpha in " + key);
-                    continue;
-                }
-                stamp.erase = erase != 0;
-                m_placement.paintStamps[gid].push_back(stamp);
-            }
+            if (!LoadPaintRun(val, m_placement.paintStamps[gid], tips))
+                Log("Invalid scatter paint in " + key);
         } else if (key == "place.ui.active") {
             m_placement.active = detail::StrU64(val, 0);
         } else if (key == "place.ui.open") {

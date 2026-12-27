@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
-#include <Engine/Placement/brush_tip.h>
+#include <Engine/Placement/brush_tip_io.h>
 // PlacementGraph editor: Clarisse-style graph authoring for the engine's
 // procedural placement system (CPU oracle + GPU runtime).
 //
@@ -23,6 +23,7 @@
 //                                              unchanged — slot-compat)
 //   place.graph.<gid>.pos.<nid>                = <x> <y>
 //   place.graph.<gid>.link.<lid>               = <from> <fromPin> <to> <toPin>
+//   place.paint.<gid>.<start>                 = x z radius opacity erase [tip] [|x z]...
 //   place.ui.active                            = <gid>
 //   place.ui.open                              = 0|1
 // Node id allocation reuses freed ids (keeps files compact).
@@ -34,6 +35,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -274,6 +276,16 @@ struct PaintStamp {
     tour::brush::Tip tip;
     bool operator==(const PaintStamp&) const = default;
 };
+// Group only consecutive stamps with identical brush parameters. A run
+// never crosses a graph. The TipStream follows file order across rows.
+void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
+                   uint64_t graph,
+                   const std::vector<PaintStamp>& stamps,
+                   tour::brush::TipStream& tips);
+bool LoadPaintRun(std::string_view value,
+                  std::vector<PaintStamp>& stamps,
+                  tour::brush::TipStream& tips);
+
 struct ScatterMask {
     tour::EcotopeMaskData mask;
     // Returns the number of stamps rasterized on this update.
