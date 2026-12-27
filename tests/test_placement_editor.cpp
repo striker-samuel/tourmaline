@@ -696,6 +696,58 @@ void TestScatterMask() {
     compare(0, "pe.mask.clear");
     Check(cache.mask.Sample(0, 2, 4) == 0.f, "pe.mask.no-residue");
 
+    // Dense tiles can restore two recent prefixes. Check through a
+    // checkpoint boundary, branching and reprojecting without losing
+    // saturation, erase order, or a sparse cell's index mapping.
+    for (int i = 0; i < 2049; ++i) {
+        auto& v = stamps.emplace_back();
+        v.x = float(i % 41) - 25;
+        v.z = float((i / 41) % 38) - 19;
+        v.radius = 3.5f;
+        v.opacity = .4f;
+        v.erase = (i / 100) % 3 == 2;
+    }
+    compare(2049, "pe.mask.dense");
+    const auto full = stamps;
+    stamps.pop_back();
+    compare(256, "pe.mask.undo-to-block");
+    stamps = full;
+    compare(1, "pe.mask.redo-across-block");
+    stamps.resize(1950);
+    compare(158, "pe.mask.undo-across-block");
+    stamps[1920].tip.stencil = tour::brush::Stencil::Chisel;
+    compare(158, "pe.mask.branch-since-checkpoint");
+    stamps[0].x = -46;
+    compare(stamps.size(), "pe.mask.branch-replaces-checkpoint");
+    stamps.resize(1890);
+    compare(98, "pe.mask.undo-after-branch");
+    origin.y -= 5;
+    compare(stamps.size(), "pe.mask.reproject-dense");
+    stamps.pop_back();
+    compare(97, "pe.mask.undo-after-reproject");
+    std::vector<size_t> bin;
+    stamps.clear();
+    for (size_t i = 1; i < full.size(); i += 2) {
+        bin.push_back(i);
+        stamps.push_back(full[i]);
+    }
+    ScatterMask sparse;
+    sparse.update(full, origin, extent, bin);
+    bin.resize(950);
+    stamps.resize(950);
+    cache.update(stamps, origin, extent);
+    Check(sparse.update(full, origin, extent, bin) == 182 &&
+              sparse.mask.weights == cache.mask.weights,
+          "pe.mask.indexed-undo");
+    bin[903] = 1808;
+    stamps[903] = full[bin[903]];
+    cache.update(stamps, origin, extent);
+    Check(sparse.update(full, origin, extent, bin) == 182 &&
+              sparse.mask.weights == cache.mask.weights,
+          "pe.mask.indexed-branch");
+    stamps.resize(125);
+    compare(125, "pe.mask.deep-undo");
+
     // Compare the smooth fast path against the general influence function.
     // Include saturation, repeated erase, a clipped edge and an angled tip.
     stamps = {{-13, 2, 96, .8f},

@@ -159,29 +159,58 @@ bool LoadPaintRun(std::string_view value,
     return true;
 }
 
-// Only replay new dabs while the world-to-mask transform and the existing
-// prefix are identical. Equal lengths alone are not proof after undo, graph
-// switching or tip changes. Preserve sequential clamping for erase strokes.
+// Only reuse identical prefixes. Undo cannot simply subtract dabs, as
+// saturation and erasing both lose information about the previous value.
 size_t ScatterMask::update(const std::vector<PaintStamp>& stamps,
                            glm::vec2 origin,
-                           glm::vec2 extent) {
+                           glm::vec2 extent,
+                           std::span<const size_t> bin) {
+    constexpr size_t stride = 256;
+    const size_t count = bin.empty() ? stamps.size() : bin.size();
+    const auto at = [&](size_t i) -> const PaintStamp& { return stamps[bin.empty() ? i : bin[i]]; };
     const auto spacing =
         glm::vec2(extent.x > 0 ? extent.x : 1.f, extent.y > 0 ? extent.y : 1.f) / kMaskIntervals;
-    if (mask.origin != origin || mask.spacing != spacing || !mask.valid() ||
-        applied.size() > stamps.size() ||
-        !std::equal(applied.begin(), applied.end(), stamps.begin())) {
+    if (mask.origin != origin || mask.spacing != spacing || !mask.valid()) {
         mask.width = mask.height = kMaskSide;
         mask.channels = 1;
         mask.origin = origin;
         mask.spacing = spacing;
         mask.weights.assign(size_t(mask.width) * mask.height, 0.f);
         applied.clear();
+        for (auto& saved : checkpoints)
+            saved.count = 0;
+    }
+    size_t common = 0;
+    while (common < applied.size() && common < count && applied[common] == at(common))
+        ++common;
+    if (common < applied.size()) {
+        const Checkpoint* base = nullptr;
+        for (auto& saved : checkpoints) {
+            if (saved.count > common)
+                saved.count = 0;
+            // Keep at least one dab to replay for a changed nonempty
+            // mask. A zero return lets the caller reuse placement results.
+            if (saved.count && saved.count < count && (!base || saved.count > base->count))
+                base = &saved;
+        }
+        if (base)
+            mask.weights = base->weights;
+        else
+            std::fill(mask.weights.begin(), mask.weights.end(), 0.f);
+        applied.resize(base ? base->count : 0);
     }
     const size_t start = applied.size();
-    for (size_t i = start; i < stamps.size(); ++i)
-        applyStamp(stamps[i], origin, spacing, mask.weights.data(), {}, kMaskSide);
-    applied.insert(applied.end(), stamps.begin() + start, stamps.end());
-    return stamps.size() - start;
+    for (size_t i = start; i < count; ++i) {
+        if (i && i % stride == 0) {
+            auto& saved = checkpoints[(i / stride) % 2];
+            saved.count = i;
+            saved.weights = mask.weights;
+        }
+        const auto& stamp = at(i);
+        applyStamp(stamp, origin, spacing, mask.weights.data(), {}, kMaskSide);
+        applied.push_back(stamp);
+    }
+    return count - start;
 }
 
 namespace {
@@ -299,13 +328,25 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     }
     const auto& meta = world.meta;
     const glm::vec2 origin(meta.originX, meta.originZ);
-    // Appends need only bin the new stamps. Rebuild on undo, branch,
-    // a different terrain rectangle, or a switch to unrelated paint.
-    if (origin != indexedOrigin || meta.worldSize != indexedSize ||
-        stamps.size() < indexed.size() ||
-        !std::equal(indexed.begin(), indexed.end(), stamps.begin())) {
+    // A branch or undo keeps the bins for the unchanged prefix. Bin
+    // indices are in paint order, so only their tails can be obsolete.
+    if (origin != indexedOrigin || meta.worldSize != indexedSize) {
         bins.clear();
         indexed.clear();
+    } else {
+        const auto same =
+            std::mismatch(indexed.begin(), indexed.end(), stamps.begin(), stamps.end()).first;
+        if (same != indexed.end()) {
+            indexed.erase(same, indexed.end());
+            for (auto it = bins.begin(); it != bins.end();) {
+                auto& bin = it->second;
+                bin.erase(std::lower_bound(bin.begin(), bin.end(), indexed.size()), bin.end());
+                if (bin.empty())
+                    it = bins.erase(it);
+                else
+                    ++it;
+            }
+        }
     }
     indexedOrigin = origin;
     indexedSize = meta.worldSize;
@@ -395,15 +436,11 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     // and join before the cross-cell spacing filter reads any candidates.
     const auto parts = parallel::partCount(std::max<size_t>(1, dirty));
     parallel::runParts(parts, [&](size_t part) {
-        std::vector<PaintStamp> local;
         for (size_t j = part; j < owners.size(); j += parts) {
             auto& work = owners[j];
             auto& cell = *work.cell;
-            local.clear();
-            local.reserve(work.indices->size());
-            for (size_t i : *work.indices)
-                local.push_back(stamps[i]);
-            if (!cell.paint.update(local, work.origin, work.extent) && !work.terrainChanged)
+            if (!cell.paint.update(stamps, work.origin, work.extent, *work.indices) &&
+                !work.terrainChanged)
                 continue;
             work.updated = true;
             cell.field = std::move(work.heights);

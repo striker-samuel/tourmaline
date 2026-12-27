@@ -34,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -288,11 +289,22 @@ bool LoadPaintRun(std::string_view value,
 
 struct ScatterMask {
     tour::EcotopeMaskData mask;
-    // Returns the number of stamps rasterized on this update.
-    size_t update(const std::vector<PaintStamp>& stamps, glm::vec2 origin, glm::vec2 extent);
+    // Returns the number of stamps rasterized. A nonempty bin selects
+    // stamps in paint order, otherwise use the complete list.
+    size_t update(const std::vector<PaintStamp>& stamps,
+                  glm::vec2 origin,
+                  glm::vec2 extent,
+                  std::span<const size_t> bin = {});
 
   private:
     std::vector<PaintStamp> applied;
+    // Two recent prefixes keep short undos fast across a block boundary.
+    // Allocate only for dense masks, at most 512 KiB per resident tile.
+    struct Checkpoint {
+        size_t count = 0;
+        std::vector<float> weights;
+    };
+    Checkpoint checkpoints[2];
 };
 // Source terrain edits are sparse. A growing rectangle would change every
 // random sample and dilute the existing density whenever a distant dab lands.
