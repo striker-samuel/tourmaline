@@ -137,6 +137,16 @@ void EditorApp::DrawParticleStage() {
                                 c.expired,
                                 double(report.bytes) / 1024,
                                 report.released ? "   Released" : "");
+            if (report.hasMeasurement) {
+                const auto& m = report.measured;
+                ImGui::TextDisabled(
+                    "GPU %u / %u   %u dropped   %u expired   sampled %llu frames ago",
+                    m.granted,
+                    m.requested,
+                    m.dropped,
+                    m.expired,
+                    static_cast<unsigned long long>(report.measurementAge));
+            }
             if (!report.warning.empty())
                 ImGui::TextWrapped("%s", report.warning.c_str());
         }

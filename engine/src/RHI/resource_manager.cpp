@@ -7,6 +7,7 @@
 #include <Engine/smvk.h>
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
@@ -239,6 +240,21 @@ Holder<DescriptorPoolHandle> ResourceManager::CreateDescriptorPool(
     auto h = impl_->vulkan.CreateDescriptorPool(vkSizes, debugName);
     DescriptorPoolHandle raw = h.release();
     return Holder<DescriptorPoolHandle>{this, raw};
+}
+bool ResourceManager::ReadRetiredBuffer(BufferHandle handle, void* dst, size_t size) {
+    if (handle.empty() || !dst || !size)
+        return false;
+    auto& device = impl_->vulkan;
+    auto buffer = device.buffers_.get(handle);
+    if (!buffer || !buffer->isMappable() || size > buffer->size)
+        return false;
+    auto src = device.MapBuffer(handle);
+    if (!src)
+        return false;
+    device.InvalidateStagingRange(handle, 0, size);
+    std::memcpy(dst, src, size);
+    device.UnmapBuffer(handle);
+    return true;
 }
 void* ResourceManager::MapBuffer(BufferHandle handle) {
     return impl_->vulkan.MapBuffer(handle);

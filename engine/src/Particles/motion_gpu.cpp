@@ -63,12 +63,15 @@ struct MotionFrame {
     ShaderProgram* program;
     Push push;
     uint32_t count;
+    bool countersWritten;
 };
 void simulate(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
     auto& d = fc.rg->FrameData().Get<MotionFrame>(pd.frameSlot);
     cmd.BindComputePipeline(*d.program);
     cmd.PushConstants(0, sizeof(d.push), &d.push, ShaderStage::All);
     cmd.Dispatch((d.count + 63) / 64, 1, 1);
+    if (d.countersWritten)
+        cmd.PublishComputeToHost();
 }
 template <class T> struct Args {
     ShaderProgram* program;
@@ -110,7 +113,17 @@ void recordDraw(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) 
 } // namespace
 struct Burst::State {
     smvk::MeshParticles pool;
-    Buffer ids, resource, parameters, views, counters, vertices, indices;
+    Buffer ids, resource, parameters, views, vertices, indices;
+    // Each flight owns a distinct allocation, including its non-coherent
+    // atom. Only spawn and expiry write the counters.
+    struct Readback {
+        Buffer buffer;
+        uint64_t tick{}, frame{};
+        bool pending{};
+    };
+    std::vector<Readback> counters;
+    uint64_t presentation{};
+    uint32_t latest{};
     smvk::Holder<smvk::ShaderModuleHandle> compute, vs, ps;
     smvk::ShaderProgram simulation, raster;
     Plan plan;
@@ -132,7 +145,8 @@ smvk::BufferHandle Burst::identities() const {
     return gpu ? smvk::BufferHandle(gpu->ids.handle) : smvk::BufferHandle{};
 }
 smvk::BufferHandle Burst::counters() const {
-    return gpu ? smvk::BufferHandle(gpu->counters.handle) : smvk::BufferHandle{};
+    return gpu ? smvk::BufferHandle(gpu->counters[gpu->latest].buffer.handle)
+               : smvk::BufferHandle{};
 }
 
 bool Burst::create(smvk::ResourceManager& ctx,
@@ -183,12 +197,16 @@ bool Burst::create(smvk::ResourceManager& ctx,
     const size_t indexBytes = binding.indices.size() * sizeof(uint32_t);
     try {
         using namespace smvk;
+        g.counters.resize(flights);
+        for (auto& slot : g.counters)
+            if (!slot.buffer.create(
+                    ctx, rg, sizeof(Counters), "motion counters", nullptr, BufferType_Uniform))
+                return fail();
         if (!g.pool.Create(ctx, rg, flights, {.maxParticles = capacity, .maxEmitters = 1}) ||
             !g.ids.create(ctx, rg, sizeof(Identity) * capacity, "motion owners") ||
             !g.resource.create(ctx, rg, resourceBytes, "motion targets", data) ||
             !g.parameters.create(ctx, rg, paramsBytes, "motion parameters") ||
             !g.views.create(ctx, rg, sizeof(RenderView) * flights, "motion views") ||
-            !g.counters.create(ctx, rg, sizeof(Counters), "motion counters") ||
             !g.vertices.create(ctx, rg, vertexBytes, "piece vertices", binding.vertices.data()) ||
             !g.indices.create(
                 ctx, rg, indexBytes, "piece indices", binding.indices.data(), BufferType_Index))
@@ -220,8 +238,8 @@ bool Burst::create(smvk::ResourceManager& ctx,
         report.bytes = capacity * (sizeof(MeshParticleGpu) + sizeof(Identity) + 8) + 8 +
                        sizeof(MeshParticleEmitterGpu) * flights + 4 * ((capacity + 31) / 32) +
                        sizeof(PlacementBinsGpu) + kPlacementIndirectStride * kMeshParticlesMaxBins +
-                       sizeof(PlacementProtoRow) + sizeof(Counters) + paramsBytes + resourceBytes +
-                       vertexBytes + indexBytes + sizeof(RenderView) * flights;
+                       sizeof(PlacementProtoRow) + sizeof(Counters) * flights + paramsBytes +
+                       resourceBytes + vertexBytes + indexBytes + sizeof(RenderView) * flights;
     } catch (...) {
         return fail();
     }
@@ -237,8 +255,9 @@ void Burst::destroy(smvk::RenderGraph& rg, Budget& budget) {
         return;
     auto& g = *gpu;
     g.pool.Destroy(rg);
-    for (auto* b :
-         {&g.ids, &g.resource, &g.parameters, &g.views, &g.counters, &g.vertices, &g.indices})
+    for (auto& slot : g.counters)
+        slot.buffer.free(rg);
+    for (auto* b : {&g.ids, &g.resource, &g.parameters, &g.views, &g.vertices, &g.indices})
         b->free(rg);
     assert(budget.reserved >= g.slots);
     budget.reserved -= g.slots;
@@ -256,6 +275,12 @@ bool Burst::trigger(const Event& e) {
              (!report.expired || std::tie(e.tick, e.sequence) <= std::tie(old.tick, old.sequence))))
             return false;
     }
+    for (auto& slot : g.counters)
+        slot.pending = false;
+    report.measurementAge = 0;
+    report.hasMeasurement = false;
+    report.measured = {};
+    report.measuredTick = 0;
     g.pending = true;
     g.started = g.ready = false;
     g.age = 0;
@@ -266,7 +291,7 @@ bool Burst::trigger(const Event& e) {
 }
 
 bool Burst::retune(const Plan& plan, glm::vec4 color, float size, const Event& event) {
-    if (!gpu || !plan || plan.key != gpu->plan.key || plan.sink != gpu->plan.sink ||
+    if (!gpu || !validPlan(plan) || plan.key != gpu->plan.key || plan.sink != gpu->plan.sink ||
         plan.target != gpu->plan.target || plan.prototype != gpu->plan.prototype ||
         plan.params.count != gpu->plan.params.count || !(size > 0 && size <= 1000) ||
         !std::isfinite(glm::dot(color, color)) || !trigger(event))
@@ -275,6 +300,24 @@ bool Burst::retune(const Plan& plan, glm::vec4 color, float size, const Event& e
     gpu->color = color;
     gpu->size = size;
     return true;
+}
+void Burst::collect(smvk::ResourceManager& ctx, uint32_t flight) {
+    if (!gpu || flight >= gpu->flights)
+        return;
+    ++gpu->presentation;
+    if (report.hasMeasurement)
+        ++report.measurementAge;
+    auto& slot = gpu->counters[flight];
+    if (!slot.pending)
+        return;
+    slot.pending = false;
+    if (slot.tick < report.measuredTick)
+        return;
+    if (ctx.ReadRetiredBuffer(slot.buffer.handle, &report.measured, sizeof(Counters))) {
+        report.hasMeasurement = true;
+        report.measuredTick = slot.tick;
+        report.measurementAge = gpu->presentation - slot.frame;
+    }
 }
 bool Burst::prepare(smvk::ResourceManager& ctx,
                     smvk::RenderGraph& rg,
@@ -287,6 +330,7 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
         return false;
     auto& g = *gpu;
     g.ready = false;
+    collect(ctx, flight);
     if (flight >= g.flights || (!g.started && !g.pending) || tick < g.event.tick || report.expired)
         return false;
     const auto& p = g.plan.params;
@@ -316,7 +360,7 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
         }
         auto& step = steps[n++];
         step.freeList = pool.FreeListAddress(ctx);
-        step.counters = ctx.GetBufferDeviceAddress(g.counters.handle);
+        step.counters = ctx.GetBufferDeviceAddress(g.counters[flight].buffer.handle);
         step.event = {
             uint32_t(g.event.instance), g.event.generation, p.seed ^ g.event.seed, p.count};
         step.range = {g.slots, g.rows, age, p.lifeTicks};
@@ -344,8 +388,7 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
     for (uint32_t i = 0; i < n; ++i) {
         auto& pass = rg.AddComputePass(steps[i].delta.x ? "MotionEmit" : "MotionStep");
         auto rw = AccessFlags::ShaderRead | AccessFlags::ShaderWrite;
-        for (auto logical :
-             {pool.particlesLogical, pool.freeListLogical, g.counters.logical, g.ids.logical})
+        for (auto logical : {pool.particlesLogical, pool.freeListLogical, g.ids.logical})
             hint(pass, logical, PipelineStageBit_Compute, rw);
         for (auto logical : {g.parameters.logical, g.resource.logical})
             hint(pass, logical, PipelineStageBit_Compute, AccessFlags::ShaderRead);
@@ -353,7 +396,16 @@ bool Burst::prepare(smvk::ResourceManager& ctx,
                   ctx.GetBufferDeviceAddress(g.ids.handle),
                   ctx.GetBufferDeviceAddress(g.resource.handle),
                   ctx.GetBufferDeviceAddress(g.parameters.handle) + base + sizeof(Step) * i};
-        rg.PassFrameData<MotionFrame>(pass) = {&g.simulation, push, g.slots};
+        bool publishes = steps[i].delta.x || steps[i].range.z >= steps[i].range.w;
+        if (publishes) {
+            auto& out = g.counters[flight];
+            out.tick = g.event.tick + steps[i].range.z;
+            out.frame = g.presentation;
+            out.pending = true;
+            g.latest = flight;
+            hint(pass, out.buffer.logical, PipelineStageBit_Compute, AccessFlags::ShaderWrite);
+        }
+        rg.PassFrameData<MotionFrame>(pass) = {&g.simulation, push, g.slots, publishes};
         pass.SetRecordFn(&simulate);
     }
     report.frame = g.event.tick + g.age;

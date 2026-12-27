@@ -633,6 +633,9 @@ def exercise_effects(client, root, writes):
         for _ in range(120):
             send("particle stage step")
         send("particle stage", playing=0, tick=120)
+        counters = send("particle stage status 2", measured=1, requested=256, granted=256,
+                        dropped=0, expired=0, sampled_tick=0, capture="idle")
+        assert int(counters["age_frames"]) >= 1 and int(counters["gpu_bytes"]) > 0
         assembled = send("particle stage pixels")
         assert assembled["fnv"] != before["fnv"] and assembled["max"] != assembled["min"]
         send("particle motion 2 surface", motion="surface")
@@ -644,6 +647,7 @@ def exercise_effects(client, root, writes):
         for _ in range(30):
             send("particle stage step")
         send("particle stage", tick=30)
+        send("particle stage status 2", measured=1, granted=256, expired=0)
         free = send("particle stage pixels")
         assert panel["fnv"] != free["fnv"]
         if writes:
@@ -665,6 +669,8 @@ def exercise_effects(client, root, writes):
         for _ in range(13):
             send("particle stage step")
         send("particle stage", tick=13)
+        stats = send("particle stage status 2", measured=0, capture="active")
+        assert int(stats["gpu_bytes"]) > 0
         broken = send("particle stage pixels")
         assert plate["fnv"] != broken["fnv"] and plate["max"] != plate["min"]
         send("particle stage off", stage="off")

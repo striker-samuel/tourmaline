@@ -340,7 +340,7 @@ def main():
                 "node [ID] | link [ID] | param ID PROPERTY [VALUES...] | select ID | add KIND [PEER] | "
                 "insert LINK | move ID X Y | connect FROM TO | disconnect LINK | remove ID | undo | redo | "
                 "motion ID [continuous|wall|surface|fracture|FIELD VALUE] | "
-                "stage [solo ID|graph|off|pause|play|step|restart|camera YAW PITCH DISTANCE|pixels]. "
+                "stage [status ID|solo ID|graph|off|pause|play|step|restart|camera YAW PITCH DISTANCE|pixels]. "
                 "Edit the graph using an active block."))
         elif name == "resolution":
             cmd.add_argument("operation", nargs="*", help=(

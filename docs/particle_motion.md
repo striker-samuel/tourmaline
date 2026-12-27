@@ -38,30 +38,35 @@ or the shared budget.
 Build `ParticleMotionTests` and `PlacementGpuTests` with Ninja. Run the
 former for the CPU reference, then run `PlacementGpuTests --motion` in
 the build folder for device parity and `--bench-motion` for timestamps.
-The benchmark does not include host readback in timed frames.
+The benchmark includes non-blocking counter collection. Each flight owns a
+16-byte host-visible counter. The compute shader publishes a snapshot at
+spawn and expiry. The next use of that flight reads the result after its
+normal fence, including while paused. There is no copy submission or wait
+for a measurement. The stage shows the sample age in presentations and
+drops previous measurements on restart.
 
-27 December 2026, Release, base ba897708d plus this GPU change, RTX 5070 Ti,
+27 December 2026, Release, base 1dde204f0 with counter collection, RTX 5070 Ti,
 621.47, shared pipeline cache, Vulkan 1.3, validation off for timing.
 The orthographic lab renders RGBA8 and reversed D32 at 512 by 320, 1x,
 without scaling or scene effects. Every piece has 36 indices. Seed 42.
 Each size had three runs of 120 warm-up and 600 measured frames. Each
 number below is the median of the three run percentiles in microseconds.
-The legacy comparison seeds the same burst before warm-up and replaces
-only simulation with the legacy spin kernel. The idle case clears the
+The spin comparison seeds the same burst before warm-up and replaces
+only simulation with the continuous spin kernel. The idle case clears the
 attachments with no pool or particle dispatch.
 
-| Pieces | Logical bytes | CPU trigger p50/p95 | CPU declaration p50/p95 | GPU frame p50/p95 | Legacy frame p50/p95 |
+| Pieces | Logical bytes | CPU trigger p50/p95 | CPU declaration p50/p95 | GPU frame p50/p95 | Spin frame p50/p95 |
 |---:|---:|---:|---:|---:|---:|
-| 0 | 0 | – | 0.30/0.40 | 1.98/2.02 | – |
-| 256 | 68,600 | 0.20/0.90 | 3.10/3.30 | 19.01/20.10 | 19.74/20.19 |
-| 4,096 | 837,080 | 0.20/1.20 | 3.10/3.50 | 28.74/29.15 | 28.77/29.31 |
-| 65,536 | 13,132,760 | 0.20/1.20 | 4.20/5.00 | 205.47/210.91 | 203.55/205.76 |
+| 0 | 0 | – | 0.30/0.30 | 1.98/2.02 | – |
+| 256 | 68,616 | 0.20/1.00 | 3.00/3.30 | 19.20/19.58 | 19.90/20.35 |
+| 4,096 | 837,096 | 0.20/1.00 | 3.00/3.30 | 28.99/29.34 | 29.02/29.34 |
+| 65,536 | 13,132,776 | 0.20/1.00 | 4.20/5.90 | 206.08/207.68 | 205.66/206.50 |
 
 | Pieces | Emit | Step | Cull | Prefix | Scatter | Build | Draw |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 256 | .80/.83 | .80/.83 | .74/.77 | .80/.80 | .74/.74 | .80/.80 | 4.38/4.77 |
-| 4,096 | .90/.90 | .90/.90 | .90/.90 | .80/.80 | .83/.83 | .80/.80 | 12.06/12.35 |
-| 65,536 | .96/.96 | .93/.96 | 1.09/5.86 | .80/.80 | .90/.90 | .80/.80 | 137.70/139.10 |
+| 256 | 5.15/5.25 | .80/.83 | .77/.83 | .80/.83 | .67/.77 | .80/.83 | 4.51/4.67 |
+| 4,096 | 7.20/7.26 | .93/.93 | .90/.90 | .74/.83 | .86/.86 | .80/.80 | 12.22/12.42 |
+| 65,536 | 50.43/50.50 | .96/.99 | 1.12/5.86 | .80/.83 | .93/.93 | .80/.83 | 138.11/138.66 |
 
 The stage table reports render graph timestamp intervals. The sub-microsecond
 compute intervals omit some work, as shown by their weak scaling with bytes

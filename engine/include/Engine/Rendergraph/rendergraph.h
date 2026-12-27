@@ -171,6 +171,9 @@ struct CommandBuffer final {
     // to DRAW_INDIRECT. External graphics/transfer consumers still require
     // their own graph edges; this is not a replacement for those barriers.
     void EmitComputeMemoryBarrier(bool consumesIndirect = false);
+    // Make shader writes available to mapped host reads after this
+    // submission retires. The caller must still wait for flight reuse.
+    void PublishComputeToHost();
 
     void BindStaticVertexFmt();
 

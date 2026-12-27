@@ -603,7 +603,7 @@ Request control(Text rest, Text token, bool& authorized) {
             c.op = Op::Stage;
             if (n >= 4 && !choice(args[3], controls, c.control))
                 return {bad, {}};
-            if (c.control == Transport::Solo) {
+            if (c.control == Transport::Solo || (c.control == Transport::Status && n == 5)) {
                 if (n != 5 || !number(args[4], c.id) || !c.id || c.id > INT32_MAX)
                     return {bad, {}};
             } else if (c.control == Transport::Camera) {
@@ -1154,6 +1154,17 @@ std::string format(const Result& r) {
         using namespace particles;
         const auto& c = info->request;
         const auto number = [](uint32_t x) { return std::to_string(x); };
+        if (c.op == Op::Stage && c.control == Transport::Status && c.id) {
+            const auto& gpu = info->gpu;
+            constexpr std::string_view phases[]{"idle", "pending", "active", "retiring"};
+            return prefix + " node=" + number(c.id) + " ready=" + number(info->stageReady) +
+                   " measured=" + number(gpu.ready) + " requested=" + number(gpu.requested) +
+                   " granted=" + number(gpu.granted) + " dropped=" + number(gpu.dropped) +
+                   " expired=" + number(gpu.expired) + " sampled_tick=" + std::to_string(gpu.tick) +
+                   " age_frames=" + std::to_string(gpu.age) +
+                   " gpu_bytes=" + std::to_string(gpu.bytes) +
+                   " capture=" + std::string(phases[std::min(gpu.capture, 3u)]) + "\n";
+        }
         if (c.op == Op::Stage) {
             const auto& p = info->playback;
             return prefix + " stage=" + std::string(particles::modes.at(size_t(p.mode))) +

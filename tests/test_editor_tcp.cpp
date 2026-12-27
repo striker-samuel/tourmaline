@@ -472,6 +472,10 @@ void protocol() {
     assert(!action("v2 particle 1 motion 2 settle").action);
     assert(!action("v2 particle 1 motion 2 surface 1").action);
     assert(!action("v2 particle 1 stage pixels").action->particle.writes());
+    assert(!action("v2 particle 1 stage status 2").action->particle.writes());
+    assert(action("v2 particle 1 stage status 2").action->particle.id == 2);
+    assert(!action("v2 particle 1 stage status 0").action);
+    assert(!action("v2 particle 1 stage status 2 4").action);
     assert(action("v2 particle 1 stage solo 2").action->particle.writes());
     assert(action("v2 particle 1 stage camera -12 23 8").action->particle.value[2] == 8);
     assert(!action("v2 particle 1 stage camera 2 3").action);

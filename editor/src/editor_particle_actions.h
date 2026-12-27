@@ -135,6 +135,12 @@ struct Info {
     Playback playback;
     bool stageReady{};
     MotionInfo motion;
+    struct Measurement {
+        bool ready{};
+        uint32_t requested{}, granted{}, dropped{}, expired{};
+        uint64_t tick{}, age{}, bytes{};
+        uint32_t capture{};
+    } gpu;
     uint32_t nodes{}, links{}, selected{}, undo{}, redo{}, next{}, from{};
     bool changed{};
     float x{}, y{};

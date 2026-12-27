@@ -208,6 +208,9 @@ class ResourceManager {
     std::vector<PushConstantRange> ReflectProgramPushConstants(const ShaderProgram& program) const;
 
     void* MapBuffer(BufferHandle handle);
+    // No queue operation. Read only a host-visible, retired flight's
+    // allocation after the producer published its writes to the host.
+    bool ReadRetiredBuffer(BufferHandle handle, void* dst, size_t size);
     void UnmapBuffer(BufferHandle handle);
 
     // Opt-in upload tickets: admission checked before returning.

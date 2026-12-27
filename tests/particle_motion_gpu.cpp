@@ -476,12 +476,21 @@ struct Fixture {
         check(read<Counters>(burst.counters(), 1)[0].expired == slots &&
                   read<uint32_t>(burst.mesh()->freeListBuffer, 1)[0] == slots,
               "free list");
+        for (unsigned i = 0; i <= swap.framesInFlight(); ++i)
+            check(!frame(300), "parked");
+        const auto& stats = burst.stats();
+        check(stats.hasMeasurement && stats.measuredTick == 300 &&
+                  stats.measured.requested == 256 && stats.measured.granted == slots &&
+                  stats.measured.dropped == 256 - slots && stats.measured.expired == slots,
+              "retired flight counters");
         e.generation++;
         e.tick = 301;
         auto oldPool = BufferHandle(burst.mesh()->particlesBuffer);
         auto changed = b.plan;
         changed.params.radius *= 0.25f;
         check(burst.retune(changed, b.color, b.size, e) && frame(301), "restart");
+        check(!burst.stats().hasMeasurement && !burst.stats().measured.expired,
+              "previous generation retained");
         check(BufferHandle(burst.mesh()->particlesBuffer) == oldPool,
               "parameter edit reallocated GPU pool");
         check(read<Identity>(burst.identities(), 1)[0].generation == 8, "stale identity");

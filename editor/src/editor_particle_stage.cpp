@@ -185,8 +185,11 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     if (!reset && !state.playing && !state.step && gpu.camera == state.camera &&
         rows.size() == gpu.lastRows.size() &&
         (rows.empty() ||
-         !std::memcmp(rows.data(), gpu.lastRows.data(), rows.size() * sizeof(rows[0]))))
+         !std::memcmp(rows.data(), gpu.lastRows.data(), rows.size() * sizeof(rows[0])))) {
+        for (auto& [id, burst] : gpu.bursts)
+            burst.collect(ctx, flight);
         return;
+    }
     gpu.camera = state.camera;
     gpu.lastRows = rows;
     const auto count = pool.UpdateEmitters(ctx, flight, rows.data(), gpu.rowCount);
@@ -379,6 +382,29 @@ tcp::Result EditorApp::TcpParticleStage(const particles::Command& request) {
                       m_particleStage->project == (m_workspace == Workspace::Particles) &&
                       m_particleStage->revision == lab.revision &&
                       m_particleStage->shown + 1 == m_frameCounter;
+    if (request.control == particles::Transport::Status && request.id) {
+        auto node = lab.graph.topology.nodes.find(request.id);
+        if (node == lab.graph.topology.nodes.end() || node->second.type != tour::kEmitter)
+            return {"invalid_emitter"};
+        if (info.stageReady) {
+            const auto& g = *m_particleStage;
+            if (auto i = g.bursts.find(request.id); i != g.bursts.end()) {
+                const auto& r = i->second.stats();
+                info.gpu = {r.hasMeasurement,
+                            r.measured.requested,
+                            r.measured.granted,
+                            r.measured.dropped,
+                            r.measured.expired,
+                            r.measuredTick,
+                            r.measurementAge,
+                            r.bytes};
+            } else if (g.screenSink == request.id) {
+                info.gpu.capture = uint32_t(g.screen.phase());
+                info.gpu.bytes = g.screen.stats().bytes;
+            }
+        }
+        return result;
+    }
     if (request.control != particles::Transport::Pixels)
         return result;
     if (!info.stageReady)

@@ -16317,6 +16317,17 @@ void smvk::CommandBuffer::EmitGlobalMemoryBarrier() {
     dep.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(cmd, &dep);
 }
+void smvk::CommandBuffer::PublishComputeToHost() {
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(reinterpret_cast<VkCommandBuffer>(cmdOpaque_), &dep);
+}
 void smvk::CommandBuffer::EmitComputeMemoryBarrier(bool consumesIndirect) {
     VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(cmdOpaque_);
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};

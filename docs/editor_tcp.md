@@ -339,6 +339,13 @@ All programs accept `count`, `seed` and `life` (seconds). Wall adds
 do not apply to the current program fail without modifying the graph.
 Use the same particle undo and redo commands for these edits.
 
+For a visible preview, `particle S stage status ID` reports the sink's GPU allocation
+and capture phase. When `measured=1`, requested, granted, expired and
+dropped are GPU counts from `sampled_tick`. The sample age in presentations
+is `age_frames`. Counts change at spawn and expiry. A restart clears the
+sample until the new generation's flight retires. Ignore zero counts
+while `measured=0`.
+
 Use `particle S stage` to query playback, camera, selected solo emitter,
 simulation tick and target readiness. Inside an active block append one of
 `solo ID`, `graph`, `play`, `pause`, `step`, `restart`, `camera YAW PITCH DISTANCE`

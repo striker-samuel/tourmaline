@@ -25,7 +25,10 @@ struct Sample {
 };
 using PoseProvider = std::function<Sample(uint32_t ageTicks)>;
 struct Stats {
-    Counters counts;
+    Counters counts;                           // host grant and lifecycle
+    Counters measured;                         // last retired GPU sample for this trigger
+    uint64_t measuredTick{}, measurementAge{}; // age in presentations
+    bool hasMeasurement{};
     uint64_t frame{}, key{};
     size_t bytes{};
     bool expired{}, released{};
@@ -52,6 +55,9 @@ class Burst {
     // Restart at a new generation with the same immutable resources.
     // A parameter-only edit never re-creates shader modules or descriptors.
     bool retune(const Plan&, glm::vec4 color, float size, const Event&);
+    // When the preview is parked, collect pending counts on its next
+    // retired flight without issuing draw or simulation work.
+    void collect(smvk::ResourceManager&, uint32_t flight);
     // Record once per presentation, including catch-up. The provider
     // returns the simulation pose, independent of visibility or camera LOD.
     bool prepare(smvk::ResourceManager&,
