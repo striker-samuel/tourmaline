@@ -161,3 +161,21 @@ Manual GPU checks:
 - Bake several pages for multiple iterations. Inspect the first and last pages as the pool grows past 128 entries. Change an input before final readback and check that the invalidated job never publishes.
 
 The trace computes world-space triangle normals, checks sun visibility and feeds back the previous field within each volume. It still approximates materials and probe relocation. Cross-page transport, GPU synchronization and image quality need separate validation.
+
+## Large-world ray queries
+
+Compare a static receiver and caster at the origin and translated together
+by 131072 m on each axis. Use fixed exposure, a diagonal sun, and the same
+warmup. Check the hardware sun visibility and raw DDGI views for new
+self-shadowing. Repeat with negative coordinates and inspect thin contacts
+for separation caused by the larger minimum bias.
+
+Place a blocker 100 m up the sun ray from a lit bounce surface within
+60 m of a live probe. Toggle the blocker and check the indirect contribution.
+DDGI uses a 200 m minimum sun reach (the default hardware sun setting),
+independent of the direct-shadow slider. Longer bake ranges still apply.
+Rebake pages before comparing live and baked results.
+
+Time the relocation and trace passes separately in dense and open scenes.
+Relocation searches at most 0.45 cells per axis direction. The longer
+sun rays can increase trace time even when relocation gets cheaper.

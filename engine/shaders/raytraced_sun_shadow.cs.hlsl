@@ -6,6 +6,7 @@
 // not be visible in screen-space depth. CSM/EVSM remains the fallback.
 #define CONTACT_SHADOW_PASS
 #include "common.hlsli"
+#include "ray_origin.hlsli"
 #include "dof.hlsli"
 #include "gpu_platform.hlsli"
 
@@ -66,7 +67,7 @@ void mainCS(uint3 tid : SV_DispatchThreadID)
         // Hardware traversal uses the complete scene TLAS. Avoid a
         // zero-distance intersection with the receiver's own triangle.
         RayDesc ray;
-        ray.Origin = worldPos + toSun * max(sp.startBias, 0.001f);
+        ray.Origin = OffsetRayOrigin(worldPos, toSun, max(sp.startBias, 0.001f));
         ray.Direction = toSun;
         ray.TMin = 0.001f;
         ray.TMax = max(sp.maxDistance, 0.01f);
