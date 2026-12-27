@@ -194,7 +194,53 @@ def check_presets(client, expect, scene, path):
     print("Brush presets, pen isolation and tip history OK", flush=True)
 
 
-def check_scatter_pin(client, expect, scene, x, z):
+def check_wiring(client, expect, scene, x, z):
+    """Use a disposable default terrain graph. Replace the field driving Accept."""
+    node = expect(f"graph {scene}")
+    graph = int(node["graph"])
+    nodes = {}
+    while True:
+        assert int(node["graph"]) == graph and node["type"] not in nodes, node
+        nodes[node["type"]] = node["node"]
+        if node["next"] == "0":
+            break
+        node = expect(f"graph {scene} {node['next']}", node=node["next"])
+    accept, density, mul, terrain = (nodes["placement." + name] for name in
+                                     ("accept", "density", "mul", "terrain"))
+    wire = f"wire {scene} {graph} {accept} density"
+    old = expect(wire, changed=0)
+    assert old["from"] == mul and old["output"] == "out"
+    around = f"nearby {scene} {x} {z} 500"
+    before = expect(around)
+    state = expect("state")
+    assert client.request(f"v2 wire {scene} {graph+1} {accept} density clear") == "v2 error stale_graph"
+    assert client.request(f"v2 {wire} {terrain} domain") == "v2 error invalid_pin"
+    assert client.request(f"v2 wire {scene} {graph} {mul} a {accept} out") == "v2 error invalid_graph"
+    assert expect(wire) == old and expect("state") == state
+    replace = f"{wire} {density} out"
+    expect(replace, changed=1)
+    after = expect(around)
+    assert int(after["count"]) > int(before["count"]) and after["limited"] == "1", (before, after)
+    assert client.request(f"v2 scatter {scene} {x} {z}") == "v2 error no_mask"
+    assert client.request(f"v2 paint {scene} dab {x} {z}") == "v2 error no_mask"
+    assert expect("state")["stamps"] == "2"
+    assert expect(replace, changed=0) == expect(wire)
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(wire) == old and expect(around) == before
+    assert client.request(f"v2 {wire} {terrain} domain") == "v2 error invalid_pin"
+    expect(f"redo {scene} scatter", stamps=2)
+    assert expect(around) == after
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(wire) == old
+    expect(wire + " clear", changed=1)
+    assert expect(wire, changed=0)["from"] == "none"
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(wire) == old and expect(around) == before
+    print("Graph rewire", mul, "->", density, "accepted", before["count"],
+          "->", after["count"], "->", before["count"], flush=True)
+
+
+def check_scatter_pin(client, expect, scene, x, z, wiring):
     """Repeat the map and viewport Shift-click on a disposable visible scatter patch."""
     cmd = f"pin {scene}"
     original = expect("state")
@@ -224,6 +270,9 @@ def check_scatter_pin(client, expect, scene, x, z):
     expect(f"paint {scene} dab {x-52} {z}", stamps=2)
     moved = expect(cmd, state="ready", stable=key)
     assert dict(moved, index=pin["index"]) == pin and values() == rows
+    if wiring:
+        check_wiring(client, expect, scene, x, z)
+        assert expect(cmd) == moved and values() == rows
     expect(f"paint {scene} erase {x} {z} {x} {z}", stamps=3)
     expect(cmd, state="missing", stable=key)
     assert client.request(f"v2 {cmd} value 0") == "v2 error no_trace"
@@ -264,6 +313,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
     assert client.request("v1 ping") == "v1 ok pong"
     assert client.request("v2 state") == "v2 error denied"
     assert client.request("v2 pin 1 clear") == "v2 error denied"
+    assert client.request("v2 wire 1 1 3 density clear") == "v2 error denied"
     client.authenticate(token)
     scene = expect("state")["scene"]
     assert client.request(f"v2 clear {int(scene)+1}") == "v2 error stale_scene"
@@ -709,7 +759,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
         added = expect(preview, preview="ready")
         assert .49 < float(added["mask"]) <= .5
         if args.check_scatter_focus:
-            check_scatter_pin(client, expect, scene, x, z)
+            check_scatter_pin(client, expect, scene, x, z, args.check_wiring)
         full = f"markers {scene} 0 0 1 1"
         painted_dots = expect(full, limited=0)
         left = expect(f"markers {scene} 0 0 .5 1")
@@ -1462,6 +1512,8 @@ if __name__ == "__main__":
                         help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-history", action="store_true",
                         help="paint 9144 dabs across 72 rows around --paint and check undo/redo")
+    parser.add_argument("--check-wiring", action="store_true",
+                        help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
@@ -1480,6 +1532,8 @@ if __name__ == "__main__":
         parser.error("--check-presets requires --paint and --check-path")
     if options.check_scatter_history and not options.paint:
         parser.error("--check-scatter-history requires --paint")
+    if options.check_wiring:
+        options.check_scatter_focus = True
     if options.check_scatter_focus and not options.paint:
         parser.error("--check-scatter-focus requires --paint")
     if options.wide_paint and not options.paint:

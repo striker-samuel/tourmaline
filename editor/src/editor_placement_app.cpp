@@ -242,7 +242,7 @@ bool EditorApp::PaintScatterAt(const glm::vec3& hit,
                                float radiusScale,
                                bool penEraser) {
     GraphDoc* graph = m_placement.current();
-    if (!graph || !m_placement.preview.compiled.ok)
+    if (!graph || !m_placement.preview.compiled.ok || !m_placement.preview.compiled.usesPaintMask)
         return false;
     if (!m_placement.appendPaint(PaintStamp{
             hit.x,
@@ -317,10 +317,7 @@ void EditorApp::RefreshPlacementPreview() {
     lb.prototypes = cr.prototypes;
     lb.config = cr.config;
     lb.domainKind = cr.domainKind;
-    bool usesPaintMask = false;
-    for (const auto& instr : cr.program.instrs)
-        if (instr.op == tour::FieldOp::EcotopeMask)
-            usesPaintMask = true;
+    const bool usesPaintMask = cr.usesPaintMask;
     // Undoing a first stroke hides its cells but keeps the bounded cache
     // for redo. The next update rechecks graph, stamps and height samples.
     if (!usesPaintMask || cr.terrainBind != kSceneTerrain)

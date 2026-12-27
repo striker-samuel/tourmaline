@@ -338,6 +338,8 @@ stays the same.
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
+| `graph S [CURSOR]` | Read one node and its input and output pin names in the active Placement Graph. |
+| `wire S GRAPH TO INPUT` | Inspect the wire feeding a graph input. Append `FROM OUTPUT` to connect or replace it, or `clear` to disconnect it. |
 | `pin S` | Read the placement pinned in the graph trace. Use `pin S clear` to release it. |
 | `pin S pick U V` | Pin a displayed dot in the primary viewport. |
 | `pin S map X Z PX_PER_M` | Pin a Scatter dot on a virtual World Map centered at XZ. |
@@ -834,9 +836,46 @@ when the accepted set changes. Prototype numbers belong to the placement
 graph. Use `resolve` only with a project asset GUID.
 
 With no hits, the reply includes `count=0 nearest=none`. If `limited=1`,
-only the nearest 16 painted tiles to the preview focus are resident.
-Other painted tiles may contain closer points. These results refer to
-the placement preview and exclude GPU-only runtime instances.
+the preview covers the nearest 16 painted tiles to the focus or, for a
+graph that bypasses the mask, a single patch around the camera target.
+Other tiles may contain closer points. These results refer to the
+placement preview and exclude GPU-only runtime instances. When the
+mask is disconnected, `nearby` still inspects that patch. Mask sampling
+and painting return `no_mask` and leave existing strokes intact.
+
+### Inspect and rewire the active Placement Graph
+
+Drag from an output on the right of a node to an input on the left of
+another node. The target gets a ring as the cursor crosses it. Dropping
+on a connected input replaces its wire in one undo step. Release on
+empty space to cancel. Select a wire and press Delete to disconnect it.
+The **Brush...** menu holds presets, tip, pressure, radius, strength
+and spacing. Use the wheel or drag with the middle button to pan.
+
+Over authenticated TCP, start with `graph S` and follow each `next`
+until zero. The CLI accepts `--cursor`. Each row includes the active
+`graph` ID, a graph-local `node`, its registered `type`, and comma-separated
+`inputs` and `outputs` (`none` for an empty list). Graph node IDs are
+independent of scene selection. Use the IDs and pin names from your
+own graph. For example, on a fresh terrain Scatter graph with ID 1,
+node 3 is Accept and node 2 is Density.
+
+```sh
+python tools/editor_tcp.py 49321 graph 3
+python tools/editor_tcp.py 49321 graph 3 --cursor 3
+python tools/editor_tcp.py 49321 wire 3 1 3 density
+python tools/editor_tcp.py 49321 wire 3 1 3 density 2 out
+python tools/editor_tcp.py 49321 undo 3 scatter
+```
+
+The example connects Density directly to Accept and then restores the
+painted density mask. A query returns `from` and `output` or `from=none`.
+Check `changed=1` before undoing a scripted edit. Repeating the same
+connection or clearing a vacant input leaves history alone. A different
+active graph returns `stale_graph`. Bad pins, self-links and incompatible
+types return `invalid_pin`. A cycle returns `invalid_graph`. Rejected
+connections preserve the original wire and redo history. You can edit
+an incomplete graph, but the preview needs its required inputs connected.
 
 ### Trace a placement while painting
 
@@ -1095,6 +1134,11 @@ The test moves a second dab 52 m west, checks the same trace through
 eraser and undo, then replays a 64-contact Scatter path in both directions. Allow 1,120 m on either side of the first X
 coordinate and 160 m either side of Z. Each run checks that the endpoint
 remains visible after release and redo, even after querying the other end.
+
+Add `--check-wiring` on a disposable default Scatter graph to include
+the focus check, enumerate graph nodes, rewire the density input,
+reject type mismatches and cycles, then compare the restored placement
+count, stable ID and graph values. This also exercises disconnect and undo.
 
 Add `--wide-paint` with `--paint` to replay a maximum-radius line for
 density, ecotope and coverage separately. Choose a start point surrounded

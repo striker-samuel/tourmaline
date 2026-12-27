@@ -38,6 +38,8 @@ enum class Verb {
     Scatter,
     Nearby,
     Pin,
+    Graph,
+    Wire,
     Stroke,
     Paint,
     Undo,
@@ -140,6 +142,12 @@ struct PenContact {
 };
 // A complete World Map motion queue fits in one transaction.
 inline constexpr size_t maxContacts = 64;
+struct Wire {
+    uint64_t graph{};
+    uint32_t to{}, from{};
+    std::array<char, 25> input{}, output{};
+    bool edit{};
+};
 struct Action {
     Verb verb = Verb::State;
     uint64_t scene = 0;
@@ -148,6 +156,7 @@ struct Action {
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
     Pin pin = Pin::Current;
+    Wire wire;
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};
@@ -216,6 +225,15 @@ struct NearbyInfo {
     bool limited{};
     Triple position{};
     std::array<uint32_t, 4> stable{};
+};
+struct GraphInfo {
+    uint64_t graph{};
+    uint32_t node{}, next{};
+    std::string type, inputs, outputs;
+};
+struct WireInfo {
+    Wire wire;
+    bool changed{};
 };
 struct PinInfo {
     std::optional<std::array<uint32_t, 4>> stable;
@@ -409,6 +427,8 @@ struct Result {
                  ChannelHistory,
                  ScatterInfo,
                  NearbyInfo,
+                 GraphInfo,
+                 WireInfo,
                  PinInfo,
                  PinValue,
                  NodeInfo,

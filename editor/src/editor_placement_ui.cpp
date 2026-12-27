@@ -58,8 +58,6 @@ float NodeHeight(const PNode& n) {
 
 // Pin screen position (canvas space -> caller adds origin+pan).
 ImVec2 PinPos(const PNode& n, bool input, size_t idx) {
-    const size_t rows = std::max(NodeInputs(n.kind).size(), NodeOutputs(n.kind).size());
-    (void)rows;
     const float y = n.pos[1] + kHeaderH + 5.0f + float(idx) * kRowH + kRowH * 0.5f;
     return input ? ImVec2(n.pos[0], y) : ImVec2(n.pos[0] + kNodeW, y);
 }
@@ -496,6 +494,18 @@ void EditorApp::DrawPlacementGraph() {
     m_imguiFocusInPlacementGraph = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     // Toolbar: graph select/add/delete, undo/redo, badges, preview controls.
     {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float right = ImGui::GetCursorScreenPos().x + width;
+        const auto& style = ImGui::GetStyle();
+        const auto beside = [&](const char* label, bool check = false) {
+            const float pad = check ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x
+                                    : 2 * style.FramePadding.x;
+            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + ImGui::CalcTextSize(label).x +
+                    pad <=
+                right)
+                ImGui::SameLine();
+        };
+        ImGui::SetNextItemWidth(std::clamp(.24f * width, 90.f, 260.f));
         if (ImGui::BeginCombo("Graph", doc ? doc->name.c_str() : "-")) {
             for (const auto& [gid, g] : m_placement.graphs) {
                 const bool sel = gid == m_placement.active;
@@ -509,70 +519,67 @@ void EditorApp::DrawPlacementGraph() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        beside("New");
         if (ImGui::Button("New")) {
             m_placement.pushUndo();
             m_placement.addGraph("");
             MarkPlacementDirty();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Undo") && m_placement.undo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Redo") && m_placement.redo()) {
-            MarkPlacementDirty();
-            AutosaveTour();
-        }
-        ImGui::SameLine();
+        beside("Undo");
+        if (ImGui::Button("Undo"))
+            ToolHistory(false, Tool::Scatter);
+        beside("Redo");
+        if (ImGui::Button("Redo"))
+            ToolHistory(true, Tool::Scatter);
+        beside("Refresh");
         if (ImGui::Button("Refresh"))
             MarkPlacementDirty();
-        ImGui::SameLine();
+        beside("Overlay", true);
         ImGui::Checkbox("Overlay", &m_placement.showOverlay);
-        ImGui::SameLine();
+        beside("Rejected", true);
         if (ImGui::Checkbox("Rejected", &m_placement.showRejected))
             MarkPlacementDirty();
-        DrawBrushPresetControls(true);
-        // Undo and redo replace the graph table. Do not retain a canvas
-        // pointer across either operation or a change of active graph.
+
+        // History and graph switching can replace the entire node table.
         doc = m_placement.current();
         if (doc) {
             bool paint = m_tool == Tool::Scatter;
-            if (ImGui::Checkbox("Paint GPU instancer density", &paint))
+            if (ImGui::Checkbox("Paint", &paint))
                 ActivateTool(paint ? Tool::Scatter : Tool::Select);
-            ImGui::SameLine();
+            ImGui::SetItemTooltip("Paint scatter density in the viewport or World Map.");
+            beside("Erase", true);
             ImGui::Checkbox("Erase", &m_eraseScatter);
-            ImGui::DragFloat(
-                "Brush radius##scatter", &m_scatterBrushRadius, 0.25f, 0.5f, 256.0f, "%.1f m");
-            ImGui::SameLine();
-            ImGui::DragFloat(
-                "Opacity##scatter", &m_scatterBrushStrength, 0.01f, 0.0f, 1.0f, "%.2f");
-            ImGui::SameLine();
-            ImGui::DragFloat(
-                "Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f, "%.2f radius");
-            ImGui::Checkbox("Pen pressure to strength##scatter", &m_scatterPen.strength);
-            ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius##scatter", &m_scatterPen.radius);
-            if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
-                doc = m_placement.current();
-                MarkPlacementDirty();
-                AutosaveTour();
+            beside("Brush...");
+            if (ImGui::Button("Brush..."))
+                ImGui::OpenPopup("Scatter brush");
+            ImGui::SetNextWindowSizeConstraints({320, 0},
+                                                {360, ImGui::GetMainViewport()->WorkSize.y * .84f});
+            if (ImGui::BeginPopup("Scatter brush")) {
+                DrawBrushPresetControls(true);
+                ImGui::PushItemWidth(-ImGui::CalcTextSize("Strength").x - 16.f);
+                constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+                ImGui::DragFloat(
+                    "Radius", &m_scatterBrushRadius, .25f, .5f, 256.f, "%.1f m", clamp);
+                ImGui::DragFloat(
+                    "Strength", &m_scatterBrushStrength, .01f, .01f, 1.f, "%.2f", clamp);
+                ImGui::DragFloat(
+                    "Spacing", &m_scatterBrushSpacing, .01f, .05f, 2.f, "%.2f radius", clamp);
+                ImGui::PopItemWidth();
+                ImGui::EndPopup();
             }
-            ImGui::SameLine();
-            if (!doc) {
-                ImGui::End();
-                return;
-            }
-            auto& strokes = m_placement.paintStamps[m_placement.active];
-            if (ImGui::Button("Clear scatter mask") && !strokes.empty()) {
+            const auto it = m_placement.paintStamps.find(m_placement.active);
+            const size_t count = it == m_placement.paintStamps.end() ? 0 : it->second.size();
+            beside("Clear mask");
+            ImGui::BeginDisabled(count == 0);
+            if (ImGui::Button("Clear mask")) {
                 m_placement.pushUndo();
-                strokes.clear();
+                it->second.clear();
                 MarkPlacementDirty();
                 AutosaveTour();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%zu stamps | mouse or pen in viewport", strokes.size());
+            ImGui::EndDisabled();
+            beside("000000 stamps");
+            ImGui::TextDisabled("%zu stamps", count);
         }
         if (!doc) {
             ImGui::TextDisabled("No graph: create one to start scattering.");
@@ -584,23 +591,24 @@ void EditorApp::DrawPlacementGraph() {
     if (m_placement.preview.dirty)
         RefreshPlacementPreview();
     PreviewCache& pv = m_placement.preview;
-    // Status line: compile + GPU badge + stats.
-    {
-        if (pv.ok) {
-            ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.55f, 1), "Compiled OK");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| GPU runtime: OK");
-            ImGui::SameLine();
-            ImGui::TextDisabled("| %s", pv.stats.c_str());
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "Error: %s", pv.error.c_str());
-        }
-        if (!pv.compiled.warning.empty())
-            ImGui::TextDisabled("Note: %s", pv.compiled.warning.c_str());
+    if (pv.ok) {
+        if (m_tool == Tool::Scatter && !pv.compiled.usesPaintMask)
+            ImGui::TextWrapped("Connect the ecotope mask to paint density.");
+        else
+            ImGui::TextDisabled("%s", pv.stats.c_str());
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .45f, .4f, 1.f));
+        ImGui::TextWrapped("%s", pv.error.c_str());
+        ImGui::PopStyleColor();
     }
-    // Canvas + side panel split.
-    const float panelW = 340.0f;
-    ImVec2 canvasSz(-panelW - 8.0f, -230.0f);
+    if (!pv.compiled.warning.empty())
+        ImGui::TextWrapped("%s", pv.compiled.warning.c_str());
+
+    // Leave space for graph editing in a short dock or with large UI fonts.
+    const auto room = ImGui::GetContentRegionAvail();
+    const float panelW = std::min(340.f, .38f * room.x);
+    const float traceH = std::clamp(.36f * room.y, 82.f, 230.f);
+    ImVec2 canvasSz(-panelW - ImGui::GetStyle().ItemSpacing.x, -traceH);
     ImGui::BeginChild("##pcanvas",
                       canvasSz,
                       true,
@@ -616,6 +624,10 @@ void EditorApp::DrawPlacementGraph() {
         if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
             m_placement.pan[0] += ImGui::GetIO().MouseDelta.x;
             m_placement.pan[1] += ImGui::GetIO().MouseDelta.y;
+        }
+        if (ImGui::IsWindowHovered()) {
+            m_placement.pan[0] += ImGui::GetIO().MouseWheelH * 40.f;
+            m_placement.pan[1] += ImGui::GetIO().MouseWheel * 40.f;
         }
         // Grid dots.
         {
@@ -675,15 +687,16 @@ void EditorApp::DrawPlacementGraph() {
                                   PinColor(outs[k].type),
                                   2.0f);
             }
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-                m_placement.linkFrom = -1; // dropped on empty space
         }
         // Nodes.
         for (auto& [nid, n] : doc->nodes) {
             const float h = NodeHeight(n);
             ImVec2 ns = toScreen(ImVec2(n.pos[0], n.pos[1]));
-            ImGui::SetCursorScreenPos(ns);
-            ImGui::InvisibleButton(("##node" + std::to_string(nid)).c_str(), ImVec2(kNodeW, h));
+            // Reserve the edge strips for plugs. A full-size InvisibleButton
+            // would consume presses on the inner half of each plug.
+            ImGui::SetCursorScreenPos({ns.x + 8.f, ns.y});
+            ImGui::InvisibleButton(("##node" + std::to_string(nid)).c_str(),
+                                   ImVec2(kNodeW - 16.f, h));
             const bool hovered = ImGui::IsItemHovered();
             const bool active = ImGui::IsItemActive();
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
@@ -692,11 +705,19 @@ void EditorApp::DrawPlacementGraph() {
             }
             if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
                 m_placement.linkFrom < 0) {
-                if (ImGui::IsItemActivated())
+                auto* storage = ImGui::GetStateStorage();
+                if (!storage->GetBool(ImGui::GetItemID())) {
                     m_placement.pushUndo();
+                    storage->SetBool(ImGui::GetItemID(), true);
+                }
                 n.pos[0] += ImGui::GetIO().MouseDelta.x;
                 n.pos[1] += ImGui::GetIO().MouseDelta.y;
-                MarkPlacementDirty(); // positions only: cheap, keeps overlay live
+            }
+            // Canvas layout never changes the placement program or its tiles.
+            if (ImGui::IsItemDeactivated() &&
+                ImGui::GetStateStorage()->GetBool(ImGui::GetItemID())) {
+                ImGui::GetStateStorage()->SetBool(ImGui::GetItemID(), false);
+                AutosaveTour();
             }
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 m_placement.selected = (int)nid;
@@ -736,27 +757,25 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::InvisibleButton(
                     ("##pin" + std::to_string(nid) + "i" + std::to_string(k)).c_str(),
                     ImVec2(16, 16));
-                if (ImGui::IsItemHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-                    m_placement.linkFrom >= 0) {
-                    // Complete the link drag.
-                    const PNode* src = doc->find((uint32_t)m_placement.linkFrom);
-                    uint32_t lid = 0;
-                    if (src) {
-                        // Replace existing wire on this input (single-wire).
-                        if (const PLink* old = doc->inputLink(nid, ins[k].name)) {
-                            m_placement.pushUndo();
-                            doc->removeLink(old->id);
-                        }
-                        m_placement.pushUndo();
-                        lid = doc->addLink((uint32_t)m_placement.linkFrom,
-                                           m_placement.linkFromPin,
-                                           nid,
-                                           ins[k].name);
-                        MarkPlacementDirty();
+                // The source owns the active ImGui ID until release. Test a
+                // clipped drop target independently of that ID and draw order.
+                if (m_placement.linkFrom >= 0 &&
+                    ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                    ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) {
+                    dl->AddCircle(pc, 8.f, IM_COL32_WHITE, 12, 1.5f);
+                    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                        const auto result = m_placement.wire(nid,
+                                                             ins[k].name,
+                                                             uint32_t(m_placement.linkFrom),
+                                                             m_placement.linkFromPin);
+                        if (result == WireEdit::Changed)
+                            AutosaveTour();
+                        else if (result == WireEdit::InvalidPin)
+                            Log("Placement pins are incompatible.");
+                        else if (result == WireEdit::InvalidGraph)
+                            Log("Placement connection would create a cycle or invalid graph.");
+                        m_placement.linkFrom = -1;
                     }
-                    if (!lid)
-                        Log("placement: pins are incompatible (types must match).");
-                    m_placement.linkFrom = -1;
                 }
             }
             for (size_t k = 0; k < outs.size(); ++k) {
@@ -770,8 +789,7 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::InvisibleButton(
                     ("##pin" + std::to_string(nid) + "o" + std::to_string(k)).c_str(),
                     ImVec2(16, 16));
-                if (ImGui::IsItemActivated() &&
-                    ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f)) {
+                if (ImGui::IsItemActivated()) {
                     m_placement.linkFrom = (int)nid;
                     m_placement.linkFromPin = outs[k].name;
                 }
@@ -799,6 +817,10 @@ void EditorApp::DrawPlacementGraph() {
                 ImGui::EndPopup();
             }
         }
+        // An empty release cancels only after every input got a chance to take it.
+        if (m_placement.linkFrom >= 0 &&
+            (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsKeyPressed(ImGuiKey_Escape)))
+            m_placement.linkFrom = -1;
         // Background context menu (add nodes).
         if (ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup) &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Right) && m_placement.linkFrom < 0) {
@@ -852,10 +874,11 @@ void EditorApp::DrawPlacementGraph() {
             !ImGui::IsAnyItemActive() &&
             (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace))) {
             if (m_placement.selectedLink >= 0) {
-                m_placement.pushUndo();
-                doc->removeLink((uint32_t)m_placement.selectedLink);
+                const auto it = doc->links.find(uint32_t(m_placement.selectedLink));
+                if (it != doc->links.end() &&
+                    m_placement.wire(it->second.to, it->second.toPin) == WireEdit::Changed)
+                    AutosaveTour();
                 m_placement.selectedLink = -1;
-                MarkPlacementDirty();
             } else if (m_placement.selected >= 0) {
                 m_placement.pushUndo();
                 doc->removeNode((uint32_t)m_placement.selected);
@@ -869,7 +892,7 @@ void EditorApp::DrawPlacementGraph() {
     ImGui::EndChild();
     ImGui::SameLine();
     // Side panel: params + trace.
-    ImGui::BeginChild("##ppanel", ImVec2(-1, -230.0f), true);
+    ImGui::BeginChild("##ppanel", ImVec2(-1, -traceH), true);
     {
         if (m_placement.selected >= 0) {
             if (PNode* n = doc->find((uint32_t)m_placement.selected))
@@ -877,8 +900,8 @@ void EditorApp::DrawPlacementGraph() {
             else
                 m_placement.selected = -1;
         } else {
-            ImGui::TextDisabled("Select a node to edit its parameters.");
-            ImGui::TextDisabled("Select a wire to delete it.");
+            ImGui::TextWrapped("Select a node to edit its parameters.");
+            ImGui::TextWrapped("Select a wire to delete it.");
         }
     }
     ImGui::EndChild();
@@ -888,10 +911,11 @@ void EditorApp::DrawPlacementGraph() {
         if (!pv.ok) {
             ImGui::TextDisabled("Fix the graph error to preview and trace instances.");
         } else {
-            ImGui::Text("Accepted: %u   Rejected shown: %u",
-                        (unsigned)pv.accepted.size(),
-                        (unsigned)pv.rejected.size());
-            ImGui::SameLine();
+            ImGui::Text(
+                "%zu accepted   %zu rejected shown", pv.accepted.size(), pv.rejected.size());
+            if (ImGui::GetContentRegionAvail().x >
+                ImGui::GetItemRectSize().x + 150.f + ImGui::CalcTextSize("Trace #   Clear trace").x)
+                ImGui::SameLine();
             int traceIdx = pv.picked;
             ImGui::SetNextItemWidth(120.0f);
             if (ImGui::InputInt("Trace #", &traceIdx, 1, 10)) {
@@ -915,12 +939,12 @@ void EditorApp::DrawPlacementGraph() {
                               pp.id.w[1],
                               pp.id.w[2],
                               pp.id.w[3]);
-                ImGui::Text("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
-                            pp.p.x,
-                            pp.p.y,
-                            pp.p.z,
-                            pp.proto,
-                            idb);
+                ImGui::TextWrapped("pos (%.2f, %.2f, %.2f)  proto %u  stable %s",
+                                   pp.p.x,
+                                   pp.p.y,
+                                   pp.p.z,
+                                   pp.proto,
+                                   idb);
                 // Re-evaluate the field program at this point: per-node values.
                 const auto values = pv.traceValues();
                 if (ImGui::BeginTable("##ptracevals",

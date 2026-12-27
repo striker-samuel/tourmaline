@@ -349,6 +349,28 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Footprint;
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
+                                             a.cursor <= UINT32_MAX))) {
+        a.verb = Verb::Graph;
+    } else if (cmd == "wire" && n >= 5 && n <= 7) {
+        auto pinName = [](Text name, auto& dst) {
+            if (name.empty() || name.size() >= dst.size() ||
+                name.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") !=
+                    Text::npos)
+                return false;
+            std::copy(name.begin(), name.end(), dst.begin());
+            return true;
+        };
+        auto& w = a.wire;
+        if (!number(args[2], w.graph) || !w.graph || !number(args[3], w.to) || !w.to ||
+            !pinName(args[4], w.input))
+            return {bad, {}};
+        if ((n == 6 && args[5] != "clear") ||
+            (n == 7 && (!number(args[5], w.from) || !w.from || !pinName(args[6], w.output))))
+            return {bad, {}};
+        w.edit = n != 5;
+        a.verb = Verb::Wire;
     } else if (cmd == "pin") {
         a.verb = Verb::Pin;
         if (n == 2)
@@ -629,6 +651,22 @@ std::string format(const Result& r) {
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
                " sampled=" + rowMix(c->index, c->weight) + "\n";
+    if (auto* q = std::get_if<GraphInfo>(&r.data)) {
+        auto line = prefix + " graph=" + std::to_string(q->graph) +
+                    " node=" + std::to_string(q->node) + " next=" + std::to_string(q->next);
+        if (!q->node)
+            return line + "\n";
+        // Only registered schema tokens cross this boundary, never user strings.
+        return line + " type=" + q->type + " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
+    }
+    if (auto* q = std::get_if<WireInfo>(&r.data)) {
+        const auto& w = q->wire;
+        auto line = prefix + " graph=" + std::to_string(w.graph) + " to=" + std::to_string(w.to) +
+                    " input=" + w.input.data() + " changed=" + std::to_string(q->changed);
+        if (!w.from)
+            return line + " from=none\n";
+        return line + " from=" + std::to_string(w.from) + " output=" + w.output.data() + "\n";
+    }
     if (auto* q = std::get_if<PinInfo>(&r.data)) {
         if (!q->stable)
             return prefix + " state=none\n";

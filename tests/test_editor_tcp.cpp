@@ -202,6 +202,27 @@ void protocol() {
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
+    assert(action("v2 graph 4").action->verb == Verb::Graph);
+    assert(action("v2 graph 4 9").action->cursor == 9);
+    const auto wire = action("v2 wire 4 7 3 density 2 out").action;
+    assert(wire && wire->verb == Verb::Wire && wire->wire.edit && wire->wire.graph == 7 &&
+           wire->wire.to == 3 && wire->wire.from == 2 &&
+           std::string_view(wire->wire.input.data()) == "density" &&
+           std::string_view(wire->wire.output.data()) == "out");
+    assert(!action("v2 wire 4 7 3 density").action->wire.edit);
+    assert(action("v2 wire 4 7 3 density clear").action->wire.edit);
+    for (auto line : {"v2 graph 3 -1",
+                      "v2 graph 3 4294967296",
+                      "v2 wire 3 1 4",
+                      "v2 wire 3 0 4 density",
+                      "v2 wire 3 1 0 density",
+                      "v2 wire 3 1 4 b 1",
+                      "v2 wire 3 1 4 a-b",
+                      "v2 wire 3 1 4 a 0 out",
+                      "v2 wire 3 1 4 a 3 out x",
+                      "v2 wire 3 1 4 0123456789012345678901234",
+                      "v2 wire 3 1 4 a 3 out="})
+        assert(!action(line).action);
     assert(action("v2 pin 3").action->pin == Pin::Current);
     assert(action("v2 pin 3 clear").action->pin == Pin::Clear);
     assert(action("v2 pin 3 value 0").action->pin == Pin::Value);
@@ -590,6 +611,19 @@ void queries() {
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
     r.data = ChannelHistory{128, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 128, 134217728};
     assert(format(r).size() <= maxReply);
+    r.data = GraphInfo{UINT64_MAX,
+                       UINT32_MAX,
+                       UINT32_MAX,
+                       "placement.layer",
+                       "domain,density,protos,xform,spacing",
+                       "none"};
+    assert(format(r).size() <= maxReply);
+    assert(format(r).ends_with(
+        " type=placement.layer inputs=domain,density,protos,xform,spacing outputs=none\n"));
+    r.data = WireInfo{Wire{7, 3, 2, {"density"}, {"out"}, true}, true};
+    assert(format(r).ends_with(" graph=7 to=3 input=density changed=1 from=2 output=out\n"));
+    r.data = WireInfo{Wire{7, 3, 0, {"density"}}};
+    assert(format(r).ends_with(" graph=7 to=3 input=density changed=0 from=none\n"));
     r.data = PinInfo{};
     assert(format(r).ends_with(" state=none\n"));
     const std::array<uint32_t, 4> key{0, 42, 0xfedcba98, 1};

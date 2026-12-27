@@ -243,8 +243,9 @@ bool ParseGraph(const std::string& text, GraphDoc& out);
 // construction). See Engine/Placement/placement_terrain.h.
 struct CompileResult {
     bool ok = false;
-    std::string error;   // first error (UI shows it)
-    std::string warning; // non-fatal (defaults applied, preview caps)
+    bool usesPaintMask = false; // reachable from the output, not merely present on the canvas
+    std::string error;          // first error (UI shows it)
+    std::string warning;        // non-fatal (defaults applied, preview caps)
     tour::PlacementProgram program;
     std::vector<int> instrToNode; // program.instrs[i] came from editor node id
     tour::TileGenConfig config;
@@ -354,6 +355,7 @@ struct SceneScatterPreview {
         float weight{};
         uint32_t accepted{}, candidates{};
         bool outsidePreview = false;
+        bool unmasked = false;
         void label(char* out, size_t capacity) const;
     };
     Sample sample(glm::vec2 p) const;
@@ -442,6 +444,7 @@ struct PreviewCache {
 };
 
 // ---- editor session state --------------------------------------------------
+enum class WireEdit { InvalidPin, InvalidGraph, Unchanged, Changed };
 struct EditorDoc {
     std::map<uint64_t, GraphDoc> graphs;                     // ordered: deterministic files
     std::map<uint64_t, std::vector<PaintStamp>> paintStamps; // per-graph authored density
@@ -470,6 +473,11 @@ struct EditorDoc {
     std::vector<Snapshot> undoStack;
     int undoPos = -1;
     void pushUndo();
+    // Atomically connect or replace an input. An empty source disconnects it.
+    WireEdit wire(uint32_t to,
+                  const std::string& input,
+                  uint32_t from = 0,
+                  const std::string& output = {});
     // Pending stamps participate in live preview. Only release commits
     // history, so cancelling a drag preserves both undo and redo branches.
     bool appendPaint(PaintStamp stamp);

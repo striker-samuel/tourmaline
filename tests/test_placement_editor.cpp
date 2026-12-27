@@ -44,6 +44,15 @@ void TestScaffoldCompiles() {
     Check(cr.program.valid(), "pe.scaffold.program-valid");
     Check(cr.gpuOk, "pe.scaffold.gpu-ok");
     Check(cr.prototypes.size() == 2, "pe.scaffold.two-protos");
+    const auto mask = doc.addNode(NodeKind::EcotopeMask, 0, 0);
+    const auto disconnected = CompileGraph(doc, 1);
+    Check(disconnected.ok && !disconnected.usesPaintMask, "pe.mask.disconnected");
+    for (auto& [id, link] : doc.links) {
+        if (link.toPin == "density" && doc.find(link.to)->kind == NodeKind::Accept)
+            link.from = mask;
+    }
+    const auto connected = CompileGraph(doc, 1);
+    Check(connected.ok && connected.usesPaintMask, "pe.mask.reachable");
     // Default program at a flat sample: Density 0.5 x scale 1.
     ::tour::DomainSample s;
     s.p = glm::vec3(0, 0, 0);
@@ -154,6 +163,38 @@ void TestLinkRules() {
     doc2.addLink(a2, "out", l2, "density");
     CompileResult cr = CompileGraph(doc2, 1);
     Check(!cr.ok, "pe.link.missing-input-errors");
+}
+
+void TestRewire() {
+    EditorDoc e;
+    e.addGraph("Forest");
+    auto* g = e.current();
+    const auto a = g->addNode(NodeKind::Add, 10, 10);
+    const auto b = g->addNode(NodeKind::Mul, 70, 10);
+    const auto src = g->addNode(NodeKind::Density, 20, 10);
+    const auto domain = g->addNode(NodeKind::Grid, 90, 50);
+    g->addLink(a, "out", b, "a");
+    g->addLink(src, "out", a, "a");
+    const auto before = *g;
+    e.preview.dirty = false;
+    Check(e.wire(a, "a", src, "out") == WireEdit::Unchanged &&
+              e.wire(a, "a", domain, "domain") == WireEdit::InvalidPin &&
+              e.wire(a, "missing", src, "out") == WireEdit::InvalidPin &&
+              e.wire(a, "a", b, "out") == WireEdit::InvalidGraph &&
+              e.wire(a, "a", a, "out") == WireEdit::InvalidPin,
+          "pe.wire.reject-cycle-and-type");
+    Check(*g == before && e.undoStack.empty() && !e.preview.dirty, "pe.wire.no-effects-on-reject");
+    Check(e.wire(b, "a", src, "out") == WireEdit::Changed && e.preview.dirty &&
+              g->inputLink(b, "a")->from == src && g->links.size() == before.links.size(),
+          "pe.wire.replace-in-incomplete-graph");
+    const auto after = *g;
+    Check(e.undo() && *e.current() == before, "pe.wire.atomic-undo");
+    Check(e.wire(b, "a", domain, "domain") == WireEdit::InvalidPin &&
+              e.wire(b, "a", a, "out") == WireEdit::Unchanged && e.redo() && *e.current() == after,
+          "pe.wire.redo-survives-miss");
+    Check(e.wire(b, "a") == WireEdit::Changed && !e.current()->inputLink(b, "a") &&
+              e.wire(b, "a") == WireEdit::Unchanged && e.undo() && *e.current() == after,
+          "pe.wire.disconnect");
 }
 
 void TestCycle() {
@@ -1056,6 +1097,7 @@ int main() {
     TestAcceptScale();
     TestFieldChain();
     TestLinkRules();
+    TestRewire();
     TestCycle();
     TestErrors();
     TestRoundTrip();

@@ -48,8 +48,13 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
     // A remote stroke must not consume a locally armed eyedropper.
     if (m_tool == Tool::Channels && m_ecotopes.pickingSample())
         return "busy";
-    if (m_tool == Tool::Scatter && !m_placement.preview.ok)
-        return "not_ready";
+    if (m_tool == Tool::Scatter) {
+        const auto& preview = m_placement.preview;
+        if (preview.dirty || !preview.ok)
+            return "not_ready";
+        if (!preview.compiled.usesPaintMask)
+            return "no_mask";
+    }
     // Explicit brush operations are scoped to this transaction, just as
     // the pen eraser overrides a tip without changing the saved preset.
     struct RestoreOp {

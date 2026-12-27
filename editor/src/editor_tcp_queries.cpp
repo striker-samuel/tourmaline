@@ -69,6 +69,69 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Graph || a.verb == Verb::Wire) {
+        const auto* graph = m_placement.current();
+        if (!graph)
+            return {"no_graph"};
+        if (a.verb == Verb::Graph) {
+            auto& out = result.data.emplace<tcp::GraphInfo>();
+            out.graph = m_placement.active;
+            auto it = a.cursor ? graph->nodes.find(uint32_t(a.cursor)) : graph->nodes.begin();
+            if (it == graph->nodes.end()) {
+                if (a.cursor)
+                    return {"invalid_cursor"};
+                return result;
+            }
+            const auto names = [](const auto& pins) {
+                std::string list;
+                for (const auto& pin : pins) {
+                    if (!list.empty())
+                        list += ',';
+                    list += pin.name;
+                }
+                return list.empty() ? "none" : list;
+            };
+            const auto kind = it->second.kind;
+            out.node = it->first;
+            out.type = placement::NodeKindName(kind);
+            out.inputs = names(placement::NodeInputs(kind));
+            out.outputs = names(placement::NodeOutputs(kind));
+            if (++it != graph->nodes.end())
+                out.next = it->first;
+            return result;
+        }
+        const auto& w = a.wire;
+        if (w.graph != m_placement.active)
+            return {"stale_graph"};
+        auto& out = result.data.emplace<tcp::WireInfo>();
+        out.wire = w;
+        if (w.edit) {
+            const auto change = m_placement.wire(w.to, w.input.data(), w.from, w.output.data());
+            if (change == placement::WireEdit::InvalidPin)
+                return {"invalid_pin"};
+            if (change == placement::WireEdit::InvalidGraph)
+                return {"invalid_graph"};
+            out.changed = change == placement::WireEdit::Changed;
+            if (out.changed)
+                AutosaveTour();
+        } else {
+            const auto* target = graph->find(w.to);
+            if (!target)
+                return {"invalid_pin"};
+            const auto inputs = placement::NodeInputs(target->kind);
+            if (std::none_of(inputs.begin(), inputs.end(), [&](const auto& pin) {
+                    return std::string_view(pin.name) == w.input.data();
+                }))
+                return {"invalid_pin"};
+            if (const auto* link = graph->inputLink(w.to, w.input.data())) {
+                if (link->fromPin.size() >= out.wire.output.size())
+                    return {"invalid_pin"};
+                out.wire.from = link->from;
+                std::copy(link->fromPin.begin(), link->fromPin.end(), out.wire.output.begin());
+            }
+        }
+        return result;
+    }
     if (a.verb == Verb::Pin) {
         using tcp::Pin;
         auto& preview = m_placement.preview;
@@ -542,15 +605,15 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (a.verb == Verb::Scatter || a.verb == Verb::Nearby) {
             if (m_tool != Tool::Scatter || !BrushOnLandscape())
                 return {"no_brush"};
-            const auto sample = m_placement.scatterAt({x, z});
-            if (!sample)
+            const auto& preview = m_placement.preview;
+            if (!preview.ok || preview.dirty)
                 return {"not_ready"};
             if (a.verb == Verb::Nearby) {
                 auto& out = result.data.emplace<tcp::NearbyInfo>();
-                const auto& preview = m_placement.preview;
-                if (!preview.useScatterCells)
-                    return result;
-                out.limited = preview.scatter.limited;
+                // A direct density wire previews the camera patch without
+                // painted cells. Its accepted points are still inspectable.
+                out.limited = !preview.compiled.usesPaintMask ||
+                              (preview.useScatterCells && preview.scatter.limited);
                 // The radius can straddle cell edges. Search the final spaced
                 // list in Trace order and keep the first point on a tie.
                 const double radius2 = double(p[2]) * p[2];
@@ -575,6 +638,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                 }
                 return result;
             }
+            const auto sample = m_placement.scatterAt({x, z});
+            if (!sample)
+                return {"not_ready"};
+            if (sample->unmasked)
+                return {"no_mask"};
             result.data = tcp::ScatterInfo{sample->tile.first,
                                            sample->tile.second,
                                            sample->weight,

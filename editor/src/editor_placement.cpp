@@ -419,7 +419,9 @@ SceneScatterPreview::Sample SceneScatterPreview::sample(glm::vec2 p) const {
 }
 
 void SceneScatterPreview::Sample::label(char* out, size_t capacity) const {
-    if (outsidePreview)
+    if (unmasked)
+        std::snprintf(out, capacity, "Connect the ecotope mask to paint density.");
+    else if (outsidePreview)
         std::snprintf(out,
                       capacity,
                       "Mask %.1f%%   Tile %d,%d   Outside placement preview",
@@ -443,6 +445,8 @@ std::optional<SceneScatterPreview::Sample> EditorDoc::scatterAt(glm::vec2 point)
     if (!preview.ok || preview.dirty || preview.compiled.terrainBind != kSceneTerrain ||
         preview.domainKind != tour::DomainKind::Heightfield)
         return {};
+    if (!preview.compiled.usesPaintMask)
+        return SceneScatterPreview::Sample{.unmasked = true};
     if (preview.useScatterCells)
         return preview.scatter.sample(point);
     // Undo of the first stroke keeps cells warm for redo. Never expose them.
@@ -1223,8 +1227,7 @@ struct Ctx {
 };
 } // namespace
 
-CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
-    CompileResult r;
+static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     // Reuse the engine's shared structural graph validation. Placement
     // supplies its pin schemas and its own instruction compiler below;
     // other graph consumers can choose different schemas/evaluators.
@@ -1241,7 +1244,49 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
     }
     for (const auto& [id, link] : doc.links)
         topology.links.emplace(id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
-    const auto validated = ::tour::Validate(topology);
+    return ::tour::Validate(topology);
+}
+
+WireEdit EditorDoc::wire(uint32_t to,
+                         const std::string& input,
+                         uint32_t from,
+                         const std::string& output) {
+    auto* graph = current();
+    const auto* target = graph ? graph->find(to) : nullptr;
+    if (!target || painting())
+        return WireEdit::InvalidPin;
+    const auto pins = NodeInputs(target->kind);
+    if (std::none_of(pins.begin(), pins.end(), [&](const PinDef& p) { return input == p.name; }))
+        return WireEdit::InvalidPin;
+    const auto* old = graph->inputLink(to, input);
+    if (from == 0 && !output.empty())
+        return WireEdit::InvalidPin;
+    if ((!old && !from) || (old && old->from == from && old->fromPin == output))
+        return WireEdit::Unchanged;
+
+    // Validate the proposed wiring with the compiler's port and cycle rules.
+    // Incomplete graphs are editable. A failed drop must not remove a good
+    // wire, allocate an ID in the live graph or discard the redo stack.
+    GraphDoc trial = *graph;
+    if (old)
+        trial.removeLink(old->id);
+    if (from) {
+        if (!trial.addLink(from, output, to, input))
+            return WireEdit::InvalidPin;
+        if (!ValidateTopology(trial).ok)
+            return WireEdit::InvalidGraph;
+    }
+    pushUndo();
+    graph->links.swap(trial.links);
+    graph->nextId = trial.nextId;
+    selectedLink = -1;
+    preview.dirty = true;
+    return WireEdit::Changed;
+}
+
+CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
+    CompileResult r;
+    const auto validated = ValidateTopology(doc);
     if (!validated.ok) {
         r.error = "placement graph: " + validated.error;
         return r;
@@ -1427,6 +1472,10 @@ CompileResult CompileGraph(const GraphDoc& doc, uint64_t graphId) {
         r.error = "Layer seed is empty";
         return r;
     }
+    r.usesPaintMask =
+        std::any_of(r.program.instrs.begin(), r.program.instrs.end(), [](const auto& op) {
+            return op.op == tour::FieldOp::EcotopeMask;
+        });
     r.program.graphSeed = r.seed ^ (graphId * 0x9e3779b97f4a7c15ull);
     r.ok = true;
     r.gpuOk = true; // MVP: every kind lowers to both backends

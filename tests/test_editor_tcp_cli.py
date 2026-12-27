@@ -109,6 +109,11 @@ class EditorClientTests(unittest.TestCase):
             ("preview 3 quality .5 1", "v2 preview 3 quality 0.5 1"),
             ("view 3 matcap", "v2 view 3 matcap"),
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
+            ("graph 3", "v2 graph 3 0"),
+            ("graph 3 --cursor 7", "v2 graph 3 7"),
+            ("wire 3 1 4 density", "v2 wire 3 1 4 density"),
+            ("wire 3 1 4 density clear", "v2 wire 3 1 4 density clear"),
+            ("wire 3 1 4 density 2 out", "v2 wire 3 1 4 density 2 out"),
             ("pin 3", "v2 pin 3"),
             ("pin 3 clear", "v2 pin 3 clear"),
             ("pin 3 map -415 -8801 4", "v2 pin 3 map -415.0 -8801.0 4.0"),
@@ -137,6 +142,15 @@ class EditorClientTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.invoke(command, wire)
+
+    def test_invalid_wire(self):
+        for args in ("0 3 a", "2 -1 a", "1 4 no-name", "1 2 a clear extra", "1 2 a 0 out",
+                     "1 4 a 3", "2 4 a x y", "1 3 a 4 #", "1 3 a 4 out ignored"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "wire", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
 
     def test_invalid_pin(self):
         for args in ("pick 1 0", "pick nan 0", "pick .5", "map 1 2 0", "map 0 1 bad",
