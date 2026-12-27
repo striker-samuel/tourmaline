@@ -353,16 +353,18 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 print("Projected contact", tool, round(error, 4), "px", flush=True)
                 if tool == "scatter":
                     prior_state = expect("state")
-                    report = inspect_view(client, scene, .3, .51, scatter=True, pixels=True)
+                    report = inspect_view(client, scene, .3, .51, nearby=4, pixels=True)
                     assert report["consistent"] and expect("state") == prior_state, report
                     # A mesh can occlude a terrain-only brush hit.
                     if report["ray"]["hit"] == "terrain":
                         px, _, pz = report["ray"]["point"].split(",")
                         sample = expect(f"scatter {scene} {px} {pz}")
                         assert dict(report["scatter"], scene=str(scene)) == sample
-                        print("Inspected scatter", report["scatter"], flush=True)
+                        near = expect(f"nearby {scene} {px} {pz} 4")
+                        assert dict(report["nearby"], scene=str(scene)) == near
+                        print("Inspected scatter", report["scatter"], near, flush=True)
                     else:
-                        assert "scatter" not in report
+                        assert "scatter" not in report and "nearby" not in report
                 after_rgb = check_pixels(expect, args.check_pixels, scene, tool, "after")
                 if tool != "scatter":
                     assert after_rgb != before_rgb, f"choose a view showing the {tool} stroke"
@@ -671,9 +673,12 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 assert float(end["mask"]) > .5, end
                 outside = expect(first, preview="outside")
                 assert float(outside["mask"]) > .5 and "accepted" not in outside, outside
+                far = f"nearby {scene} {points[0][0]} {points[0][1]} 1"
+                expect(far, limited=1, nearest="none", count=0)
                 assert expect(last) == end
                 expect(f"undo {scene} scatter", stamps=0)
                 expect(last, preview="empty")
+                expect(far, limited=0, nearest="none", count=0)
                 expect(f"redo {scene} scatter", stamps=result["stamps"])
                 assert expect(last) == end
                 expect(f"undo {scene} scatter", stamps=0)
@@ -1247,9 +1252,20 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
                 query = f"scatter {scene} {path[-1][0]} {path[-1][1]}"
                 endpoint = expect(query, preview="ready")
                 assert float(endpoint["mask"]) > 0, (row, endpoint)
+                nearby = f"nearby {scene} {path[-1][0]} {path[-1][1]} 16"
+                placed = expect(nearby, limited=0)
+                if int(placed["count"]):
+                    assert re.fullmatch("[0-9a-f]{32}", placed["stable"]), placed
+                    px, _, pz = map(float, placed["position"].split(","))
+                    assert math.dist((px, pz), path[-1]) <= 16.001, placed
+                    point = expect(f"nearby {scene} {px} {pz} .01")
+                    assert point["stable"] == placed["stable"], point
+                else:
+                    assert placed["nearest"] == "none", placed
                 expect(f"undo {scene} scatter", stamps=count - 127)
                 expect(f"redo {scene} scatter", stamps=count)
                 assert expect(query) == endpoint, (row, endpoint)
+                assert expect(nearby) == placed, (row, placed)
         print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
 
 

@@ -408,7 +408,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         return result;
     }
     if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter ||
-        a.verb == Verb::Footprint) {
+        a.verb == Verb::Nearby || a.verb == Verb::Footprint) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
             return {"no_terrain"};
@@ -477,12 +477,42 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             });
             return result;
         }
-        if (a.verb == Verb::Scatter) {
+        if (a.verb == Verb::Scatter || a.verb == Verb::Nearby) {
             if (m_tool != Tool::Scatter || !BrushOnLandscape())
                 return {"no_brush"};
             const auto sample = m_placement.scatterAt({x, z});
             if (!sample)
                 return {"not_ready"};
+            if (a.verb == Verb::Nearby) {
+                auto& out = result.data.emplace<tcp::NearbyInfo>();
+                const auto& preview = m_placement.preview;
+                if (!preview.useScatterCells)
+                    return result;
+                out.limited = preview.scatter.limited;
+                // The radius can straddle cell edges. Search the final spaced
+                // list in Trace order and keep the first point on a tie.
+                const double radius2 = double(p[2]) * p[2];
+                double best = radius2;
+                for (size_t i = 0; i < preview.accepted.size(); ++i) {
+                    const auto& point = preview.accepted[i];
+                    const double dx = double(point.p.x) - x, dz = double(point.p.z) - z;
+                    const double d2 = dx * dx + dz * dz;
+                    if (!(d2 <= radius2))
+                        continue;
+                    if (++out.count == 1 || d2 < best) {
+                        best = d2;
+                        out.index = uint32_t(i);
+                    }
+                }
+                if (out.count) {
+                    const auto& point = preview.accepted[out.index];
+                    out.position = xyz(point.p);
+                    out.prototype = point.proto;
+                    out.candidate = point.candidate;
+                    std::copy_n(point.id.w, out.stable.size(), out.stable.begin());
+                }
+                return result;
+            }
             result.data = tcp::ScatterInfo{sample->tile.first,
                                            sample->tile.second,
                                            sample->weight,

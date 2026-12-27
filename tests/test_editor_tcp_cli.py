@@ -109,6 +109,7 @@ class EditorClientTests(unittest.TestCase):
             ("preview 3 quality .5 1", "v2 preview 3 quality 0.5 1"),
             ("view 3 matcap", "v2 view 3 matcap"),
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
+            ("nearby 3 -415 -8801 4.5", "v2 nearby 3 -415.0 -8801.0 4.5"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),
@@ -330,6 +331,27 @@ class EditorClientTests(unittest.TestCase):
             self.assertEqual(report["scatter"]["mask"], "0.625")
             self.assertNotIn("accepted", report["scatter"])
             client.request.assert_any_call("v2 scatter 8 -415.0 -8801.0")
+
+    def test_inspect_compares_placement_identity_even_if_count_is_unchanged(self):
+        view = "view=unlit viewport=200x100"
+        render = "view=unlit profile=editing scale=0.75 terrain=albedo frame="
+        hit = "hit=terrain point=-415,980,-8801 distance=1"
+        mask = "tile=-4,-69 preview=ready mask=0.625 accepted=37 candidates=4096"
+        nearby = "count=3 nearest=5 limited=0 stable=" + "a" * 32
+        for end in (nearby, nearby[:-1] + "b"):
+            client = Mock()
+            client.request.side_effect = [
+                "v2 ok scene=8 " + row for row in (
+                    view, render+"1", hit, "view=unlit hits=" + ",".join(["terrain"] * 9),
+                    "mix=none rows=7", mask, nearby, mask, end, hit, render+"10", view)]
+            report = editor_tcp.inspect_view(client, 8, .5, .5, nearby=4.5)
+            self.assertEqual(report["consistent"], nearby == end)
+            self.assertEqual(report["nearby"]["stable"], "a" * 32)
+            self.assertEqual(report["scatter"]["accepted"], "37")
+            client.request.assert_any_call("v2 nearby 8 -415.0 -8801.0 4.5")
+        for value in (0, -1, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                editor_tcp.inspect_view(client, 8, .5, .5, nearby=value)
 
     def test_no_retry_after_disconnect(self):
         with patch("socket.create_connection") as connect:

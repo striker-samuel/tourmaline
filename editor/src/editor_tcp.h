@@ -36,6 +36,7 @@ enum class Verb {
     Tool,
     Brush,
     Scatter,
+    Nearby,
     Stroke,
     Paint,
     Undo,
@@ -204,6 +205,12 @@ struct ScatterInfo {
     float weight;
     uint32_t accepted, candidates;
     bool outsidePreview;
+};
+struct NearbyInfo {
+    uint32_t count{}, index{}, prototype{}, candidate{};
+    bool limited{};
+    Triple position{};
+    std::array<uint32_t, 4> stable{};
 };
 struct NodeInfo {
     uint32_t node{}, parent = UINT32_MAX, reference = UINT32_MAX;
@@ -378,6 +385,7 @@ struct Result {
                  ChannelInputs,
                  ChannelHistory,
                  ScatterInfo,
+                 NearbyInfo,
                  NodeInfo,
                  TransformInfo,
                  MatrixInfo,

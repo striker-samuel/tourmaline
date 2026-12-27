@@ -618,7 +618,10 @@ reference is queried once.
 With the Scatter tool active, add `--scatter` to include the density
 mask and available placement counts at the center terrain hit. For example,
 `python tools/editor_tcp.py 49321 inspect 3 .3 .51 --scatter --pixels`
-also samples the displayed color around that hit. A miss or an intervening
+also samples the displayed color around that hit. Use `--nearby 4` to include
+both the Scatter results and the closest accepted placement within four
+metres. The client repeats both queries and checks the returned identity
+as well as the counts. A miss or an intervening
 mesh leaves out `scatter`. The client reads the mask and counts again
 before returning, and marks the report inconsistent if they change.
 
@@ -802,6 +805,31 @@ session and does not change the stored paint or move the camera.
 A dirty preview returns `not_ready` until the editor refreshes it. Keep
 the overlay visible or open the World Map in Scatter mode. The same
 readout appears when hovering over the terrain in either view.
+
+### Find the nearest placement
+
+Use `nearby S X Z R` with Scatter active. It counts accepted preview
+points within a horizontal radius of R metres, including the boundary.
+It searches across tile edges after the spacing filter. A query leaves
+the preview center, graph trace and selection alone.
+
+```sh
+python tools/editor_tcp.py 49321 nearby 3 -415 -8801 4
+python tools/editor_tcp.py 49321 inspect 3 .3 .51 --nearby 4 --pixels
+```
+
+With a hit, `nearest` is the current zero-based **Trace #** in the
+Placement Graph. Exact ties use the first trace entry. The reply
+includes its XYZ `position`, `prototype`, tile-local `candidate` and
+the 128-bit `stable` ID, printed as the four trace words without spaces.
+Use that ID to compare undo, redo or a replay. The trace index can move
+when the accepted set changes. Prototype numbers belong to the placement
+graph. Use `resolve` only with a project asset GUID.
+
+With no hits, the reply includes `count=0 nearest=none`. If `limited=1`,
+only the nearest 16 painted tiles to the preview focus are resident.
+Other painted tiles may contain closer points. These results refer to
+the placement preview and exclude GPU-only runtime instances.
 
 ### Inspect GPU cost
 

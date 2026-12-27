@@ -144,11 +144,13 @@ def inspect_screen(client, scene, node=None, pixels=False):
     return report
 
 
-def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False):
+def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, scatter=False, nearby=None):
     """Collect live queries on one connection. This is a multi-frame report."""
     if not (0 <= u < 1 and 0 <= v < 1 and .001 <= span <= 1):
         raise ValueError("use viewport U and V in [0,1) and a span in [0.001,1]")
 
+    if nearby is not None and not (math.isfinite(nearby) and nearby > 0):
+        raise ValueError("use a positive search radius in metres")
     query = _queries(client, scene)
     view = query("view")
     render = query("render")
@@ -174,8 +176,10 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
     if hit == "terrain":
         x, _, z = map(float, ray["point"].split(","))
         surface = report["terrain"] = query("terrain", x, z)
-        if scatter:
+        if scatter or nearby is not None:
             report["scatter"] = query("scatter", x, z)
+        if nearby is not None:
+            report["nearby"] = query("nearby", x, z, nearby)
         report["ecotopes"] = []
         if surface["mix"] != "none":
             for entry in surface["mix"].split(","):
@@ -196,11 +200,12 @@ def inspect_view(client, scene, u, v, span=.05, pixels=False, neighbors=False, s
     # Detect a new view or moving target between queries. Keep the two
     # frame numbers visible even when the sampled settings agree.
     same_scatter = "scatter" not in report or query("scatter", x, z) == report["scatter"]
+    same_nearby = "nearby" not in report or query("nearby", x, z, nearby) == report["nearby"]
     last_ray = query("ray", u, v)
     last = query("render")
     report["end_frame"] = last["frame"]
     report["consistent"] = (
-        query("view") == view and last_ray == ray and same_scatter
+        query("view") == view and last_ray == ray and same_scatter and same_nearby
         and region["view"] == render["view"] == view["view"]
         and all(last.get(k) == val for k, val in render.items() if k != "frame")
         and (not pixels or all(report["pixels"][k] == render[k]
@@ -217,9 +222,9 @@ def main():
     nodes = ("select", "toggle", "range", "node", "children", "transform", "matrix", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
-              "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
+              "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "selection", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "ecotope", "region", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "select":
@@ -302,6 +307,8 @@ def main():
             cmd.add_argument("--scatter", action="store_true",
                              help="include the active Scatter preview at a terrain hit")
             cmd.add_argument("--pixels", action="store_true", help="also read back RGB from this crop")
+            cmd.add_argument("--nearby", type=float, metavar="METRES",
+                             help="include Scatter mask and nearest accepted placement at a terrain hit")
         elif name == "asset":
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
@@ -328,6 +335,9 @@ def main():
             search = asset_search(args.scene, args.cursor, args.term)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.command == "nearby":
+        if not all(map(math.isfinite, args.points)) or args.points[2] <= 0:
+            parser.error("nearby expects finite X Z coordinates and a positive radius in metres")
     if args.command == "footprint":
         if not (math.isfinite(args.x) and math.isfinite(args.z)) or not 0 <= args.pressure <= 1:
             parser.error("expected finite map coordinates and pressure in [0,1]")
@@ -448,7 +458,7 @@ def main():
                     return 0
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
-                                          args.pixels, args.neighbors, args.scatter)
+                                          args.pixels, args.neighbors, args.scatter, args.nearby)
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
                 fields = ["v2", args.command]

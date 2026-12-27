@@ -202,6 +202,13 @@ void protocol() {
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
+    const auto nearPoint = action("v2 nearby 1 -415 -8801 4.5").action;
+    assert(nearPoint && nearPoint->verb == Verb::Nearby && nearPoint->points[2] == 4.5f);
+    assert(!action("v2 nearby 1 -415 -8801").action);
+    assert(!action("v2 nearby 1 5 -10 -4").action);
+    assert(!action("v2 nearby 1 5 -10 0").action);
+    assert(!action("v2 nearby 1 5 -10 inf").action);
+    assert(!action("v2 nearby 1 nan -10 4").action);
     assert(action("v2 ecotope 1 0").action->verb == Verb::Ecotope);
     assert(action("v2 ecotope 1 15").action->cursor == 15);
     assert(action("v2 children 1 0 0").action->verb == Verb::Children);
@@ -558,6 +565,14 @@ void queries() {
     assert(format(r).ends_with(" undo=3 redo=5 undo_bytes=12000 redo_bytes=18000 "
                                "restore_bytes=6000 max_strokes=128 budget_bytes=134217728\n"));
     r.data = ChannelHistory{128, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 128, 134217728};
+    assert(format(r).size() <= maxReply);
+    r.data = NearbyInfo{};
+    assert(format(r).ends_with(" count=0 limited=0 nearest=none\n"));
+    r.data = NearbyInfo{9, 60, 7, 311, true, {0, 1, -2}, {0, 42, 0xfedcba98, 1}};
+    assert(
+        format(r).ends_with(" count=9 limited=1 nearest=60 stable=000000000000002afedcba9800000001"
+                            " prototype=7 candidate=311 position=0,1,-2\n"));
+    r.data = NearbyInfo{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, true, extreme, {}};
     assert(format(r).size() <= maxReply);
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));

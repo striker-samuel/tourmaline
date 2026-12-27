@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace editor::tcp {
@@ -348,6 +349,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Footprint;
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "nearby" && coords(2, 3) && a.points[2] > 0) {
+        a.verb = Verb::Nearby;
     } else if (cmd == "terrain" && coords(2, 2)) {
         a.verb = Verb::Terrain;
     } else if (cmd == "ecotope" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0) {
@@ -592,6 +595,25 @@ std::string format(const Result& r) {
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
                " sampled=" + rowMix(c->index, c->weight) + "\n";
+    if (auto* q = std::get_if<NearbyInfo>(&r.data)) {
+        auto line = prefix + " count=" + std::to_string(q->count) +
+                    (q->limited ? " limited=1" : " limited=0");
+        if (!q->count)
+            return line + " nearest=none\n";
+        // Same word and byte order as the Placement Graph trace.
+        char id[33];
+        std::snprintf(id,
+                      sizeof(id),
+                      "%08x%08x%08x%08x",
+                      q->stable[0],
+                      q->stable[1],
+                      q->stable[2],
+                      q->stable[3]);
+        return line + " nearest=" + std::to_string(q->index) + " stable=" + id +
+               " prototype=" + std::to_string(q->prototype) +
+               " candidate=" + std::to_string(q->candidate) + " position=" + vec(q->position) +
+               "\n";
+    }
     if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
         auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
         if (s->outsidePreview)
