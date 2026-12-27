@@ -54,6 +54,9 @@ class EditorClientTests(unittest.TestCase):
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("view 3", "v2 view 3"),
             ("render 3", "v2 render 3"),
+            ("pacing 3", "v2 pacing 3"),
+            ("pacing 3 mailbox 90", "v2 pacing 3 mailbox 90"),
+            ("pacing 3 fifo 0", "v2 pacing 3 fifo 0"),
             ("preview 3", "v2 preview 3"),
             ("preview 3 overlay 0", "v2 preview 3 overlay 0"),
             ("preview 3 matcap silver -90 2", "v2 preview 3 matcap silver -90.0 2.0"),
@@ -91,6 +94,14 @@ class EditorClientTests(unittest.TestCase):
                      "matcap silver 181 1", "matcap clay nan 2", "matcap clay 45 .49"):
             with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
                     patch.object(sys, "argv", ["editor_tcp.py", "1234", "preview", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
+
+    def test_bad_pacing_controls(self):
+        for args in ("mailbox", "fast 90", "fifo -1", "relaxed 1001", "immediate NaN", "fifo 0 1"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "pacing", "3", *args.split()]), \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()

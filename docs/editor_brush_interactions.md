@@ -18,6 +18,23 @@ F5 takes priority over channel overlays. **F2** restores Unlit editing and
 **Shift+F2** restores MatCap. A baked viewport keeps priority for the single
 live renderer, so close it or change its mode to inspect the primary terrain.
 
+## Editor responsiveness
+
+Open **Viewport performance** or the toolbar preview menu. Under **Editor
+window**, try **Mailbox** and a **90** FPS limit if brush feedback stalls
+on a 60 Hz display. Mailbox lets a newer frame replace one waiting to be
+displayed. A limit keeps a light Unlit view from rendering continuously at
+maximum speed. The default remains FIFO. An **Active** line appears when
+the actual presentation mode differs from the request.
+
+Start the same session with `Editor --present mailbox --max-fps 90`.
+Use `--max-fps 0` to remove the CPU cap. A presentation change rebuilds
+the swapchain once at a frame boundary. The scene and undo stacks stay
+open. For diagnostics, set `TOURMALINE_EDITOR_BRUSH_TRACE=1`. In each
+`[BrushFrame]` line, `acquire` includes `fence` for the previous use of
+the frame slot, `readback` for completed data and `image` for acquiring
+a swapchain image. Timings are in milliseconds.
+
 ## Sculpt on a coarse grid
 
 **Fit tip to grid** is on by default for scene heightfields in the World

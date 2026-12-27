@@ -55,6 +55,7 @@ enum class Verb {
     Asset,
     Render,
     Preview,
+    Pacing,
     View
 };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay };
@@ -106,6 +107,8 @@ struct Action {
     Channel channel = Channel::Ecotope;
     int firstRow = -1, secondRow = -1;
     View view = View::Current;
+    std::optional<unsigned> present;
+    unsigned maxFps{};
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
     History history = History::Focus;
@@ -195,6 +198,10 @@ struct RenderInfo {
     bool shadows{}, detail{}, placement{}, motion{}, bloom{}, blur{}, dof{}, ssr{}, fog{},
         particles{};
 };
+struct PacingInfo {
+    unsigned requested{}, active{}, limit{};
+    bool benchmark{}, pending{};
+};
 struct PreviewInfo {
     float scale;
     bool detail, overlay;
@@ -238,6 +245,7 @@ struct Result {
                  ViewInfo,
                  RenderInfo,
                  PreviewInfo,
+                 PacingInfo,
                  PixelInfo,
                  AssetInfo>
         data{};

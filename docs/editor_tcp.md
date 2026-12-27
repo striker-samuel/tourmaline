@@ -202,6 +202,7 @@ stays the same.
 | `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
+| `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
@@ -349,6 +350,21 @@ A dirty preview returns `not_ready` until the editor refreshes it. Keep
 the overlay visible or open the World Map in Scatter mode. The same
 readout appears when hovering over the terrain in either view.
 
+### Editor window pacing
+
+Use `pacing S` to read the current session before changing it. For
+example, `python tools/editor_tcp.py 49321 pacing 3 mailbox 90` requests
+Mailbox and a 90 FPS limit. Supply both fields or omit both. Valid modes
+are `fifo`, `mailbox`, `immediate` and `relaxed`. FPS is an integer from
+0 to 1000. Zero removes the CPU cap. Immediate and relaxed FIFO may tear.
+
+The reply includes `requested`, `active`, `limit`, `benchmark` and `pending`.
+The window applies a mode change at the next frame boundary. Query again
+until `pending=0` and check `active` for the driver's actual selection.
+If a mode is unavailable, the driver can fall back to another one.
+`benchmark=1` means that the host bypasses the CPU cap for this run.
+These settings apply across viewports and leave scene assets untouched.
+
 ### Scheduling
 
 Actions run on the editor thread at a frame boundary. Only one request
@@ -384,6 +400,11 @@ and channel bytes at the pointer contact. It samples again after undo,
 redo and a second undo. Use a map location where the brush changes both
 the height and mask. These point checks cannot establish equality across
 the entire stroke.
+
+Add `--check-pacing` to switch through all four presentation modes,
+verify a fresh Unlit region after each change and restore both settings.
+This replay checks configuration and swapchain changes. Measure FPS
+limits separately in an interactive session.
 
 Add `--check-box` to test inspection, paging, replace and additive
 selection using the two rectangles above. The first must contain at

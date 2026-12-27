@@ -77,6 +77,14 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    const auto pacing = action("v2 pacing 7").action;
+    assert(pacing && pacing->verb == Verb::Pacing && !pacing->present);
+    const auto uncapped = action("v2 pacing 7 fifo 0").action;
+    assert(uncapped && uncapped->present == 0 && !uncapped->maxFps);
+    const auto capped = action("v2 pacing 7 mailbox 90").action;
+    assert(capped && capped->present == 1 && capped->maxFps == 90);
+    assert(action("v2 pacing 7 immediate 1000").action->present == 2);
+    assert(action("v2 pacing 7 relaxed 1").action->present == 3);
     assert(action("v2 preview 7").action->verb == Verb::Preview);
     assert(action("v2 preview 7 overlay 0").action->preview == PreviewSetting::Overlay);
     const auto quality = action("v2 preview 7 quality .5 1").action;
@@ -145,6 +153,13 @@ void protocol() {
                          "v2 brush 7 radius 40001",
                          "v2 brush 7 radius 0",
                          "v2 brush 7 layer mix",
+                         "v2 pacing 7 mailbox",
+                         "v2 pacing 7 mailbox 0 1",
+                         "v2 pacing 7 fast 60",
+                         "v2 pacing 7 fifo -1",
+                         "v2 pacing 7 relaxed 60.5",
+                         "v2 pacing 7 immediate 1001",
+                         "v2 pacing 7 fifo 4294967296",
                          "v2 preview 7 matcap green 0 1",
                          "v2 preview 7 matcap silver 0",
                          "v2 preview 7 matcap silver -181 1",
@@ -245,6 +260,11 @@ void queries() {
     assert(format(r).ends_with(" tile=-1,0 preview=outside\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, false};
     assert(format(r).ends_with(" tile=-1,0 preview=empty mask=0 accepted=0 candidates=0\n"));
+    r.data = PacingInfo{1, 0, 90, false, true};
+    assert(format(r).size() <= maxReply);
+    assert(format(r).ends_with(" requested=mailbox active=fifo limit=90 benchmark=0 pending=1\n"));
+    r.data = PacingInfo{0, 4};
+    assert(format(r) == "v2 error invalid_mode\n");
     auto& asset = r.data.emplace<AssetInfo>();
     asset.next = INT64_MAX;
     std::fill_n(asset.guid.data(), 32, 'a');

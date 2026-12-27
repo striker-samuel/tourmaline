@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "editor_app.h"
+#include "editor_presentation.h"
 #include <optional>
 #include <string_view>
 
@@ -371,12 +372,15 @@ void PrintUsage(const char* prog) {
         << "Usage: " << (prog ? prog : "Editor")
         << " --project <dir> [--scene <path.tour|.gltf>] [--out-pak <path.pak>]"
            " [--content-dir <dir>] [--display <n>] [--fullscreen] [--unlit | --matcap] [--strict]"
+           " [--present fifo|mailbox|immediate|relaxed] [--max-fps N]"
            " [--editor-tcp PORT [--editor-tcp-actions]]\n"
         << "  --editor-tcp PORT enables local status on IPv4 loopback (0 for a free port).\n"
         << "  --editor-tcp-actions requires TOURMALINE_EDITOR_TCP_TOKEN (64 lowercase hex "
            "digits).\n"
         << "  --matcap[=clay|silver|terracotta] starts terrain relief inspection (Shift+F2).\n"
         << "  --unlit starts the primary viewport in fast editing mode (F2).\n"
+        << "  --present selects the editor window presentation mode. Immediate may tear.\n"
+        << "  --max-fps limits interactive rendering to 1..1000 FPS. Zero removes the cap.\n"
         << "  --display selects a connected display by number, starting at 1.\n"
         << "  --fullscreen fills that display at its current resolution.\n"
         << "  --project is REQUIRED: the editor never picks a project\n"
@@ -459,6 +463,7 @@ int main(int argc, const char* argv[]) {
     bool fullscreen = false, unlit = false;
     std::optional<tour::TerrainMatCap::Finish> matCap;
     uint32_t display = 0;
+    std::optional<unsigned> present, limit;
     for (int i = 1; i < argc; ++i) {
         const char* a = argv[i];
         // --scene: the GENERIC source-scene open (any .tour or
@@ -511,6 +516,22 @@ int main(int argc, const char* argv[]) {
                 return EXIT_FAILURE;
             }
             unlit = false;
+        } else if (std::strcmp(a, "--present") == 0 || std::strncmp(a, "--present=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const auto mode = editor::presentation::Parse(value);
+            if (present || !mode) {
+                std::cerr << "Provide one --present mode (fifo, mailbox, immediate or relaxed).\n";
+                return EXIT_FAILURE;
+            }
+            present = mode;
+        } else if (std::strcmp(a, "--max-fps") == 0 || std::strncmp(a, "--max-fps=", 10) == 0) {
+            const char* value = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : "");
+            const auto fps = editor::presentation::ParseLimit(value);
+            if (limit || !fps) {
+                std::cerr << "Provide one --max-fps limit in 0..1000.\n";
+                return EXIT_FAILURE;
+            }
+            limit = fps;
         } else if (std::strcmp(a, "--fullscreen") == 0) {
             fullscreen = true;
         } else if (std::strcmp(a, "--display") == 0 || std::strncmp(a, "--display=", 10) == 0) {
@@ -607,6 +628,13 @@ int main(int argc, const char* argv[]) {
     app.ConfigureTcp(std::move(tcp));
     if (unlit || matCap)
         app.StartEditingView(matCap);
+    static_assert(int(smvk::PresentMode::Fifo) == 0 && int(smvk::PresentMode::Mailbox) == 1 &&
+                  int(smvk::PresentMode::Immediate) == 2 &&
+                  int(smvk::PresentMode::FifoRelaxed) == 3);
+    if (present)
+        app.SetPresentMode(smvk::PresentMode(*present));
+    if (limit)
+        app.SetMaxFps(*limit);
     app.SetFullscreen(fullscreen);
     app.SetStartupDisplay(display);
     if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {

@@ -16,6 +16,7 @@ struct Sample {
     const char* action = "idle";
     double acquire{}, present{}, hit{}, dab{}, commit{}, preview{}, save{}, masks{}, heights{};
     double demand{}, streaming{}, ui{}, live{};
+    double fence{}, readback{}, image{};
     double retiredGpu = -1; // Most recently completed flight, not the current CPU frame.
     size_t tiles{}, samples{};
 };
@@ -71,7 +72,8 @@ struct Frame {
                      "[BrushFrame] frame=%llu tool=%s action=%s cpu=%.3f acquire=%.3f present=%.3f "
                      "hit=%.3f dab=%.3f commit=%.3f preview=%.3f save=%.3f masks=%.3f "
                      "heights=%.3f tiles=%zu samples=%zu update=%.3f draw=%.3f demand=%.3f "
-                     "stream=%.3f ui=%.3f live=%.3f retiredGpu=%.3f\n",
+                     "stream=%.3f ui=%.3f live=%.3f retiredGpu=%.3f "
+                     "fence=%.3f readback=%.3f image=%.3f\n",
                      static_cast<unsigned long long>(index),
                      sample.tool,
                      sample.action,
@@ -93,7 +95,10 @@ struct Frame {
                      sample.streaming,
                      sample.ui,
                      sample.live,
-                     sample.retiredGpu);
+                     sample.retiredGpu,
+                     sample.fence,
+                     sample.readback,
+                     sample.image);
         update = {};
         updateMs = 0;
     }

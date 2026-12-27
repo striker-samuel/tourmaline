@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_tcp_protocol.h"
+#include "editor_presentation.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -238,6 +239,15 @@ Request control(Text rest, Text token, bool& authorized) {
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
             return {bad, {}};
+    } else if (cmd == "pacing" && (n == 2 || n == 4)) {
+        a.verb = Verb::Pacing;
+        if (n == 4) {
+            a.present = presentation::Parse(args[2]);
+            const auto fps = presentation::ParseLimit(args[3]);
+            if (!a.present || !fps)
+                return {bad, {}};
+            a.maxFps = *fps;
+        }
     } else if (cmd == "preview") {
         a.verb = Verb::Preview;
         if (n == 2)
@@ -463,6 +473,14 @@ std::string format(const Result& r) {
             line += surface(region->samples[i]);
         }
         return line + "\n";
+    }
+    if (auto* v = std::get_if<PacingInfo>(&r.data)) {
+        if (v->requested >= presentation::names.size() || v->active >= presentation::names.size())
+            return "v2 error invalid_mode\n";
+        return prefix + " requested=" + std::string(presentation::names[v->requested]) +
+               " active=" + std::string(presentation::names[v->active]) +
+               " limit=" + std::to_string(v->limit) + " benchmark=" + std::to_string(v->benchmark) +
+               " pending=" + std::to_string(v->pending) + "\n";
     }
     if (auto* v = std::get_if<PreviewInfo>(&r.data))
         return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +

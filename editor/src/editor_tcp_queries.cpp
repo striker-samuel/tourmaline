@@ -65,6 +65,20 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Pacing) {
+        if (!m_swapchain)
+            return {"not_ready"};
+        if (a.present) {
+            SetPresentMode(smvk::PresentMode(*a.present));
+            SetMaxFps(a.maxFps);
+        }
+        result.data = tcp::PacingInfo{unsigned(GetPresentMode()),
+                                      unsigned(m_swapchain->GetActivePresentMode()),
+                                      GetMaxFps(),
+                                      GetFrameBudget() > 0,
+                                      GetPresentMode() != m_swapchain->GetPresentMode()};
+        return result;
+    }
     if (a.verb == Verb::Preview) {
         // Edit the same session controls as DrawPreviewSettings. The
         // live view applies them at the next renderer boundary. Render

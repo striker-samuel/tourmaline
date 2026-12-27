@@ -318,6 +318,28 @@ void EditorApp::DrawPreviewSettings() {
             m_unlitScale = scale;
     }
     ImGui::TextDisabled("Primary view. F1 restores light.");
+
+    ImGui::SeparatorText("Editor window");
+    ImGui::PushItemWidth(125.f);
+    constexpr const char* modes[] = {"FIFO", "Mailbox", "Immediate", "Relaxed FIFO"};
+    int selected = int(GetPresentMode());
+    if (ImGui::Combo("Presentation", &selected, modes, int(std::size(modes))))
+        SetPresentMode(smvk::PresentMode(selected));
+    ImGui::SetItemTooltip("Mailbox presents the latest frame without tearing.\n"
+                          "Immediate and relaxed FIFO can tear. Changes apply next frame.");
+    if (m_swapchain && m_swapchain->GetActivePresentMode() != GetPresentMode())
+        ImGui::TextDisabled("Active: %s", modes[int(m_swapchain->GetActivePresentMode())]);
+
+    const auto limit = GetMaxFps();
+    const auto label = limit ? std::to_string(limit) : std::string("No cap");
+    if (ImGui::BeginCombo("FPS limit", label.c_str())) {
+        for (const auto fps : {0u, 30u, 60u, 90u, 120u, 144u, 165u, 240u})
+            if (ImGui::Selectable(fps ? std::to_string(fps).c_str() : "No cap", fps == limit))
+                SetMaxFps(fps);
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Limit CPU frame rate while editing. Benchmarks bypass this cap.");
+    ImGui::PopItemWidth();
 }
 
 // Editor world-map top view: world X is right, +Z is down. The base grid

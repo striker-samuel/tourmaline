@@ -195,6 +195,26 @@ def verify(client, token, counts, contacts, args):
         assert client.request(f"v2 marquee {scene} replace {left}") == "v2 error not_selecting"
         assert expect("state") == sculpt
         expect(f"tool {scene} select")
+    if args.check_pacing:
+        pacing = f"pacing {scene}"
+        before = expect("state")
+        previous = expect(pacing, pending=0, benchmark=1)
+        target = expect(f"render {scene}", view="unlit")["target"]
+        try:
+            for requested, limit in (("mailbox", 90), ("immediate", 120), ("relaxed", 60), ("fifo", 0)):
+                update = expect(f"{pacing} {requested} {limit}", requested=requested, limit=limit)
+                # Recreate at the next frame boundary. The driver may fall back to FIFO.
+                settled = expect(pacing, requested=requested, limit=limit, pending=0, benchmark=1)
+                assert settled["active"] in ("fifo", "mailbox", "immediate", "relaxed")
+                info = expect(f"render {scene}", view="unlit", terrain="albedo", target=target)
+                image = expect(f"pixels {scene} .25 .25 .75 .75", view="unlit", terrain="albedo")
+                assert int(image["frame"]) >= int(info["frame"])
+                print("Pacing", requested, limit, "pending", update["pending"], "active",
+                      settled["active"], "pixels", image["mean"], flush=True)
+                assert expect("state") == before
+        finally:
+            expect(f"{pacing} {previous['requested']} {previous['limit']}")
+            assert expect(pacing) == previous
     means = {}
     for mode, layer in (("unlit", "albedo"), ("lods", "lods"), ("matcap", "matcap")):
         expect(f"view {scene} {mode}", view=mode)
@@ -533,6 +553,8 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
+    parser.add_argument("--check-pacing", action="store_true",
+                        help="switch presentation and FPS limits, then restore and verify the viewport")
     parser.add_argument("--check-box", action="store_true",
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",

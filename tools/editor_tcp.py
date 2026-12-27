@@ -54,7 +54,7 @@ def main():
     nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
     counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "asset",
+    for name in (*nodes, "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "preview", "pacing", "asset",
                  "ray", "trace", "terrain", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -84,6 +84,9 @@ def main():
                              help="start and end in normalized viewport UV or map XZ metres")
         elif name in ("undo", "redo"):
             cmd.add_argument("mode", nargs="?", choices=("focus", "tour", "scatter", "channels"))
+        elif name == "pacing":
+            cmd.add_argument("mode", nargs="?", choices=("fifo", "mailbox", "immediate", "relaxed"))
+            cmd.add_argument("limit", nargs="?", type=int, help="interactive FPS cap in 0..1000 (0 disables)")
         elif name == "preview":
             controls = cmd.add_subparsers(dest="mode")
             quality = controls.add_parser("quality")
@@ -101,6 +104,8 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "pacing" and args.mode and (args.limit is None or not 0 <= args.limit <= 1000):
+        parser.error("pacing requires both a mode and FPS limit in 0..1000")
     if args.command == "preview" and args.mode == "matcap":
         if not (-180 <= args.angle <= 180 and .5 <= args.relief <= 4):
             parser.error("MatCap angle must be in [-180,180] and relief in [0.5,4]")
@@ -155,6 +160,8 @@ def main():
                     fields.append(str(args.node))
                 if getattr(args, "mode", None):
                     fields.append(args.mode)
+                    if args.command == "pacing":
+                        fields.append(str(args.limit))
                 if args.command == "brush" and args.value is not None:
                     fields.append(str(args.value))
                     fields.extend(map(str, args.extra))

@@ -2207,8 +2207,11 @@ void EditorApp::DrawFrame() {
     // instead of the old mid-frame discovery. The boundary quiesce
     // below then drains the frames that were submitted under the old
     // swap before the next frame's chain re-ensure.
-    if (m_swapchain->FramebufferResized()) {
+    // Compare requests, not the driver's active fallback. An unavailable
+    // mode must not trigger a rebuild every frame. Coalesce with a resize.
+    if (m_swapchain->FramebufferResized() || GetPresentMode() != m_swapchain->GetPresentMode()) {
         SMVK_PROFILE_SCOPE_COLOR("Editor_SwapchainRecreate", Optick::Color::OrangeRed);
+        m_swapchain->SetPresentMode(GetPresentMode());
         m_swapchain->Recreate();
         m_swapchain->ClearFramebufferResized();
         if (m_worldLayer) {
@@ -2224,7 +2227,13 @@ void EditorApp::DrawFrame() {
             m_swapchain->SetDetailedGpuPassTiming(true);
             m_brushTimers = true;
         }
-        fb = m_swapchain->AcquireFramebuffer();
+        smvk::FrameAcquireTimings timings;
+        fb = m_swapchain->AcquireFramebuffer(brush_trace::current ? &timings : nullptr);
+        if (auto* sample = brush_trace::current) {
+            sample->fence = timings.fenceMs;
+            sample->readback = timings.readbackMs;
+            sample->image = timings.imageMs;
+        }
     }
     {
         if (fb.imageIndex >= 0 && brush_trace::current) {
