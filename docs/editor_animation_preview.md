@@ -39,8 +39,10 @@ can save tag edits. These file changes have no scene undo history.
    condition `speed > 0.1`. Transition order determines priority. Escape
    cancels a pending connection. A node drag is one undo step.
 3. Select `run`. Single-click a registered animation in the library and
-   choose **Bind selected clip**. For a multi-clip file select the take
-   in **Animation clips** first, then return to the **State graph** tab.
+   choose **Bind selected clip...**. Filter takes by name and select a row.
+   The picker numbers rows from 1. Hover for track and cue counts.
+   **Change take...** reopens the bound file directly, even when the library
+   selection has changed. Changing takes preserves speed and loop settings.
    Use **Play once** for one-shots. Enter a speed and press Enter to apply.
 4. Choose **Start preview**, set the live value of `speed` above 0.1, then
    click **Tick**. Each tick evaluates one transition using the engine's

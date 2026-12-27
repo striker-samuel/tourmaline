@@ -3,6 +3,9 @@
 
 #include "editor_animation.h"
 #include "editor_state_machine.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -144,6 +147,53 @@ void previewReload() {
     require(editor::MatchPreviewTake(source, 1, source) < 0, "no stable take name");
 }
 
+void namedTakes() {
+    namespace fs = std::filesystem;
+    const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("tourmaline_takes_" + std::to_string(id));
+    require(fs::create_directory(root), "private animation test project");
+    const auto file = root / "content" / "hero.anim";
+    fs::create_directory(file.parent_path());
+    const std::string guid(32, 'a');
+    const std::string stand = "clip -name \"Stand\" -duration 1 -fps 24;\n";
+    const std::string run =
+        "clip -name \"Run fast\" -duration 2 -fps 30;\ncue 0.5 sound \"step\";\n";
+    std::ofstream(file) << stand << run;
+    std::string error;
+    smvk::cache::AssetDatabase registry;
+    const auto db = root / "registry";
+    fs::create_directory(db);
+    require(registry.Open(db.generic_string(), root.generic_string(), error) &&
+                registry.AdoptFile(file.generic_string(), guid, "anim", error),
+            "register animation");
+    editor::StateMachineGraphEditor graph;
+    graph.New();
+    std::vector<editor::StateMachineGraphEditor::Take> takes;
+    require(graph.ReadTakes(registry, guid, takes, error) && takes.size() == 2 &&
+                takes[1].name == "Run fast" && takes[1].cues == 1 && takes[1].fps == 30,
+            "list registered takes");
+    tour::StateMotion motion{guid, 1, false, 1.25};
+    std::ofstream(file) << run << stand;
+    require(!graph.BindMotion(registry, "idle", &motion, &takes[1]) &&
+                !graph.Document().Motion("idle"),
+            "reject stale picker after DCC export");
+    require(graph.ReadTakes(registry, guid, takes, error) && takes[0].name == "Run fast",
+            "reopen take picker");
+    motion.clip = 0;
+    require(graph.BindMotion(registry, "idle", &motion, &takes[0]) &&
+                graph.Preview(registry, true, false) && graph.PreviewClip() &&
+                graph.PreviewClip()->name == "Run fast" && graph.Timeline().speed == 1.25 &&
+                !graph.Timeline().loop,
+            "preview selected take and playback settings");
+    graph.Undo();
+    require(!graph.Document().Motion("idle") && !graph.Player(), "undo take binding");
+    graph.Redo();
+    require(graph.Document().Motion("idle") && *graph.Document().Motion("idle") == motion,
+            "redo take binding");
+    registry.Close();
+    fs::remove_all(root);
+}
+
 void graphDocument() {
     editor::StateMachineGraphEditor graph;
     graph.New();
@@ -187,6 +237,7 @@ int main() {
         previewReload();
         graphCanvas();
         cueTrack();
+        namedTakes();
         graphDocument();
     } catch (const std::exception& e) {
         ImGui::DestroyContext();

@@ -440,6 +440,9 @@ void protocol() {
     assert(!action("v2 machine 1 connect idle * speed").action);
     assert(!action("v2 machine 1 connect idle run speed ?? 1").action);
     assert(action("v2 machine 1 set start 1").action->verb == Verb::Machine);
+    auto take = action("v2 machine 1 take " + guid + " 1").action;
+    assert(take && take->animation == AnimationOp::Take && take->motionGuid.data() == guid &&
+           take->cursor == 1);
     auto motion = action("v2 machine 1 bind idle " + guid + " 2 once 1.25").action;
     assert(motion && motion->motionGuid.data() == guid && motion->cursor == 2 && !motion->loop &&
            motion->animationValue == 1.25);
@@ -451,6 +454,8 @@ void protocol() {
                          "clip 1 rate 0",
                          "machine 1 set go -inf",
                          "machine 1 set ../go 1",
+                         "machine 1 take ../anim 0",
+                         "machine 1 take aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -1",
                          "machine 1 bind walk ../anim 0 loop 1",
                          "machine 1 bind idle aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0 hold 1",
                          "machine 1 save",
@@ -1010,6 +1015,13 @@ void queries() {
     t.packed.fill(255);
     t.mask.fill(255);
     assert(format(r).size() <= maxReply);
+    auto& take = r.data.emplace<TakeInfo>();
+    take.index = take.count = take.cues = take.tracks = UINT32_MAX;
+    take.duration = take.fps = 1.234567890123456e100;
+    std::fill_n(take.name.data(), 120, '\n');
+    const auto encoded = format(r);
+    assert(encoded.size() <= maxReply && encoded.find(" name=%0A") != std::string::npos &&
+           encoded.ends_with(" truncated=1\n"));
     auto& e = r.data.emplace<EcotopeInfo>();
     std::fill_n(e.name.data(), 100, ' ');
     assert(format(r).size() <= maxReply && format(r).ends_with(" truncated=1\n"));

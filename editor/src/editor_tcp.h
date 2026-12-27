@@ -206,6 +206,7 @@ enum class AnimationOp {
     Tick,
     Stop,
     Set,
+    Take,
     Bind,
     Unbind,
     AddState,
@@ -550,6 +551,12 @@ struct AnimationInfo {
     bool playing{}, loop{}, dirty{}, pose{}, follow{};
     double seconds{}, rate{};
 };
+struct TakeInfo {
+    std::array<char, 128> name{};
+    size_t index{}, count{}, tracks{}, cues{};
+    double duration{}, fps{};
+    bool playable{}, truncated{};
+};
 struct CueInfo {
     std::array<char, 256> tag{};
     bool sound{}, truncated{};
@@ -623,6 +630,7 @@ struct Result {
                  PacingInfo,
                  PixelInfo,
                  AnimationInfo,
+                 TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
                  AssetInfo>

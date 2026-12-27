@@ -188,6 +188,9 @@ bool animationAction(const auto& args, size_t n, Action& a) {
             return op(Op::Undo);
         if (sub == "redo")
             return op(Op::Redo);
+    } else if (sub == "take" && n == 5 && projectGuid(args[3]) && row(args[4])) {
+        std::copy(args[3].begin(), args[3].end(), a.motionGuid.begin());
+        return op(Op::Take);
     } else if (n >= 4) {
         if (args[3] == "*" && (sub == "connect" || sub == "move"))
             a.term[0] = '*';
@@ -1234,6 +1237,19 @@ std::string format(const Result& r) {
                " auto_exposure=" + std::to_string(v->autoExposure) +
                " ao=" + std::to_string(v->ao) + " aa=" + std::to_string(v->aa) +
                " tonemap=" + std::to_string(v->tonemap) + " ev=" + decimal(v->exposureEv) + "\n";
+    }
+    if (auto* t = std::get_if<TakeInfo>(&r.data)) {
+        bool cut = t->truncated;
+        auto line = prefix + " clip=" + std::to_string(t->index) +
+                    " count=" + std::to_string(t->count) + " duration=" + decimal(t->duration) +
+                    " fps=" + decimal(t->fps) + " tracks=" + std::to_string(t->tracks) +
+                    " cues=" + std::to_string(t->cues) +
+                    " playable=" + std::to_string(t->playable) + " name=";
+        const size_t reserved = line.size() + Text(" truncated=1\n").size();
+        if (reserved > maxReply)
+            return "v2 error reply_too_long\n";
+        auto name = field(t->name.data(), maxReply - reserved, cut);
+        return line + name + " truncated=" + std::to_string(cut) + "\n";
     }
     if (auto* c = std::get_if<CueInfo>(&r.data)) {
         bool cut = c->truncated;

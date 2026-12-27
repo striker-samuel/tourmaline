@@ -419,7 +419,7 @@ class EditorClientTests(unittest.TestCase):
                         "machine 1 state run", "machine 1 param speed float", "clip 1 follow 0",
                         "machine 1 connect idle run speed > 1.25", "machine 1 connect * idle reset",
                         "machine 1 move run -12 30", "machine 1 reset", "machine 1 tick", "machine 1 set run 1",
-                        "machine 1 bind jump " + "a" * 32 + " 0 once 1", "workspace 1", "workspace 1 animation", "workspace 1 world",
+                        "machine 1 take " + "a" * 32 + " 1", "machine 1 bind jump " + "a" * 32 + " 0 once 1", "workspace 1", "workspace 1 animation", "workspace 1 world",
                         "workspace 1 graph", "openasset 1 " + "a" * 32):
             self.invoke(command, "v2 " + command)
 

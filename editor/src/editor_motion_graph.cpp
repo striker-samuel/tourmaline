@@ -2,23 +2,48 @@
 // SPDX-License-Identifier: MIT
 #include "editor_asset_inspect.h"
 #include "editor_state_machine.h"
+#include <cstdio>
 #include <filesystem>
 #include <imgui.h>
 
 namespace editor {
 namespace {
-bool resolveMotion(smvk::cache::AssetDatabase& registry,
-                   const tour::StateMotion& motion,
-                   tour::Clip& clip,
-                   std::string& error) {
+StateMachineGraphEditor::Take describe(const tour::Clip& clip) {
+    return {clip.name,
+            clip.duration,
+            ClipTimeline::fps(clip),
+            clip.tracks.size() + clip.blendShapes.size(),
+            clip.cues.size()};
+}
+bool loadMotions(smvk::cache::AssetDatabase& registry,
+                 const tour::StateMotion& motion,
+                 tour::AnimDoc& doc,
+                 std::string& error) {
+    error.clear();
+    if (!motion.Valid()) {
+        error = "Use a registered animation and a playback speed above 0 and at most 100.";
+        return false;
+    }
     std::string path;
-    if (!motion.Valid() || !registry.PathForGuid(motion.guid, path) || path.empty() ||
+    if (!registry.PathForGuid(motion.guid, path) || path.empty() ||
         ClassifyBrowserInspector(path) != BrowserInspectorKind::AnimationClip) {
         error = "The animation clip is missing from the project registry.";
         return false;
     }
-    tour::AnimDoc doc;
     if (!tour::LoadTourAnim(path, doc, error))
+        return false;
+    if (doc.clips.empty()) {
+        error = "This animation file contains no takes.";
+        return false;
+    }
+    return true;
+}
+bool resolveMotion(smvk::cache::AssetDatabase& registry,
+                   const tour::StateMotion& motion,
+                   tour::Clip& clip,
+                   std::string& error) {
+    tour::AnimDoc doc;
+    if (!loadMotions(registry, motion, doc, error))
         return false;
     if (motion.clip >= doc.clips.size() || !(doc.clips[motion.clip].duration > 0) ||
         !std::isfinite(doc.clips[motion.clip].duration)) {
@@ -30,6 +55,20 @@ bool resolveMotion(smvk::cache::AssetDatabase& registry,
 }
 } // namespace
 
+bool StateMachineGraphEditor::ReadTakes(smvk::cache::AssetDatabase& registry,
+                                        const std::string& guid,
+                                        std::vector<Take>& takes,
+                                        std::string& error) {
+    takes.clear();
+    tour::AnimDoc source;
+    if (!loadMotions(registry, tour::StateMotion{guid}, source, error))
+        return false;
+    takes.reserve(source.clips.size());
+    for (const auto& clip : source.clips)
+        takes.push_back(describe(clip));
+    return true;
+}
+
 void StateMachineGraphEditor::StopPreview() {
     m_player.reset();
     m_motionClip.reset();
@@ -39,7 +78,8 @@ void StateMachineGraphEditor::StopPreview() {
 }
 bool StateMachineGraphEditor::BindMotion(smvk::cache::AssetDatabase& registry,
                                          std::string_view state,
-                                         const tour::StateMotion* binding) {
+                                         const tour::StateMotion* binding,
+                                         const Take* expected) {
     if (!m_hasDoc || m_doc.State(state) == UINT32_MAX)
         return false;
     const auto* old = m_doc.Motion(state);
@@ -50,11 +90,15 @@ bool StateMachineGraphEditor::BindMotion(smvk::cache::AssetDatabase& registry,
         }
         return true;
     }
-    if (old && *old == *binding)
-        return true;
     tour::Clip clip;
     if (!resolveMotion(registry, *binding, clip, m_motionError))
         return false;
+    if (expected && describe(clip) != *expected) {
+        m_motionError = "The animation takes changed. Open the picker again.";
+        return false;
+    }
+    if (old && *old == *binding)
+        return true;
     PushUndo();
     m_doc.motions[std::string(state)] = *binding;
     return true;
@@ -128,6 +172,15 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
     if (selected > 0 && size_t(selected) <= m_doc.states.size()) {
         const auto& state = m_doc.states[selected - 1];
         ImGui::SeparatorText("Motion");
+        ImGui::PushID(state.c_str());
+        const auto choose = [&](const std::string& guid, int preferred) {
+            if (!ReadTakes(registry, guid, m_takes, m_motionError))
+                return;
+            m_takeGuid = guid;
+            m_preferredTake = preferred;
+            m_takeFilter.Clear();
+            ImGui::OpenPopup("##takes");
+        };
         const auto* old = m_doc.Motion(state);
         if (old) {
             auto next = *old;
@@ -148,23 +201,78 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
                 apply = true;
             if (apply)
                 BindMotion(registry, state, &next);
+            if (ImGui::Button("Change take..."))
+                choose(next.guid, int(next.clip));
+            ImGui::SameLine();
             if (ImGui::Button("Unbind"))
                 BindMotion(registry, state, nullptr);
         }
         if (ClassifyBrowserInspector(asset) == BrowserInspectorKind::AnimationClip) {
-            ImGui::TextWrapped("Selected %s  /  Clip %d",
-                               std::filesystem::path(asset).filename().string().c_str(),
-                               clip + 1);
-            if (ImGui::Button("Bind selected clip")) {
-                tour::StateMotion motion;
-                motion.clip = uint32_t(clip);
-                if (registry.GuidForPath(asset, motion.guid) && !motion.guid.empty())
-                    BindMotion(registry, state, &motion);
+            ImGui::TextWrapped("Selected %s",
+                               std::filesystem::path(asset).filename().string().c_str());
+            if (ImGui::Button("Bind selected clip...")) {
+                std::string guid;
+                if (registry.GuidForPath(asset, guid) && !guid.empty())
+                    choose(guid, clip);
                 else
                     m_motionError = "Register the selected clip in the project first.";
             }
-        } else
+        } else if (!m_doc.Motion(state))
             ImGui::TextWrapped("Select a clip in the browser to bind it to this state.");
+
+        if (ImGui::BeginPopup("##takes")) {
+            ImGui::Text("Choose a take for %s", state.c_str());
+            if (ImGui::IsWindowAppearing())
+                ImGui::SetKeyboardFocusHere();
+            m_takeFilter.Draw("Filter", 290);
+            if (ImGui::BeginListBox(
+                    "##choices",
+                    {ImGui::GetFontSize() * 32, ImGui::GetTextLineHeightWithSpacing() * 9})) {
+                bool any = false;
+                for (int i = 0; i < int(m_takes.size()); ++i) {
+                    const auto& take = m_takes[size_t(i)];
+                    if (!m_takeFilter.PassFilter(take.name.c_str()))
+                        continue;
+                    any = true;
+                    ImGui::PushID(i);
+                    ImGui::BeginDisabled(!take.playable());
+                    const auto pos = ImGui::GetCursorScreenPos();
+                    const bool pick = ImGui::Selectable("##take", i == m_preferredTake);
+                    if (i == m_preferredTake)
+                        ImGui::SetItemDefaultFocus();
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip(
+                            "%s\n%zu tracks   %zu cues", take.name.c_str(), take.tracks, take.cues);
+                    char row[512];
+                    std::snprintf(row,
+                                  sizeof(row),
+                                  "%d    %.3f s    %.2f fps    %s",
+                                  i + 1,
+                                  take.duration,
+                                  take.fps,
+                                  take.name.empty() ? "Unnamed" : take.name.c_str());
+                    ImGui::GetWindowDrawList()->AddText(
+                        pos, ImGui::GetColorU32(ImGuiCol_Text), row);
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                    if (pick) {
+                        tour::StateMotion motion;
+                        if (const auto* bound = m_doc.Motion(state))
+                            motion = *bound;
+                        motion.guid = m_takeGuid;
+                        motion.clip = uint32_t(i);
+                        BindMotion(registry, state, &motion, &take);
+                        ImGui::CloseCurrentPopup();
+                        break;
+                    }
+                }
+                if (!any)
+                    ImGui::TextDisabled("No matching takes");
+                ImGui::EndListBox();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
     }
     if (!m_motionError.empty())
         ImGui::TextWrapped("%s", m_motionError.c_str());

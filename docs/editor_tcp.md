@@ -112,6 +112,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `machine S move NAME X Y` | Move a state or the wildcard to absolute canvas coordinates. The entire edit is one undo step. |
 | `machine S`, `machine S reset`, `machine S tick`, `machine S stop` | Inspect, enter the initial state, evaluate one step or end preview. An inactive machine reports `active=-`. |
 | `machine S set NAME VALUE` | Set a live input. Use 0 or 1 for booleans and 1 to fire a trigger. |
+| `machine S take GUID INDEX` | Read a registered animation's zero-based take without switching views. Reports total count, percent-encoded name, duration in seconds, playback FPS, motion and morph track count, cue count and playability. Check `truncated` for long names. |
 | `machine S bind STATE GUID INDEX loop/once SPEED`, `machine S unbind STATE` | Edit one state's motion using a registered clip and positive playback speed up to 100. Choose one of the two loop policies. |
 | `machine S undo`, `machine S redo` | Use graph history independently of the scene. Save graph edits in the editor. |
 

@@ -47,9 +47,23 @@ class StateMachineGraphEditor {
     void DrawBody(smvk::cache::AssetDatabase* registry = nullptr,
                   const std::string& asset = {},
                   int clip = 0);
+    struct Take {
+        std::string name;
+        double duration{}, fps{};
+        size_t tracks{}, cues{};
+        bool playable() const {
+            return duration > 0 && std::isfinite(duration);
+        }
+        bool operator==(const Take&) const = default;
+    };
+    static bool ReadTakes(smvk::cache::AssetDatabase& registry,
+                          const std::string& guid,
+                          std::vector<Take>& takes,
+                          std::string& error);
     bool BindMotion(smvk::cache::AssetDatabase& registry,
                     std::string_view state,
-                    const tour::StateMotion* binding);
+                    const tour::StateMotion* binding,
+                    const Take* expected = nullptr);
     bool SetInput(std::string_view parameter, double value);
     bool Preview(smvk::cache::AssetDatabase& registry, bool reset, bool tick);
     const tour::StateMachineInstance* Player() const {
@@ -95,6 +109,11 @@ class StateMachineGraphEditor {
     ClipTimeline m_timeline;
     int m_track = 0;
     std::string m_motionError;
+    // Keep only the menu rows between frames. Binding rechecks the source.
+    std::vector<Take> m_takes;
+    std::string m_takeGuid;
+    ImGuiTextFilter m_takeFilter;
+    int m_preferredTake = 0;
     graphui::CanvasState m_canvas;
     std::string m_path, m_error, m_original;
     std::array<char, 1024> m_pathField{};

@@ -138,6 +138,28 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
             if (!graph.SetInput(a.term.data(), a.animationValue))
                 return {"invalid_input"};
             break;
+        case Op::Take: {
+            std::vector<StateMachineGraphEditor::Take> takes;
+            std::string error;
+            if (!graph.ReadTakes(m_assetDb, a.motionGuid.data(), takes, error))
+                return {"invalid_binding"};
+            if (size_t(a.cursor) >= takes.size())
+                return {"invalid_clip"};
+            const auto& take = takes[size_t(a.cursor)];
+            auto& data = result.data.emplace<tcp::TakeInfo>();
+            data.index = size_t(a.cursor);
+            data.count = takes.size();
+            data.duration = std::isfinite(take.duration) ? take.duration : 0.;
+            data.fps = take.fps;
+            data.tracks = take.tracks;
+            data.cues = take.cues;
+            data.playable = take.playable();
+            data.truncated = take.name.size() >= data.name.size();
+            std::copy_n(take.name.data(),
+                        std::min(data.name.size() - 1, take.name.size()),
+                        data.name.begin());
+            return result;
+        }
         case Op::Bind:
         case Op::Unbind: {
             tour::StateMotion binding{
