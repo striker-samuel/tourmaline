@@ -265,7 +265,7 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "state NAME | param NAME TYPE | connect FROM TO PARAM [OP VALUE] | move STATE X Y | "
                 "transition INDEX | priority INDEX DESTINATION | "
-                "reset | tick | stop | set NAME VALUE | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
+                "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
         elif name == "workspace":

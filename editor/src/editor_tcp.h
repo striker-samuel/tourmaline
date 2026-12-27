@@ -215,6 +215,7 @@ enum class AnimationOp {
     MoveState,
     Transition,
     Priority,
+    RefreshTakes,
     Undo,
     Redo
 };

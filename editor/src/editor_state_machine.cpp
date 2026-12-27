@@ -51,7 +51,7 @@ void StateMachineGraphEditor::PushUndo() {
     StopPreview();
     if (m_undo.size() == 80)
         m_undo.erase(m_undo.begin());
-    m_undo.push_back({m_doc, m_canvas, m_dirty});
+    m_undo.push_back({m_doc, m_canvas, m_takeNames, m_dirty});
     m_redo.clear();
     m_dirty = true;
 }
@@ -60,10 +60,11 @@ void StateMachineGraphEditor::StepHistory(std::vector<Snapshot>& source,
     if (source.empty())
         return;
     StopPreview();
-    destination.push_back({std::move(m_doc), std::move(m_canvas), m_dirty});
+    destination.push_back({std::move(m_doc), std::move(m_canvas), std::move(m_takeNames), m_dirty});
     auto& state = source.back();
     m_doc = std::move(state.doc);
     m_canvas = std::move(state.canvas);
+    m_takeNames = std::move(state.takeNames);
     m_dirty = state.dirty;
     source.pop_back();
     m_canvas.pendingFrom = -1;
@@ -118,6 +119,7 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
         return false;
     }
     graphui::CanvasState canvas;
+    TakeNames takeNames;
     std::istringstream source(text);
     source.imbue(std::locale::classic());
     std::string line;
@@ -125,9 +127,21 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
         std::istringstream fields(line);
         fields.imbue(std::locale::classic());
         std::string marker, key, name;
+        if (!(fields >> marker >> key >> name) || marker != "#")
+            continue;
+        if (key == "editor-take") {
+            std::string guid, take;
+            uint32_t index;
+            const auto* motion = parsed.Motion(name);
+            if (motion && fields >> guid >> index >> std::quoted(take) && !take.empty() &&
+                guid == motion->guid && index == motion->clip &&
+                take.find_first_of("\r\n\0", 0, 3) == std::string::npos)
+                takeNames[name] = std::move(take);
+            continue;
+        }
         float x = 0, y = 0;
-        if (!(fields >> marker >> key >> name >> x >> y) || marker != "#" || key != "editor-pos" ||
-            !std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 100000 || std::abs(y) > 100000)
+        if (key != "editor-pos" || !(fields >> x >> y) || !std::isfinite(x) || !std::isfinite(y) ||
+            std::abs(x) > 100000 || std::abs(y) > 100000)
             continue;
         uint32_t id = parsed.State(name);
         if (id != UINT32_MAX)
@@ -139,6 +153,7 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
         canvas.positions[id] = {x, y};
     }
     m_doc = std::move(parsed);
+    m_takeNames = std::move(takeNames);
     m_canvas = std::move(canvas);
     m_path = file;
     m_original = std::move(text);
@@ -156,6 +171,7 @@ void StateMachineGraphEditor::New(bool discard) {
         return;
     }
     m_doc = StateMachineAsset{};
+    m_takeNames.clear();
     m_doc.states.push_back("idle");
     m_doc.entry = 0;
     m_canvas = graphui::CanvasState{};
@@ -214,6 +230,11 @@ bool StateMachineGraphEditor::Save() {
             name = "*";
         if (!name.empty() && std::isfinite(pos.x) && std::isfinite(pos.y))
             positions << "# editor-pos " << name << " " << pos.x << " " << pos.y << "\n";
+    }
+    for (const auto& [state, name] : m_takeNames) {
+        if (const auto* motion = m_doc.Motion(state))
+            positions << "# editor-take " << state << ' ' << motion->guid << ' ' << motion->clip
+                      << ' ' << std::quoted(name) << '\n';
     }
     text += positions.str();
     StateMachineAsset check;
@@ -388,6 +409,7 @@ void StateMachineGraphEditor::RemoveState(uint32_t index) {
         return;
     PushUndo();
     m_doc.motions.erase(m_doc.states[index]);
+    m_takeNames.erase(m_doc.states[index]);
     m_doc.states.erase(m_doc.states.begin() + index);
     if (m_doc.entry == index)
         m_doc.entry = 0;
@@ -562,6 +584,11 @@ void StateMachineGraphEditor::DrawSelection() {
                 if (!motion.empty()) {
                     motion.key() = name;
                     m_doc.motions.insert(std::move(motion));
+                }
+                auto take = m_takeNames.extract(m_doc.states[index]);
+                if (!take.empty()) {
+                    take.key() = name;
+                    m_takeNames.insert(std::move(take));
                 }
                 m_doc.states[index] = name;
                 m_error.clear();

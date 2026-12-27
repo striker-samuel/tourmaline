@@ -152,6 +152,10 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
                 label.data(), std::min(label.size(), data.label.size() - 1), data.label.begin());
             return result;
         }
+        case Op::RefreshTakes:
+            if (!graph.RefreshTakes(m_assetDb))
+                return {"refresh_failed"};
+            break;
         case Op::Take: {
             std::vector<StateMachineGraphEditor::Take> takes;
             std::string error;

@@ -236,6 +236,37 @@ void namedTakes() {
     require(graph.Open(path, true) && !graph.Dirty(), "reload clean document");
     graph.Undo();
     require(!graph.Dirty() && graph.Document().states.back() == "jump", "reload clears history");
+    tour::StateMotion second{guid, 1, true, .5};
+    require(graph.BindMotion(registry, "jump", &second) && graph.Save() && graph.Open(path),
+            "save and restore both named takes");
+    std::ofstream(file) << stand << run;
+    require(!graph.Preview(registry, true, false) && !graph.PreviewClip(),
+            "old index must not preview a different take");
+    auto rate = motion;
+    rate.speed = 2;
+    require(!graph.BindMotion(registry, "idle", &rate, nullptr, true) && !graph.Dirty(),
+            "speed edit cannot silently accept the new take");
+    require(graph.RefreshTakes(registry) && graph.Dirty() &&
+                graph.Document().Motion("idle")->clip == 1 &&
+                graph.Document().Motion("jump")->clip == 0 &&
+                graph.Preview(registry, true, false) && graph.PreviewClip()->name == "Run fast" &&
+                graph.Timeline().speed == 1.25 && !graph.Timeline().loop,
+            "reordered export keeps named takes, rates and loop policy");
+    graph.Undo();
+    require(!graph.Dirty() && *graph.Document().Motion("idle") == motion &&
+                *graph.Document().Motion("jump") == second && !graph.Player(),
+            "one undo restores both bindings");
+    std::ofstream(file) << run << run << stand;
+    require(!graph.RefreshTakes(registry) && !graph.Dirty() &&
+                *graph.Document().Motion("jump") == second && !graph.Preview(registry, true, false),
+            "ambiguous take fails closed even when old index still matches");
+    std::ofstream(file) << stand;
+    require(!graph.RefreshTakes(registry) && !graph.Dirty(), "missing take rejected");
+    std::ofstream(file) << stand << run;
+    graph.Redo();
+    require(graph.Save() && graph.Open(path) && graph.RefreshTakes(registry) && !graph.Dirty() &&
+                graph.Preview(registry, true, false) && graph.PreviewClip()->name == "Run fast",
+            "reopen repaired indices and refresh without dirtying");
     registry.Close();
     fs::remove_all(root);
 }

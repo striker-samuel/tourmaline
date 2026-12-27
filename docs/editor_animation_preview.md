@@ -77,8 +77,22 @@ motion run 0123456789abcdef0123456789abcdef 0 loop 1.25
 The runtime exposes the selected binding through
 `StateMachineInstance::CurrentMotion()`. The game owns mapping that GUID to
 a deployed clip, starting its animator and choosing any fades. The editor
-changes takes immediately. Reordering takes inside a standalone multi-clip
-file changes the meaning of its index. Recheck those bindings after reordering.
+changes takes immediately.
+
+### After exporting motion again
+
+When you bind a uniquely named take, the editor records the name in a
+graph comment alongside its GUID and index. **Refresh takes** reads each
+tracked file once and stops preview. It updates reordered indices together
+in one undo step, preserving speed and looping. Save the graph before
+cooking so the game gets the new indices. Preview refuses to play a tracked
+take under a different name. If a name disappears, becomes ambiguous or
+has no playable motion, refresh leaves all bindings untouched. Use
+**Change take...** for the affected state, then refresh again.
+
+**Bound by index only** marks unnamed or duplicate takes and older bindings
+without a recorded name. Inspect these after re-export. Choosing a unique
+take in the picker enables tracking, even if the index stays the same.
 
 ## Optional skinned preview
 

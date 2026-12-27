@@ -41,14 +41,26 @@ bool loadMotions(smvk::cache::AssetDatabase& registry,
 bool resolveMotion(smvk::cache::AssetDatabase& registry,
                    const tour::StateMotion& motion,
                    tour::Clip& clip,
-                   std::string& error) {
+                   std::string& error,
+                   std::string_view expectedName,
+                   bool* trackName = nullptr) {
     tour::AnimDoc doc;
     if (!loadMotions(registry, motion, doc, error))
         return false;
+    if (!expectedName.empty() && UniqueTakeIndex(doc, expectedName) != int(motion.clip)) {
+        error = "Take '" + std::string(expectedName) +
+                "' moved or is no longer unique. Refresh takes or choose another take.";
+        return false;
+    }
     if (motion.clip >= doc.clips.size() || !(doc.clips[motion.clip].duration > 0) ||
         !std::isfinite(doc.clips[motion.clip].duration)) {
         error = "The requested clip is missing or has no duration.";
         return false;
+    }
+    if (trackName) {
+        const auto& name = doc.clips[motion.clip].name;
+        *trackName = name.find_first_of("\r\n\0", 0, 3) == std::string::npos &&
+                     UniqueTakeIndex(doc, name) == int(motion.clip);
     }
     clip = std::move(doc.clips[motion.clip]);
     return true;
@@ -73,13 +85,15 @@ void StateMachineGraphEditor::StopPreview() {
     m_player.reset();
     m_motionClip.reset();
     m_motionError.clear();
+    m_refreshStatus.clear();
     m_inputs.clear();
     m_timeline = {};
 }
 bool StateMachineGraphEditor::BindMotion(smvk::cache::AssetDatabase& registry,
                                          std::string_view state,
                                          const tour::StateMotion* binding,
-                                         const Take* expected) {
+                                         const Take* expected,
+                                         bool playbackOnly) {
     if (!m_hasDoc || m_doc.State(state) == UINT32_MAX)
         return false;
     const auto* old = m_doc.Motion(state);
@@ -87,20 +101,79 @@ bool StateMachineGraphEditor::BindMotion(smvk::cache::AssetDatabase& registry,
         if (old) {
             PushUndo();
             m_doc.motions.erase(std::string(state));
+            m_takeNames.erase(std::string(state));
         }
         return true;
     }
     tour::Clip clip;
-    if (!resolveMotion(registry, *binding, clip, m_motionError))
+    const auto prior = m_takeNames.find(state);
+    const std::string_view tracked =
+        prior == m_takeNames.end() ? std::string_view{} : prior->second;
+    bool unique = false;
+    if (!resolveMotion(registry,
+                       *binding,
+                       clip,
+                       m_motionError,
+                       playbackOnly ? tracked : std::string_view{},
+                       &unique))
         return false;
     if (expected && describe(clip) != *expected) {
         m_motionError = "The animation takes changed. Open the picker again.";
         return false;
     }
-    if (old && *old == *binding)
+    if (old && *old == *binding && (unique ? tracked == clip.name : tracked.empty()))
         return true;
+    // The binding may be a reference into the current document.
+    const std::string key(state);
     PushUndo();
-    m_doc.motions[std::string(state)] = *binding;
+    m_doc.motions[key] = *binding;
+    if (unique)
+        m_takeNames[key] = std::move(clip.name);
+    else
+        m_takeNames.erase(key);
+    return true;
+}
+
+bool StateMachineGraphEditor::RefreshTakes(smvk::cache::AssetDatabase& registry) {
+    if (!m_hasDoc)
+        return false;
+    StopPreview();
+    // Parse each source once. Stage all remaps before changing any binding.
+    std::map<std::string, std::vector<std::string_view>, std::less<>> bySource;
+    for (const auto& [state, name] : m_takeNames)
+        bySource[m_doc.Motion(state)->guid].push_back(state);
+    std::vector<std::pair<std::string, uint32_t>> updates;
+    for (const auto& [guid, states] : bySource) {
+        tour::AnimDoc doc;
+        if (!loadMotions(registry, tour::StateMotion{guid}, doc, m_motionError))
+            return false;
+        std::map<std::string_view, int> indices;
+        for (size_t i = 0; i < doc.clips.size(); ++i) {
+            auto [it, unique] = indices.emplace(doc.clips[i].name, int(i));
+            if (!unique)
+                it->second = -1;
+        }
+        for (const auto state : states) {
+            const auto& name = m_takeNames.find(state)->second;
+            const auto match = indices.find(name);
+            if (match == indices.end() || match->second < 0 ||
+                !describe(doc.clips[size_t(match->second)]).playable()) {
+                m_motionError = "Cannot match '" + name + "' for " + std::string(state) +
+                                ". Choose a take for that state. No bindings changed.";
+                return false;
+            }
+            const auto index = uint32_t(match->second);
+            if (m_doc.Motion(state)->clip != index)
+                updates.emplace_back(state, index);
+        }
+    }
+    if (!updates.empty()) {
+        PushUndo();
+        for (const auto& [state, index] : updates)
+            m_doc.motions.at(state).clip = index;
+    }
+    m_refreshStatus = "Updated " + std::to_string(updates.size()) + " of " +
+                      std::to_string(m_takeNames.size()) + " named bindings.";
     return true;
 }
 
@@ -154,7 +227,10 @@ bool StateMachineGraphEditor::Preview(smvk::cache::AssetDatabase& registry, bool
         m_track = 0;
         if (const auto* motion = m_player->CurrentMotion()) {
             tour::Clip clip;
-            if (resolveMotion(registry, *motion, clip, m_motionError)) {
+            const auto take = m_takeNames.find(m_player->CurrentName());
+            const std::string_view name =
+                take == m_takeNames.end() ? std::string_view{} : take->second;
+            if (resolveMotion(registry, *motion, clip, m_motionError, name)) {
                 m_motionClip.emplace(std::move(clip));
                 m_timeline.loop = motion->loop;
                 m_timeline.speed = motion->speed;
@@ -190,6 +266,10 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
                 "%s  /  Clip %u",
                 path.empty() ? "Missing" : std::filesystem::path(path).filename().string().c_str(),
                 next.clip + 1);
+            if (const auto take = m_takeNames.find(state); take != m_takeNames.end())
+                ImGui::TextWrapped("Take   %s", take->second.c_str());
+            else
+                ImGui::TextDisabled("Bound by index only");
             bool once = !next.loop;
             bool apply = ImGui::Checkbox("Play once", &once);
             next.loop = !once;
@@ -200,7 +280,7 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
                     "Speed", &next.speed, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue))
                 apply = true;
             if (apply)
-                BindMotion(registry, state, &next);
+                BindMotion(registry, state, &next, nullptr, true);
             if (ImGui::Button("Change take..."))
                 choose(next.guid, int(next.clip));
             ImGui::SameLine();
@@ -273,6 +353,15 @@ void StateMachineGraphEditor::DrawPreview(smvk::cache::AssetDatabase& registry,
             ImGui::EndPopup();
         }
         ImGui::PopID();
+    }
+    if (!m_takeNames.empty()) {
+        if (ImGui::Button("Refresh takes"))
+            RefreshTakes(registry);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Match named takes after re-export. Stops preview. Undo as one edit.");
+        if (!m_refreshStatus.empty())
+            ImGui::TextWrapped("%s", m_refreshStatus.c_str());
     }
     if (!m_motionError.empty())
         ImGui::TextWrapped("%s", m_motionError.c_str());

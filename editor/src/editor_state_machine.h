@@ -8,6 +8,7 @@
 #include <array>
 #include <artifact_cache/assetdb.h>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -66,7 +67,9 @@ class StateMachineGraphEditor {
     bool BindMotion(smvk::cache::AssetDatabase& registry,
                     std::string_view state,
                     const tour::StateMotion* binding,
-                    const Take* expected = nullptr);
+                    const Take* expected = nullptr,
+                    bool playbackOnly = false);
+    bool RefreshTakes(smvk::cache::AssetDatabase& registry);
     bool SetInput(std::string_view parameter, double value);
     bool Preview(smvk::cache::AssetDatabase& registry, bool reset, bool tick);
     const tour::StateMachineInstance* Player() const {
@@ -92,9 +95,14 @@ class StateMachineGraphEditor {
     }
 
   private:
+    // Only takes with a unique source name can be tracked across exports.
+    // Keep this editor annotation separate from the runtime index binding.
+    using TakeNames = std::map<std::string, std::string, std::less<>>;
+    TakeNames m_takeNames;
     struct Snapshot {
         tour::StateMachineAsset doc;
         graphui::CanvasState canvas;
+        TakeNames takeNames;
         bool dirty;
     };
     void PushUndo();
@@ -113,7 +121,7 @@ class StateMachineGraphEditor {
     std::optional<tour::Clip> m_motionClip;
     ClipTimeline m_timeline;
     int m_track = 0;
-    std::string m_motionError;
+    std::string m_motionError, m_refreshStatus;
     // Keep only the menu rows between frames. Binding rechecks the source.
     std::vector<Take> m_takes;
     std::string m_takeGuid;

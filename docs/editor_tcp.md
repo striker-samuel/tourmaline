@@ -114,6 +114,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 | `machine S set NAME VALUE` | Set a live input. Use 0 or 1 for booleans and 1 to fire a trigger. |
 | `machine S transition INDEX` | Select a transition and read its percent-encoded label in evaluation order. The index is zero-based. The visible priority number starts at 1. |
 | `machine S priority INDEX DESTINATION` | Move a transition to a zero-based position in one undo step. Other transitions retain their relative order. The response includes the new index and label. |
+| `machine S refresh` | Stop preview and match uniquely named graph takes after a source re-export. Index repairs are one undo step. Missing, ambiguous or unplayable matches return `refresh_failed` and leave all bindings unchanged. |
 | `machine S take GUID INDEX` | Read a registered animation's zero-based take without switching views. Reports total count, percent-encoded name, duration in seconds, playback FPS, motion and morph track count, cue count and playability. Check `truncated` for long names. |
 | `machine S bind STATE GUID INDEX loop/once SPEED`, `machine S unbind STATE` | Edit one state's motion using a registered clip and positive playback speed up to 100. Choose one of the two loop policies. |
 | `machine S undo`, `machine S redo` | Use graph history independently of the scene. Save graph edits in the editor. |

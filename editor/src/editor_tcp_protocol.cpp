@@ -184,6 +184,8 @@ bool animationAction(const auto& args, size_t n, Action& a) {
             return op(Op::Tick);
         if (sub == "stop")
             return op(Op::Stop);
+        if (sub == "refresh")
+            return op(Op::RefreshTakes);
         if (sub == "undo")
             return op(Op::Undo);
         if (sub == "redo")

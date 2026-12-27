@@ -4,28 +4,30 @@
 #include <Engine/Asset/touranim.h>
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace editor {
-// Standalone files have no per-take IDs. Carry a preview across a DCC
-// export only when the name identifies one take on both sides.
-inline int MatchPreviewTake(const tour::AnimDoc& before, int index, const tour::AnimDoc& after) {
-    if (size_t(index) >= before.clips.size())
-        return -1;
-    const auto& name = before.clips[size_t(index)].name;
+inline int UniqueTakeIndex(const tour::AnimDoc& doc, std::string_view name) {
     if (name.empty())
         return -1;
-    const auto same = [&](const auto& clip) { return clip.name == name; };
-    if (std::count_if(before.clips.begin(), before.clips.end(), same) != 1)
-        return -1;
     int match = -1;
-    for (size_t i = 0; i < after.clips.size(); ++i) {
-        if (!same(after.clips[i]))
+    for (size_t i = 0; i < doc.clips.size(); ++i) {
+        if (doc.clips[i].name != name)
             continue;
         if (match >= 0)
             return -1;
         match = int(i);
     }
     return match;
+}
+
+// Standalone files have no per-take IDs. Carry a preview across a DCC
+// export only when the name identifies one take on both sides.
+inline int MatchPreviewTake(const tour::AnimDoc& before, int index, const tour::AnimDoc& after) {
+    if (size_t(index) >= before.clips.size())
+        return -1;
+    const auto& name = before.clips[size_t(index)].name;
+    return UniqueTakeIndex(before, name) == index ? UniqueTakeIndex(after, name) : -1;
 }
 
 // Preview owns a clock only. The DCC owns every key and tangent.

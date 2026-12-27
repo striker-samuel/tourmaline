@@ -440,6 +440,8 @@ void protocol() {
     assert(!action("v2 machine 1 connect idle * speed").action);
     assert(!action("v2 machine 1 connect idle run speed ?? 1").action);
     assert(action("v2 machine 1 set start 1").action->verb == Verb::Machine);
+    auto refresh = action("v2 machine 1 refresh").action;
+    assert(refresh && refresh->animation == AnimationOp::RefreshTakes);
     auto move = action("v2 machine 1 priority 3 0").action;
     assert(move && move->animation == AnimationOp::Priority && move->cursor == 3 &&
            !move->priority);
@@ -459,6 +461,7 @@ void protocol() {
                          "machine 1 set go -inf",
                          "machine 1 set ../go 1",
                          "machine 1 transition -1",
+                         "machine 1 refresh file",
                          "machine 1 priority -1 0",
                          "machine 1 priority 0 -1",
                          "machine 1 priority 0 4294967295",
