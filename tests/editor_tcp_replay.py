@@ -848,6 +848,38 @@ def verify(client, token, counts, contacts, args):
             expect(f"undo {scene} tour")
             check(transform(), original)
         print("TRS and scoped history OK", flush=True)
+    if args.check_group:
+        first, second = args.check_group
+        expect(f"tool {scene} select")
+        expect(f"clear {scene}")
+        assert client.request(f"v2 resize {scene} 2") == "v2 error no_selection"
+        expect(f"select {scene} {first}")
+        selected = expect(f"toggle {scene} {second}", selected_nodes=2, primary=second)
+        cursor = int(selected["tour_undo"])
+
+        def poses():
+            return [expect(f"transform {scene} {node}") for node in args.check_group]
+
+        before = poses()
+        parents = [expect(f"node {scene} {node}")["parent"] for node in args.check_group]
+        for verb, values in (("offset", "0 0 0"), ("spin", "0 2 0 360"), ("resize", "1")):
+            expect(f"{verb} {scene} {values}", tour_undo=cursor)
+            assert poses() == before
+        for verb, values in (("offset", "2 3 -1"), ("spin", "0 2 0 18"), ("resize", ".5")):
+            expect(f"{verb} {scene} {values}", tour_undo=cursor+1, selected_nodes=2, primary=second)
+            after = poses()
+            for i, parent in enumerate(parents):
+                # When a parent is selected, the child's local pose must stay fixed.
+                inherited = parent == str(args.check_group[1-i])
+                assert (after[i] == before[i]) == inherited, (verb, before, after)
+            expect(f"undo {scene} tour", tour_undo=cursor)
+            assert poses() == before
+            expect(f"redo {scene} tour", tour_undo=cursor+1)
+            assert poses() == after
+            expect(f"undo {scene} tour", tour_undo=cursor)
+            assert poses() == before
+        expect(f"clear {scene}")
+        print("Selection gestures, identity edits and exact undo/redo OK", flush=True)
     if args.asset:
         row = registry(args.asset)
         assert row, "asset not registered"
@@ -963,6 +995,8 @@ if __name__ == "__main__":
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
                         help="expect natural foliage covering most of the central viewport")
+    parser.add_argument("--check-group", type=int, nargs=2, metavar=("A", "B"),
+                        help="exercise two movable siblings or a parent and direct child")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,

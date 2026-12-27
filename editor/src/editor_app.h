@@ -97,6 +97,7 @@
 #include <imgui.h> // menu-bar gem mark + inspector pages
 
 #include "editor_commands.h"
+#include "editor_gizmo_transform.h"
 #include <Engine/Particles/source_graph.h>
 #include <Engine/Placement/placement_terrain.h>
 
@@ -626,7 +627,8 @@ class EditorApp : public tour::App {
     // tests in that viewport's dims/viewProj. Shift = snapping (translate
     // snaps to the grid cell, rotate to m_snapRotateDeg, scale to
     // m_snapScaleStep).
-    bool GizmoHandleInput();     // returns true while dragging
+    bool GizmoHandleInput(); // returns true while dragging
+    bool GizmoHandlePointer(float mx, float my, bool shiftHeld);
     bool TransposeHandleInput(); // optional classic three-handle action line
 
     // ---- viewports + editor cameras (editor_render.cpp) ----
@@ -956,7 +958,7 @@ class EditorApp : public tour::App {
     // Append an ordered scene change to the shared journal (the editor is the
     // session owner; providers hold independent cursors). Maps a command verb
     // to a SceneChangeKind and, for transforms, emits old/new world bounds.
-    void RecordSceneChange(const EditCmd& c);
+    void RecordSceneChange(const EditCmd& c, bool undo = false);
     // Global environment (sun/sky) edits: an unbounded change, no source id.
     void RecordEnvironmentChange();
     // Collapse the history to the current state: for every collapsible
@@ -3352,42 +3354,20 @@ class EditorApp : public tour::App {
     bool m_gizmoDragging = false;
     int m_gizmoAxis = -1; // 0/1/2 = X/Y/Z axes; 3/4/5 = YZ/XZ/XY planes
                           // (translate/scale two-axis handles); 6 =
-                          // rotate arcball (free rotation inside the sphere)
+                          // rotate arcball, 7 = free move or uniform scale
     glm::vec3 m_dragGrabPoint{0.0f};
     glm::vec3 m_dragNodeOrigin{0.0f};
-    // Pivot (Q quick menu, GizmoPivot::BoundsCenter): the drag-start
-    // pivot in the NODE's local frame + whether it differs from the node
-    // origin (rotate/scale compensate the translate about it; zero +
-    // false = no compensation, the node-origin behavior).
-    glm::vec3 m_dragPivotL{0.0f};
-    bool m_dragHasPivot = false;
-    // MULTI-SELECT drag snapshots (every selected node except the
-    // primary — Maya-style multi-transform): the same WORLD transform
-    // applies to each (translate delta, rotation delta or uniform
-    // scale ratio), converted per node into its parent frame with its
-    // own pivot compensation. Per-axis scale stays single-select.
-    struct GizmoMultiSnap {
-        uint32_t node = 0;
-        glm::mat4 baseMat{1.0f};
-        glm::vec3 t{0.0f};
-        glm::vec3 r{0.0f};
-        glm::vec3 s{1.0f};
-        glm::mat4 parentWorld{1.0f}; // the node's parent world matrix
-        glm::vec3 pivotP{0.0f};      // the drag pivot in the parent frame
-    };
-    std::vector<GizmoMultiSnap> m_dragMulti;
-    bool m_dragMultiLogged = false; // the per-axis unsupported note fires once
-    void ApplyMultiDragTranslate();
-    void ApplyMultiDragRotate();
-    void ApplyMultiDragScaleUniform(float ratio);
-    glm::mat4 m_dragBaseMat{1.0f}; // baseline local matrix (undo)
-    glm::vec3 m_dragBaseT{0.0f};
-    glm::vec3 m_dragBaseR{0.0f};
-    glm::vec3 m_dragBaseS{1.0f};
-    glm::vec3 m_dragCurT{0.0f}; // live triple during the drag
-    glm::vec3 m_dragCurR{0.0f};
-    glm::vec3 m_dragCurS{1.0f};
+    std::vector<gizmo::Snapshot> m_dragRoots;
+    glm::mat3 m_dragParent{1.f};
+    glm::quat m_dragParentRotation{1.f, 0.f, 0.f, 0.f};
+    glm::vec3 m_dragBaseT{}, m_dragBaseR{};
+    bool BeginTransformSelection(glm::vec3 pivot, bool primaryOnly);
+    bool PreviewTransformSelection(GizmoMode mode, glm::vec3 value, glm::quat rotation);
+    void FinishTransformSelection(GizmoMode mode);
+    void CancelTransformSelection();
     glm::vec3 m_dragPlaneN{0.0f, 1.0f, 0.0f};
+    glm::vec2 m_dragCursor{}; // last processed viewport sample, including button release
+    bool m_dragSnap = false;
     float m_dragLastX = 0.0f;
     float m_dragLastY = 0.0f;                     // arcball previous mouse (viewport-local)
     glm::quat m_dragArcQ{1.0f, 0.0f, 0.0f, 0.0f}; // arcball accumulator

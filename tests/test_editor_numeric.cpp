@@ -8,6 +8,7 @@
 // standalone test target must spell it before the include chain.
 #define GLM_ENABLE_EXPERIMENTAL
 #include "editor_gizmo_rotation.h"
+#include "editor_gizmo_transform.h"
 #include "editor_isolate_visibility.h"
 #include "editor_numeric.h"
 #include "editor_transform_trs.h"
@@ -136,5 +137,45 @@ int main() {
     Check(!isolated.begin(hidden, parents, {}), "empty selection does not isolate");
     Check(hidden[2] == 1, "empty selection preserves original visibility");
     Check(!isolated.begin(hidden, parents, {999}), "invalid selection does not isolate");
+    {
+        using namespace editor::gizmo;
+        const auto parent = [](uint32_t i) { return i == 0 ? -1 : int((i - 1) / 2); };
+        const std::vector<uint32_t> group = {7, 3, 5, 1, 21};
+        Check(Roots(group, 32, parent) == std::vector<uint32_t>({5, 1}),
+              "nested selection keeps roots in selection order");
+        std::vector<uint32_t> all;
+        for (uint32_t i = 32; i-- > 0;)
+            all.push_back(i);
+        Check(Roots(all, 32, parent) == std::vector<uint32_t>({0}),
+              "large selection moves descendants once even with parent selected last");
+        Check(UniformScale(0, 0, .3f) == 1 && UniformScale(96, 0, 0) == 2 &&
+                  UniformScale(0, 96, 0) == .5f && UniformScale(-800, 0, 0) == .05f &&
+                  UniformScale(800, 0, 0) == 50,
+              "scale cube has a neutral center and bounded two-way motion");
+        Snapshot snap;
+        snap.before = Compose({3, 2, -1}, {0, 0, 90}, {2, 3, 1});
+        snap.pivot = {1, 2, -1};
+        snap.parentLinear = glm::mat3(Compose({}, {0, 0, 90}, {2, 4, 1}));
+        snap.inverseParent = glm::inverse(snap.parentLinear);
+        snap.parentRotation = Orientation({0, 0, 90});
+        const auto relative = [&](glm::mat4 m) {
+            return snap.parentLinear * (glm::vec3(m[3]) - snap.pivot);
+        };
+        const auto moved = snap.moved({1, 3, 5});
+        Check(glm::mat3(moved) == glm::mat3(snap.before) &&
+                  glm::distance(relative(moved), glm::vec3(1, 7, 5)) < 1e-4f,
+              "move preserves basis under scaled and rotated parent");
+        Check(glm::distance(relative(snap.rotated(Orientation({0, 0, 90}))), glm::vec3(-4, 0, 0)) <
+                  1e-4f,
+              "turn around a world pivot respects nonuniform parent scale");
+        Check(glm::distance(relative(snap.scaled(glm::vec3(2))), glm::vec3(0, 8, 0)) < 1e-4f &&
+                  glm::distance(relative(snap.scaled({2, 1, 1})), glm::vec3(0, 4, 0)) < 1e-4f,
+              "uniform and local-axis handle offsets use the right frame");
+        snap.before[0] = glm::vec4(0);
+        snap.before[1] *= -1.f;
+        Check(glm::mat3(snap.moved({2, -1, 1})) == glm::mat3(snap.before) &&
+                  Finite(snap.scaled({1, 1, 2})),
+              "zero and mirrored local axes survive moves");
+    }
     return failures ? 1 : 0;
 }

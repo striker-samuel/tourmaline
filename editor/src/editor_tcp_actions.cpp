@@ -190,6 +190,34 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
                        a.verb == Verb::AddMarquee);
         break;
     }
+    case Verb::Offset:
+    case Verb::Spin:
+    case Verb::Resize: {
+        if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
+            return {"not_selecting"};
+        if (m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
+            return {"no_selection"};
+        const auto& p = a.points;
+        auto mode = GizmoMode::Translate;
+        glm::vec3 value(p[0], p[1], p[2]);
+        glm::quat rotation(1.f, 0.f, 0.f, 0.f);
+        if (a.verb == Verb::Spin) {
+            mode = GizmoMode::Rotate;
+            const auto axis = glm::normalize(glm::dvec3(value));
+            rotation = glm::angleAxis(glm::radians(std::remainder(p[3], 360.f)), glm::vec3(axis));
+        } else if (a.verb == Verb::Resize) {
+            mode = GizmoMode::Scale;
+            value = glm::vec3(p[0]);
+        }
+        if (!BeginTransformSelection(GizmoPivotPoint(), false))
+            return {"invalid_transform"};
+        if (!PreviewTransformSelection(mode, value, rotation)) {
+            CancelTransformSelection();
+            return {"invalid_transform"};
+        }
+        FinishTransformSelection(mode);
+        break;
+    }
     case Verb::Clear:
         ClearSelection();
         m_revealNode = UINT32_MAX;

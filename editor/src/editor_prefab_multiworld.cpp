@@ -400,6 +400,11 @@ void EditorApp::ClosePrefabWorld() {
 bool EditorApp::ParentHasTransformOverride(uint32_t node) const {
     for (size_t i = 0; i < m_historyCursor && i < m_history.size(); ++i) {
         const EditCmd& c = m_history[i];
+        if (c.verb == EditVerb::TransformGesture &&
+            std::any_of(c.transforms.begin(),
+                        c.transforms.end(),
+                        [node](const TransformChange& item) { return item.node == node; }))
+            return true;
         if (c.node != node)
             continue;
         if (c.verb == EditVerb::Translate || c.verb == EditVerb::Rotate ||

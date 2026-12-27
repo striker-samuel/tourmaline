@@ -166,6 +166,18 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "translate" ? Verb::Translate
                  : cmd == "rotate"  ? Verb::Rotate
                                     : Verb::Scale;
+    } else if (cmd == "offset") {
+        if (!coords(2, 3))
+            return {bad, {}};
+        a.verb = Verb::Offset;
+    } else if (cmd == "spin") {
+        if (!coords(2, 4) || (a.points[0] == 0 && a.points[1] == 0 && a.points[2] == 0))
+            return {bad, {}};
+        a.verb = Verb::Spin;
+    } else if (cmd == "resize") {
+        if (!coords(2, 1) || a.points[0] < .05f || a.points[0] > 50.f)
+            return {bad, {}};
+        a.verb = Verb::Resize;
     } else if (n == 2 && cmd == "clear") {
         a.verb = Verb::Clear;
     } else if ((cmd == "undo" || cmd == "redo") && (n == 2 || n == 3)) {

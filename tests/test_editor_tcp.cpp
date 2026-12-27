@@ -155,6 +155,9 @@ void protocol() {
     assert(action("v2 transform 1 4").action->node == 4);
     assert(action("v2 rotate 1 4 -90 0 90").action->points[2] == 90);
     assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
+    assert(action("v2 offset 1 -2 0 1").action->verb == Verb::Offset);
+    assert(action("v2 spin 1 0 2 0 45").action->verb == Verb::Spin);
+    assert(action("v2 resize 1 1.5").action->verb == Verb::Resize);
     assert(action("v2 scale 1 4 2 2 2").action->verb == Verb::Scale);
     assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
     const auto point = action("v2 project 42 -415 980.5 -8801").action;
@@ -327,6 +330,11 @@ void protocol() {
                          "v2 paint 2 dab 0 1 2 3",
                          "v2 stroke 1 line .4 .2",
                          "v2 paint 2 nothing 0 1 2 3",
+                         "v2 offset 1 -1 0",
+                         "v2 spin 1 0 0 0 90",
+                         "v2 spin 1 0 1 0 inf",
+                         "v2 resize 1 0",
+                         "v2 resize 1 51",
                          "v2 translate 1 4 0 0 inf",
                          "v2 scale 1 4 1 2 3 4",
                          "v2 rotate 1 1e4 0 0 2"})

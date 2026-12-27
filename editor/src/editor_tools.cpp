@@ -88,13 +88,14 @@ void EditorApp::CancelGesture() {
     m_brushPath.count = 0;
     EndBrush(tour::brush::StrokeEnd::Cancel);
     if (m_world) {
-        if (m_gizmoDragging) {
-            WriteLocalTRS(m_selected, m_dragBaseT, m_dragBaseR, m_dragBaseS);
-            for (const auto& snap : m_dragMulti)
-                WriteLocalTRS(snap.node, snap.t, snap.r, snap.s);
+        if (m_gizmoDragging)
+            CancelTransformSelection();
+        if (m_transposeDrag == 2 && m_transposeOwner == m_selected) {
+            auto& scene = m_world->m_hierarchy;
+            scene.localTransform[m_selected] = m_transposeBaseMat;
+            tour::markAsChanged(scene, int(m_selected));
+            tour::recalculateGlobalTransforms(scene);
         }
-        if (m_transposeDrag == 2 && m_transposeOwner == m_selected)
-            WriteLocalTRS(m_selected, m_transposeBaseT, m_transposeBaseR, m_transposeBaseS);
     }
     if (m_transposeDrag) {
         m_transposeA = m_transposeStartA;
@@ -103,7 +104,7 @@ void EditorApp::CancelGesture() {
     m_gizmoDragging = m_vpBoxDragging = m_volumeBrushDragging = m_brushPressed = false;
     m_volumeBrushStage = m_transposeDrag = 0;
     m_gizmoAxis = m_transposeHandle = m_dragVp = -1;
-    m_dragMulti.clear();
+    m_dragRoots.clear();
 }
 
 void EditorApp::ActivateTool(Tool tool) {

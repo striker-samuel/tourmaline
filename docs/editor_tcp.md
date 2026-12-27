@@ -311,6 +311,9 @@ stays the same.
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
+| `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
+| `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
+| `resize S FACTOR` | Scale uniformly around the current gizmo pivot by a factor from 0.05 to 50. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
 | `project S X Y Z` | Project a world point through the primary viewport camera. Returns its clip status and, when inside, normalized pointer coordinates and reversed depth. |
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
@@ -338,6 +341,32 @@ without retained geometry uses its bounds. The samples do not test texture
 alpha, procedural GPU vegetation or the final depth buffer. Thin objects
 can fall between rays. Use `region` for orientation and individual rays for
 precise targeting.
+
+### Move a selection
+
+Use Select in object mode. These authenticated actions share the viewport
+gizmo's transform code and return `state`. Select the primary object last.
+The editor's current pivot setting chooses the primary origin or the
+selection bounds center. A selected child inherits its selected ancestor's
+motion exactly once. Its local transform stays unchanged. Rotation under
+nonuniformly scaled parents uses a local rotation and a world-space orbit
+of each origin, preserving the local scales.
+
+```text
+v2 select S 56
+v2 toggle S 58
+v2 offset S 2 0 -1
+v2 spin S 0 1 0 15
+v2 resize S 0.75
+v2 undo S tour
+```
+
+Substitute the live scene generation and two movable node IDs. This undo
+reverts the scale for both objects. Each changed gesture adds one history
+item. Neutral actions leave history alone. Save expands a gesture into
+ordinary per-node transform records, including any pivot translation.
+Use `--check-group A B` in the replay with siblings or a parent and direct
+child to verify local poses through undo and redo.
 
 ### Find a world point on screen
 
