@@ -268,6 +268,20 @@ struct PlacementSource {
     EcotopeTable table;
 };
 
+// Decode into disjoint slots of an unpublished source. Joining here also
+// keeps every borrowed palette, path and output alive on a read failure.
+// Height PNGs have 16 times the pixels per tile, so limit their scratch.
+template <class Load> void loadGrid(unsigned width, unsigned limit, const Load& load) {
+    const unsigned count = width * width;
+    const auto parts = tour::parallel::partCount(std::min(count, limit));
+    tour::parallel::runParts(parts, [&](size_t part) {
+        for (size_t i = part; i < count; i += parts)
+            load(unsigned(i), unsigned(i % width), unsigned(i / width));
+    });
+}
+constexpr unsigned heightReaders = 4;
+constexpr unsigned maskReaders = 8;
+
 void loadTiles(const fs::path& directory,
                smvk::terrain::TerrainHField& field,
                std::vector<std::vector<uint8_t>>& masks,
@@ -312,11 +326,13 @@ void loadTiles(const fs::path& directory,
         return data;
     };
     field.tiles.resize(n * n);
-    for (unsigned i = 0; i < n * n; ++i)
-        field.tiles[i] = read(t::HTileName(i % n, i / n), hSide, true);
+    loadGrid(n, heightReaders, [&](unsigned i, unsigned x, unsigned z) {
+        field.tiles[i] = read(t::HTileName(x, z), hSide, true);
+    });
     masks.resize(blocks * blocks);
-    for (unsigned i = 0; i < blocks * blocks; ++i)
-        masks[i] = read(t::STileName(i % blocks, i / blocks), side, false, i);
+    loadGrid(blocks, maskReaders, [&](unsigned i, unsigned x, unsigned z) {
+        masks[i] = read(t::STileName(x, z), side, false, i);
+    });
 }
 
 } // namespace
@@ -408,16 +424,14 @@ void Document::load(const fs::path& directory) {
     if (blocks > 48 || n > 8 || !std::isfinite(meta.baseY + meta.range))
         throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
     heights.resize(size_t(heightWidth) * heightWidth);
-    for (int z = 0; z < n; ++z)
-        for (int x = 0; x < n; ++x) {
-            const auto pixels = decode(root / (smvk::terrain::HTileName(x, z) + ".png"), hSide);
-            for (int j = 0; j < hSide; ++j)
-                for (int i = 0; i < hSide; ++i) {
-                    const auto p = pixels[j * hSide + i];
-                    heights[(z * hSide + j) * heightWidth + x * hSide + i] =
-                        uint16_t(p.r * 256 + p.g);
-                }
-        }
+    loadGrid(n, heightReaders, [&](unsigned, unsigned x, unsigned z) {
+        const auto pixels = decode(root / (smvk::terrain::HTileName(x, z) + ".png"), hSide);
+        for (int j = 0; j < hSide; ++j)
+            for (int i = 0; i < hSide; ++i) {
+                const auto p = pixels[j * hSide + i];
+                heights[(z * hSide + j) * heightWidth + x * hSide + i] = uint16_t(p.r * 256 + p.g);
+            }
+    });
     tiles.resize(blocks * blocks);
     savedEcotopeBytes = EcotopeTable::Read(root);
     const auto& data = savedEcotopeBytes;
@@ -431,10 +445,11 @@ void Document::load(const fs::path& directory) {
             live.paint = std::move(t);
         });
     savedTable = ecotopes;
-    for (int i = 0; i < blocks * blocks; ++i) {
+    const auto layout = maskLayout(meta.resolution);
+    loadGrid(blocks, maskReaders, [&](unsigned i, unsigned, unsigned) {
         tiles[i].live.pixels = decode(mask(i), side, &tiles[i].fingerprint);
-        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes, maskLayout(meta.resolution));
-    }
+        tiles[i].savedStamp = tiles[i].live.stamp(ecotopes, layout);
+    });
 }
 
 void Document::save() {

@@ -1253,6 +1253,57 @@ void firstMeadowDab(const fs::path& dir) {
     check(publish() == 1 && masks == painted, "redo first meadow dab");
 }
 
+void tileLoading(const fs::path& dir) {
+    namespace t = smvk::terrain;
+    fs::create_directory(dir);
+    std::ofstream(dir / "terrain.meta")
+        << "baseY=0\nrange=65535\nworldSize=1024\noriginX=0\noriginZ=0\nhTileSize=512\n"
+           "hRes=1024\ngBlock=512\npacking=rg16\n";
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto write = [&](const std::string& name, int side, Pixel value) {
+            const std::vector<Pixel> tile(size_t(side) * side, value);
+            check(stbi_write_png((dir / (name + ".png")).string().c_str(),
+                                 side,
+                                 side,
+                                 4,
+                                 tile.data(),
+                                 side * 4) != 0,
+                  "write tile");
+        };
+        write(t::HTileName(i % 2, i / 2), 1024, {1, i, 0, 255});
+        write(t::STileName(i % 2, i / 2), 256, {0, i, 0, 255});
+    }
+    t::TerrainHField terrain;
+    std::vector<std::vector<uint8_t>> masks;
+    LoadTerrainSource(dir, terrain, masks);
+    Document doc;
+    doc.load(dir);
+    check(terrain.valid() && masks.size() == 4 && !doc.dirtyCount(), "load two terrain grids");
+    for (unsigned i = 0; i < 4; ++i) {
+        const glm::vec2 p(256 + 512 * (i % 2), 256 + 512 * (i / 2));
+        check(doc.elevation(p) == 256 + i && doc.sample(p).g == i &&
+                  terrain.meta.ReadHeight(terrain.tiles[i].data(), 0) == 256 + i,
+              "height tiles and mask slots preserve row order");
+    }
+    std::vector<std::vector<uint8_t>> packed(4);
+    std::vector<MaskRevision> revisions;
+    std::vector<uint32_t> changed;
+    check(doc.publish(packed, doc.resolution, revisions, changed) == 4 && masks == packed,
+          "map and scene agree on every packed tile");
+    std::ofstream(dir / "m_01_01.png", std::ios::binary) << "broken";
+    auto rejects = [](auto load) {
+        try {
+            load();
+        } catch (const std::runtime_error& ex) {
+            return std::string_view(ex.what()).find("m_01_01.png") != std::string_view::npos;
+        }
+        return false;
+    };
+    check(rejects([&] { Document{}.load(dir); }) &&
+              rejects([&] { LoadTerrainSource(dir, terrain, masks); }),
+          "both tile loaders surface a failed worker's file name");
+}
+
 void indexedPaint(const fs::path& dir) {
     fs::create_directory(dir);
     fixture(dir);
@@ -1865,6 +1916,7 @@ int main(int argc, char** argv) {
         interruptedSave(dir / "batch");
         test(dir);
         firstMeadowDab(dir / "first_meadow");
+        tileLoading(dir / "grid");
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");
         patchHistory(dir / "patches");
