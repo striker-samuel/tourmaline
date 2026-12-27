@@ -12,10 +12,12 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <stdexcept>
+#include <thread>
 
 namespace editor::ecotope {
 namespace fs = std::filesystem;
@@ -84,6 +86,29 @@ std::vector<Pixel> decode(const fs::path& path, int size, uint64_t* hash = nullp
 
 glm::vec4 weights(Pixel p) {
     return glm::vec4(p) / 255.f;
+}
+
+// Short, synchronous CPU work. Keep the editor thread on one partition
+// and join before any renderer, history or preview consumer can run.
+// Limit fan-out even on workstations with many logical processors.
+constexpr size_t maxParts = 8;
+size_t partCount(size_t requested) {
+    static const size_t available =
+        std::clamp<size_t>(std::thread::hardware_concurrency(), 1, maxParts);
+    return std::min(requested, available);
+}
+
+template <class Run> void runParts(size_t count, const Run& run) {
+    if (count <= 1) {
+        run(0);
+        return;
+    }
+    std::array<std::future<void>, maxParts - 1> workers;
+    for (size_t i = 1; i < count; ++i)
+        workers[i - 1] = std::async([&, i] { run(i); });
+    run(0);
+    for (size_t i = 1; i < count; ++i)
+        workers[i - 1].get();
 }
 
 struct PlacementSource {
@@ -486,37 +511,59 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         const auto stamp = tile.stamp(ecotopes);
         if (revisions[i] == stamp && !masks[i].empty())
             continue;
-        const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
-        std::span<const uint8_t> pixels(rgba, tile.pixels.size() * sizeof(Pixel));
-        // The renderer reads the same collection object during placement
-        // harvest. All jobs join before this pre-frame publication point.
-        if (placement) {
-            auto& c = *placement->collections;
-            auto& dst = c.tiles[i];
-            const auto& plan = *placement->plan;
-            const auto rows = terraincook::ContributingRows(pixels, tile.paint, ecotopes);
-            if (dst.rows != rows) {
-                auto oldAssets = std::move(dst.assets);
-                plan.Rebuild(c, uint32_t(i), rows);
-                placement->membershipChanged |= oldAssets != dst.assets;
-            }
-            if (plan.mixtures.active) {
-                std::vector<uint32_t> previous;
-                previous.swap(dst.stands);
-                plan.mixtures.Bake(dst, tile.paint);
-                if (previous != dst.stands)
-                    placement->changedStands.push_back(uint32_t(i));
-            }
-        }
-        std::vector<uint8_t> resolved;
-        if (!tile.paint.empty()) {
-            resolved.assign(pixels.begin(), pixels.end());
-            ecotopes.Apply(resolved, tile.paint);
-            pixels = resolved;
-        }
-        masks[i] = terraincook::CookMasks(pixels, side, profile);
-        revisions[i] = stamp;
         changed.push_back(uint32_t(i));
+    }
+    if (changed.empty())
+        return 0;
+    // Each job owns a disjoint set of tiles. Only the editor thread
+    // appends IDs to shared change lists, in stable tile order.
+    struct Effects {
+        bool membership{}, stands{};
+    };
+    std::vector<Effects> effects(changed.size());
+    const auto parts = partCount(changed.size());
+    runParts(parts, [&](size_t part) {
+        for (size_t index = part; index < changed.size(); index += parts) {
+            const auto i = changed[index];
+            const auto& tile = tiles[i].live;
+            const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
+            std::span<const uint8_t> pixels(rgba, tile.pixels.size() * sizeof(Pixel));
+            // The renderer reads the same collection object during placement
+            // harvest. All jobs join before this pre-frame publication point.
+            if (placement) {
+                auto& c = *placement->collections;
+                auto& dst = c.tiles[i];
+                const auto& plan = *placement->plan;
+                const auto rows = terraincook::ContributingRows(pixels, tile.paint, ecotopes);
+                if (dst.rows != rows) {
+                    auto oldAssets = std::move(dst.assets);
+                    plan.Rebuild(c, uint32_t(i), rows);
+                    effects[index].membership = oldAssets != dst.assets;
+                }
+                if (plan.mixtures.active) {
+                    std::vector<uint32_t> previous;
+                    previous.swap(dst.stands);
+                    plan.mixtures.Bake(dst, tile.paint);
+                    effects[index].stands = previous != dst.stands;
+                }
+            }
+            std::vector<uint8_t> resolved;
+            if (!tile.paint.empty()) {
+                resolved.assign(pixels.begin(), pixels.end());
+                ecotopes.Apply(resolved, tile.paint);
+                pixels = resolved;
+            }
+            masks[i] = terraincook::CookMasks(pixels, side, profile);
+        }
+    });
+    for (size_t k = 0; k < changed.size(); ++k) {
+        const auto i = changed[k];
+        revisions[i] = tiles[i].live.stamp(ecotopes);
+        if (placement) {
+            placement->membershipChanged |= effects[k].membership;
+            if (effects[k].stands)
+                placement->changedStands.push_back(i);
+        }
     }
     return changed.size();
 }
@@ -622,7 +669,6 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
         Pixel value;
         EcotopeMix paint;
     };
-    std::vector<Change> smooth;
     // One snapshot per gesture, but a fresh version for every dab. A fast
     // drag may touch the same tile in many successive rendered frames.
     const uint64_t revision = ++serial;
@@ -648,111 +694,139 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     t.live.used |= 1u << paint.index[k];
         }
     };
-    for (int z = lo.y; z <= hi.y; ++z)
-        for (int x = lo.x; x <= hi.x; ++x) {
-            const auto& live = tiles[tile(x, z)].live;
-            const auto pixel = live.pixels[index(x, z)];
-            const auto paint = live.mix(index(x, z));
-            auto result = paint;
-            if (pixel.a < 128 && c.coverage == 0)
-                continue;
-            const auto p = origin() + (glm::vec2(x, z) + 0.5f) * pitch();
-            const float distance = glm::distance(p, center) / radius;
-            if (distance >= 1.f)
-                continue;
-            float mask = 1;
-            if (b.filterHeight || b.tip.depth > 0) {
-                const float y = sampleHeight(p);
-                if (b.filterHeight && (y < b.low || y > b.high))
+    // A project callback can have editor-thread affinity. Restrict
+    // parallel evaluation to built-in blend/set or neighborhood reads.
+    // Paged terrain can mutate its resident cache on a height query.
+    const bool independent =
+        (!surface || !surface->pages) &&
+        (b.mode != Mode::Paint ||
+         ((c.ecotope == 0 || c.ecotopeOp == "blend") && (c.density == 0 || c.densityOp == "set") &&
+          (c.coverage == 0 || c.coverageOp == "set")));
+    const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
+    const auto parts = independent ? partCount(std::max(1, width * rows / 8192)) : 1;
+    std::array<std::vector<Change>, maxParts> changes;
+    const bool buffered = parts > 1 || b.mode == Mode::Smooth;
+    runParts(parts, [&](size_t part) {
+        const int first = lo.y + int(rows * part / parts);
+        const int end = lo.y + int(rows * (part + 1) / parts);
+        auto& output = changes[part];
+        if (buffered)
+            output.reserve(size_t(end - first) * width);
+        for (int z = first; z < end; ++z)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const auto& live = tiles[tile(x, z)].live;
+                const auto pixel = live.pixels[index(x, z)];
+                const auto paint = live.mix(index(x, z));
+                auto result = paint;
+                if (pixel.a < 128 && c.coverage == 0)
                     continue;
-                mask = sampler.depthMask(y - datum);
-            }
-            const auto local = (p - center) / radius;
-            const float radial = b.hardness >= 1 ? 0.f : (distance - b.hardness) / (1 - b.hardness);
-            const float amount = glm::clamp(
-                b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y), 0.f, 1.f);
-            if (amount <= 0)
-                continue;
-            if (b.filterSlope && b.slope < 90) {
-                const float dx =
-                    sampleHeight(p + glm::vec2(h, 0)) - sampleHeight(p - glm::vec2(h, 0));
-                const float dz =
-                    sampleHeight(p + glm::vec2(0, h)) - sampleHeight(p - glm::vec2(0, h));
-                if (dx * dx + dz * dz > rise * rise)
+                const auto p = origin() + (glm::vec2(x, z) + 0.5f) * pitch();
+                const float distance = glm::distance(p, center) / radius;
+                if (distance >= 1.f)
                     continue;
-            }
-            glm::vec4 target = weights(pixel);
-            if (b.mode == Mode::Paint) {
-                // Saturate before applying flow. An invalid custom result
-                // leaves that lane untouched, including under mixed presets.
-                auto apply = [](tour::brush::ScalarOperation op, float old, float value) {
-                    const float result = op(old, value);
-                    return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
-                };
-                if (c.density > 0)
-                    target.g = apply(program.density, target.g, c.densityTarget);
-                if (c.coverage > 0)
-                    target.a = apply(program.coverage, target.a, c.coverageTarget);
-            }
-            EcotopeTable::Weights goal;
-            if (b.mode == Mode::Restore) {
-                const auto& original = tiles[tile(x, z)].original;
-                if (original.pixels.empty())
-                    continue;
-                target = weights(original.pixels[index(x, z)]);
-                goal.Add(original.mix(index(x, z)), 1.f);
-            } else if (b.mode == Mode::Smooth) {
-                target = {};
-                int n = 0;
-                float coverage = 0;
-                for (int j = -1; j <= 1; ++j)
-                    for (int i = -1; i <= 1; ++i) {
-                        const int u = std::clamp(x + i, 0, last), v = std::clamp(z + j, 0, last);
-                        const auto& neighbor = tiles[tile(u, v)].live;
-                        const auto t = neighbor.pixels[index(u, v)];
-                        coverage += t.a / 255.f;
-                        if (t.a >= 128) {
-                            goal.Add(neighbor.mix(index(u, v)), 1.f);
-                            target += weights(t);
-                            ++n;
-                        }
-                    }
-                target = n ? target / float(n) : weights(pixel);
-                target.a = coverage / 9.f;
-                if (n)
-                    for (auto& weight : goal.w)
-                        weight /= n;
-            } else if (c.ecotope > 0) {
-                goal = program.destination(paint, ecotopes.rows.size());
-            }
-            const auto strength = glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;
-            auto mix = glm::mix(weights(pixel), target, strength);
-            Pixel out = pixel;
-            auto byte = [](float v) { return uint8_t(std::lround(255 * glm::clamp(v, 0.f, 1.f))); };
-            if (pixel.a >= 128) {
-                if (strength.r > 0) {
-                    for (auto& weight : goal.w)
-                        weight *= strength.r;
-                    goal.Add(paint, 1 - strength.r);
-                    result = goal.Pack();
-                    const float sum = std::max(1.f, mix.r + mix.b);
-                    out.r = byte(mix.r / sum);
-                    out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
+                float mask = 1;
+                if (b.filterHeight || b.tip.depth > 0) {
+                    const float y = sampleHeight(p);
+                    if (b.filterHeight && (y < b.low || y > b.high))
+                        continue;
+                    mask = sampler.depthMask(y - datum);
                 }
-                if (strength.g > 0)
-                    out.g = byte(mix.g);
+                const auto local = (p - center) / radius;
+                const float radial =
+                    b.hardness >= 1 ? 0.f : (distance - b.hardness) / (1 - b.hardness);
+                const float amount = glm::clamp(
+                    b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y),
+                    0.f,
+                    1.f);
+                if (amount <= 0)
+                    continue;
+                if (b.filterSlope && b.slope < 90) {
+                    const float dx =
+                        sampleHeight(p + glm::vec2(h, 0)) - sampleHeight(p - glm::vec2(h, 0));
+                    const float dz =
+                        sampleHeight(p + glm::vec2(0, h)) - sampleHeight(p - glm::vec2(0, h));
+                    if (dx * dx + dz * dz > rise * rise)
+                        continue;
+                }
+                glm::vec4 target = weights(pixel);
+                if (b.mode == Mode::Paint) {
+                    // Saturate before applying flow. An invalid custom result
+                    // leaves that lane untouched, including under mixed presets.
+                    auto apply = [](tour::brush::ScalarOperation op, float old, float value) {
+                        const float result = op(old, value);
+                        return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
+                    };
+                    if (c.density > 0)
+                        target.g = apply(program.density, target.g, c.densityTarget);
+                    if (c.coverage > 0)
+                        target.a = apply(program.coverage, target.a, c.coverageTarget);
+                }
+                EcotopeTable::Weights goal;
+                if (b.mode == Mode::Restore) {
+                    const auto& original = tiles[tile(x, z)].original;
+                    if (original.pixels.empty())
+                        continue;
+                    target = weights(original.pixels[index(x, z)]);
+                    goal.Add(original.mix(index(x, z)), 1.f);
+                } else if (b.mode == Mode::Smooth) {
+                    target = {};
+                    int n = 0;
+                    float coverage = 0;
+                    for (int j = -1; j <= 1; ++j)
+                        for (int i = -1; i <= 1; ++i) {
+                            const int u = std::clamp(x + i, 0, last),
+                                      v = std::clamp(z + j, 0, last);
+                            const auto& neighbor = tiles[tile(u, v)].live;
+                            const auto t = neighbor.pixels[index(u, v)];
+                            coverage += t.a / 255.f;
+                            if (t.a >= 128) {
+                                goal.Add(neighbor.mix(index(u, v)), 1.f);
+                                target += weights(t);
+                                ++n;
+                            }
+                        }
+                    target = n ? target / float(n) : weights(pixel);
+                    target.a = coverage / 9.f;
+                    if (n)
+                        for (auto& weight : goal.w)
+                            weight /= n;
+                } else if (c.ecotope > 0) {
+                    goal = program.destination(paint, ecotopes.rows.size());
+                }
+                const auto strength =
+                    glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;
+                auto mix = glm::mix(weights(pixel), target, strength);
+                Pixel out = pixel;
+                auto byte = [](float v) {
+                    return uint8_t(std::lround(255 * glm::clamp(v, 0.f, 1.f)));
+                };
+                if (pixel.a >= 128) {
+                    if (strength.r > 0) {
+                        for (auto& weight : goal.w)
+                            weight *= strength.r;
+                        goal.Add(paint, 1 - strength.r);
+                        result = goal.Pack();
+                        const float sum = std::max(1.f, mix.r + mix.b);
+                        out.r = byte(mix.r / sum);
+                        out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
+                    }
+                    if (strength.g > 0)
+                        out.g = byte(mix.g);
+                }
+                if (strength.a > 0)
+                    out.a = byte(mix.a);
+                if (out != pixel || paint != result) {
+                    if (buffered)
+                        output.push_back({x, z, out, result});
+                    else
+                        put(x, z, out, result);
+                }
             }
-            if (strength.a > 0)
-                out.a = byte(mix.a);
-            if (out != pixel || paint != result) {
-                if (b.mode == Mode::Smooth)
-                    smooth.push_back({x, z, out, result});
-                else
-                    put(x, z, out, result);
-            }
-        }
-    // Read every neighbourhood before writing, including adjacent tiles.
-    for (const auto& c : smooth)
-        put(c.x, c.z, c.value, c.paint);
+    });
+    // Preserve row order, including for smooth across tile seams. Undo
+    // snapshots and changes to the live document belong to the caller.
+    for (size_t i = 0; i < parts; ++i)
+        for (const auto& change : changes[i])
+            put(change.x, change.z, change.value, change.paint);
 }
 } // namespace editor::ecotope

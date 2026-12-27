@@ -153,6 +153,20 @@ A new provider does not become editable just by registering it. A new
 interaction type can use its own `tour::brush::Interactions<T>` and compiled
 callbacks without adding alternatives to every other brush.
 
+## Wide world-channel strokes
+
+A single dab reads the same pre-dab image across tile boundaries. Large
+built-in operations split the work into row bands with up to eight
+participants, including the editor thread. The editor applies the changes
+in row order before starting the next dab. Smoothing always buffers its
+writes. Small paint dabs, project operations and reads from paged terrain
+stay on the editor thread.
+
+The editor packs dirty preview tiles independently, then publishes tile
+IDs and placement changes in order before rendering. Undo and cancel use
+the same publication path. The brush trace separates dab evaluation and
+mask publication from rendering.
+
 ## Reproduce an isolated diagnostic
 
 Build the Editor with Ninja. Use a disposable project copy, a private

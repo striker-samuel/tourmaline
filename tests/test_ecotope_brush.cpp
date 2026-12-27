@@ -8,9 +8,11 @@
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/world_map_canvas.h>
 #include <Engine/WorldPartition/EcotopeCollections.h>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <thread>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
@@ -198,6 +200,91 @@ void panelGesture(const fs::path& dir) {
     ImGui::End();
     ImGui::Render();
     ImGui::DestroyContext();
+}
+
+void wideBrush(const fs::path& dir) {
+    // Force a serial reference through a project operation with the same
+    // math as Blend. Project callbacks must stay on the calling thread.
+    using namespace tour::worldchannels;
+    static const auto owner = std::this_thread::get_id();
+    static std::atomic<bool> wrongThread{false};
+    check(editor::brush::PaletteMasks().Register(
+              "test.serial",
+              "Serial reference",
+              [](const EcotopeMix&, EcotopeTable::Weights&) noexcept {
+                  if (std::this_thread::get_id() != owner)
+                      wrongThread = true;
+              }),
+          "register serial palette");
+    struct State {
+        Document doc;
+        std::vector<std::vector<uint8_t>> masks{4};
+        std::vector<uint64_t> revisions;
+        std::vector<uint32_t> changed;
+        size_t publish() {
+            return doc.publish(masks, doc.resolution, revisions, changed);
+        }
+    } wide, reference;
+    for (auto* s : {&wide, &reference}) {
+        auto& d = s->doc;
+        d.load(dir);
+        d.ecotopes.rows = {{"Base", 0, 0}, {"Heath", 255, 0}, {"Wetland", 0, 255}};
+        d.ecotopes.foundation = {0, 1, 2};
+        d.resolution.overrides[size_t(Surface::Ecotope)] = Resolution::Half;
+        d.resolution.overrides[size_t(Surface::Density)] = Resolution::Quarter;
+        check(s->publish() == 4, "initial wide brush masks");
+    }
+    const auto original = wide.masks;
+    Brush brush;
+    brush.radius = 208;
+    brush.flow = .61f;
+    brush.spacing = .18f;
+    brush.tip.profile = tour::brush::Profile::Bell;
+    brush.channels.first = 1;
+    brush.channels.second = 2;
+    brush.channels.blend = .35f;
+    brush.channels.density = .7f;
+    brush.channels.densityTarget = .9f;
+    brush.channels.coverage = .6f;
+    brush.channels.coverageTarget = .6f;
+    auto compare = [&] {
+        wide.publish();
+        reference.publish();
+        check(!wrongThread && wide.masks == reference.masks && wide.changed == reference.changed &&
+                  std::is_sorted(wide.changed.begin(), wide.changed.end()),
+              "serial and wide brush publication match");
+        for (int z = -256; z < 256; ++z)
+            for (int x = -256; x < 256; ++x) {
+                const glm::vec2 p(x + .5f, z + .5f);
+                check(wide.doc.painted(p) == reference.doc.painted(p) &&
+                          wide.doc.sample(p) == reference.doc.sample(p),
+                      "serial and wide raw ecotope and pixel samples match");
+            }
+    };
+    for (const auto p : {glm::vec2(-52, -43), glm::vec2(65, 36)}) {
+        brush.channels.ecotopeOp = "blend";
+        wide.doc.stroke(p, brush);
+        brush.channels.ecotopeOp = "test.serial";
+        reference.doc.stroke(p, brush);
+        compare();
+    }
+    const auto painted = wide.masks;
+    check(painted != original && wide.changed.size() == 4, "wide stroke crosses all seams");
+    wide.doc.finish();
+    reference.doc.finish();
+    wide.doc.undo();
+    reference.doc.undo();
+    compare();
+    check(wide.masks == original, "wide undo exact");
+    wide.doc.redo();
+    reference.doc.redo();
+    compare();
+    brush.mode = Mode::Smooth;
+    wide.doc.stroke({0, 0}, brush);
+    wide.publish();
+    wide.doc.cancel();
+    wide.publish();
+    check(wide.masks == painted && wide.doc.dirtyCount() == 4, "wide smooth cancel exact");
 }
 
 void indexedPaint(const fs::path& dir) {
@@ -657,6 +744,7 @@ int main(int argc, char** argv) {
         indexedPaint(dir / "palette");
         fs::create_directory(dir / "panel");
         fixture(dir / "panel");
+        wideBrush(dir / "panel");
         panelGesture(dir / "panel");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
