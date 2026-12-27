@@ -397,6 +397,16 @@ void TestParticleSourceTopologyRegressions() {
           "pt.source.reject-filter-cycle");
     Check(graph.Connect(filterA, filterA, "points") == 0, "pt.source.reject-filter-self-link");
 
+    auto clipped = graph;
+    Check(clipped.Connect(filterB, 2) != 0, "pt.source.empty-filter-connected");
+    clipped.attrs[filterA].minY = 100;
+    const auto sparse = Evaluate(clipped, provider);
+    Check(sparse.ok && sparse.emitters.size() == first.emitters.size(),
+          "pt.source.empty-filter-does-not-remove-other-streams");
+    const auto none = Evaluate(clipped, [](const auto&, int, auto&, auto&) { return true; });
+    Check(none.ok && none.emitters.empty() && none.meshEmitters.empty(),
+          "pt.source.empty-filter-chain-safe");
+
     auto missingAttr = graph;
     missingAttr.attrs.erase(custom);
     Check(!Evaluate(missingAttr, provider).ok, "pt.source.reject-missing-attributes");

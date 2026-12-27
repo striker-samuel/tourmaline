@@ -162,13 +162,16 @@ inline Result Evaluate(const Graph& graph, const SourceProvider& provider, uint3
             if (!provider(node.type, attr.selector, values[id], result.error))
                 return result;
         } else if (node.type == kHeightFilter) {
+            // A filter can eliminate every candidate. A connected empty
+            // stream must still exist for downstream filters and sinks.
+            auto& filtered = values[id];
             bool input = false;
             for (const auto& [lid, link] : graph.topology.links)
                 if (link.to == id) {
                     input = true;
                     for (const auto& p : values.at(link.from))
                         if (p.position.y >= attr.minY && p.position.y <= attr.maxY)
-                            values[id].push_back(p);
+                            filtered.push_back(p);
                 }
             if (!input) {
                 result.error = "height filter has no input";
