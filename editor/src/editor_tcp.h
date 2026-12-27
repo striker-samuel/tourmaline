@@ -43,6 +43,8 @@ enum class Verb {
     Scale,
     Ray,
     Trace,
+    Terrain,
+    Ecotope,
     Region,
     Pixels,
     Asset,
@@ -95,6 +97,19 @@ struct RayInfo {
     Triple point{};
     float distance = 0;
 };
+struct TerrainInfo {
+    float height, spacing;
+    Triple normal;
+    std::array<uint8_t, 4> mask, packed, index, weight;
+    uint32_t rows;
+    bool document;
+};
+struct EcotopeInfo {
+    uint32_t index, rows;
+    uint8_t heath, wetland;
+    std::array<char, 101> name{};
+    bool truncated;
+};
 struct RegionInfo {
     View view;
     std::array<Hit, 9> samples{};
@@ -131,7 +146,15 @@ struct Result {
     size_t selected = 0, undo = 0, redo = 0;
     size_t heights = 0, stamps = 0, masks = 0;
     bool tourDirty = false;
-    std::variant<std::monostate, TransformInfo, RayInfo, RegionInfo, ViewInfo, PixelInfo, AssetInfo>
+    std::variant<std::monostate,
+                 TransformInfo,
+                 RayInfo,
+                 TerrainInfo,
+                 EcotopeInfo,
+                 RegionInfo,
+                 ViewInfo,
+                 PixelInfo,
+                 AssetInfo>
         data{};
 };
 

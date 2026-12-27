@@ -51,15 +51,18 @@ def main():
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
     nodes = ("select", "toggle", "range", "transform", "translate", "rotate", "scale")
-    counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "region": 4, "pixels": 4}
+    counts = {"translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6,
+              "terrain": 2, "region": 4, "pixels": 4}
     for name in (*nodes, "clear", "tool", "stroke", "paint", "undo", "redo", "view", "asset",
-                 "ray", "trace", "region", "pixels"):
+                 "ray", "trace", "terrain", "ecotope", "region", "pixels"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name in nodes:
             cmd.add_argument("node", type=int)
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
+        elif name == "ecotope":
+            cmd.add_argument("index", type=int)
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
@@ -89,6 +92,8 @@ def main():
                     fields.append(str(args.node))
                 if getattr(args, "mode", None):
                     fields.append(args.mode)
+                if args.command == "ecotope":
+                    fields.append(str(args.index))
                 if args.command == "asset":
                     if not re.fullmatch(r"[!-~]{1,64}", args.term):
                         parser.error("use a single ASCII search token")

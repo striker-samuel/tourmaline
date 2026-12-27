@@ -139,6 +139,10 @@ Request control(Text rest, Text token, bool& authorized) {
             a.points[2] = a.points[0];
             a.points[3] = a.points[1];
         }
+    } else if (cmd == "terrain" && coords(2, 2)) {
+        a.verb = Verb::Terrain;
+    } else if (cmd == "ecotope" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0) {
+        a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
         a.verb = Verb::Ray;
     } else if (cmd == "trace" && coords(2, 6)) {
@@ -257,6 +261,30 @@ std::string format(const Result& r) {
     if (auto* t = std::get_if<TransformInfo>(&r.data))
         return prefix + " node=" + std::to_string(t->node) + " t=" + vec(t->translation) +
                " r=" + vec(t->rotation) + " s=" + vec(t->scale) + "\n";
+    if (auto* t = std::get_if<TerrainInfo>(&r.data)) {
+        auto line = prefix + " height=" + decimal(t->height) + " normal=" + vec(t->normal) +
+                    " spacing=" + decimal(t->spacing) +
+                    " source=" + (t->document ? "document" : "packed") + " rgba=";
+        for (size_t i = 0; i < t->mask.size(); ++i)
+            line += (i ? "," : "") + std::to_string(t->mask[i]);
+        line += " packed=";
+        for (size_t i = 0; i < t->packed.size(); ++i)
+            line += (i ? "," : "") + std::to_string(t->packed[i]);
+        line += " rows=" + std::to_string(t->rows) + " mix=";
+        if (!t->weight[0])
+            line += "none";
+        for (size_t i = 0; i < t->weight.size() && t->weight[i]; ++i)
+            line +=
+                (i ? "," : "") + std::to_string(t->index[i]) + ":" + std::to_string(t->weight[i]);
+        return line + "\n";
+    }
+    if (auto* e = std::get_if<EcotopeInfo>(&r.data)) {
+        bool cut = e->truncated;
+        auto name = field(e->name.data(), 100, cut);
+        return prefix + " index=" + std::to_string(e->index) + " rows=" + std::to_string(e->rows) +
+               " heath=" + std::to_string(e->heath) + " wetland=" + std::to_string(e->wetland) +
+               " name=" + name + " truncated=" + std::to_string(cut) + "\n";
+    }
     if (auto* ray = std::get_if<RayInfo>(&r.data))
         return prefix + " hit=" + surface(ray->hit) +
                (ray->hit.surface == Surface::Miss

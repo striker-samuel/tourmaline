@@ -5,6 +5,7 @@
 #include "editor_transform_trs.h"
 #include <Engine/Renderer/Renderer.h>
 #include <Engine/Renderer/mesh.h>
+#include <Engine/Rendergraph/terrain_blocks.h>
 #include <algorithm>
 #include <cmath>
 
@@ -63,6 +64,54 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope) {
+        const auto& source = m_world->terrainSource;
+        if (!m_landscape.loaded() || !source.hasTerrain)
+            return {"no_terrain"};
+        // Never open a document as a side effect of a query. With Channels
+        // open, use the eyedropper's full-resolution data even before publish.
+        const auto* doc = m_ecotopes.bound(m_landscape.directory);
+        const auto& rows = (doc ? doc->ecotopes : source.ecotopes).rows;
+        if (a.verb == Verb::Ecotope) {
+            if (uint64_t(a.cursor) >= rows.size())
+                return {"invalid_ecotope"};
+            const auto& row = rows[size_t(a.cursor)];
+            auto& e = result.data.emplace<tcp::EcotopeInfo>();
+            e.index = uint32_t(a.cursor);
+            e.rows = uint32_t(rows.size());
+            e.heath = row.heath;
+            e.wetland = row.wetland;
+            e.truncated = copyLabel(e.name, row.Name());
+            return result;
+        }
+        const auto& f = source.hfield;
+        const auto& m = f.meta;
+        const float x = p[0], z = p[1];
+        if (x < m.originX || x > m.originX + m.worldSize || z < m.originZ ||
+            z > m.originZ + m.worldSize)
+            return {"outside_map"};
+        auto& t = result.data.emplace<tcp::TerrainInfo>();
+        t.height = smvk::terrain::SampleHeight(f, x, z);
+        t.normal = xyz(smvk::terrain::SampleNormal(f, x, z));
+        t.spacing = m.hTileSize / float(m.hRes);
+        t.rows = uint32_t(rows.size());
+        t.document = doc != nullptr;
+        const auto blocks = uint32_t(std::lround(double(m.worldSize) / m.gBlock));
+        if (!blocks || source.masks.size() != size_t(blocks) * blocks)
+            return {"no_masks"};
+        const smvk::terrain::MaskSet masks{
+            &source.masks, blocks, smvk::terrain::kMaskTileRes, source.maskPages};
+        const auto packed = smvk::terrain::SampleMaskBytes(masks, m, m.worldSize, x, z);
+        const auto mask = doc ? doc->sample({x, z}) : packed;
+        const auto mix = doc ? doc->painted({x, z})
+                             : source.ecotopePaint.Sample((x - m.originX) / m.worldSize,
+                                                          (z - m.originZ) / m.worldSize);
+        t.mask = {mask.r, mask.g, mask.b, mask.a};
+        t.packed = {packed.r, packed.g, packed.b, packed.a};
+        t.index = mix.index;
+        t.weight = mix.weight;
+        return result;
+    }
     if (a.verb == Verb::Asset) {
         smvk::cache::AssetRecord record;
         auto& info = result.data.emplace<tcp::AssetInfo>();

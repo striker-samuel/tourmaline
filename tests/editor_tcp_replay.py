@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from editor_tcp import Client
 
 
-def verify(client, token, counts, args):
+def verify(client, token, counts, contacts, args):
     def expect(line, **expected):
         reply = client.request("v2 " + line)
         if not reply.startswith("v2 ok "):
@@ -47,12 +47,35 @@ def verify(client, token, counts, args):
     for method, points in gestures:
         for tool, field in (("sculpt", "heights"), ("scatter", "stamps"), ("channels", "masks")):
             before = expect(f"tool {scene} {tool}", tool=tool)[field]
+            check_point = tool in ("sculpt", "channels")
+            if check_point:
+                u, v, ui_value = contacts[tool]
+                x, z = (u, v) if method == "stroke" else args.paint[:2]
+                probe = f"terrain {scene} {x} {z}"
+                original = expect(probe)
             after = expect(f"{method} {scene} {points}")[field]
+            if check_point:
+                changed = expect(probe)
+                if tool == "sculpt":
+                    assert changed["height"] != original["height"], (original, changed)
+                    if method == "stroke":
+                        assert math.isclose(float(changed["height"]), float(ui_value), rel_tol=1e-7)
+                else:
+                    assert changed["source"] == "document"
+                    assert len(changed["packed"].split(",")) == 4
+                    assert changed["packed"] != original["packed"], (original, changed)
+                    if method == "stroke":
+                        assert changed["rgba"] == ui_value, (changed, ui_value)
+                    assert any(changed[k] != original[k] for k in ("rgba", "mix")), (
+                        original, changed)
+                print("Sample", tool, x, z, changed, flush=True)
             assert int(after) > int(before), (tool, before, after)
             if method == "stroke":
                 assert after == counts[tool], (tool, after, counts)
             for verb, value in (("undo", before), ("redo", after), ("undo", before)):
                 expect(f"{verb} {scene}", **{field: value})
+                if check_point:
+                    assert expect(probe) == (original if verb == "undo" else changed)
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
 
     # Queries are direct, with no synthetic camera or selection manipulation.
@@ -98,6 +121,18 @@ def verify(client, token, counts, args):
         x, z = args.paint[:2]
         hit = expect(f"trace {scene} {x} 50000 {z} 0 -1 0")
         assert hit["hit"] != "miss" and float(hit["distance"]) > 0
+        ground = expect(f"terrain {scene} {x} {z}")
+        assert client.request(f"v2 terrain {scene} -1e30 0") == "v2 error outside_map"
+        if hit["hit"] == "terrain":
+            y = float(hit["point"].split(",")[1])
+            assert math.isclose(float(ground["height"]), y, abs_tol=.01)
+        assert math.isclose(math.hypot(*map(float, ground["normal"].split(","))), 1, abs_tol=.001)
+        assert float(ground["spacing"]) > 0
+        count = int(ground["rows"])
+        assert client.request(f"v2 ecotope {scene} {count}") == "v2 error invalid_ecotope"
+        if count:
+            row = expect(f"ecotope {scene} 0", rows=count, index=0)
+            print("Ecotope", row, flush=True)
         print("World trace", hit, flush=True)
         for stroke in ("dab", "lower", "raise"):
             expect(f"tool {scene} sculpt")
@@ -166,9 +201,12 @@ def run(args, prefs):
             port, = re.findall(r"TOURMALINE_EDITOR_TCP v1 127\.0\.0\.1 (\d+)", text)
             counts = dict(re.findall(r"tool=(\w+) cycle=0 before=0 after=(\d+) restored=0 ok", text))
             assert len(counts) == 3, counts
-            print("Pointer replay", counts, flush=True)
+            contacts = {tool: (x, z, value) for tool, x, z, value in re.findall(
+                r"\[BrushContact\] (\w+) (\S+) (\S+) (\S+)", text)}
+            assert contacts.keys() == {"sculpt", "channels"}, contacts
+            print("Pointer replay", counts, contacts, flush=True)
             with Client(int(port)) as client:
-                verify(client, key, counts, args)
+                verify(client, key, counts, contacts, args)
             if editor.wait(timeout=180):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
         finally:

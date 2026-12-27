@@ -91,6 +91,8 @@ overrides without changing the preset.
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
+| `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
+| `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
@@ -103,6 +105,25 @@ without retained geometry uses its bounds. The samples do not test texture
 alpha, procedural GPU vegetation or the final depth buffer. Thin objects
 can fall between rays. Use `region` for orientation and individual rays for
 precise targeting.
+
+Use `terrain` to check a brush contact without moving the camera. It samples
+the CPU heightfield even under trees or a terrain hole. Height and spacing
+are in metres. The normal comes from neighboring height samples. GPU
+displacement and tessellation are excluded. Outside the map the query
+returns `outside_map`.
+
+`rgba` lists heath, density, wetland and coverage bytes. With the channel
+document bound, `source=document` reads the eyedropper's full-resolution
+values, including unpublished brush edits. Otherwise `source=packed` reads
+the scene's loaded mask at its configured channel resolution. The query
+never opens a document. `packed` always gives the last CPU mask published
+for rendering. Downsampling can change individual bytes. Allow one live
+frame for brush edits to publish. This field does not wait on GPU work.
+
+`mix` lists up to four painted `index:weight` pairs
+or `none`. The unpainted source contributes the remainder out of 255.
+Use the returned `rows` count to enumerate the palette. Names are display
+labels. Preserve the ordinal as the identity.
 
 Use `pixels` for image checks on demand. It reads the 8-bit RGB output
 before ImGui composition. Values are stored display codes in [0,255].
@@ -157,5 +178,7 @@ Replace the example nodes, expected range size, asset term and map coordinates f
 your scene or omit those checks. The hidden run uses private preferences,
 discards on exit and first injects brush pointer input. It then repeats
 the gestures through a real authenticated socket on the same document.
-It compares changed entry counts and checks undo, redo and undo again.
-These counters cannot establish pixel or byte equality.
+It compares changed entry counts, ground height and channel bytes at the
+pointer contact. The test samples again after undo, redo and a second undo.
+Use a map location where the brush changes both the height and mask.
+These point checks cannot establish equality across the entire stroke.

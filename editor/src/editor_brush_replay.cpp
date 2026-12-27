@@ -125,8 +125,31 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         pointer.released = i == last;
     }
     if (i == 32 || i == 48) {
-        if (i == 32)
+        if (i == 32) {
             run.after = count();
+            // The follow-up client can compare actual values, even when two
+            // strokes happen to touch the same number of samples or tiles.
+            if (run.tcpFollowup && tool != Tool::Scatter) {
+                const auto& rect = m_viewports[0].rect;
+                glm::vec3 hit;
+                if (!BrushHit(0, .3f * rect.w, .51f * rect.h, hit))
+                    return stop("FAILED: cannot sample the painted terrain");
+                if (tool == Tool::Sculpt)
+                    std::fprintf(
+                        stderr, "[BrushContact] sculpt %.9g %.9g %.9g\n", hit.x, hit.z, hit.y);
+                else {
+                    const auto pixel = doc->sample({hit.x, hit.z});
+                    std::fprintf(stderr,
+                                 "[BrushContact] channels %.9g %.9g %u,%u,%u,%u\n",
+                                 hit.x,
+                                 hit.z,
+                                 unsigned(pixel.r),
+                                 unsigned(pixel.g),
+                                 unsigned(pixel.b),
+                                 unsigned(pixel.a));
+                }
+            }
+        }
         mark("undo");
         ModalUndo();
     }

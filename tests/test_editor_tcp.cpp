@@ -87,6 +87,9 @@ void protocol() {
     assert(action("v2 scale 1 4 2 2 2").action->verb == Verb::Scale);
     assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
     assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
+    assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
+    assert(action("v2 ecotope 1 0").action->verb == Verb::Ecotope);
+    assert(action("v2 ecotope 1 15").action->cursor == 15);
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
@@ -98,6 +101,11 @@ void protocol() {
                          "v2 region 1 .6 0 .4 .8",
                          "v2 trace 1 0 0 0 0 0 0",
                          "v2 ray 1 .5 nan",
+                         "v2 terrain 1 0 inf",
+                         "v2 terrain 1 42",
+                         "v2 terrain 1 0 0 0",
+                         "v2 ecotope 1 -1",
+                         "v2 ecotope 1 2.2",
                          "v2 asset 2 0 ../foo",
                          "v2 asset 1 -1 x",
                          "v2 paint 2 dab 0 1 2 3",
@@ -143,6 +151,29 @@ void queries() {
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
     assert(format(r).size() <= maxReply);
+    auto& t = r.data.emplace<TerrainInfo>();
+    assert(format(r).ends_with(" rows=0 mix=none\n"));
+    t.height = -123.125f;
+    t.normal = {0, 1, 0};
+    t.spacing = .5f;
+    t.mask = {12, 88, 123, 255};
+    t.packed = {11, 77, 123, 255};
+    t.index = {4, 0, 3, 5};
+    t.weight = {125, 68, 42, 20};
+    t.rows = 6;
+    t.document = true;
+    assert(format(r).ends_with(
+        " height=-123.125 normal=0,1,0 spacing=0.5 source=document"
+        " rgba=12,88,123,255 packed=11,77,123,255 rows=6 mix=4:125,0:68,3:42,5:20\n"));
+    t.height = -1.2345678e30f;
+    t.normal.fill(-1.2345678e-30f);
+    t.index.fill(31);
+    t.packed.fill(255);
+    t.mask.fill(255);
+    assert(format(r).size() <= maxReply);
+    auto& e = r.data.emplace<EcotopeInfo>();
+    std::fill_n(e.name.data(), 100, ' ');
+    assert(format(r).size() <= maxReply && format(r).ends_with(" truncated=1\n"));
     r.data = RayInfo{};
     assert(format(r).ends_with(" hit=miss\n"));
     r.data = TransformInfo{3, {1, 2, 3}, {.5f, -3, 90}, {1, 1, 1}};
