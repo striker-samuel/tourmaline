@@ -33,6 +33,7 @@ void EditorApp::DrawIntersectionToolsWindow() {
     static uint32_t bakedGroup = UINT32_MAX;
 
     ImGui::SetNextWindowSize(ImVec2(620, 610), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Intersection Curves / Seam Bake");
     if (!ImGui::Begin("Intersection Curves / Seam Bake", &m_showIntersectionToolsPanel)) {
         ImGui::End();
         return;

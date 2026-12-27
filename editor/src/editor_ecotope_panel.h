@@ -90,6 +90,9 @@ class Panel {
     tour::worldmap::State map;
     Brush brush;
     bool active = false, focus = false, suppress = false, picking = false;
+    // A visible map and a separate 3D view share the same document.
+    // Only the canvas that started a gesture may break or commit its path.
+    bool viewportStroke = false;
     bool showSource = false;
     EcotopeTable displayedTable;
     int displayedChannel = -1;

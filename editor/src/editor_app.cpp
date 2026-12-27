@@ -14,6 +14,7 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
+#include <Engine/App/input_sdl3.h>
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Memory/alloc_config.h>
 
@@ -351,11 +352,18 @@ bool EditorApp::Initialize() {
     imguiDesc.fontPath = editorFontPath.c_str();
     imguiDesc.fontBaseSize = 16.0f;
     // A hidden replay must keep modal dialogs inside its offscreen host.
-    imguiDesc.enableViewports = !benchHidden_;
+    imguiDesc.enableViewports = !benchHidden_ || m_replay.windows;
     if (!m_imgui->Init(*m_context, *m_swapchain, window, imguiDesc)) {
         std::cerr << "[Editor] ImGui init failed, continuing without UI\n";
         m_imgui.reset();
     } else {
+        if (m_replay.windows) {
+            // Exercise the real SDL/Vulkan secondary windows without showing
+            // them or stealing focus during the authenticated replay.
+            auto& platform = ImGui::GetPlatformIO();
+            platform.Platform_ShowWindow = [](ImGuiViewport*) {};
+            platform.Platform_SetWindowFocus = [](ImGuiViewport*) {};
+        }
         // Only the editor opts into the project's pinned Dear ImGui docking
         // branch. Never change ImGui defaults for standalone game hosts.
         // Keep window placement next to the editor tool preferences.
@@ -2296,6 +2304,15 @@ void EditorApp::DrawFrame() {
             }();
             const auto start = std::chrono::steady_clock::now();
             m_imgui->RenderPlatformWindows();
+            if (m_sdlInput) {
+                // SDL3 stores the window ID in PlatformHandle. Wait until
+                // UpdatePlatformWindows has created the native host.
+                const auto* host = StageHost();
+                m_sdlInput->SetSceneWindow(
+                    m_uiMode && m_dockViewportVisible && m_dockStageDetached
+                        ? SDL_WindowID(reinterpret_cast<uintptr_t>(host->PlatformHandle))
+                        : 0);
+            }
             if (timing) {
                 const auto ms = std::chrono::duration<double, std::milli>(
                                     std::chrono::steady_clock::now() - start)

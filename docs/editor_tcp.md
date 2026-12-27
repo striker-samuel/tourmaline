@@ -189,14 +189,23 @@ the Window menu checkmark. The `visible` field reports the last submitted
 frame, so a docked tab can be open and hidden behind another tab. A tab
 request can take another frame. Check `pending` and poll for visibility.
 
-During an active block, append `show` or `hide`. Showing a panel also
-selects its tab. The keys are `viewport`, `map`, `channels`, `outliner`,
-`assets`, `inspector`, `tools`, `material`, `reference`, `overrides` and
-`console`. A background connection cannot change or inspect these windows.
+An active block can append `show`, `hide`, `detach` or `dock`. Showing
+a panel also selects its tab. Detach and dock both open the panel. Wait for
+`pending=0 visible=1`, then check `separate=1` for a native window and
+`separate=0` for a panel in the main window. An editor without platform
+windows returns `windows_unavailable`. A background connection cannot
+change or inspect these windows.
+
+The keys are `viewport`, `map`, `channels`, `outliner`, `assets`, `inspector`,
+`tools`, `material`, `reference`, `overrides` and `console`. Additional tool
+keys include `placement`, `particles`, `components`, `paths`, `references`,
+`materials`, `probes`, `intersection`, `cook`, `export`, `import` and `options`.
+Normalized scene coordinates stay relative to the rendered viewport in
+either window.
 
 ```powershell
 python tools/editor_tcp.py 49321 panel 3 tools
-"panel {scene} tools show", "panel {scene} tools" | python tools/editor_tcp.py 49321 block 3
+"panel {scene} viewport detach", "panel {scene} viewport" | python tools/editor_tcp.py 49321 block 3
 ```
 
 Run `tests/editor_animation_replay.py EDITOR NEW_DIRECTORY --work write`

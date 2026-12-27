@@ -220,7 +220,8 @@ void EditorApp::DrawBakeDensityOverlay() {
     // read live like DrawCaptureBallOverlay so the two never disagree).
     std::vector<CubemapProbeRow> bakedRows;
     CubemapProbeRowsFromFile(bakedRows);
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
+    const auto offset = StageHost()->Pos;
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
@@ -239,12 +240,12 @@ void EditorApp::DrawBakeDensityOverlay() {
             // draw over the view through the eye-plane-only test.
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false;
-            out.x = vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = offset.x + vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = offset.y + vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
-        dl->PushClipRect(ImVec2(vp.rect.x, vp.rect.y),
-                         ImVec2(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
+        dl->PushClipRect(ImVec2(offset.x + vp.rect.x, offset.y + vp.rect.y),
+                         ImVec2(offset.x + vp.rect.x + vp.rect.w, offset.y + vp.rect.y + vp.rect.h),
                          true);
         // ---- cubemap density: predicted probes, depth-colored ----
         {
@@ -281,11 +282,11 @@ void EditorApp::DrawBakeDensityOverlay() {
                               "(depth red->pink, placement markers)",
                               m_cubemapDensity.size(),
                               bakedRows.size());
-            DensityCaption(dl, vp.rect.x, vp.rect.y, 52.0f, ccap);
+            DensityCaption(dl, offset.x + vp.rect.x, offset.y + vp.rect.y, 52.0f, ccap);
             if (!m_cubemapDensityInfo.empty())
                 DensityCaption(dl,
-                               vp.rect.x,
-                               vp.rect.y,
+                               offset.x + vp.rect.x,
+                               offset.y + vp.rect.y,
                                68.0f,
                                m_cubemapDensityInfo.c_str(),
                                IM_COL32(180, 200, 220, 255));

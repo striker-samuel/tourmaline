@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "panel_windows.h"
 
 #include "ui/editor_context.h"
 #include "ui/layout.h"
@@ -26,7 +27,8 @@ class PanelRegistry {
 
     static void DrawAll(EditorContext& context,
                         std::initializer_list<Panel> panels,
-                        std::string_view focus = {}) {
+                        std::string_view focus = {},
+                        ui::PanelWindows* windows = nullptr) {
         for (const auto& panel : panels) {
             IM_ASSERT(panel.title && *panel.title);
 #ifndef NDEBUG
@@ -37,6 +39,8 @@ class PanelRegistry {
                 continue;
             if (focus == panel.title)
                 ImGui::SetNextWindowFocus();
+            if (windows)
+                windows->prepare(panel.title);
             if (ImGui::Begin(panel.title, &panel.visible)) {
                 const auto pos = ImGui::GetCursorScreenPos();
                 const auto size = ImGui::GetContentRegionAvail();

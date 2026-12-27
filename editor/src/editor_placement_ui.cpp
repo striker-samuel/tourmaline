@@ -341,6 +341,7 @@ void EditorApp::DrawPlacementParams(GraphDoc&, PNode& target) {
 void EditorApp::DrawPlacementGraph() {
     GraphDoc* doc = m_placement.current();
     ImGui::SetNextWindowSize(ImVec2(1100, 720), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Placement Graph");
     if (!ImGui::Begin("Placement Graph", &m_placement.showGraph)) {
         ImGui::End();
         return;
@@ -861,8 +862,8 @@ void EditorApp::DrawPlacementOverlay() {
         RefreshPlacementPreview();
     if (!pv.ok)
         return;
-    const auto origin = ImGui::GetMainViewport()->Pos;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const auto origin = StageHost()->Pos;
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     const auto protoColor = [](uint32_t proto, int alpha) {
         const float hue = std::fmod(float(proto) * 0.23f + 0.33f, 1.0f);
         ImColor c = ImColor::HSV(hue, 0.75f, 1.0f);

@@ -1153,6 +1153,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // Render settings retain their existing live-update/autosave behavior.
     if (m_uiMode && m_showRenderSettingsPanel) {
         ImGui::SetNextWindowSize(ImVec2(900.0f, 700.0f), ImGuiCond_FirstUseEver);
+        m_panelWindows.prepare("Options", false);
         if (ImGui::Begin("Options", &m_showRenderSettingsPanel, ImGuiWindowFlags_NoDocking)) {
             if (ImGui::BeginTabBar("OptionsTabs")) {
                 if (ImGui::BeginTabItem("Rendering")) {
@@ -1223,6 +1224,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     const bool hostVisible = ImGui::Begin("##TourmalineDockHost", nullptr, hostFlags);
     if (hostVisible) {
         const ImGuiID dockId = ImGui::GetID("TourmalineDockspace");
+        m_panelWindows.workspace(dockId);
         // Build once, only for a new user or an explicit reset.
         // Existing ImGui .ini nodes win over the compiled defaults.
         if (m_uiMode && (m_dockResetRequested || !ImGui::DockBuilderGetNode(dockId))) {
@@ -1331,6 +1333,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                 ImGui::SetNextWindowFocus();
             ImGui::SetNextWindowBgAlpha(0.0f);
             ImGui::SetNextWindowSize(ImVec2(880, 620), ImGuiCond_FirstUseEver);
+            m_panelWindows.prepare("Viewport");
             if (ImGui::Begin("Viewport",
                              &m_showViewportPanel,
                              ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
@@ -1345,8 +1348,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                     // the main viewport presents through ImGui's own
                     // swapchain (RenderPlatformWindows), which the editor's
                     // rendergraph never touches.
-                    m_dockStageDetached =
-                        ImGui::GetWindowViewport()->ID != ImGui::GetMainViewport()->ID;
+                    m_stagePlatformId = ImGui::GetWindowViewport()->ID;
+                    m_dockStageDetached = m_stagePlatformId != ImGui::GetMainViewport()->ID;
                     const ImVec2 mouse = ImGui::GetMousePos();
                     m_dockViewportHovered = ImGui::IsWindowHovered() && mouse.x >= pos.x &&
                                             mouse.x < pos.x + avail.x && mouse.y >= pos.y &&
@@ -1372,13 +1375,11 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                     // the docked Viewport's normal draw list, with clipping and
                     // Z-order identical to the live image lane.
                     const auto drawLegacy = [&]() {
-                        if (m_dockStageDetached)
-                            return;
                         const ImTextureID oldTex = LegacyStageTexture();
                         if (oldTex == 0 || m_legacyStageExtent.width == 0 ||
                             m_legacyStageExtent.height == 0)
                             return;
-                        const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+                        const ImVec2 origin = StageHost()->Pos;
                         const float tw = float(m_legacyStageExtent.width);
                         const float th = float(m_legacyStageExtent.height);
                         for (int vp = 0; vp < ViewportCount(); ++vp) {
@@ -1402,43 +1403,25 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                         // window content), then draw the image at the
                         // stage sub-rect.
                         ImGui::Dummy(avail);
-                        ViewportRect stage;
-                        if (m_dockStageDetached) {
-                            // The detached window's own content rect is
-                            // already in ImGui/global coords - the same
-                            // derivation DrawLiveViewStage's detached
-                            // branch feeds the drive's extent.
-                            stage = StageViewportRect(m_dockViewportRect, liveVp, m_vpLayout);
-                        } else {
-                            // Docked: the computed stage is SDL-window
-                            // local; convert to ImGui's global desktop
-                            // coords exactly once - the pairing of
-                            // DrawLiveViewStage's docked conversion, and
-                            // the same one-frame rect lag the old
-                            // composite had.
-                            const ViewportRect& local = m_viewports[liveVp].rect;
-                            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-                            stage = ViewportRect{
-                                origin.x + local.x, origin.y + local.y, local.w, local.h};
-                        }
+                        // Match picking and the live renderer in host-local
+                        // coordinates. Only the ImGui draw uses desktop pixels.
+                        const auto& local = m_viewports[liveVp].rect;
+                        const auto origin = StageHost()->Pos;
+                        const ViewportRect stage{
+                            origin.x + local.x, origin.y + local.y, local.w, local.h};
                         if (stage.w >= 8.0f && stage.h >= 8.0f) {
                             ImGui::SetCursorScreenPos(ImVec2(stage.x, stage.y));
                             ImGui::Image(tex, ImVec2(stage.w, stage.h));
                         }
                         drawLegacy(); // other non-live viewports in multi-view layouts
-                    } else if (!live && !m_dockStageDetached) {
+                    } else {
                         ImGui::Dummy(avail);
                         drawLegacy();
-                    } else if (m_dockStageDetached || live) {
-                        ImGui::Dummy(avail);
-                        ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPos().x,
-                                                   ImGui::GetCursorPos().y - avail.y * 0.5f));
-                        ImGui::TextDisabled("%s",
-                                            live ? "scene render unavailable (attach failed)"
-                                                 : "this view mode renders in the editor window -\n"
-                                                   "dock the Viewport back or switch to Lit (F1)");
-                    } else
-                        ImGui::Dummy(avail); // legacy view renders to the swapchain
+                        if (live) {
+                            ImGui::SetCursorScreenPos({pos.x, pos.y + avail.y * .5f});
+                            ImGui::TextDisabled("Live render unavailable");
+                        }
+                    }
                 }
             }
             ImGui::End();
@@ -1455,6 +1438,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
             if (m_focusWorldMap || m_requestedPanel == "World Map")
                 ImGui::SetNextWindowFocus();
             m_focusWorldMap = false;
+            m_panelWindows.prepare("World Map");
             m_worldMapVisible =
                 ImGui::Begin("World Map", &m_showWorldMapPanel, ImGuiWindowFlags_NoScrollWithMouse);
             if (m_worldMapVisible)
@@ -1524,7 +1508,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                  m_showToolSettingsPanel,
                  [this](EditorContext&) { DrawToolSettings(); }},
             },
-            m_requestedPanel);
+            m_requestedPanel,
+            &m_panelWindows);
         if (m_tool == Tool::Channels && !m_showWorldChannels)
             ActivateTool(Tool::Select);
         m_requestedPanel = {};
@@ -2056,10 +2041,9 @@ void EditorApp::DrawVerbToast() {
     // The chip: centered over the ACTIVE viewport's rect, near the top
     // (above the content, below the chrome).
     const ViewportRect& vp = m_viewports[m_activeVp].rect;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     const ImVec2 ts = ImGui::CalcTextSize(m_verbToast.c_str());
-    // Scene rect is primary-window-local; ImGui draw lists are global.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 origin = StageHost()->Pos;
     const ImVec2 c(origin.x + vp.x + vp.w * 0.5f, origin.y + vp.y + 26.0f);
     const ImVec2 bmin(c.x - ts.x * 0.5f - 10.0f, c.y - 4.0f);
     const ImVec2 bmax(c.x + ts.x * 0.5f + 10.0f, c.y + ts.y + 4.0f);
@@ -2185,6 +2169,7 @@ void EditorApp::DrawImportWindow() {
     if (!m_showImportWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(630.0f, 300.0f), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Import Asset");
     if (ImGui::Begin("Import Asset", &m_showImportWindow)) {
         ImGui::TextUnformatted("Source file");
         ImGui::SetNextItemWidth(-100.0f);
@@ -2232,7 +2217,101 @@ void EditorApp::DrawImportWindow() {
     ImGui::End();
 }
 
+static bool inHost(ImGuiID id, ImGuiID root) {
+    if (!id || !root)
+        return false;
+    auto* node = ImGui::DockBuilderGetNode(id);
+    if (!node || !node->IsLeafNode())
+        return false;
+    while (node->ParentNode)
+        node = node->ParentNode;
+    return node->ID == root;
+}
+bool ui::PanelWindows::available() {
+    return ImGui::GetCurrentContext() &&
+           (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable);
+}
+void ui::PanelWindows::workspace(ImGuiID dock) {
+    space = dock;
+}
+void ui::PanelWindows::reset() {
+    for (auto& [id, p] : placements) {
+        p = {};
+        if (auto* w = ImGui::FindWindowByID(id))
+            w->WindowClass.ViewportFlagsOverrideSet &= ~ImGuiViewportFlags_NoAutoMerge;
+    }
+}
+bool ui::PanelWindows::separate(const char* title) const {
+    if (auto it = placements.find(ImHashStr(title));
+        it != placements.end() && (it->second.apply || it->second.separate))
+        return it->second.separate;
+    const auto* window = ImGui::FindWindowByName(title);
+    return window && window->Active && window->Viewport &&
+           window->Viewport != ImGui::GetMainViewport();
+}
+bool ui::PanelWindows::pending(const char* title) const {
+    auto it = placements.find(ImHashStr(title));
+    return it != placements.end() && it->second.apply;
+}
+
+void ui::PanelWindows::request(const char* title, bool separateWindow) {
+    auto& p = placements[ImHashStr(title)];
+    auto* window = ImGui::FindWindowByName(title);
+    if (separateWindow && window && inHost(window->DockId, space))
+        p.previousDock = window->DockId;
+    p.separate = separateWindow;
+    p.apply = true;
+}
+
+// Call immediately before Begin, after any default sizes. Only the
+// requested panel gets a native window, never its menus or popups.
+void ui::PanelWindows::prepare(const char* title, bool dockable) {
+    if (!available())
+        return;
+    auto it = placements.find(ImHashStr(title));
+    if (it == placements.end())
+        return;
+    auto& p = it->second;
+    auto* w = ImGui::FindWindowByName(title);
+    if (!p.apply && p.separate && w && inHost(w->DockId, space))
+        p.separate = false; // manual docking wins
+    ImGuiWindowClass cls{};
+    if (p.separate)
+        cls.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+    ImGui::SetNextWindowClass(&cls);
+    if (!p.apply)
+        return;
+    p.apply = false;
+    auto* main = ImGui::GetMainViewport();
+    if (p.separate) {
+        ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
+        const bool canvas =
+            ImHashStr(title) == ImHashStr("Viewport") || ImHashStr(title) == ImHashStr("World Map");
+        const auto prior = w ? w->SizeFull : ImVec2{};
+        const float width =
+            std::min(std::max(prior.x, canvas ? 960.f : 420.f), main->WorkSize.x * .9f);
+        const float height =
+            std::min(std::max(prior.y, canvas ? 640.f : 520.f), main->WorkSize.y * .9f);
+        ImGui::SetNextWindowSize({width, height}, ImGuiCond_Always);
+        ImGui::SetNextWindowPos(
+            {main->WorkPos.x + main->WorkSize.x - width - 24, main->WorkPos.y + 36},
+            ImGuiCond_Always);
+    } else {
+        auto* center = space ? ImGui::DockBuilderGetCentralNode(space) : nullptr;
+        const auto target = inHost(p.previousDock, space) ? p.previousDock
+                            : center                      ? center->ID
+                                                          : 0;
+        if (dockable && target)
+            ImGui::SetNextWindowDockID(target, ImGuiCond_Always);
+        else {
+            ImGui::SetNextWindowViewport(main->ID);
+            ImGui::SetNextWindowPos(main->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
+        }
+    }
+    ImGui::SetNextWindowFocus();
+}
 void EditorApp::ResetWorkspace() {
+    m_panelWindows.reset();
     if (!m_uiMode)
         ModalUiToggle();
     m_dockResetRequested = true;
@@ -2243,7 +2322,7 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
-std::array<EditorApp::PanelBinding, 11> EditorApp::WorkspacePanels() {
+std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
     return {{{"viewport", "Viewport", m_showViewportPanel},
              {"map", "World Map", m_showWorldMapPanel, "C"},
              {"channels", "World Channels", m_showWorldChannels},
@@ -2254,7 +2333,19 @@ std::array<EditorApp::PanelBinding, 11> EditorApp::WorkspacePanels() {
              {"material", "Material", m_showMaterialPanel},
              {"reference", "Reference", m_showReferencePanel},
              {"overrides", "Overrides", m_showOverridesPanel},
-             {"console", "Console", m_showConsolePanel}}};
+             {"console", "Console", m_showConsolePanel},
+             {"placement", "Placement Graph", m_placement.showGraph},
+             {"particles", "Particle Sources", m_showParticleSourcePanel},
+             {"components", "Component Spreadsheet", m_showComponentTable},
+             {"paths", "Path editor", m_showPathsPanel},
+             {"references", "Reference editor", m_showReferencesPanel},
+             {"materials", "Material preview", m_showMaterialPreview},
+             {"probes", "GI probe viz", m_showGiVizWindow},
+             {"intersection", "Intersection Curves / Seam Bake", m_showIntersectionToolsPanel},
+             {"cook", "Cook & bake", m_showCookWindow},
+             {"export", "Export Project (.tourrecipe)", m_showProjectExportWindow},
+             {"import", "Import Asset", m_showImportWindow},
+             {"options", "Options", m_showRenderSettingsPanel}}};
 }
 
 void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
@@ -2263,23 +2354,50 @@ void EditorApp::SetPanelOpen(const PanelBinding& panel, bool open) {
         if (!m_uiMode)
             ModalUiToggle();
         m_requestedPanel = panel.title;
+        if (ImGui::GetCurrentContext() && ImGui::FindWindowByName(panel.title))
+            ImGui::SetWindowFocus(panel.title);
     } else if (m_requestedPanel == panel.title)
         m_requestedPanel = {};
 }
 
+void EditorApp::SetPanelSeparate(const PanelBinding& panel, bool separate) {
+    if (!panel.open || !m_uiMode)
+        SetPanelOpen(panel, true);
+    if (m_panelWindows.separate(panel.title) != separate)
+        m_panelWindows.request(panel.title, separate);
+}
 void EditorApp::DrawPanelMenu() {
-    for (const auto& panel : WorkspacePanels())
+    const auto panels = WorkspacePanels();
+    for (const auto& panel : panels) {
+        if (std::string_view(panel.key) == "placement")
+            break; // additional tools have their own launch commands
         if (ImGui::MenuItem(panel.title, panel.shortcut, panel.open))
             SetPanelOpen(panel, !panel.open);
+    }
+    if (ImGui::BeginMenu("Separate windows", ui::PanelWindows::available())) {
+        ImGui::TextDisabled("Uncheck to return to the workspace");
+        for (const auto& panel : panels) {
+            const bool separate = m_panelWindows.separate(panel.title);
+            if (ImGui::MenuItem(panel.title, nullptr, separate))
+                SetPanelSeparate(panel, !separate);
+        }
+        ImGui::EndMenu();
+    }
 }
 
 tcp::Result EditorApp::TcpPanel(const tcp::Action& a) {
-    if (a.panelOpen && a.mode != tcp::WorkMode::Active)
+    if ((a.panelOpen || a.separateWindow) && a.mode != tcp::WorkMode::Active)
         return {"active_required"};
     for (const auto& panel : WorkspacePanels()) {
         if (std::string_view(panel.key) != a.term.data())
             continue;
-        if (a.panelOpen)
+        if (a.separateWindow) {
+            if (!ui::PanelWindows::available())
+                return {"windows_unavailable"};
+            if (m_dragVp >= 0)
+                return {"busy"};
+            SetPanelSeparate(panel, *a.separateWindow);
+        } else if (a.panelOpen)
             SetPanelOpen(panel, *a.panelOpen);
         auto* window = ImGui::GetCurrentContext() ? ImGui::FindWindowByName(panel.title) : nullptr;
         // The menu check and a submitted, visible tab are distinct. A
@@ -2288,10 +2406,13 @@ tcp::Result EditorApp::TcpPanel(const tcp::Action& a) {
             m_uiMode && window && window->Active && !window->Hidden && !window->Collapsed;
         tcp::Result result;
         result.scene = m_tcpScene;
-        result.data = tcp::PanelInfo{panel.key,
-                                     panel.open,
-                                     visible,
-                                     m_requestedPanel == panel.title || (!panel.open && visible)};
+        result.data =
+            tcp::PanelInfo{panel.key,
+                           panel.open,
+                           visible,
+                           m_requestedPanel == panel.title || m_panelWindows.pending(panel.title) ||
+                               (!panel.open && visible),
+                           visible && window->Viewport != ImGui::GetMainViewport()};
         return result;
     }
     return {"unknown_panel"};

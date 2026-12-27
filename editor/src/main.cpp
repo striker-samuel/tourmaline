@@ -646,7 +646,8 @@ int main(int argc, const char* argv[]) {
     app.SetStartupDisplay(display);
     if (!app.ConfigureBrushReplay(std::getenv("TOURMALINE_EDITOR_BRUSH_REPLAY"))) {
         std::cerr << "Brush replay requires TOURMALINE_EDITOR_PREFS_DIR and 1..1000 cycles "
-                     "or tcp-assets, tcp, tcp-path, tcp-box or tcp-path-box with authenticated "
+                     "or tcp-assets, tcp, tcp-path, tcp-box, tcp-path-box or tcp-windows with "
+                     "authenticated "
                      "editor actions.\n";
         return EXIT_FAILURE;
     }

@@ -78,6 +78,7 @@ void EditorApp::UpdateParticleSourcePreview() {
 
 void EditorApp::DrawParticleSourcePanel() {
     ImGui::SetNextWindowSize(ImVec2(390.0f, 520.0f), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Particle Sources");
     if (!ImGui::Begin("Particle Sources", &m_showParticleSourcePanel)) {
         ImGui::End();
         return;
@@ -118,8 +119,7 @@ void EditorApp::DrawParticleSourcePanel() {
         const std::string& type = m_particleSourceGraph.topology.nodes.at(selected->first).type;
         bool edited = false;
         ImGui::SeparatorText("Inspector");
-        if (type == tour::kPainted || type == tour::kHeightfield ||
-            type == tour::kPlacement) {
+        if (type == tour::kPainted || type == tour::kHeightfield || type == tour::kPlacement) {
             edited |= ImGui::InputInt("Source selector (-1 = all)", &attrs.selector);
             if (ImGui::Button("Insert height filter")) {
                 const uint32_t source = m_particleSourceSelected;

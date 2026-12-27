@@ -795,9 +795,12 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Panel;
         std::copy(args[2].begin(), args[2].end(), a.term.begin());
         if (n == 4) {
-            if (args[3] != "show" && args[3] != "hide")
+            if (args[3] == "detach" || args[3] == "dock")
+                a.separateWindow = args[3] == "detach";
+            else if (args[3] == "show" || args[3] == "hide")
+                a.panelOpen = args[3] == "show";
+            else
                 return {bad, {}};
-            a.panelOpen = args[3] == "show";
         }
     } else if (cmd == "workspace" && (n == 2 || n == 3)) {
         a.verb = Verb::WorkspaceMode;
@@ -1438,7 +1441,7 @@ std::string format(const Result& r) {
     if (auto* p = std::get_if<PanelInfo>(&r.data))
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +
-               "\n";
+               " separate=" + std::to_string(p->separate) + "\n";
     if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
         return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +
                " world=" + std::to_string(w->world) + " prefab=" + std::to_string(w->prefab) +

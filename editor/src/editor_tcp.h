@@ -270,7 +270,7 @@ struct Action {
     ResolutionOp resolution = ResolutionOp::Query;
     uint32_t gridWidth{};
     float gridSpacing{};
-    std::optional<bool> panelOpen;
+    std::optional<bool> panelOpen, separateWindow;
     AnimationOp animation = AnimationOp::Inspect;
     uint32_t priority{};
     std::array<char, 33> motionGuid{};
@@ -615,7 +615,7 @@ struct LayoutInfo {
 };
 struct PanelInfo {
     const char* key;
-    bool open, visible, pending;
+    bool open, visible, pending, separate;
 };
 struct WorkspaceInfo {
     Workspace mode;

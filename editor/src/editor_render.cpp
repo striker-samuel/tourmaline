@@ -841,24 +841,23 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
                                   m_menuH,
                                   float(extent.width),
                                   float(extent.height) - m_menuH - kEditorStatusH};
-        // With platform viewports ImGui window coordinates are OS-global,
-        // whereas Vulkan attachment offsets and editor input are local
-        // to the primary SDL window. Convert before clipping/recording.
+        // A stage and all of its pointer events share one SDL window.
+        // ImGui alone uses global coordinates. A detached live target can
+        // exceed the main swapchain on a larger monitor. The helper views
+        // share the main HDR/depth attachments and must fit inside them.
         if (m_dockViewportVisible && m_imgui && m_imgui->IsInitialized()) {
-            const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-            area.x -= origin.x;
-            area.y -= origin.y;
+            const auto* host = StageHost();
+            area.x -= host->Pos.x;
+            area.y -= host->Pos.y;
         }
-        // Floating dock windows may extend beyond the main swapchain.
-        // Never wrap a negative position into a uint32 Vulkan offset or
-        // draw outside the attachment when a user drags one offscreen.
-        const float fbW = float(extent.width), fbH = float(extent.height);
-        const float x0 = std::clamp(area.x, 0.0f, fbW);
-        const float y0 = std::clamp(area.y, 0.0f, fbH);
-        const float x1 = std::clamp(area.x + area.w, 0.0f, fbW);
-        const float y1 = std::clamp(area.y + area.h, 0.0f, fbH);
-        area = x1 > x0 + 1.0f && y1 > y0 + 1.0f ? ViewportRect{x0, y0, x1 - x0, y1 - y0}
-                                                : ViewportRect{0.0f, m_menuH, 1.0f, 1.0f};
+        if (!m_dockStageDetached || LiveViewViewport() < 0 || ViewportCount() > 1) {
+            const float fbW = float(extent.width), fbH = float(extent.height);
+            const float x0 = std::clamp(area.x, 0.f, fbW), y0 = std::clamp(area.y, 0.f, fbH);
+            const float x1 = std::clamp(area.x + area.w, 0.f, fbW),
+                        y1 = std::clamp(area.y + area.h, 0.f, fbH);
+            area = x1 > x0 + 1.f && y1 > y0 + 1.f ? ViewportRect{x0, y0, x1 - x0, y1 - y0}
+                                                  : ViewportRect{0.f, 0.f, 1.f, 1.f};
+        }
     }
     // A docked prefab world occupies the right portion of the
     // CENTRAL editor stage, independently from the Inspector and
@@ -904,17 +903,15 @@ void EditorApp::ComputeViewportRects(smvk::Extent2D extent) {
         }();
         if (on) {
             const ViewportRect& s = m_viewports[0].rect;
-            // The mapping oracles: the ImGui main viewport origin (OS
+            // The mapping oracles: the ImGui stage host origin (OS
             // window position in desktop coords) + its size, so a
             // desktop screenshot rect can be matched against the
             // window-local stage rect exactly (TOURMALINE_COMPOSE_DIAG's
             // "record: WxH at X,Y (window-local)" pairs with this).
-            const ImVec2 vpOrigin = (m_imgui && m_imgui->IsInitialized())
-                                        ? ImGui::GetMainViewport()->Pos
-                                        : ImVec2(0.0f, 0.0f);
-            const ImVec2 vpSize = (m_imgui && m_imgui->IsInitialized())
-                                      ? ImGui::GetMainViewport()->Size
-                                      : ImVec2(0.0f, 0.0f);
+            const ImVec2 vpOrigin =
+                (m_imgui && m_imgui->IsInitialized()) ? StageHost()->Pos : ImVec2(0.0f, 0.0f);
+            const ImVec2 vpSize =
+                (m_imgui && m_imgui->IsInitialized()) ? StageHost()->Size : ImVec2(0.0f, 0.0f);
             std::fprintf(stderr,
                          "[LAYOUT] dock stage %.0fx%.0f@%.0f,%.0f | vp0 %.0fx%.0f@%.0f,%.0f aspect "
                          "%.3f | win origin %.0f,%.0f size %.0fx%.0f\n",
@@ -2277,10 +2274,12 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // keyboard (typing) or the Q radial popup is open.
     const bool previousUi = m_uiMode;
     const int previousLayout = m_vpLayout;
+    const int previousLive = LiveViewViewport();
     UpdateModalInput();
     // V can expose three panels after the input hit test. Resolve their
     // rects before building projections, render areas and viewports.
-    if (previousUi != m_uiMode || m_vpLayout != previousLayout)
+    if (previousUi != m_uiMode || m_vpLayout != previousLayout ||
+        previousLive != LiveViewViewport())
         ComputeViewportRects(extent);
 
     // Per-flight slot: fb.frameIndex is the fence-gated in-flight index
@@ -2549,8 +2548,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // render to a sampled target rather than behind opaque ImGui dock
     // windows. Keep the old direct swapchain route in fullscreen mode.
     const bool hasLegacyViewports = LiveViewViewport() < 0 || ViewportCount() > 1;
-    const bool legacyImageLane = hasLegacyViewports && m_uiMode && m_dockViewportVisible &&
-                                 !m_dockStageDetached && EnsureLegacyStageTarget(extent);
+    const bool legacyImageLane =
+        hasLegacyViewports && m_uiMode && m_dockViewportVisible && EnsureLegacyStageTarget(extent);
     const smvk::LogicalImageViewHandle sceneColor =
         legacyImageLane ? m_legacyStageLogical : m_swapViews[fb.imageIndex];
 
@@ -2646,8 +2645,15 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         // the round's Execute.
         SMVK_PROFILE_RENDER("Editor_Round2Scene");
         const int liveVp = LiveViewViewport();
+        // A detached stage may exceed the main swapchain on another
+        // monitor. If it changed to a legacy view after layout, wait one
+        // frame for a rect that fits the shared HDR and depth targets.
+        const auto fits = [&](int index) {
+            const auto& r = m_viewports[index].rect;
+            return r.x >= 0 && r.y >= 0 && r.x + r.w <= extent.width && r.y + r.h <= extent.height;
+        };
         for (int vpIdx = 0; vpIdx < ViewportCount(); ++vpIdx) {
-            if (vpIdx == liveVp)
+            if (vpIdx == liveVp || !fits(vpIdx))
                 continue; // panel 0's rect shows the live view's composite
             // RecordMainPass also records its HDR lattice overlay BEFORE
             // the per-viewport tonemap. Do not append HDR overlays here.
@@ -2656,7 +2662,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         // The gizmo + inset ride the ACTIVE viewport — they skip only
         // while the ACTIVE one IS the live host (panel 0 in Lit): their
         // depth comes from the scene pass that no longer ran there.
-        if (m_activeVp != liveVp) {
+        if (m_activeVp != liveVp && fits(m_activeVp)) {
             RecordInsetPass(sceneColor, flight);
             RecordGizmoPass(sceneColor);
         }

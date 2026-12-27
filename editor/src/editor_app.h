@@ -108,6 +108,7 @@
 #include "editor_placement.h"
 #include "editor_state_machine.h"
 #include "editor_surface_brush.h"
+#include "ui/panel_windows.h"
 
 namespace editor {
 namespace ui {
@@ -686,7 +687,7 @@ class EditorApp : public tour::App {
     bool ReplayBrush(BrushPointerInput& pointer);
     struct {
         int cycles{}, step{}, tick{}, wait{}, failures{};
-        bool passed{}, tcpFollowup{}, penPath{}, checkBox{};
+        bool passed{}, tcpFollowup{}, penPath{}, checkBox{}, windows{};
         size_t before{}, after{};
         bool restored{};
     } m_replay;
@@ -959,7 +960,13 @@ class EditorApp : public tour::App {
         bool& open;
         const char* shortcut = nullptr;
     };
-    std::array<PanelBinding, 11> WorkspacePanels();
+    std::array<PanelBinding, 23> WorkspacePanels();
+    ui::PanelWindows m_panelWindows;
+    void SetPanelSeparate(const PanelBinding& panel, bool separate);
+    ImGuiID m_stagePlatformId{};
+    ImGuiViewport* StageHost() const;
+    ImVec2 OverlayScreenPx(float x, float y) const;
+    ImVec2 OverlayPx(const glm::vec4& clip, const ViewportRect& rect) const;
     void SetPanelOpen(const PanelBinding& panel, bool open);
     tcp::Result TcpPanel(const tcp::Action& a);
     void ResetWorkspace();
@@ -1964,8 +1971,7 @@ class EditorApp : public tour::App {
     // panel; ImGui's own Vulkan backend presents it in the detached
     // window's swapchain. The descriptor is rebuilt when the inline
     // target view changes (a recreate) and released like the thumbnail
-    // cache. Diagnostic view modes (the legacy editor passes) remain
-    // main-window-only; the detached panel shows a hint for those.
+    // cache. Diagnostic views sample the shared legacy target.
     bool m_dockStageDetached =
         false; // captured per frame in DrawUI (the Viewport window's host viewport)
     ImTextureID m_wysiwygDetachedTex = 0; // the ImGui descriptor set (0 = none built)

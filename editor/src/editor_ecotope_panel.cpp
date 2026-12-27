@@ -25,11 +25,13 @@ namespace editor::ecotope {
 namespace wm = tour::worldmap;
 
 void Panel::deactivate() {
-    if (focus && doc)
+    if (focus && doc && !viewportStroke)
         doc->finish();
     focus = false;
 }
 bool Panel::cancel() {
+    if (viewportStroke)
+        return false;
     if (picking) {
         picking = false;
         return true;
@@ -71,7 +73,7 @@ bool Panel::save() {
 }
 
 bool Panel::attach(std::unique_ptr<Document> source) {
-    if (!source || dirty() || loading.valid())
+    if (!source || dirty() || loading.valid() || viewportStroke || (doc && doc->drawing()))
         return false;
     doc = std::move(source);
     active = true;
@@ -174,8 +176,9 @@ void Panel::paint(glm::vec2 p,
                   bool restore,
                   const smvk::terrain::TerrainHField* surface,
                   bool smooth) {
-    if (!doc)
+    if (!doc || (doc->drawing() && !viewportStroke))
         return;
+    viewportStroke = true;
     if (picking) {
         pick(p);
         suppress = true;
@@ -189,6 +192,9 @@ void Panel::paint(glm::vec2 p,
 }
 
 void Panel::finishViewport(bool cancel) {
+    if (!viewportStroke)
+        return;
+    viewportStroke = false;
     if (doc) {
         if (cancel)
             doc->cancel();
@@ -1091,14 +1097,15 @@ bool Panel::draw(glm::vec3& target,
     if (!canvas.begin(bounds, eye)) {
         if (wide)
             ImGui::Unindent(indent);
-        d.finish();
+        if (!viewportStroke)
+            d.finish();
         ImGui::PopID();
         return true;
     }
     const auto p = canvas.cursor;
     const auto& io = ImGui::GetIO();
     const bool inside = canvas.hovered && bounds.contains(p);
-    if (canvas.click && inside)
+    if (!viewportStroke && canvas.click && inside)
         target = {p.x, elevation(p), p.y};
     // Undo/redo may arrive between a release and the next press.
     // Suppress only the remainder of the old gesture.
@@ -1117,7 +1124,7 @@ bool Panel::draw(glm::vec3& target,
                           map.tool == wm::Tool::Sculpt;
     const bool sampling = picking || io.KeyAlt;
     const bool captured = d.drawing() && !sampling && MapDragCaptured(canvas, released);
-    if (((inside && (canvas.painting || released)) || captured) && !suppress) {
+    if (!viewportStroke && ((inside && (canvas.painting || released)) || captured) && !suppress) {
         if (sampling) {
             d.finish();
             pick(p);
@@ -1178,10 +1185,10 @@ bool Panel::draw(glm::vec3& target,
                 });
             flush();
         }
-    } else if (d.drawing() && !inside && ImGui::IsMouseDown(0)) {
+    } else if (!viewportStroke && d.drawing() && !inside && ImGui::IsMouseDown(0)) {
         d.breakSegment();
     }
-    if (!ImGui::IsMouseDown(0) || suppress)
+    if (!viewportStroke && (!ImGui::IsMouseDown(0) || suppress))
         d.finish();
     if (displayedTable != d.ecotopes || displayedChannel != overlayChannel ||
         displayedOpacity != overlay || displayedScene != (surface != nullptr)) {

@@ -175,6 +175,7 @@ void EditorApp::DrawPathsPanel() {
     if (!m_showPathsPanel)
         return;
     ImGui::SetNextWindowSize(ImVec2(860, 560), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Path editor");
     if (!ImGui::Begin("Path editor", &m_showPathsPanel)) {
         ImGui::End();
         return;

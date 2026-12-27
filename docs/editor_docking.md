@@ -8,12 +8,13 @@ The application/game ImGui contexts are unchanged.
 - Drag a tool's **tab/title bar** to dock it to an edge, split a region,
   tab it next to another tool, or detach it as an SDL3/Vulkan native OS
   window (including onto a second monitor).
-- **Viewport**, **Outliner**, **Assets**, **Console**, **Overrides**,
-  **Inspector**, **Render**, and **Material** are independent windows.
-  Optional windows (GI probe viz, Cook & bake, References, Placement
-  graph, etc.) use ImGui windows too and can join the dockspace.
-- Undocked tool windows have a close button. Use **View > Panels** to
-  reopen a closed panel (including the 3D Viewport).
+- Choose **Window > Separate windows** and check **Viewport**, **World Map**
+  or a tool to give it its own native window. Uncheck it to return it to
+  the previous dock. If that dock no longer exists, the editor uses the
+  centre. Options stays a floating window inside the main workspace.
+- Use the window's close button to hide one panel. Reopen it from
+  **Window** or **View > Panels**. A separate window belongs to the same
+  editor process, project and undo history.
 - **View > Reset dock layout** rebuilds the default three-column split.
   It does not touch the current scene, tools or project.
 - **I** hides the workspace for a fullscreen viewport; **I** again
@@ -25,18 +26,16 @@ The application/game ImGui contexts are unchanged.
 
 ## Render/input contract
 
-The 3D scene still renders through the editor's existing Vulkan render
-graph; it uses the dockable Viewport window's **client area** (not the
-whole workspace). It retains the native 4:3 stage and optional quad
-layout. ImGui draws the dock/tab chrome over that stage. Mouse movement,
-selection, gizmos and camera gestures inside the viewport client remain
-scene-owned; popup/panel/tab interactions remain ImGui-owned.
+The single live renderer draws to a sampled image. A docked or separate
+Viewport displays the image inside its client area. Mouse, pen, wheel,
+gizmos and camera gestures use coordinates local to the SDL window that
+contains the scene. The render graph runs before layout, so a resize takes
+one frame to reach the camera. An inactive viewport tab parks live rendering.
 
-The editor records Vulkan passes **before** building this frame's ImGui
-workspace. Resizing or moving a dock therefore has a **one-frame**
-viewport-geometry delay. Floating views are clipped to the swapchain
-before render-pass offsets are converted to unsigned pixels. An inactive
-Viewport dock tab parks the heavyweight live WYSIWYG renderer.
+A separate single live view can be larger than the primary window. Quad
+helpers and legacy diagnostics share the primary depth and HDR targets,
+so their render area is limited to the main framebuffer. The map can stay
+open alongside the viewport while either view paints the same document.
 
 The top tool strip, main menu and bottom status strip deliberately
 remain fixed. Docking means rearranging **tool windows**; individual
@@ -46,11 +45,11 @@ its SDL3/Vulkan ImGui backends, then uses the backends' built-in secondary
 swapchains via `UpdatePlatformWindows` / `RenderPlatformWindowsDefault`
 after presenting the primary swapchain. Standalone games do not opt in.
 
-**3D scene limitation:** The scene Viewport still composites directly into
-the main window's Vulkan swapchain. It is anchored to the main ImGui
-viewport; detachable tools (Inspector, Assets, Console, etc.) are regular
-ImGui draw data and render in their own OS windows. Rendering the 3D
-scene in a detached native window requires a separate scene render target.
+Use `tests/editor_tcp_replay.py` with `--check-windows` and a private
+terrain project for the GPU regression. It creates hidden native windows,
+replays a pen stroke and checks active-session viewport and tool docking
+over TCP. Add `--check-pixels NEW_DIRECTORY` to compare the rendered
+frames. See the [editor protocol](editor_tcp.md).
 
 ## Visual smoke matrix (requires Editor + Vulkan)
 
@@ -82,8 +81,8 @@ scene in a detached native window requires a separate scene render target.
    second monitor when available), then resize the Viewport splitter.
    The live scene should remain inside its client rect rather than
    disappearing, shifting, or clipping at the original desktop origin.
-   Repeat with the Viewport floated inside the main swapchain; do not
-   expect scene rendering in a detached secondary native window.
+   Repeat with the Viewport detached. Keep World Map visible, paint a
+   continuous 3D stroke, release over another window and undo it once.
 10. Lighting > GI volumes > Lattice (pre-bake): run with and without the
    separate lattice preview fix PR; the dockspace must not obstruct the
    editor-drawn probe spheres when its pass is correctly ordered.

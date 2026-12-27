@@ -345,7 +345,8 @@ void EditorApp::DrawInsetTag() {
     if (SecondViewActive() && m_vpLayout == 0) {
         uint32_t stripX = 0;
         InsetStrip(m_vp, stripX);
-        ImGui::SetNextWindowPos(ImVec2(float(stripX) + 8, m_menuH + 8), ImGuiCond_Always);
+        ImGui::SetNextWindowViewport(StageHost()->ID);
+        ImGui::SetNextWindowPos(OverlayScreenPx(float(stripX) + 8, m_vp.y + 8), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(1.0f); // fully opaque UI
         if (ImGui::Begin("##insetlabel",
                          nullptr,
@@ -500,6 +501,7 @@ void EditorApp::DrawCookWindow() {
     if (!m_showCookWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(470, 620), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Cook & bake");
     if (ImGui::Begin("Cook & bake", &m_showCookWindow))
         DrawCookPanel();
     ImGui::End();
@@ -525,25 +527,8 @@ void EditorApp::DrawLiveViewStage() {
     const int liveVp = LiveViewViewport();
     if (liveVp < 0)
         return;
-    // DETACHED STAGE: the Viewport window lives in a secondary OS
-    // window, so ComputeViewportRects collapsed the main-window
-    // rects to 1x1 (the editor passes cannot record there). Derive
-    // the capture from the RAW dock stage through the shared layout
-    // authority (StageViewportRect) so the drive keeps the true
-    // extent and aspect. Only the SIZE is consumed (the extent
-    // settle + the deadband); the desktop position is irrelevant
-    // because the main-swapchain compose is skipped (its detached
-    // guard in RecordLiveViewComposePass) - the detached window
-    // presents the scene through the ImGui image lane instead.
-    if (m_dockStageDetached) {
-        const ViewportRect stage = StageViewportRect(m_dockViewportRect, liveVp, m_vpLayout);
-        if (stage.w < 8.0f || stage.h < 8.0f)
-            return;
-        m_wysiwygLiveRectMin = ImVec2(stage.x, stage.y);
-        m_wysiwygLiveRectMax = ImVec2(stage.x + stage.w, stage.y + stage.h);
-        m_wysiwygLiveRectFresh = true;
-        return; // the detached lane draws the image in the panel
-    }
+    // Detached and docked stages use the same host-local layout,
+    // projections, picking rectangles and overlay positions.
     const ViewportRect& stage = m_viewports[liveVp].rect;
     if (stage.w < 8.0f || stage.h < 8.0f)
         return;
@@ -559,7 +544,7 @@ void EditorApp::DrawLiveViewStage() {
     // ViewportRect is SDL-window-local, while the ImGui compositor
     // uses desktop/global screen coordinates. Convert exactly once
     // before recording the live composite destination.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 origin = StageHost()->Pos;
     m_wysiwygLiveRectMin = ImVec2(origin.x + stage.x, origin.y + stage.y);
     m_wysiwygLiveRectMax = ImVec2(origin.x + stage.x + stage.w, origin.y + stage.y + stage.h);
     m_wysiwygLiveRectFresh = true;
@@ -567,7 +552,7 @@ void EditorApp::DrawLiveViewStage() {
     // unavailable (attach failed / no scene): the composite paints
     // over the whole rect once it runs.
     if (!(m_wysiwyg && m_wysiwygValid)) {
-        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        ImDrawList* dl = ImGui::GetBackgroundDrawList(StageHost());
         dl->AddText(ImVec2(origin.x + stage.x + 14.0f, origin.y + stage.y + 14.0f),
                     IM_COL32(160, 160, 170, 255),
                     "Lit: %s",
@@ -594,6 +579,7 @@ void EditorApp::DrawGiVizWindow() {
     if (!m_showGiVizWindow || m_mode != EditorMode::Lighting)
         return;
     ImGui::SetNextWindowSize(ImVec2(420, 560), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("GI probe viz");
     if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow))
         return;
     // A 12px color swatch before a text line (the legend rows):

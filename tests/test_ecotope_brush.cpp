@@ -221,6 +221,36 @@ void penWindowRouting() {
               !mouse(scene, SDL_PEN_MOUSEID, false) && input.isMouseButtonHeld(SDL_BUTTON_LEFT) &&
               mouse(scene, 1, false),
           "real mouse takes over from emulated button");
+
+    constexpr SDL_WindowID detached = 77;
+    backend.SetSceneWindow(detached);
+    check(!mouse(scene, 1, true) && !mouse(panel, 1, true) && mouse(detached, 1, true) &&
+              input.isMouseButtonHeld(SDL_BUTTON_LEFT) && mouse(panel, 1, false) &&
+              !input.isMouseButtonHeld(SDL_BUTTON_LEFT),
+          "detached scene owns mouse and cross-window release");
+    auto routed = [&](uint32_t type, SDL_WindowID window) {
+        SDL_Event e{};
+        e.type = type;
+        e.window.windowID = window;
+        return backend.RouteWindowEvent(e, scene, input);
+    };
+    for (auto type : {SDL_EVENT_MOUSE_MOTION,
+                      SDL_EVENT_MOUSE_WHEEL,
+                      SDL_EVENT_PEN_DOWN,
+                      SDL_EVENT_PEN_MOTION,
+                      SDL_EVENT_PEN_AXIS,
+                      SDL_EVENT_PEN_UP})
+        check(routed(type, detached) && !routed(type, scene) && !routed(type, panel),
+              "motion, wheel and tablet stay local to the live viewport");
+    for (auto type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_WINDOW_FOCUS_LOST})
+        check(routed(type, detached) && routed(type, scene) && !routed(type, panel),
+              "scene and host shortcuts only");
+    check(!routed(SDL_EVENT_WINDOW_CLOSE_REQUESTED, detached) &&
+              routed(SDL_EVENT_WINDOW_CLOSE_REQUESTED, scene),
+          "closing a secondary scene never quits");
+    backend.SetSceneWindow(0);
+    check(!mouse(detached, 1, true) && mouse(scene, 1, true) && mouse(scene, 1, false),
+          "redocking restores the original window");
 }
 
 void fixture(const fs::path& dir) {
@@ -573,6 +603,27 @@ void panelGesture(const fs::path& dir) {
     check(panel.cancel(), "escape cancels active gesture");
     frame(440, false);
     check(panel.save() && !panel.dirty(), "save through panel");
+    // Interleave a separate viewport stroke with real ImGui map frames.
+    // A press outside the map used to drop its interpolation anchor and
+    // a release in the other window could commit the wrong transaction.
+    const auto historyBefore = mapDocument->history().undo;
+    const glm::vec2 firstHit{-50, 60};
+    panel.paint(firstHit, 1, 1, false);
+    frame(850, true);
+    check(mapDocument->lastHit() == firstHit, "visible map preserves viewport spacing");
+    frame(850, false);
+    panel.deactivate();
+    check(mapDocument->drawing() && mapDocument->lastHit() == firstHit,
+          "map release or hide cannot finish a viewport stroke");
+    panel.paint({50, 60}, 1, 1, false);
+    panel.finishViewport(false);
+    check(mapDocument->history().undo == historyBefore + 1,
+          "both contacts use a single transaction");
+    panel.bound(fs::absolute(dir))->undo();
+    check(!panel.dirty(), "one undo restores the entire dual-view stroke");
+    ImGui::SetWindowFocus("Map");
+    frame(440, false);
+    check(panel.focused(), "return focus to map for keyboard history");
     ImGui::NewFrame();
     ImGui::Begin("World Channels");
     check(panel.bindScene(fs::absolute(dir)), "channel view shares the map source");

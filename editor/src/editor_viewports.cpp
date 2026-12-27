@@ -60,20 +60,6 @@ inline std::array<glm::vec4, 6> OverlayClipPlanes() {
     };
 }
 
-// Clip-space point -> overlay pixels (caller guarantees the point passed
-// the six-plane test: w >= eps).
-// Convert only at the ImGui draw boundary; Vulkan and input stay local.
-ImVec2 OverlayScreenPx(float x, float y) {
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
-    return ImVec2(origin.x + x, origin.y + y);
-}
-
-ImVec2 OverlayPx(const glm::vec4& c, const ViewportRect& rect) {
-    const float inv = 1.0f / c.w;
-    return OverlayScreenPx(rect.x + (c.x * inv * 0.5f + 0.5f) * rect.w,
-                           rect.y + (c.y * inv * 0.5f + 0.5f) * rect.h);
-}
-
 // Clips one world-space segment to the FULL clip volume (six planes).
 // False only when the whole segment is outside some plane. Each plane
 // yields a parameter interval (the distance is linear in clip coords);
@@ -173,6 +159,29 @@ inline bool OverlayPointVisible(const glm::vec4& clip) {
 }
 
 } // namespace
+
+ImGuiViewport* EditorApp::StageHost() const {
+    // Resolve the stable ID only while drawing. ImGui destroys platform
+    // windows as tabs are closed, redocked or hidden.
+    if (m_uiMode && m_dockStageDetached && m_stagePlatformId)
+        if (auto* host = ImGui::FindViewportByID(m_stagePlatformId))
+            return host;
+    return ImGui::GetMainViewport();
+}
+
+// Clip-space point -> overlay pixels (caller guarantees the point passed
+// the six-plane test: w >= eps).
+// Convert only at the ImGui draw boundary; Vulkan and input stay local.
+ImVec2 EditorApp::OverlayScreenPx(float x, float y) const {
+    const ImVec2 origin = StageHost()->Pos;
+    return ImVec2(origin.x + x, origin.y + y);
+}
+
+ImVec2 EditorApp::OverlayPx(const glm::vec4& c, const ViewportRect& rect) const {
+    const float inv = 1.0f / c.w;
+    return OverlayScreenPx(rect.x + (c.x * inv * 0.5f + 0.5f) * rect.w,
+                           rect.y + (c.y * inv * 0.5f + 0.5f) * rect.h);
+}
 
 EditorApp::BrushPointerInput EditorApp::GetBrushPointerInput() const {
     BrushPointerInput out;
@@ -294,7 +303,8 @@ void EditorApp::DrawSelectionRadial() {
         m_selRadialPos = ImGui::GetIO().MousePos;
         // Grow towards the viewport interior so the terrain controls
         // are reachable when Q is pressed at the bottom or right edge.
-        const auto center = ImGui::GetWindowViewport()->GetCenter();
+        const auto center = StageHost()->GetCenter();
+        ImGui::SetNextWindowViewport(StageHost()->ID);
         ImGui::SetNextWindowPos(
             m_selRadialPos,
             ImGuiCond_Always,
@@ -665,9 +675,9 @@ void EditorApp::DrawViewportChrome() {
             dl->PopClipRect();
         }
     }
-    // Scene viewport rectangles are primary-window-local; ImGui draw lists
+    // Scene viewport rectangles are host-window-local; ImGui draw lists
     // and SetNextWindowPos use desktop/global screen coordinates.
-    const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+    const ImVec2 origin = StageHost()->Pos;
     const int count = ViewportCount();
     for (int i = 0; i < count; ++i) {
         const EditorViewport& vp = m_viewports[i];
@@ -696,6 +706,7 @@ void EditorApp::DrawViewportChrome() {
         if (isMesh || isMat) {
             for (int i = 0; i < count; ++i) {
                 const EditorViewport& vp = m_viewports[i];
+                ImGui::SetNextWindowViewport(StageHost()->ID);
                 ImGui::SetNextWindowPos(ImVec2(origin.x + vp.rect.x, origin.y + vp.rect.y),
                                         ImGuiCond_Always);
                 ImGui::SetNextWindowSize(ImVec2(vp.rect.w, vp.rect.h), ImGuiCond_Always);
@@ -970,7 +981,7 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
         m_showGiVolumeGizmos && m_world && !m_world->m_hierarchy.tables.giVolumes.empty();
     if (!showBaked && !showAuthored)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     // Priority -> stable hue (stacked override volumes read at a glance).
     const auto priorityColor = [](uint32_t priority, int alpha) {
         const float hue = std::fmod(float(priority) * 0.13f, 1.0f);
@@ -987,10 +998,8 @@ void EditorApp::DrawGiVolumePreviewOverlay() {
                 return false; // behind the camera (perspective)
             if (!OverlayPointVisible(c))
                 return false; // outside the projection's clip volume
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
@@ -1207,7 +1216,7 @@ void EditorApp::DrawOctreePreviewOverlay() {
         return;
     if (!m_octreePreviewOn || !m_world)
         return;
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     for (int i = 0; i < ViewportCount(); ++i) {
         const EditorViewport& vp = m_viewports[i];
         const glm::mat4 vpm = vp.viewProj;
@@ -1451,7 +1460,7 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return true;
         return false;
     };
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(StageHost());
     const ::tour::TransformHierarchy& scene = m_world->m_hierarchy;
     const float maxDist = std::max(m_probeOverlayMaxDist, 1.0f);
     const float maxDist2 = maxDist * maxDist;
@@ -1475,10 +1484,8 @@ void EditorApp::DrawCaptureBallOverlay() {
             // between-eye-and-near markers draw over the view.
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false;
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (c.x / c.w * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (c.y / c.w * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         const auto projectInView = [&](const glm::vec3& w, ImVec2& out) {
@@ -1490,10 +1497,8 @@ void EditorApp::DrawCaptureBallOverlay() {
                 return false; // off-screen (the App culls the same way)
             if (ndc.z < 0.0f || ndc.z > 1.0f)
                 return false; // outside the depth range (see project above)
-            out.x = ImGui::GetMainViewport()->Pos.x + vp.rect.x +
-                    (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
-            out.y = ImGui::GetMainViewport()->Pos.y + vp.rect.y +
-                    (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
+            out.x = StageHost()->Pos.x + vp.rect.x + (ndc.x * 0.5f + 0.5f) * float(vp.rect.w);
+            out.y = StageHost()->Pos.y + vp.rect.y + (ndc.y * 0.5f + 0.5f) * float(vp.rect.h);
             return true;
         };
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),

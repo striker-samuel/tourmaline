@@ -680,6 +680,7 @@ void EditorApp::DrawReferencesPanel() {
     if (!m_showReferencesPanel)
         return;
     ImGui::SetNextWindowSize(ImVec2(870, 470), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Reference editor");
     if (!ImGui::Begin("Reference editor", &m_showReferencesPanel)) {
         ImGui::End();
         return;

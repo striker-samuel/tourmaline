@@ -31,7 +31,8 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
         SetBenchmarkHidden(true);
         return true;
     }
-    m_replay.penPath = mode == "tcp-path" || mode == "tcp-path-box";
+    m_replay.windows = mode == "tcp-windows";
+    m_replay.penPath = m_replay.windows || mode == "tcp-path" || mode == "tcp-path-box";
     m_replay.checkBox = mode == "tcp-box" || mode == "tcp-path-box";
     m_replay.tcpFollowup = m_replay.penPath || m_replay.checkBox || mode == "tcp";
     if (m_replay.tcpFollowup) {
@@ -128,10 +129,24 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         RequestClose();
         return true;
     };
+    if (m_replay.windows && m_frameCounter == 40)
+        SetPanelSeparate(WorkspacePanels().front(), true);
     if (m_frameCounter < 100)
         return true;
     if (!m_world || !m_landscape.loaded() || !m_wysiwyg || !m_dockViewportVisible)
         return stop("FAILED: requires live terrain in the primary viewport");
+
+    const auto mainId = SDL_GetWindowID(GetWindow());
+    auto sceneId = mainId;
+    if (m_replay.windows) {
+        sceneId = SDL_WindowID(reinterpret_cast<uintptr_t>(StageHost()->PlatformHandle));
+        auto* secondary = SDL_GetWindowFromID(sceneId);
+        if (!secondary || sceneId == mainId || !(SDL_GetWindowFlags(secondary) & SDL_WINDOW_HIDDEN))
+            return stop("FAILED: expected a hidden secondary viewport");
+        if (m_frameCounter == 100)
+            std::fprintf(stderr, "[WindowReplay] main=%u stage=%u hidden=1\n", mainId, sceneId);
+    }
+    const auto foreignId = sceneId == mainId ? mainId + 1 : mainId;
 
     constexpr Tool tools[] = {Tool::Sculpt, Tool::Scatter, Tool::Channels};
     constexpr const char* names[] = {"sculpt", "scatter", "channels"};
@@ -180,11 +195,14 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
     };
     const int tick = run.tick++;
     if (run.penPath && tick >= 10 && tick <= 12) {
-        // A floating panel has its own SDL coordinates. Use a distinct
-        // synthetic window ID and overlapping local canvas coordinates.
+        // A floating panel has its own SDL coordinates. In the native
+        // replay the main host contains an interactive World Map, where
+        // a real tap would move the camera. Tap its status strip instead.
         using namespace pen_sim;
         const auto& r = m_viewports[0].rect;
-        const Canvas panel{SDL_GetWindowID(GetWindow()) + 1, r.x, r.y, r.w, r.h};
+        const Canvas panel =
+            run.windows ? Canvas{foreignId, 24.f, ImGui::GetMainViewport()->Size.y - 5, 2, 2}
+                        : Canvas{foreignId, r.x, r.y, r.w, r.h};
         const Report down{InRange | Tip | Inverted, 5000, 5000, 600, 4, -10};
         if (tick != 10 && (m_input.pen().inProximity || m_input.isPenPressed() ||
                            m_input.isPenReleased() || m_brushPath.count || m_brushPressed))
@@ -241,8 +259,7 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
         }
         if (i < int(std::size(reports))) {
             const auto& r = m_viewports[0].rect;
-            const Canvas canvas{
-                SDL_GetWindowID(GetWindow()) + (cross && i >= 5 ? 1u : 0u), r.x, r.y, r.w, r.h};
+            const Canvas canvas{(cross && i >= 5) ? foreignId : sceneId, r.x, r.y, r.w, r.h};
             if (!canvas.send(i ? reports[i - 1] : Report{}, reports[i], [](SDL_Event event) {
                     return SDL_PushEvent(&event);
                 }))

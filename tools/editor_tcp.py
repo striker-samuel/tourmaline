@@ -335,7 +335,7 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels", "helpers-main", "helpers-all"),
                              help="select the viewport grid or hide/restore the workspace")
         elif name == "panel":
-            cmd.add_argument("mode", help="panel key to inspect, use block to show or hide")
+            cmd.add_argument("mode", help="panel key to inspect, use block to show, hide, detach or dock")
         elif name == "workspace":
             cmd.add_argument("mode", nargs="?", choices=("world", "assets", "animation", "graph"))
         elif name == "select":

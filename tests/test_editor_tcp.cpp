@@ -452,6 +452,11 @@ void protocol() {
     assert(panel && panel->verb == Verb::Panel && panel->panelOpen == false &&
            std::string_view(panel->term.data()) == "channels");
     assert(!action("v2 panel 1 tools").action->panelOpen);
+    const auto detach = action("v2 panel 1 viewport detach").action;
+    assert(detach && detach->separateWindow == true && !detach->panelOpen);
+    const auto dock = action("v2 panel 1 particles dock").action;
+    assert(dock && dock->separateWindow == false && !dock->panelOpen);
+    assert(!action("v2 panel 1 viewport detach extra").action);
     assert(!action("v2 panel 1 tools toggle").action && !action("v2 panel 1 ../x").action);
     const auto workspace = action("v2 workspace 1 animation").action;
     assert(workspace && workspace->verb == Verb::WorkspaceMode &&

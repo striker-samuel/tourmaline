@@ -22,7 +22,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-#include <Engine/Renderer/mesh.h>        // TerrainVertex + TerrainFullLayout
+#include <Engine/Renderer/mesh.h> // TerrainVertex + TerrainFullLayout
 #include <Engine/Rendergraph/renderer.h>
 #include <Engine/Utils/shader_library.h> // the unified shader reader (dev trees + engine-shaders.pak)
 #include <Engine/platform.h>             // readFile (the .spv loader)
@@ -336,11 +336,11 @@ void EditorApp::RecordMatBallPass() {
     const uint32_t sphereIdx = cube ? m_matBallCubeIdx : m_matBallSphereIdx;
     auto& rg = *m_rendergraph;
     auto& matBallPass = rg.AddPass("MatBall")
-        .SetExtent(smvk::Extent2D{256, 256})
-        .SetColor({m_matBallLogical},
-                  smvk::AttachmentLoadOp::Clear,
-                  smvk::AttachmentStoreOp::Store,
-                  smvk::ClearColor(0.03f, 0.03f, 0.05f, 1.0f));
+                            .SetExtent(smvk::Extent2D{256, 256})
+                            .SetColor({m_matBallLogical},
+                                      smvk::AttachmentLoadOp::Clear,
+                                      smvk::AttachmentStoreOp::Store,
+                                      smvk::ClearColor(0.03f, 0.03f, 0.05f, 1.0f));
     MatBallFrame& frame = rg.PassFrameData<MatBallFrame>(matBallPass);
     frame.program = &m_matBallProgram;
     frame.push = push;
@@ -382,6 +382,7 @@ void EditorApp::DrawMaterialPreview() {
     if (!m_showMaterialPreview)
         return;
     ImGui::SetNextWindowSize(ImVec2(360, 410), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Material preview");
     if (!ImGui::Begin("Material preview", &m_showMaterialPreview)) {
         ImGui::End();
         return;

@@ -358,6 +358,7 @@ void EditorApp::DrawProjectExportWindow() {
     if (!m_showProjectExportWindow)
         return;
     ImGui::SetNextWindowSize(ImVec2(790, 620), ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Export Project (.tourrecipe)");
     if (!ImGui::Begin("Export Project (.tourrecipe)", &m_showProjectExportWindow)) {
         ImGui::End();
         return;

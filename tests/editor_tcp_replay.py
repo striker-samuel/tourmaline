@@ -2013,6 +2013,47 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         expect("work", mode="none", owner=0)
         print("Workspace round trips preserved paint, brush and history", after["rgba"],
               after["mix"], flush=True)
+    if args.check_windows:
+        viewport = f"panel {scene} viewport"
+        layout = f"layout {scene}"
+        assert client.request(f"v2 {viewport} dock") == "v2 error active_required"
+        expect(viewport, open=1, visible=1, separate=1)
+        with client.work(scene):
+            def place(key, separate):
+                cmd = f"panel {scene} {key}"
+                action = " detach" if separate else " dock"
+                expect(cmd + action, open=1)
+                for _ in range(10):
+                    state = expect(cmd, open=1)
+                    if state["pending"] == "0" and state["visible"] == "1" and (
+                            state["separate"] == str(int(separate))):
+                        break
+                else:
+                    raise ValueError((key, action, state))
+                expect(cmd + action, open=1, pending=0)
+            for key in ("tools", "map", "placement", "particles"):
+                cmd = f"panel {scene} {key}"
+                initial = expect(cmd)["open"]
+                place(key, True)
+                expect(viewport, visible=1, separate=1)
+                place(key, False)
+                if initial == "0":
+                    expect(cmd + " hide", open=0)
+            expect(f"view {scene} matcap")
+            for detached in (True, False, True, False):
+                place("viewport", detached)
+                for mode in ("quad", "single"):
+                    expect(layout + " " + mode, layout=mode)
+                    for _ in range(10):
+                        size = expect(f"view {scene}")["viewport"]
+                        target = expect(f"render {scene}")["target"]
+                        if size == target and min(map(int, size.split("x"))) > 128:
+                            break
+                    else:
+                        raise ValueError((mode, detached, size, target))
+                    expect(f"ray {scene} .5 .5")
+                    expect(f"pixels {scene} .25 .25 .75 .75", view="matcap")
+                    print("Window", "detached" if detached else "docked", mode, size, flush=True)
     if args.check_layout:
         layout = f"layout {scene}"
         assert client.request(f"v2 {layout} focus") == "v2 error active_required"
@@ -2120,7 +2161,7 @@ def profile_summary(text, drag_markers=()):
 
 def run(args, prefs):
     key = secrets.token_hex(32)
-    mode = "tcp-path" if args.check_path else "tcp"
+    mode = "tcp-windows" if args.check_windows else "tcp-path" if args.check_path else "tcp"
     if args.check_box:
         mode += "-box"
     env = dict(os.environ, TOURMALINE_EDITOR_PREFS_DIR=prefs,
@@ -2156,6 +2197,8 @@ def run(args, prefs):
             while time.monotonic() < deadline:
                 text = args.log.read_text(encoding="utf-8", errors="replace")
                 if "[BrushReplay] PASS ready for TCP" in text:
+                    if args.check_windows:
+                        assert "[WindowReplay]" in text and "hidden=1" in text
                     if args.check_path:
                         assert all(f"[PenReplay] {tool} hover, pressure, tilt, lift and leave OK" in text
                                    for tool in ("sculpt", "scatter", "channels")), text[-1500:]
@@ -2242,6 +2285,8 @@ if __name__ == "__main__":
                         help="exercise grid, spacing and channel presets without saving")
     parser.add_argument("--copy-resolution", action="store_true",
                         help="also create a new terrain and scene in the disposable project")
+    parser.add_argument("--check-windows", action="store_true",
+                        help="exercise separate hidden SDL windows and dock return with pen input")
     parser.add_argument("--check-layout", action="store_true",
                         help="exercise fullscreen I and quad V, live pixels and picking")
     parser.add_argument("--check-workspaces", action="store_true",
@@ -2316,6 +2361,10 @@ if __name__ == "__main__":
         options.check_operations = options.profile = True
     if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):
         parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
+    if options.check_windows:
+        options.check_path = True
+        if options.check_box:
+            parser.error("--check-windows cannot be combined with --check-box")
     if options.check_presets and not (options.paint and options.check_path):
         parser.error("--check-presets requires --paint and --check-path")
     if options.check_workspaces and not options.paint:
