@@ -237,10 +237,13 @@ struct RasterVsPush {
     // never fault).
     uint64_t skinDeformed = 0;
     uint32_t skinDeformedBase = 0;
-    uint32_t skinValid = 0; // Main packs ScenePaletteMode in bits 1..3.
+    // Bits above bit 0 carry ScenePaletteMode for Main or the number
+    // of deformed vertices for the directional shadow shader.
+    uint32_t skinValid = 0;
 };
 static_assert(sizeof(RasterViewData) == 96);
 static_assert(sizeof(RasterVsPush) == 48);
+static_assert(offsetof(RasterVsPush, skinDeformed) == 32);
 
 // Previous-frame instance transform for the batched motion-vector VS.
 // Indexed by PERSISTENT instance slot; generation matches the instance

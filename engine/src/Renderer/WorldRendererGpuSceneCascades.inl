@@ -9,6 +9,27 @@
 // RecordGpuCascade / HintGpuCascade are WorldRenderer member/static helpers.
 std::array<WorldRenderer::GpuCascadeSubmission, smvk::kMaxCascades> gpuCascades{};
 
+// The skinning pass publishes one deformed span per view. Reuse its
+// current parity for every cascade, including fused submissions. Other
+// pages must never address this page's heap with their global vertex IDs.
+uint32_t cascadeSkinCount = 0;
+if (fc.skinDeformedValid) {
+    for (const auto& page : m_world->pages) {
+        if (page && page->hasSkeleton &&
+            page->GetSkinnedDeformedVertexBase() == fc.skinDeformedBase) {
+            cascadeSkinCount = uint32_t(page->GetSkinnedDeformedSpanBytes() / (5 * sizeof(uint32_t)));
+            break;
+        }
+    }
+}
+const auto attachCascadePose = [&](tour::gpu_scene::RasterVsPush& vs) {
+    if (cascadeSkinCount) {
+        vs.skinDeformed = fc.skinDeformedBda;
+        vs.skinDeformedBase = fc.skinDeformedBase;
+        vs.skinValid = (cascadeSkinCount << 1u) | 1u;
+    }
+};
+
 static const bool s_gpuSceneShadows = [] {
     const char* e = std::getenv("TOURMALINE_GPU_SCENE_SHADOWS");
     return !e || std::strcmp(e, "0") != 0;
@@ -475,6 +496,7 @@ if (shadowProgramsReady && !fusedActive && !m_hierarchyRenderActive && reuseTile
                     result.vs = {workBda, addresses.instances, viewBda,
                                  uint32_t(m_gpuSceneDatabase.instances.Size()),
                                  raster.commandCapacity};
+                    attachCascadePose(result.vs);
 
                     // All scratch is owned per flight by the candidate validator.
                     // This pass must precede the first cascade render pass.
@@ -685,6 +707,7 @@ if (fusedActive && shadowProgramsReady) {
             result.viewLogical = resources.viewLogical;
             result.vs = {workBda, addresses.instances, viewBda, instanceCount,
                          rasterPush.commandCapacity};
+            attachCascadePose(result.vs);
 
             const uint32_t groups = (instanceCount + 63u) / 64u;
             auto& pass = m_rendergraph->AddComputePass("GpuSceneCascadeBuildFused");
@@ -915,6 +938,7 @@ if (m_hierarchyRenderActive && shadowProgramsReady && m_gpuSceneRasterDrawActive
             result.expandedLogical = hierarchy.expandedLogical;
             result.vs = {workBda, m_hierarchyExpandedBda, viewBda, totalRows,
                          rasterPush.commandCapacity};
+            attachCascadePose(result.vs);
 
             const uint32_t groups = (candidates + 63u) / 64u;
             auto& pass = m_rendergraph->AddComputePass("GpuSceneHierarchyShadow");
