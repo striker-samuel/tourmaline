@@ -660,11 +660,10 @@ class EditorApp : public tour::App {
         bool pressed = false, held = false, released = false;
     };
     BrushPressure TipPressure(float pressure) const {
-        return m_tool == Tool::Channels
-                   ? BrushPressure::scales(
-                         pressure, m_ecotopes.pressureStrength, m_ecotopes.pressureSize)
-                   : BrushPressure::scales(
-                         pressure, m_penPressureToStrength, m_penPressureToRadius);
+        if (m_tool == Tool::Channels)
+            return BrushPressure::scales(
+                pressure, m_ecotopes.pressureStrength, m_ecotopes.pressureSize);
+        return (m_tool == Tool::Scatter ? m_scatterPen : m_sculptPen).scales(pressure);
     }
     BrushPath m_brushPath;
     void LocateBrushPointer(BrushPointerInput& out) const;
@@ -1414,8 +1413,7 @@ class EditorApp : public tour::App {
     float m_paintRadius = 8.0f;
     float m_paintStrength = 0.5f;
     float m_paintStrokeSpacing = 0.5f; // radius fraction between stamps
-    bool m_penPressureToStrength = true;
-    bool m_penPressureToRadius = true;
+    PenSettings m_sculptPen, m_scatterPen;
     bool m_eraseScatter = false;
     float m_scatterBrushRadius = 10.0f;
     float m_scatterBrushStrength = 0.8f;
@@ -1428,8 +1426,9 @@ class EditorApp : public tour::App {
     void StampScatterHit(const glm::vec3& hit, float strengthScale, float radiusScale, bool eraser);
 
     void EnsureScatterMaskGraph();
-    char m_terrainPresetName[64] = "Custom Terrain";
-    char m_scatterPresetName[64] = "Custom Scatter";
+    brush::PresetMenu m_terrainPresets{"Custom Terrain", {}};
+    brush::PresetMenu m_scatterPresets{"Custom Scatter", {}};
+    bool ApplyBrushPreset(const brush::Preset& preset);
     // Shared .brushpreset asset picker for sculpting and PlacementGraph.
     void DrawBrushPresetControls(bool scatter);
     glm::vec2 m_paintLast{-1e9f, -1e9f}; // world XZ of last drag stamp

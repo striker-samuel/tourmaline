@@ -73,20 +73,68 @@ using ui::PaletteAction;
 // Dock windows own their placement and tabs. RenderFrame consumes the
 // last completed "Viewport" client rectangle for its GPU scene pass.
 
-// Coalesced drag helpers (member functions for world access).
+bool EditorApp::ApplyBrushPreset(const brush::Preset& p) {
+    if (p.kind == brush::Kind::WorldChannels)
+        return m_ecotopes.applyPreset(p);
+    if (!brush::Valid(p))
+        return false;
+    const bool scatter = p.kind == brush::Kind::Scatter;
+    auto& menu = scatter ? m_scatterPresets : m_terrainPresets;
+    std::snprintf(menu.name, sizeof(menu.name), "%s", p.name.c_str());
+    (scatter ? m_scatterTip : m_terrainTip) = p.tip;
+    (scatter ? m_scatterPen : m_sculptPen) = {p.pressureStrength, p.pressureRadius};
+    if (!scatter) {
+        m_paintRadius = p.radius;
+        m_paintStrength = p.strength;
+        m_paintStrokeSpacing = p.spacing;
+        m_paintOp = p.operation;
+    } else {
+        m_scatterBrushRadius = p.radius;
+        m_scatterBrushStrength = std::clamp(p.strength, 0.0f, 1.0f);
+        m_scatterBrushSpacing = p.spacing;
+        if (auto* graph = m_placement.current()) {
+            bool changed = false;
+            for (auto& [id, node] : graph->nodes) {
+                using placement::NodeKind;
+                const auto set = [&](const char* key, float value) {
+                    if (float(placement::GetAttr(node, key)) == value)
+                        return;
+                    if (!changed)
+                        m_placement.pushUndo();
+                    changed = true;
+                    placement::SetAttr(node, key, value);
+                };
+                if (node.kind == NodeKind::Density)
+                    set("value", p.density);
+                else if (node.kind == NodeKind::Transform) {
+                    set("minScale", p.minScale);
+                    set("maxScale", p.maxScale);
+                } else if (node.kind == NodeKind::Spacing)
+                    set("minSpacing", p.minDistance);
+            }
+            if (changed)
+                MarkPlacementDirty();
+        }
+    }
+    Log("Loaded brush preset: " + p.name);
+    return true;
+}
+
 void EditorApp::DrawBrushPresetControls(bool scatter) {
     using namespace brush;
     ImGui::PushID(scatter ? "scatter_preset" : "terrain_preset");
     auto& tip = scatter ? m_scatterTip : m_terrainTip;
-    char* nameBuf = scatter ? m_scatterPresetName : m_terrainPresetName;
+    auto& menu = scatter ? m_scatterPresets : m_terrainPresets;
+    auto& pen = scatter ? m_scatterPen : m_sculptPen;
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##brushPreset", nameBuf, ImGuiComboFlags_HeightLarge)) {
-        const auto choices = Choices(scatter ? Kind::Scatter : Kind::Terrain, SDL_GetBasePath());
-        for (const auto& [name, p] : choices) {
+    if (ImGui::BeginCombo("##brushPreset", menu.name, ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing())
+            menu.entries = Choices(scatter ? Kind::Scatter : Kind::Terrain, SDL_GetBasePath());
+        for (const auto& [name, p] : menu.entries) {
             ImGui::PushID(name.c_str());
             const auto pos = ImGui::GetCursorScreenPos();
             const auto row = std::max(32.f, ImGui::GetTextLineHeight());
-            const bool chosen = ImGui::Selectable("##choose", name == nameBuf, 0, ImVec2(0, row));
+            const bool chosen = ImGui::Selectable("##choose", name == menu.name, 0, ImVec2(0, row));
             brush::DrawFootprint(p.tip,
                                  p.radius,
                                  !scatter && p.operation == 4,
@@ -100,38 +148,8 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
                                                 ImGui::GetColorU32(ImGuiCol_Text),
                                                 name.c_str());
             ImGui::PopID();
-            if (chosen) {
-                tip = p.tip;
-                m_penPressureToStrength = p.pressureStrength;
-                m_penPressureToRadius = p.pressureRadius;
-                std::snprintf(nameBuf, 64, "%s", p.name.c_str());
-                if (scatter) {
-                    m_scatterBrushRadius = p.radius;
-                    m_scatterBrushStrength = std::clamp(p.strength, 0.0f, 1.0f);
-                    m_scatterBrushSpacing = p.spacing;
-                } else {
-                    m_paintRadius = p.radius;
-                    m_paintStrength = p.strength;
-                    m_paintStrokeSpacing = p.spacing;
-                }
-                if (!scatter) {
-                    m_paintOp = p.operation;
-                } else if (auto* graph = m_placement.current()) {
-                    m_placement.pushUndo();
-                    for (auto& [id, node] : graph->nodes) {
-                        using placement::NodeKind;
-                        if (node.kind == NodeKind::Density)
-                            placement::SetAttr(node, "value", p.density);
-                        else if (node.kind == NodeKind::Transform) {
-                            placement::SetAttr(node, "minScale", p.minScale);
-                            placement::SetAttr(node, "maxScale", p.maxScale);
-                        } else if (node.kind == NodeKind::Spacing)
-                            placement::SetAttr(node, "minSpacing", p.minDistance);
-                    }
-                    MarkPlacementDirty();
-                }
-                Log("Loaded brush preset: " + p.name);
-            }
+            if (chosen)
+                ApplyBrushPreset(p);
         }
         ImGui::EndCombo();
     }
@@ -145,23 +163,23 @@ void EditorApp::DrawBrushPresetControls(bool scatter) {
         ImGui::PopID();
         return;
     }
-    ImGui::Checkbox("Pressure affects strength", &m_penPressureToStrength);
-    ImGui::Checkbox("Pressure affects radius", &m_penPressureToRadius);
+    ImGui::Checkbox("Pressure affects strength", &pen.strength);
+    ImGui::Checkbox("Pressure affects radius", &pen.radius);
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputTextWithHint("##name", "Preset name", nameBuf, 64);
+    ImGui::InputTextWithHint("##name", "Preset name", menu.name, sizeof(menu.name));
     if (scatter)
         ImGui::TextWrapped("Updates density, transform and spacing nodes.");
     if (ImGui::Button("Save brush preset")) {
         Preset p;
-        p.name = nameBuf;
+        p.name = menu.name;
         p.kind = scatter ? Kind::Scatter : Kind::Terrain;
         p.radius = scatter ? m_scatterBrushRadius : m_paintRadius;
         p.strength = scatter ? m_scatterBrushStrength : m_paintStrength;
         p.spacing = scatter ? m_scatterBrushSpacing : m_paintStrokeSpacing;
         p.operation = scatter ? 0 : m_paintOp;
         p.tip = tip;
-        p.pressureStrength = m_penPressureToStrength;
-        p.pressureRadius = m_penPressureToRadius;
+        p.pressureStrength = pen.strength;
+        p.pressureRadius = pen.radius;
         if (scatter) {
             if (const auto* graph = m_placement.current()) {
                 for (const auto& [id, node] : graph->nodes) {
@@ -657,8 +675,9 @@ void EditorApp::DrawWorldMapPanel() {
                                               (pen.x >= canvas.pos.x && pen.y >= canvas.pos.y &&
                                                pen.x < canvas.pos.x + canvas.size.x &&
                                                pen.y < canvas.pos.y + canvas.size.y));
-    const auto [mapStrengthScale, mapRadiusScale] = BrushPressure::scales(
-        penOnMap ? pen.pressure() : 1.f, m_penPressureToStrength, m_penPressureToRadius);
+    const auto& penSettings = scatter ? m_scatterPen : m_sculptPen;
+    const auto [mapStrengthScale, mapRadiusScale] =
+        penSettings.scales(penOnMap ? pen.pressure() : 1.f);
     const float radius = scatter ? BrushRadius(mapRadiusScale)
                          : field ? LandscapeRadius(m_paintRadius * mapRadiusScale)
                                  : m_paintRadius * mapRadiusScale;
@@ -723,8 +742,7 @@ void EditorApp::DrawWorldMapPanel() {
             {penOnMap ? pen.pressure() : 1.f, penOnMap && pen.eraser},
             [&](glm::vec2 at, tour::ui::PenSample sample) {
                 const auto y = at == cursor ? ground : height(at);
-                const auto scales = BrushPressure::scales(
-                    sample.pressure, m_penPressureToStrength, m_penPressureToRadius);
+                const auto scales = penSettings.scales(sample.pressure);
                 if (y)
                     m_interaction->apply(
                         *this, {{at.x, *y, at.y}, scales.strength, scales.radius, sample.eraser});

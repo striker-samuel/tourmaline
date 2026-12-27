@@ -20,6 +20,12 @@
 #include <vector>
 
 namespace editor::brush {
+
+inline void SelectStencil(tour::brush::Tip& tip, tour::brush::Stencil stencil) {
+    tip.alpha.reset();
+    tip.stencil = stencil;
+    tip.invert = false;
+}
 enum class Kind { Terrain, Scatter, WorldChannels };
 
 // Separate registries for different value semantics. A byte channel is
@@ -223,7 +229,7 @@ struct Preset {
 };
 
 inline bool Valid(const Preset& p) {
-    if (!p.tip.valid() || p.name.find_first_of("\r\n") != std::string::npos)
+    if (!p.tip.valid() || p.name.find_first_of("\r\n\0", 0, 3) != std::string::npos)
         return false;
     if (p.kind == Kind::WorldChannels)
         return !p.name.empty() && p.name.size() < 128 && p.radius > 0 && p.radius <= 40000 &&
@@ -462,6 +468,13 @@ inline std::map<std::string, Preset> Choices(Kind kind,
     scan(local);
     return choices;
 }
+
+// Keep the opened menu stable while the pointer moves. Reload when it
+// opens again so saved variations and external edits become visible.
+struct PresetMenu {
+    char name[128]{};
+    std::map<std::string, Preset> entries;
+};
 
 inline bool Save(Preset p) {
     if (!Valid(p))

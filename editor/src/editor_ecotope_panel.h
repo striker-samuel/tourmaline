@@ -30,6 +30,7 @@ class Panel {
     }
     bool bindScene(const std::filesystem::path& directory);
     void channelControls(glm::vec2 point);
+    bool applyPreset(const editor::brush::Preset& preset);
     void paintOnly(int layer);
     bool selectRows(int first, int second = -1, float blend = 0);
     Brush& liveBrush() {
@@ -79,7 +80,7 @@ class Panel {
     bool displayedScene = false;
     float overlay = 0.85f, water = 0;
     char folder[1024]{};
-    char presetName[128] = "Custom";
+    editor::brush::PresetMenu presetMenu{"Custom", {}};
     void ecotopeControls();
     void presets();
     void resolutions();

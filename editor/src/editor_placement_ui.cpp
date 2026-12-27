@@ -551,9 +551,9 @@ void EditorApp::DrawPlacementGraph() {
             ImGui::SameLine();
             ImGui::DragFloat(
                 "Spacing##scatter", &m_scatterBrushSpacing, 0.01f, 0.05f, 2.0f, "%.2f radius");
-            ImGui::Checkbox("Pen pressure to strength##scatter", &m_penPressureToStrength);
+            ImGui::Checkbox("Pen pressure to strength##scatter", &m_scatterPen.strength);
             ImGui::SameLine();
-            ImGui::Checkbox("Pen pressure to radius##scatter", &m_penPressureToRadius);
+            ImGui::Checkbox("Pen pressure to radius##scatter", &m_scatterPen.radius);
             if (ImGui::Button("Undo placement edit") && m_placement.undo()) {
                 doc = m_placement.current();
                 MarkPlacementDirty();

@@ -28,6 +28,18 @@ int main() {
     assert(Read(text, parsed));
     assert(parsed.kind == Kind::Scatter);
     assert(parsed.name == original.name);
+    Preset named = original;
+    named.name.assign(127, 'a');
+    assert(Valid(named));
+    named.name.push_back('b');
+    assert(!Valid(named));
+    named.name = std::string("Clay\0Buildup", 12);
+    assert(!Valid(named));
+    auto tip = original.tip;
+    tip.alpha = std::make_shared<tour::brush::Alpha>();
+    tip.invert = true;
+    SelectStencil(tip, tour::brush::Stencil::Chisel);
+    assert(!tip.alpha && !tip.invert && tip.stencil == tour::brush::Stencil::Chisel && tip.valid());
     assert(std::fabs(parsed.radius - 7.0f) < 1e-5f);
     assert(std::fabs(parsed.minDistance - 3.0f) < 1e-5f);
     assert(std::fabs(parsed.density - 0.4f) < 1e-5f);

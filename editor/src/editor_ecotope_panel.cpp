@@ -83,7 +83,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     picking = false;
     suppress = false;
     overlayChannel = previewMode = 0;
-    std::snprintf(presetName, sizeof(presetName), "Custom");
+    std::snprintf(presetMenu.name, sizeof(presetMenu.name), "Custom");
     brush.low = doc->meta.baseY;
     brush.high = brush.low + doc->meta.range;
     brush.radius = doc->pitch() * 10;
@@ -524,30 +524,39 @@ void Panel::ecotopeControls() {
     ImGui::TreePop();
 }
 
+bool Panel::applyPreset(const editor::brush::Preset& p) {
+    if (!doc || p.kind != editor::brush::Kind::WorldChannels || !editor::brush::Valid(p) ||
+        (p.operation == int(Mode::Paint) && p.channels.ecotope > 0 &&
+         !p.channels.hasRows(doc->ecotopes.rows.size())))
+        return false;
+    std::snprintf(presetMenu.name, sizeof(presetMenu.name), "%s", p.name.c_str());
+    brush.mode = Mode(p.operation);
+    brush.channels = p.channels;
+    brush.tip = p.tip;
+    pressureSize = p.pressureRadius;
+    pressureStrength = p.pressureStrength;
+    brush.radius = std::clamp(p.radius, doc->pitch(), doc->maxBrushRadius());
+    brush.flow = p.strength;
+    brush.spacing = p.spacing;
+    brush.hardness = p.hardness;
+    brush.filterHeight = p.filterHeight;
+    brush.low = p.low;
+    brush.high = p.high;
+    brush.filterSlope = p.filterSlope;
+    brush.slope = p.slope;
+    picking = false;
+    map.tool = wm::Tool::Sculpt;
+    return true;
+}
+
 void Panel::presets() {
     namespace assets = editor::brush;
-    if (ImGui::BeginCombo("Brush preset", presetName)) {
-        const auto choices = assets::Choices(assets::Kind::WorldChannels, SDL_GetBasePath());
-        for (const auto& [name, p] : choices) {
-            if (ImGui::Selectable(name.c_str())) {
-                std::snprintf(presetName, sizeof(presetName), "%s", name.c_str());
-                brush.mode = Mode(p.operation);
-                brush.channels = p.channels;
-                brush.tip = p.tip;
-                pressureSize = p.pressureRadius;
-                pressureStrength = p.pressureStrength;
-                brush.radius = std::clamp(p.radius, doc->pitch(), doc->maxBrushRadius());
-                brush.flow = p.strength;
-                brush.spacing = p.spacing;
-                brush.hardness = p.hardness;
-                brush.filterHeight = p.filterHeight;
-                brush.low = p.low;
-                brush.high = p.high;
-                brush.filterSlope = p.filterSlope;
-                brush.slope = p.slope;
-                picking = false;
-                map.tool = wm::Tool::Sculpt;
-            }
+    if (ImGui::BeginCombo("Brush preset", presetMenu.name)) {
+        if (ImGui::IsWindowAppearing())
+            presetMenu.entries = assets::Choices(assets::Kind::WorldChannels, SDL_GetBasePath());
+        for (const auto& [name, p] : presetMenu.entries) {
+            if (ImGui::Selectable(name.c_str(), name == presetMenu.name) && !applyPreset(p))
+                message = "This preset needs a palette row missing from the current terrain.";
         }
         ImGui::EndCombo();
     }
@@ -604,11 +613,11 @@ void Panel::presets() {
         ImGui::TextWrapped("Zero weight locks a channel. Coverage below 0.5 cuts holes. "
                            "Use full coverage to fill them.");
         ImGui::Separator();
-        ImGui::InputText("Asset name", presetName, sizeof(presetName));
+        ImGui::InputText("Asset name", presetMenu.name, sizeof(presetMenu.name));
         if (ImGui::Button("Save preset")) {
             assets::Preset p;
             p.kind = assets::Kind::WorldChannels;
-            p.name = presetName;
+            p.name = presetMenu.name;
             p.operation = int(brush.mode);
             p.channels = brush.channels;
             p.tip = brush.tip;

@@ -18,6 +18,14 @@ struct BrushPressure {
     }
 };
 
+struct PenSettings {
+    bool strength = true, radius = true;
+
+    BrushPressure scales(float pressure) const {
+        return BrushPressure::scales(pressure, strength, radius);
+    }
+};
+
 // A large jump must still deposit the final sample under the pointer.
 // Keep the usual remainder for short segments and cap only the work.
 struct StampSegment {

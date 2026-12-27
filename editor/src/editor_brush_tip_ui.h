@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <Engine/Placement/brush_tip.h>
+#include "editor_brush_presets.h"
 #include <cstdio>
 #include <imgui.h>
 #include <stb_image.h>
@@ -163,9 +163,7 @@ inline void DrawTipControls(tour::brush::Tip& tip,
         if (ImGui::BeginCombo("Shape", tip.alpha ? "Image" : shapes[int(tip.stencil)])) {
             for (int i = 0; i < IM_ARRAYSIZE(shapes); ++i)
                 if (ImGui::Selectable(shapes[i], !tip.alpha && i == int(tip.stencil))) {
-                    tip.alpha.reset();
-                    tip.stencil = Stencil(i);
-                    tip.invert = false;
+                    SelectStencil(tip, Stencil(i));
                 }
             ImGui::EndCombo();
         }
