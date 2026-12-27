@@ -589,7 +589,7 @@ struct ScreenSpaceReflections {
     // Full-res composite (base HDR + upsampled reflection).
     ::tour::PostHdrOutput postHdr;
     Extent2D extent{0, 0};     // full-res composite extent (= depth/HDR extent)
-    Extent2D halfExtent{0, 0}; // max(1, full / 2) per axis
+    Extent2D halfExtent{0, 0}; // max(1, ceil(full / 2)) per axis
     Format format = Format::RGBA16_Float;
     // Debug contribution attachment (desc.debugContrib, the .dbg compose
     // variant): full-res RGBA16F, carries the composite's exact ADD term
@@ -743,7 +743,7 @@ struct ScreenSpaceReflections {
     // Half extent, the CEIL form (n+1)/2 (the odd-extent column/row fix
     // - see ssgi.h's note). Every shader in this chain receives the
     // extent via its push (halfW/halfH), so the single definition stays
-    // authoritative; ssr_compose.frag.hlsl's in-shaper twin uses the
+    // authoritative; ssr_compose.frag.hlsl's in-shader twin uses the
     // same ceil form.
     static Extent2D HalfExtentFor(Extent2D full) {
         return {
@@ -1567,10 +1567,9 @@ struct ScreenSpaceReflections {
         assert(frameUniformsAddr != 0);
         assert(extent.width != 0 && extent.height != 0);
         assert(halfExtent.width != 0 && halfExtent.height != 0);
-        // EXTENT INVARIANTS (the dark-triangle hunt — see the temporal
-        // variant's pair for the reasoning).
-        assert(halfExtent.width == std::max(1u, extent.width / 2u));
-        assert(halfExtent.height == std::max(1u, extent.height / 2u));
+        // Include the last column and row even when a dock leaves an odd extent.
+        assert(halfExtent.width == HalfExtentFor(extent).width);
+        assert(halfExtent.height == HalfExtentFor(extent).height);
         assert(hzbMip1Stride >= halfExtent.width);
 
         const bool gbufferOn = !gbufferView.empty() && gbufferBindlessIndex != UINT32_MAX;
@@ -1907,14 +1906,9 @@ struct ScreenSpaceReflections {
         assert(extent.width != 0 && extent.height != 0);
         assert(halfExtent.width != 0 && halfExtent.height != 0);
         assert(parity < 2);
-        // EXTENT INVARIANTS (the dark-triangle hunt): the half extent is
-        // the exact integer halving (the classify's receiver-buffer stride
-        // and the blur/compose tap domain), and the HZB mip1 row stride
-        // must cover the half-extent column domain (mip1 = ceil(full/2) >=
-        // half by construction — a violation means the pyramid and the SSR
-        // targets disagree about the render extent).
-        assert(halfExtent.width == std::max(1u, extent.width / 2u));
-        assert(halfExtent.height == std::max(1u, extent.height / 2u));
+        // Classify, history and HZB mip 1 all use the same ceil-half domain.
+        assert(halfExtent.width == HalfExtentFor(extent).width);
+        assert(halfExtent.height == HalfExtentFor(extent).height);
         assert(hzbMip1Stride >= halfExtent.width);
 
         const bool gbufferOn = !gbufferView.empty() && gbufferBindlessIndex != UINT32_MAX;

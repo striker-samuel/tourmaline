@@ -3076,6 +3076,23 @@ bool smvk::VulkanCore::Init() {
                                "debug info)");
 
             std::vector<const char*> enabledExtensions = config_.deviceExtensions;
+#if defined(TOURMALINE_SHADER_DEBUG_INFO) && defined(VK_KHR_shader_relaxed_extended_instruction)
+            // Recent DXC emits OpExtInstWithForwardRefsKHR in non-semantic source
+            // maps. Request the feature only for builds that carry debug info.
+            VkPhysicalDeviceShaderRelaxedExtendedInstructionFeaturesKHR debugRefs{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_RELAXED_EXTENDED_INSTRUCTION_FEATURES_KHR};
+            if (selected.Has(VK_KHR_SHADER_RELAXED_EXTENDED_INSTRUCTION_EXTENSION_NAME)) {
+                VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                                &debugRefs};
+                vkGetPhysicalDeviceFeatures2(physicalDevice_, &query);
+                if (debugRefs.shaderRelaxedExtendedInstruction) {
+                    debugRefs.pNext = feats2.pNext;
+                    feats2.pNext = &debugRefs;
+                    enabledExtensions.push_back(
+                        VK_KHR_SHADER_RELAXED_EXTENDED_INSTRUCTION_EXTENSION_NAME);
+                }
+            }
+#endif
             if (enableHostCopy)
                 enabledExtensions.push_back(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
             if (enableMeshShader)
