@@ -275,7 +275,13 @@ class Document {
     EcotopeTable savedTable;
     std::vector<uint16_t> heights;
     std::vector<Source> tiles;
-    std::deque<Edit> past, future;
+    // Block exchange changes values, never the occupied masks or patch size.
+    struct Gesture {
+        Edit edit;
+        size_t bytes;
+    };
+    std::deque<Gesture> past, future;
+    size_t pastBytes = 0;
     Edit pending;
     size_t finishedTiles = 0;
     std::optional<glm::vec2> anchor;

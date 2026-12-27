@@ -822,10 +822,9 @@ size_t Document::editBytes(const Edit& change) {
 
 Document::History Document::history() const {
     History result{past.size(), future.size()};
-    for (const auto& edit : past)
-        result.undoBytes += editBytes(edit);
-    for (const auto& edit : future)
-        result.redoBytes += editBytes(edit);
+    result.undoBytes = pastBytes;
+    for (const auto& gesture : future)
+        result.redoBytes += gesture.bytes;
     for (const auto& tile : tiles)
         if (tile.original)
             result.restoreBytes += sizeof(Snapshot) + tile.original->blockBytes();
@@ -838,15 +837,15 @@ void Document::finish() {
     if (pending.empty())
         return;
     future.clear();
-    past.push_back(std::move(pending));
+    const size_t bytes = editBytes(pending);
+    past.push_back({std::move(pending), bytes});
+    pastBytes += bytes;
     pending.clear();
     // Budget either direction of a swap equally. Even one enormous
     // gesture must be undoable in full.
-    size_t bytes = 0;
-    for (const auto& edit : past)
-        bytes += editBytes(edit);
-    while (past.size() > 1 && (past.size() > History::maxGestures || bytes > History::budget)) {
-        bytes -= editBytes(past.front());
+    while (past.size() > 1 &&
+           (past.size() > History::maxGestures || pastBytes > History::budget)) {
+        pastBytes -= past.front().bytes;
         past.pop_front();
     }
 }
@@ -861,7 +860,8 @@ void Document::cancel() {
 void Document::undo() {
     finish();
     if (!past.empty()) {
-        exchange(past.back());
+        exchange(past.back().edit);
+        pastBytes -= past.back().bytes;
         future.push_back(std::move(past.back()));
         past.pop_back();
     }
@@ -870,7 +870,8 @@ void Document::undo() {
 void Document::redo() {
     finish();
     if (!future.empty()) {
-        exchange(future.back());
+        exchange(future.back().edit);
+        pastBytes += future.back().bytes;
         past.push_back(std::move(future.back()));
         future.pop_back();
     }

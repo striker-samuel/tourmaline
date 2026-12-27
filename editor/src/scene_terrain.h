@@ -52,6 +52,28 @@ struct SceneTerrain {
     void applyOverrides(std::span<const TerrainChange> patch, bool forward) {
         if (patch.empty())
             return;
+        // Repainting existing samples changes no keys in either direction.
+        // Seek once, then walk only the affected range without rebuilding edited.
+        if (std::all_of(patch.begin(), patch.end(), [](const TerrainChange& delta) {
+                return delta.hadOverride;
+            })) {
+            auto pos = std::lower_bound(
+                edited.begin(), edited.end(), patch.front().index, [](const Sample& item, auto key) {
+                    return item.first < key;
+                });
+            size_t matched = 0;
+            for (const auto& delta : patch) {
+                while (pos != edited.end() && pos->first < delta.index)
+                    ++pos;
+                if (pos == edited.end() || pos->first != delta.index)
+                    break;
+                pos->second = forward ? delta.after : delta.before;
+                ++pos;
+                ++matched;
+            }
+            if (matched == patch.size())
+                return;
+        }
         std::vector<Sample> next;
         next.reserve(edited.size() + (forward ? patch.size() : 0));
         auto it = edited.begin();
