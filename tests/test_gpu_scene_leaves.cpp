@@ -5,6 +5,7 @@
 #include <Engine/Renderer/gpu_scene_leaf.h>
 #include <Engine/Renderer/gpu_scene_world.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <span>
@@ -159,14 +160,79 @@ void CheckMembership() {
     CHECK(db.leafMembers.LiveCount() == 0);
 }
 
+void CheckDenseMoves() {
+    RenderDatabase db{};
+    LeafRegistry leaves;
+    std::array<Id, 384> ids;
+    for (auto& id : ids) {
+        id = db.instances.Insert(Instance{});
+        leaves.Upsert(id, db);
+    }
+    CHECK(leaves.PendingLeafCount() == 1 && leaves.Flush(db));
+
+    // Scramble the journal and alternate between many cells and one.
+    // Repeatedly move the same slot before publishing to exercise offset
+    // repair on swap removal, reordering and recycling empty cells.
+    for (unsigned pass = 0; pass < 8; ++pass) {
+        for (size_t j = 0; j < ids.size(); ++j) {
+            const size_t n = j * 73 % ids.size();
+            auto& id = ids[n];
+            if (n % 11 == pass) {
+                const auto old = id;
+                CHECK(db.instances.Erase(old));
+                id = db.instances.Insert(Instance{});
+                CHECK(old.slot == id.slot && old.generation != id.generation);
+                leaves.Upsert(id, db);
+                leaves.Remove(old);
+                CHECK(!leaves.LeafForInstance(old));
+            }
+            Instance instance{};
+            for (int step : {1, 0}) {
+                const double x = (pass % 2 ? 0.0 : double(n % 23) - 11.0) + step;
+                // Far-apart cells sharing a lookup hint must stay distinct.
+                const double z = pass % 2 ? 0.0 : 1024.0 * (n % 3);
+                instance.worldPosition =
+                    tour::SplitDoubleFloat(glm::dvec3(64.0 * x, 0.0, 64.0 * z));
+                CHECK(db.instances.Update(id, instance));
+                leaves.Upsert(id, db);
+            }
+        }
+        CHECK(leaves.Flush(db) && leaves.PendingLeafCount() == 0);
+        const auto tickets = leaves.Tickets(db);
+        CHECK(tickets.size() == (pass % 2 ? 1u : 69u));
+        std::array<bool, 384> seen{};
+        for (size_t i = 0; i < tickets.size(); ++i) {
+            const auto& t = tickets[i];
+            CHECK(!i || tickets[i - 1].cell < t.cell);
+            uint32_t previous = 0;
+            for (size_t k = 0; k < t.memberCount; ++k) {
+                const auto ref = db.leafMembers.Rows()[t.firstMember + k].value.ref;
+                const Id id{ref.x, ref.y};
+                const auto* inst = db.instances.Get(id);
+                CHECK(inst && LeafRegistry::CellFor(*inst) == t.cell);
+                CHECK(leaves.LeafForInstance(id) == t.leaf);
+                CHECK(!k || previous < ref.x);
+                CHECK(ref.x < seen.size() && !seen[ref.x]);
+                if (ref.x < seen.size())
+                    seen[ref.x] = true;
+                previous = ref.x;
+            }
+        }
+        CHECK(std::all_of(seen.begin(), seen.end(), [](bool found) { return found; }));
+    }
+    leaves.Clear(db);
+    CHECK(!leaves.LeafForInstance(ids[0]));
+    leaves.Upsert(ids[0], db);
+    CHECK(leaves.Flush(db) && leaves.LeafCount() == 1);
+}
+
 void CheckLargeWorldAndShear() {
     RenderDatabase db{};
     LeafRegistry leaves{};
     const auto mesh = db.meshes.Insert(Mesh{0, 0, 0, MeshFlagCompleteBounds});
     CHECK(mesh);
     Instance instance{};
-    instance.worldPosition =
-        tour::SplitDoubleFloat(glm::dvec3(-1e12 + 0.125, 12.0, 1e12 + 0.5));
+    instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(-1e12 + 0.125, 12.0, 1e12 + 0.5));
     instance.localSphere = glm::vec4(0, 0, 0, 4);
     instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0, 0);
     // Sheared basis: Frobenius norm must include off-axis terms.
@@ -197,6 +263,7 @@ void CheckLargeWorldAndShear() {
 
 int main() {
     CheckMembership();
+    CheckDenseMoves();
     CheckLargeWorldAndShear();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

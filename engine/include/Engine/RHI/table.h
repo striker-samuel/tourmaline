@@ -75,6 +75,23 @@ template <GpuRecord Wire, uint32_t FrameCount> class TableStorage {
         if (forceFull) {
             if (!rows_.empty() && !write(0, Data(), rows_.size()))
                 return false;
+        } else if (indices.size() >= 256 && indices.size() >= rows_.size() / 8) {
+            // Dense moves can invalidate most of a flight at once. Its dirty
+            // mask already encodes the exact sorted runs. Never upload clean
+            // gaps, and keep the complete journal until every write succeeds.
+            const uint32_t bit = uint32_t(1) << flight;
+            size_t i = 0;
+            while (i < rows_.size()) {
+                if (!(pendingMasks_[i] & bit)) {
+                    ++i;
+                    continue;
+                }
+                const size_t first = i++;
+                while (i < rows_.size() && (pendingMasks_[i] & bit))
+                    ++i;
+                if (!write(first, Data() + first, i - first))
+                    return false;
+            }
         } else if (!indices.empty()) {
             std::sort(indices.begin(), indices.end());
             size_t first = indices[0];

@@ -940,6 +940,25 @@ int main() {
         CHECK(respawned.created == 1 && respawned.meshesCreated == 0);
         CHECK(replacementKey != key1 && replacementKey.registration == key2.registration);
         CHECK(sync.Find(replacementKey) && !sync.Find(key1));
+
+        // The reused node slot must update only the new instance via the
+        // new topology binding, regardless of journal order or duplication.
+        const auto newId = sync.Find(replacementKey);
+        const auto newNode = ::tour::NodeHandleSlot(replacement);
+        for (const auto node : {newNode, b}) {
+            world.m_hierarchy.localTransform[node][3].x = node == b ? -20.f : 900.f;
+            tour::markAsChanged(world.m_hierarchy, int(node));
+        }
+        tour::recalculateGlobalTransforms(world.m_hierarchy);
+        world.m_hierarchy.gpuSceneGlobalChanges.push_back(newNode);
+        const auto movedAgain = sync.Synchronize(world, snapshot);
+        CHECK(!movedAgain.topologyReconciled && movedAgain.updated == 2);
+        CHECK(world.m_hierarchy.gpuSceneGlobalChanges.empty());
+        CHECK(!world.m_hierarchy.gpuSceneGlobalQueued[newNode]);
+        CHECK(!snapshot.instances.Get(idA) && !sync.LeafForInstance(idA));
+        CHECK(snapshot.instances.Get(newId)->worldPosition.high.x == 900.f);
+        CHECK(snapshot.instances.Get(idB)->worldPosition.high.x == -20.f);
+        CHECK(sync.LeafForInstance(newId) != sync.LeafForInstance(idB));
     }
     // Temporal GPU-scene seed is keyed by persistent slot + generation,
     // not by work slot, draw order or last frame's geometry ID.

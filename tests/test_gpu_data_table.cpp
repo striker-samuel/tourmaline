@@ -109,6 +109,43 @@ void CheckPackedRows() {
     Check(table.Contains(copy) && table.Get(copy)->id == 66, "insertion can copy a borrowed row");
 }
 
+void CheckDensePublish() {
+    Packed table;
+    std::array<Packed::Id, 2048> ids;
+    for (auto& id : ids)
+        id = table.Insert({});
+    auto accept = [](size_t, const Small*, size_t) { return true; };
+    Check(table.PublishRows(0, true, accept), "start with a clean first flight");
+    for (size_t i = ids.size(); i-- > 0;) {
+        if (i % 8 < 3)
+            Check(table.Update(ids[i], {42, 0}), "dense reverse update");
+    }
+    const auto pending = table.PendingRows(0);
+    size_t calls = 0;
+    Check(!table.PublishRows(0, false, [&](size_t, const Small*, size_t) { return ++calls < 4; }),
+          "failed dense partial publication");
+    Check(calls == 4 && table.PendingRows(0) == pending, "retry keeps every dirty run");
+    calls = 0;
+    Check(table.PublishRows(0,
+                            false,
+                            [&](size_t first, const Small* rows, size_t count) {
+                                Check(first == 8 * calls && count == 3 &&
+                                          rows == table.Data() + first,
+                                      "only the changed rows in ascending order");
+                                ++calls;
+                                return true;
+                            }),
+          "dense retry");
+    Check(calls == 256 && !table.PendingRows(0) && table.PendingRows(1) == ids.size(),
+          "dense flight isolation");
+    Check(table.PublishRows(1,
+                            false,
+                            [&](size_t first, const Small*, size_t count) {
+                                return !first && count == ids.size();
+                            }),
+          "dense final row included");
+}
+
 void CheckMirror() {
     using Owner = std::unique_ptr<std::byte[]>;
     tbl::TableMirror<Meshes, Owner> mirror;
@@ -245,6 +282,7 @@ void CheckIndexedRows() {
 int main() {
     CheckRanges();
     CheckPackedRows();
+    CheckDensePublish();
     CheckMirror();
     CheckRangeReuse();
     CheckIndexedRows();

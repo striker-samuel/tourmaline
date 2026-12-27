@@ -61,6 +61,9 @@ struct SourceRecord {
     // material default. Forwarded to the lit FS location-9 input.
     uint32_t userData = 0;
     uint32_t blockOrder = InvalidIndex;
+    // Transient index for returning the binding to the current topology.
+    // Persistent identity is still the registration + source slot + generation.
+    uint32_t worldNode = InvalidIndex;
 };
 // Flattened root nodes in draw order within each movable block. Bind once
 // per topology. The ordinary transform journal remains the CPU authority.
@@ -312,9 +315,13 @@ class SceneRegistry {
         auto it = instances_.find(key);
         if (it == instances_.end())
             return false;
-        if (!UpdateRow(it->second, model, db))
+        return UpdateBound(it->second, model, db);
+    }
+
+    [[nodiscard]] bool UpdateBound(InstanceId id, const glm::dmat4& model, RenderDatabase& db) {
+        if (!UpdateRow(id, model, db))
             return false;
-        changed_.push_back(it->second);
+        changed_.push_back(id);
         return true;
     }
 
@@ -340,7 +347,10 @@ class SceneRegistry {
         return UpdateGlobal(key, glm::dmat4(model), db);
     }
 
-    SyncStats Reconcile(std::span<const SourceRecord> sources, RenderDatabase& db) {
+    SyncStats Reconcile(std::span<const SourceRecord> sources,
+                        RenderDatabase& db,
+                        std::span<InstanceId> bindings = {}) {
+        std::fill(bindings.begin(), bindings.end(), InstanceId{});
         SyncStats stats{};
         std::unordered_set<SourceKey, SourceKeyHash> seen, usedMeshes;
         seen.reserve(sources.size());
@@ -369,11 +379,15 @@ class SceneRegistry {
             if (it == instances_.end()) {
                 auto handle = db.instances.Insert(data);
                 if (handle) {
+                    if (r.worldNode < bindings.size())
+                        bindings[r.worldNode] = handle;
                     instances_.emplace(r.instance, handle);
                     changed_.push_back(handle);
                     ++stats.created;
                 }
             } else {
+                if (r.worldNode < bindings.size())
+                    bindings[r.worldNode] = it->second;
                 const Instance* old = db.instances.Get(it->second);
                 if (old && std::memcmp(old, &data, sizeof(data)) != 0 &&
                     db.instances.Update(it->second, data)) {
@@ -465,7 +479,7 @@ class WorldSynchronizer {
                             ++chunk;
                         if (block[i] >= nodeCount || blockNodes_[block[i]].chunk)
                             throw std::invalid_argument("Invalid or duplicate instance block node");
-                        blockNodes_[block[i]] = {{}, chunk, order++};
+                        blockNodes_[block[i]] = {chunk, order++};
                     }
                 }
             }
@@ -473,6 +487,10 @@ class WorldSynchronizer {
                 nodeKeys_ = static_cast<SourceKey*>(
                     smvk::AppArena().Allocate(nodeCount * sizeof(SourceKey), alignof(SourceKey)));
                 std::uninitialized_value_construct_n(nodeKeys_, nodeCount);
+                using Id = SceneRegistry::InstanceId;
+                nodeInstances_ = static_cast<Id*>(
+                    smvk::AppArena().Allocate(nodeCount * sizeof(Id), alignof(Id)));
+                std::uninitialized_value_construct_n(nodeInstances_, nodeCount);
                 nodeKeyCapacity_ = nodeCount;
             }
             nodeKeyCount_ = nodeCount;
@@ -579,6 +597,7 @@ class WorldSynchronizer {
                     continue;
                 }
                 SourceRecord record{};
+                record.worldNode = item.node;
                 if (!blockNodes_.empty())
                     record.blockOrder = blockNodes_[item.node].order;
                 record.instance = key;
@@ -675,7 +694,9 @@ class WorldSynchronizer {
                 std::stable_sort(records, records + recordCount, [](const auto& a, const auto& b) {
                     return a.blockOrder < b.blockOrder;
                 });
-            stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount), db);
+            stats = registry_.Reconcile(std::span<const SourceRecord>(records, recordCount),
+                                        db,
+                                        {nodeInstances_, nodeKeyCount_});
             std::destroy_n(records, recordCount);
             stats.topologyReconciled = true;
             // Read-only hierarchical-instancing diagnostic (TOURMALINE_GRID_DIAG=1):
@@ -750,12 +771,9 @@ class WorldSynchronizer {
                 leafRegistry_.Clear(db);
                 (void)registry_.TakeDeltas();
                 for (size_t node = 0; node < nodeKeyCount_; ++node) {
-                    if (const auto id = registry_.Find(nodeKeys_[node])) {
-                        auto* member = blockNodes_.empty() ? nullptr : &blockNodes_[node];
-                        if (member && member->chunk)
-                            member->id = id;
-                        leafRegistry_.Upsert(id, db, member ? member->chunk : 0);
-                    }
+                    if (const auto id = nodeInstances_[node])
+                        leafRegistry_.Upsert(
+                            id, db, blockNodes_.empty() ? 0 : blockNodes_[node].chunk);
                 }
                 stats.leafPublicationOk = leafRegistry_.Flush(db);
             } else {
@@ -778,31 +796,32 @@ class WorldSynchronizer {
                 return stats; // keep prior revision; retry before any GPU upload
             geometryRevision_ = geometryRevision;
         }
-        // Recalc can append the same node multiple times before a frame.
+        // The scene queues each changed node once until we drain the journal.
+        // Consume its final transform via the topology's generational handle.
+        // UpdateRow also rejects redundant writes. Leaf publication sorts
+        // changes by cell and member, independent of journal order.
         auto& dirty = world.m_hierarchy.gpuSceneGlobalChanges;
-        std::sort(dirty.begin(), dirty.end());
-        dirty.erase(std::unique(dirty.begin(), dirty.end()), dirty.end());
         uint32_t previousChunk = 0;
         for (::tour::NodeId node : dirty) {
-            if (node < blockNodes_.size() && blockNodes_[node].id) {
-                const auto& member = blockNodes_[node];
-                if (SceneRegistry::UpdateRow(
-                        member.id, tour::GlobalTransformDouble(world.m_hierarchy, node), db)) {
-                    if (previousChunk != member.chunk)
-                        leafRegistry_.RefitChunk(member.chunk);
-                    previousChunk = member.chunk;
-                    ++stats.updated;
-                }
-                continue;
-            }
-            if (node < nodeKeyCount_ && node < world.m_hierarchy.globalTransform.size() &&
-                registry_.UpdateGlobal(
-                    nodeKeys_[node], tour::GlobalTransformDouble(world.m_hierarchy, node), db))
-                ++stats.updated;
-        }
-        for (::tour::NodeId node : dirty)
             if (node < world.m_hierarchy.gpuSceneGlobalQueued.size())
                 world.m_hierarchy.gpuSceneGlobalQueued[node] = 0;
+            if (node >= nodeKeyCount_ || !nodeInstances_[node] ||
+                node >= world.m_hierarchy.globalTransform.size())
+                continue;
+            const auto id = nodeInstances_[node];
+            const auto model = tour::GlobalTransformDouble(world.m_hierarchy, node);
+            const uint32_t chunk = blockNodes_.empty() ? 0 : blockNodes_[node].chunk;
+            if (chunk) {
+                if (SceneRegistry::UpdateRow(id, model, db)) {
+                    if (previousChunk != chunk)
+                        leafRegistry_.RefitChunk(chunk);
+                    previousChunk = chunk;
+                    ++stats.updated;
+                }
+            } else if (registry_.UpdateBound(id, model, db)) {
+                ++stats.updated;
+            }
+        }
         dirty.clear();
         stats.leafPublicationOk = SyncLeaves(db, meshPublicationChanged);
         return stats;
@@ -1069,7 +1088,6 @@ class WorldSynchronizer {
     LeafRegistry leafRegistry_;
     HierarchySpatialIndex hierarchyIndex_;
     struct BlockNode {
-        Handle<Instance> id{};
         uint32_t chunk = 0, order = InvalidIndex;
     };
     std::vector<BlockNode> blockNodes_;
@@ -1081,6 +1099,7 @@ class WorldSynchronizer {
         uint32_t worldIndex = InvalidIndex;
     };
     SourceKey* nodeKeys_ = nullptr; // AppArena-owned, retained across topology refreshes
+    SceneRegistry::InstanceId* nodeInstances_ = nullptr; // same lifetime and indexing as nodeKeys_
     size_t nodeKeyCount_ = 0, nodeKeyCapacity_ = 0;
     MeshSourceEntry* meshSources_ = nullptr; // AppArena-owned, persistent
     size_t meshSourceCount_ = 0, meshSourceCapacity_ = 0;

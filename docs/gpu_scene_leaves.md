@@ -43,6 +43,29 @@ zero leaf-table uploads. Instances moving within a cell do not rewrite
 their membership rows. Cell crossing updates two leaves, not every
 instance in the world.
 
+### Bulk edits and per-flight updates
+
+During topology reconciliation each drawable world node receives the
+generational instance handle resolved from its source key. The binding
+is rebuilt whenever the topology changes, including node retirement,
+slot reuse and changes to movable blocks. A transform edit reads the
+current global matrix through that binding, preserving the high/low
+translation. The scene journal deduplicates entries until consumed.
+Block moves refit their chunks without changing membership.
+
+Each ordinary instance slot records its generation, cell index and offset
+within the cell. Changing cells moves the last member into the vacated
+position and repairs its offset. Several moves can happen before the next
+publication. A cell enters the dirty list once. Flush restores sorted
+member order, repairs offsets and publishes in signed cell order. Empty
+cells release their indices only after successful publication. A recent
+destination lookup checks the full cell key and rejects empty slots.
+
+When a flight has at least 256 dirty rows covering at least one eighth of
+a table, the publisher reads that flight's dirty bits to find consecutive
+runs. Sparse updates still sort the journal. Both paths write exactly the
+dirty ranges and leave the entire pending set intact after a failed write.
+
 ### Reusing member ranges
 
 When many trees cross cell boundaries together, thousands of leaves can
