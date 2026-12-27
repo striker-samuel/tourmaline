@@ -4439,7 +4439,9 @@ bool ApplyTourToCluster(WorldPage& cluster,
         if (parentId == UINT32_MAX)
             parentId = 0;
         uint32_t target = 0;
-        if (!resolveNode(parentId, c, target))
+        // The child's logical keys must never resolve its numeric -p slot.
+        const Command numericParent{};
+        if (!resolveNode(parentId, c.verb == Verb::Parent ? numericParent : c, target))
             return false;
         parent = target;
         return true;
@@ -6755,19 +6757,29 @@ std::string DagFullPath(const ::tour::TransformHierarchy& scene, uint32_t node) 
     return path;
 }
 
+// Keep comparisons within the name pool. Copying a long instance name for
+// every candidate dominates group saves on heavily instanced scenes.
+static std::string_view DagName(const TransformHierarchy& scene, uint32_t node) {
+    if (scene.namesStripped)
+        return {};
+    const auto index = GetNodeNameIndex(scene, node);
+    return index < scene.nodeNames.size() ? std::string_view(scene.nodeNames[index])
+                                          : std::string_view{};
+}
+
 static bool NodeMatchesSuffix(const ::tour::TransformHierarchy& scene,
                               uint32_t node,
                               const std::vector<std::string>& comps) {
     if (comps.empty())
         return false;
-    if (::tour::getNodeName(scene, int(node)) != comps.back())
+    if (DagName(scene, node) != comps.back())
         return false;
     int cur = int(node);
     for (int k = int(comps.size()) - 2; k >= 0; --k) {
         const int p = (cur >= 0 && size_t(cur) < scene.hierarchy.size())
                           ? scene.hierarchy[size_t(cur)].parent
                           : -1;
-        if (p < 0 || ::tour::getNodeName(scene, p) != comps[size_t(k)])
+        if (p < 0 || DagName(scene, uint32_t(p)) != comps[size_t(k)])
             return false;
         cur = p;
     }
@@ -6785,8 +6797,7 @@ std::string DagShortestUniquePath(const ::tour::TransformHierarchy& scene, uint3
         return {};
     size_t unique = 0;
     for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-        if (::tour::IsLiveSlot(scene, n) && ::tour::getNodeName(scene, int(n)) == leaf &&
-            ++unique > 1)
+        if (::tour::IsLiveSlot(scene, n) && DagName(scene, n) == leaf && ++unique > 1)
             break;
     if (unique == 1)
         return leaf;
@@ -6884,12 +6895,25 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
     }
     // 2. NAME: unique full-name match; else a DAG path suffix.
     if (!name.empty()) {
-        std::vector<uint32_t> hits;
-        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n)
-            if (::tour::IsLiveSlot(scene, n) && ::tour::getNodeName(scene, int(n)) == name)
-                hits.push_back(n);
-        if (hits.size() == 1) {
-            out = hits[0];
+        // A matching bare name at the recorded slot wins whether the name
+        // is unique or the slot disambiguates it. Paths still need a search.
+        if (name.find('/') == std::string::npos && IsLiveSlot(scene, idFallback) &&
+            DagName(scene, idFallback) == name) {
+            out = idFallback;
+            return true;
+        }
+        uint32_t hit = UINT32_MAX;
+        for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
+            if (!IsLiveSlot(scene, n) || DagName(scene, n) != name)
+                continue;
+            if (hit != UINT32_MAX) {
+                hit = UINT32_MAX;
+                break;
+            }
+            hit = n;
+        }
+        if (hit != UINT32_MAX) {
+            out = hit;
             return true;
         }
         // MDagPath layer: full path or ancestor suffix ("grp/mesh",
@@ -6897,8 +6921,7 @@ bool ResolveDeleteTarget(const ::tour::TransformHierarchy& scene,
         if (ResolveDagPath(scene, name, out))
             return true;
         // 3. id as disambiguator: valid and still naming this node.
-        if (idFallback != UINT32_MAX && idFallback < scene.hierarchy.size() &&
-            ::tour::getNodeName(scene, int(idFallback)) == name) {
+        if (IsLiveSlot(scene, idFallback) && DagName(scene, idFallback) == name) {
             out = idFallback;
             return true;
         }

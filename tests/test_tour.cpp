@@ -473,11 +473,11 @@ void TestAffineParent() {
     s.localTransform[1][3].x = 10;
     tour::Doc doc, back;
     std::string err;
-    Check(tour::LoadTourFromString(
-              "setAttr -n 2 -at translate -t 90 90 90;\n"
-              "parent -n 2 -p 1 -type \"affine\" -t -1 .25 0 0 2 0 0 0 1 8000.0000001234 5 6;\n",
-              doc,
-              err) &&
+    Check(tour::LoadTourFromString("setAttr -n 2 -at translate -t 90 90 90;\n"
+                                   "parent -n 2 -name \"node2\" -p 1 -type \"affine\" -t -1 .25 0 "
+                                   "0 2 0 0 0 1 8000.0000001234 5 6;\n",
+                                   doc,
+                                   err) &&
               tour::SaveTour(TempTour(), doc, err) && tour::LoadTour(TempTour(), back, err),
           "affine parent roundtrip");
     Check(back.commands.size() == 2 && back.commands[1].parentLocal &&
