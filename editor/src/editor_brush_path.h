@@ -43,12 +43,36 @@ struct StampSegment {
 // each transition: an entire stroke can land between two rendered frames.
 struct BrushContact {
     float x{}, y{}, pressure{1.f};
-    bool pen{}, eraser{}, pressed{}, released{}, navigating{};
+    bool pen{}, eraser{}, pressed{}, released{}, navigating{}, shift{};
+};
+
+struct MouseDrag {
+    BrushContact start, end;
 };
 
 struct BrushPath {
     std::array<BrushContact, 64> points{};
     size_t count{};
+
+    // Selection only collects the two button edges. Mouse motion after
+    // release in the same frame must not change a completed rectangle.
+    MouseDrag mouseDrag(const tour::Input& input) const {
+        BrushContact cursor{float(input.getMouseX()), float(input.getMouseY())};
+        cursor.shift =
+            input.isKeyHeld(tour::Key::LeftShift) || input.isKeyHeld(tour::Key::RightShift);
+        MouseDrag drag{cursor, cursor};
+        for (size_t i = 0; i < count; ++i) {
+            const auto& p = points[i];
+            if (p.pen)
+                continue;
+            if (p.pressed) {
+                drag.start = p;
+                drag.end = cursor;
+            } else if (p.released && !input.isMouseButtonHeld(tour::TOUR_MOUSE_BUTTON_LEFT))
+                drag.end = p;
+        }
+        return drag;
+    }
 
     // App forwards the event before it updates Input.
     void collect(const tour::Event& e, const tour::Input& input) {
@@ -84,6 +108,7 @@ struct BrushPath {
         default:
             return;
         }
+        p.shift = input.isKeyHeld(tour::Key::LeftShift) || input.isKeyHeld(tour::Key::RightShift);
         p.navigating = input.isKeyHeld(tour::Key::LeftAlt) || input.isKeyHeld(tour::Key::RightAlt);
         if (count && !p.pressed && !p.released) {
             auto& prev = points[count - 1];

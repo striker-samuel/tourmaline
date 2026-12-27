@@ -71,8 +71,17 @@ void brushContacts() {
     check(path.count == 3 && path.points[0].pressed && path.points[0].x == 11 &&
               path.points[1].y == 200 && path.points[2].released && path.points[2].x == 120,
           "sub-frame drag preserves start, bend and release without hover");
+    const auto flick = path.mouseDrag(input);
+    check(flick.start.x == 11 && flick.end.x == 120 && flick.end.y == 21,
+          "selection uses press and release positions even after more motion");
     path.count = 0;
+    input.onKey(tour::Key::LeftShift, true);
     feed(E::MouseButtonDown, 12, 21);
+    input.onKey(tour::Key::LeftShift, false);
+    input.onCursorMove(49, 31);
+    const auto held = path.mouseDrag(input);
+    check(held.start.shift && held.start.x == 12 && !held.end.shift && held.end.x == 49,
+          "selection retains Shift at press and tracks the live cursor while held");
     for (int i = 0; i < 2048; ++i)
         feed(E::MouseMotion, float(i), 22);
     feed(E::MouseButtonUp, 2048, 24);

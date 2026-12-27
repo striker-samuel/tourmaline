@@ -645,7 +645,10 @@ std::string EditorApp::CreateTextureAsset(const std::string& srcPath, const std:
 }
 
 void EditorApp::OnInputEvent(const tour::Event& e) {
-    if (BrushActive())
+    const bool selectionEdge =
+        m_tool == Tool::Select && m_selMode == SelMode::Mesh &&
+        (e.type == tour::EventType::MouseButtonDown || e.type == tour::EventType::MouseButtonUp);
+    if (BrushActive() || selectionEdge)
         m_brushPath.collect(e, m_input);
     // OS drag-and-drop (Windows Explorer -> the asset browser): collect
     // the FileDrop batch + the drop point (window coords; the LAST file's

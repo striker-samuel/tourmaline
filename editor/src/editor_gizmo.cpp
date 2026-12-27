@@ -1076,19 +1076,22 @@ bool EditorApp::GizmoHandleInput() {
         return false;
     // ACTIVE viewport-local mouse + dims + viewProj for the hit tests.
     const ViewportRect& vp = m_viewports[m_activeVp].rect;
-    const float mx = float(m_input.getMouseX()) - vp.x;
-    const float my = float(m_input.getMouseY()) - vp.y;
-    const bool shiftHeld = m_input.isKeyHeld(::tour::TOUR_KEY_LEFT_SHIFT) ||
-                           m_input.isKeyHeld(::tour::TOUR_KEY_RIGHT_SHIFT);
-    const glm::vec2 cursor{mx, my};
-    // A fast flick may arrive as press and release with no held sample.
-    // Always consume the last distinct position before closing the gesture.
-    if (!m_gizmoDragging || m_dragCursor != cursor || m_dragSnap != shiftHeld) {
-        if (!GizmoHandlePointer(mx, my, shiftHeld))
+    const auto mouse = m_brushPath.mouseDrag(m_input);
+    const auto apply = [&](const editor::BrushContact& p) {
+        const glm::vec2 cursor{p.x - vp.x, p.y - vp.y};
+        if (!GizmoHandlePointer(cursor.x, cursor.y, p.shift))
             return false;
         m_dragCursor = cursor;
-        m_dragSnap = shiftHeld;
-    }
+        m_dragSnap = p.shift;
+        return true;
+    };
+    // Hit-test at the press even when the frame already contains motion
+    // or a release. Apply the last distinct position before committing.
+    if (!m_gizmoDragging && !apply(mouse.start))
+        return false;
+    const glm::vec2 end{mouse.end.x - vp.x, mouse.end.y - vp.y};
+    if (m_gizmoDragging && (m_dragCursor != end || m_dragSnap != mouse.end.shift))
+        apply(mouse.end);
     if (m_gizmoDragging && !m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
         m_gizmoDragging = false;
         m_gizmoAxis = -1;

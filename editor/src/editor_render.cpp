@@ -2172,7 +2172,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     BrushPointerInput brushPointer = GetBrushPointerInput();
     const bool replay = ReplayBrush(brushPointer);
     const size_t contacts = m_brushPath.count;
-    m_brushPath.count = 0;
+    const auto mouse = BrushActive() ? MouseDrag{} : m_brushPath.mouseDrag(m_input);
     const bool continuingTransform = m_gizmoDragging || m_transposeDrag;
     // Three independent drags: width on the horizontal construction
     // plane, depth on the same plane, then height in screen space.
@@ -2301,12 +2301,17 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     else if (m_world && !m_gizmoDragging && !m_transposeDrag && !altNav && !inInset && inVp &&
              m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT) && !uiEats) {
         if (m_selMode == SelMode::Mesh) {
-            if (!(m_tool == Tool::Transpose ? TransposeHandleInput() : GizmoHandleInput())) {
+            const float x = mouse.start.x - vp.x, y = mouse.start.y - vp.y;
+            const bool inside =
+                x >= 0 && y >= 0 && x < vp.w && y < vp.h &&
+                !(insetActive && m_activeVp == 0 && mouse.start.x >= float(insetXAbs));
+            if (inside && !mouse.start.navigating &&
+                !(m_tool == Tool::Transpose ? TransposeHandleInput() : GizmoHandleInput())) {
                 m_vpBoxDragging = true;
-                m_vpBoxAdditive = shiftHeld;
+                m_vpBoxAdditive = mouse.start.shift;
                 m_vpBoxVp = m_activeVp;
-                m_vpBoxX0 = m_vpBoxX1 = lmx;
-                m_vpBoxY0 = m_vpBoxY1 = lmy;
+                m_vpBoxX0 = x;
+                m_vpBoxY0 = y;
             }
         } else {
             // Face/Vertex click-pick (no box, no gizmo grab).
@@ -2321,15 +2326,9 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         }
     }
     if (m_vpBoxDragging) {
-        if (m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
-            m_vpBoxX1 = std::clamp(float(m_input.getMouseX()) - vp.x, 0.0f, vp.w);
-            m_vpBoxY1 = std::clamp(float(m_input.getMouseY()) - vp.y, 0.0f, vp.h);
-            // Moved past the dead-zone: it is a box, not a click.
-            if (std::fabs(m_vpBoxX1 - m_vpBoxX0) > 5.0f ||
-                std::fabs(m_vpBoxY1 - m_vpBoxY0) > 5.0f) {
-                // Keep the drag alive; the click-pick path is skipped.
-            }
-        } else {
+        m_vpBoxX1 = std::clamp(mouse.end.x - vp.x, 0.0f, vp.w);
+        m_vpBoxY1 = std::clamp(mouse.end.y - vp.y, 0.0f, vp.h);
+        if (!m_input.isMouseButtonHeld(::tour::TOUR_MOUSE_BUTTON_LEFT)) {
             // Release: box (if dragged) or plain click-pick (below).
             const bool isBox =
                 std::fabs(m_vpBoxX1 - m_vpBoxX0) > 5.0f || std::fabs(m_vpBoxY1 - m_vpBoxY0) > 5.0f;
@@ -2342,25 +2341,26 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
                     // pins carry no mesh to raycast — the click twin of
                     // the gizmo diamonds and capture balls); meshes
                     // otherwise.
-                    std::optional<PickHit> hit = PickGizmoMarker(m_activeVp, lmx, lmy, vpExt);
+                    std::optional<PickHit> hit =
+                        PickGizmoMarker(m_activeVp, m_vpBoxX1, m_vpBoxY1, vpExt);
                     if (!hit) {
-                        hit = PickNode(m_activeVp, lmx, lmy, vpExt);
-                        if (!shiftHeld &&
-                            FocusTerrain(m_activeVp, lmx, lmy, hit ? hit->t : FLT_MAX))
+                        hit = PickNode(m_activeVp, m_vpBoxX1, m_vpBoxY1, vpExt);
+                        if (!m_vpBoxAdditive &&
+                            FocusTerrain(m_activeVp, m_vpBoxX1, m_vpBoxY1, hit ? hit->t : FLT_MAX))
                             hit.reset();
                     }
                     if (hit) {
-                        if (shiftHeld)
+                        if (m_vpBoxAdditive)
                             AddToSelection(hit->node);
                         else
                             SetSelection(hit->node);
                         m_revealNode = hit->node;
-                    } else if (!shiftHeld)
+                    } else if (!m_vpBoxAdditive)
                         ClearSelection();
                 } else {
-                    if (auto sub = PickSubObject(m_activeVp, lmx, lmy, vpExt)) {
+                    if (auto sub = PickSubObject(m_activeVp, m_vpBoxX1, m_vpBoxY1, vpExt)) {
                         ApplySubSelection(*sub);
-                    } else if (!shiftHeld)
+                    } else if (!m_vpBoxAdditive)
                         ClearSelection();
                 }
             }
@@ -2373,6 +2373,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             GizmoHandleInput();
     }
 
+    m_brushPath.count = 0;
     // Any operation above that changes local transforms must also
     // have propagated scene.globalTransform by this point.
 
