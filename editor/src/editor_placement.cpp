@@ -7,7 +7,7 @@
 // editor_placement_ui.cpp. This TU is engine-only (unit-testable).
 
 #include "editor_placement.h"
-#include "editor_brush_jobs.h"
+#include "editor_parallel.h"
 #include <Engine/Placement/brush_tip_io.h>
 
 #include "editor_dg.h"
@@ -304,8 +304,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
 
     // One writer per independent cell. Keep brush order within the cell
     // and join before the cross-cell spacing filter reads any candidates.
-    const auto parts = brush::partCount(std::max<size_t>(1, dirty));
-    brush::runParts(parts, [&](size_t part) {
+    const auto parts = parallel::partCount(std::max<size_t>(1, dirty));
+    parallel::runParts(parts, [&](size_t part) {
         std::vector<PaintStamp> local;
         for (size_t j = part; j < owners.size(); j += parts) {
             auto& work = owners[j];

@@ -9,6 +9,7 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_parallel.h"
 #include "editor_transform_trs.h"
 #include <charconv>
 
@@ -369,12 +370,19 @@ void EditorApp::ExecCmd(EditCmd& c, bool forward) {
     case EditVerb::Translate:
     case EditVerb::Rotate:
     case EditVerb::Scale: {
-        if (forward) {
+        if (forward && c.verb == EditVerb::Translate) {
+            // Moving an imported basis must not round-trip it through Euler
+            // angles. Match the live gizmo and the offline .tour replay.
+            if (!transform::Finite(c.afterVec))
+                break;
+            auto& local = scene.localTransform[c.node];
+            if (!transform::Finite(local))
+                local = glm::mat4(1.f); // same recovery as ReadLocalTRS
+            local[3] = glm::vec4(c.afterVec, 1.f);
+        } else if (forward) {
             glm::vec3 t, r, s;
             ReadLocalTRS(c.node, t, r, s);
-            if (c.verb == EditVerb::Translate)
-                t = c.afterVec;
-            else if (c.verb == EditVerb::Rotate)
+            if (c.verb == EditVerb::Rotate)
                 r = c.afterVec;
             else
                 s = c.afterVec;
@@ -5676,7 +5684,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         return index < scene.nodeNames.size() ? std::string_view(scene.nodeNames[index])
                                               : std::string_view{};
     };
-    std::unordered_map<std::string_view, unsigned> matches;
+    std::unordered_map<std::string_view, size_t> targets;
     std::vector<uint32_t> keyed;
     auto ensureUuidKeyed = [&](uint32_t node) {
         if (node >= scene.hierarchy.size() || !GetNodeUuid(scene, node).empty() ||
@@ -5688,7 +5696,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             return;
         }
         keyed.push_back(node);
-        matches.try_emplace(name, 0);
+        targets.try_emplace(name, targets.size());
     };
     // A gesture is one undo item but may write both orientation/size
     // and pivot-compensating translation for every selection root.
@@ -5751,21 +5759,39 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
             ensureUuid(CreateEmitParent(*this, c));
         }
     }
-    if (!matches.empty()) {
-        // A single linear pass replaces a scene walk per selected node.
-        // Most gestures address one node. No hash is needed in that case.
-        if (matches.size() == 1) {
-            auto& [target, count] = *matches.begin();
-            for (uint32_t n = 0; n < scene.hierarchy.size() && count < 2; ++n)
-                count += nameOf(n) == target;
-        } else {
-            for (uint32_t n = 0; n < scene.hierarchy.size(); ++n) {
-                if (auto match = matches.find(nameOf(n)); match != matches.end())
-                    ++match->second;
+    if (!targets.empty()) {
+        // Count exact matches across the entire hierarchy, even if the second
+        // occurrence belongs to an unselected node in another partition.
+        // Workers only read the scene. Mint IDs in history order after joining.
+        const auto& names = targets;
+        const size_t count = scene.hierarchy.size();
+        const size_t parts = parallel::partCount(std::max<size_t>(1, count / 32768));
+        const size_t stride = std::max<size_t>(64, names.size());
+        static_assert(2 * parallel::maxParts <= UINT8_MAX);
+        std::vector<uint8_t> hits(stride * parts);
+        parallel::runParts(parts, [&](size_t part) {
+            const size_t begin = count * part / parts;
+            const size_t end = count * (part + 1) / parts;
+            auto* local = hits.data() + part * stride;
+            if (names.size() == 1) {
+                const auto target = names.begin()->first;
+                for (size_t n = begin; n < end && local[0] < 2; ++n)
+                    local[0] += nameOf(uint32_t(n)) == target;
+                return;
             }
-        }
+            for (size_t n = begin; n < end; ++n) {
+                if (auto match = names.find(nameOf(uint32_t(n))); match != names.end()) {
+                    auto& hit = local[match->second];
+                    if (hit < 2)
+                        ++hit;
+                }
+            }
+        });
+        for (size_t part = 1; part < parts; ++part)
+            for (size_t i = 0; i < names.size(); ++i)
+                hits[i] += hits[part * stride + i];
         for (auto node : keyed)
-            if (matches.at(nameOf(node)) > 1 && GetNodeUuid(scene, node).empty())
+            if (hits[names.at(nameOf(node))] > 1 && GetNodeUuid(scene, node).empty())
                 mint(node);
     }
     // Emit the whole identity map (cluster-backed, node-id order —

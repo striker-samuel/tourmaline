@@ -438,6 +438,10 @@ void TestReplay() {
     const int g1 = addNode(cluster->m_hierarchy, root, 1);
     ::tour::setNodeName(cluster->m_hierarchy, g0, "Wall");
     ::tour::setNodeName(cluster->m_hierarchy, g1, "Floor");
+    // A translated imported node may have shear and mirrored axes.
+    glm::mat4 floorLocal(1.f);
+    floorLocal[0] = {-2.f, .125f, 0.f, 0.f};
+    cluster->m_hierarchy.localTransform[size_t(g1)] = floorLocal;
     tour::MaterialCreateInfo ci{};
     ci.baseColorFactor = glm::vec4(1.0f);
     tour::WorldPageMaterialHandle m0 = cluster->CreateMaterial(ci);
@@ -515,7 +519,9 @@ void TestReplay() {
     Check(cluster->m_hierarchy.noLightmap.size() == cluster->m_hierarchy.hierarchy.size() &&
               cluster->m_hierarchy.noLightmap[size_t(g1)] == 1,
           "replay noLM");
-    Check(cluster->m_hierarchy.localTransform[size_t(g1)][3].x == 1.0f, "replay TRS");
+    floorLocal[3] = {1.f, 2.f, 3.f, 1.f};
+    Check(cluster->m_hierarchy.localTransform[size_t(g1)] == floorLocal,
+          "translation replay preserves the entire local basis");
     Check(cluster->m_hierarchy.hierarchy[size_t(g0)].parent == g1, "replay parent");
     // Visibility: local hides g0; the wide ".*" rule skipped it (local
     // wins) and hit g1 instead; the later "Flo.*" rule re-showed g1.
@@ -1508,6 +1514,47 @@ void TestLightVerbs() {
 // system types (material/file/image) parse, validate, and skip
 // at replay; legacy createLight/createTerrain/createTransform lines
 // load unchanged.
+void TestTransformPrecisionRoundTrip() {
+    tour::Doc doc;
+    tour::Command root{};
+    root.verb = tour::Verb::CreateTransform;
+    root.node = 0;
+    root.text = "Forest";
+    root.vec = {-2678.21973f, 1488.94568f, -5574.02734f};
+    root.vec4 = {0.003113479f, -26.0709801f, 179.999969f, 0.f};
+    root.svec = {96.7299347f, 108.292313f, 0.99999988f};
+    doc.commands.push_back(root);
+    root.verb = tour::Verb::CreateNode;
+    root.nodeType = "transform";
+    root.text = "Grove";
+    doc.commands.push_back(root);
+    for (auto verb : {tour::Verb::SetTranslate, tour::Verb::SetRotate, tour::Verb::SetScale}) {
+        tour::Command edit{};
+        edit.verb = verb;
+        edit.node = 56;
+        edit.vec = verb == tour::Verb::SetTranslate ? root.vec
+                   : verb == tour::Verb::SetRotate  ? glm::vec3(root.vec4)
+                                                    : root.svec;
+        doc.commands.push_back(edit);
+    }
+    std::string err;
+    tour::Doc loaded;
+    Check(tour::SaveTour(TempTour(), doc, err), "transform save");
+    Check(tour::LoadTour(TempTour(), loaded, err), "transform reload");
+    if (loaded.commands.size() != doc.commands.size()) {
+        Check(false, "transform command count");
+        return;
+    }
+    for (size_t i = 0; i < doc.commands.size(); ++i) {
+        const auto& before = doc.commands[i];
+        const auto& after = loaded.commands[i];
+        Check(before.vec == after.vec, "transform vector round trips exactly");
+        if (i < 2)
+            Check(glm::vec3(before.vec4) == glm::vec3(after.vec4) && before.svec == after.svec,
+                  "creation preserves rotation and scale");
+    }
+}
+
 void TestGiVolumePrecisionRoundTrip() {
     // A first-time bake hashes the in-memory OBB transform, while Pak
     // replays SaveTour output. All float components must be bit-identical
@@ -5203,6 +5250,7 @@ int main() {
     TestTourReferences();
     TestLightVerbs();
     TestTerrainVerbs();
+    TestTransformPrecisionRoundTrip();
     TestGiVolumePrecisionRoundTrip();
     TestGiVolumeVerbs();
     TestCubemapVerbs();

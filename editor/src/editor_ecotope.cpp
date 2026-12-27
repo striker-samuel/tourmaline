@@ -4,7 +4,7 @@
 #include "editor_ecotope.h"
 #include "../../tools/pak_cooker/ecotope_collections.h"
 #include "../../tools/pak_cooker/terrain_channels.h"
-#include "editor_brush_jobs.h"
+#include "editor_parallel.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 
@@ -566,8 +566,8 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         bool membership{}, stands{};
     };
     std::vector<Effects> effects(changed.size());
-    const auto parts = brush::partCount(changed.size());
-    brush::runParts(parts, [&](size_t part) {
+    const auto parts = parallel::partCount(changed.size());
+    parallel::runParts(parts, [&](size_t part) {
         for (size_t index = part; index < changed.size(); index += parts) {
             const auto i = changed[index];
             const auto& tile = tiles[i].live;
@@ -895,7 +895,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         hi = glm::max(hi, stamps[i].hi);
     }
     const auto path = std::span(stamps).first(centers.size());
-    const auto parts = brush::partCount(std::max<size_t>(1, work / 8192));
+    const auto parts = parallel::partCount(std::max<size_t>(1, work / 8192));
     const RowBlend blend(program.selected);
     // Restrict row buffers to tiles intersecting the swept area. A long
     // diagonal would otherwise reserve both empty corners of its bounds.
@@ -916,8 +916,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         std::array<Pixel, side> pixels;
         std::array<EcotopeMix, side> paint;
     };
-    std::array<std::vector<Row>, brush::maxParts> output;
-    brush::runParts(parts, [&](size_t part) {
+    std::array<std::vector<Row>, parallel::maxParts> output;
+    parallel::runParts(parts, [&](size_t part) {
         auto& rows = output[part];
         size_t count = 0;
         for (size_t i = part; i < spans.size(); i += parts)
@@ -1058,10 +1058,10 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
          ((c.ecotope == 0 || c.ecotopeOp == "blend") && (c.density == 0 || c.densityOp == "set") &&
           (c.coverage == 0 || c.coverageOp == "set")));
     const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
-    const auto parts = independent ? brush::partCount(std::max(1, width * rows / 8192)) : 1;
-    std::array<std::vector<Change>, brush::maxParts> changes;
+    const auto parts = independent ? parallel::partCount(std::max(1, width * rows / 8192)) : 1;
+    std::array<std::vector<Change>, parallel::maxParts> changes;
     const bool buffered = parts > 1 || b.mode == Mode::Smooth;
-    brush::runParts(parts, [&](size_t part) {
+    parallel::runParts(parts, [&](size_t part) {
         const int first = lo.y + int(rows * part / parts);
         const int end = lo.y + int(rows * (part + 1) / parts);
         auto& output = changes[part];

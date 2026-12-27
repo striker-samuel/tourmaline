@@ -242,6 +242,12 @@ static void WriteCommandLine(std::ostream& f,
         c.verb == Verb::SetCamAttr || c.verb == Verb::TerrainPaint ||
         c.verb == Verb::CreateTerrain || (c.verb == Verb::CreateNode && c.nodeType == "terrain"))
         f << std::setprecision(std::numeric_limits<double>::max_digits10);
+    // Keep creation and subsequent gizmo edits at the same precision.
+    // Six significant digits can shift a kilometre-scale pivot on reload.
+    else if (c.verb == Verb::SetTranslate || c.verb == Verb::SetRotate ||
+             c.verb == Verb::SetScale || c.verb == Verb::CreateTransform ||
+             (c.verb == Verb::CreateNode && c.nodeType == "transform"))
+        f << std::setprecision(std::numeric_limits<float>::max_digits10);
     f << indent;
     switch (c.verb) {
     case Verb::Rename:
@@ -5997,6 +6003,13 @@ bool ApplyTourToCluster(WorldPage& cluster,
                 warn("tour: node " + std::to_string(target) + " name mismatch");
         }
         for (auto& [node, t] : triples) {
+            if (t.hasT && !t.hasR && !t.hasS) {
+                // A position-only edit also works for a singular or sheared
+                // imported basis. Decomposition cannot reproduce it.
+                scene.localTransform[node][3] = glm::vec4(t.t, 1.f);
+                ::tour::markAsChanged(scene, int(node));
+                continue;
+            }
             // Decompose current local, replace touched channels, rebuild.
             glm::vec3 skew;
             glm::vec4 persp;

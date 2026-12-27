@@ -8,13 +8,13 @@
 #include <future>
 #include <thread>
 
-namespace editor::brush {
+namespace editor::parallel {
 
 // Short, synchronous CPU work. Keep the editor thread on one partition
 // and join before any renderer, history or preview consumer can run.
-// Wide mask strokes can cover millions of texels in one event. Leave
+// Mask strokes and scene name scans can span millions of rows. Leave
 // about a quarter of larger machines available for rendering and streaming.
-// Small strokes are still bounded by row work or the number of dirty tiles.
+// Callers limit the requested count by the amount of independent work.
 inline constexpr size_t maxParts = 24;
 inline size_t partCount(size_t requested) {
     static const size_t available = [] {
@@ -37,4 +37,4 @@ template <class Run> void runParts(size_t count, const Run& run) {
         workers[i - 1].get();
 }
 
-} // namespace editor::brush
+} // namespace editor::parallel
