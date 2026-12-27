@@ -107,6 +107,8 @@ class EditorClientTests(unittest.TestCase):
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),
             ("project 3 -415 980.5 -8801", "v2 project 3 -415.0 980.5 -8801.0"),
             ("trace 3 1 2 3 0 -1 0", "v2 trace 3 1.0 2.0 3.0 0.0 -1.0 0.0"),
+            ("selection 3", "v2 selection 3 0"),
+            ("selection 3 --cursor 12", "v2 selection 3 12"),
             ("box 3 0 0 1 1", "v2 box 3 0 0.0 0.0 1.0 1.0"),
             ("box 3 0 0 1 1 --cursor 12", "v2 box 3 12 0.0 0.0 1.0 1.0"),
             ("marquee 3 replace .1 .2 .3 .4", "v2 marquee 3 replace 0.1 0.2 0.3 0.4"),

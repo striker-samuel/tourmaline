@@ -352,6 +352,9 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
         a.verb = Verb::Ray;
+    } else if (cmd == "selection" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
+               a.cursor <= UINT32_MAX) {
+        a.verb = Verb::Selection;
     } else if (cmd == "screen" && (n == 2 || (n == 3 && node()))) {
         a.verb = Verb::Screen;
     } else if (cmd == "project" && coords(2, 3)) {
@@ -696,16 +699,23 @@ std::string format(const Result& r) {
                     ? ""
                     : " point=" + vec(ray->point) + " distance=" + decimal(ray->distance)) +
                "\n";
-    if (auto* box = std::get_if<BoxInfo>(&r.data)) {
-        auto line = prefix + " view=" + std::string(views[size_t(box->view)]) +
-                    " total=" + std::to_string(box->total) + " next=" + std::to_string(box->next) +
-                    " nodes=";
-        if (!box->count)
+    if (auto* page = std::get_if<NodePage>(&r.data)) {
+        auto line = prefix;
+        if (page->view) {
+            line += " view=" + std::string(views[size_t(*page->view)]);
+        } else {
+            line += " primary=" + (r.primary == UINT32_MAX ? "none" : std::to_string(r.primary));
+            if (page->order)
+                line += " order=" + std::to_string(*page->order);
+        }
+        line += " total=" + std::to_string(page->total) + " next=" + std::to_string(page->next) +
+                " nodes=";
+        if (!page->count)
             line += "none";
-        for (size_t i = 0; i < std::min(box->count, box->nodes.size()); ++i) {
+        for (size_t i = 0; i < std::min(page->count, page->nodes.size()); ++i) {
             if (i)
                 line += ',';
-            line += std::to_string(box->nodes[i]);
+            line += std::to_string(page->nodes[i]);
         }
         return line + "\n";
     }

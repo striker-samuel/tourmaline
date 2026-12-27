@@ -314,6 +314,7 @@ stays the same.
 
 | v2 command | Behavior |
 | --- | --- |
+| `selection S CURSOR` | Read up to 12 selected node IDs in selection order, the primary node, total count, next offset and an order checksum on page zero. |
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
@@ -474,6 +475,21 @@ Neither issues a crop for an absent or zero-area rectangle. These reports
 span multiple frames. The CLI repeats the projection and settings checks
 at the end and returns 2 if they disagree. Keep the camera and scene still
 during inspection.
+
+### Verify the current selection
+
+`python tools/editor_tcp.py 49321 selection 3` reads the live selection in
+scene 3. This works independently of the camera and also includes selected
+locators. Use `--cursor` with the returned `next` offset until it is zero.
+An empty selection has `nodes=none` and `primary=none`. For a long read,
+repeat the first page at the end and check `total`, `primary` and `order`
+for changes. Each request observes a separate editor frame.
+
+Page zero computes `order` over the entire selection. Start at
+14695981039346656037. For each numeric ID, XOR the accumulator with the
+ID and multiply by 1099511628211 modulo 2⁶⁴. This diagnostic lets a
+mouse replay and a scripted edit compare the order of large selections
+without sending every ID. Query all pages when exact equality matters.
 
 ### Inspect a selection rectangle
 

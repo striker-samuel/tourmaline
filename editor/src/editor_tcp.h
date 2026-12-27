@@ -63,6 +63,7 @@ enum class Verb {
     Ecotope,
     Region,
     Box,
+    Selection,
     Marquee,
     AddMarquee,
     Pixels,
@@ -276,8 +277,12 @@ struct RegionInfo {
     View view;
     std::array<Hit, 9> samples{};
 };
-struct BoxInfo {
-    View view;
+// Both the projected candidates and the real selection use bounded ID
+// pages. Only a viewport query has a view. Only selection page 0 carries
+// an ordered summary of the entire selection.
+struct NodePage {
+    std::optional<View> view;
+    std::optional<uint64_t> order;
     uint32_t total{}, next{};
     std::array<uint32_t, 12> nodes{};
     size_t count{};
@@ -363,7 +368,7 @@ struct Result {
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,
-                 BoxInfo,
+                 NodePage,
                  ViewInfo,
                  RaySceneInfo,
                  RenderInfo,

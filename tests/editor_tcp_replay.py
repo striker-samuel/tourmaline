@@ -200,6 +200,17 @@ def verify(client, token, counts, contacts, args):
                 raise RuntimeError(f"{line} expected {key}={value}, received {reply}")
         return values
 
+    def check_selection(ids, primary):
+        order = 14695981039346656037
+        for node in ids:
+            order = (order ^ int(node)) * 1099511628211 % 2**64
+        for offset in range(0, max(1, len(ids)), 12):
+            page = expect(f"selection {scene} {offset}", total=len(ids), primary=primary,
+                          next=offset+12 if offset+12 < len(ids) else 0,
+                          nodes=",".join(ids[offset:offset+12]) or "none")
+            assert page.get("order") == (str(order) if offset == 0 else None)
+        assert client.request(f"v2 selection {scene} {len(ids)+1}") == "v2 error invalid_cursor"
+
     assert client.request("v1 ping") == "v1 ok pong"
     assert client.request("v2 state") == "v2 error denied"
     client.authenticate(token)
@@ -227,6 +238,7 @@ def verify(client, token, counts, contacts, args):
         a, b = args.nodes
         world_page = expect(f"select {scene} world", selected_nodes=0, primary="none",
                             inspector="world")
+        check_selection([], "none")
         assert expect("state") == world_page
         assert client.request(f"v2 range {scene} {a}") == "v2 error not_visible"
         assert expect("state") == world_page
@@ -239,6 +251,7 @@ def verify(client, token, counts, contacts, args):
         assert expect("state") == selected
         print("Outliner", detail, flush=True)
         expect(f"toggle {scene} {b}", selected_nodes=2, primary=b, inspector="node")
+        check_selection([str(a), str(b)], b)
         assert "selected_nodes=2" in client.request("v1 editor.status")
         if args.range_end:
             node, size = args.range_end
@@ -505,6 +518,7 @@ def verify(client, token, counts, contacts, args):
         expect(f"select {scene} world", inspector="world")
         replace = expect(f"marquee {scene} replace {left}", selected_nodes=len(first),
                          primary=first[-1], inspector="node")
+        check_selection(first, replace["primary"])
         print("Marquee replace", replace["primary"], *first, flush=True)
         picked = expect(f"node {scene} {first[-1]}", mesh=1, selected=1, node=first[-1])
         print("Picked", picked, flush=True)
@@ -528,6 +542,7 @@ def verify(client, token, counts, contacts, args):
         assert len(union) > len(first), "choose a second rectangle adding a mesh"
         added = expect(f"marquee {scene} add {right}", selected_nodes=len(union),
                        primary=first[-1])
+        check_selection(union, added["primary"])
         print("Marquee add", added["primary"], *union, flush=True)
         assert expect(f"marquee {scene} add {right}") == added
         assert expect(f"clear {scene}") == initial
@@ -1037,9 +1052,14 @@ def verify(client, token, counts, contacts, args):
         expect(f"select {scene} world", selected_nodes=0, primary="none", inspector="world")
         changed = expect(f"marquee {scene} replace {rect}", selected_nodes=total,
                          primary=tail["nodes"], inspector="node")
+        actual = expect(f"selection {scene} 0", total=total, primary=changed["primary"],
+                        nodes=first["nodes"], next=first["next"])
+        expect(f"selection {scene} {total-1}", nodes=tail["nodes"], next=0)
+        expect(f"selection {scene} {total}", nodes="none", next=0)
         assert expect(f"marquee {scene} add {rect}") == changed
+        assert expect(f"selection {scene} 0") == actual
         assert expect(f"clear {scene}") == initial
-        print("Overview", total, changed["primary"], first["nodes"], flush=True)
+        print("Overview", total, changed["primary"], actual["order"], first["nodes"], flush=True)
 
 
 def run(args, prefs):

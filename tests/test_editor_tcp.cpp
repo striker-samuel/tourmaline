@@ -198,6 +198,12 @@ void protocol() {
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 ecotope 1 0").action->verb == Verb::Ecotope);
     assert(action("v2 ecotope 1 15").action->cursor == 15);
+    assert(action("v2 selection 1 0").action->verb == Verb::Selection);
+    assert(action("v2 selection 1 12").action->cursor == 12);
+    assert(!action("v2 selection 1").action);
+    assert(!action("v2 selection 1 2 3").action);
+    assert(!action("v2 selection 1 -1").action);
+    assert(!action("v2 selection 1 4294967296").action);
     assert(action("v2 box 1 12 0 0 1 1").action->cursor == 12);
     assert(action("v2 box 1 0 0 0 1 1").action->verb == Verb::Box);
     assert(action("v2 marquee 1 replace 0 0 1 1").action->verb == Verb::Marquee);
@@ -536,7 +542,7 @@ void queries() {
     const auto line = format(r);
     assert(line.size() <= maxReply && line.find('\n') == line.size() - 1);
     assert(line.find("name=%0A") != std::string::npos && line.ends_with(" truncated=1\n"));
-    auto& box = r.data.emplace<BoxInfo>();
+    auto& box = r.data.emplace<NodePage>();
     box.view = View::Unlit;
     assert(format(r).ends_with(" view=unlit total=0 next=0 nodes=none\n"));
     box.total = 3;
@@ -549,6 +555,13 @@ void queries() {
     box.count = box.nodes.size();
     box.total = box.next = UINT32_MAX;
     assert(format(r).size() <= maxReply);
+    box.view.reset();
+    box.order = UINT64_MAX;
+    r.primary = UINT32_MAX - 1;
+    assert(format(r).find(" primary=4294967294 order=18446744073709551615 ") != std::string::npos);
+    assert(format(r).size() <= maxReply);
+    box.order.reset();
+    assert(format(r).find(" primary=4294967294 total=") != std::string::npos);
     auto& region = r.data.emplace<RegionInfo>();
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});

@@ -192,7 +192,7 @@ def main():
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "marquee"):
+                 "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "select":
@@ -200,7 +200,7 @@ def main():
                              type=lambda value: value if value == "world" else int(value))
         elif name in nodes:
             cmd.add_argument("node", type=int)
-        if name == "box":
+        if name in ("box", "selection"):
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
@@ -276,6 +276,8 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command in ("box", "selection") and not 0 <= args.cursor < 2**32:
+        parser.error("use an unsigned 32-bit node page cursor")
     if args.command == "screen" and args.mode is not None:
         if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
             parser.error("screen expects a node ID")
@@ -437,7 +439,7 @@ def main():
                         fields.append(str(args.overlay))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
-                if args.command == "box":
+                if args.command in ("box", "selection"):
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()

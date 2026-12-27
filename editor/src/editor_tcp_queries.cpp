@@ -494,6 +494,34 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return result;
     }
+    const auto nodePage = [&](std::span<const uint32_t> nodes,
+                              std::optional<View> view) -> tcp::Result {
+        if (uint64_t(a.cursor) > nodes.size())
+            return {"invalid_cursor"};
+        auto& page = result.data.emplace<tcp::NodePage>();
+        page.view = view;
+        page.total = uint32_t(nodes.size());
+        const size_t start = size_t(a.cursor);
+        page.count = std::min(page.nodes.size(), nodes.size() - start);
+        if (page.count)
+            std::copy_n(nodes.begin() + start, page.count, page.nodes.begin());
+        if (start + page.count < nodes.size())
+            page.next = uint32_t(start + page.count);
+        if (!view) {
+            result.primary = m_selected;
+            if (start == 0) {
+                // One step per numeric ID, independent of host byte order.
+                // Compare replay order without fetching 17k pages on Highlands.
+                uint64_t order = 14695981039346656037ull;
+                for (uint32_t node : nodes)
+                    order = (order ^ node) * 1099511628211ull;
+                page.order = order;
+            }
+        }
+        return result;
+    };
+    if (a.verb == Verb::Selection)
+        return nodePage(m_selection, std::nullopt);
     if (a.verb == Verb::Node) {
         const auto& scene = m_world->m_hierarchy;
         auto& info = result.data.emplace<tcp::NodeInfo>();
@@ -877,17 +905,7 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (a.verb == Verb::Box) {
         const auto nodes =
             CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h});
-        if (uint64_t(a.cursor) > nodes.size())
-            return {"invalid_cursor"};
-        auto& info = result.data.emplace<tcp::BoxInfo>();
-        info.view = viewName(vp.viewMode);
-        info.total = uint32_t(nodes.size());
-        const size_t start = size_t(a.cursor);
-        info.count = std::min(info.nodes.size(), nodes.size() - start);
-        std::copy_n(nodes.begin() + start, info.count, info.nodes.begin());
-        if (start + info.count < nodes.size())
-            info.next = uint32_t(start + info.count);
-        return result;
+        return nodePage(nodes, viewName(vp.viewMode));
     }
     const smvk::Extent2D extent{uint32_t(rect.w), uint32_t(rect.h)};
     const auto screen = [&](float u, float v) {
