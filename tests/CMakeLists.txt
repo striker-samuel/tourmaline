@@ -243,7 +243,8 @@ add_test(NAME editor_animation_tests COMMAND EditorAnimationTests)
 
 add_executable(EditorParticleTests
     test_editor_particles.cpp
-    ../editor/src/editor_particle_lab.cpp)
+    ../editor/src/editor_particle_lab.cpp
+    ../editor/src/editor_particle_asset.cpp)
 target_include_directories(EditorParticleTests PRIVATE ../editor/src)
 target_link_libraries(EditorParticleTests PRIVATE engine)
 set_target_properties(EditorParticleTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

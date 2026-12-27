@@ -40,6 +40,29 @@ typed particle-operation nodes and a GPU IR over this boundary.
 
 ## Editor workflow
 
+### Author a reusable project source
+
+Open a project and select **Particles**. No scene, package or game code
+is required. **New effect** starts a billboard at the origin. Edit its
+rate, size and color, then choose **Preview graph**. Scene point sources
+need world data. Use **Solo emitter** to audition a billboard in isolation.
+
+**Save effect** (Ctrl+S) writes a `.tourfx` in the browsed content folder
+and registers its GUID. **Save copy** (Ctrl+Shift+S) creates a separate
+identity. Double-click an effect in Assets to reopen it. The asterisk
+tracks unsaved edits, including node positions. A save checks the original
+source and GUID before replacing the file. If another tool changed it,
+use **Save copy** to keep both versions or **Discard** to load the
+current file. A clean effect can also be reloaded explicitly.
+
+The editor reads and writes UTF-8 `tourfx 1` with `node` rows (ID, X, Y
+and serialized particle attributes) and `wire` rows (ID, source ID,
+output, destination ID and input). The loader limits the source to 1 MiB,
+checks topology and requires an emitter. Draft history and preview state
+stay local. This is authoring data. The game does not load this file.
+
+### Edit a scene graph
+
 1. Open a scene and choose **Window > Particle Lab**. The initial emitter
    takes saved painted points, so an empty scene starts quiet. For an
    immediate preview select **Add > Orbit target** in the lit viewport.
@@ -70,7 +93,7 @@ are available over [editor TCP](editor_tcp.md#particle-lab).
 
 Select a billboard emitter and click **Solo emitter** to audition it at
 the origin even with no source points. **Preview graph** takes the sprite
-rows from the lit viewport, recentres them around their bounds and keeps
+rows from the lit viewport or effect document, recentres them and keeps
 their relative positions. The graph mode needs live points. The solo mode
 also works while sculpting with MatCap or Unlit.
 

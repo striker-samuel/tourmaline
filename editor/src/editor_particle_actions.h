@@ -25,6 +25,18 @@ constexpr unsigned components(Property p) {
     return p == Property::Color ? 3 : p == Property::Size || p == Property::Height ? 2 : 1;
 }
 
+enum class FileOp { Status, New, Save, Copy, Reload, Discard };
+inline constexpr std::array<std::string_view, 6> fileOps{"status",
+                                                         "new",
+                                                         "save",
+                                                         "copy",
+                                                         "reload",
+                                                         "discard"};
+struct FileInfo {
+    std::array<char, 33> guid{};
+    bool dirty{}, external{};
+    uint64_t version{};
+};
 enum class PreviewMode { Off, Solo, Graph };
 inline constexpr std::array<std::string_view, 3> modes{"off", "solo", "graph"};
 enum class Transport { Status, Pixels, Off, Solo, Graph, Play, Pause, Step, Restart, Camera };

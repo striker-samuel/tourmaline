@@ -161,8 +161,8 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Not a project (no " + std::string(kProjMarker) + "): " + root);
         return false;
     }
-    if (root != m_projectRoot && (m_stateGraph.Dirty() || m_prefab.dirty)) {
-        Log("Save or discard the graph and prefab edits before changing projects.");
+    if (root != m_projectRoot && (m_stateGraph.Dirty() || m_prefab.dirty || m_effect.dirty)) {
+        Log("Save or discard the graph, effect and prefab edits before changing projects.");
         return false;
     }
     // The identity contract (current-format policy — the pipeline's
@@ -217,6 +217,7 @@ bool EditorApp::OpenProject(const std::string& dir) {
     m_assetsDir.clear();
     m_assetGenericPath.clear();
     m_animationInspectDoc.reset();
+    m_effect.blank();
     m_stateGraph = {};
     m_stateGraph.newPath = [this] {
         const auto dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "animations");
@@ -1061,6 +1062,11 @@ void EditorApp::ConsumeWatchedProjectChanges() {
         case editor::WatchRoute::GraphSource: {
             const bool clip = c.route == editor::WatchRoute::AnimationSource;
             std::error_code ec;
+            if (std::filesystem::path(c.path).extension() == ".tourfx") {
+                NotifyAssetChanged(
+                    c.path, AssetUpdates::Kind::Effect, AssetUpdates::Source::Watcher, c.version);
+                break;
+            }
             NotifyAssetChanged(c.path,
                                clip ? AssetUpdates::Kind::Animation : AssetUpdates::Kind::Graph,
                                AssetUpdates::Source::Watcher,

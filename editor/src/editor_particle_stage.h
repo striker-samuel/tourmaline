@@ -23,5 +23,6 @@ struct Stage {
     std::array<float, 3> camera{};
     std::vector<smvk::ParticleEmitterGpu> lastRows;
     uint32_t generation{}, rowCount{};
+    bool project{};
 };
 } // namespace editor::particles

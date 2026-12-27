@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
-#include "editor_particle_lab.h"
+#include "editor_particle_asset.h"
+#include <chrono>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -119,6 +121,52 @@ int main() try {
     run(stage(Transport::Solo, 2));
     lab.load(tour::Graph::Default());
     require(!lab.showStage && lab.playback.mode == PreviewMode::Off, "close old stage");
+    namespace fs = std::filesystem;
+    struct Fixture {
+        fs::path directory;
+        ~Fixture() {
+            std::error_code ec;
+            fs::remove_all(directory, ec);
+        }
+    };
+    const auto temp = fs::temp_directory_path() /
+                      ("tourmaline-fx-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    require(fs::create_directory(temp), "create fixture");
+    Fixture cleanup{temp};
+    const auto file = temp / "solo.tourfx";
+    Effect fx;
+    require(fx.lab.selected() == 2 && fx.lab.graph.topology.nodes.at(1).type == anchor &&
+                fx.write(file, true) && !fx.dirty,
+            "save untitled");
+    const std::string first = fx.source;
+    require(!fx.write(file, true), "refuse destination collision");
+    require(!fx.lab.apply({Op::Set, 2, 0, {}, Property::Rate, {33}}, out), "adjust rate");
+    fx.edited();
+    require(fx.dirty && !fx.open(file), "protect draft");
+    require(!fx.lab.apply({Op::Undo}, out), "undo draft");
+    fx.edited();
+    require(!fx.dirty && fx.text() == first, "undo to clean");
+    require(!fx.lab.apply({Op::Redo}, out), "redo draft");
+    require(!fx.lab.apply({Op::Move, 2, 0, {}, {}, {-7, 1.235f}}, out), "move asset");
+    fx.edited();
+    require(fx.write(file, false) && fx.open(file) && fx.lab.graph.attrs.at(2).rate == 33 &&
+                fx.lab.canvas.positions.at(2).x == -7 && fx.text() == fx.source,
+            "source round trip");
+    const auto second = fx.source;
+    std::ofstream(file, std::ios::binary) << first;
+    require(!fx.write(file, false) && fx.external && fx.text() == second, "conflict refusal");
+    require(fx.write(temp / "copy.tourfx", true) && !fx.external && fx.source == second,
+            "copy dirty draft after conflict");
+    require(fx.open(file) && fx.source == first, "original intact");
+    for (auto invalid : {first + "wire 2 1 points 99 sources\n",
+                         first + "node 2147483648\n",
+                         first + "unknown\n",
+                         first + "wire -1 1 points 2 sources\n",
+                         std::string("tourfx 99\n")}) {
+        std::ofstream(file, std::ios::binary) << invalid;
+        require(!fx.open(file) && fx.text() == first, "malformed asset rejected atomically");
+    }
     std::cout << "Editor particle graph checks passed\n";
     return 0;
 } catch (const std::exception& e) {

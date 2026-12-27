@@ -699,7 +699,8 @@ void EditorApp::ModalSaveIncremental() {
 bool EditorApp::AllowWindowClose() {
     if (m_tcpOwner)
         m_tcpInterrupt = true;
-    if (!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_prefab.dirty)
+    if (!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_effect.dirty &&
+        !m_prefab.dirty)
         return true;
     m_showExitPrompt = true;
     return false;

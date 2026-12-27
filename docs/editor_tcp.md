@@ -218,8 +218,33 @@ thread work. The time waiting for the worker is part of request latency.
 
 ### Particle Lab
 
-Inspect the current scene graph with `particle S`. The reply includes counts,
-selected node, graph history depth and the last evaluation in the lit view.
+Use `workspace S particles` to author an effect without a scene. To reopen
+a registered source use `openasset S GUID`. Use the latest returned `scene`
+after opening, switching, discarding, reloading or replacing the document.
+
+| Command in Particles | Result |
+| --- | --- |
+| `effect S` | Read the document GUID (`none` for a draft), saved source revision, `dirty` and `external`. |
+| `effect S new` | Start an untitled draft. Refuses unsaved edits. |
+| `effect S save` | Save in place or register a new `.tourfx`. Rejects a changed source or identity. |
+| `effect S copy` | Register a new source under its own GUID and continue editing it. |
+| `effect S reload` | Read a saved, clean document again. |
+| `effect S discard` | Drop changes and read the disk version, or reset an untitled draft. |
+
+Mutating effect commands require an active work block. Save and copy also
+need the server's `--editor-tcp-project` option. Without that option,
+draft editing and the GPU preview still work. The ledger reports
+`kind=effect`. A clean open document follows external source changes with
+the content watcher enabled. A dirty document retains its edits.
+
+Run `python tests/editor_animation_replay.py EDITOR NEW_DIRECTORY --effects write`
+for isolated GPU and registry checks, and repeat with a fresh directory
+and `--effects read` for the no-write case.
+
+In World, `particle S` addresses the scene's point-source graph. In Particles,
+it addresses an independent project effect. Each document keeps its own
+selection, transport and edit history. The reply includes counts,
+selected node, graph history depth and the last evaluation.
 `sprites` and `meshes` count compiled emitter rows, not GPU particles.
 `preview=idle` means no current evaluation. Other values are `ready`,
 `empty`, `limited` (the 11-row budget) and `failed` (see the lab diagnostic).
@@ -319,8 +344,8 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 
 | Command | Behavior |
 | --- | --- |
-| `workspace S [assets/animation/graph/world]` | Return or change workspace. Reports whether a world or prefab exists, selected GUID and graph dirtiness. World requires an open scene. |
-| `openasset S GUID` | Select a registered project file. Clips open Animation and state machines open Graph. |
+| `workspace S [assets/animation/graph/particles/world]` | Return or change workspace. Reports whether a world or prefab exists, selected GUID and graph dirtiness. World requires an open scene. |
+| `openasset S GUID` | Select a registered project file. Clips open Animation, state machines open Graph and effects open Particles. |
 | `openprefab S GUID` | Request an existing project `.tour` as a separate preview at the next frame boundary. Check `workspace` for completion. |
 | `clip S`, `clip S select INDEX` | Inspect the clock, track and cue counts or select a zero-based take. Graph preview owns its take. |
 | `clip S reload` | Reread the selected animation from disk, including the attached pose. Use the returned scene generation for subsequent actions. A failed reload detaches the pose and returns `reload_failed`. This command takes no path and cannot reload graph bindings. |

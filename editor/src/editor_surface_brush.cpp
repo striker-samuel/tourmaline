@@ -104,9 +104,15 @@ const char* EditorApp::ParticleAction(const particles::Command& request,
                                       particles::Info& reply,
                                       bool continuation,
                                       bool dragging) {
-    auto error = m_particleLab.apply(request, reply, continuation);
+    auto& lab = ActiveParticleLab();
+    auto error = lab.apply(request, reply, continuation);
     if (request.writes()) {
-        m_particleLab.notice = error ? error : "";
+        lab.notice = error ? error : "";
+        if (m_workspace == Workspace::Particles) {
+            if (!error && reply.changed)
+                m_effect.edited();
+            return error;
+        }
         if (!error && reply.changed) {
             m_tourDirty = true;
             if (dragging)
@@ -127,7 +133,7 @@ void EditorApp::SaveParticleRecovery() {
 }
 
 void EditorApp::ParticleShortcut(particles::Op op) {
-    auto& lab = m_particleLab;
+    auto& lab = ActiveParticleLab();
     particles::Command cmd{op};
     if (op == particles::Op::Remove) {
         if (lab.canvas.selectedLink > 0) {

@@ -130,6 +130,15 @@ bool set(tour::Attributes& a, Property field, Values v) {
     return true;
 }
 } // namespace
+bool validAttributes(Kind kind, const tour::Attributes& a) {
+    for (size_t i = 0; i < properties.size(); ++i) {
+        Values v{};
+        tour::Attributes checked{};
+        if (read(kind, Property(i), a, v) && !set(checked, Property(i), v))
+            return false;
+    }
+    return true;
+}
 Kind kindOf(const std::string& type) {
     for (size_t i = 0; i < std::size(types); i++)
         if (type == types[i])

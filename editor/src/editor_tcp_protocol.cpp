@@ -582,6 +582,10 @@ Request control(Text rest, Text token, bool& authorized) {
             a.points[2] > 1)
             return {bad, {}};
         a.verb = Verb::Footprint;
+    } else if (cmd == "effect") {
+        a.verb = Verb::Effect;
+        if (n != 2 && !(n == 3 && choice(args[2], particles::fileOps, a.effect)))
+            return {bad, {}};
     } else if (cmd == "particle") {
         using namespace particles;
         a.verb = Verb::Particle;
@@ -1089,6 +1093,11 @@ std::string format(const Result& r) {
         return prefix + " weights=" + vec(c->weights) + " targets=" + decimal(c->densityTarget) +
                "," + decimal(c->coverageTarget) + " foundation=" + vec(c->foundation) +
                " sampled=" + rowMix(c->index, c->weight) + "\n";
+    if (auto* info = std::get_if<particles::FileInfo>(&r.data))
+        return prefix + " guid=" + std::string(info->guid[0] ? info->guid.data() : "none") +
+               " version=" + std::to_string(info->version) +
+               " dirty=" + std::to_string(info->dirty) +
+               " external=" + std::to_string(info->external) + "\n";
     if (auto* info = std::get_if<particles::Info>(&r.data)) {
         using namespace particles;
         const auto& c = info->request;

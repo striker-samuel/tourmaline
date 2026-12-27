@@ -502,7 +502,114 @@ def exercise_work(active, port, key, writes, content):
     print("PASS concurrent work, conflict checks, asset invalidation and refresh")
 
 
-def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
+def exercise_effects(client, root, writes):
+    """Use a project document, its own undo stack and a GPU preview, without a world."""
+    scene = None
+
+    def send(command, error=None, **expected):
+        nonlocal scene
+        verb, _, args = command.partition(" ")
+        query = "v2 state" if verb == "state" else f"v2 {verb} {scene} {args}".rstrip()
+        reply = client.request(query)
+        print(command, reply, flush=True)
+        if error:
+            if reply != f"v2 error {error}":
+                raise ValueError(f"{command} should fail with {error}")
+            return
+        if not reply.startswith("v2 ok "):
+            raise ValueError(reply)
+        data = dict(field.split("=", 1) for field in reply.split()[2:])
+        scene = data["scene"]
+        for key, value in expected.items():
+            ok = (math.isclose(float(data[key]), value, abs_tol=1.e-7)
+                  if isinstance(value, float) else data[key] == str(value))
+            if not ok:
+                raise ValueError(f"{command} expected {key}={value}, got {data[key]}")
+        return data
+
+    send("state")
+    send("workspace particles", workspace="particles", world=0)
+    send("effect", guid="none", dirty=0)
+    send("effect new", error="active_required")
+    with client.work(scene):
+        send("effect new", guid="none", dirty=0)
+        send("particle node", node=1, type="anchor")
+        send("particle stage solo 2", solo=2)
+        send("particle stage pause", playing=0)
+        send("particle stage restart", tick=0)
+        send("particle stage step")
+        send("particle stage", playing=0, tick=1, ready=1)
+        send("particle stage play")
+        for _ in range(120):
+            if float(send("particle stage")["time"]) > .5:
+                break
+        send("particle stage pause")
+        frame = send("particle stage pixels", profile="particles")
+        assert frame["min"] != frame["max"]
+        send("particle stage off", stage="off")
+        send("effect", dirty=0)
+        if writes:
+            original = send("effect save", dirty=0)
+            assert re.fullmatch("[0-9a-f]{32}", original["guid"])
+            file, = (root / "content").rglob("*.tourfx")
+            source = file.read_bytes()
+            send("resolve " + original["guid"], kind="particle")
+        else:
+            send("effect save", error="project_read_only")
+            send("effect copy", error="project_read_only")
+        send("particle param 2 rate 44", changed=1)
+        send("effect", dirty=1)
+        send("effect new", error="dirty_effect")
+        send("effect reload", error="dirty_effect")
+        send("particle undo")
+        send("effect", dirty=0)
+        send("particle redo")
+        send("effect", dirty=1)
+        if writes:
+            copied = send("effect copy", dirty=0)
+            assert copied["guid"] != original["guid"]
+            assert file.read_bytes() == source
+            send("workspace assets", world=0)
+            send("openasset " + original["guid"], workspace="particles", world=0)
+            send("particle param 2 rate", value=18)
+            send("particle param 2 rate 41", changed=1)
+            other, = [f for f in (root / "content").rglob("*.tourfx") if f != file]
+            file.write_bytes(other.read_bytes())
+            send("effect save", error="asset_changed")
+            send("effect", external=1, dirty=1)
+            send("openasset " + copied["guid"], error="asset_unavailable")
+            send("effect discard", dirty=0, external=0)
+            send("particle param 2 rate", value=44)
+            assert file.read_bytes() == other.read_bytes()
+            send("workspace assets", world=0)
+            file.write_bytes(source)
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                # The hidden document should follow the registry even in Assets.
+                time.sleep(.075)
+                send("workspace particles")
+                if send("particle param 2 rate")["value"] == "18":
+                    break
+                send("workspace assets")
+            else:
+                raise RuntimeError("The clean effect did not refresh after the external write")
+            send("effect", dirty=0, version=original["version"])
+            send("particle param 2 rate 42", changed=1)
+            meta = file.with_suffix(".tourfx.meta")
+            meta.write_bytes(meta.read_bytes().replace(original["guid"].encode(), b"d" * 32))
+            time.sleep(.25)  # let the watcher rescan the changed identity
+            send("effect save", error="asset_changed")
+            send("effect", dirty=1, external=1, guid=original["guid"])
+            assert file.read_bytes() == source
+            send("effect copy", dirty=0, external=0)
+        else:
+            send("effect discard", dirty=0)
+            assert not list((root / "content").rglob("*.tourfx"))
+        send("workspace assets", world=0)
+    print("PASS standalone particle effect, isolated pixels and source protection")
+
+
+def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None, effects=None):
     output.mkdir(parents=True, exist_ok=False)
     root = output / "project"
     fixture(root)
@@ -537,7 +644,7 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
         capture.mkdir()
         env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
     cmd = [exe, "--project", root, "--editor-tcp", "0", "--editor-tcp-actions"]
-    if work == "write":
+    if work == "write" or effects == "write":
         env["TOURMALINE_EDITOR_WATCH"] = "1"
         cmd.append("--editor-tcp-project")
     if present:
@@ -560,6 +667,8 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
                 client.authenticate(key)
                 if work:
                     exercise_work(client, int(port[1]), key, work == "write", root / "content")
+                if effects:
+                    exercise_effects(client, root, effects == "write")
                 exercise(client, root / "content", knight, capture, round_trips, present)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")
@@ -584,7 +693,8 @@ if __name__ == "__main__":
     parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
                         help="request a presentation mode and report the active mode on startup")
     parser.add_argument("--work", choices=("read", "write"), help="test concurrent work on a disposable clip")
+    parser.add_argument("--effects", choices=("read", "write"), help="test world-free particle authoring")
     args = parser.parse_args()
     if args.round_trips < 0 or (args.round_trips and not args.knight):
         parser.error("--round-trips needs --knight and a nonnegative count")
-    run(args.editor.resolve(), args.output.resolve(), args.knight, args.round_trips, args.present, args.work)
+    run(args.editor.resolve(), args.output.resolve(), args.knight, args.round_trips, args.present, args.work, args.effects)

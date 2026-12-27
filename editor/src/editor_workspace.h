@@ -5,9 +5,10 @@
 #include <string_view>
 
 namespace editor {
-enum class Workspace { World, Assets, Animation, Graph };
-inline constexpr std::array<std::string_view, 4> workspaceNames{"world",
+enum class Workspace { World, Assets, Animation, Graph, Particles };
+inline constexpr std::array<std::string_view, 5> workspaceNames{"world",
                                                                 "assets",
                                                                 "animation",
-                                                                "graph"};
+                                                                "graph",
+                                                                "particles"};
 } // namespace editor

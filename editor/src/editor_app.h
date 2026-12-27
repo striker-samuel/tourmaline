@@ -100,7 +100,7 @@
 
 #include "editor_commands.h"
 #include "editor_gizmo_transform.h"
-#include "editor_particle_lab.h"
+#include "editor_particle_asset.h"
 #include <Engine/Placement/placement_terrain.h>
 
 #include "editor_animation.h"
@@ -2507,6 +2507,14 @@ class EditorApp : public tour::App {
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
     particles::Lab m_particleLab;
+    particles::Effect m_effect;
+    particles::Lab& ActiveParticleLab() {
+        return m_workspace == Workspace::Particles ? m_effect.lab : m_particleLab;
+    }
+    const char* EffectAction(particles::FileOp op);
+    bool OpenParticleAsset(const std::string& path);
+    void DrawEffectWorkspace();
+    void DrawParticleGraphBody();
     std::unique_ptr<particles::Stage> m_particleStage;
     bool m_particleStageWanted{};
     ImTextureID RegisterPreviewImage(smvk::ImageViewHandle view);

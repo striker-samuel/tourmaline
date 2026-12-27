@@ -12,9 +12,32 @@ void EditorApp::NotifyAssetChanged(const std::string& path,
                                    AssetUpdates::Source source,
                                    uint64_t version) {
     std::string guid;
-    if (!m_assetDb.IsOpen() || !m_assetDb.GuidForPath(path, guid) ||
-        !m_assetChanges.publish(guid, kind, source, version))
+    if (!m_assetDb.IsOpen() || !m_assetDb.GuidForPath(path, guid))
         return;
+    if (kind == AssetUpdates::Kind::Effect && source != AssetUpdates::Source::Editor &&
+        !m_effect.path.empty()) {
+        // The watcher coalesces rapid writes. The user can load B between
+        // notifications for A -> B -> A. Reconcile this document separately
+        // before deduplicating the event for other registry consumers.
+        std::error_code ec;
+        if (std::filesystem::equivalent(path, m_effect.path, ec)) {
+            if (guid != m_effect.guid)
+                m_effect.external = true;
+            else if (version && version == AssetUpdates::revision(m_effect.source))
+                m_effect.external = false;
+            else if (m_effect.dirty || !m_effect.open(m_effect.path))
+                m_effect.external = true;
+            else if (m_workspace == Workspace::Particles)
+                ++m_tcpScene;
+        }
+    }
+    if (!m_assetChanges.publish(guid, kind, source, version))
+        return;
+    if (kind == AssetUpdates::Kind::Effect) {
+        std::string error;
+        if (!m_assetDb.AdoptFile(path, guid, "particle", error))
+            Log("Registry refresh failed: " + error);
+    }
     if (kind == AssetUpdates::Kind::Animation || kind == AssetUpdates::Kind::Graph) {
         std::string error;
         if (!m_assetDb.AdoptFile(

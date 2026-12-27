@@ -11,9 +11,13 @@ using particles::Kind;
 using particles::Op;
 using particles::Property;
 using Request = particles::Command;
-graphui::NodeStyle particleStyle(const tour::Node& node) {
+const char* particleTitle(Kind kind, bool asset) {
+    return asset && kind == Kind::Anchor ? "Effect origin" : particles::title(kind);
+}
+
+template <bool Asset> graphui::NodeStyle particleStyle(const tour::Node& node) {
     auto kind = particles::kindOf(node.type);
-    return {particles::title(kind),
+    return {particleTitle(kind, Asset),
             kind == Kind::Emitter  ? IM_COL32(147, 84, 38, 255)
             : kind == Kind::Height ? IM_COL32(88, 78, 140, 255)
                                    : IM_COL32(28, 103, 103, 255)};
@@ -38,7 +42,7 @@ void fitGraph(graphui::CanvasState& canvas, ImVec2 size) {
 
 using particles::Transport;
 void EditorApp::DrawParticleStage() {
-    auto& lab = m_particleLab;
+    auto& lab = ActiveParticleLab();
     auto& p = lab.playback;
     ImGui::SetNextWindowSize({548, 440}, ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("Particle Preview");
@@ -134,8 +138,7 @@ void EditorApp::DrawParticleStage() {
 }
 
 void EditorApp::DrawParticleSourcePanel() {
-    auto& lab = m_particleLab;
-    auto& canvas = lab.canvas;
+    auto& lab = ActiveParticleLab();
     ImGui::SetNextWindowSize({1020, 560}, ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("Particle Lab");
     if (!ImGui::Begin("Particle Lab", &m_showParticleSourcePanel)) {
@@ -148,6 +151,13 @@ void EditorApp::DrawParticleSourcePanel() {
         ImGui::End();
         return;
     }
+    DrawParticleGraphBody();
+    ImGui::End();
+}
+void EditorApp::DrawParticleGraphBody() {
+    auto& lab = ActiveParticleLab();
+    auto& canvas = lab.canvas;
+    const bool asset = m_workspace == Workspace::Particles;
     auto execute = [&](Request request, bool continuation = false) {
         particles::Info reply;
         return ParticleAction(
@@ -167,7 +177,7 @@ void EditorApp::DrawParticleSourcePanel() {
                        Kind::Emitter}) {
             if (k == Kind::Height)
                 ImGui::SeparatorText("Processing");
-            if (ImGui::Selectable(particles::title(k))) {
+            if (ImGui::Selectable(particleTitle(k, asset))) {
                 Request c{Op::Add};
                 c.kind = k;
                 const auto selected = lab.selected();
@@ -216,7 +226,9 @@ void EditorApp::DrawParticleSourcePanel() {
         ImGui::SameLine();
         ImGui::TextDisabled("%zu nodes    %zu wires", topology.nodes.size(), topology.links.size());
     }
-    if (m_previewUnlit) {
+    if (asset && !lab.billboards && !lab.meshes) {
+        ImGui::TextDisabled("Solo a billboard or connect an effect origin for preview.");
+    } else if (!asset && m_previewUnlit) {
         if (ImGui::Button("Use lit viewport"))
             m_viewports[0].viewMode = ViewMode::Lit;
         ImGui::SameLine();
@@ -228,7 +240,7 @@ void EditorApp::DrawParticleSourcePanel() {
         ImGui::TextColored({1.f, .72f, .28f, 1.f}, "%s", lab.notice.c_str());
     else if (!lab.diagnostic.empty())
         ImGui::TextWrapped("%s", lab.diagnostic.c_str());
-    else if (!lab.billboards && !lab.meshes)
+    else if (!asset && !lab.billboards && !lab.meshes)
         ImGui::TextDisabled("No points. Add an orbit target or terrain source.");
     else
         ImGui::TextDisabled("Click an output, then an input. Middle drag pans. Scroll to zoom.");
@@ -240,8 +252,12 @@ void EditorApp::DrawParticleSourcePanel() {
         fitGraph(canvas, area);
         lab.fit = false;
     }
-    auto event =
-        graphui::DrawCanvas(topology, canvas, "particle graph", area, UINT32_MAX, particleStyle);
+    auto event = graphui::DrawCanvas(topology,
+                                     canvas,
+                                     "particle graph",
+                                     area,
+                                     UINT32_MAX,
+                                     asset ? particleStyle<true> : particleStyle<false>);
     if (event.moveNode != UINT32_MAX) {
         Request c{Op::Move, event.moveNode};
         c.value = {event.destination.x, event.destination.y};
@@ -264,7 +280,7 @@ void EditorApp::DrawParticleSourcePanel() {
                 execute({Op::Disconnect, link.id});
         } else if (node && topology.nodes.contains(node)) {
             auto k = particles::kindOf(topology.nodes.at(node).type);
-            ImGui::Text("%s   #%u", particles::title(k), node);
+            ImGui::Text("%s   #%u", particleTitle(k, asset), node);
             ImGui::Separator();
             ImGui::PushID(int(node));
             auto a = lab.graph.attrs.at(node);
@@ -328,7 +344,9 @@ void EditorApp::DrawParticleSourcePanel() {
                     parameter(Property::Height, {a.minY, a.maxY});
             } else if (k == Kind::Anchor) {
                 ImGui::TextWrapped(
-                    "Emit at the viewport orbit target. Focus a point to move the preview.");
+                    asset
+                        ? "Emit at the local effect origin."
+                        : "Emit at the viewport orbit target. Focus a point to move the preview.");
             } else if (k == Kind::Placement) {
                 ImGui::TextWrapped("Uses accepted points from the active scatter preview.");
             } else if (k == Kind::Terrain || k == Kind::Painted) {
@@ -349,6 +367,5 @@ void EditorApp::DrawParticleSourcePanel() {
             ImGui::TextWrapped("Select a node or wire.");
     }
     ImGui::EndChild();
-    ImGui::End();
 }
 } // namespace editor

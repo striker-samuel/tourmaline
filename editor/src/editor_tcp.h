@@ -52,6 +52,7 @@ enum class Verb {
     Pin,
     Graph,
     Particle,
+    Effect,
     Wire,
     Knob,
     Source,
@@ -245,6 +246,7 @@ struct Action {
     std::array<float, 6> points{};
     Stroke stroke = Stroke::Line;
     Pin pin = Pin::Current;
+    particles::FileOp effect{};
     particles::Command particle;
     Wire wire;
     Knob knob;
@@ -665,6 +667,7 @@ struct Result {
                  ScatterInfo,
                  NearbyInfo,
                  GraphInfo,
+                 particles::FileInfo,
                  particles::Info,
                  WireInfo,
                  KnobInfo,

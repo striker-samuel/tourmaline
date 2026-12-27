@@ -11,6 +11,7 @@ struct Stage;
 
 inline constexpr const char* anchor = "particle.source.anchor";
 Kind kindOf(const std::string& type);
+bool validAttributes(Kind, const tour::Attributes&);
 const char* title(Kind kind);
 struct Lab {
     using Position = graphui::CanvasPosition;
@@ -39,6 +40,7 @@ struct Lab {
     // Each drag records its initial value once. A failed operation
     // leaves layout, graph, selection and both histories untouched.
     const char* apply(const Command&, Info&, bool continuation = false);
+    void select(uint32_t id);
     uint32_t selected() const {
         return canvas.selectedNode > 0 ? uint32_t(canvas.selectedNode) : 0;
     }
@@ -54,6 +56,5 @@ struct Lab {
     void restore(Snapshot&&);
     void checkpoint();
     void place(uint32_t id);
-    void select(uint32_t id);
 };
 } // namespace editor::particles

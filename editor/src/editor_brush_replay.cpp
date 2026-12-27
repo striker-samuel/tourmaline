@@ -27,7 +27,9 @@ bool EditorApp::ConfigureBrushReplay(const char* text) {
         if (m_tcpConfig.token.empty() || !prefs || !*prefs)
             return false;
         m_discardOnExit = true;
-        SetFrameBudget(1600);
+        // Asset replays also exercise wall-clock preview and the 150 ms
+        // source watcher debounce on very fast, world-free editor frames.
+        SetFrameBudget(4200);
         SetBenchmarkHidden(true);
         return true;
     }

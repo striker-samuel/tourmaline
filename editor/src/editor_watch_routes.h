@@ -58,7 +58,7 @@ enum class WatchRoute {
             c = char(c - 'A' + 'a');
     if (ext == ".anim" || ext == ".touranim")
         return WatchRoute::AnimationSource;
-    if (ext == ".statemachine")
+    if (ext == ".statemachine" || ext == ".tourfx")
         return WatchRoute::GraphSource;
     if (ext == ".meta")
         return WatchRoute::MetaSidecar;

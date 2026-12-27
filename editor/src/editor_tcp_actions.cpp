@@ -261,6 +261,42 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             std::copy(guid.begin(), guid.end(), info.selected.begin());
         return result;
     }
+    if (a.verb == Verb::Particle) {
+        if (m_workspace != Workspace::Particles && !(m_workspace == Workspace::World && m_world))
+            return {"not_ready"};
+        if (a.particle.writes() && a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (a.particle.op == particles::Op::Stage)
+            return TcpParticleStage(a.particle);
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        if (auto error = ParticleAction(a.particle, result.data.emplace<particles::Info>()))
+            return {error};
+        return result;
+    }
+    if (a.verb == Verb::Effect) {
+        using particles::FileOp;
+        if (m_workspace != Workspace::Particles)
+            return {"not_ready"};
+        if (a.effect != FileOp::Status && a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if ((a.effect == FileOp::Save || a.effect == FileOp::Copy) && !m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        if (auto* error = EffectAction(a.effect))
+            return {error};
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<particles::FileInfo>();
+        info.dirty = m_effect.dirty;
+        info.external = m_effect.external;
+        if (smvk::cache::IsValidAssetGuid(m_effect.guid))
+            std::copy(m_effect.guid.begin(), m_effect.guid.end(), info.guid.begin());
+        info.version = m_effect.source.empty() ? 0 : AssetUpdates::revision(m_effect.source);
+        return result;
+    }
+    if (a.verb == Verb::Panel && m_workspace == Workspace::Particles &&
+        std::string_view(a.term.data()) == "stage")
+        return TcpPanel(a);
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
     if (a.verb == Verb::Resolution)
@@ -284,17 +320,6 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Panel)
         return TcpPanel(a);
-    if (a.verb == Verb::Particle) {
-        if (a.particle.writes() && a.mode != tcp::WorkMode::Active)
-            return {"active_required"};
-        if (a.particle.op == particles::Op::Stage)
-            return TcpParticleStage(a.particle);
-        tcp::Result result;
-        result.scene = m_tcpScene;
-        if (auto error = ParticleAction(a.particle, result.data.emplace<particles::Info>()))
-            return {error};
-        return result;
-    }
     if (a.node != UINT32_MAX) {
         if (!tour::IsLiveSlot(m_world->m_hierarchy, a.node) || m_deletedNodes.contains(a.node) ||
             (InDisabledRefSubtree(a.node) && !m_disabledRefRoots.contains(a.node)))

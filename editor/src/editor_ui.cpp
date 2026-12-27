@@ -974,6 +974,8 @@ bool EditorApp::SetWorkspace(Workspace next) {
 
 bool EditorApp::OpenWorkspaceAsset(const std::string& path) {
     const std::filesystem::path file(path);
+    if (file.extension() == ".tourfx")
+        return OpenParticleAsset(path);
     const bool graph = file.extension() == ".statemachine";
     const bool clip = ClassifyBrowserInspector(file) == BrowserInspectorKind::AnimationClip;
     if (graph && std::filesystem::path(m_stateGraph.Path()) != file && !m_stateGraph.Open(path)) {
@@ -1030,6 +1032,7 @@ void EditorApp::DrawAssetWorkspace() {
     tab("Project assets", Workspace::Assets);
     tab("Animation clips", Workspace::Animation);
     tab(m_stateGraph.Dirty() ? "State graph *###graph" : "State graph###graph", Workspace::Graph);
+    tab(m_effect.dirty ? "Particles *###fx" : "Particles###fx", Workspace::Particles);
     if (m_world) {
         if (ImGui::Button("Return to scene"))
             SetWorkspace(Workspace::World);
@@ -1056,7 +1059,9 @@ void EditorApp::DrawAssetWorkspace() {
         ImGui::EndChild();
         ImGui::SameLine();
         if (ImGui::BeginChild("##document", {0, 0}, ImGuiChildFlags_Borders)) {
-            if (m_workspace == Workspace::Graph) {
+            if (m_workspace == Workspace::Particles) {
+                DrawEffectWorkspace();
+            } else if (m_workspace == Workspace::Graph) {
                 if (m_graphPose) {
                     if (ImGui::Button("Stop prefab preview"))
                         StopPrefabAnimation();
@@ -1084,9 +1089,7 @@ void EditorApp::DrawAssetWorkspace() {
     }
     ImGui::End();
     DrawPrefabWindow();
-    if (m_showParticleSourcePanel)
-        DrawParticleSourcePanel();
-    if (m_particleLab.showStage)
+    if (m_workspace == Workspace::Particles && m_effect.lab.showStage)
         DrawParticleStage();
     if (m_placement.showGraph)
         DrawPlacementGraph();
@@ -1886,7 +1889,10 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         m_placement.showGraph = true;
         break;
     case PaletteAction::OpenParticleSources:
-        m_showParticleSourcePanel = true;
+        if (m_workspace == Workspace::World && m_world)
+            m_showParticleSourcePanel = true;
+        else
+            SetWorkspace(Workspace::Particles);
         break;
     case PaletteAction::EditSelectedPrefab:
         RequestOpenPrefab(m_assetsSel);
@@ -2563,6 +2569,8 @@ void EditorApp::DrawMenuBar() {
             SetWorkspace(Workspace::Animation);
         if (ImGui::MenuItem("State graph", nullptr, m_workspace == Workspace::Graph))
             SetWorkspace(Workspace::Graph);
+        if (ImGui::MenuItem("Particle effects", nullptr, m_workspace == Workspace::Particles))
+            SetWorkspace(Workspace::Particles);
         ImGui::EndMenu();
     }
     if (m_workspace != Workspace::World) {
@@ -3078,12 +3086,15 @@ void EditorApp::DrawMenuDialogs() {
                 ImGui::TextWrapped("The current scene has unsaved changes.");
             if (m_stateGraph.Dirty())
                 ImGui::TextWrapped("The state graph has unsaved changes.");
+            if (m_effect.dirty)
+                ImGui::TextWrapped("The particle effect has unsaved changes.");
             if (m_prefab.dirty)
                 ImGui::TextWrapped("The prefab has unsaved changes.");
             ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
-                if ((!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
+                if ((!m_effect.dirty || !EffectAction(particles::FileOp::Save)) &&
+                    (!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
                     (!m_prefab.dirty || SavePrefab()) &&
                     (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();

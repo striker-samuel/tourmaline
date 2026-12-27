@@ -333,6 +333,10 @@ void EditorApp::DrawAssetsPanel() {
     const auto drawNewAssetMenu = [&]() {
         if (ImGui::MenuItem("New Scene (.tour)", nullptr, false, !m_cookRunning))
             CreateSceneAsset(m_assetsDir);
+        if (ImGui::MenuItem("New Particle Effect", nullptr, false, !m_cookRunning)) {
+            if (SetWorkspace(Workspace::Particles))
+                EffectAction(particles::FileOp::New);
+        }
         if (ImGui::BeginMenu("New Animation Clip", !m_cookRunning)) {
             static float seconds = 1.0f;
             ImGui::SetNextItemWidth(130);
@@ -1220,7 +1224,8 @@ void EditorApp::DrawAssetsPanel() {
                     clearAssetSelection();
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
-                } else if (std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
+                } else if (std::filesystem::path(e.abs.Str()).extension() == ".tourfx" ||
+                           std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
                            ClassifyBrowserInspector(e.abs.Str()) ==
                                BrowserInspectorKind::AnimationClip) {
                     if (!OpenWorkspaceAsset(e.abs.Str()))

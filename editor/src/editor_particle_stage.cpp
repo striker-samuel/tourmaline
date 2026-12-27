@@ -115,7 +115,7 @@ void EditorApp::DropParticleStage() {
 }
 
 void EditorApp::RecordParticleStage(uint32_t flight) {
-    auto& lab = m_particleLab;
+    auto& lab = ActiveParticleLab();
     auto& state = lab.playback;
     if (!m_particleStage || !m_particleStage->texture || state.mode == particles::PreviewMode::Off)
         return;
@@ -126,9 +126,12 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
     auto rows = lab.isolatedRows();
     // Invalidate only the lab's own slots. The normal simulation shader
     // returns old generations to the free list, even while paused.
-    bool reset = gpu.revision != lab.revision || gpu.rowCount != rows.size();
+    const bool project = m_workspace == Workspace::Particles;
+    bool reset =
+        gpu.project != project || gpu.revision != lab.revision || gpu.rowCount != rows.size();
     if (reset) {
         gpu.generation = gpu.generation % 0xffffffu + 1;
+        gpu.project = project;
         gpu.revision = lab.revision;
         gpu.rowCount = uint32_t(rows.size());
     }
@@ -230,11 +233,12 @@ void EditorApp::RecordParticleStage(uint32_t flight) {
 tcp::Result EditorApp::TcpParticleStage(const particles::Command& request) {
     tcp::Result result;
     result.scene = m_tcpScene;
-    auto& lab = m_particleLab;
+    auto& lab = ActiveParticleLab();
     auto& info = result.data.emplace<particles::Info>();
     if (auto* error = ParticleAction(request, info))
         return {error};
     info.stageReady = m_particleStageWanted && m_particleStage && m_particleStage->texture &&
+                      m_particleStage->project == (m_workspace == Workspace::Particles) &&
                       m_particleStage->revision == lab.revision &&
                       m_particleStage->shown + 1 == m_frameCounter;
     if (request.control != particles::Transport::Pixels)
