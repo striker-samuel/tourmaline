@@ -2056,6 +2056,9 @@ def run(args, prefs):
             while time.monotonic() < deadline:
                 text = args.log.read_text(encoding="utf-8", errors="replace")
                 if "[BrushReplay] PASS ready for TCP" in text:
+                    if args.check_path:
+                        assert all(f"[PenReplay] {tool} hover, pressure, tilt, lift and leave OK" in text
+                                   for tool in ("sculpt", "scatter", "channels")), text[-1500:]
                     break
                 if editor.poll() is not None:
                     raise RuntimeError(f"replay stopped early, see {args.log}")
@@ -2122,7 +2125,7 @@ if __name__ == "__main__":
     parser.add_argument("--check-presets", action="store_true",
                         help="exercise the stock brush presets with --check-path and --paint")
     parser.add_argument("--check-path", action="store_true",
-                        help="compare a four-contact pressure gesture with a single TCP transaction")
+                        help="compare four HID pen contacts via SDL with a single TCP transaction")
     parser.add_argument("--check-pixels", type=Path, metavar="NEW_DIR",
                         help="save pointer captures and compare RGB regions after each TCP action "
                              "(needs Pillow and a stable preview)")

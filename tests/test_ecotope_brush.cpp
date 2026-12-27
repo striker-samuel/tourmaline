@@ -5,6 +5,7 @@
 #include "editor_brush_tip_ui.h"
 #include "editor_ecotope_panel.h"
 #include "editor_map_path.h"
+#include "editor_pen_simulator.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/ImGui/imgui_overlay.h>
@@ -107,6 +108,86 @@ void brushContacts() {
     check(path.count == 3 && path.points[0].pressure == .5f && path.points[1].eraser &&
               path.points[2].pressure == .5f && path.points[2].released && path.points[2].eraser,
           "pen pressure and eraser at lift without synthetic mouse double stamping");
+
+    // A tablet can disappear between frames without sending tip-up.
+    // The mouse may be parked over a completely different terrain tile.
+    path.count = 0;
+    feed(E::PenDown, 25, 30);
+    feed(E::PenAxis, 25, 30, .65f);
+    input.beginFrame();
+    path.count = 0;
+    input.onCursorMove(800, 700);
+    feed(E::PenProximityOut, 0, 0);
+    check(path.count == 1 && path.points[0].released && path.points[0].pen &&
+              path.points[0].x == 25 && path.points[0].y == 30 && path.points[0].eraser &&
+              path.points[0].pressure == .65f && input.isPenReleased(),
+          "proximity loss releases at the last pen position");
+
+    // Match the longest TCP path. The redundant up at the last position
+    // must not thin the curve by consuming a 65th slot.
+    input.beginFrame();
+    path.count = 0;
+    feed(E::PenProximityIn, 0, 0);
+    feed(E::PenDown, 0, 0);
+    for (int i = 0; i < 64; ++i) {
+        feed(E::PenMotion, float(i), float(i % 2));
+        feed(E::PenAxis, float(i), float(i % 2), float(i + 1) / 64);
+    }
+    feed(E::PenUp, 63, 1);
+    feed(E::PenProximityOut, 0, 0);
+    check(path.count == 64 && path.points[0].pressed && path.points[63].released,
+          "tip-up must not discard half the pen trail");
+    for (int i = 0; i < 64; ++i)
+        check(path.points[i].x == i && path.points[i].pressure == float(i + 1) / 64,
+              "pen pressure at full path capacity");
+}
+
+void penReports() {
+    using namespace editor::pen_sim;
+    const Canvas canvas{72, 10, 40, 1000, 500};
+    const Report down{InRange | Tip, 2500, 7500, 500, 40, -30};
+    check(down.data == std::array<uint8_t, 9>{3, 196, 9, 76, 29, 244, 1, 40, 226},
+          "pen HID wire order");
+    std::vector<SDL_Event> events;
+    auto emit = [&](SDL_Event e) {
+        events.push_back(e);
+        return true;
+    };
+    for (Report malformed : {Report{Tip, 0, 0, 100},
+                             Report{InRange, 10001, 0},
+                             Report{InRange, 0, 0, 1},
+                             Report{InRange | Tip, 0, 0, 1001},
+                             Report{InRange, 0, 0, 0, -91},
+                             Report{16}})
+        check(!canvas.send({}, malformed, emit) && events.empty(), "invalid HID data is atomic");
+    check(canvas.send({}, down, emit) && events.size() == 6 &&
+              events[0].type == SDL_EVENT_PEN_PROXIMITY_IN &&
+              events[1].type == SDL_EVENT_PEN_MOTION && events[1].pmotion.x == 260 &&
+              events[1].pmotion.y == 415 && events[1].pmotion.windowID == 72 &&
+              events[2].paxis.axis == SDL_PEN_AXIS_PRESSURE && events[2].paxis.value == .5f &&
+              events[3].paxis.axis == SDL_PEN_AXIS_XTILT && events[3].paxis.value == 40 &&
+              events[4].paxis.axis == SDL_PEN_AXIS_YTILT && events[4].paxis.value == -30 &&
+              events[5].type == SDL_EVENT_PEN_DOWN && events[5].ptouch.down,
+          "pen axes precede contact");
+    events.clear();
+    check(canvas.send({}, {InRange, 5020, 0}, emit) && events.size() == 2 &&
+              events.back().type == SDL_EVENT_PEN_MOTION && events.back().pmotion.x == 512.f,
+          "integer canvas coordinates survive HID conversion without drifting one pixel");
+    events.clear();
+    auto barrel = down;
+    barrel.data[0] |= Barrel;
+    check(canvas.send(down, down, emit) && events.empty() && canvas.send(down, barrel, emit) &&
+              events.size() == 1 && events.back().type == SDL_EVENT_PEN_BUTTON_DOWN &&
+              events.back().pbutton.button == 1 &&
+              events.back().pbutton.pen_state == (SDL_PEN_INPUT_DOWN | SDL_PEN_INPUT_BUTTON_1) &&
+              canvas.send(barrel, down, emit) && events.size() == 2 &&
+              events.back().type == SDL_EVENT_PEN_BUTTON_UP &&
+              events.back().pbutton.pen_state == SDL_PEN_INPUT_DOWN,
+          "barrel does not duplicate contact");
+    check(canvas.send(down, {}, emit) && events.size() == 3 &&
+              events.back().type == SDL_EVENT_PEN_PROXIMITY_OUT,
+          "proximity loss without lift");
+    check(!canvas.send({}, down, [](SDL_Event) { return false; }), "report failure reaches replay");
 }
 
 void fixture(const fs::path& dir) {
@@ -313,49 +394,24 @@ void panelGesture(const fs::path& dir) {
     frame(600, false, 520, .9f);
     const auto tapered = snapshot();
     check(tapered != curve && panel.undo() && !panel.dirty(), "pressure changes the stroke");
-    auto emit = [](SDL_Event e) {
-        check(smvk::ImGuiOverlay::ProcessEvent(&e), "overlay handles stylus input");
+    using namespace editor::pen_sim;
+    constexpr auto touch = InRange | Tip;
+    const Canvas tablet{0, 0, 0, 1000, 1000};
+    Report previous;
+    auto sendPen = [&](const Report& report) {
+        check(tablet.send(previous,
+                          report,
+                          [](SDL_Event event) { return smvk::ImGuiOverlay::ProcessEvent(&event); }),
+              "overlay handles stylus input");
+        previous = report;
     };
-    auto point = [&](float x, float y, float pressure, bool down) {
-        SDL_Event m{};
-        m.type = SDL_EVENT_PEN_MOTION;
-        m.pmotion.which = 1;
-        m.pmotion.x = x;
-        m.pmotion.y = y;
-        m.pmotion.pen_state = down ? SDL_PEN_INPUT_DOWN : 0;
-        emit(m);
-        SDL_Event a{};
-        a.type = SDL_EVENT_PEN_AXIS;
-        a.paxis.which = 1;
-        a.paxis.x = x;
-        a.paxis.y = y;
-        a.paxis.axis = SDL_PEN_AXIS_PRESSURE;
-        a.paxis.value = pressure;
-        a.paxis.pen_state = m.pmotion.pen_state;
-        emit(a);
-    };
-    auto touch = [&](float x, bool down, bool eraser = false) {
-        SDL_Event e{};
-        e.type = down ? SDL_EVENT_PEN_DOWN : SDL_EVENT_PEN_UP;
-        e.ptouch.which = 1;
-        e.ptouch.x = x;
-        e.ptouch.y = 520;
-        e.ptouch.eraser = eraser;
-        emit(e);
-    };
-    SDL_Event proximity{};
-    proximity.type = SDL_EVENT_PEN_PROXIMITY_IN;
-    proximity.pproximity.which = 1;
-    emit(proximity);
-    point(400, 520, .25f, false);
-    touch(400, true);
-    point(480, 340, .75f, true);
-    point(560, 400, .35f, true);
-    point(600, 520, .9f, true);
-    touch(600, false);
-    point(600, 520, 0.f, false); // Zero pressure after pen-up at the same pixel.
-    proximity.type = SDL_EVENT_PEN_PROXIMITY_OUT;
-    emit(proximity);
+    sendPen({InRange, 4000, 5200});
+    sendPen({touch, 4000, 5200, 250, 10, -10});
+    sendPen({touch, 4800, 3400, 750, 20, -28});
+    sendPen({touch, 5600, 4000, 350, -42, 15});
+    sendPen({touch, 6000, 5200, 900, 15, 12});
+    sendPen({InRange, 6000, 5200}); // Zero pressure after pen-up at the same pixel.
+    sendPen({});
     draw(0.f); // ImGui consumes the press now, the release on the next frame.
     draw(0.f);
     check(snapshot() == tapered && panel.undo() && !panel.dirty(),
@@ -373,13 +429,10 @@ void panelGesture(const fs::path& dir) {
     frame(540, false);
     const auto restored = snapshot();
     check(restored != marked && panel.undo() && snapshot() == marked, "Ctrl restores terrain");
-    proximity.type = SDL_EVENT_PEN_PROXIMITY_IN;
-    emit(proximity);
-    point(540, 520, 1.f, false);
-    touch(540, true, true);
-    touch(540, false, true);
-    proximity.type = SDL_EVENT_PEN_PROXIMITY_OUT;
-    emit(proximity);
+    sendPen({InRange, 5400, 5200});
+    sendPen({touch | Inverted, 5400, 5200, 1000});
+    sendPen({InRange | Inverted, 5400, 5200});
+    sendPen({});
     draw(0.f);
     draw(0.f);
     check(snapshot() == restored && panel.undo() && snapshot() == marked && panel.undo() &&
@@ -1747,7 +1800,6 @@ void test(const fs::path& dir) {
 } // namespace
 
 int main(int argc, char** argv) {
-    brushContacts();
     // Optional read-only check for a developer's real terrain source.
     if (argc == 2) {
         Document d;
@@ -1762,6 +1814,8 @@ int main(int argc, char** argv) {
         return 1;
     int result = 0;
     try {
+        brushContacts();
+        penReports();
         interruptedSave(dir / "batch");
         test(dir);
         firstMeadowDab(dir / "first_meadow");

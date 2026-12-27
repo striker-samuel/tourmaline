@@ -3,6 +3,8 @@
 
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "editor_pen_simulator.h"
+#include <SDL3/SDL_video.h>
 
 #include <charconv>
 #include <cmath>
@@ -182,23 +184,56 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
     const int cycle = (tick - 20) / 70;
     if (i == 0)
         run.before = count();
-    // Pressure and direction change on separate input frames. Replay the
-    // same contacts as one request in tests/editor_tcp_replay.py.
-    static constexpr tcp::PenContact pen[] = {
-        {.3f, .51f, 1.f}, {.44f, .6f, .45f}, {.53f, .49f, .8f}, {.7f, .59f, .25f}};
-    const int last = run.penPath ? int(std::size(pen)) - 1 : run.tcpFollowup ? 1 : 24;
-    if (i <= last) {
+    if (run.penPath && i <= 7) {
+        using namespace pen_sim;
+        // Submit one hardware report per frame to the regular event pump.
+        // Match tests/editor_tcp_replay.py, including the final force before lift.
+        constexpr auto touch = InRange | Tip;
+        // A tablet can leave range without a separate tip-up. Exercise
+        // both endings against the same TCP stroke.
+        const Report lift = tool == Tool::Scatter ? Report{} : Report{InRange, 7000, 5900};
+        const Report reports[] = {{InRange, 3000, 5100, 0, -12, 8},
+                                  {touch, 3000, 5100, 1000, 10, 5},
+                                  {touch, 4400, 6000, 450, -22, 14},
+                                  {touch, 5300, 4900, 800, 33, -7},
+                                  {touch, 7000, 5900, 250, 13, 16},
+                                  lift,
+                                  {}};
+        if (i > 0) {
+            const auto& expected = reports[i - 1];
+            const auto& pen = m_input.pen();
+            if (pen.inProximity != expected.has(InRange) || pen.down != expected.has(Tip) ||
+                pen.pressure() != expected.force() || pen.tiltX() != expected.tilt(0) ||
+                pen.tiltY() != expected.tilt(1) || (pen.inProximity && pen.id != pen_sim::id) ||
+                m_input.isPenPressed() != (i == 2) || m_input.isPenReleased() != (i == 6))
+                return stop("FAILED: HID pen input");
+            if (i == int(std::size(reports))) {
+                if (m_brushPressed || m_dragVp >= 0)
+                    return stop("FAILED: brush still held after lift");
+                std::fprintf(
+                    stderr, "[PenReplay] %s hover, pressure, tilt, lift and leave OK\n", name);
+            }
+        }
+        if (i < int(std::size(reports))) {
+            const auto& r = m_viewports[0].rect;
+            const Canvas canvas{SDL_GetWindowID(GetWindow()), r.x, r.y, r.w, r.h};
+            if (!canvas.send(i ? reports[i - 1] : Report{}, reports[i], [](SDL_Event event) {
+                    return SDL_PushEvent(&event);
+                }))
+                return stop("FAILED: cannot queue HID pen report");
+        }
+        // Let the same hover/capture checks and contact queue as live input
+        // drive editing, including an ordinary hover after the lift.
+        pointer = GetBrushPointerInput();
+        return false;
+    }
+    const int last = run.tcpFollowup ? 1 : 24;
+    if (!run.penPath && i <= last) {
         const auto& rect = m_viewports[0].rect;
         const float u = float(i) / last;
         const float offset = .025f * (cycle % 4);
         pointer.x = std::lerp(.3f, .7f, u) * rect.w;
         pointer.y = (offset + std::lerp(.51f, .59f, u)) * rect.h;
-        if (run.penPath) {
-            pointer.pen = true;
-            pointer.pressure = pen[i].pressure;
-            pointer.x = pen[i].x * rect.w;
-            pointer.y = pen[i].y * rect.h;
-        }
         pointer.screenX = rect.x + pointer.x;
         pointer.screenY = rect.y + pointer.y;
         pointer.inViewport = true;

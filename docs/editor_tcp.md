@@ -1525,8 +1525,9 @@ command after verification. The report lists the slowest frame per group
 so you can find it in the log. See [brush timings](editor_brush_interactions.md)
 for how screenshots, presentation changes and nested timers are counted.
 
-Add `--check-path` to send a four-contact pen stroke through the viewport
-over four frames, then replay it through one TCP request. With `--paint`
+Add `--check-path` to send [simulated HID pen reports](tablet_pen_input.md)
+through SDL and the viewport. The replay verifies hover, four pressure and
+tilt samples, lift and exit, then repeats the stroke in one TCP request. With `--paint`
 this also checks a bent path between the given endpoints. Leave room on
 both sides of that segment for a lateral offset of 25% of its length.
 The test rejects a path with an out-of-map middle contact, samples all

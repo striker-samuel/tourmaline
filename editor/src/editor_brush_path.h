@@ -90,6 +90,18 @@ struct BrushPath {
             p.pressed = e.type == E::MouseButtonDown;
             p.released = e.type == E::MouseButtonUp;
             break;
+        case E::PenProximityOut:
+            // No position accompanies proximity loss. Close at the final
+            // contact before Input clears it, even if a mouse is parked
+            // elsewhere or the pen re-enters during the same frame.
+            if (!pen.down || pen.id != e.penId)
+                return;
+            p.x = pen.x;
+            p.y = pen.y;
+            p.pen = p.released = true;
+            p.eraser = pen.eraser;
+            p.pressure = pen.pressure();
+            break;
         case E::PenAxis:
             if (e.penAxis != tour::PenAxis::Pressure)
                 return;
@@ -112,11 +124,14 @@ struct BrushPath {
         p.ctrl =
             input.isKeyHeld(tour::Key::LeftControl) || input.isKeyHeld(tour::Key::RightControl);
         p.navigating = input.isKeyHeld(tour::Key::LeftAlt) || input.isKeyHeld(tour::Key::RightAlt);
-        if (count && !p.pressed && !p.released) {
+        // A lift can repeat the last motion. Retain its release edge
+        // without using another slot and thinning an otherwise full path.
+        if (count && !p.pressed && (!p.released || p.pen)) {
             auto& prev = points[count - 1];
             if (prev.pen == p.pen && !prev.released && prev.navigating == p.navigating &&
                 prev.shift == p.shift && prev.ctrl == p.ctrl && prev.x == p.x && prev.y == p.y) {
                 prev.pressure = p.pressure;
+                prev.released = p.released;
                 return;
             }
         }
