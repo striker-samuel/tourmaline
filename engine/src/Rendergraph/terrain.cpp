@@ -87,7 +87,7 @@ struct Flight {
     Holder<BufferHandle> patches, commands, shoreline;
     LogicalBufferHandle shorelineOutput{};
     LogicalBufferHandle input{}, output{};
-    size_t capacity = 0, riverCapacity = 0, lookupBytes = 0;
+    size_t capacity = 0, riverCapacity = 0, lookupCapacityBytes = 0;
     std::weak_ptr<tour::TerrainTracks> trackOwner;
     std::unique_ptr<tour::TerrainTracks::Cache> trackCache;
 };
@@ -1927,13 +1927,17 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
     auto riverBytes = [](size_t count) {
         return count * sizeof(tour::RiverSegment) + ((count * sizeof(uint32_t) + 15) & ~size_t(15));
     };
+    // A view with procedural detail disabled publishes a null lookup.
+    // Keep this flight's capacity and the track offset stable across that
+    // switch. Shrinking here would retire both patch and indirect buffers.
     if (dst.capacity < patches.size() || dst.riverCapacity < rivers.size() ||
-        dst.lookupBytes != lookupBytes || (tracks && !dst.trackCache)) {
+        dst.lookupCapacityBytes < lookupBytes || (tracks && !dst.trackCache)) {
         size_t count = std::bit_ceil(std::max({size_t(512), patches.size(), dst.capacity}));
         const size_t riverCapacity = std::max(dst.riverCapacity, rivers.size());
+        const size_t lookupCapacity = std::max(dst.lookupCapacityBytes, lookupBytes);
         auto next = ctx.CreateBuffer(
             count * sizeof(lod::Patch) + GrassBytes + riverBytes(riverCapacity) + SurfaceBytes +
-                sizeof(windVolumes) + lookupBytes + (tracks ? tour::TerrainTracks::Bytes : 0),
+                sizeof(windVolumes) + lookupCapacity + (tracks ? tour::TerrainTracks::Bytes : 0),
             BufferType_Uniform,
             "terrain selected patches");
         if (next.empty())
@@ -1948,7 +1952,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         dst.patches = std::move(next);
         dst.capacity = count;
         dst.riverCapacity = riverCapacity;
-        dst.lookupBytes = lookupBytes;
+        dst.lookupCapacityBytes = lookupCapacity;
         dst.trackCache = tracks ? std::make_unique<tour::TerrainTracks::Cache>() : nullptr;
         dst.trackOwner = tracks;
     }
@@ -2096,7 +2100,7 @@ void TerrainField::PreparePatches(ResourceManager& ctx,
         }
         const size_t base = dst.capacity * sizeof(lod::Patch) + GrassBytes +
                             riverBytes(dst.riverCapacity) + SurfaceBytes + sizeof(windVolumes) +
-                            lookupBytes;
+                            dst.lookupCapacityBytes;
         tracks->Publish(
             {eye.x, eye.z}, *dst.trackCache, [&](size_t offset, const void* src, size_t bytes) {
                 ctx.UploadDataToBuffer(dst.patches,
