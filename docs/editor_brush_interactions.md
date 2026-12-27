@@ -33,7 +33,9 @@ the swapchain once at a frame boundary. The scene and undo stacks stay
 open. For diagnostics, set `TOURMALINE_EDITOR_BRUSH_TRACE=1`. In each
 `[BrushFrame]` line, `acquire` includes `fence` for the previous use of
 the frame slot, `readback` for completed data and `image` for acquiring
-a swapchain image. Timings are in milliseconds.
+a swapchain image. The `tcp` field times the editor-thread command. It
+excludes socket traffic and the following frame's mask publication.
+Timings are in milliseconds.
 
 ## Fast World Map strokes
 
@@ -199,8 +201,16 @@ including coverage tests and byte rounding. Palette reduction visits only
 the rows in the source pixel and the brush. The editor publishes the
 changed rows after all workers finish and keeps one undo entry per gesture.
 
-Up to eight participants share large operations, including the editor
-thread. Smoothing reads a consistent neighborhood across tile boundaries
+The World Map groups consecutive positions delivered in one frame when
+the pressure and eraser state agree. Rotating a local alpha or stencil
+starts a fresh batch. Keep the original contacts for an exact comparison.
+Reconstructing intermediate positions from the endpoints of a straight
+line can change the last bit of a painted mask after projection and rounding.
+
+The editor partitions work by the number of affected texels or dirty tiles.
+Up to 24 participants share this work, including the editor thread.
+The cap is lower on smaller machines. A 24-thread CPU can use up to 18.
+Smoothing reads a consistent neighborhood across tile boundaries
 and finishes each dab before starting the next. Height, slope and depth
 filters also evaluate one dab at a time. Project callbacks and paged terrain
 reads stay on the editor thread.

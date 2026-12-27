@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
+#include "editor_brush_trace.h"
 #include <algorithm>
 #include <span>
 
@@ -15,6 +16,7 @@ void EditorApp::PumpTcp() {
     std::optional<tcp::Result> result;
     if (const auto action = m_tcp.take()) {
         try {
+            brush_trace::Span command(&brush_trace::Sample::tcp);
             result = RunTcpAction(*action);
         } catch (const std::exception& e) {
             if (m_interaction)

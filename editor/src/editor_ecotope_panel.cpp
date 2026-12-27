@@ -967,28 +967,50 @@ bool Panel::draw(glm::vec3& target,
             brush_trace::Span dab(&brush_trace::Sample::dab);
             const bool incremental =
                 map.reliefKey && map.reliefKey->source.revision == d.previewRevision();
+            // A busy frame can carry a whole drag. Group adjacent contacts
+            // with identical pressure, but never span an exit or eraser flip.
+            std::array<glm::vec2, 64> trail;
+            size_t count = 0;
+            tour::ui::PenSample previous{};
+            auto flush = [&] {
+                if (!count)
+                    return;
+                const auto applied = tip(previous);
+                const auto points = std::span(trail).first(count);
+                if (incremental) {
+                    auto lo = d.lastHit().value_or(points.front());
+                    auto hi = lo;
+                    for (auto at : points) {
+                        lo = glm::min(lo, at);
+                        hi = glm::max(hi, at);
+                    }
+                    const float pad = applied.radius + d.pitch();
+                    if (paintChange) {
+                        paintChange->lo = glm::min(paintChange->lo, lo - pad);
+                        paintChange->hi = glm::max(paintChange->hi, hi + pad);
+                    } else
+                        paintChange = wm::Bounds{lo - pad, hi + pad};
+                }
+                d.strokePath(points, applied, surface);
+                count = 0;
+            };
             MapStroke(
                 canvas,
                 bounds,
                 d.drawing(),
                 {pressure},
                 [&](glm::vec2 at, tour::ui::PenSample sample) {
-                    const auto applied = tip(sample);
-                    if (incremental) {
-                        // Invalidate the union of every segment in the frame.
-                        const auto from = d.lastHit().value_or(at);
-                        const float pad = applied.radius + d.pitch();
-                        const auto lo = glm::min(from, at) - pad;
-                        const auto hi = glm::max(from, at) + pad;
-                        if (paintChange) {
-                            paintChange->lo = glm::min(paintChange->lo, lo);
-                            paintChange->hi = glm::max(paintChange->hi, hi);
-                        } else
-                            paintChange = wm::Bounds{lo, hi};
-                    }
-                    d.stroke(at, applied, surface);
+                    if (count == trail.size() || previous.pressure != sample.pressure ||
+                        previous.eraser != sample.eraser)
+                        flush();
+                    previous = sample;
+                    trail[count++] = at;
                 },
-                [&] { d.breakSegment(); });
+                [&] {
+                    flush();
+                    d.breakSegment();
+                });
+            flush();
         }
     } else if (d.drawing() && !inside && ImGui::IsMouseDown(0)) {
         d.breakSegment();

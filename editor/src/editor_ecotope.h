@@ -97,6 +97,11 @@ class Document {
     void stroke(glm::vec2 p,
                 const Brush& brush,
                 const smvk::terrain::TerrainHField* surface = nullptr);
+    // Consecutive contacts with one tip, pressure and mode. Retain every
+    // change of direction and carry the spacing remainder between calls.
+    void strokePath(std::span<const glm::vec2> points,
+                    const Brush& brush,
+                    const smvk::terrain::TerrainHField* surface = nullptr);
     // Keep one undo record when a viewport ray jumps over hidden ground.
     std::optional<glm::vec2> lastHit() const {
         return anchor;

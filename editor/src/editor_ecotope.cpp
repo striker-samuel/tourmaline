@@ -145,11 +145,15 @@ constexpr size_t batchSize = 16;
 
 // Short, synchronous CPU work. Keep the editor thread on one partition
 // and join before any renderer, history or preview consumer can run.
-// Limit fan-out even on workstations with many logical processors.
-constexpr size_t maxParts = 8;
+// Wide mask strokes can cover millions of texels in one event. Leave
+// about a quarter of larger machines available for rendering and streaming.
+// Small strokes are still bounded by row work or the number of dirty tiles.
+constexpr size_t maxParts = 24;
 size_t partCount(size_t requested) {
-    static const size_t available =
-        std::clamp<size_t>(std::thread::hardware_concurrency(), 1, maxParts);
+    static const size_t available = [] {
+        const size_t threads = std::max(1u, std::thread::hardware_concurrency());
+        return std::min(threads, std::clamp(threads - threads / 4, size_t{8}, maxParts));
+    }();
     return std::min(requested, available);
 }
 
@@ -696,6 +700,16 @@ void Document::redo() {
 }
 
 void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainHField* surface) {
+    strokePath(std::span(&p, 1), b, surface);
+}
+
+void Document::strokePath(std::span<const glm::vec2> points,
+                          const Brush& b,
+                          const smvk::terrain::TerrainHField* surface) {
+    if (points.empty())
+        return;
+    if (!anchor && !program.bind(b.channels, ecotopes, b.mode == Mode::Paint))
+        return;
     // Keep a distance remainder across mouse events. Idle frames must not
     // accumulate opacity and a fast mouse must not skip the tile seam.
     const float step = std::max(pitch() * .5f, b.radius * std::clamp(b.spacing, .05f, .9f));
@@ -710,21 +724,44 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
                 (c.ecotopeOp == "blend" &&
                  program.destination({}, ecotopes.rows.size()).w == program.selected.w));
     };
-    if (!anchor) {
-        if (!program.bind(b.channels, ecotopes, b.mode == Mode::Paint))
+    const bool batch = canBatch();
+    Brush oriented = b;
+    std::array<glm::vec2, batchSize> contacts;
+    size_t n = 0;
+    auto flush = [&] {
+        if (n)
+            paintRun(std::span(contacts).first(n), oriented);
+        n = 0;
+    };
+    auto emit = [&](glm::vec2 center) {
+        if (!batch) {
+            dab(center, oriented, surface);
             return;
-        if (canBatch())
-            paintRun(std::span(&p, 1), b);
-        else
-            dab(p, b, surface);
-        toNext = step;
-    } else {
+        }
+        contacts[n++] = center;
+        if (n == contacts.size())
+            flush();
+    };
+    for (const auto p : points) {
+        if (!anchor) {
+            emit(p);
+            toNext = step;
+            anchor = p;
+            continue;
+        }
         const auto d = p - *anchor;
         const float distance = glm::length(d);
         toNext = std::min(toNext, step);
         if (distance > 0) {
-            Brush oriented = b;
-            oriented.tip = b.tip.oriented(d.x, d.y);
+            // Only local patterns rotate. A circular tip or world texture
+            // can cross a turn in the same row pass without cutting corners.
+            if (b.tip.follow && (b.tip.alpha || b.tip.stencil != tour::brush::Stencil::None)) {
+                const auto next = b.tip.oriented(d.x, d.y);
+                if (next.angle != oriented.tip.angle) {
+                    flush();
+                    oriented.tip = next;
+                }
+            }
             // Unprojecting a map contact can leave the line a few ULPs
             // short of a spacing boundary. Snap just that dab to the
             // contact so a drag and its world-space replay agree. Never
@@ -733,20 +770,6 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
             const float scale = std::max({extent.x, extent.y, distance, step});
             const double tolerance =
                 std::min(step * .001f, 4.f * std::numeric_limits<float>::epsilon() * scale);
-            const bool batch = canBatch();
-            std::array<glm::vec2, batchSize> contacts;
-            size_t n = 0;
-            auto emit = [&](glm::vec2 center) {
-                if (!batch) {
-                    dab(center, oriented, surface);
-                    return;
-                }
-                contacts[n++] = center;
-                if (n == contacts.size()) {
-                    paintRun(contacts, oriented);
-                    n = 0;
-                }
-            };
             double offset = toNext;
             for (; offset < distance - tolerance; offset += step)
                 emit(*anchor + float(offset / distance) * d);
@@ -756,11 +779,10 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
             } else {
                 toNext = float(offset - distance);
             }
-            if (n)
-                paintRun(std::span(contacts).first(n), oriented);
         }
+        anchor = p;
     }
-    anchor = p;
+    flush();
 }
 
 Document::Tile& Document::editTile(int id, uint64_t revision) {

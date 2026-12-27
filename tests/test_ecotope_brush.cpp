@@ -597,6 +597,42 @@ void wideBrush(const fs::path& dir) {
         compare();
         check(wide.masks == painted, "cancel restores the source across all batches");
     };
+    // OS motion can arrive all at once. Follow a bend with a reversal,
+    // a duplicate point and a stationary tail. Check one undo for the
+    // entire gesture, including rotations and several row passes.
+    const auto trail = [&](const Brush& tip) {
+        const glm::vec2 points[] = {{-128, -122},
+                                    {-124, -119},
+                                    {-97, -99},
+                                    {8, -122},
+                                    {8, -122},
+                                    {-46, 79},
+                                    {33, 164},
+                                    {112, 115},
+                                    {112, 115}};
+        const auto start = wide.doc.previewRevision();
+        const auto baseline = reference.doc.previewRevision();
+        wide.doc.strokePath({}, tip);
+        check(!wide.doc.drawing() && wide.doc.previewRevision() == start, "empty path ignored");
+        wide.doc.strokePath(points, tip);
+        for (auto p : points)
+            reference.doc.stroke(p, tip);
+        check(wide.doc.lastHit() == reference.doc.lastHit() &&
+                  wide.doc.previewRevision() - start == reference.doc.previewRevision() - baseline,
+              "grouped path keeps the spacing remainder and orientation changes");
+        wide.doc.stroke({171, 90}, tip);
+        reference.doc.stroke({171, 90}, tip);
+        wide.doc.finish();
+        reference.doc.finish();
+        compare();
+        check(wide.doc.lastStrokeTiles() > 0 &&
+                  wide.doc.lastStrokeTiles() == reference.doc.lastStrokeTiles(),
+              "grouped path edits the same tiles");
+        wide.doc.undo();
+        reference.doc.undo();
+        compare();
+        check(wide.masks == painted, "single undo restores the entire grouped path");
+    };
     brush.mode = Mode::Paint;
     brush.channels.ecotopeOp = "blend";
     brush.radius = 54.f;
@@ -605,6 +641,7 @@ void wideBrush(const fs::path& dir) {
     brush.channels.coverageTarget = .08f;
     brush.channels.blend = .27f;
     sweep(brush);
+    trail(brush);
     auto pattern = std::make_shared<tour::brush::Alpha>();
     for (size_t i = 0; i < pattern->pixels.size(); ++i)
         pattern->pixels[i] = uint8_t(i * 19 + i / 33);
@@ -615,6 +652,10 @@ void wideBrush(const fs::path& dir) {
     brush.tip.profile = tour::brush::Profile::Plateau;
     brush.channels.coverageTarget = .88f;
     sweep(brush);
+    trail(brush);
+    auto smoothing = brush;
+    smoothing.mode = Mode::Smooth;
+    trail(smoothing);
     brush.channels.ecotope = 0;
     sweep(brush);
     brush.channels.ecotope = 1;
