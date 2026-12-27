@@ -532,10 +532,16 @@ bool tour::WorldPage::SampleAnimationPose(float dt) {
         while (animTime_ > clip.duration)
             animTime_ -= clip.duration;
     }
+    return SampleAnimationAt(clip, animTime_);
+}
+
+bool tour::WorldPage::SampleAnimationAt(const tour::Clip& clip, double seconds) {
+    if (!hasSkeleton || skeleton.Count() == 0 || !std::isfinite(seconds))
+        return false;
     for (const tour::Track& t : clip.tracks) {
         if (t.joint >= m_hierarchy.localTransform.size())
             continue;
-        const glm::vec4 v = tour::SampleTrack(t, animTime_);
+        const glm::vec4 v = tour::SampleTrack(t, seconds);
         glm::mat4 local = m_hierarchy.localTransform[t.joint];
         // Decompose the current local (the bind channels for untracked
         // axes; exact round trip for TRS-authored locals).

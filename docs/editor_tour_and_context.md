@@ -5,6 +5,11 @@ Source of truth: `engine/include/Engine/Asset/tour.h`, `engine/src/Asset/tour.cp
 `editor/src/editor_app.cpp`, `editor/src/editor_cook.cpp`,
 `editor/src/editor_world.cpp`.
 
+A project opens in **Project assets** by default. Choose **Empty scene** for a
+scratch document, or supply `--scene` to open a level directly. [Animation
+clips and state graphs](editor_animation_preview.md) work without a level.
+The Workspace menu switches between these tools and an open scene.
+
 The file version is `kTourVersion = 1`. The loader warns and skips
 unknown verbs. Attribute validation depends on the verb. For example,
 an unknown `setExportAttr` field fails parsing.

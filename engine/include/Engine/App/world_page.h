@@ -409,6 +409,9 @@ struct WorldPage {
     // Same pose update with frame-backed output storage for renderer use.
     bool SampleAnimation(float dt, tour::FrameVector<glm::mat4>& outPalette);
     bool SampleAnimationPose(float dt);
+    // Evaluate a borrowed clip at an absolute time without replacing the
+    // attached clip, advancing its clock, wrapping the endpoint or emitting cues.
+    bool SampleAnimationAt(const tour::Clip& clip, double seconds);
     // ANIMATOR-DRIVEN pose (World::Update flushes a live animator's
     // evaluated joint locals into this scene and sets this): the
     // renderer's skinning leg must NOT advance its own clip on a

@@ -2090,6 +2090,40 @@ void EditorApp::ApplyBrushInput(const BrushPointerInput& brushPointer, bool brus
     }
 }
 
+// Test-only synchronous readback of an inline viewport. Never overwrite
+// earlier evidence. Surface and inline target formats can differ.
+static bool SaveReplayPreview(smvk::ResourceManager& context,
+                              const tour::WorldRenderer& renderer,
+                              const std::filesystem::path& path) {
+    brush_trace::Span capture(&brush_trace::Sample::capture);
+    const auto extent = renderer.InlineTargetExtent();
+    const auto format = renderer.InlineTargetFormat();
+    const bool bgra = format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
+    const bool rgba = format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;
+    std::vector<uint8_t> pixels(size_t(extent.width) * extent.height * 4);
+    std::error_code ec;
+    bool ok = (bgra || rgba) && !std::filesystem::exists(path, ec) && !ec && !pixels.empty() &&
+              context.DownloadDataFromImage(renderer.InlineTargetImage(),
+                                            smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                            pixels.data(),
+                                            pixels.size());
+    if (ok) {
+        for (size_t i = 0; i < pixels.size(); i += 4) {
+            if (bgra)
+                std::swap(pixels[i], pixels[i + 2]);
+            pixels[i + 3] = 255;
+        }
+        brush_trace::Span png(&brush_trace::Sample::png);
+        ok = stbi_write_png(path.string().c_str(),
+                            extent.width,
+                            extent.height,
+                            4,
+                            pixels.data(),
+                            4 * extent.width) != 0;
+    }
+    return ok;
+}
+
 void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // Optick: the editor render frame — the two graph rounds + the
     // WYSIWYG world renderer between them each get their own scope
@@ -2112,6 +2146,41 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // targets. Only an explicitly opened prefab owns a preview renderer.
     if (m_workspace != Workspace::World) {
         RenderPrefabLayer(fb, extent);
+        // The isolated TCP replay holds each pose for several frames.
+        // Capture at most eight settled poses, with no wire-controlled path.
+        static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
+        if (directory && *directory && m_discardOnExit && m_tcpActions &&
+            m_prefabRendererRenderable && m_prefabRenderer && m_prefabRectFresh &&
+            m_prefabAnimationPreview && !m_prefabRenderer->InlineTargetImage().empty()) {
+            static uint32_t stable = 0, captures = 0;
+            static double last = -1;
+            static bool graph = false;
+            const auto time =
+                m_graphPose ? m_stateGraph.Timeline().time : double(m_prefabAnimationTime);
+            const bool playing =
+                m_graphPose ? m_stateGraph.Timeline().playing : m_prefabAnimationPlaying;
+            stable = (!playing && graph == m_graphPose && time == last) ? stable + 1 : 0;
+            last = time;
+            graph = m_graphPose;
+            if (stable == 8 && captures < 8) {
+                const auto path =
+                    std::filesystem::path(directory) /
+                    (std::string(graph ? "graph-" : "clip-") + std::to_string(captures++) + ".png");
+                bool ok = SaveReplayPreview(*m_context, *m_prefabRenderer, path);
+                std::fprintf(stderr,
+                             "[AssetReplay] %s %s at %.6f\n",
+                             ok ? "saved" : "FAILED",
+                             path.string().c_str(),
+                             time);
+                const auto eye = m_prefabRenderer->CameraPositioner().getPosition();
+                std::fprintf(stderr,
+                             "[AssetReplay] eye=(%.4f,%.4f,%.4f) distance=%.4f\n",
+                             eye.x,
+                             eye.y,
+                             eye.z,
+                             m_prefab.distance);
+            }
+        }
         m_rendergraph->NewFrame();
         if (m_imgui && m_imgui->IsInitialized()) {
             brush_trace::Span uiTime(&brush_trace::Sample::ui);
@@ -3192,14 +3261,6 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
         static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
         const int tick = m_replay.tick;
         if (directory && *directory && (tick == 19 || tick == 51 || tick == 59 || tick == 67)) {
-            brush_trace::Span capture(&brush_trace::Sample::capture);
-            const auto extent = m_wysiwyg->InlineTargetExtent();
-            const auto format = m_swapchain->GetSurfaceFormat();
-            const bool bgra =
-                format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
-            const bool rgba =
-                format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;
-            std::vector<uint8_t> pixels(size_t(extent.width) * extent.height * 4);
             constexpr const char* tools[] = {"sculpt", "scatter", "channels"};
             const char* phase = tick == 19   ? "before"
                                 : tick == 51 ? "after"
@@ -3207,27 +3268,7 @@ void EditorApp::RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent)
                                              : "redo";
             const auto path = std::filesystem::path(directory) /
                               (std::string(tools[m_replay.step]) + "-" + phase + ".png");
-            std::error_code ec;
-            bool ok = (bgra || rgba) && !std::filesystem::exists(path, ec) && !ec &&
-                      !pixels.empty() &&
-                      m_context->DownloadDataFromImage(m_wysiwyg->InlineTargetImage(),
-                                                       smvk::ImageLayout::ShaderReadOnlyOptimal,
-                                                       pixels.data(),
-                                                       pixels.size());
-            if (ok) {
-                for (size_t i = 0; i < pixels.size(); i += 4) {
-                    if (bgra)
-                        std::swap(pixels[i], pixels[i + 2]);
-                    pixels[i + 3] = 255;
-                }
-                brush_trace::Span png(&brush_trace::Sample::png);
-                ok = stbi_write_png(path.string().c_str(),
-                                    extent.width,
-                                    extent.height,
-                                    4,
-                                    pixels.data(),
-                                    4 * extent.width) != 0;
-            }
+            const bool ok = SaveReplayPreview(*m_context, *m_wysiwyg, path);
             std::fprintf(
                 stderr, "[BrushCapture] %s %s\n", ok ? "saved" : "FAILED", path.string().c_str());
             m_replay.failures += !ok;

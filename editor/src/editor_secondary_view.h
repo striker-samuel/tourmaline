@@ -4,6 +4,10 @@
 #include <Engine/Renderer/WorldRenderer.h>
 
 namespace editor {
+// Leave the library and document enough room for both node and parameter panes.
+inline float AssetPreviewWidth(float width) {
+    return width >= 1280.f ? std::min(780.f, width * .33f) : 0.f;
+}
 // Both views record into one frame. A secondary TLAS publication would
 // invalidate the descriptor set already bound by the scene. Automatic GI
 // can also request live DDGI when a capture source is present.

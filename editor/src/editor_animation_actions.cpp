@@ -113,6 +113,36 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     if (!std::isfinite(clip->duration) || clip->duration <= 0)
         return {"invalid_clip"};
     switch (a.animation) {
+    case Op::Joint: {
+        if (!m_prefab.world || m_prefabAnimationClusterIndex >= m_prefab.world->pages.size())
+            return {"no_skeleton"};
+        const auto& page = *m_prefab.world->pages[m_prefabAnimationClusterIndex];
+        if (!page.hasSkeleton || size_t(a.cursor) >= page.m_hierarchy.localTransform.size())
+            return {"invalid_joint"};
+        const auto& matrix = page.m_hierarchy.localTransform[size_t(a.cursor)];
+        auto& transform = result.data.emplace<tcp::MatrixInfo>();
+        transform.node = uint32_t(a.cursor);
+        const auto column = [&](int i) {
+            return tcp::Triple{matrix[i].x, matrix[i].y, matrix[i].z};
+        };
+        transform.x = column(0);
+        transform.y = column(1);
+        transform.z = column(2);
+        transform.origin = column(3);
+        return result;
+    }
+    case Op::Attach:
+        if (!StartPrefabAnimation(*clip, preview))
+            return {"no_skeleton"};
+        if (!preview)
+            clock.play(*clip);
+        break;
+    case Op::Follow:
+        m_followPreviewMotion = a.cursor != 0;
+        break;
+    case Op::Detach:
+        StopPrefabAnimation();
+        break;
     case Op::Play:
         clock.play(*clip);
         break;
@@ -158,6 +188,8 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
     }
     if (!preview && a.animation != Op::Inspect && a.animation != Op::Select)
         SyncClipTransport();
+    info.follow = m_followPreviewMotion;
+    info.pose = preview ? m_graphPose : PrefabPlayingClip();
     info.tracks = clip->tracks.size();
     info.cues = clip->cues.size();
     info.playing = clock.playing;

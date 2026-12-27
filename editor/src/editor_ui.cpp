@@ -18,6 +18,7 @@
 #include "editor_brush_trace.h"
 #include "editor_map_path.h"
 #include "editor_sculpt_preview.h"
+#include "editor_secondary_view.h"
 #include "modal_bindings.h"
 #include "ui/commands.h"
 #include "ui/dialogs/system_modal.h"
@@ -970,6 +971,8 @@ bool EditorApp::SetWorkspace(Workspace next) {
         m_interaction || m_gizmoDragging || m_mapPainting || m_brushPressed || m_transposeDrag ||
         m_vpBoxDragging || m_volumeBrushStage || m_volumeBrushDragging || m_dialogUp)
         return false;
+    if (m_graphPose)
+        StopPrefabAnimation();
     m_workspace = next;
     ++m_tcpScene; // Invalidate queued scene actions on both sides of the modal switch.
     if (next == Workspace::Animation || next == Workspace::Assets) {
@@ -986,12 +989,15 @@ bool EditorApp::OpenWorkspaceAsset(const std::string& path) {
     const std::filesystem::path file(path);
     const bool graph = file.extension() == ".statemachine";
     const bool clip = ClassifyBrowserInspector(file) == BrowserInspectorKind::AnimationClip;
-    if (graph && m_stateGraph.Path() != path && !m_stateGraph.Open(path))
+    if (graph && std::filesystem::path(m_stateGraph.Path()) != file && !m_stateGraph.Open(path)) {
+        Log("Graph: " + m_stateGraph.Error());
         return false;
-    if (graph)
-        m_stateGraph.show = false;
+    }
+    const auto previous = m_workspace;
     if (!SetWorkspace(graph ? Workspace::Graph : clip ? Workspace::Animation : Workspace::Assets))
         return false;
+    if (previous == m_workspace && m_assetsSel != path)
+        ++m_tcpScene;
     m_assetsSel = m_assetsAnchor = path;
     m_assetsSelSet = {path};
     return true;
@@ -1000,12 +1006,26 @@ bool EditorApp::OpenWorkspaceAsset(const std::string& path) {
 void EditorApp::DrawAssetWorkspace() {
     // Keep scene dock positions intact. Asset mode owns a separate split
     // and never dispatches viewport hotkeys, picking or tool gestures.
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput &&
+        !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+        !TaskWindowBlocking()) {
+        if (m_workspace == Workspace::Graph && m_stateGraph.Player())
+            m_stateGraph.StopPreview();
+        else if (m_world)
+            SetWorkspace(Workspace::World);
+        else if (m_workspace != Workspace::Assets)
+            SetWorkspace(Workspace::Assets);
+        else if (AllowWindowClose())
+            RequestClose();
+    }
     m_dockViewportVisible = m_dockViewportHovered = false;
     UpdateWindowTitle();
     const auto* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowViewport(vp->ID);
     ImGui::SetNextWindowPos(vp->WorkPos);
-    ImGui::SetNextWindowSize(vp->WorkSize);
+    const float previewWidth =
+        m_showPrefabWindow && m_prefabDocked ? AssetPreviewWidth(vp->WorkSize.x) : 0.f;
+    ImGui::SetNextWindowSize({vp->WorkSize.x - previewWidth, vp->WorkSize.y});
     ImGui::Begin("##project_workspace",
                  nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
@@ -1042,6 +1062,14 @@ void EditorApp::DrawAssetWorkspace() {
         ImGui::SameLine();
         if (ImGui::BeginChild("##document", {0, 0}, ImGuiChildFlags_Borders)) {
             if (m_workspace == Workspace::Graph) {
+                if (m_graphPose) {
+                    if (ImGui::Button("Stop prefab preview"))
+                        StopPrefabAnimation();
+                } else if (const auto* clip = m_stateGraph.PreviewClip(); clip && m_prefab.world) {
+                    if (ImGui::Button("Preview graph on prefab") &&
+                        !StartPrefabAnimation(*clip, true))
+                        m_prefab.error = "The prefab needs a skeleton to preview graph motion.";
+                }
                 m_stateGraph.DrawBody(&m_assetDb,
                                       m_assetsSel,
                                       m_assetGenericPath == m_assetsSel ? m_animationInspectClip
@@ -1506,10 +1534,6 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawPlacementGraph();
     if (m_showParticleSourcePanel)
         DrawParticleSourcePanel();
-    if (m_stateGraph.show) {
-        m_stateGraph.Draw();
-        m_imguiFocusInPlacementGraph |= m_stateGraph.Focused();
-    }
     // Frame-time histogram (View menu only): a SEPARATE bottom strip —
     // full-width horizontal bucket graph pinned to the bottom of the
     // screen, drawn last so it sits on top of the panels/docks. Zero cost
@@ -1921,7 +1945,7 @@ void EditorApp::RunCommandPaletteAction(PaletteAction action) {
         m_showCookWindow = true;
         break;
     case PaletteAction::OpenState:
-        m_stateGraph.show = true;
+        SetWorkspace(Workspace::Graph);
         break;
     case PaletteAction::OpenPaths:
         m_showPathsPanel = true;
@@ -2343,9 +2367,7 @@ void EditorApp::DrawMenuBar() {
             CloseScene();
         ImGui::Separator();
         if (ImGui::MenuItem("Quit")) {
-            if (m_tourDirty || m_ecotopes.dirty() || m_stateGraph.Dirty())
-                m_showExitPrompt = true;
-            else
+            if (AllowWindowClose())
                 RequestClose();
         }
         ImGui::EndMenu();
@@ -2770,8 +2792,8 @@ void EditorApp::DrawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem("Placement graph", nullptr, m_placement.showGraph))
             m_placement.showGraph = !m_placement.showGraph;
-        if (ImGui::MenuItem("State machine graph...", nullptr, m_stateGraph.show))
-            m_stateGraph.show = !m_stateGraph.show;
+        if (ImGui::MenuItem("State machine graph..."))
+            SetWorkspace(Workspace::Graph);
         ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
         if (ImGui::MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
             if (m_showPrefabWindow && m_prefab.dirty)
@@ -2869,15 +2891,18 @@ void EditorApp::DrawMenuDialogs() {
                 ImGui::TextWrapped("The current scene has unsaved changes.");
             if (m_stateGraph.Dirty())
                 ImGui::TextWrapped("The state graph has unsaved changes.");
+            if (m_prefab.dirty)
+                ImGui::TextWrapped("The prefab has unsaved changes.");
             ImGui::TextWrapped("Save changes before closing Tourmaline Editor?");
             ImGui::Separator();
             if (ImGui::Button("Save and exit", ImVec2(140, 0))) {
                 if ((!m_stateGraph.Dirty() || m_stateGraph.Save()) &&
+                    (!m_prefab.dirty || SavePrefab()) &&
                     (!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())) {
                     ImGui::CloseCurrentPopup();
                     RequestClose();
                 } else
-                    Log("Exit canceled: scene could not be saved.");
+                    Log("Exit canceled. Check the document for save errors.");
             }
             ImGui::SameLine();
             if (ImGui::Button("Discard", ImVec2(90, 0))) {

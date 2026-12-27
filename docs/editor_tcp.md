@@ -87,6 +87,38 @@ live editor slots and can change on structural edits.
 | `paint S X0 Z0 X1 Z1` | Apply two map contacts in world metres. Identical endpoints give a single dab. |
 | `undo S`, `redo S` | Follow editor focus and the active tool. Scatter and channel histories are separate from tour history. |
 
+### Project workspaces and animation
+
+Omit `--scene` for asset editing. The same v2 opt-in and authentication apply.
+`state` returns the generation even without a world. Use the new `scene` value
+returned after each workspace, asset or prefab change. A command carrying the previous value
+fails with `stale_scene`. World tools are unavailable outside the scene
+workspace. `asset` and `resolve` remain available in all workspaces.
+
+| Command | Behavior |
+| --- | --- |
+| `workspace S [assets/animation/graph/world]` | Return or change workspace. Reports whether a world or prefab exists, selected GUID and graph dirtiness. World requires an open scene. |
+| `openasset S GUID` | Select a registered project file. Clips open Animation and state machines open Graph. |
+| `openprefab S GUID` | Request an existing project `.tour` as a separate preview at the next frame boundary. Check `workspace` for completion. |
+| `clip S`, `clip S select INDEX` | Inspect the clock, track and cue counts or select a zero-based take. Graph preview owns its take. |
+| `clip S play`, `pause`, `next`, `prev`, `seek SECONDS` | Play or pause the active clip. Stepping and seeking pause. |
+| `clip S loop 0/1`, `clip S rate FACTOR` | Set preview loop and speed (0.05 to 4). |
+| `clip S cue INDEX` | Seek and return kind, time and percent-encoded tag. Check `truncated` before using a long tag. |
+| `clip S follow 0/1` | Toggle horizontal camera tracking for the prefab. The clip and graph share this preview preference. |
+| `clip S prefab 0/1`, `clip S joint INDEX` | Detach or attach the selected motion to a skinned preview. Query its page-local transform by node index, with basis columns x, y, z and origin o. |
+| `machine S`, `machine S reset`, `machine S tick`, `machine S stop` | Inspect, enter the initial state, evaluate one step or end preview. An inactive machine reports `active=-`. |
+| `machine S set NAME VALUE` | Set a live input. Use 0 or 1 for booleans and 1 to fire a trigger. |
+| `machine S bind STATE GUID INDEX loop/once SPEED`, `machine S unbind STATE` | Edit one state's motion using a registered clip and positive playback speed up to 100. Choose one of the two loop policies. |
+| `machine S undo`, `machine S redo` | Use graph history independently of the scene. Save graph edits in the editor. |
+
+For a GPU-backed loopback check run
+`python tests/editor_animation_replay.py <Editor> <fresh-output-directory>`.
+The test creates its own two-clip project and verifies that playback and
+binding edits leave the source files untouched. Optional `--knight <directory>`
+uses a private copy of the imported Knight fixture to check joint motion,
+backwards seeking and pose restoration. When Pillow is installed, this also
+compares the settled clip and graph images for the same pose. See the [animation workspace](editor_animation_preview.md).
+
 ### Brush controls
 
 | Active tool | Settings |

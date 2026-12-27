@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Samuel Martin
 # SPDX-License-Identifier: MIT
 """Run the hidden, no-scene animation editor on an isolated project (requires GPU)."""
+import argparse
+import shutil
 import math
 import os
 from pathlib import Path
@@ -39,7 +41,24 @@ def fixture(root):
             "guid=" + key * 32 + "\nimporter=" + ext + "\nversion=1\n", encoding="utf-8")
 
 
-def exercise(client):
+def knight_fixture(root, source):
+    """Optional integration with a real, externally imported Knight sample."""
+    content = root / "content"
+    for pattern in ("knight.geometry", "knight.gltf", "knight.bin", "knight.gltf.meta",
+                    "knight.mat*.material", "knight.anim*.anim"):
+        for asset in source.glob(pattern):
+            shutil.copyfile(asset, content / asset.name)
+    manifest = (content / "knight.gltf.meta").read_text(encoding="utf-8")
+    guid = re.search(r"^anim\.0=\S+ ([0-9a-f]{32})", manifest, re.M)[1]
+    (content / "actor.tour").write_text(
+        'reference -root -n 0 -source "content/knight.geometry" -name "actor";\n',
+        encoding="utf-8")
+    (content / "actor.tour.meta").write_text(
+        "guid=" + "d" * 32 + "\nimporter=tour\nversion=1\n", encoding="utf-8")
+    return guid
+
+
+def exercise(client, knight=None, capture=None):
     scene = None
 
     def send(command, error=None, **expected):
@@ -75,7 +94,10 @@ def exercise(client):
         raise ValueError("the previous workspace still accepts actions")
     send("clip", clip=0, tracks=1, cues=1)
     send("clip select 1", clip=1, tracks=1, cues=2)
-    send("clip play", playing=1)
+    send("clip prefab 1", error="no_skeleton")
+    send("clip follow 0", follow=0)
+    send("clip follow 1", follow=1)
+    send("clip play", playing=1, pose=0)
     send("clip pause", playing=0)
     send("clip seek 0", time=0.)
     send("clip next", time=1. / 30.)
@@ -92,6 +114,7 @@ def exercise(client):
     send("machine set start 1")
     send("machine tick", active="run", guid=clip, clip=1)
     send("clip", playing=1, loop=1, rate=1.25, clip=1)
+    send("clip prefab 1", error="no_skeleton")
     send("clip cue 0", time=.5, kind="sound")
     send("machine set stop 1")
     send("machine tick", active="idle", guid="none")
@@ -110,13 +133,93 @@ def exercise(client):
     send("clip", error="not_ready")
     send("machine", error="not_ready")
 
+    def settle(index, mode="clip"):
+        if not capture:
+            return
+        target = capture / f"{mode}-{index}.png"
+        limit = time.monotonic() + 8
+        while not target.is_file() and time.monotonic() < limit:
+            time.sleep(.025)
+        if not target.is_file():
+            raise ValueError(f"No settled preview at {target}")
 
-def run(exe, output):
+    if knight:
+        send("openprefab " + clip, error="invalid_asset")
+        before_prefab = scene
+        send("openprefab " + "d" * 32, world=0)
+        if client.request(f"v2 workspace {before_prefab}") != "v2 error stale_scene":
+            raise ValueError("the previous preview still accepts actions")
+        send("workspace", world=0, prefab=1)
+        send("openasset " + knight, world=0, prefab=1)
+        rest = send("clip joint 8")["o"]
+        send("clip prefab 1", pose=1, follow=1)
+        send("clip seek 0.25")
+        settle(0)
+        a = send("clip joint 8")["o"]
+        send("clip seek 10.5")
+        settle(1)
+        b = send("clip joint 8")["o"]
+        if a == b:
+            raise ValueError("the pelvis did not move")
+        send("clip seek 0.25")
+        settle(2)
+        send("clip joint 8", o=a)
+        send("clip prefab 0", pose=0)
+        send("clip joint 8", o=rest)
+        send("openasset " + graph, workspace="graph", world=0, prefab=1)
+        send("machine bind idle " + knight + " 0 loop 1")
+        send("machine reset", active="idle", guid=knight)
+        send("clip prefab 1", pose=1)
+        send("clip seek 10.5")
+        settle(3, "graph")
+        send("clip joint 8", o=b)
+        send("machine stop")
+        send("openasset " + knight)
+        send("clip joint 8", o=rest)
+
+
+def check_pixels(capture):
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        print("Pillow unavailable, skipping pose pixel comparisons")
+        return
+    images = []
+    for name in ("clip-0", "clip-1", "clip-2", "graph-3"):
+        with Image.open(capture / (name + ".png")) as source:
+            images.append(source.convert("RGB"))
+    if len({im.size for im in images}) != 1:
+        raise ValueError("clip and graph preview canvases differ in size")
+
+    def changed(first, second):
+        diff = ImageChops.difference(images[first], images[second])
+        return sum(diff.convert("L").histogram()[12:])
+
+    motion, repeat, graph = changed(0, 1), changed(0, 2), changed(1, 3)
+    print(f"Changed pixels at 12/255 or more, motion={motion} repeat={repeat} graph={graph}")
+    # Allow for differences in temporal history from approaching a pose
+    # from opposite directions. A stale frame must not pass on noise alone.
+    for image in images:
+        # At mid-height the actor should interrupt the neutral backdrop.
+        # Motion alone could come entirely from panning over empty ground.
+        w, h = image.size
+        row = image.crop((w // 4, h // 2, 3 * w // 4, h // 2 + 1)).convert("L")
+        lo, hi = row.getextrema()
+        if hi - lo < 24:
+            raise ValueError("the Knight left the center of the preview")
+    if motion < images[0].width * images[0].height * .01:
+        raise ValueError("the pose changed numerically but the rendered motion is missing")
+    if max(repeat, graph) > motion * .15:
+        raise ValueError("repeat seek or state graph does not reproduce the rendered pose")
+
+
+def run(exe, output, knight_dir=None):
     output.mkdir(parents=True, exist_ok=False)
     root = output / "project"
     fixture(root)
+    knight = knight_fixture(root, knight_dir) if knight_dir else None
     originals = {path: path.read_bytes() for path in (root / "content").iterdir()
-                 if path.suffix in (".anim", ".statemachine")}
+                 if path.suffix in (".anim", ".statemachine", ".tour")}
     key = secrets.token_hex(32)
     prefs = output / "prefs"
     prefs.mkdir()
@@ -125,6 +228,10 @@ def run(exe, output):
                SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
+    capture = output / "poses" if knight else None
+    if capture:
+        capture.mkdir()
+        env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(capture)
     cmd = [exe, "--project", root, "--editor-tcp", "0", "--editor-tcp-actions"]
     log = output / "editor.log"
     with log.open("xb") as stream, subprocess.Popen(
@@ -142,16 +249,24 @@ def run(exe, output):
                 raise RuntimeError(f"No listener, check {log}")
             with Client(int(port[1]), timeout=30) as client:
                 client.authenticate(key)
-                exercise(client)
+                exercise(client, knight, capture)
             if editor.wait(timeout=120):
                 raise RuntimeError(f"Unclean editor shutdown, check {log}")
         finally:
             if editor.poll() is None:
                 editor.kill()
-    if any(p.read_bytes() != original for p, original in originals.items()) or list(root.rglob("*.tour")):
+    if (any(p.read_bytes() != original for p, original in originals.items())
+            or any(p not in originals for p in root.rglob("*.tour"))):
         raise ValueError("Preview changed project files or created a scene")
+    if capture:
+        check_pixels(capture)
     print("PASS standalone clip and graph replay")
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("editor", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--knight", type=Path, help="directory with imported knight.geometry, manifest and clip")
+    args = parser.parse_args()
+    run(args.editor.resolve(), args.output.resolve(), args.knight)

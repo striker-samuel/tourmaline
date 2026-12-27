@@ -257,7 +257,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "openasset", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -265,7 +265,7 @@ def main():
             cmd.add_argument("operation", nargs="*", help=(
                 "reset | tick | stop | set NAME VALUE | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
-                "select INDEX | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX"))
+                "select INDEX | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | joint INDEX"))
         elif name == "workspace":
             cmd.add_argument("mode", nargs="?", choices=("world", "assets", "animation", "graph"))
         elif name == "select":
@@ -377,7 +377,7 @@ def main():
         elif name == "view":
             cmd.add_argument("mode", nargs="?", choices=("lit", "unlit", "matcap", "meshlets",
                              "cascades", "lods", "colors", "uv0", "uv1", "pom", "baked"))
-        elif name in ("resolve", "openasset"):
+        elif name in ("resolve", "openasset", "openprefab"):
             cmd.add_argument("guid", help="exact lowercase project asset GUID")
         elif name == "inspect":
             cmd.add_argument("u", type=float)
@@ -421,7 +421,7 @@ def main():
     if args.command in ("machine", "clip"):
         if any(not re.fullmatch(r"[a-zA-Z0-9_+.-]+", part) for part in args.operation):
             parser.error("animation arguments must be individual identifiers or numbers")
-    if args.command in ("resolve", "openasset") and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
+    if args.command in ("resolve", "openasset", "openprefab") and not re.fullmatch(r"[0-9a-f]{32}", args.guid):
         parser.error("expected a 32-digit lowercase hexadecimal project GUID")
     if args.command == "asset":
         try:
@@ -703,7 +703,7 @@ def main():
                     fields = search.split()
                 if args.command in ("machine", "clip"):
                     fields.extend(args.operation)
-                if args.command in ("resolve", "openasset"):
+                if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)
                 if hasattr(args, "points"):
                     fields.extend(map(str, args.points))

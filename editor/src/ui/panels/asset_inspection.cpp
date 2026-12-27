@@ -190,37 +190,8 @@ void EditorApp::DrawAssetGenericPage() {
         const auto& clip = doc.clips[size_t(m_animationInspectClip)];
         ImGui::Text("Duration: %.3f s  |  %.1f FPS", clip.duration, clip.fps);
         ImGui::Text("%zu tracks", clip.tracks.size());
-        if (ImGui::Button("Preview on prefab")) {
-            size_t previewCluster = 0;
-            bool hasSkeleton = false;
-            if (m_prefab.world) {
-                for (size_t i = 0; i < m_prefab.world->pages.size(); ++i) {
-                    if (m_prefab.world->pages[i]->hasSkeleton) {
-                        previewCluster = i;
-                        hasSkeleton = true;
-                        break;
-                    }
-                }
-            }
-            if (hasSkeleton) {
-                // Never modify the parent scene. Keep the original
-                // prefab locals so switching and scrubbing remain pure.
-                if (!m_prefabAnimationPreview || m_prefabAnimationClusterIndex != previewCluster)
-                    m_prefabAnimationRest =
-                        m_prefab.world->pages[previewCluster]->m_hierarchy.localTransform;
-                m_prefabAnimationClusterIndex = previewCluster;
-                m_previewClipIndex = m_animationInspectClip;
-                m_prefabAnimationClip = clip;
-                m_prefabAnimationSource = path.string();
-                m_prefabAnimationTime = 0.0f;
-                m_prefabAnimationPlaying = true;
-                m_prefabAnimationPreview = true;
-                m_prefab.world->pages[previewCluster]->SetAnimClip(clip);
-                m_showPrefabWindow = true;
-            } else {
-                ImGui::OpenPopup("##animationPreviewHelp");
-            }
-        }
+        if (ImGui::Button("Preview on prefab") && !StartPrefabAnimation(clip, false))
+            ImGui::OpenPopup("##animationPreviewHelp");
         if (ImGui::BeginPopup("##animationPreviewHelp")) {
             ImGui::TextWrapped("Open a .tour prefab with a skinned mesh "
                                "and skeleton first (select its .tour asset and choose "

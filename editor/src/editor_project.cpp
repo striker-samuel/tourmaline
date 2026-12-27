@@ -161,6 +161,10 @@ bool EditorApp::OpenProject(const std::string& dir) {
         Log("Not a project (no " + std::string(kProjMarker) + "): " + root);
         return false;
     }
+    if (root != m_projectRoot && (m_stateGraph.Dirty() || m_prefab.dirty)) {
+        Log("Save or discard the graph and prefab edits before changing projects.");
+        return false;
+    }
     // The identity contract (current-format policy — the pipeline's
     // Project::Open enforces the same row): no valid guid, no project.
     // Actionable, never a silent name-derived fallback.
@@ -197,6 +201,32 @@ bool EditorApp::OpenProject(const std::string& dir) {
     // it — CloseScene suspends + retires safely; the tour autosave
     // contract in CloseScene keeps edits safe).
     CloseScene();
+    // Preview render targets retire at the frame boundary. Never let a
+    // pending request for the previous project replace the new selection.
+    m_prefabRequestedPath.clear();
+    m_prefabRequestClose = bool(m_prefab.world);
+    m_showPrefabWindow = false;
+    ++m_tcpScene;
+    m_assetsSel.clear();
+    m_assetsAnchor.clear();
+    m_assetsSelSet.clear();
+    m_assetsDir.clear();
+    m_assetGenericPath.clear();
+    m_animationInspectDoc.reset();
+    m_stateGraph = {};
+    m_stateGraph.newPath = [this] {
+        const auto dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "animations");
+        std::error_code ec;
+        if (dir.empty())
+            return std::string{};
+        std::filesystem::create_directories(dir, ec);
+        return ec ? std::string{}
+                  : UniqueAssetCreatePath(dir, "New State Graph", ".statemachine").generic_string();
+    };
+    m_stateGraph.published = [this](const std::string& path) {
+        if (!ProjectRelativePath(path).empty())
+            AdoptProjectAsset(path, "statemachine");
+    };
     m_projectRoot = root;
     m_projectName = ReadProjectName(root);
     if (m_projectName.empty())

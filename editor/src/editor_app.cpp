@@ -213,10 +213,6 @@ bool EditorApp::Initialize() {
             std::cerr << "[Editor] quad viewport layout (dev env)\n";
         }
     }
-    // Static mesh heap (VMA virtual blocks + GPU buffers) backing
-    // WorldPage::UploadMesh. Without this, the first glTF import
-    // crashes in vmaVirtualAllocate on a null m_staticVertexBlock.
-    tour::AllocateStaticVertexFmt(*m_context);
     {
         namespace fs = std::filesystem;
         char* docs = nullptr;
@@ -480,7 +476,7 @@ void EditorApp::Shutdown() {
     // Same shutdown contract as the parent scene: flush unsaved prefab
     // source edits before destroying the second world. Explicit Revert
     // is available in the prefab pane before closing the application.
-    if (m_prefab.world && m_prefab.dirty && !SavePrefab())
+    if (!m_discardOnExit && m_prefab.world && m_prefab.dirty && !SavePrefab())
         Log("Prefab: automatic shutdown save failed: " + m_prefab.error);
     // The secondary .tour world and its renderer share the RHI:
     // tear them down before device resources and ImGui are destroyed.
@@ -875,6 +871,9 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn, const std::string& 
     ++m_tcpScene;
     m_world = tour::MakeProcess<tour::World>();
     m_workspace = Workspace::World;
+    // Asset-only sessions skip the static geometry heap. Allocate it
+    // before any scene or prefab import can reach WorldPage::UploadMesh.
+    tour::AllocateStaticVertexFmt(*m_context);
     tour::WorldPage& cluster = m_world->LoadPage(*m_context);
     // CPU geometry mirror (the editor's picking/UV/placement source):
     // every mesh this import lands keeps a retained MeshData

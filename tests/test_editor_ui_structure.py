@@ -130,13 +130,20 @@ app_h = (src / "editor_app.h").read_text(encoding="utf-8")
 app_cpp = (src / "editor_app.cpp").read_text(encoding="utf-8")
 assert re.search(r'AllowEscQuit\(\) const override\s*\{\s*return false;\s*\}', app_h)
 assert re.search(r'TOUR_KEY_ESCAPE,\s*0,\s*kScopeGlobal,\s*&EditorApp::ModalEscape', modal)
-assert re.search(r'if \(m_tourDirty \|\| m_ecotopes\.dirty\(\) \|\| m_stateGraph\.Dirty\(\)\)\s*m_showExitPrompt = true;', modal)
+assert 'bool EditorApp::AllowWindowClose()' in modal
+assert '!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_prefab.dirty' in modal
+assert re.search(r'if \(AllowWindowClose\(\)\)\s*RequestClose\(\);', modal)
+assert '(!m_prefab.dirty || SavePrefab())' in main
 assert '(!m_stateGraph.Dirty() || m_stateGraph.Save())' in main
 assert '(!m_ecotopes.dirty() || m_ecotopes.save()) && (!m_tourDirty || SaveTour())' in main
 assert 'if (m_ecotopes.cancel())' in modal
 for choice in ('Save and exit', 'Discard', 'Cancel'):
     assert choice in main
 assert '!m_discardOnExit && m_world' in app_cpp
+assert '!m_discardOnExit && m_prefab.world' in app_cpp
+assert 'AllocateStaticVertexFmt' not in app_cpp.split('bool EditorApp::Initialize()')[1].split('void EditorApp::OpenScratchScene')[0]
+assert 'AllocateStaticVertexFmt' in app_cpp.split('bool EditorApp::LoadGltfIntoWorld')[1].split('m_world->LoadPage')[0]
+assert 'AllocateStaticVertexFmt' in (src / 'editor_prefab_multiworld.cpp').read_text(encoding="utf-8").split('newWorld->LoadPage')[0]
 
 # The same stable typed paths are used in the editor, tour and
 # engine-level plug registry (not the display labels).

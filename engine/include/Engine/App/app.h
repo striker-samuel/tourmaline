@@ -140,6 +140,11 @@ class App {
     virtual bool AllowEscQuit() const {
         return true;
     }
+    // Give document hosts a chance to prompt before live OS close
+    // events latch the input quit flag. Explicit RequestClose still wins.
+    virtual bool AllowWindowClose() {
+        return true;
+    }
     void SetRelativeMouseMode(bool enabled);
     bool GetRelativeMouseMode() const {
         return relativeMouseMode_;

@@ -93,7 +93,6 @@ void StateMachineGraphEditor::ResetHistory() {
 }
 
 bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
-    show = true;
     if (m_dirty && !discard && m_hasDoc) {
         m_error = "Unsaved changes: save or discard before switching files.";
         return false;
@@ -145,6 +144,7 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
     m_doc = std::move(parsed);
     m_canvas = std::move(canvas);
     m_path = file;
+    m_original = std::move(text);
     ToBuffer(m_pathField, file);
     m_hasDoc = true;
     m_dirty = false;
@@ -154,7 +154,6 @@ bool StateMachineGraphEditor::Open(const std::string& file, bool discard) {
 }
 
 void StateMachineGraphEditor::New(bool discard) {
-    show = true;
     if (m_dirty && !discard && m_hasDoc) {
         m_error = "Unsaved changes: save or discard before creating a new graph.";
         return;
@@ -164,7 +163,8 @@ void StateMachineGraphEditor::New(bool discard) {
     m_doc.entry = 0;
     m_canvas = graphui::CanvasState{};
     m_path.clear();
-    m_pathField.fill('\0');
+    m_original.clear();
+    ToBuffer(m_pathField, newPath ? newPath() : std::string{});
     ToBuffer(m_newState, "new_state");
     m_hasDoc = true;
     m_dirty = true;
@@ -185,6 +185,18 @@ bool StateMachineGraphEditor::Save() {
     std::error_code ec;
     if (!fs::is_directory(target.parent_path(), ec) || ec) {
         m_error = "The destination directory does not exist.";
+        return false;
+    }
+    const bool replacing = !m_path.empty() && target == fs::path(m_path);
+    if (replacing) {
+        std::ifstream current(target, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(current)), {});
+        if (!current || bytes != m_original) {
+            m_error = "Graph changed on disk. Reload or save to a new file.";
+            return false;
+        }
+    } else if (fs::exists(target, ec) || ec) {
+        m_error = "Choose a new file or open the existing graph before saving.";
         return false;
     }
     std::string text = SerializeStateMachineText(m_doc);
@@ -209,6 +221,10 @@ bool StateMachineGraphEditor::Save() {
     text += positions.str();
     StateMachineAsset check;
     std::string reason;
+    if (text.size() > 1024 * 1024) {
+        m_error = "Graph exceeds the 1 MiB document limit.";
+        return false;
+    }
     if (!ParseStateMachineText(text, check, reason)) {
         m_error = "Save refused: " + reason;
         return false;
@@ -249,7 +265,10 @@ bool StateMachineGraphEditor::Save() {
         m_error = "Atomic graph file replace failed: " + ec.message();
         return false;
     }
-    m_path = target.string();
+    m_path = target.generic_string();
+    m_original = std::move(text);
+    if (published)
+        published(m_path);
     m_dirty = false;
     m_error.clear();
     ResetHistory();
@@ -485,20 +504,6 @@ void StateMachineGraphEditor::DrawSelection() {
     }
 }
 
-void StateMachineGraphEditor::Draw() {
-    if (!show) {
-        m_focused = false;
-        return;
-    }
-    if (!ImGui::Begin("State Machine Graph", &show)) {
-        m_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        ImGui::End();
-        return;
-    }
-    DrawBody();
-    ImGui::End();
-}
-
 void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
                                        const std::string& asset,
                                        int clip) {
@@ -565,8 +570,11 @@ void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
         topology.nodes.emplace(anyId, std::move(n));
     }
     const float side = std::min(390.0f, std::max(240.0f, ImGui::GetContentRegionAvail().x * .38f));
-    const auto event =
-        graphui::DrawCanvas(topology, m_canvas, "##state_canvas", ImVec2(-side - 8.0f, -1.0f));
+    const auto event = graphui::DrawCanvas(topology,
+                                           m_canvas,
+                                           "##state_canvas",
+                                           ImVec2(-side - 8.0f, -1.0f),
+                                           m_player ? m_player->Current() + 1u : UINT32_MAX);
     if (event.moved)
         m_dirty = true;
     if (event.connect) {

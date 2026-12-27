@@ -414,6 +414,13 @@ void protocol() {
            workspace->workspace == editor::Workspace::Animation);
     assert(!action("v2 workspace 1").action->workspace);
     assert(action("v2 clip 1").action->verb == Verb::Clip);
+    assert(action("v2 openprefab 1 " + guid).action->verb == Verb::OpenPrefab);
+    assert(!action("v2 openprefab 1 ../bad.tour").action);
+    assert(action("v2 clip 1 follow 1").action->animation == AnimationOp::Follow);
+    assert(action("v2 clip 1 follow 0").action->cursor == 0);
+    assert(!action("v2 clip 1 follow 2").action);
+    assert(action("v2 clip 1 joint 8").action->cursor == 8);
+    assert(!action("v2 clip 1 joint -1").action);
     assert(action("v2 clip 1 seek 1.25").action->animationValue == 1.25);
     assert(action("v2 clip 1 cue 2").action->cursor == 2);
     assert(action("v2 machine 1 set start 1").action->verb == Verb::Machine);

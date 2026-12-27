@@ -7,6 +7,7 @@
 #include <Engine/Asset/state_machine.h>
 #include <array>
 #include <artifact_cache/assetdb.h>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,9 @@ namespace editor {
 // .statemachine source selected in the content browser.
 class StateMachineGraphEditor {
   public:
-    bool show = false;
+    // The host supplies project defaults. Standalone source files still work.
+    std::function<std::string()> newPath;
+    std::function<void(const std::string&)> published;
     bool Open(const std::string& file, bool discard = false);
     void New(bool discard = false);
     bool Save();
@@ -27,7 +30,6 @@ class StateMachineGraphEditor {
     bool HasDocument() const {
         return m_hasDoc;
     }
-    void Draw();
     void DrawBody(smvk::cache::AssetDatabase* registry = nullptr,
                   const std::string& asset = {},
                   int clip = 0);
@@ -80,7 +82,7 @@ class StateMachineGraphEditor {
     int m_track = 0;
     std::string m_motionError;
     graphui::CanvasState m_canvas;
-    std::string m_path, m_error;
+    std::string m_path, m_error, m_original;
     std::array<char, 1024> m_pathField{};
     std::array<char, 96> m_newState{'i', 'd', 'l', 'e', '\0'};
     std::array<char, 96> m_newParam{'s', 'p', 'e', 'e', 'd', '\0'};

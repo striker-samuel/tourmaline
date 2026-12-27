@@ -442,6 +442,7 @@ class EditorApp : public tour::App {
     bool AllowEscQuit() const override {
         return false;
     }
+    bool AllowWindowClose() override;
     void Shutdown() override;
     void DrawFrame() override;
     void EarlyUpdate() override {
@@ -2518,6 +2519,11 @@ class EditorApp : public tour::App {
     std::string m_prefabAnimationSource;
     size_t m_prefabAnimationClusterIndex = 0;
     std::vector<glm::mat4> m_prefabAnimationRest;
+    std::vector<uint32_t> m_posedJoints;
+    bool m_followPreviewMotion = true;
+    glm::vec3 m_previewBindCenter{0};
+    void RestorePreviewJoints();
+    void SamplePrefabAnimation();
     smvk::UiComposite m_prefabComposite;
     smvk::LogicalImageViewHandle m_prefabComposeLogical{};
     smvk::ImageViewHandle m_prefabComposePhysical{};
@@ -2801,6 +2807,9 @@ class EditorApp : public tour::App {
     void InspectCue(const tour::Clip& clip, int index);
     bool PrefabPlayingClip() const;
     void SyncClipTransport();
+    bool StartPrefabAnimation(const tour::Clip& clip, bool graph);
+    void StopPrefabAnimation();
+    bool m_graphPose = false;
     int m_previewClipIndex = -1;
     std::string m_assetInspectPath;
     std::optional<smvk::assets::MaterialAsset> m_assetInspectMat;

@@ -84,6 +84,7 @@ enum class Verb {
     AssetId,
     WorkspaceMode,
     OpenAsset,
+    OpenPrefab,
     Clip,
     Machine,
     Render,
@@ -192,6 +193,10 @@ enum class AnimationOp {
     Previous,
     Next,
     Seek,
+    Attach,
+    Detach,
+    Follow,
+    Joint,
     Select,
     Cue,
     Rate,
@@ -535,7 +540,7 @@ struct AnimationInfo {
     std::array<char, 33> guid{};
     uint32_t clip = UINT32_MAX;
     size_t cues{}, tracks{};
-    bool playing{}, loop{}, dirty{};
+    bool playing{}, loop{}, dirty{}, pose{}, follow{};
     double seconds{}, rate{};
 };
 struct CueInfo {

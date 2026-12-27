@@ -35,7 +35,8 @@ struct CanvasEvent {
 inline CanvasEvent DrawCanvas(const tour::Document& doc,
                               CanvasState& state,
                               const char* id,
-                              ImVec2 size) {
+                              ImVec2 size,
+                              uint32_t activeNode = UINT32_MAX) {
     CanvasEvent event;
     ImGui::BeginChild(
         id, size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -77,9 +78,7 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
             state.positions[idNode] = {float(ordinal % 4) * 255.0f, float(ordinal / 4) * 152.0f};
         ++ordinal;
     }
-    const auto pin = [&](uint32_t nodeId,
-                         const std::string& name,
-                         tour::PortDirection direction) {
+    const auto pin = [&](uint32_t nodeId, const std::string& name, tour::PortDirection direction) {
         auto it = doc.nodes.find(nodeId);
         if (it == doc.nodes.end())
             return screen({0, 0});
@@ -149,7 +148,9 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
         draw->AddRectFilled(pos, bottom, IM_COL32(28, 33, 41, 250), 6.0f);
         draw->AddRectFilled(pos,
                             ImVec2(bottom.x, pos.y + 29.0f * scale),
-                            selected ? IM_COL32(90, 104, 156, 255) : IM_COL32(58, 69, 91, 255),
+                            activeNode == nodeId ? IM_COL32(24, 117, 89, 255)
+                            : selected           ? IM_COL32(90, 104, 156, 255)
+                                                 : IM_COL32(58, 69, 91, 255),
                             6.0f);
         draw->AddRect(pos,
                       bottom,

@@ -1,10 +1,9 @@
-# Proposal for timed animation tags
+# Timed sound and effect tags
 
-Keep animation authoring in the source DCC. Give the person tuning a footfall
-or an impact one timeline in the existing Assets inspector. A clip owns an
-ordered list of point events. Sound and Effect are typed tags. The game maps
-a tag to a sound bank entry or an effect, and chooses the emitter or socket.
-No new asset database, graph, curve editor or keyframe editing is required.
+Author motion in the source DCC. The [animation workspace](editor_animation_preview.md)
+lets you time footsteps and impacts against a clip without loading a scene.
+The game maps each tag to a sound bank entry or effect and chooses the
+emitter or socket. Scrubbing and graph previews are silent.
 
 ## Try a footstep
 

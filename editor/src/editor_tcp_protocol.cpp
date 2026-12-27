@@ -155,6 +155,12 @@ bool animationAction(const auto& args, size_t n, Action& a) {
             if (sub == "next")
                 return op(Op::Next);
         } else if (n == 4) {
+            if (sub == "prefab" && (args[3] == "0" || args[3] == "1"))
+                return op(args[3] == "1" ? Op::Attach : Op::Detach);
+            if (sub == "follow" && (args[3] == "0" || args[3] == "1"))
+                return row(args[3]) && op(Op::Follow);
+            if (sub == "joint")
+                return row(args[3]) && op(Op::Joint);
             if (sub == "cue")
                 return row(args[3]) && op(Op::Cue);
             if (sub == "select")
@@ -654,10 +660,12 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
             a.workspace = Workspace(it - workspaceNames.begin());
         }
-    } else if ((cmd == "resolve" || cmd == "openasset") && n == 3) {
+    } else if ((cmd == "resolve" || cmd == "openasset" || cmd == "openprefab") && n == 3) {
         if (!projectGuid(args[2]))
             return {bad, {}};
-        a.verb = cmd == "resolve" ? Verb::AssetId : Verb::OpenAsset;
+        a.verb = cmd == "resolve"      ? Verb::AssetId
+                 : cmd == "openprefab" ? Verb::OpenPrefab
+                                       : Verb::OpenAsset;
         std::copy(args[2].begin(), args[2].end(), a.term.begin());
     } else if (cmd == "asset" && n == 5 && args[3] == "text") {
         if (!number(args[2], a.cursor) || a.cursor < 0 || !decodeLabel(args[4], a.term) ||
@@ -1214,7 +1222,8 @@ std::string format(const Result& r) {
         return prefix + " clip=" + std::to_string(anim->clip) +
                " tracks=" + std::to_string(anim->tracks) + " cues=" + std::to_string(anim->cues) +
                " time=" + decimal(anim->seconds) + " playing=" + std::to_string(anim->playing) +
-               " loop=" + std::to_string(anim->loop) + " rate=" + decimal(anim->rate) + "\n";
+               " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
+               " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) + "\n";
     }
     if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
         return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +

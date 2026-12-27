@@ -681,6 +681,13 @@ void EditorApp::ModalSaveIncremental() {
     SaveTourIncremental();
 }
 
+bool EditorApp::AllowWindowClose() {
+    if (!m_tourDirty && !m_ecotopes.dirty() && !m_stateGraph.Dirty() && !m_prefab.dirty)
+        return true;
+    m_showExitPrompt = true;
+    return false;
+}
+
 void EditorApp::ModalEscape() {
     // A modal or in-progress gizmo gesture owns Esc. Never dismiss a
     // blocking task or typed inspector input by quitting the editor.
@@ -697,9 +704,7 @@ void EditorApp::ModalEscape() {
         ActivateTool(Tool::Select);
         return;
     }
-    if (m_tourDirty || m_ecotopes.dirty() || m_stateGraph.Dirty())
-        m_showExitPrompt = true;
-    else
+    if (AllowWindowClose())
         RequestClose();
 }
 

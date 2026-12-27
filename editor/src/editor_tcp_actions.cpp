@@ -145,12 +145,15 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     // a live scene, including scene undo and otherwise read-only rays.
     if (a.verb == Verb::Asset || a.verb == Verb::AssetId)
         return TcpInspect(a);
-    if (a.verb == Verb::Clip || a.verb == Verb::Machine)
+    if (a.verb == Verb::Clip || a.verb == Verb::Machine) {
+        if (m_prefabRequestClose || !m_prefabRequestedPath.empty())
+            return {"busy"};
         return TcpAnimation(a);
-    if (a.verb == Verb::WorkspaceMode || a.verb == Verb::OpenAsset) {
+    }
+    if (a.verb == Verb::WorkspaceMode || a.verb == Verb::OpenAsset || a.verb == Verb::OpenPrefab) {
         if (a.workspace && !SetWorkspace(*a.workspace))
             return {"not_ready"};
-        if (a.verb == Verb::OpenAsset) {
+        if (a.verb == Verb::OpenAsset || a.verb == Verb::OpenPrefab) {
             namespace fs = std::filesystem;
             std::string path;
             if (!m_assetDb.PathForGuid(a.term.data(), path) || path.empty())
@@ -160,7 +163,13 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             if (ec || rel.empty() || rel.is_absolute() || *rel.begin() == ".." ||
                 !fs::is_regular_file(path, ec))
                 return {"invalid_asset"};
-            if (!OpenWorkspaceAsset(path))
+            if (a.verb == Verb::OpenPrefab) {
+                if (fs::path(path).extension() != ".tour")
+                    return {"invalid_asset"};
+                if (m_prefab.dirty || !m_prefabRequestedPath.empty() || m_prefabRequestClose)
+                    return {"busy"};
+                RequestOpenPrefab(path);
+            } else if (!OpenWorkspaceAsset(path))
                 return {"asset_unavailable"};
         }
         tcp::Result result;

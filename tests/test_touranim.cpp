@@ -371,6 +371,12 @@ void TestPoseDriver() {
     t.keys = {{0.0, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)},
               {1.0, glm::vec4(0.0f, 0.0f, 0.707107f, 0.707107f)}};
     clip.tracks.push_back(t);
+    Check(c->SampleAnimationAt(clip, 1.) && !c->HasAnimClip() &&
+              Near(c->m_hierarchy.localTransform[1][0].y, 1.f),
+          "anim.absolute.end");
+    Check(c->SampleAnimationAt(clip, 0.) && !c->HasAnimClip() &&
+              Near(c->m_hierarchy.localTransform[1][0].x, 1.f),
+          "anim.absolute.backwards");
     c->SetAnimClip(std::move(clip));
     std::cerr << "[touranim-tests] pose: clip attached\n";
     // Advance to t=0.5 (three 1/60 steps then one 0.45 hop): 45deg about Z.
