@@ -5097,7 +5097,24 @@ void TestTerrainAsset() {
               restored.terrainHeights == doc.terrainHeights,
           "multi-buffer sculpt recovery preserves all indices and values");
     std::remove(path.c_str());
+    Check(LoadTourFromString(source + "terrainHeight -n 1 -v 30 ;\r\n"
+                                      " terrainHeight -n 2 -v 42; // hand edit\n"
+                                      "terrainHeight -n 3 -v 65535 ;",
+                             restored,
+                             err) &&
+              restored.terrainHeights.size() == 3 && restored.terrainHeights[1].second == 42 &&
+              restored.terrainHeights[2].second == 65535,
+          "mixed canonical and edited heights, CRLF and final line without newline");
+    Check(!LoadTourFromString(
+              source + "terrainHeight -n 4 -v 9 ;\nterrainHeight -n 3 -v 7 ;", restored, err) &&
+              err.find("line 3:") != std::string::npos,
+          "canonical heights preserve ordering and line diagnostics");
     for (const char* bad : {"terrainAsset -guid ../escape -width 1;",
+                            "terrainHeight -n 16777216 -v 1 ;",
+                            "terrainHeight -n 1 -v 65536 ;",
+                            "terrainHeight -n 4294967296 -v 1 ;",
+                            "terrainHeight -n 1 -v 5 extra ;",
+                            "terrainHeight -n 1 -v 3 ;\nterrainHeight -n 1 -v 4 ;",
                             "terrainHeight -n 16777216 -v 1;",
                             "terrainHeight -n 0 -v 65536;",
                             "terrainHeight -n 4294967296 -v 1;",

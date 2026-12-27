@@ -425,7 +425,49 @@ def check_scatter_pin(client, expect, scene, x, z, wiring):
           [(r["node"], r["value"]) for r in rows], flush=True)
 
 
-def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
+def check_sculpt_session(expect, scene, recovery):
+    # Same 64 overlapping-dab gestures as the ImGui World Map session.
+    brush = f"brush {scene}"
+    expect("state", tool="sculpt", heights=0)
+    original = expect(brush)
+    expect(brush + " radius 128", radius=128)
+    expect(brush + " spacing .25", spacing=.25)
+    expect(brush + " strength 1", strength=1)
+    times, totals = [], [0]
+    for j in range(64):
+        x, z = -415 + 1200 * (j % 8), -8801 + 1200 * (j // 8)
+        path = " ".join(f"{x - 512 + k * 128},{z + ((k // 2) % 2) * 256},1"
+                        for k in range(9))
+        start = time.perf_counter()
+        stamp = expect(f"paint {scene} raise path {path}")
+        times.append(1000 * (time.perf_counter() - start))
+        totals.append(int(stamp["heights"]))
+        assert totals[-1] > totals[-2], stamp
+    assert totals[-1] == 261882, totals
+    # Check the on-disk recovery stream, not just the live sample count.
+    def records():
+        return [line for line in recovery.read_bytes().splitlines()
+                if line.startswith(b"terrainHeight ")]
+    saved = records()
+    assert len(saved) == totals[-1]
+    indices = [int(line.split()[2]) for line in saved]
+    assert indices == sorted(set(indices))
+    for k in range(63, 58, -1):
+        expect(f"undo {scene} tour", heights=totals[k])
+    for k in range(60, 65):
+        expect(f"redo {scene} tour", heights=totals[k])
+    assert records() == saved
+    for k in reversed(range(64)):
+        expect(f"undo {scene} tour", heights=totals[k])
+    assert not records()
+    for setting in ("radius", "spacing", "strength"):
+        expect(f"{brush} {setting} {original[setting]}")
+    assert expect(brush) == original
+    print("Sculpt recovery, 64 strokes", totals[-1], "heights, early",
+          timing_summary(times[:32]), "late", timing_summary(times[32:]), flush=True)
+
+
+def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs):
     drag_markers = []
 
     def expect(line, **expected):
@@ -896,6 +938,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             coords = f"{x} {z}" if stroke == "dab" else " ".join(map(str, args.paint))
             assert int(expect(f"paint {scene} {stroke} {coords}")["heights"]) > 0
             expect(f"undo {scene} tour", heights=0)
+        if args.sculpt_session:
+            check_sculpt_session(expect, scene, Path(prefs) / "autosave" / args.scene.name)
         expect(f"tool {scene} select")
         expect(f"tool {scene} scatter")
         brush = f"brush {scene}"
@@ -1927,7 +1971,7 @@ def run(args, prefs):
             if args.check_scatter_focus:
                 assert mouse_pin and mouse_pin[-1], "aim the camera at a visible Scatter stroke"
             with Client(int(port)) as client:
-                drag_frames = verify(client, key, counts, contacts, mouse_boxes, mouse_pin, args)
+                drag_frames = verify(client, key, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 if args.mixed_drags and len(drag_frames) != args.mixed_drags:
                     raise ValueError("missing mixed drag markers")
             if editor.wait(timeout=180):
@@ -2004,6 +2048,8 @@ if __name__ == "__main__":
                         help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
+    parser.add_argument("--sculpt-session", action="store_true",
+                        help="stack and undo 64 Highlands sculpt strokes and verify recovery files")
     parser.add_argument("--paint-session", action="store_true",
                         help="stack and undo 64 mixed World Map strokes on Highlands")
     parser.add_argument("--mixed-drags", type=int, choices=range(1, 129), metavar="RUNS",
@@ -2021,6 +2067,8 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.sculpt_session and (not options.paint or options.paint[:2] != [-415, -8801]):
+        parser.error("--sculpt-session requires the Highlands --paint start at -415 -8801")
     if options.paint_session:
         options.check_operations = True
     if options.mixed_drags:

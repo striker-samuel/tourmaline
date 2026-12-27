@@ -19,7 +19,7 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
     asset.guid = guid;
     if (scene) {
         asset.width = scene->terrainWidth;
-        asset.edited.insert(scene->terrainHeights.begin(), scene->terrainHeights.end());
+        asset.edited = scene->terrainHeights;
     }
     try {
         std::string path, error;
@@ -178,7 +178,7 @@ void EditorApp::AttachTerrainAsset(const std::string& path) {
             return;
         tour::Doc restore;
         restore.terrainWidth = m_landscape.width;
-        restore.terrainHeights.assign(m_landscape.edited.begin(), m_landscape.edited.end());
+        restore.terrainHeights = m_landscape.edited;
         BindTerrain(guid, &restore);
     } else if (BindTerrain(guid))
         AutosaveTour();
@@ -254,19 +254,20 @@ void EditorApp::FinishTerrainStroke(bool cancel) {
     cmd.verb = EditVerb::TerrainPaint;
     cmd.node = UINT32_MAX;
     auto& f = m_world->terrainSource.hfield;
+    cmd.landscapePatch.reserve(m_landscape.before.size());
     for (auto [index, old] : m_landscape.before) {
         const auto value = uint16_t(std::lround(
             65535.f *
             smvk::terrain::GlobalH01At(f, index % m_landscape.width, index / m_landscape.width)));
         if (old == value)
             continue;
-        cmd.landscapePatch.push_back({index, old, value, m_landscape.edited.contains(index)});
-        m_landscape.edited[index] = value;
+        cmd.landscapePatch.push_back({index, old, value, m_landscape.hasOverride(index)});
     }
     m_landscape.before.clear();
     m_landscape.lastStrokeSamples = cmd.landscapePatch.size();
     if (cmd.landscapePatch.empty())
         return;
+    m_landscape.applyOverrides(cmd.landscapePatch, true);
     if (brush_trace::current)
         brush_trace::current->samples += cmd.landscapePatch.size();
     m_placement.preview.dirty = true;
@@ -281,13 +282,10 @@ void EditorApp::ReplayTerrainStroke(const EditCmd& cmd, bool forward) {
     }
     if (!m_landscape.loaded())
         return;
+    m_landscape.applyOverrides(cmd.landscapePatch, forward);
     for (const auto& item : cmd.landscapePatch) {
         const auto value = forward ? item.after : item.before;
         m_landscape.paint(m_world->terrainSource.hfield, item.index, value);
-        if (forward || item.hadOverride)
-            m_landscape.edited[item.index] = value;
-        else
-            m_landscape.edited.erase(item.index);
     }
     m_placement.preview.dirty = true;
 }

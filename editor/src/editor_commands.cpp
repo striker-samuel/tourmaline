@@ -6144,7 +6144,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     SaveDefaultCameraToDoc(doc); // world default camera (typed ref field)
     doc.terrainGuid = m_landscape.guid;
     doc.terrainWidth = m_landscape.width;
-    doc.terrainHeights.assign(m_landscape.edited.begin(), m_landscape.edited.end());
+    doc.terrainHeights = m_landscape.edited;
     SavePlacementToDoc(doc); // scatter graphs — editor-only, never cooked
     SaveImagesToDoc(doc);    // image definitions — editor-only, never cooked
     // (Texture relinks no longer ride the tour: they are INPUT PLUGS on

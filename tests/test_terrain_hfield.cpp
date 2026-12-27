@@ -291,6 +291,29 @@ int main() {
         auto dst = field;
         SceneTerrain scene;
         scene.width = 128;
+        {
+            // Include a zero override (different from no override), replace
+            // existing samples and insert new ones at the ends and in a gap.
+            scene.edited = {{5, 0}, {10, 300}, {11, 42}, {16, 16}};
+            const auto prior = scene.edited;
+            Check(scene.hasOverride(5) && !scene.hasOverride(4) && !scene.hasOverride(99),
+                  "sparse height membership");
+            const editor::TerrainChange patch[] = {{0, 100, 5, false},
+                                                   {5, 0, 7, true},
+                                                   {9, 300, 65535, false},
+                                                   {11, 42, 0, true},
+                                                   {25, 100, 11, false}};
+            scene.applyOverrides(patch, true);
+            const auto current = scene.edited;
+            Check(current ==
+                      std::vector<SceneTerrain::Sample>{
+                          {0, 5}, {5, 7}, {9, 65535}, {10, 300}, {11, 0}, {16, 16}, {25, 11}},
+                  "merge sorted height overrides");
+            scene.applyOverrides(patch, false);
+            Check(scene.edited == prior, "restore replaced heights and erase new ones on undo");
+            scene.applyOverrides(patch, true);
+            Check(scene.edited == current, "redo retains exact sparse height ordering");
+        }
         std::vector<uint16_t> upload;
         using tour::terrain_lod::CopyHeightEdit;
         using tour::terrain_lod::HeightEdit;

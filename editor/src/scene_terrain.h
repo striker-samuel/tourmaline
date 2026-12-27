@@ -3,11 +3,14 @@
 #pragma once
 
 #include <Engine/Rendergraph/terrain_height_edit.h>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace editor {
 namespace ecotope {
@@ -28,7 +31,41 @@ struct SceneTerrain {
     uint32_t width = 0;
     bool ready = false;
     std::optional<float> water;
-    std::map<uint32_t, uint16_t> edited, before;
+    // Recovery serializes the whole sparse height layer after every gesture.
+    // Keep it in the document's row-major order. Only the current stroke
+    // needs keyed insertion for revisiting a sample.
+    using Sample = std::pair<uint32_t, uint16_t>;
+    std::vector<Sample> edited;
+    std::map<uint32_t, uint16_t> before;
+
+    bool hasOverride(uint32_t index) const {
+        const auto it = std::lower_bound(
+            edited.begin(), edited.end(), index, [](const Sample& item, uint32_t key) {
+                return item.first < key;
+            });
+        return it != edited.end() && it->first == index;
+    }
+
+    // Both the original patch (from before) and undo/redo retain unique,
+    // ascending sample indices. Merge once, never shift the tail per dab.
+    void applyOverrides(std::span<const TerrainChange> patch, bool forward) {
+        if (patch.empty())
+            return;
+        std::vector<Sample> next;
+        next.reserve(edited.size() + (forward ? patch.size() : 0));
+        auto it = edited.begin();
+        for (auto& delta : patch) {
+            while (it != edited.end() && it->first < delta.index)
+                next.push_back(*it++);
+            if (it != edited.end() && it->first == delta.index)
+                ++it;
+            if (forward || delta.hadOverride)
+                next.emplace_back(delta.index, forward ? delta.after : delta.before);
+        }
+        next.insert(next.end(), it, edited.end());
+        edited.swap(next);
+    }
+
     // Rendering and the map consume changes on independent schedules.
     tour::terrain_lod::HeightEdit dirtyHeights, mapHeights;
     uint64_t heightRevision{};

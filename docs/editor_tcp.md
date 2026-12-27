@@ -1562,6 +1562,12 @@ a freshly cut hole. The test checks the mask and explicit palette rows at
 each turn, then verifies undo and redo. It reports six request durations
 including TCP and frame scheduling.
 
+Use `--sculpt-session` with the Highlands start to accumulate 64 raised
+paths with a 128 m radius. The replay compares the 261,882 height overrides
+in the editor's recovery file before and after cycling five history items.
+It then undoes all strokes and checks that no height overrides remain.
+The timings include the recovery write, transport and frame scheduling.
+
 Use `--paint-session` with that Highlands start to accumulate 64 strokes
 across a grid with 920 m between adjacent paths. The replay checks all
 81 dirty tiles, samples each path center, cycles the last five undo items,

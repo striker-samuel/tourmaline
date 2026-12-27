@@ -23,6 +23,7 @@
 #include <random>
 #include <regex>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -55,7 +56,7 @@ std::string Quote(const std::string& s) {
 // quoted empty string ("") yields one empty token (so cook lines with
 // empty quoted values, e.g. -lmExcludeKw "" / -cubemapName "", round-trip
 // instead of swallowing the next flag).
-std::vector<std::string> Tokenize(const std::string& line) {
+std::vector<std::string> Tokenize(std::string_view line) {
     std::vector<std::string> toks;
     std::string cur;
     bool inQ = false;
@@ -1239,25 +1240,28 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
         // recovery save. Batch the original decimal records with bounded
         // scratch space instead of formatting every token through iostreams.
         if (!doc.terrainHeights.empty()) {
-            std::string batch;
-            batch.reserve(16384);
-            auto number = [&](uint32_t value) {
-                char digits[10]; // UINT32_MAX is ten decimal digits
-                auto end = std::to_chars(digits, digits + sizeof(digits), value).ptr;
-                batch.append(digits, end);
+            constexpr std::string_view prefix = "terrainHeight -n ";
+            constexpr std::string_view separator = " -v ";
+            constexpr std::string_view suffix = " ;\n";
+            constexpr size_t maxRow = prefix.size() + 10 + separator.size() + 5 + suffix.size();
+            std::string batch(64 * 1024, '\0');
+            auto* next = batch.data();
+            const auto end = next + batch.size();
+            auto append = [&](std::string_view word) {
+                next = std::copy(word.begin(), word.end(), next);
             };
             for (auto [index, height] : doc.terrainHeights) {
-                batch += "terrainHeight -n ";
-                number(index);
-                batch += " -v ";
-                number(height);
-                batch += " ;\n";
-                if (batch.size() >= 16384 - 40) {
-                    f.write(batch.data(), std::streamsize(batch.size()));
-                    batch.clear();
+                if (size_t(end - next) < maxRow) {
+                    f.write(batch.data(), next - batch.data());
+                    next = batch.data();
                 }
+                append(prefix);
+                next = std::to_chars(next, end, index).ptr;
+                append(separator);
+                next = std::to_chars(next, end, height).ptr;
+                append(suffix);
             }
-            f.write(batch.data(), std::streamsize(batch.size()));
+            f.write(batch.data(), next - batch.data());
         }
     }
 
@@ -1777,14 +1781,27 @@ bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,
               std::vector<std::string>* warnings) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) {
         err = "cannot open: " + path;
         return false;
     }
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return LoadTourFromString(ss.str(), doc, err, warnings);
+    // Read once into the parser's backing storage. In particular, a short
+    // read of a recovery file must not look like a valid shorter document.
+    const std::streamoff length = f.tellg();
+    std::string text;
+    if (length < 0 || uintmax_t(length) > text.max_size() ||
+        length > std::numeric_limits<std::streamsize>::max()) {
+        err = "invalid scene length: " + path;
+        return false;
+    }
+    text.resize(size_t(length));
+    if (!f.seekg(0).read(text.data(), std::streamsize(length)) ||
+        f.peek() != std::char_traits<char>::eof() || f.bad()) {
+        err = "cannot read complete scene: " + path;
+        return false;
+    }
+    return LoadTourFromString(text, doc, err, warnings);
 }
 
 bool LoadTourFromString(const std::string& text,
@@ -1796,14 +1813,43 @@ bool LoadTourFromString(const std::string& text,
         if (warnings)
             warnings->push_back(w);
     };
+    auto terrainNumber = [](std::string_view token, uint32_t& result) {
+        const auto end = token.data() + token.size();
+        const auto parsed = std::from_chars(token.data(), end, result);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    auto appendHeight = [&](std::string_view sample, std::string_view height) {
+        uint32_t index, value;
+        if (!terrainNumber(sample, index) || index >= doc.terrainWidth * doc.terrainWidth ||
+            (!doc.terrainHeights.empty() && index <= doc.terrainHeights.back().first) ||
+            !terrainNumber(height, value) || value > 65535)
+            return false;
+        doc.terrainHeights.emplace_back(index, uint16_t(value));
+        return true;
+    };
     brush::TipStream tips;
-    std::istringstream f(text);
+    std::string_view remaining(text);
     int lineNo = 0;
-    std::string line;
-    while (std::getline(f, line)) {
+    while (!remaining.empty()) {
         ++lineNo;
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
         if (!line.empty() && line.back() == '\r')
-            line.pop_back();
+            line.remove_suffix(1);
+        // A recovery file can contain hundreds of thousands of height samples.
+        // Consume the writer's exact form without allocating a token vector.
+        // Other spellings and errors keep the normal grammar and diagnostics.
+        constexpr std::string_view prefix = "terrainHeight -n ";
+        constexpr std::string_view separator = " -v ";
+        if (line.starts_with(prefix) && line.size() >= prefix.size() + separator.size() + 4 &&
+            line.ends_with(" ;")) {
+            const auto body = line.substr(prefix.size(), line.size() - prefix.size() - 2);
+            const auto split = body.find(separator);
+            if (split != std::string_view::npos &&
+                appendHeight(body.substr(0, split), body.substr(split + separator.size())))
+                continue;
+        }
         auto toks = Tokenize(line);
         if (toks.empty())
             continue;
@@ -2271,29 +2317,20 @@ bool LoadTourFromString(const std::string& text,
             continue;
         }
         if (verb == "terrainAsset" || verb == "terrainHeight") {
-            auto number = [](const std::string& token, uint32_t& result) {
-                const auto end = token.data() + token.size();
-                const auto parsed = std::from_chars(token.data(), end, result);
-                return parsed.ec == std::errc{} && parsed.ptr == end;
-            };
             if (!toks.back().empty() && toks.back().back() == ';')
                 toks.back().pop_back();
-            uint32_t index = 0, value = 0;
+            uint32_t value = 0;
             if (verb == "terrainAsset" && doc.terrainGuid.empty() && toks.size() == 5 &&
                 toks[1] == "-guid" && toks[2].size() == 32 &&
                 toks[2].find_first_not_of("0123456789abcdefABCDEF") == std::string::npos &&
-                toks[3] == "-width" && number(toks[4], value) && value && value <= 65535) {
+                toks[3] == "-width" && terrainNumber(toks[4], value) && value && value <= 65535) {
                 doc.terrainGuid = toks[2];
                 doc.terrainWidth = value;
                 continue;
             }
-            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" &&
-                number(toks[2], index) && index < doc.terrainWidth * doc.terrainWidth &&
-                (doc.terrainHeights.empty() || index > doc.terrainHeights.back().first) &&
-                toks[3] == "-v" && number(toks[4], value) && value <= 65535) {
-                doc.terrainHeights.emplace_back(index, uint16_t(value));
+            if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" && toks[3] == "-v" &&
+                appendHeight(toks[2], toks[4]))
                 continue;
-            }
             err = "line " + std::to_string(lineNo) + ": invalid or duplicate " + verb;
             return false;
         }
