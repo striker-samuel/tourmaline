@@ -247,7 +247,7 @@ stays the same.
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
 | `box S CURSOR U0 V0 U1 V1` | List mesh nodes intersecting the selection rectangle in the primary viewport. Leaves selection untouched. |
 | `marquee S replace\|add U0 V0 U1 V1` | Apply that rectangle with the Select tool in Mesh mode. Uses the viewport drag or Shift-drag handler. |
-| `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
+| `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the frame, view, terrain layer, profile, configured scale, pixel origin and size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
@@ -394,9 +394,15 @@ The normalized rectangle refers to the same viewport as `region`. A live
 viewport can render at a lower resolution than its UI rectangle. Docked
 debug views can include gizmos. The query requires a freshly rendered
 offscreen target, so direct swapchain views can return `no_preview`.
-Allow a few frames after a view or resolution change. The diagnostic
-synchronizes one full target readback, up to 16 megapixels. Exclude these
-requests from frame-time benchmarks.
+Allow a few frames after a view or resolution change. Check the returned
+`frame`, `view`, `terrain`, `profile` and `scale` alongside the RGB values.
+The editor rounds the requested bounds outward and clips to whole pixels
+inside the viewport. The zero-based `origin=X,Y` is relative to the top
+left of the output texture. Together with `size=WxH` it identifies the
+exact crop for comparison with a full capture. A crop with no whole pixels
+returns `empty_region`. Only the crop is copied, up to 16,777,216 pixels
+per request. Larger crops return `unsupported_extent`. Readback still waits
+for the GPU. Exclude these requests from frame-time benchmarks.
 
 Start asset searches at cursor zero. Repeat with the returned `next` while
 nonzero, including when a scan returns `guid=none`. Use the GUID for identity.
@@ -483,6 +489,17 @@ four map positions through undo and redo, and checks a half-pressure dab.
 It then interpolates 64 pressure contacts along the same route, checks that
 an invalid final contact cancels the entire request, and verifies that the
 valid request takes one undo per tool.
+
+Add `--check-pixels NEW_DIR` with Pillow installed and a stable MatCap
+view where sculpting and channel painting are visible. Use a fresh
+directory for each run. The pointer replay saves 12 full viewport PNGs
+across the three tools. The test compares the full RGB images before and
+after undo and redo. The TCP replay checks two corner pixels, two
+contact regions and a strip around the stroke before and after each
+gesture, then after undo, redo and a second undo. It compares all 75
+sets of RGB statistics with the corresponding pointer captures. Scatter
+markers are drawn later by ImGui, so placement changes are verified by
+stamp counts and tile queries. Keep animated detail out of the comparison.
 
 Add `--check-pacing` to switch through all four presentation modes,
 verify a fresh Unlit region after each change and restore both settings.

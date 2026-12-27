@@ -232,6 +232,9 @@ struct PixelInfo {
     uint32_t width, height;
     Triple minimum, mean, maximum;
     const char* terrain = "none";
+    uint32_t x = 0, y = 0;
+    const char* profile = "helper";
+    float scale = 1.f;
 };
 struct AssetInfo {
     int64_t next = 0;

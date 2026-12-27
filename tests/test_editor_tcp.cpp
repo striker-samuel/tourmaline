@@ -259,22 +259,48 @@ void protocol() {
 }
 
 void pixels() {
-    // The white border and alpha are outside the three requested channels.
-    std::array<uint8_t, 4 * 3 * 4> data;
-    data.fill(255);
+    // Primary view occupies only two texels of a larger shared image.
     constexpr uint8_t row[]{1, 2, 3, 255, 4, 5, 6, 0};
-    std::copy_n(row, 8, data.begin() + 20);
     Action a;
     a.points = {0, 0, 1, 1};
     PixelInfo info{};
-    assert(summarizePixels(info, data, true, 4, 3, {1, 1, 2, 1}, a));
-    assert(info.width == 2 && info.height == 1 && info.minimum == Triple({3, 2, 1}) &&
-           info.maximum == Triple({6, 5, 4}) && info.mean == Triple({4.5f, 3.5f, 2.5f}));
+    assert(pixelBounds(info, 4, 3, {1, 1, 2, 1}, a));
+    assert(info.x == 1 && info.y == 1 && info.width == 2 && info.height == 1);
+    assert(summarizePixels(info, row, true));
+    assert(info.minimum == Triple({3, 2, 1}) && info.maximum == Triple({6, 5, 4}) &&
+           info.mean == Triple({4.5f, 3.5f, 2.5f}));
+    assert(!summarizePixels(info, std::span(row).first(7), false));
     a.points = {.5f, 0, 1, 1};
-    assert(summarizePixels(info, data, false, 4, 3, {1, 1, 2, 1}, a));
-    assert(info.width == 1 && info.mean == Triple({4, 5, 6}));
-    assert(!summarizePixels(info, data, false, 4, 4, {1, 1, 2, 1}, a));
-    assert(!summarizePixels(info, data, false, 4, 3, {4, 0, 2, 1}, a));
+    assert(pixelBounds(info, 4, 3, {1, 1, 2, 1}, a));
+    assert(info.x == 2 && info.y == 1 && info.width == 1);
+    assert(!summarizePixels(info, row, false));
+    assert(summarizePixels(info, std::span(row).last(4), false));
+    assert(info.mean == Triple({4, 5, 6}));
+    assert(!pixelBounds(info, 4, 3, {4, 0, 2, 1}, a));
+
+    // Round outwards inside the viewport, never into an adjacent one.
+    a.points = {0, 0, 1, 1};
+    assert(pixelBounds(info, 9, 8, {.25f, 1.5f, 7.5f, 7}, a));
+    assert(info.x == 1 && info.y == 2 && info.width == 6 && info.height == 6);
+    assert(!pixelBounds(info, 9, 8, {0, 0, NAN, 7}, a));
+    assert(!pixelBounds(info, 9, 8, {0, 1.5f, 2, .5f}, a));
+    a.points = {.99999f, .99999f, 1, 1};
+    assert(pixelBounds(info, 8192, 8192, {0, 0, 8192, 8192}, a));
+    assert(info.x == 8191 && info.y == 8191 && info.width == 1 && info.height == 1);
+    assert(pixelBounds(info, 1147, 860, {0, 0, 1147, 860}, a));
+    assert(info.x == 1146 && info.y == 859 && info.width == 1 && info.height == 1);
+    info.frame = UINT64_MAX;
+    info.view = View::Meshlets;
+    info.profile = "editing";
+    info.scale = .75f;
+    info.terrain = "coverage";
+    info.mean.fill(1.2345678e-7f);
+    info.minimum.fill(128);
+    info.maximum.fill(255);
+    const auto reply = format(Result{.scene = UINT64_MAX, .data = info});
+    assert(reply.find(" profile=editing scale=0.75 origin=1146,859 size=1x1 ") !=
+           std::string::npos);
+    assert(reply.size() <= maxReply);
 }
 void queries() {
     Result r{.scene = UINT64_MAX};

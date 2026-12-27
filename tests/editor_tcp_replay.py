@@ -16,6 +16,56 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from editor_tcp import Client
 
 
+def check_pointer_history(directory):
+    """Check all RGB pixels of the pointer captures after undo and redo."""
+    from PIL import Image
+
+    for tool in ("sculpt", "scatter", "channels"):
+        for initial, restored in (("before", "undo"), ("after", "redo")):
+            with Image.open(directory / f"{tool}-{initial}.png") as a, \
+                    Image.open(directory / f"{tool}-{restored}.png") as b:
+                assert a.size == b.size and (a.convert("RGB").tobytes() ==
+                                             b.convert("RGB").tobytes()), (tool, initial, restored)
+    print("Pointer history matched all RGB pixels", flush=True)
+
+
+def check_pixels(expect, directory, scene, tool, phase):
+    """Compare small TCP crops with the pointer replay's full GPU readback."""
+    from PIL import Image, ImageStat
+
+    # Exact binary fractions. Probe two corners, two brush contacts and
+    # a strip enclosing the stroke. Round outward independently of Editor.
+    regions = ((0, 0, 1, 1), (4095, 4095, 4096, 4096),
+               (1160, 2024, 1296, 2152), (2096, 1936, 2240, 2080),
+               (1024, 1792, 3072, 2688))
+    for _ in range(4):
+        expect("state")
+    frame = expect(f"render {scene}", profile="editing")
+    values = []
+    with Image.open(directory / f"{tool}-{phase}.png") as image:
+        w, h = image.size
+        assert frame["target"] == f"{w}x{h}", frame
+        for box in regions:
+            u, v, s, t = (edge / 4096 for edge in box)
+            x, y = math.floor(w * u), math.floor(h * v)
+            right, bottom = math.ceil(w * s), math.ceil(h * t)
+            sample = expect(f"pixels {scene} {u} {v} {s} {t}",
+                            view=frame["view"], terrain=frame["terrain"],
+                            profile=frame["profile"], scale=frame["scale"],
+                            origin=f"{x},{y}", size=f"{right - x}x{bottom - y}")
+            assert int(sample["frame"]) >= int(frame["frame"])
+            stats = ImageStat.Stat(image.crop((x, y, right, bottom)))
+            for key, ref in (("min", [c[0] for c in stats.extrema]),
+                             ("max", [c[1] for c in stats.extrema]), ("mean", stats.mean)):
+                measured = map(float, sample[key].split(","))
+                assert all(math.isclose(a, b, abs_tol=2e-5)
+                           for a, b in zip(measured, ref[:3], strict=True)), (
+                    tool, phase, box, key, sample, ref)
+            values.append(sample["mean"])
+    print("Crops", tool, phase, len(values), values[-1], flush=True)
+    return values
+
+
 def verify(client, token, counts, contacts, args):
     def expect(line, **expected):
         reply = client.request("v2 " + line)
@@ -78,6 +128,9 @@ def verify(client, token, counts, contacts, args):
     for method, points in gestures:
         for tool, field in (("sculpt", "heights"), ("scatter", "stamps"), ("channels", "masks")):
             before = expect(f"tool {scene} {tool}", tool=tool)[field]
+            compare_pixels = method == "stroke" and args.check_pixels is not None
+            if compare_pixels:
+                before_rgb = check_pixels(expect, args.check_pixels, scene, tool, "before")
             u, v, ui_value = contacts[tool]
             x, z = (u, v) if method == "stroke" else args.paint[:2]
             query = "scatter" if tool == "scatter" else "terrain"
@@ -129,10 +182,17 @@ def verify(client, token, counts, contacts, args):
             assert int(after) > int(before), (tool, before, after)
             if method == "stroke":
                 assert after == counts[tool], (tool, after, counts)
+            if compare_pixels:
+                after_rgb = check_pixels(expect, args.check_pixels, scene, tool, "after")
+                if tool != "scatter":
+                    assert after_rgb != before_rgb, f"choose a view showing the {tool} stroke"
             for verb, value in (("undo", before), ("redo", after), ("undo", before)):
                 expect(f"{verb} {scene}", **{field: value})
                 assert expect(probe) == (original if verb == "undo" else changed)
                 assert [expect(q) for q in checks] == (prior if verb == "undo" else samples)
+                if compare_pixels:
+                    rgb = check_pixels(expect, args.check_pixels, scene, tool, verb)
+                    assert rgb == (before_rgb if verb == "undo" else after_rgb)
             print(method, tool, field, before, after, "undo/redo/undo OK", flush=True)
             if checks:
                 # Replay a full motion queue as one gesture. A bad final
@@ -179,7 +239,8 @@ def verify(client, token, counts, contacts, args):
             assert render["enabled"] == "none", render
         else:
             assert set(render["enabled"].split(",")) <= {"none", "detail", "placement"}, render
-        sample = expect(f"pixels {scene} .25 .25 .75 .75", view="matcap", terrain=layer)
+        sample = expect(f"pixels {scene} .25 .25 .75 .75", view="matcap", terrain=layer,
+                        profile=render["profile"], scale=render["scale"])
         print("Preview", *(reply[name] for name in (
             "scale", "detail", "overlay", "finish", "angle", "relief")),
               render["enabled"], sample["mean"], flush=True)
@@ -307,7 +368,8 @@ def verify(client, token, counts, contacts, args):
         render = expect(f"render {scene}", view=mode, terrain=layer, profile="editing")
         assert set(render["enabled"].split(",")) <= {"none", "detail", "placement"}, render
         assert 0 < float(render["scale"]) <= 1
-        sample = expect(f"pixels {scene} .25 .25 .75 .75", view=mode, terrain=layer)
+        sample = expect(f"pixels {scene} .25 .25 .75 .75", view=mode, terrain=layer,
+                        profile=render["profile"], scale=render["scale"])
         assert int(sample["frame"]) >= int(render["frame"])
         print("Render", render, flush=True)
         means[mode] = sample["mean"]
@@ -606,6 +668,9 @@ def run(args, prefs):
                TOURMALINE_EDITOR_TCP_TOKEN=key, SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0")
     env.pop("TOURMALINE_EDITOR_DESKTOP_GUID", None)
     env.pop("TOURMALINE_EDITOR_BRUSH_CAPTURE", None)
+    if args.check_pixels:
+        args.check_pixels.mkdir(parents=True, exist_ok=False)
+        env["TOURMALINE_EDITOR_BRUSH_CAPTURE"] = str(args.check_pixels.resolve())
     exe = args.exe.resolve()
     cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
            "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
@@ -635,6 +700,8 @@ def run(args, prefs):
                 verify(client, key, counts, contacts, args)
             if editor.wait(timeout=180):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
+            if args.check_pixels:
+                check_pointer_history(args.check_pixels)
         finally:
             if editor.poll() is None:
                 editor.terminate()
@@ -654,6 +721,9 @@ if __name__ == "__main__":
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
     parser.add_argument("--check-path", action="store_true",
                         help="compare a four-contact pressure gesture with a single TCP transaction")
+    parser.add_argument("--check-pixels", type=Path, metavar="NEW_DIR",
+                        help="save pointer captures and compare RGB regions after each TCP action "
+                             "(needs Pillow and a stable preview)")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
     parser.add_argument("--check-box", action="store_true",
@@ -665,6 +735,13 @@ if __name__ == "__main__":
                         help="exercise multi-tile lines around the first --paint contact "
                              "(1 to 8 per layer within the hidden frame budget)")
     options = parser.parse_args()
+    if options.check_pixels:
+        if options.check_pixels.exists():
+            parser.error("--check-pixels needs a new directory for the pointer captures")
+        try:
+            from PIL import Image, ImageStat
+        except ImportError:
+            parser.error("--check-pixels requires Pillow")
     if options.wide_paint and not options.paint:
         parser.error("--wide-paint requires --paint")
     if options.range_end and not options.nodes:

@@ -9,6 +9,7 @@
 #include <Engine/Rendergraph/terrain_blocks.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace editor {
 namespace {
@@ -441,19 +442,25 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         const auto& src = m_tcpPreview;
         if (src.image.empty() || !m_context || src.scene != m_tcpScene || src.mode != vp.viewMode)
             return {"no_preview"};
-        if (a.verb == Verb::Render) {
-            auto& info = result.data.emplace<tcp::RenderInfo>();
+        const bool primaryLive = LiveViewViewport() == 0 && m_wysiwyg;
+        const auto describe = [&](auto& info) {
             info.frame = m_frameCounter;
             info.view = viewName(src.mode);
             info.terrain = renderedTerrain();
+            if (primaryLive) {
+                info.profile = m_previewUnlit ? "editing" : "full";
+                info.scale = m_previewScale;
+            }
+        };
+        if (a.verb == Verb::Render) {
+            auto& info = result.data.emplace<tcp::RenderInfo>();
+            describe(info);
             info.width = src.extent.width;
             info.height = src.extent.height;
             // Report the preview policy and runtime switches. The graph
             // can still skip work without inputs or visible draws.
-            if (LiveViewViewport() == 0 && m_wysiwyg) {
+            if (primaryLive) {
                 const auto& passes = m_wysiwyg->Passes();
-                info.profile = m_previewUnlit ? "editing" : "full";
-                info.scale = m_previewScale;
                 info.shadows = passes.directionalShadows;
                 info.detail = passes.terrain && passes.terrainDetail;
                 info.placement = passes.proceduralPlacement;
@@ -467,28 +474,29 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             }
             return result;
         }
-        // Explicit diagnostic only. This synchronizes a full offscreen
-        // readback. Geometry queries and polling never enter this path.
+        // Resolve the crop before allocating or synchronizing. A helper
+        // viewport may share its image with several other editor views.
+        auto& info = result.data.emplace<tcp::PixelInfo>();
+        describe(info);
+        const auto& v = src.viewport;
+        if (!tcp::pixelBounds(info, src.extent.width, src.extent.height, {v.x, v.y, v.w, v.h}, a))
+            return {"empty_region"};
+        const uint64_t count = uint64_t(info.width) * info.height;
+        if (count > tcp::maxPixelCount)
+            return {"unsupported_extent"};
         const auto format = m_swapchain->GetSurfaceFormat();
         const bool bgra = format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
         const bool rgba = format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;
         if (!bgra && !rgba)
             return {"unsupported_format"};
-        const uint64_t count = uint64_t(src.extent.width) * src.extent.height;
-        if (!count || count > 16 * 1024 * 1024)
-            return {"unsupported_extent"};
-        std::vector<uint8_t> bytes(size_t(count) * 4);
-        if (!m_context->DownloadDataFromImage(
-                src.image, smvk::ImageLayout::ShaderReadOnlyOptimal, bytes.data(), bytes.size()))
+        const smvk::ImageRegion3D area{
+            0, 0, {int32_t(info.x), int32_t(info.y), 0}, {info.width, info.height, 1}};
+        auto buffer = std::make_unique_for_overwrite<uint8_t[]>(size_t(count) * 4);
+        const std::span bytes(buffer.get(), size_t(count) * 4);
+        if (!m_context->DownloadImageRegion(
+                src.image, smvk::ImageLayout::ShaderReadOnlyOptimal, area, bytes) ||
+            !tcp::summarizePixels(info, bytes, bgra))
             return {"readback_failed"};
-        auto& info = result.data.emplace<tcp::PixelInfo>();
-        info.view = viewName(src.mode);
-        info.terrain = renderedTerrain();
-        info.frame = m_frameCounter;
-        const auto& v = src.viewport;
-        if (!tcp::summarizePixels(
-                info, bytes, bgra, src.extent.width, src.extent.height, {v.x, v.y, v.w, v.h}, a))
-            return {"empty_region"};
         return result;
     }
     if (a.verb == Verb::View) {

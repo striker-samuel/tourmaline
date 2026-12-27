@@ -456,6 +456,8 @@ std::string format(const Result& r) {
     if (auto* px = std::get_if<PixelInfo>(&r.data))
         return prefix + " frame=" + std::to_string(px->frame) +
                " view=" + std::string(views[size_t(px->view)]) + " terrain=" + px->terrain +
+               " profile=" + px->profile + " scale=" + decimal(px->scale) +
+               " origin=" + std::to_string(px->x) + "," + std::to_string(px->y) +
                " size=" + std::to_string(px->width) + "x" + std::to_string(px->height) +
                " min=" + vec(px->minimum) + " mean=" + vec(px->mean) + " max=" + vec(px->maximum) +
                "\n";
