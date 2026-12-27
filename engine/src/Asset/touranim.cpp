@@ -14,16 +14,47 @@
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <string_view>
 
 namespace tour {
 
 namespace {
+
+// A single imported take can have tens of thousands of key rows. Consume
+// the numeric fields directly without constructing a locale stream per key.
+class KeyFields {
+  public:
+    explicit KeyFields(std::string_view row) : cursor(row.data()), end(cursor + row.size()) {}
+    bool done() {
+        while (cursor != end && (*cursor == ' ' || *cursor == '\t' || *cursor == '\r'))
+            ++cursor;
+        return cursor == end;
+    }
+    template <typename T> bool read(T& out) {
+        if (done())
+            return false;
+        // A leading plus is legal in the authored format, but from_chars
+        // only accepts a plus on the exponent.
+        if (*cursor == '+' && (++cursor == end || *cursor == '-'))
+            return false;
+        const auto result = std::from_chars(cursor, end, out);
+        if (result.ec != std::errc{} || !std::isfinite(out))
+            return false;
+        cursor = result.ptr;
+        return cursor == end || *cursor == ' ' || *cursor == '\t' || *cursor == '\r';
+    }
+
+  private:
+    const char* cursor;
+    const char* end;
+};
 
 bool ParseOnOff(const std::string& s) {
     return s == "1" || s == "on" || s == "true";
@@ -109,8 +140,10 @@ float SampleBlendShape(const BlendShapeTrack& track, double t) {
         return keys.front().weight;
     if (t >= keys.back().t)
         return keys.back().weight;
-    const auto upper = std::upper_bound(keys.begin(), keys.end(), t,
-        [](double time, const BlendShapeKey& key) { return time < key.t; });
+    const auto upper =
+        std::upper_bound(keys.begin(), keys.end(), t, [](double time, const BlendShapeKey& key) {
+            return time < key.t;
+        });
     const size_t i = size_t(upper - keys.begin() - 1);
     const auto& a = keys[i];
     const auto& b = keys[i + 1];
@@ -122,16 +155,14 @@ float SampleBlendShape(const BlendShapeTrack& track, double t) {
     case BlendShapeSpline::CatmullRom: {
         const float p = i > 0 ? keys[i - 1].weight : a.weight;
         const float q = i + 2 < keys.size() ? keys[i + 2].weight : b.weight;
-        return CatmullRom4(glm::vec4(p), glm::vec4(a.weight),
-                           glm::vec4(b.weight), glm::vec4(q), u).x;
+        return CatmullRom4(glm::vec4(p), glm::vec4(a.weight), glm::vec4(b.weight), glm::vec4(q), u)
+            .x;
     }
     case BlendShapeSpline::CubicSpline: {
         const double u2 = double(u) * u;
         const double u3 = u2 * u;
-        return float((2*u3 - 3*u2 + 1)*a.weight +
-                     (u3 - 2*u2 + u)*dt*a.outTangent +
-                     (-2*u3 + 3*u2)*b.weight +
-                     (u3 - u2)*dt*b.inTangent);
+        return float((2 * u3 - 3 * u2 + 1) * a.weight + (u3 - 2 * u2 + u) * dt * a.outTangent +
+                     (-2 * u3 + 3 * u2) * b.weight + (u3 - u2) * dt * b.inTangent);
     }
     case BlendShapeSpline::Linear:
     default:
@@ -139,10 +170,7 @@ float SampleBlendShape(const BlendShapeTrack& track, double t) {
     }
 }
 
-bool SampleBlendShapePalette(const Clip& clip,
-                             uint32_t node,
-                             double t,
-                             std::span<float> weights) {
+bool SampleBlendShapePalette(const Clip& clip, uint32_t node, double t, std::span<float> weights) {
     if (!std::isfinite(t))
         return false;
     for (const auto& track : clip.blendShapes)
@@ -159,10 +187,10 @@ void WriteBlendShapeTracks(std::ostream& out, const Clip& clip) {
     const auto precision = out.precision();
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
     for (const auto& track : clip.blendShapes) {
-        const char* interp = track.spline == BlendShapeSpline::Step ? "step"
-                           : track.spline == BlendShapeSpline::CatmullRom ? "catmullrom"
-                           : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
-                           : "linear";
+        const char* interp = track.spline == BlendShapeSpline::Step          ? "step"
+                             : track.spline == BlendShapeSpline::CatmullRom  ? "catmullrom"
+                             : track.spline == BlendShapeSpline::CubicSpline ? "cubicspline"
+                                                                             : "linear";
         out << "blendshape -node " << track.node << " -target " << track.target;
         if (!track.name.empty())
             out << " -name " << std::quoted(track.name);
@@ -296,12 +324,13 @@ bool LoadTourAnimText(const std::string& text,
             }
         }
         if (at != std::string::npos)
-            line = line.substr(0, at);
+            line.resize(at);
         size_t b = line.find_first_not_of(" \t\r\n");
         if (b == std::string::npos)
             continue;
         const size_t e = line.find_last_not_of(" \t\r\n");
-        line = line.substr(b, e - b + 1);
+        line.resize(e + 1);
+        line.erase(0, b);
         if (line.empty())
             continue;
         // Verb lines end with ';' (the grammar): strip the terminator so
@@ -463,18 +492,14 @@ bool LoadTourAnimText(const std::string& text,
             continue;
         }
         if (blend) {
-            std::istringstream ls(line);
+            KeyFields fields(line);
             BlendShapeKey key{};
-            bool valid = bool(ls >> key.t >> key.weight);
+            bool valid = fields.read(key.t) && fields.read(key.weight);
             if (valid && blend->spline == BlendShapeSpline::CubicSpline)
-                valid = bool(ls >> key.inTangent >> key.outTangent);
-            std::string extra;
-            if (!valid || (ls >> extra) || !std::isfinite(key.t) || key.t < 0 ||
-                !std::isfinite(key.weight) || !std::isfinite(key.inTangent) ||
-                !std::isfinite(key.outTangent) ||
+                valid = fields.read(key.inTangent) && fields.read(key.outTangent);
+            if (!valid || !fields.done() || key.t < 0 ||
                 (!blend->keys.empty() && key.t <= blend->keys.back().t)) {
-                warn("malformed or non-ascending blendshape key at line " +
-                     std::to_string(lineNo));
+                warn("malformed or non-ascending blendshape key at line " + std::to_string(lineNo));
                 continue;
             }
             blend->keys.push_back(key);
@@ -483,14 +508,14 @@ bool LoadTourAnimText(const std::string& text,
         // AnimKey line: "t v0 v1 v2 [v3];" - 4 values for rotate (unit quat
         // xyzw), 3 for translate/scale.
         if (track) {
-            std::istringstream ls(line);
+            KeyFields fields(line);
             double t = 0.0;
             glm::vec4 v(0.0f, 0.0f, 0.0f, 1.0f);
-            if (!(ls >> t >> v.x >> v.y >> v.z)) {
+            if (!fields.read(t) || !fields.read(v.x) || !fields.read(v.y) || !fields.read(v.z) ||
+                (!fields.done() && !fields.read(v.w)) || !fields.done()) {
                 warn("malformed key line " + std::to_string(lineNo) + " (skipped): " + line);
                 continue;
             }
-            (ls >> v.w); // optional 4th (rotate); keep w=1 default for T/S
             AnimKey k{};
             k.t = t;
             k.v = v;
@@ -526,8 +551,9 @@ bool LoadTourAnimText(const std::string& text,
         }
         if (std::erase_if(c.cues, [&](const AnimationCue& cue) { return !cue.Valid(c.duration); }))
             warn("clip '" + c.name + "': cue outside clip duration (skipped)");
-        std::stable_sort(c.cues.begin(), c.cues.end(),
-                         [](const auto& a, const auto& b) { return a.time < b.time; });
+        std::stable_sort(c.cues.begin(), c.cues.end(), [](const auto& a, const auto& b) {
+            return a.time < b.time;
+        });
     }
     if (doc.clips.empty()) {
         err = "no clips parsed";

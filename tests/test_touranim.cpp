@@ -166,6 +166,32 @@ clip -name "idle" -duration 1 -fps 30;
     Check(hits.size() == 256, "cue.bounded");
 }
 
+void TestKeyFields() {
+    const std::string text = "clip -name \"keys\" -duration 2;\n"
+                             "track -joint 1 -attr translate;\n"
+                             "+0.0\t+1.25e+1 -2e-2 .5; // mixed notation\n"
+                             "0.1 1-2 3;\n"
+                             "0.2 nan 0 0;\n"
+                             "0.3 1e350 0 0;\n"
+                             "0.4 1 2 3 4 extra;\n"
+                             "0.5 +-1 2 3;\n"
+                             "1 0 0 0 +1 ;\r\n"
+                             "1.000000001 2 3 4;\n";
+    tour::AnimDoc doc;
+    std::string error;
+    std::vector<std::string> warnings;
+    Check(tour::LoadTourAnimText(text, doc, error, &warnings) && warnings.size() == 5,
+          "anim.keys.malformed");
+    if (doc.clips.empty() || doc.clips[0].tracks.empty()) {
+        Check(false, "anim.keys.track");
+        return;
+    }
+    const auto& keys = doc.clips[0].tracks[0].keys;
+    Check(keys.size() == 3 && keys[0].v == glm::vec4(12.5f, -.02f, .5f, 1) && keys[1].v.w == 1 &&
+              keys[2].t == 1.000000001,
+          "anim.keys.precision");
+}
+
 void TestLoadText() {
     const std::string text = "// .tourAnim 1 - unit test\n"
                              "source -p \"test.gltf\";\n"
@@ -422,6 +448,7 @@ int main() {
     std::cerr << "[touranim-tests] begin\n";
     TestClipInspector();
     TestAnimationCues();
+    TestKeyFields();
     TestLoadText();
     std::cerr << "[touranim-tests] load ok\n";
     TestBlendShapes();
