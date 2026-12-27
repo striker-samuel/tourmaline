@@ -69,6 +69,46 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Gpu) {
+        if (a.gpuFrame) {
+            if (m_tcpGpuSnapshot.scene != m_tcpScene || a.gpuFrame != m_tcpGpuSnapshot.frame)
+                return {"stale_frame"};
+            if (uint64_t(a.cursor) >= m_tcpGpuPasses.size())
+                return {"invalid_cursor"};
+            result.data = m_tcpGpuPasses[size_t(a.cursor)];
+            return result;
+        }
+        const auto& stamp = m_tcpGpuRetired;
+        if (!m_swapchain || stamp.scene != m_tcpScene || !stamp.frame)
+            return {"no_timing"};
+        const auto gpu = m_swapchain->GetRetiredGpuTimings();
+        if (!std::isfinite(gpu.frameMs) || gpu.frameMs <= 0.0)
+            return {"no_timing"};
+        // The RHI span expires on acquire. Only an explicit query copies
+        // valid rows. Keep one snapshot and reject stale page requests.
+        m_tcpGpuSnapshot = {};
+        m_tcpGpuPasses.clear();
+        m_tcpGpuPasses.reserve(gpu.passes.size());
+        for (const auto& timer : gpu.passes) {
+            if (!timer.valid || !std::isfinite(timer.milliseconds) || timer.milliseconds < 0)
+                continue;
+            const auto index = uint32_t(m_tcpGpuPasses.size());
+            auto& row = m_tcpGpuPasses.emplace_back();
+            row.frame = stamp.frame;
+            row.index = index;
+            row.ms = float(timer.milliseconds);
+            row.truncated = copyLabel(row.name, timer.name);
+        }
+        m_tcpGpuSnapshot = stamp;
+        result.data = tcp::GpuInfo{stamp.frame,
+                                   m_frameCounter,
+                                   viewName(stamp.mode),
+                                   stamp.profile,
+                                   stamp.scale,
+                                   float(gpu.frameMs),
+                                   uint32_t(m_tcpGpuPasses.size())};
+        return result;
+    }
     if (a.verb == Verb::RayScene) {
         if (!m_context)
             return {"not_ready"};

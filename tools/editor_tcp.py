@@ -82,6 +82,33 @@ def _queries(client, scene):
     return query
 
 
+def inspect_gpu(client, scene):
+    """Fetch one retired frame and its valid timestamp pairs in execution order."""
+    query = _queries(client, scene)
+    result = query("gpu")
+    try:
+        frame, count = int(result["frame"]), int(result["passes"])
+        elapsed = float(result["ms"])
+        if not (0 < frame <= int(result["read_at"]) and 0 <= count <= 1024
+                and math.isfinite(elapsed) and elapsed > 0):
+            raise ValueError("invalid GPU timing snapshot")
+        passes = []
+        for index in range(count):
+            row = query("gpu", frame, index)
+            if int(row["frame"]) != frame or int(row["index"]) != index:
+                raise ValueError("GPU frame or pass changed during inspection")
+            ms = float(row["ms"])
+            if not math.isfinite(ms) or ms < 0:
+                raise ValueError("invalid GPU pass timing")
+            passes.append(dict(index=index, name=row["name"], ms=ms,
+                               truncated=row["truncated"] == "1"))
+    except KeyError as exc:
+        raise ValueError("incomplete GPU timing reply") from exc
+    return dict(scene=scene, frame=frame, read_at=int(result["read_at"]),
+                view=result.get("view"), profile=result.get("profile"),
+                scale=float(result.get("scale", 1)), ms=elapsed, passes=passes)
+
+
 def inspect_screen(client, scene, node=None, pixels=False):
     """Sample the projected area of a node or the current selection over several frames."""
     query = _queries(client, scene)
@@ -191,7 +218,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "ecotope", "region", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -206,6 +233,9 @@ def main():
             cmd.add_argument("mode", choices=("replace", "add"))
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
+        elif name == "gpu":
+            cmd.add_argument("--passes", action="store_true",
+                             help="retrieve the same frame's individual GPU timers as JSON")
         elif name == "ecotope":
             cmd.add_argument("index", type=int)
         elif name == "brush":
@@ -413,6 +443,9 @@ def main():
                     report = inspect_screen(client, args.scene, args.mode, args.pixels)
                     print(json.dumps(report, indent=2))
                     return 0 if report["consistent"] else 2
+                if args.command == "gpu" and args.passes:
+                    print(json.dumps(inspect_gpu(client, args.scene), indent=2))
+                    return 0
                 if args.command == "inspect":
                     report = inspect_view(client, args.scene, args.u, args.v, args.span,
                                           args.pixels, args.neighbors, args.scatter)

@@ -233,6 +233,17 @@ void protocol() {
     assert(!action("v2 pixels 1 0 0 2 1").action);
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
+    assert(action("v2 gpu 1").action->verb == Verb::Gpu);
+    assert(action("v2 gpu 1").action->gpuFrame == 0);
+    const auto pass = action("v2 gpu 1 18446744073709551615 0").action;
+    assert(pass && pass->gpuFrame == UINT64_MAX && pass->cursor == 0);
+    for (auto invalid : {"v2 gpu 1 0 0",
+                         "v2 gpu 1 1",
+                         "v2 gpu 1 1 -1",
+                         "v2 gpu 1 2 4294967296",
+                         "v2 gpu 1 -1 0",
+                         "v2 gpu 1 1 0 detail"})
+        assert(!action(invalid).action);
     assert(action("v2 render 1").action->verb == Verb::Render);
     assert(!action("v2 render 1 lit").action);
     assert(action("v2 view 1").action->view == View::Current);
@@ -477,6 +488,19 @@ void pixels() {
 }
 void queries() {
     Result r{.scene = UINT64_MAX};
+    r.data = GpuInfo{123, 126, View::MatCap, "editing", .75f, 3.125f, 5};
+    assert(format(r).ends_with(
+        " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));
+    auto& pass = r.data.emplace<GpuPassInfo>();
+    pass.frame = UINT64_MAX;
+    pass.index = UINT32_MAX;
+    pass.ms = .125f;
+    std::copy_n("A B%\n", 5, pass.name.begin());
+    assert(format(r).ends_with(" ms=0.125 name=A%20B%25%0A truncated=0\n"));
+    pass.name.fill('=');
+    pass.name.back() = 0;
+    assert(format(r).size() <= maxReply && format(r).ends_with(" truncated=1\n"));
+    r.data = std::monostate{};
     assert(format(r).find(" changed=") == std::string::npos);
     r.changed = 0;
     assert(format(r).ends_with(" changed=0\n"));

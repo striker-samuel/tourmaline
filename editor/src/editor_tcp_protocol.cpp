@@ -414,6 +414,11 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
+    } else if (cmd == "gpu" && (n == 2 || n == 4)) {
+        if (n == 4 && (!number(args[2], a.gpuFrame) || !a.gpuFrame || !number(args[3], a.cursor) ||
+                       a.cursor < 0 || a.cursor > UINT32_MAX))
+            return {bad, {}};
+        a.verb = Verb::Gpu;
     } else if (cmd == "rayscene" && n == 2) {
         a.verb = Verb::RayScene;
     } else if (cmd == "render" && n == 2) {
@@ -754,6 +759,19 @@ std::string format(const Result& r) {
                " overlay=" + std::to_string(v->overlay) +
                " finish=" + std::string(finishes[size_t(v->finish)]) +
                " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) + "\n";
+    if (auto* gpu = std::get_if<GpuInfo>(&r.data))
+        return prefix + " frame=" + std::to_string(gpu->frame) +
+               " read_at=" + std::to_string(gpu->readAt) +
+               " view=" + std::string(views[size_t(gpu->view)]) + " profile=" + gpu->profile +
+               " scale=" + decimal(gpu->scale) + " ms=" + decimal(gpu->ms) +
+               " passes=" + std::to_string(gpu->passes) + "\n";
+    if (auto* pass = std::get_if<GpuPassInfo>(&r.data)) {
+        bool cut = pass->truncated;
+        const auto label = field(pass->name.data(), 108, cut);
+        return prefix + " frame=" + std::to_string(pass->frame) +
+               " index=" + std::to_string(pass->index) + " ms=" + decimal(pass->ms) +
+               " name=" + label + " truncated=" + std::to_string(cut) + "\n";
+    }
     if (auto* rt = std::get_if<RaySceneInfo>(&r.data))
         return prefix + " frame=" + std::to_string(rt->frame) +
                " supported=" + std::to_string(rt->supported) +

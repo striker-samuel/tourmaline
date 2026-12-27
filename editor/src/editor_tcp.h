@@ -71,6 +71,7 @@ enum class Verb {
     AssetId,
     Render,
     RayScene,
+    Gpu,
     Preview,
     Pacing,
     View,
@@ -155,6 +156,7 @@ struct Action {
     Finish finish = Finish::Clay;
     History history = History::Focus;
     int64_t cursor = 0;
+    uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::array<char, 65> term{};
     unsigned tipIndex{};
     std::array<char, 128> presetName{};
@@ -301,6 +303,21 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct GpuInfo {
+    uint64_t frame{}, readAt{};
+    View view{};
+    const char* profile = "helper";
+    float scale = 1.f;
+    float ms{};
+    uint32_t passes{};
+};
+struct GpuPassInfo {
+    uint64_t frame{};
+    uint32_t index{};
+    float ms{};
+    bool truncated{};
+    std::array<char, 97> name{};
+};
 struct RaySceneInfo {
     uint64_t frame, worldRevision, textureRevision, bindingRevision;
     bool supported, micromaps, ready;
@@ -377,6 +394,8 @@ struct Result {
                  NodePage,
                  ViewInfo,
                  RaySceneInfo,
+                 GpuInfo,
+                 GpuPassInfo,
                  RenderInfo,
                  PreviewInfo,
                  PacingInfo,

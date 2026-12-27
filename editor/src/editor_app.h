@@ -2593,6 +2593,17 @@ class EditorApp : public tour::App {
         ViewMode mode{};
         uint64_t scene = 0;
     } m_tcpPreview;
+    // The acquired flight retired an earlier camera. Tag it with that
+    // submission's primary preview, even across a view or scale change.
+    struct TcpGpuStamp {
+        uint64_t scene = 0, frame = 0;
+        ViewMode mode{};
+        const char* profile = "helper";
+        float scale = 1.f;
+    };
+    std::array<TcpGpuStamp, smvk::limits::MaxFramesInFlight> m_tcpGpuFlights{};
+    TcpGpuStamp m_tcpGpuRetired{}, m_tcpGpuSnapshot{};
+    std::vector<tcp::GpuPassInfo> m_tcpGpuPasses;
     void PumpTcp();
     tcp::Result RunTcpAction(const tcp::Action& action);
     const char* TcpStroke(const tcp::Action& action);

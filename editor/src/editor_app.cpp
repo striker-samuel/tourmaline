@@ -2033,8 +2033,10 @@ bool EditorApp::FrameAll() {
 }
 
 void EditorApp::DrawFrame() {
-    if (m_tcpActions)
+    if (m_tcpActions) {
         m_tcpPreview = {};
+        m_tcpGpuRetired = {};
+    }
     brush_trace::Frame brushFrame(m_frameCounter);
     // Optick: the editor frame's own orchestration split (update /
     // acquire / render / present / boundary wait / job pump) — the host
@@ -2255,8 +2257,18 @@ void EditorApp::DrawFrame() {
             }
         }
         SMVK_PROFILE_RENDER("Editor_Render");
-        if (fb.imageIndex >= 0)
+        if (fb.imageIndex >= 0) {
             RenderFrame(fb);
+            if (m_tcpActions && fb.frameIndex < m_tcpGpuFlights.size()) {
+                auto& slot = m_tcpGpuFlights[fb.frameIndex];
+                m_tcpGpuRetired = slot;
+                slot = {m_tcpPreview.scene, m_frameCounter, m_tcpPreview.mode};
+                if (LiveViewViewport() == 0 && m_wysiwyg) {
+                    slot.profile = m_previewUnlit ? "editing" : "full";
+                    slot.scale = m_previewScale;
+                }
+            }
+        }
     }
     {
         SMVK_PROFILE_SCOPE_COLOR("Editor_Present", Optick::Color::SteelBlue);

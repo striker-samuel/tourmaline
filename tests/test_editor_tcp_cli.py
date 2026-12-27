@@ -3,6 +3,7 @@
 """Command-line to wire-format checks. The socket harness tests delivery."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -97,6 +98,7 @@ class EditorClientTests(unittest.TestCase):
             ("select 3 world", "v2 select 3 world"),
             ("node 3 0", "v2 node 3 0"),
             ("render 3", "v2 render 3"),
+            ("gpu 3", "v2 gpu 3"),
             ("rayscene 3", "v2 rayscene 3"),
             ("pacing 3", "v2 pacing 3"),
             ("pacing 3 mailbox 90", "v2 pacing 3 mailbox 90"),
@@ -142,6 +144,38 @@ class EditorClientTests(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 editor_tcp.main()
             start.assert_not_called()
+
+    def test_gpu_pass_cli(self):
+        with patch.object(editor_tcp, "Client") as start, \
+                patch.object(sys, "argv", ["editor_tcp.py", "1234", "gpu", "3", "--passes"]), \
+                patch.dict(os.environ, TOURMALINE_EDITOR_TCP_TOKEN="c" * 64), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            client = start.return_value.__enter__.return_value
+            client.request.side_effect = [
+                "v2 ok scene=3 frame=10 read_at=12 view=lit profile=full scale=1 ms=2 passes=1",
+                "v2 ok scene=3 frame=10 index=0 name=Main ms=1.5 truncated=0"]
+            self.assertEqual(editor_tcp.main(), 0)
+            client.authenticate.assert_called_once_with("c" * 64)
+            self.assertEqual(json.loads(output.getvalue())["passes"][0]["name"], "Main")
+            self.assertNotIn("c" * 64, output.getvalue())
+
+    def test_gpu_snapshot(self):
+        client = Mock()
+        header = "v2 ok scene=7 frame=51 read_at=54 view=matcap profile=editing scale=0.75 ms=3 passes=2"
+        rows = [f"v2 ok scene=7 frame=51 index={i} name=Main%20{label} ms=1.5 truncated=0"
+                for i, label in enumerate(("A", "B"))]
+        client.request.side_effect = [header, *rows]
+        result = editor_tcp.inspect_gpu(client, 7)
+        self.assertEqual(result["frame"], 51)
+        self.assertEqual(result["passes"][1]["name"], "Main B")
+        client.request.assert_any_call("v2 gpu 7 51 1")
+        for bad in ("v2 error stale_frame", rows[0], rows[1].replace("51", "52"),
+                    rows[1].replace("1.5", "nan"), rows[1].replace("scene=7", "scene=8")):
+            client.request.side_effect = [header, rows[0], bad]
+            with self.assertRaises(ValueError):
+                editor_tcp.inspect_gpu(client, 7)
+        client.request.side_effect = [header.replace("passes=2", "passes=0")]
+        self.assertEqual(editor_tcp.inspect_gpu(client, 7)["passes"], [])
 
     def test_screen_region(self):
         view = "view=unlit viewport=800x600"

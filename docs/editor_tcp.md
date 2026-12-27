@@ -348,6 +348,8 @@ stays the same.
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
+| `gpu S` | Snapshot the last retired GPU frame, returning its submission number, readback frame, primary view, profile, scale, milliseconds and number of valid pass timers. |
+| `gpu S FRAME INDEX` | Fetch one pass timer by zero-based index from that snapshot. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
 | `asset S CURSOR TERM` | Scan up to 128 registry entries for a literal path or kind substring or exact GUID. Use a printable ASCII token of up to 64 bytes or `*` for all. |
 | `asset S CURSOR text TERM` | Search for a percent-encoded term of up to 64 decoded UTF-8 bytes. The CLI chooses this form for spaces and non-ASCII text. Both forms reject path separators and control characters. |
@@ -801,6 +803,34 @@ A dirty preview returns `not_ready` until the editor refreshes it. Keep
 the overlay visible or open the World Map in Scatter mode. The same
 readout appears when hovering over the terrain in either view.
 
+### Inspect GPU cost
+
+Use `gpu` for a single frame time. Add `--passes` to retrieve the individual
+timers as JSON, in execution order. Run this after the camera settles.
+
+```powershell
+python tools/editor_tcp.py 49321 gpu 3
+python tools/editor_tcp.py 49321 gpu 3 --passes
+```
+
+`frame` identifies the submitted frame. `read_at` is the later editor frame
+that handled the request. The view, profile and scale describe the primary
+preview when `frame` was submitted. Times cover the whole editor GPU frame,
+including the UI. They cannot isolate the cost of a screen rectangle.
+Async passes may overlap. Use the measured frame `ms` for total GPU time.
+
+The query reads existing timestamps without enabling extra instrumentation,
+waiting for the device or copying pixels. Unavailable frame timestamps or
+a missing primary preview return `no_timing`. A device can supply frame time
+with zero valid pass pairs. Each timer row reports `frame`, `index`, `ms`,
+a percent-encoded `name` and `truncated`. Timer capacity can limit coverage.
+
+The editor holds one snapshot. A new successful `gpu S` replaces it. Pass
+queries can span multiple editor frames and never refresh the snapshot.
+A replaced frame returns `stale_frame` and an out-of-range index returns
+`invalid_cursor`. The CLI fails if another client replaces the snapshot
+during a read. Retry the whole inspection to get a consistent frame.
+
 ### Editor window pacing
 
 Use `pacing S` to read the current session before changing it. For
@@ -930,6 +960,11 @@ On the GPU Scene task/mesh path these editing views can skip meshlets
 whose expanded bounds miss every pixel center in the internal render
 target. The check leaves CPU selection and projected boxes unchanged.
 Wireframe, MSAA, shared depth, motion and full Lit profiles skip this test.
+
+On a renderer with pass timestamps, add `--check-gpu` to exercise the
+snapshot across full Lit and editing MatCap. With `--check-frame` it also
+samples the overview. The replay verifies the Main timer, repeated reads,
+out-of-range requests and stale frame rejection.
 
 Use `--check-overview` to frame the scene, sample the first four pages
 and the tail of a large rectangle, then verify the selection count and

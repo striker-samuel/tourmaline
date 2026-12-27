@@ -14,7 +14,7 @@ import time
 from urllib.parse import quote, unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from editor_tcp import Client, asset_search, inspect_screen, inspect_view
+from editor_tcp import Client, asset_search, inspect_gpu, inspect_screen, inspect_view
 
 
 def check_pointer_history(directory):
@@ -935,13 +935,47 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
     # The scene look stays intact across editing modes. Check the full
     # renderer separately so we can detect a stuck editing pass set.
     views = (("lit", "material", "full"), ("matcap", "matcap", "editing"))
+    def check_gpu(info):
+        # The GPU retires an earlier viewport. Check a settled frame and
+        # fetch its pass rows over several subsequent editor frames.
+        report = inspect_gpu(client, int(scene))
+        frame = report["frame"]
+        assert frame < report["read_at"] and report["ms"] > 0, report
+        assert report["view"] == info["view"] and report["profile"] == info["profile"], report
+        assert report["scale"] == float(info["scale"])
+        rows = report["passes"]
+        assert any(p["name"] == "Main" and p["ms"] > 0 for p in rows), rows
+        assert client.request(f"v2 gpu {scene} {frame} {len(rows)}") == "v2 error invalid_cursor"
+        first = expect(f"gpu {scene} {frame} 0", frame=frame, index=0)
+        assert unquote(first["name"]) == rows[0]["name"] and float(first["ms"]) == rows[0]["ms"]
+        newer = expect(f"gpu {scene}", view=info["view"], profile=info["profile"])
+        assert int(newer["frame"]) > frame
+        assert client.request(f"v2 gpu {scene} {frame} 0") == "v2 error stale_frame"
+        top = sorted(rows, key=lambda x: -x["ms"])[:4]
+        print("GPU snapshot", info["view"], frame, report["ms"], len(rows),
+              [(p["name"], p["ms"]) for p in top], flush=True)
+
     ray_scene = None
+    checked_profiles = set()
     for mode, layer, profile in views * (6 if args.check_ray_cache else 1):
+        if args.check_gpu:
+            prior = expect(f"render {scene}")
         expect(f"view {scene} {mode}", view=mode)
+        if args.check_gpu:
+            # The next acquisition can retire a submission made before
+            # this switch. Its metadata must describe that earlier frame.
+            timing = expect(f"gpu {scene}")
+            if int(timing["frame"]) <= int(prior["frame"]):
+                for key in ("view", "profile", "scale"):
+                    assert timing[key] == prior[key], (timing, prior)
+            print("Switch GPU", mode, timing, flush=True)
         for _ in range(4):
             expect("state")
         info = expect(f"render {scene}", view=mode, terrain=layer, profile=profile)
         print("Restored", info, flush=True)
+        if args.check_gpu and profile not in checked_profiles:
+            check_gpu(info)
+            checked_profiles.add(profile)
         if profile == "full":
             assert info["enabled"] != "none", info
         else:
@@ -1049,6 +1083,10 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
             finally:
                 expect(f"preview {scene} quality {quality['scale']} {quality['detail']}")
                 expect(f"view {scene} {previous}", view=previous)
+        if args.check_gpu:
+            for _ in range(6):
+                expect("state")
+            check_gpu(expect(f"render {scene}"))
         print("Selection and scene bounds, 16 projected corners and restoration OK", flush=True)
         for key in ("mode", "space", "pivot"):
             expect(f"gizmo {scene} {key} {initial[key]}")
@@ -1270,6 +1308,8 @@ if __name__ == "__main__":
                         help="request a presentation mode and report the active mode on startup")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
+    parser.add_argument("--check-gpu", action="store_true",
+                        help="read retired GPU pass snapshots across Lit and MatCap (needs timestamps)")
     parser.add_argument("--check-ray-cache", action="store_true",
                         help="require stable RT revisions through six Lit/MatCap cycles "
                              "(static scene with live ray tracing in Lit)")
