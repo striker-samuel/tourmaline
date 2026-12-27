@@ -1338,6 +1338,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     static_assert(::tour::config::kShardedMaxSize <= smvk::limits::MaxTextures,
                   "bindless descriptor budget must cover the full ShardedPool index space");
     ShardedPool<BindlessImageTag, BindlessImage> bindlessImages_;
+    // Each texture takes one slot in each of these thread-owned pools.
+    bool CanCreateTexture() const {
+        return images_.canCreate() && imageViews_.canCreate() && bindlessImages_.canCreate() &&
+               textures_.canCreate();
+    }
     ShardedPool<DescriptorPoolTag, VkDescriptorPool> descriptorPools_;
     ShardedPool<ShaderModuleTag, ShaderModule> shaderModules_;
 

@@ -7632,6 +7632,8 @@ Error FromVkResult(int32_t vkResult) {
 [[nodiscard]] smvk::Holder<smvk::TextureHandle> smvk::VulkanResourceManager::CreateTexture(
     ImageCreateInfo imageCreateInfo,
     const void* data) {
+    if (!CanCreateTexture())
+        return {};
     assert(((imageCreateInfo.usage & ImageUsage::Sampled) != ImageUsage::None) &&
            "CreateTexture requires ImageUsage::Sampled");
 
@@ -7762,6 +7764,8 @@ static VkFormat toSRGBVkFormat(VkFormat format) {
     // Read this before transcoding so the decision reflects the source asset.
     // -------------------------------------------------------------------------
 
+    if (!CanCreateTexture())
+        return {};
     const khr_df_transfer_e transferFunction = ktxTexture2_GetTransferFunction_e(&texture);
 
     const bool ktxIsSRGB = transferFunction == KHR_DF_TRANSFER_SRGB;
@@ -8468,6 +8472,10 @@ VmaPool smvk::VulkanResourceManager::StreamingImagePool(const VkImageCreateInfo&
     uint32_t mipCount,
     const char* debugName,
     ImageCreateInfo imageCreateInfo) {
+    // Reject a full handle shard before committing the image allocation.
+    // Reducing the mip count cannot free a handle.
+    if (!CanCreateTexture())
+        return {};
     KtxStreamPlan plan = PrepareKtxStreamPlan(texture, firstMip, mipCount);
 
     // Preference, not a requirement: see CreateImage.
@@ -8631,6 +8639,8 @@ bool smvk::VulkanResourceManager::StageStreamingTexture(TextureHandle handle,
     // allocation's exact bytes for the entry update below.
     VmaAllocationInfo ledgerInfo{};
     if (firstChunk) {
+        if (!complete && !images_.canCreate())
+            throw std::bad_alloc{};
         const VkResult allocated =
             vmaCreateImage(m_allocator, &imageCI, &allocCI, &newImage, &newAlloc, &ledgerInfo);
         if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
@@ -13459,6 +13469,14 @@ void tour::App::WaitForDeviceIdle() {
             DumpDeviceFaultInfo();
         }
     }
+}
+
+void tour::App::WaitIdleAndCollectRetiredResources() {
+    if (!m_context || device_ == VK_NULL_HANDLE)
+        return;
+    WaitForDeviceIdle();
+    auto& resources = *static_cast<smvk::VulkanResourceManager*>(m_context->GetVulkanOpaque());
+    resources.FlushDeferredTasks();
 }
 
 void tour::App::OnFramebufferResized(int width, int height) {

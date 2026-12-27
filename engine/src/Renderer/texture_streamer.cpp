@@ -5,6 +5,7 @@
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/texture_streamer.h>
 #include <Engine/Utils/ktx_error_texture.h>
+#include <Engine/smvk.h>
 
 #include <algorithm>
 #include <atomic>
@@ -342,8 +343,10 @@ smvk::Holder<smvk::TextureHandle> TextureStreamer::StreamTexture(
                 ++base;
             }
         }
-        if (!holder.valid())
+        if (!holder.valid()) {
+            smvk::OnResourceExhaustion("TextureStreamer::StreamTexture");
             return {};
+        }
 
         Entry e{};
         e.handle = holder;

@@ -280,6 +280,11 @@ class App {
     static void FatalErrorCallback(smvk::Error code, const char* message);
 
   protected:
+    // Structural replacement only. Call between frames with all recording
+    // stopped and old owners released. Ordinary idle waits keep retirement
+    // margins for work still being recorded.
+    void WaitIdleAndCollectRetiredResources();
+
 #pragma region ===[ App / Core State ]===
     RandomService m_random{};
     float delta_time_s = .0f;

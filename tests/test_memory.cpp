@@ -421,6 +421,14 @@ void TestWideBufferShards() {
     uint32_t count = 0;
     pool->forEachHandle([&](auto) { ++count; });
     Check(count == 514 && count == pool->numObjects(), "memory.pool.buffer-shard-iteration");
+    for (uint32_t i = 513; i < Wide::kEntriesPerShard; ++i)
+        (void)pool->create(uint32_t(i));
+    Check(!pool->canCreate(), "memory.pool.full-owner-shard");
+    smvk::SetCurrentPoolShard(1);
+    Check(pool->canCreate(), "memory.pool.space-in-other-shard");
+    smvk::SetCurrentPoolShard(0);
+    pool->destroy(next);
+    Check(pool->canCreate(), "memory.pool.retired-slot-reusable");
     smvk::SetCurrentPoolShard(original);
 }
 
