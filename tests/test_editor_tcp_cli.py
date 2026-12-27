@@ -121,6 +121,8 @@ class EditorClientTests(unittest.TestCase):
             ("undo 3 scatter", "v2 undo 3 scatter"),
             ("rotate 3 55 0 -90 0", "v2 rotate 3 55 0.0 -90.0 0.0"),
             ("particle 3", "v2 particle 3"),
+            ("particle 3 stage camera -15 30 7", "v2 particle 3 stage camera -15 30 7"),
+            ("particle 3 stage pixels", "v2 particle 3 stage pixels"),
             ("particle 3 node 2", "v2 particle 3 node 2"),
             ("particle 3 param 4 height -50 12.5", "v2 particle 3 param 4 height -50 12.5"),
             ("resolution 3", "v2 resolution 3"),

@@ -73,6 +73,52 @@ int main() try {
     require(run({}).nodes == 2 && out.undo == 0 && out.redo == 0 &&
                 !lab.canvas.positions.contains(3),
             "independent history on load");
+    auto stage = [](Transport control, uint32_t id = 0) {
+        Command c{Op::Stage, id};
+        c.control = control;
+        return c;
+    };
+    invalid(stage(Transport::Step));
+    invalid(stage(Transport::Solo, 1));
+    run(stage(Transport::Solo, 2));
+    require(lab.showStage && lab.playback.solo == 2 && lab.isolatedRows().size() == 1 &&
+                lab.isolatedRows().front().life.z == 18,
+            "isolated emitter");
+    require(lab.advance(.5f) == 1.f / 30 && lab.playback.tick == 1, "stall clamp");
+    run(stage(Transport::Pause));
+    require(lab.advance(.1f) == 0 && lab.playback.tick == 1, "freeze stage");
+    run(stage(Transport::Step));
+    require(lab.advance(.1f) == 1.f / 60 && lab.advance(.1f) == 0 && lab.playback.tick == 2,
+            "step exactly once");
+    const auto revision = lab.revision;
+    run(stage(Transport::Restart));
+    require(lab.revision != revision && lab.playback.seconds == 0 && !lab.playback.playing,
+            "restart while paused");
+    auto camera = stage(Transport::Camera);
+    camera.value = {40, 91, 5};
+    invalid(camera);
+    camera.value = {40, -30, 10};
+    run(camera);
+    require(lab.playback.camera == camera.value && out.undo == 0, "non-authoring camera");
+    run(stage(Transport::Graph));
+    tour::Result samples;
+    samples.ok = true;
+    samples.emitters.resize(2);
+    samples.emitters.at(0).position = {12000, 500, 13000, .5f};
+    samples.emitters.at(1).position = {12002, 508, 12996, 2.f};
+    lab.update(samples);
+    const auto local = lab.isolatedRows();
+    require(local.size() == 2 && local[0].position == glm::vec4(-1, -4, 2, .5f) &&
+                local[1].position == glm::vec4(1, 4, -2, 2.f) && lab.rows[0].position.x == 12000,
+            "recenter stage, keep world rows");
+    run(stage(Transport::Solo, 2));
+    run({Op::Set, 2, 0, {}, Property::Mesh, {0}});
+    require(lab.playback.mode == PreviewMode::Off, "stop solo when emitter becomes mesh");
+    invalid(stage(Transport::Solo, 2));
+    run({Op::Undo});
+    run(stage(Transport::Solo, 2));
+    lab.load(tour::Graph::Default());
+    require(!lab.showStage && lab.playback.mode == PreviewMode::Off, "close old stage");
     std::cout << "Editor particle graph checks passed\n";
     return 0;
 } catch (const std::exception& e) {

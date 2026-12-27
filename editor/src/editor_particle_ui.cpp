@@ -36,6 +36,103 @@ void fitGraph(graphui::CanvasState& canvas, ImVec2 size) {
 }
 } // namespace
 
+using particles::Transport;
+void EditorApp::DrawParticleStage() {
+    auto& lab = m_particleLab;
+    auto& p = lab.playback;
+    ImGui::SetNextWindowSize({548, 440}, ImGuiCond_FirstUseEver);
+    m_panelWindows.prepare("Particle Preview");
+    if (!ImGui::Begin("Particle Preview",
+                      &lab.showStage,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::End();
+        return;
+    }
+    lab.focused |= ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    auto control = [&](Transport action, uint32_t id = 0, std::array<float, 3> camera = {}) {
+        Request c{Op::Stage, id};
+        c.control = action;
+        c.value = camera;
+        particles::Info result;
+        ParticleAction(c, result);
+    };
+    const bool solo = p.mode == particles::PreviewMode::Solo;
+    const auto text = solo ? "Emitter " + std::to_string(p.solo)
+                      : p.mode == particles::PreviewMode::Graph ? std::string("Live graph")
+                                                                : std::string("Choose source");
+    ImGui::SetNextItemWidth(154);
+    if (ImGui::BeginCombo("##audition", text.c_str())) {
+        if (ImGui::Selectable("Live graph", p.mode == particles::PreviewMode::Graph))
+            control(Transport::Graph);
+        for (auto& [id, node] : lab.graph.topology.nodes) {
+            if (node.type != tour::kEmitter ||
+                lab.graph.attrs.at(id).renderMode != tour::kBillboardRender)
+                continue;
+            const auto title = "Emitter " + std::to_string(id);
+            if (ImGui::Selectable(title.c_str(), p.solo == id))
+                control(Transport::Solo, id);
+        }
+        ImGui::EndCombo();
+    }
+    if (p.mode == particles::PreviewMode::Off) {
+        ImGui::TextWrapped(
+            "Choose a billboard emitter to preview at the origin or inspect live graph sources.");
+        ImGui::End();
+        return;
+    }
+    if (ImGui::GetContentRegionAvail().x > 375)
+        ImGui::SameLine();
+    if (ImGui::Button(p.playing ? "Pause" : "Play"))
+        control(p.playing ? Transport::Pause : Transport::Play);
+    ImGui::SameLine();
+    if (ImGui::Button("Step"))
+        control(Transport::Step);
+    ImGui::SameLine();
+    if (ImGui::Button("Restart"))
+        control(Transport::Restart);
+    ImGui::SameLine();
+    if (ImGui::Button("Home"))
+        control(Transport::Camera,
+                0,
+                p.mode == particles::PreviewMode::Solo ? particles::Playback{}.camera
+                                                       : std::array<float, 3>{0, 25, 16});
+    ImGui::TextDisabled(
+        "%.2f s     %.2f m     Right drag to orbit    Scroll to zoom", p.seconds, p.camera[2]);
+    if (p.mode == particles::PreviewMode::Graph && lab.rows.empty()) {
+        ImGui::TextWrapped("No live sprites. Use the lit world view with connected point sources. "
+                           "Mesh emitters use the world viewport.");
+        ImGui::End();
+        return;
+    }
+    if (p.mode == particles::PreviewMode::Graph && lab.meshes)
+        ImGui::TextDisabled("Billboards only. Mesh particles stay in the scene.");
+    auto room = ImGui::GetContentRegionAvail();
+    float width = std::min(room.x, room.y * 1.6f);
+    if (width > 32) {
+        if (ImTextureID image = PrepareParticleStage()) {
+            m_particleStageWanted = true;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (room.x - width) * .5f);
+            ImGui::Image(image, {width, width / 1.6f});
+            auto& io = ImGui::GetIO();
+            const auto corner = ImGui::GetItemRectMin();
+            ImGui::SetCursorScreenPos(corner);
+            ImGui::InvisibleButton(
+                "##orbitStage", {width, width / 1.6f}, ImGuiButtonFlags_MouseButtonRight);
+            auto cam = p.camera;
+            if (ImGui::IsItemActive()) {
+                cam[0] = std::remainder(cam[0] - io.MouseDelta.x * .35f, 360.f);
+                cam[1] = std::clamp(cam[1] + io.MouseDelta.y * .35f, -89.f, 89.f);
+            }
+            if (ImGui::IsItemHovered() && io.MouseWheel)
+                cam[2] = std::clamp(cam[2] * std::pow(1.15f, -io.MouseWheel), .25f, 100000.f);
+            if (cam != p.camera)
+                control(Transport::Camera, 0, cam);
+        } else
+            ImGui::TextWrapped("The GPU particle preview is unavailable.");
+    }
+    ImGui::End();
+}
+
 void EditorApp::DrawParticleSourcePanel() {
     auto& lab = m_particleLab;
     auto& canvas = lab.canvas;
@@ -108,7 +205,14 @@ void EditorApp::DrawParticleSourcePanel() {
     ImGui::SameLine();
     if (ImGui::Button("Fit"))
         lab.fit = true;
-    if (ImGui::GetContentRegionAvail().x > 440.f) {
+    if (ImGui::GetContentRegionAvail().x > 400.f)
+        ImGui::SameLine();
+    if (ImGui::Button("Preview graph")) {
+        Request c{Op::Stage};
+        c.control = Transport::Graph;
+        execute(c);
+    }
+    if (ImGui::GetContentRegionAvail().x > 660.f) {
         ImGui::SameLine();
         ImGui::TextDisabled("%zu nodes    %zu wires", topology.nodes.size(), topology.links.size());
     }
@@ -186,6 +290,11 @@ void EditorApp::DrawParticleSourcePanel() {
                 };
             ImGui::PushItemWidth(-96);
             if (k == Kind::Emitter) {
+                if (a.renderMode == tour::kBillboardRender && ImGui::Button("Solo emitter")) {
+                    Request c{Op::Stage, node};
+                    c.control = Transport::Solo;
+                    execute(c);
+                }
                 int mode = int(a.renderMode);
                 if (ImGui::Combo("Renderer", &mode, "Billboard\0Mesh\0"))
                     parameter(Property::Mesh, {mode ? float(a.meshId) : -1.f}, false);

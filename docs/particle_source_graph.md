@@ -66,6 +66,27 @@ These settings are editor-only. A game can supply its own `SourceProvider`
 and submit the evaluated rows to the renderer. The same authoring controls
 are available over [editor TCP](editor_tcp.md#particle-lab).
 
+### Isolated GPU preview
+
+Select a billboard emitter and click **Solo emitter** to audition it at
+the origin even with no source points. **Preview graph** takes the sprite
+rows from the lit viewport, recentres them around their bounds and keeps
+their relative positions. The graph mode needs live points. The solo mode
+also works while sculpting with MatCap or Unlit.
+
+**Particle Preview** can dock beside the island or move to its own window
+through **Window > Separate windows**. Right drag orbits, the wheel zooms,
+and **Home** restores the camera. Pause, step (1/60 s), play and restart
+control this preview only. Closing the preview parks it. Neither the camera
+nor the transport creates a graph edit.
+
+The isolated view runs the ordinary GPU emit, simulation and premultiplied
+sprite shaders against a neutral 512×320 target. It has a separate pool of
+8,192 particles. Restart retires the previous generation through the normal
+GPU free list. The fractional emission carry can shift the next birth by
+less than one spawn interval. Use the world viewport for scene depth, mesh
+particles, weather, lighting and final post-processing.
+
 ### Integration points
 
 - **Surface brush:** parented stroke points are resolved live by

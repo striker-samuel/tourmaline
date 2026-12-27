@@ -595,8 +595,20 @@ Request control(Text rest, Text token, bool& authorized) {
         };
         if (n == 2)
             c.op = Op::Status;
-        else if ((args[2] == "node" || args[2] == "link") &&
-                 (n == 3 || (n == 4 && number(args[3], c.id))))
+        else if (args[2] == "stage") {
+            c.op = Op::Stage;
+            if (n >= 4 && !choice(args[3], controls, c.control))
+                return {bad, {}};
+            if (c.control == Transport::Solo) {
+                if (n != 5 || !number(args[4], c.id) || !c.id || c.id > INT32_MAX)
+                    return {bad, {}};
+            } else if (c.control == Transport::Camera) {
+                if (!values(4, 3))
+                    return {bad, {}};
+            } else if (n > 4)
+                return {bad, {}};
+        } else if ((args[2] == "node" || args[2] == "link") &&
+                   (n == 3 || (n == 4 && number(args[3], c.id))))
             c.op = args[2] == "node" ? Op::Node : Op::Link;
         else if (n == 3 && (args[2] == "undo" || args[2] == "redo"))
             c.op = args[2] == "undo" ? Op::Undo : Op::Redo;
@@ -1081,6 +1093,14 @@ std::string format(const Result& r) {
         using namespace particles;
         const auto& c = info->request;
         const auto number = [](uint32_t x) { return std::to_string(x); };
+        if (c.op == Op::Stage) {
+            const auto& p = info->playback;
+            return prefix + " stage=" + std::string(particles::modes.at(size_t(p.mode))) +
+                   " solo=" + number(p.solo) + " playing=" + number(p.playing) +
+                   " tick=" + number(p.tick) + " time=" + decimal(p.seconds) +
+                   " camera=" + decimal(p.camera[0]) + "," + decimal(p.camera[1]) + "," +
+                   decimal(p.camera[2]) + " ready=" + number(info->stageReady) + "\n";
+        }
         if (c.op == Op::Link)
             return prefix + " link=" + number(c.id) + " from=" + number(info->from) +
                    " to=" + number(c.to) + " next=" + number(info->next) + "\n";

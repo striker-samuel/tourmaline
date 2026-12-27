@@ -863,6 +863,12 @@ ImTextureID EditorApp::WysiwygStageTexture() {
     if (m_wysiwygDetachedTex != 0 && m_wysiwygDetachedPhysical == view)
         return m_wysiwygDetachedTex;
     DropWysiwygStageTexture();
+    m_wysiwygDetachedTex = RegisterPreviewImage(view);
+    m_wysiwygDetachedPhysical = view;
+    return m_wysiwygDetachedTex;
+}
+
+ImTextureID EditorApp::RegisterPreviewImage(smvk::ImageViewHandle view) {
     const void* vkView = m_context->GetImageViewVkImageView(view);
     if (!vkView)
         return ImTextureID(0);
@@ -886,9 +892,7 @@ ImTextureID EditorApp::WysiwygStageTexture() {
                                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (set == VK_NULL_HANDLE)
         return ImTextureID(0);
-    m_wysiwygDetachedTex = ImTextureID(reinterpret_cast<ImU64>(set));
-    m_wysiwygDetachedPhysical = view;
-    return m_wysiwygDetachedTex;
+    return ImTextureID(reinterpret_cast<ImU64>(set));
 }
 
 void EditorApp::DropWysiwygStageTexture() {
@@ -908,29 +912,7 @@ ImTextureID EditorApp::LegacyStageTexture() {
     if (m_legacyStageTex != 0 && m_legacyStagePhysical == view)
         return m_legacyStageTex;
     DropLegacyStageTexture();
-    const void* vkView = m_context->GetImageViewVkImageView(view);
-    if (!vkView)
-        return ImTextureID(0);
-    if (m_cubeFaceSampler == UINT32_MAX) {
-        m_cubeFaceSampler = m_context->GetOrCreateSampler(
-            smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
-                                    .minFilter = smvk::Filter::Linear,
-                                    .mipmapMode = smvk::MipmapMode::Nearest,
-                                    .addressU = smvk::AddressMode::ClampToEdge,
-                                    .addressV = smvk::AddressMode::ClampToEdge,
-                                    .addressW = smvk::AddressMode::ClampToEdge,
-                                    .maxAnisotropy = 1.0f});
-    }
-    const void* vkSampler = m_context->GetVkSamplerOpaque(m_cubeFaceSampler);
-    if (!vkSampler)
-        return ImTextureID(0);
-    const VkDescriptorSet set =
-        ImGui_ImplVulkan_AddTexture(VkSampler(const_cast<void*>(vkSampler)),
-                                    VkImageView(const_cast<void*>(vkView)),
-                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    if (set == VK_NULL_HANDLE)
-        return ImTextureID(0);
-    m_legacyStageTex = ImTextureID(reinterpret_cast<ImU64>(set));
+    m_legacyStageTex = RegisterPreviewImage(view);
     m_legacyStagePhysical = view;
     return m_legacyStageTex;
 }
@@ -1104,6 +1086,8 @@ void EditorApp::DrawAssetWorkspace() {
     DrawPrefabWindow();
     if (m_showParticleSourcePanel)
         DrawParticleSourcePanel();
+    if (m_particleLab.showStage)
+        DrawParticleStage();
     if (m_placement.showGraph)
         DrawPlacementGraph();
     DrawVerbToast();
@@ -1111,6 +1095,7 @@ void EditorApp::DrawAssetWorkspace() {
 
 void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     m_particleLab.focused = false;
+    m_particleStageWanted = false;
     // Release can arrive outside the panel or after it was docked/hidden.
     if (m_particleLab.pendingSave && !ImGui::IsMouseDown(0))
         SaveParticleRecovery();
@@ -1558,6 +1543,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
         DrawPlacementGraph();
     if (m_showParticleSourcePanel)
         DrawParticleSourcePanel();
+    if (m_particleLab.showStage)
+        DrawParticleStage();
     // Frame-time histogram (View menu only): a SEPARATE bottom strip —
     // full-width horizontal bucket graph pinned to the bottom of the
     // screen, drawn last so it sits on top of the panels/docks. Zero cost
@@ -2326,7 +2313,7 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
-std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
+std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
     return {{{"viewport", "Viewport", m_showViewportPanel},
              {"map", "World Map", m_showWorldMapPanel, "C"},
              {"channels", "World Channels", m_showWorldChannels},
@@ -2340,6 +2327,7 @@ std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
              {"console", "Console", m_showConsolePanel},
              {"placement", "Placement Graph", m_placement.showGraph},
              {"particles", "Particle Lab", m_showParticleSourcePanel},
+             {"stage", "Particle Preview", m_particleLab.showStage},
              {"components", "Component Spreadsheet", m_showComponentTable},
              {"paths", "Path editor", m_showPathsPanel},
              {"references", "Reference editor", m_showReferencesPanel},

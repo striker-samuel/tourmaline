@@ -3,6 +3,7 @@
 // Engine CPU-reference scene renderer: the editor is a client, not the
 // owner of the tracer. The renderer consumes a fixed, detached snapshot.
 #include "editor_app.h"
+#include "editor_particle_stage.h"
 
 #include <Engine/App/world_page.h>
 #include <Engine/GI/bake.h>

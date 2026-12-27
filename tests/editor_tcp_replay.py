@@ -2060,6 +2060,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         expect(lab, nodes=2, links=1, undo=0)
         expect(lab + " node", node=1, type="painted", next=2)
         expect(lab + " link", link=1, to=2)
+        assert client.request(f"v2 {lab} stage solo 2") == "v2 error active_required"
         assert client.request(f"v2 {lab} add terrain 2") == "v2 error active_required"
         with client.work(scene):
             initial = expect(panel)["open"]
@@ -2082,6 +2083,70 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
             expect(lab + " redo", nodes=3, undo=1)
             preview("ready", 9)
             expect(lab + " add emitter 3", node=4, type="emitter")
+            stage = lab + " stage"
+            assert client.request(f"v2 {stage} solo 1") == "v2 error invalid_emitter"
+            expect(stage + " solo 4", stage="solo", solo=4)
+            if args.check_windows:
+                place("stage", True)
+            expect(stage + " pause", playing=0)
+            expect(stage + " restart", tick=0)
+            for _ in range(25):
+                state = expect(stage, tick=0, playing=0)
+                if state["ready"] == "1":
+                    break
+            else:
+                raise RuntimeError(f"No isolated particle target {state}")
+
+            captured = 0
+
+            def stage_image():
+                nonlocal captured
+                info = expect(stage + " pixels", size="512x320", profile="particles")
+                if args.check_pixels:
+                    from PIL import Image
+                    with Image.open(args.check_pixels / f"particle-{captured}.png") as image:
+                        assert image.size == (512, 320)
+                        extrema = image.convert("RGB").getextrema()
+                        for i, key in enumerate(("min", "max")):
+                            assert ",".join(str(pair[i]) for pair in extrema) == info[key]
+                    captured += 1
+                return info
+            empty = stage_image()
+            assert empty["min"] == empty["max"], empty
+            expect(stage + " step")
+            expect(stage, tick=1, playing=0)
+            expect(stage + " play", playing=1)
+            for _ in range(150):
+                if float(expect(stage)["time"]) >= 0.75:
+                    break
+            still = expect(stage + " pause", playing=0)
+            expect(stage, tick=still["tick"])
+            frozen = stage_image()
+            print("Isolated emitter", still, frozen, flush=True)
+            assert frozen["min"] != frozen["max"], frozen
+            repeated = stage_image()
+            assert (frozen["fnv"], frozen["frame"]) == (repeated["fnv"], repeated["frame"])
+            expect(stage + " camera 35 17 4", camera="35,17,4")
+            turned = stage_image()
+            assert turned["fnv"] != frozen["fnv"], turned
+            expect(stage + " camera 0 12 5")
+            assert stage_image()["fnv"] == frozen["fnv"]
+            expect(stage + " restart", tick=0, playing=0)
+            assert stage_image()["fnv"] == empty["fnv"]
+            expect(stage + " graph", stage="graph")
+            expect(stage + " play")
+            for _ in range(150):
+                if float(expect(stage)["time"]) >= 0.75:
+                    break
+            expect(stage + " pause")
+            group = stage_image()
+            print("Isolated terrain", group, flush=True)
+            assert group["min"] != group["max"] and group["fnv"] != frozen["fnv"]
+            if args.check_windows:
+                place("stage", False)
+            expect(stage + " off", stage="off")
+            assert client.request("v2 " + stage + " pixels") == "v2 error stage_unavailable"
+            expect(lab, undo=2)
             expect(lab + " param 4 rate", value=18)
             expect(lab + " param 4 rate 45", value=45, changed=1)
             expect(lab + " undo", undo=2)

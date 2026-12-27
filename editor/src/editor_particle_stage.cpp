@@ -1,0 +1,276 @@
+// Copyright (c) 2026 Samuel Martin
+// SPDX-License-Identifier: MIT
+
+#include "editor_particle_stage.h"
+#include "editor_app.h"
+#include "editor_tcp_pixels.h"
+#include <Engine/Renderer/vertex_layouts.h>
+#include <Engine/Rendergraph/renderer.h>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <glm/gtc/matrix_transform.hpp>
+#include <imgui_impl_vulkan.h>
+#include <stb_image_write.h>
+
+namespace editor {
+namespace {
+using particles::Stage;
+struct Dispatch {
+    smvk::ShaderProgram* shader;
+    smvk::ParticlesEmitPush emit{};
+    smvk::ParticlesSimPush sim{};
+};
+struct Raster {
+    smvk::ShaderProgram* shader;
+    smvk::ParticlesDrawPush push{};
+};
+void recordEmit(smvk::CommandBuffer& cmd, const smvk::FrameContext& fc, const smvk::PassData& pd) {
+    auto& d = fc.rg->FrameData().Get<Dispatch>(pd.frameSlot);
+    cmd.BindComputePipeline(*d.shader);
+    cmd.PushConstants(0, sizeof(d.emit), &d.emit, smvk::ShaderStage::All);
+    cmd.Dispatch(d.emit.emitterCount, 1, 1);
+}
+void recordSimulation(smvk::CommandBuffer& cmd,
+                      const smvk::FrameContext& fc,
+                      const smvk::PassData& pd) {
+    auto& d = fc.rg->FrameData().Get<Dispatch>(pd.frameSlot);
+    cmd.BindComputePipeline(*d.shader);
+    cmd.PushConstants(0, sizeof(d.sim), &d.sim, smvk::ShaderStage::All);
+    cmd.Dispatch(smvk::Particles::SimGroupsFor(d.sim.maxParticles, 64), 1, 1);
+}
+void recordSprites(smvk::CommandBuffer& cmd,
+                   const smvk::FrameContext& fc,
+                   const smvk::PassData& pd) {
+    auto& d = fc.rg->FrameData().Get<Raster>(pd.frameSlot);
+    cmd.BindRenderPipeline(*d.shader,
+                           tour::Empty,
+                           smvk::DepthSettings::Disabled(),
+                           smvk::StencilSettings::DefaultDisabled(),
+                           smvk::BlendSettings::Mixed(),
+                           smvk::MSAASettings::Count1(),
+                           smvk::RasterSettings{.cullMode = smvk::CullMode::None});
+    cmd.PushConstants(0, sizeof(d.push), &d.push, smvk::ShaderStage::All);
+    cmd.Draw(6, d.push.maxParticles, 0, 0);
+}
+} // namespace
+ImTextureID EditorApp::PrepareParticleStage() {
+    if (!m_context || !m_rendergraph || !m_swapchain || !m_imgui)
+        return 0;
+    if (m_particleStage)
+        return m_particleStage->texture;
+    m_particleStage = std::make_unique<Stage>();
+    auto& gpu = *m_particleStage;
+    auto& ctx = *m_context;
+    auto& rg = *m_rendergraph;
+    const auto flights = m_swapchain->framesInFlight();
+    smvk::ParticlesDesc desc;
+    desc.maxParticles = Stage::capacity;
+    desc.name = "particle lab";
+    if (!gpu.pool.Ensure(ctx, rg, flights, desc))
+        return 0;
+    gpu.uniforms = ctx.CreateBuffer(
+        sizeof(tour::FrameUniforms) * flights, smvk::BufferType_Uniform, "lab camera");
+    if (gpu.uniforms.empty())
+        return 0;
+    gpu.uniformLogical = rg.AddExternalBuffer(gpu.uniforms, "lab camera");
+    smvk::ImageCreateInfo ci{};
+    ci.extent = {Stage::extent.width, Stage::extent.height, 1};
+    ci.format = smvk::Format::RGBA8_SRGB;
+    ci.usage = smvk::ImageUsage::ColorAttachment | smvk::ImageUsage::TransferSrc |
+               smvk::ImageUsage::Sampled;
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.name = "particle lab";
+    gpu.image = ctx.CreateImage(ci, nullptr);
+    if (gpu.image.empty())
+        return 0;
+    smvk::ImageViewCreateInfo vci{};
+    vci.viewType = smvk::ImageViewType::View2D;
+    vci.format = smvk::Format::Undefined;
+    vci.subresourceRange = {smvk::ImageAspect::Color, 0, 1, 0, 1};
+    vci.name = "particle lab";
+    gpu.view = ctx.CreateImageView(gpu.image, vci);
+    if (gpu.view.empty())
+        return 0;
+    gpu.logical = rg.AddExternalImageView(gpu.view, ci.format, "particle lab");
+    if (gpu.logical.empty() || gpu.uniformLogical.empty())
+        return 0;
+    gpu.texture = RegisterPreviewImage(gpu.view);
+    return gpu.texture;
+}
+
+void EditorApp::DropParticleStage() {
+    if (!m_particleStage)
+        return;
+    auto& gpu = *m_particleStage;
+    if (gpu.texture)
+        ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(ImU64(gpu.texture)));
+    if (!gpu.logical.empty())
+        m_rendergraph->FreeImageView(gpu.logical);
+    if (!gpu.uniformLogical.empty())
+        m_rendergraph->FreeBuffer(gpu.uniformLogical);
+    gpu.pool.Destroy(*m_rendergraph);
+    gpu.pool.DestroyShaders();
+    m_particleStage.reset();
+}
+
+void EditorApp::RecordParticleStage(uint32_t flight) {
+    auto& lab = m_particleLab;
+    auto& state = lab.playback;
+    if (!m_particleStage || !m_particleStage->texture || state.mode == particles::PreviewMode::Off)
+        return;
+    auto& gpu = *m_particleStage;
+    auto& pool = gpu.pool;
+    auto& ctx = *m_context;
+    auto& rg = *m_rendergraph;
+    auto rows = lab.isolatedRows();
+    // Invalidate only the lab's own slots. The normal simulation shader
+    // returns old generations to the free list, even while paused.
+    bool reset = gpu.revision != lab.revision || gpu.rowCount != rows.size();
+    if (reset) {
+        gpu.generation = gpu.generation % 0xffffffu + 1;
+        gpu.revision = lab.revision;
+        gpu.rowCount = uint32_t(rows.size());
+    }
+    for (auto& row : rows)
+        row.tail.x = float(gpu.generation);
+    gpu.shown = m_frameCounter;
+    // Keep a frozen image sampleable without uploading uniforms or
+    // drawing the entire pool on every editor frame.
+    if (!reset && !state.playing && !state.step && gpu.camera == state.camera &&
+        rows.size() == gpu.lastRows.size() &&
+        (rows.empty() ||
+         !std::memcmp(rows.data(), gpu.lastRows.data(), rows.size() * sizeof(rows[0]))))
+        return;
+    gpu.camera = state.camera;
+    gpu.lastRows = rows;
+    const auto count = pool.UpdateEmitters(ctx, flight, rows.data(), gpu.rowCount);
+    float dt = count ? lab.advance(ImGui::GetIO().DeltaTime) : 0.f;
+    const uint64_t emitters = pool.EmittersAddress(ctx, flight);
+    if (dt > 0) {
+        auto& pass = pool.AddEmitPass(rg, "LabEmit");
+        auto& d = rg.PassFrameData<Dispatch>(pass);
+        d = {};
+        d.shader = &pool.emitProgram;
+        d.emit.emitters = emitters;
+        d.emit.emitterState = pool.EmitterStateAddress(ctx);
+        d.emit.particles = pool.ParticlesAddress(ctx);
+        d.emit.freeList = pool.FreeListAddress(ctx);
+        d.emit.emitterCount = count;
+        d.emit.maxParticles = Stage::capacity;
+        d.emit.dt = dt;
+        d.emit.frameSeed = state.tick;
+        d.emit.time = state.seconds;
+        pass.SetRecordFn(&recordEmit);
+    }
+    if (dt > 0 || reset) {
+        auto& pass = pool.AddSimPass(rg, "LabSim");
+        auto& d = rg.PassFrameData<Dispatch>(pass);
+        d = {};
+        d.shader = &pool.simProgram;
+        d.sim.particles = pool.ParticlesAddress(ctx);
+        d.sim.freeList = pool.FreeListAddress(ctx);
+        d.sim.emitters = emitters;
+        d.sim.dt = dt;
+        d.sim.maxParticles = Stage::capacity;
+        pass.SetRecordFn(&recordSimulation);
+    }
+    const auto [yaw, pitch, radius] = state.camera;
+    const float a = glm::radians(yaw), b = glm::radians(pitch);
+    const glm::vec3 eye =
+        radius * glm::vec3(std::cos(b) * std::sin(a), std::sin(b), std::cos(a) * std::cos(b));
+    tour::FrameUniforms frame{};
+    frame.view = glm::lookAtRH(eye, glm::vec3(0), glm::vec3(0, 1, 0));
+    frame.proj = tour::MakeReversedZProjRH(
+        glm::radians(44.f), float(Stage::extent.width) / Stage::extent.height, .02f, 200000.f);
+    frame.proj[1][1] *= -1.f;
+    frame.viewProj = frame.proj * frame.view;
+    frame.invView = glm::inverse(frame.view);
+    frame.cameraPos = eye;
+    frame.exposure = 1.f;
+    frame.time = state.seconds;
+    const size_t offset = size_t(flight) * sizeof(frame);
+    const auto stages = smvk::PipelineStageBit_Vertex | smvk::PipelineStageBit_Fragment;
+    ctx.UploadDataToBuffer(
+        gpu.uniforms, &frame, sizeof(frame), stages, smvk::AccessFlags::ShaderRead, 0, offset);
+
+    // All graph sprite sinks compile to premultiplied dust. Use the same
+    // shader and blend as the world, without a scene depth attachment.
+    auto& draw = rg.AddPass("LabSprites");
+    draw.SetExtent(Stage::extent)
+        .SetColor({gpu.logical},
+                  smvk::AttachmentLoadOp::Clear,
+                  smvk::AttachmentStoreOp::Store,
+                  smvk::ClearColor(.029f, .036f, .05f, 1));
+    smvk::BufferSyncRequest read{};
+    read.barrierMasks.stageMask = stages;
+    read.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+    draw.AddBufferHint(pool.particlesLogical, read);
+    draw.AddBufferHint(pool.emittersLogical, read);
+    draw.AddBufferHint(gpu.uniformLogical, read);
+    auto& d = rg.PassFrameData<Raster>(draw);
+    d = {};
+    d.shader = &pool.drawProgram;
+    d.push.frameUniforms = ctx.GetBufferDeviceAddress(gpu.uniforms) + offset;
+    d.push.particles = pool.ParticlesAddress(ctx);
+    d.push.emitters = emitters;
+    d.push.maxParticles = Stage::capacity;
+    d.push.renderMode = 1;
+    draw.SetRecordFn(&recordSprites);
+    smvk::ImageSyncRequest sample{};
+    sample.layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
+    sample.barrierMasks.stageMask = smvk::PipelineStageBit_Fragment;
+    sample.barrierMasks.accessMask = smvk::AccessFlags::ShaderRead;
+    rg.AddComputePass("LabPreviewRelease")
+        .AddImageHint(gpu.logical, sample)
+        .SetRecordFn(&smvk::RecordNoop);
+    gpu.frame = m_frameCounter;
+}
+
+tcp::Result EditorApp::TcpParticleStage(const particles::Command& request) {
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& lab = m_particleLab;
+    auto& info = result.data.emplace<particles::Info>();
+    if (auto* error = ParticleAction(request, info))
+        return {error};
+    info.stageReady = m_particleStageWanted && m_particleStage && m_particleStage->texture &&
+                      m_particleStage->revision == lab.revision &&
+                      m_particleStage->shown + 1 == m_frameCounter;
+    if (request.control != particles::Transport::Pixels)
+        return result;
+    if (!info.stageReady)
+        return {"stage_unavailable"};
+    auto& px = result.data.emplace<tcp::PixelInfo>();
+    px.width = Stage::extent.width;
+    px.height = Stage::extent.height;
+    px.view = tcp::View::Unlit;
+    px.profile = "particles";
+    px.frame = m_particleStage->frame;
+    const smvk::ImageRegion3D area{0, 0, {0, 0, 0}, {px.width, px.height, 1}};
+    std::vector<uint8_t> pixels(size_t(px.width) * px.height * 4);
+    if (!m_context->DownloadImageRegion(
+            m_particleStage->image, smvk::ImageLayout::ShaderReadOnlyOptimal, area, pixels) ||
+        !tcp::summarizePixels(px, pixels, false))
+        return {"readback_failed"};
+
+    // Only the disposable automated replay may write images. Use its
+    // startup directory, never paths from the wire or a live project.
+    if (m_discardOnExit && m_replay.tcpFollowup && m_replay.passed) {
+        static const char* directory = std::getenv("TOURMALINE_EDITOR_BRUSH_CAPTURE");
+        static unsigned captures = 0;
+        if (directory && *directory && captures < 8) {
+            const auto path = std::filesystem::path(directory) /
+                              ("particle-" + std::to_string(captures++) + ".png");
+            std::error_code ec;
+            for (size_t i = 3; i < pixels.size(); i += 4)
+                pixels[i] = 255;
+            if (std::filesystem::exists(path, ec) || ec ||
+                !stbi_write_png(
+                    path.string().c_str(), px.width, px.height, 4, pixels.data(), 4 * px.width))
+                return {"capture_failed"};
+        }
+    }
+    return result;
+}
+} // namespace editor

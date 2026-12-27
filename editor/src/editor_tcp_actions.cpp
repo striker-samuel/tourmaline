@@ -287,6 +287,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     if (a.verb == Verb::Particle) {
         if (a.particle.writes() && a.mode != tcp::WorkMode::Active)
             return {"active_required"};
+        if (a.particle.op == particles::Op::Stage)
+            return TcpParticleStage(a.particle);
         tcp::Result result;
         result.scene = m_tcpScene;
         if (auto error = ParticleAction(a.particle, result.data.emplace<particles::Info>()))

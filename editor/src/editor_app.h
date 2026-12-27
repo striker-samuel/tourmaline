@@ -960,7 +960,7 @@ class EditorApp : public tour::App {
         bool& open;
         const char* shortcut = nullptr;
     };
-    std::array<PanelBinding, 23> WorkspacePanels();
+    std::array<PanelBinding, 24> WorkspacePanels();
     ui::PanelWindows m_panelWindows;
     void SetPanelSeparate(const PanelBinding& panel, bool separate);
     ImGuiID m_stagePlatformId{};
@@ -2507,6 +2507,14 @@ class EditorApp : public tour::App {
     // Typed particle sources, filters and emitter sink. The model is shared
     // with runtime consumers; source-point resolution remains editor-owned.
     particles::Lab m_particleLab;
+    std::unique_ptr<particles::Stage> m_particleStage;
+    bool m_particleStageWanted{};
+    ImTextureID RegisterPreviewImage(smvk::ImageViewHandle view);
+    ImTextureID PrepareParticleStage();
+    void DrawParticleStage();
+    void RecordParticleStage(uint32_t flight);
+    void DropParticleStage();
+    tcp::Result TcpParticleStage(const particles::Command&);
     const char* ParticleAction(const particles::Command& request,
                                particles::Info& reply,
                                bool continuation = false,

@@ -198,7 +198,7 @@ change or inspect these windows.
 
 The keys are `viewport`, `map`, `channels`, `outliner`, `assets`, `inspector`,
 `tools`, `material`, `reference`, `overrides` and `console`. Additional tool
-keys include `placement`, `particles`, `components`, `paths`, `references`,
+keys include `placement`, `particles`, `stage`, `components`, `paths`, `references`,
 `materials`, `probes`, `intersection`, `cook`, `export`, `import` and `options`.
 Normalized scene coordinates stay relative to the rendered viewport in
 either window.
@@ -252,8 +252,18 @@ particle {scene} param 4 color 1 0.6 0.25
 particle {scene}
 ```
 
+Use `particle S stage` to query playback, camera, selected solo emitter,
+simulation tick and target readiness. Inside an active block append one of
+`solo ID`, `graph`, `play`, `pause`, `step`, `restart`, `camera YAW PITCH DISTANCE`
+(degrees and metres), or `off`. Use `panel S stage detach` to separate
+the preview window. With the window visible, `particle S stage pixels`
+synchronously summarizes the last rendered 512×320 image. The reply
+includes RGB statistics and an FNV hash for repeatable pause checks.
+A hidden or stale target returns `stage_unavailable`. Stage commands never
+change graph history or playback in the main view.
+
 The optional Highlands replay flag `--check-particles` exercises editing,
-undo, rejected wires, filtering and row limits in a live renderer.
+undo, rejected wires, filtering, row limits and isolated preview pixels.
 Combine with `--check-windows` for a detached lab.
 
 ## Requests

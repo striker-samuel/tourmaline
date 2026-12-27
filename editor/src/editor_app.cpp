@@ -14,6 +14,7 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
+#include "editor_particle_stage.h"
 #include <Engine/App/input_sdl3.h>
 #include <Engine/Asset/content_registry.h>
 #include <Engine/Memory/alloc_config.h>
@@ -515,6 +516,7 @@ void EditorApp::Shutdown() {
     StopWysiwyg();
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
+    DropParticleStage();
     DropLegacyStageTexture();
     if (!m_legacyStageLogical.empty()) {
         m_rendergraph->FreeImageView(m_legacyStageLogical);

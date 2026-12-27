@@ -448,6 +448,13 @@ void protocol() {
     assert(action("v2 layout 1 helpers-all").action->layout == Layout::HelpersAll);
     assert(!action("v2 layout 1 helpers").action);
     assert(!action("v2 layout 1 toggle").action && !action("v2 layout 1 quad focus").action);
+    assert(!action("v2 particle 1 stage pixels").action->particle.writes());
+    assert(action("v2 particle 1 stage solo 2").action->particle.writes());
+    assert(action("v2 particle 1 stage camera -12 23 8").action->particle.value[2] == 8);
+    assert(!action("v2 particle 1 stage camera 2 3").action);
+    assert(!action("v2 particle 1 stage solo").action);
+    assert(!action("v2 particle 1 stage graph 1").action);
+    assert(!action("v2 particle 1 stage pause 1").action);
     const auto particle = action("v2 particle 1 param 2 color .2 .3 .4").action;
     assert(particle && particle->verb == Verb::Particle && particle->particle.writes() &&
            particle->particle.value[2] == .4f);

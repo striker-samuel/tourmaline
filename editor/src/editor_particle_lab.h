@@ -7,6 +7,7 @@
 #include <deque>
 
 namespace editor::particles {
+struct Stage;
 
 inline constexpr const char* anchor = "particle.source.anchor";
 Kind kindOf(const std::string& type);
@@ -19,6 +20,15 @@ struct Lab {
     bool focused{}, fit = true, pendingSave{};
     std::string notice, diagnostic;
     Info::Preview preview{};
+    Playback playback;
+    bool showStage{};
+    uint64_t revision{};
+    std::vector<smvk::ParticleEmitterGpu> rows;
+    // The isolated renderer can use a copy of the live rows or audition
+    // a single billboard at the origin, independent of world lighting.
+    std::vector<smvk::ParticleEmitterGpu> isolatedRows() const;
+    float advance(float delta);
+    const char* transport(const Command& request);
     uint32_t billboards{}, meshes{};
     Lab() {
         load(tour::Graph::Default());

@@ -2231,6 +2231,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             brush_trace::Span uiTime(&brush_trace::Sample::ui);
             m_imgui->NewFrame(extent);
             DrawUI(extent);
+            if (m_particleStageWanted)
+                RecordParticleStage(fb.frameIndex);
             m_imgui->AddPass(*m_rendergraph,
                              m_swapViews[fb.imageIndex],
                              extent,
@@ -2720,6 +2722,8 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             brush_trace::Span uiTime(&brush_trace::Sample::ui);
             m_imgui->NewFrame(extent);
             DrawUI(extent);
+            if (m_particleStageWanted)
+                RecordParticleStage(fb.frameIndex);
             if (m_cookieRequest)
                 RecordFixtureCookie();
             // The docked live viewport now draws the inline target as a

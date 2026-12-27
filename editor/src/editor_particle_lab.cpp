@@ -155,8 +155,10 @@ void Lab::load(tour::Graph model, Positions positions) {
     diagnostic.clear();
     fit = true;
     pendingSave = false;
-    preview = {};
-    billboards = meshes = 0;
+    playback = {};
+    showStage = false;
+    ++revision;
+    clearPreview();
     for (const auto& [id, node] : graph.topology.nodes) {
         if (!selected())
             select(id);
@@ -203,12 +205,118 @@ void Lab::checkpoint() {
     past.push_back(snapshot());
     future.clear();
 }
+const char* Lab::transport(const Command& c) {
+    auto& p = playback;
+    auto restart = [&] {
+        p.seconds = 0;
+        p.step = false;
+        p.tick = 0;
+        ++revision;
+    };
+    switch (c.control) {
+    case Transport::Pixels:
+    case Transport::Status:
+        break;
+    case Transport::Off:
+        showStage = false;
+        p = {};
+        restart();
+        break;
+    case Transport::Solo: {
+        auto it = graph.topology.nodes.find(c.id);
+        if (it == graph.topology.nodes.end() || it->second.type != tour::kEmitter)
+            return "invalid_emitter";
+        if (graph.attrs.at(c.id).renderMode != tour::kBillboardRender)
+            return "mesh_requires_scene";
+        showStage = true;
+        if (p.mode != PreviewMode::Solo || p.solo != c.id) {
+            p.mode = PreviewMode::Solo;
+            p.solo = c.id;
+            p.camera = Playback{}.camera;
+            restart();
+        }
+        break;
+    }
+    case Transport::Graph:
+        showStage = true;
+        if (p.mode != PreviewMode::Graph) {
+            p.mode = PreviewMode::Graph;
+            p.solo = 0;
+            p.camera = {0, 25, 16};
+            restart();
+        }
+        break;
+    default:
+        if (p.mode == PreviewMode::Off)
+            return "stage_off";
+        if (c.control == Transport::Restart)
+            restart();
+        if (c.control == Transport::Camera) {
+            const auto [yaw, pitch, distance] = c.value;
+            if (!(std::abs(yaw) <= 360 && std::abs(pitch) <= 89 && distance >= .25f &&
+                  distance <= 100000.f))
+                return "out_of_range";
+            p.camera = c.value;
+        }
+        if (c.control == Transport::Play || c.control == Transport::Pause ||
+            c.control == Transport::Step) {
+            p.playing = c.control == Transport::Play;
+            p.step = c.control == Transport::Step;
+        }
+        break;
+    }
+    return nullptr;
+}
+
+float Lab::advance(float delta) {
+    if (playback.mode == PreviewMode::Off)
+        return 0;
+    float dt = playback.step      ? 1.f / 60.f
+               : playback.playing ? std::clamp(delta, 0.f, 1.f / 30.f)
+                                  : 0.f;
+    playback.step = false;
+    if (dt > 0) {
+        playback.seconds += dt;
+        ++playback.tick;
+    }
+    return dt;
+}
+
+std::vector<smvk::ParticleEmitterGpu> Lab::isolatedRows() const {
+    if (playback.mode == PreviewMode::Solo) {
+        auto single = tour::Graph::Default();
+        single.attrs.at(2) = graph.attrs.at(playback.solo);
+        auto result = tour::Evaluate(
+            single,
+            [](auto&, int, std::vector<tour::Point>& points, std::string&) {
+                points.emplace_back();
+                return true;
+            },
+            1);
+        return std::move(result.emitters);
+    }
+    if (playback.mode != PreviewMode::Graph || rows.empty())
+        return {};
+    glm::vec3 lo(rows.front().position), hi(lo);
+    for (auto& row : rows) {
+        lo = glm::min(lo, glm::vec3(row.position));
+        hi = glm::max(hi, glm::vec3(row.position));
+    }
+    auto local = rows;
+    for (auto& row : local)
+        row.position -= glm::vec4((lo + hi) * .5f, 0);
+    return local;
+}
 void Lab::clearPreview() {
+    rows.clear();
     preview = {};
     diagnostic.clear();
     billboards = meshes = 0;
 }
 void Lab::update(const tour::Result& result) {
+    rows.clear();
+    if (result.ok && playback.mode == PreviewMode::Graph)
+        rows = result.emitters;
     diagnostic = result.ok ? result.warning : result.error;
     billboards = result.ok ? uint32_t(result.emitters.size()) : 0;
     meshes = result.ok ? uint32_t(result.meshEmitters.size()) : 0;
@@ -230,6 +338,11 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
         out.changed = true;
     };
     switch (c.op) {
+    case Op::Stage:
+        if (auto* error = transport(c))
+            return error;
+        out.playback = playback;
+        return nullptr;
     case Op::Status:
         break;
     case Op::Undo:
@@ -365,8 +478,16 @@ const char* Lab::apply(const Command& c, Info& out, bool continuation) {
         break;
     }
     }
-    if (out.changed && c.op != Op::Move)
+    if (out.changed && c.op != Op::Move) {
         clearPreview();
+        // A topology change can assign a row to a different source.
+        if (c.op != Op::Set || c.property == Property::Mesh)
+            ++revision;
+        if (playback.mode == PreviewMode::Solo &&
+            (!nodes.contains(playback.solo) || nodes.at(playback.solo).type != tour::kEmitter ||
+             graph.attrs.at(playback.solo).renderMode != tour::kBillboardRender))
+            playback = {};
+    }
     if (c.op != Op::Link && nodes.contains(r.id)) {
         r.kind = kindOf(nodes.at(r.id).type);
         auto p = canvas.positions.at(r.id);

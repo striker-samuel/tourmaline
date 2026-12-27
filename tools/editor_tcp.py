@@ -330,7 +330,8 @@ def main():
         elif name == "particle":
             cmd.add_argument("operation", nargs="*", help=(
                 "node [ID] | link [ID] | param ID PROPERTY [VALUES...] | select ID | add KIND [PEER] | "
-                "insert LINK | move ID X Y | connect FROM TO | disconnect LINK | remove ID | undo | redo. "
+                "insert LINK | move ID X Y | connect FROM TO | disconnect LINK | remove ID | undo | redo | "
+                "stage [solo ID|graph|off|pause|play|step|restart|camera YAW PITCH DISTANCE|pixels]. "
                 "Edit the graph using an active block."))
         elif name == "resolution":
             cmd.add_argument("operation", nargs="*", help=(
