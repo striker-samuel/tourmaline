@@ -268,6 +268,7 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
     const glm::vec2 xz(hit.x, hit.z);
     const float spacing = std::max(BrushRadius(radiusScale) * m_scatterBrushSpacing, 0.1f);
     if (m_scatterPaintLast.x < -1e8f) {
+        m_brushDirection = {};
         if (PaintScatterAt(hit, strengthScale, radiusScale, eraser))
             m_scatterPaintLast = xz;
         return;
@@ -280,6 +281,7 @@ void EditorApp::StampScatterHit(const glm::vec3& hit,
         const glm::vec3 stamp = glm::mix(previous, hit, t);
         if (!PaintScatterAt(stamp, strengthScale, radiusScale, eraser))
             break;
+        m_brushDirection = glm::vec2(stamp.x, stamp.z) - m_scatterPaintLast;
         m_scatterPaintLast = glm::vec2(stamp.x, stamp.z);
     }
 }

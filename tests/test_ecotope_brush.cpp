@@ -1105,6 +1105,15 @@ void test(const fs::path& dir) {
     std::vector<uint32_t> changed;
     auto publish = [&]() { return d.publish(masks, profile, revisions, changed); };
     d.stroke({0, 0}, b);
+    d.stroke({0, 1}, b);
+    d.stroke({0, 1}, b);
+    check(d.strokeDirection() == glm::vec2(0, 1), "stationary pointer retains the tip heading");
+    d.breakSegment();
+    check(d.strokeDirection() == glm::vec2(0), "reset tip heading at interrupted strokes");
+    d.stroke({0, 0}, b);
+    check(d.strokeDirection() == glm::vec2(0), "first dab starts without prior heading");
+    d.cancel();
+    d.stroke({0, 0}, b);
     check(publish() == 4 && changed.size() == 4 && d.drawing(), "preview across tile seams");
     const auto first = masks;
     d.breakSegment();

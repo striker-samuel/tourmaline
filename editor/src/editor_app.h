@@ -1418,6 +1418,7 @@ class EditorApp : public tour::App {
     float m_scatterBrushRadius = 10.0f;
     float m_scatterBrushStrength = 0.8f;
     float m_scatterBrushSpacing = 0.25f;
+    glm::vec2 m_brushDirection{}; // last emitted sculpt or scatter segment, for the tip guide
     glm::vec2 m_scatterPaintLast{-1e9f, -1e9f};
     bool PaintScatterAt(const glm::vec3& hit,
                         float strengthScale = 1.0f,

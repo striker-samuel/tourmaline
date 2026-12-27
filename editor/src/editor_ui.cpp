@@ -694,6 +694,12 @@ void EditorApp::DrawWorldMapPanel() {
     }
     if (canvas.hovered && paint && ground && validDomain) {
         const auto at = wm::pixel(canvas.mouse);
+        const auto last =
+            m_mapPainting ? (scatter ? m_scatterPaintLast : m_paintLast) : glm::vec2(-1e9f);
+        const auto guide =
+            brush::CursorTip(scatter ? m_scatterTip : m_terrainTip, cursor, last, m_brushDirection);
+        MapTipOutline(
+            canvas, guide, radius, !scatter && m_paintOp == 4, scatter ? wm::mint : wm::gold);
         if (field && !scatter && m_showSculptSamples) {
             brush::DrawSamples(
                 *draw,
@@ -704,8 +710,8 @@ void EditorApp::DrawWorldMapPanel() {
                  m_paintOp,
                  penOnMap && pen.eraser,
                  m_landscape.flatten,
-                 m_terrainTip},
-                m_mapPainting ? m_paintLast : glm::vec2(-1e9f),
+                 guide},
+                last,
                 [&](glm::vec3 p) -> std::optional<ImVec2> { return canvas.project(wm::xz(p)); });
         }
         draw->AddCircle(at, radius * m_map.view.scale, wm::ink, 64, 3.f);

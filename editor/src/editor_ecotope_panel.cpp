@@ -1130,6 +1130,12 @@ bool Panel::draw(glm::vec3& target,
         if (map.tool == wm::Tool::Sculpt) {
             const auto applied = tip({pressure});
             const float radius = applied.radius * map.view.scale;
+            if (!sampling)
+                MapTipOutline(canvas,
+                              applied.tip.oriented(d.strokeDirection().x, d.strokeDirection().y),
+                              applied.radius,
+                              false,
+                              wm::mint);
             const ImVec2 cursor = wm::pixel(canvas.mouse);
             canvas.dl->AddCircle(cursor, radius, wm::ink, 64, 3);
             canvas.dl->AddCircle(cursor, radius, wm::paper, 64, 1.5f);

@@ -6,6 +6,7 @@
 // ImGui over the rendered viewports.
 
 #include "editor_app.h"
+#include "editor_brush_outline.h"
 #include "editor_sculpt_preview.h"
 
 #include <algorithm>
@@ -725,26 +726,51 @@ void EditorApp::DrawViewportChrome() {
                                     : scatter ? IM_COL32(96, 235, 168, 235)
                                               : IM_COL32(255, 190, 80, 235);
                 constexpr int segments = 96;
-                const auto edge = [&](int k) {
-                    const float a = float(k) * (6.283185307f / segments);
-                    auto p = center + glm::vec3(std::cos(a) * radius, 0, std::sin(a) * radius);
+                const auto surface = [&](glm::vec2 offset) {
+                    auto p = center + glm::vec3(offset.x * radius, 0, offset.y * radius);
                     if (sceneField)
                         p.y = smvk::terrain::SampleHeight(m_world->terrainSource.hfield, p.x, p.z);
                     else if (field && field->width > 1)
                         p.y = field->sampleHeight(p.x, p.z);
                     return p;
                 };
-                auto first = edge(0), p = first;
-                for (int k = 1; k <= segments; ++k) {
-                    const auto q = k == segments ? first : edge(k);
+                const auto edge = [&](int k) {
+                    const float a = float(k) * (6.283185307f / segments);
+                    return surface({std::cos(a), std::sin(a)});
+                };
+                const auto line = [&](glm::vec3 p, glm::vec3 q, float width) {
                     glm::vec4 clipP, clipQ;
                     if (ClipSegmentToCamera(brushVp.viewProj, p, q, clipP, clipQ)) {
                         const auto a = OverlayPx(clipP, rect), b = OverlayPx(clipQ, rect);
-                        dl->AddLine(a, b, IM_COL32(0, 0, 0, 145), 4.f);
-                        dl->AddLine(a, b, color, 2.f);
+                        dl->AddLine(a, b, IM_COL32(0, 0, 0, 145), width + 2.f);
+                        dl->AddLine(a, b, color, width);
                     }
+                };
+                auto first = edge(0), p = first;
+                for (int k = 1; k <= segments; ++k) {
+                    const auto q = k == segments ? first : edge(k);
+                    line(p, q, 2.f);
                     p = q;
                 }
+                const auto last = m_brushPressed ? (scatter ? m_scatterPaintLast : m_paintLast)
+                                                 : glm::vec2(-1e9f);
+                const auto guide = [&] {
+                    if (channels) {
+                        auto* doc = m_ecotopes.bound(m_landscape.directory);
+                        const auto d =
+                            doc && m_brushPressed ? doc->strokeDirection() : glm::vec2(0);
+                        return m_ecotopes.liveBrush().tip.oriented(d.x, d.y);
+                    }
+                    return brush::CursorTip(scatter ? m_scatterTip : m_terrainTip,
+                                            {center.x, center.z},
+                                            last,
+                                            m_brushDirection);
+                }();
+                if (!channels || !m_ecotopes.pickingSample())
+                    brush::AlphaOutline(
+                        guide,
+                        m_tool == Tool::Sculpt && m_paintOp == 4,
+                        [&](glm::vec2 a, glm::vec2 b) { line(surface(a), surface(b), 1.5f); });
                 if (sceneField && m_tool == Tool::Sculpt && m_showSculptSamples) {
                     const float strength = m_paintStrength * pressureStrength;
                     brush::DrawSamples(*dl,
@@ -755,8 +781,8 @@ void EditorApp::DrawViewportChrome() {
                                         m_paintOp,
                                         pointer.eraser,
                                         m_landscape.flatten,
-                                        m_terrainTip},
-                                       m_brushPressed ? m_paintLast : glm::vec2(-1e9f),
+                                        guide},
+                                       last,
                                        [&](glm::vec3 world) -> std::optional<ImVec2> {
                                            const auto clip = brushVp.viewProj * glm::vec4(world, 1);
                                            if (clip.w <= 0 || clip.z < 0 || clip.z > clip.w)

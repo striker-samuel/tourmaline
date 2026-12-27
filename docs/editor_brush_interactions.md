@@ -37,6 +37,21 @@ a swapchain image. The `tcp` field times the editor-thread command. It
 excludes socket traffic and the following frame's mask publication.
 Timings are in milliseconds.
 
+## Reading the brush cursor
+
+The outer circle shows the radius. Inside it, the World Map and the
+viewport trace the half-opacity boundary of a square, chisel or imported
+alpha. Follow stroke turns this guide with the current segment. A break in
+the stroke starts the next dab at the configured angle. A rake without
+an alpha shows the edges of its teeth. With an alpha, the guide shows
+the mask boundary and the tip popup shows the combined pattern.
+
+The guide samples a 24 by 24 grid to keep dense masks cheap. Small
+features can disappear at this scale. The World Map skips the inner guide
+below a six-pixel radius. Falloff, texture, inversion, depth and terrain
+filters determine how much force reaches each point. For sculpting, use
+**Show affected samples** to see actual height changes after rounding.
+
 ## Fast World Map strokes
 
 Sculpt, Scatter and World Channels follow intermediate mouse and pen

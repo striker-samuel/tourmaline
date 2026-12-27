@@ -836,6 +836,7 @@ void Document::strokePath(std::span<const glm::vec2> points,
     };
     for (const auto p : points) {
         if (!anchor) {
+            direction = {};
             emit(p);
             toNext = step;
             anchor = p;
@@ -845,6 +846,7 @@ void Document::strokePath(std::span<const glm::vec2> points,
         const float distance = glm::length(d);
         toNext = std::min(toNext, step);
         if (distance > 0) {
+            direction = d;
             // Only local patterns rotate. A circular tip or world texture
             // can cross a turn in the same row pass without cutting corners.
             if (b.tip.follow && (b.tip.alpha || b.tip.stencil != tour::brush::Stencil::None)) {

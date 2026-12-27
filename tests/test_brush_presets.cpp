@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
+#include "editor_brush_outline.h"
 #include "editor_brush_presets.h"
 
 #ifdef NDEBUG
@@ -10,7 +11,62 @@
 #include <limits>
 #include <sstream>
 
+static void testOutline() {
+    using namespace editor::brush;
+    using namespace tour::brush;
+    Tip t;
+    int count = 0;
+    glm::vec2 extent{};
+    const auto record = [&](glm::vec2 a, glm::vec2 b) {
+        assert(glm::dot(a, a) <= 1.00001f && glm::dot(b, b) <= 1.00001f);
+        extent = glm::max(extent, glm::max(glm::abs(a), glm::abs(b)));
+        ++count;
+    };
+    AlphaOutline(t, false, record);
+    assert(!count);
+    t.stencil = Stencil::Chisel;
+    AlphaOutline(t, false, record);
+    const auto chisel = extent;
+    assert(count > 0 && std::abs(chisel.x - .73f) < .02f && std::abs(chisel.y - .25f) < .02f);
+    t.invert = true;
+    extent = {};
+    auto down = CursorTip(t, {2, 3}, {2, 1}, {});
+    AlphaOutline(down, false, record);
+    assert(std::abs(extent.y - chisel.x) < .001f && std::abs(extent.x - chisel.y) < .001f);
+    assert(CursorTip(t, {2, 3}, {2, 3}, {0, 2}).angle == down.angle);
+    assert(CursorTip(t, {2, 3}, {-1e9f, -1e9f}, {0, 2}).angle == 0);
+    t.follow = false;
+    t.angle = 96;
+    assert(CursorTip(t, {2, 3}, {2, 1}, {}).angle == 96);
+    t = {};
+    count = 0;
+    t.teeth = 24;
+    t.width = .05f;
+    AlphaOutline(t, true, record);
+    assert(count == 24 * 2 * 8);
+    auto mask = std::make_shared<Alpha>();
+    for (int y = 0; y < Alpha::side; ++y)
+        for (int x = 0; x < Alpha::side; ++x)
+            mask->pixels[y * Alpha::side + x] = x < Alpha::side / 2 ? 0 : 255;
+    t.alpha = mask;
+    count = 0;
+    extent = {};
+    AlphaOutline(t, false, record);
+    assert(count > 0 && extent.x < .001f && extent.y > .99f);
+    t.angle = 90;
+    extent = {};
+    AlphaOutline(t, false, record);
+    assert(extent.y < .001f && extent.x > .99f);
+    for (size_t i = 0; i < mask->pixels.size(); ++i)
+        mask->pixels[i] = uint8_t(i * 123u);
+    t.angle = 33;
+    count = 0;
+    AlphaOutline(t, false, record);
+    assert(count > 0 && count <= 24 * 24 * 2);
+}
+
 int main() {
+    testOutline();
     using namespace editor::brush;
     Preset original;
     original.kind = Kind::Scatter;

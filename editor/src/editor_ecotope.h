@@ -108,6 +108,9 @@ class Document {
     std::optional<glm::vec2> lastHit() const {
         return anchor;
     }
+    glm::vec2 strokeDirection() const {
+        return anchor ? direction : glm::vec2(0);
+    }
     void breakSegment() {
         anchor.reset();
     }
@@ -230,6 +233,7 @@ class Document {
     Edit pending;
     size_t finishedTiles = 0;
     std::optional<glm::vec2> anchor;
+    glm::vec2 direction{};
     editor::brush::MaskProgram program;
     float toNext = 0;
     void exchange(Edit& change);

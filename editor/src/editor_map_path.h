@@ -2,11 +2,28 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "editor_brush_outline.h"
 #include <Engine/ImGui/pen_sample.h>
 #include <Engine/ImGui/world_map_canvas.h>
 #include <imgui_internal.h>
 
 namespace editor {
+
+inline void MapTipOutline(const tour::worldmap::Canvas& canvas,
+                          const tour::brush::Tip& tip,
+                          float radius,
+                          bool rake,
+                          ImU32 color) {
+    if (radius * canvas.state.view.scale < 6.f)
+        return;
+    brush::AlphaOutline(tip, rake, [&](glm::vec2 a, glm::vec2 b) {
+        const auto start = canvas.project(canvas.cursor + a * radius);
+        const auto end = canvas.project(canvas.cursor + b * radius);
+        canvas.dl->AddLine(start, end, tour::worldmap::ink, 3.f);
+        canvas.dl->AddLine(start, end, color, 1.5f);
+    });
+}
+
 // A drag may end outside the canvas after crossing valid terrain in the
 // same frame. Only recover that motion while the canvas owns the button.
 inline bool MapDragCaptured(const tour::worldmap::Canvas& canvas, bool released) {

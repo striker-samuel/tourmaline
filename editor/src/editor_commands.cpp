@@ -7792,6 +7792,7 @@ void EditorApp::StampTerrainHit(uint32_t group,
     int op = std::clamp(m_paintOp, 0, 4);
     if (penEraser && op <= 1)
         op = 1 - op;
+    m_brushDirection = delta;
     const auto tip = m_terrainTip.oriented(delta.x, delta.y);
     // Bound the per-frame tile rebuild work on large pointer jumps.
     const auto segment = StampSegment::spacing(distance, spacing, 64);

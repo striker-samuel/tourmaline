@@ -61,8 +61,6 @@ void DrawSamples(ImDrawList& dl,
         return;
     if (last.x < -1e8f)
         dab.flatten = dab.hit.y;
-    else
-        dab.tip = dab.tip.oriented(dab.hit.x - last.x, dab.hit.z - last.y);
     dab.visit(field, [&](const SculptDab::Change& sample) {
         const auto p = project(sample.position);
         if (!p)
