@@ -12,6 +12,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <thread>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -218,6 +219,65 @@ void panelGesture(const fs::path& dir) {
     ImGui::DestroyContext();
 }
 
+void sparseWeights() {
+    // Independent ranking and rounding oracle for both packers. Include
+    // ties, sparse high IDs, duplicate contributors and a fifth row.
+    EcotopeTable::Weights tied;
+    tied.w[2] = tied.w[3] = tied.w[23] = tied.w[29] = 10.5f;
+    tied.w[18] = 21.f;
+    check(tied.Pack() == EcotopeMix{{18, 3, 2, 23}, {25, 13, 12, 13}},
+          "preserve imported ordering when a high weight displaces a tie");
+    std::mt19937 rng(292);
+    for (unsigned trial = 0; trial < 24000; ++trial) {
+        EcotopeTable::Weights weights;
+        uint32_t bits = 0;
+        for (unsigned n = 0; n < trial % 10; ++n) {
+            unsigned id = rng() % EcotopeTable::Capacity;
+            bits |= 1u << id;
+            weights.w[id] += trial % 3 == 0 ? 10.5f : float(rng() % 25600) / 100.f;
+        }
+        if (trial < 3) {
+            weights.w[31] = trial == 1 ? .5f : std::nextafter(.5f, trial == 0 ? 0.f : 1.f);
+            bits |= 1u << 31;
+        }
+        float sum = 0;
+        std::vector<uint8_t> ids;
+        for (unsigned i = 0; i < weights.w.size(); ++i)
+            if (weights.w[i] > 0) {
+                sum += weights.w[i];
+                ids.push_back(uint8_t(i));
+            }
+        std::stable_sort(
+            ids.begin(), ids.end(), [&](auto a, auto b) { return weights.w[a] > weights.w[b]; });
+        ids.resize(std::min<size_t>(4, ids.size()));
+        float top = 0, running = 0;
+        for (auto id : ids)
+            top += weights.w[id];
+        // The existing four-slot insertion algorithm can displace an
+        // earlier equal row when a heavier one arrives. Rank by weight,
+        // verify distinct IDs, then require byte-exact dense/sparse ties.
+        const auto dense = weights.Pack();
+        EcotopeMix expected;
+        uint32_t seen = 0;
+        unsigned prev = 0;
+        for (size_t j = 0; j < ids.size(); ++j) {
+            const unsigned id = dense.index[j];
+            check(id < weights.w.size() && !(seen & (1u << id)) &&
+                      weights.w[id] == weights.w[ids[j]],
+                  "packed ID has the correct rank");
+            seen |= 1u << id;
+            expected.index[j] = uint8_t(id);
+            running += weights.w[ids[j]];
+            unsigned next = unsigned(std::lround(std::min(255.f, sum) * (running / top)));
+            expected.weight[j] = uint8_t(next - prev);
+            prev = next;
+        }
+        check(dense == expected && weights.PackRows(bits) == expected &&
+                  weights.PackRows(bits | 0xFFA0u) == expected,
+              "sparse row ranking and rounding");
+    }
+}
+
 void wideBrush(const fs::path& dir) {
     // Force a serial reference through a project operation with the same
     // math as Blend. Project callbacks must stay on the calling thread.
@@ -331,6 +391,55 @@ void wideBrush(const fs::path& dir) {
     wide.doc.cancel();
     wide.publish();
     check(wide.masks == painted && wide.doc.dirtyCount() == 4, "wide smooth cancel exact");
+
+    // A reference with a permissive height filter evaluates one dab at a
+    // time. Check every source pixel, paint tuple, packed tile and revision
+    // across a diagonal drag that spans several batches, then reverse.
+    auto sweep = [&](Brush tip) {
+        auto single = tip;
+        single.filterHeight = true;
+        const auto start = wide.doc.previewRevision();
+        const auto baseline = reference.doc.previewRevision();
+        for (const auto p : {glm::vec2(-255, -232), glm::vec2(245, 204), glm::vec2(-46, 79)}) {
+            wide.doc.stroke(p, tip);
+            reference.doc.stroke(p, single);
+            compare();
+            check(wide.doc.previewRevision() - start == reference.doc.previewRevision() - baseline,
+                  "sweep keeps all spacing intervals");
+        }
+        wide.doc.cancel();
+        reference.doc.cancel();
+        compare();
+        check(wide.masks == painted, "cancel restores the source across all batches");
+    };
+    brush.mode = Mode::Paint;
+    brush.channels.ecotopeOp = "blend";
+    brush.radius = 54.f;
+    brush.spacing = .18f;
+    brush.hardness = .33f;
+    brush.channels.coverageTarget = .08f;
+    brush.channels.blend = .27f;
+    sweep(brush);
+    auto pattern = std::make_shared<tour::brush::Alpha>();
+    for (size_t i = 0; i < pattern->pixels.size(); ++i)
+        pattern->pixels[i] = uint8_t(i * 19 + i / 33);
+    brush.tip.alpha = brush.tip.texture = pattern;
+    brush.tip.invert = true;
+    brush.tip.angle = -27;
+    brush.tip.textureMeters = 47;
+    brush.tip.profile = tour::brush::Profile::Plateau;
+    brush.channels.coverageTarget = .88f;
+    sweep(brush);
+    brush.channels.ecotope = 0;
+    sweep(brush);
+    brush.channels.ecotope = 1;
+    brush.channels.density = brush.channels.coverage = 0;
+    brush.channels.useSample({{1, 0, 2, 0}, {45, 98, 23, 0}});
+    sweep(brush);
+    brush.channels.useRows(2);
+    sweep(brush);
+    brush.channels.useSample({{2, 0, 0, 0}, {117, 0, 0, 0}});
+    sweep(brush);
 }
 
 void restoreSource(const fs::path& dir) {
@@ -844,6 +953,7 @@ int main(int argc, char** argv) {
         restoreSource(dir / "restore");
         fs::create_directory(dir / "panel");
         fixture(dir / "panel");
+        sparseWeights();
         wideBrush(dir / "panel");
         panelGesture(dir / "panel");
     } catch (const std::exception& e) {

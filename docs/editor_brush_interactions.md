@@ -155,12 +155,20 @@ callbacks without adding alternatives to every other brush.
 
 ## Wide world-channel strokes
 
-A single dab reads the same pre-dab image across tile boundaries. Large
-built-in operations split the work into row bands with up to eight
-participants, including the editor thread. The editor applies the changes
-in row order before starting the next dab. Smoothing always buffers its
-writes. Small paint dabs, project operations and reads from paged terrain
-stay on the editor thread.
+The 2D map, viewport and TCP use the same distance spacing. A single
+mouse event can cross several intervals. Wide, unfiltered Blend and Set
+strokes process up to 16 contacts together, then continue with the rest of
+the stroke. This applies when the radius spans at least 24 mask pixels.
+Each worker owns a set of tile rows and applies every contact in order,
+including coverage tests and byte rounding. Palette reduction visits only
+the rows in the source pixel and the brush. The editor publishes the
+changed rows after all workers finish and keeps one undo entry per gesture.
+
+Up to eight participants share large operations, including the editor
+thread. Smoothing reads a consistent neighborhood across tile boundaries
+and finishes each dab before starting the next. Height, slope and depth
+filters also evaluate one dab at a time. Project callbacks and paged terrain
+reads stay on the editor thread.
 
 The editor packs dirty preview tiles independently, then publishes tile
 IDs and placement changes in order before rendering. Undo and cancel use

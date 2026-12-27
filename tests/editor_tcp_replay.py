@@ -266,6 +266,19 @@ def verify(client, token, counts, contacts, args):
                 assert [expect(q) for q in probes] == after
                 expect(f"undo {scene} channels")
                 assert [expect(q) for q in probes] == before
+                # Measure the complete synchronous request separately from
+                # probe and undo traffic. Reuse the identical clean source.
+                samples = []
+                for _ in range(args.wide_paint - 1):
+                    start = time.perf_counter()
+                    expect(f"paint {scene} line {line}", masks=result["masks"])
+                    samples.append(1000 * (time.perf_counter() - start))
+                    assert expect(probes[-1]) == after[-1]
+                    expect(f"undo {scene} channels", masks=0)
+                    assert expect(probes[-1]) == before[-1]
+                if samples:
+                    assert [expect(q) for q in probes] == before
+                    print("Repeat", layer, "ms", *(f"{ms:.2f}" for ms in samples), flush=True)
                 if target is not None:
                     expect(f"{brush} target {active['target']}")
             for key in ("layer", "radius", "flow", "hardness", "spacing"):
@@ -399,8 +412,10 @@ if __name__ == "__main__":
     parser.add_argument("--sample-corner", type=float, nargs=2, metavar=("X", "Z"),
                         help="coarse R16 landscape test at a known grid corner")
     parser.add_argument("--paint", type=float, nargs=4, metavar=("X0", "Z0", "X1", "Z1"))
-    parser.add_argument("--wide-paint", action="store_true",
-                        help="exercise multi-tile lines around the first --paint contact")
+    parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
+                        choices=range(1, 9), metavar="RUNS",
+                        help="exercise multi-tile lines around the first --paint contact "
+                             "(1 to 8 per layer within the hidden frame budget)")
     options = parser.parse_args()
     if options.wide_paint and not options.paint:
         parser.error("--wide-paint requires --paint")

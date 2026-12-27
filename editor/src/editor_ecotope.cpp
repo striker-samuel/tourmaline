@@ -89,6 +89,60 @@ glm::vec4 weights(Pixel p) {
     return glm::vec4(p) / 255.f;
 }
 
+uint8_t channelByte(float v) {
+    // Match lround on nonnegative values, including just below a half.
+    return uint8_t(double(255.f * glm::clamp(v, 0.f, 1.f)) + .5);
+}
+
+void setFoundation(Pixel& pixel, glm::vec4 mix) {
+    const float sum = std::max(1.f, mix.r + mix.b);
+    pixel.r = channelByte(mix.r / sum);
+    pixel.b = std::min(uint8_t(255 - pixel.r), channelByte(mix.b / sum));
+}
+
+float tipAmount(const Brush& b,
+                const tour::brush::TipSampler& sampler,
+                float distance,
+                glm::vec2 local,
+                glm::vec2 p,
+                float mask) {
+    const float radial = b.hardness >= 1.f ? 0.f : (distance - b.hardness) / (1.f - b.hardness);
+    return glm::clamp(
+        b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y), 0.f, 1.f);
+}
+
+// Only rows present in the brush or the current pixel can contribute.
+// Accumulate duplicates before sorting, including repeated sampled IDs.
+struct RowBlend {
+    const EcotopeTable::Weights& target;
+    uint32_t selected{};
+    explicit RowBlend(const EcotopeTable::Weights& weights) : target(weights) {
+        for (size_t i = 0; i < weights.w.size(); ++i)
+            if (weights.w[i] > 0)
+                selected |= 1u << i;
+    }
+    EcotopeMix apply(const EcotopeMix& prior, float amount) const {
+        EcotopeTable::Weights goal;
+        for (auto bits = selected; bits; bits &= bits - 1) {
+            const auto id = std::countr_zero(bits);
+            goal.w[id] = target.w[id] * amount;
+        }
+        auto candidates = selected;
+        for (size_t i = 0; i < prior.weight.size(); ++i) {
+            if (prior.weight[i]) {
+                const auto id = prior.index[i];
+                candidates |= 1u << id;
+                goal.w[id] += prior.weight[i] * (1.f - amount);
+            }
+        }
+        return goal.PackRows(candidates);
+    }
+};
+
+// Bound scratch memory during long interpolated drags. This
+// is a batch size, never a limit on the number of dabs in a stroke.
+constexpr size_t batchSize = 16;
+
 // Short, synchronous CPU work. Keep the editor thread on one partition
 // and join before any renderer, history or preview consumer can run.
 // Limit fan-out even on workstations with many logical processors.
@@ -643,10 +697,24 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
     // Keep a distance remainder across mouse events. Idle frames must not
     // accumulate opacity and a fast mouse must not skip the tile seam.
     const float step = std::max(pitch() * .5f, b.radius * std::clamp(b.spacing, .05f, .9f));
+    auto canBatch = [&] {
+        // Only built-in pointwise operations can share a pass. Smoothing
+        // reads neighboring dabs, and project operations can have side effects.
+        const auto& c = program.properties;
+        return b.mode == Mode::Paint && !b.filterHeight && !b.filterSlope && b.tip.depth == 0 &&
+               b.radius >= 24.f * pitch() && (c.density == 0 || c.densityOp == "set") &&
+               (c.coverage == 0 || c.coverageOp == "set") &&
+               (c.ecotope == 0 ||
+                (c.ecotopeOp == "blend" &&
+                 program.destination({}, ecotopes.rows.size()).w == program.selected.w));
+    };
     if (!anchor) {
         if (!program.bind(b.channels, ecotopes, b.mode == Mode::Paint))
             return;
-        dab(p, b, surface);
+        if (canBatch())
+            paintRun(std::span(&p, 1), b);
+        else
+            dab(p, b, surface);
         toNext = step;
     } else {
         const auto d = p - *anchor;
@@ -663,18 +731,186 @@ void Document::stroke(glm::vec2 p, const Brush& b, const smvk::terrain::TerrainH
             const float scale = std::max({extent.x, extent.y, distance, step});
             const double tolerance =
                 std::min(step * .001f, 4.f * std::numeric_limits<float>::epsilon() * scale);
+            const bool batch = canBatch();
+            std::array<glm::vec2, batchSize> contacts;
+            size_t n = 0;
+            auto emit = [&](glm::vec2 center) {
+                if (!batch) {
+                    dab(center, oriented, surface);
+                    return;
+                }
+                contacts[n++] = center;
+                if (n == contacts.size()) {
+                    paintRun(contacts, oriented);
+                    n = 0;
+                }
+            };
             double offset = toNext;
             for (; offset < distance - tolerance; offset += step)
-                dab(*anchor + float(offset / distance) * d, oriented, surface);
+                emit(*anchor + float(offset / distance) * d);
             if (offset <= distance + tolerance) {
-                dab(p, oriented, surface);
+                emit(p);
                 toNext = step;
             } else {
                 toNext = float(offset - distance);
             }
+            if (n)
+                paintRun(std::span(contacts).first(n), oriented);
         }
     }
     anchor = p;
+}
+
+Document::Tile& Document::editTile(int id, uint64_t revision) {
+    auto& t = tiles[id];
+    if (t.live.revision != revision) {
+        if (!pending.contains(id)) {
+            pending.emplace(id, t.live);
+            if (t.original.pixels.empty())
+                t.original = t.live;
+        }
+        t.live.revision = revision;
+    }
+    return t.live;
+}
+
+// A fast drag can cross many spacing intervals in a single event. Process
+// each tile row in order of contact, retaining byte rounding after every
+// dab. No worker modifies the document or touches the undo stack.
+void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
+    const auto& c = program.properties;
+    const auto originXZ = origin();
+    const float cell = pitch();
+    const float radius = b.radius;
+    const tour::brush::TipSampler sampler(b.tip);
+    struct Footprint {
+        glm::vec2 center;
+        glm::ivec2 lo, hi;
+    };
+    std::array<Footprint, batchSize> stamps;
+    const int last = blocks * side - 1;
+    auto box = [&](glm::vec2 p) {
+        return glm::ivec2(glm::clamp((p - originXZ) / cell, 0.f, float(last)));
+    };
+    glm::ivec2 lo(last), hi(0);
+    size_t work = 0;
+    for (size_t i = 0; i < centers.size(); ++i) {
+        const auto center = centers[i];
+        stamps[i] = {center, box(center - radius), box(center + radius)};
+        const auto size = stamps[i].hi - stamps[i].lo + 1;
+        work += size_t(size.x) * size.y;
+        lo = glm::min(lo, stamps[i].lo);
+        hi = glm::max(hi, stamps[i].hi);
+    }
+    const auto path = std::span(stamps).first(centers.size());
+    const auto parts = partCount(std::max<size_t>(1, work / 8192));
+    const RowBlend blend(program.selected);
+    // Restrict row buffers to tiles intersecting the swept area. A long
+    // diagonal would otherwise reserve both empty corners of its bounds.
+    struct Range {
+        int first, last;
+    };
+    std::vector<Range> spans(hi.y - lo.y + 1, {last, -1});
+    for (const auto& stamp : path)
+        for (int z = stamp.lo.y; z <= stamp.hi.y; ++z) {
+            auto& span = spans[z - lo.y];
+            span.first = std::min(span.first, stamp.lo.x / side);
+            span.last = std::max(span.last, stamp.hi.x / side);
+        }
+    struct Row {
+        int id, start;
+        bool pixelsChanged{}, paintChanged{};
+        uint32_t used{};
+        std::array<Pixel, side> pixels;
+        std::array<EcotopeMix, side> paint;
+    };
+    std::array<std::vector<Row>, maxParts> output;
+    runParts(parts, [&](size_t part) {
+        auto& rows = output[part];
+        size_t count = 0;
+        for (size_t i = part; i < spans.size(); i += parts)
+            count += std::max(0, spans[i].last - spans[i].first + 1);
+        rows.reserve(count);
+        // Interleave rows to balance the dense middle of the stroke.
+        for (int z = lo.y + int(part); z <= hi.y; z += int(parts)) {
+            const auto [first, lastTile] = spans[z - lo.y];
+            for (int x0 = first * side; x0 <= lastTile * side; x0 += side) {
+                const int id = tile(x0, z);
+                const auto& live = tiles[id].live;
+                const int start = index(x0, z);
+                auto& row = rows.emplace_back();
+                row.id = id;
+                row.start = start;
+                std::copy_n(live.pixels.data() + start, side, row.pixels.data());
+                if (c.ecotope > 0 && !live.paint.empty())
+                    std::copy_n(live.paint.data() + start, side, row.paint.data());
+                for (const auto& stamp : path) {
+                    if (z < stamp.lo.y || z > stamp.hi.y)
+                        continue;
+                    const int end = std::min(stamp.hi.x, x0 + side - 1);
+                    for (int x = std::max(x0, stamp.lo.x); x <= end; ++x) {
+                        auto& pixel = row.pixels[x - x0];
+                        if (pixel.a < 128 && c.coverage == 0)
+                            continue;
+                        const auto p = originXZ + (glm::vec2(x, z) + .5f) * cell;
+                        const auto offset = p - stamp.center;
+                        const float distance = glm::length(offset) / radius;
+                        if (distance >= 1.f)
+                            continue;
+                        const float amount =
+                            tipAmount(b, sampler, distance, offset / radius, p, 1.f);
+                        if (amount <= 0)
+                            continue;
+                        const auto old = pixel;
+                        if (old.a >= 128) {
+                            const float a = c.ecotope * amount;
+                            if (a > 0) {
+                                auto& prior = row.paint[x - x0];
+                                const auto result = blend.apply(prior, a);
+                                if (result != prior) {
+                                    prior = result;
+                                    row.paintChanged = true;
+                                    for (unsigned k = 0; k < 4; ++k)
+                                        if (result.weight[k])
+                                            row.used |= 1u << result.index[k];
+                                }
+                                // A palette dab leaves normalized source bytes
+                                // unchanged. Legacy overlapping weights still
+                                // need the same normalization as a single dab.
+                                if (int(old.r) + old.b > 255) {
+                                    const auto base = weights(old);
+                                    setFoundation(pixel, glm::mix(base, base, a));
+                                }
+                            }
+                            if (c.density > 0)
+                                pixel.g = channelByte(
+                                    glm::mix(old.g / 255.f, c.densityTarget, c.density * amount));
+                        }
+                        if (c.coverage > 0)
+                            pixel.a = channelByte(
+                                glm::mix(old.a / 255.f, c.coverageTarget, c.coverage * amount));
+                        row.pixelsChanged |= pixel != old;
+                    }
+                }
+                if (!row.pixelsChanged && !row.paintChanged)
+                    rows.pop_back();
+            }
+        }
+    });
+    serial += centers.size();
+    for (const auto& rows : output)
+        for (const auto& row : rows) {
+            auto& dst = editTile(row.id, serial);
+            if (row.pixelsChanged)
+                std::copy_n(row.pixels.data(), side, dst.pixels.data() + row.start);
+            if (row.paintChanged) {
+                if (dst.paint.empty())
+                    dst.paint.resize(side * side);
+                dst.paintRevision = serial;
+                dst.used |= row.used;
+                std::copy_n(row.paint.data(), side, dst.paint.data() + row.start);
+            }
+        }
 }
 
 void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::TerrainHField* surface) {
@@ -701,25 +937,16 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
     // drag may touch the same tile in many successive rendered frames.
     const uint64_t revision = ++serial;
     auto put = [&](int x, int z, Pixel value, EcotopeMix paint) {
-        const int id = tile(x, z);
-        auto& t = tiles[id];
-        if (t.live.revision != revision) {
-            if (!pending.contains(id)) {
-                pending.emplace(id, t.live);
-                if (t.original.pixels.empty())
-                    t.original = t.live;
-            }
-            t.live.revision = revision;
-        }
-        t.live.pixels[index(x, z)] = value;
-        if (t.live.mix(index(x, z)) != paint) {
-            t.live.paintRevision = revision;
-            if (t.live.paint.empty())
-                t.live.paint.resize(side * side);
-            t.live.paint[index(x, z)] = paint;
+        auto& dst = editTile(tile(x, z), revision);
+        dst.pixels[index(x, z)] = value;
+        if (dst.mix(index(x, z)) != paint) {
+            dst.paintRevision = revision;
+            if (dst.paint.empty())
+                dst.paint.resize(side * side);
+            dst.paint[index(x, z)] = paint;
             for (unsigned k = 0; k < 4; ++k)
                 if (paint.weight[k])
-                    t.live.used |= 1u << paint.index[k];
+                    dst.used |= 1u << paint.index[k];
         }
     };
     // A project callback can have editor-thread affinity. Restrict
@@ -759,13 +986,8 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                         continue;
                     mask = sampler.depthMask(y - datum);
                 }
-                const auto local = (p - center) / radius;
-                const float radial =
-                    b.hardness >= 1 ? 0.f : (distance - b.hardness) / (1 - b.hardness);
-                const float amount = glm::clamp(
-                    b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y),
-                    0.f,
-                    1.f);
+                const float amount =
+                    tipAmount(b, sampler, distance, (p - center) / radius, p, mask);
                 if (amount <= 0)
                     continue;
                 if (b.filterSlope && b.slope < 90) {
@@ -825,9 +1047,6 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                     glm::vec4(c.ecotope, c.density, c.ecotope, c.coverage) * amount;
                 auto mix = glm::mix(weights(pixel), target, strength);
                 Pixel out = pixel;
-                auto byte = [](float v) {
-                    return uint8_t(std::lround(255 * glm::clamp(v, 0.f, 1.f)));
-                };
                 if (pixel.a >= 128) {
                     if (strength.r > 0) {
                         if (b.mode == Mode::Restore && strength.r == 1.f) {
@@ -842,16 +1061,14 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                                 weight *= strength.r;
                             goal.Add(paint, 1 - strength.r);
                             result = goal.Pack();
-                            const float sum = std::max(1.f, mix.r + mix.b);
-                            out.r = byte(mix.r / sum);
-                            out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
+                            setFoundation(out, mix);
                         }
                     }
                     if (strength.g > 0)
-                        out.g = byte(mix.g);
+                        out.g = channelByte(mix.g);
                 }
                 if (strength.a > 0)
-                    out.a = byte(mix.a);
+                    out.a = channelByte(mix.a);
                 if (out != pixel || paint != result) {
                     if (buffered)
                         output.push_back({x, z, out, result});

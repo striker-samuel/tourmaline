@@ -291,8 +291,12 @@ palette entries it also tests an equal mix of rows 1 and 0, smoothing
 at its edge, and source restoration. Choose a point where those edits
 are visible and the terrain extends past the tip. On Highlands the
 example above straddles the 1 km tile edges at X = -1000 and X = 0.
-The printed milliseconds include TCP and frame scheduling for the whole
-line. Use the brush trace for per-frame CPU costs.
+Use `--wide-paint 8` to repeat each line eight times. The default with
+the flag is one and the maximum is eight within the hidden frame budget.
+Repeats check the tile count and the endpoint before and after undo.
+Reported times include the paint request, TCP and frame scheduling.
+Sampling and undo run outside the timer. Use the brush trace for per-frame
+CPU costs.
 
 The optional `--sample-corner X Z` check needs a grid intersection on a
 coarse heightfield with an unmasked round tip. It assumes a 12 cm raise

@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace terraincook {
@@ -168,6 +169,8 @@ class Document {
     editor::brush::MaskProgram program;
     float toNext = 0;
     void exchange(Edit& change);
+    Tile& editTile(int id, uint64_t revision);
+    void paintRun(std::span<const glm::vec2> centers, const Brush& brush);
     void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
     int tile(int x, int z) const {
         return z / side * blocks + x / side;

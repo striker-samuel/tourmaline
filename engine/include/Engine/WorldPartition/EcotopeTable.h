@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -77,16 +78,24 @@ struct EcotopeTable {
                 w[m.index[i]] += m.weight[i] * factor;
         }
         EcotopeMix Pack() const {
+            return PackRows(UINT32_MAX);
+        }
+
+        // Sparse blends can supply a superset of the participating rows.
+        // Visit in ordinal order to preserve stable ties and float rounding.
+        EcotopeMix PackRows(uint32_t candidates) const {
+            static_assert(Capacity == 32);
             EcotopeMix result;
             std::array<float, 4> best{};
             float sum = 0;
-            for (unsigned i = 0; i < Capacity; ++i) {
+            for (; candidates; candidates &= candidates - 1) {
+                const auto i = std::countr_zero(candidates);
                 if (w[i] <= 0)
                     continue;
                 sum += w[i];
                 float v = w[i];
                 uint8_t id = uint8_t(i);
-                for (unsigned j = 0; j < 4; ++j)
+                for (unsigned j = 0; j < 4 && v > 0; ++j)
                     if (v > best[j]) {
                         std::swap(best[j], v);
                         std::swap(result.index[j], id);
@@ -98,10 +107,12 @@ struct EcotopeTable {
             // Round cumulative weights to retain exactly 255 for full coverage.
             float cumulative = 0;
             unsigned previous = 0;
-            for (unsigned i = 0; i < 4; ++i) {
+            for (unsigned i = 0; i < 4 && best[i] > 0; ++i) {
                 cumulative += best[i];
-                const unsigned next =
-                    unsigned(std::lround(std::min(255.f, sum) * (cumulative / top)));
+                const float value = std::min(255.f, sum) * (cumulative / top);
+                // Nonnegative UNORM. Widen before adding the half unit so
+                // the float immediately below a tie still rounds down.
+                const unsigned next = unsigned(double(value) + .5);
                 result.weight[i] = uint8_t(next - previous);
                 previous = next;
             }
