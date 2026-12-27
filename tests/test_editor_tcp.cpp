@@ -93,6 +93,8 @@ void protocol() {
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
+    assert(action("v2 render 1").action->verb == Verb::Render);
+    assert(!action("v2 render 1 lit").action);
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     assert(action("v2 asset 1 123 snow").action->cursor == 123);
@@ -150,6 +152,19 @@ void queries() {
     auto& region = r.data.emplace<RegionInfo>();
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
+    assert(format(r).size() <= maxReply);
+    auto& v = r.data.emplace<RenderInfo>();
+    v.view = View::Meshlets;
+    v.frame = UINT64_MAX;
+    v.width = v.height = 16384;
+    assert(format(r).ends_with(" profile=helper scale=1 target=16384x16384 enabled=none\n"));
+    v.profile = "editing";
+    v.scale = .75f;
+    v.terrain = "coverage";
+    v.placement = v.detail = true;
+    assert(format(r).ends_with(
+        " profile=editing scale=0.75 target=16384x16384 enabled=detail,placement\n"));
+    v.shadows = v.motion = v.bloom = v.blur = v.dof = v.ssr = v.fog = v.particles = true;
     assert(format(r).size() <= maxReply);
     auto& t = r.data.emplace<TerrainInfo>();
     assert(format(r).ends_with(" rows=0 mix=none\n"));

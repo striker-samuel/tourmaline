@@ -154,6 +154,8 @@ Request control(Text rest, Text token, bool& authorized) {
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
             return {bad, {}};
+    } else if (cmd == "render" && n == 2) {
+        a.verb = Verb::Render;
     } else if (cmd == "view" && (n == 2 || n == 3)) {
         a.verb = Verb::View;
         if (n == 3 && (!choice(args[2], views, a.view) || a.view > View::Baked))
@@ -299,6 +301,33 @@ std::string format(const Result& r) {
                 line += ',';
             line += surface(region->samples[i]);
         }
+        return line + "\n";
+    }
+    if (auto* v = std::get_if<RenderInfo>(&r.data)) {
+        auto line = prefix + " frame=" + std::to_string(v->frame) +
+                    " view=" + std::string(views[size_t(v->view)]) + " terrain=" + v->terrain +
+                    " profile=" + v->profile + " scale=" + decimal(v->scale) +
+                    " target=" + std::to_string(v->width) + "x" + std::to_string(v->height) +
+                    " enabled=";
+        const auto append = [&](bool enabled, Text name) {
+            if (enabled) {
+                if (line.back() != '=')
+                    line += ',';
+                line += name;
+            }
+        };
+        append(v->shadows, "csm");
+        append(v->detail, "detail");
+        append(v->placement, "placement");
+        append(v->motion, "motion");
+        append(v->bloom, "bloom");
+        append(v->blur, "blur");
+        append(v->dof, "dof");
+        append(v->ssr, "ssr");
+        append(v->fog, "fog");
+        append(v->particles, "particles");
+        if (line.back() == '=')
+            line += "none";
         return line + "\n";
     }
     if (auto* v = std::get_if<ViewInfo>(&r.data)) {

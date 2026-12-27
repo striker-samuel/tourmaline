@@ -107,7 +107,12 @@ def verify(client, token, counts, contacts, args):
         # Allow the editor to settle its render extent on a mode change.
         for _ in range(4):
             expect("state")
+        render = expect(f"render {scene}", view=mode, terrain=layer, profile="editing")
+        assert set(render["enabled"].split(",")) <= {"none", "detail", "placement"}, render
+        assert 0 < float(render["scale"]) <= 1
         sample = expect(f"pixels {scene} .25 .25 .75 .75", view=mode, terrain=layer)
+        assert int(sample["frame"]) >= int(render["frame"])
+        print("Render", render, flush=True)
         means[mode] = sample["mean"]
         for lo, mean, hi in zip(*(map(float, sample[key].split(","))
                                   for key in ("min", "mean", "max")), strict=True):
@@ -172,6 +177,20 @@ def verify(client, token, counts, contacts, args):
             assert cursor != "0", "asset not registered"
         else:
             raise RuntimeError("no matching asset within scan budget")
+
+    # The scene look stays intact across editing modes. Check the full
+    # renderer separately so we can detect a stuck editing pass set.
+    for mode, layer, profile in (("lit", "material", "full"), ("matcap", "matcap", "editing")):
+        expect(f"view {scene} {mode}", view=mode)
+        for _ in range(4):
+            expect("state")
+        info = expect(f"render {scene}", view=mode, terrain=layer, profile=profile)
+        print("Restored", info, flush=True)
+        if profile == "full":
+            assert info["enabled"] != "none", info
+        else:
+            assert info["enabled"] == render["enabled"] and info["scale"] == render["scale"]
+        expect(f"view {scene}", ssr=settings["ssr"], bloom=settings["bloom"])
 
 
 def run(args, prefs):

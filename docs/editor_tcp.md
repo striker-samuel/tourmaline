@@ -27,6 +27,10 @@ Start-Process -FilePath $editor -WorkingDirectory (Split-Path -Parent $editor) -
 # Use the actual announced port from $log. Read the scene generation from state.
 python tools/editor_tcp.py 49321 status
 python tools/editor_tcp.py 49321 state
+python tools/editor_tcp.py 49321 view 3
+python tools/editor_tcp.py 49321 render 3
+python tools/editor_tcp.py 49321 terrain 3 -415 -8801
+python tools/editor_tcp.py 49321 ecotope 3 0
 python tools/editor_tcp.py 49321 select 3 55
 python tools/editor_tcp.py 49321 tool 3 sculpt
 python tools/editor_tcp.py 49321 stroke 3 .3 .51 .7 .59
@@ -96,6 +100,7 @@ overrides without changing the preset.
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
 | `pixels S U0 V0 U1 V1` | Measure component-wise minimum, mean and maximum RGB in the actual primary viewport image. Returns the editor frame, view and measured pixel size. |
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
+| `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
 | `asset S CURSOR TERM` | Scan up to 128 project registry rows for one literal path or kind substring or exact GUID. Use a single printable ASCII token of up to 64 bytes or `*` for all. |
 
@@ -124,6 +129,20 @@ frame for brush edits to publish. This field does not wait on GPU work.
 or `none`. The unpainted source contributes the remainder out of 255.
 Use the returned `rows` count to enumerate the palette. Names are display
 labels. Preserve the ordinal as the identity.
+
+Use `view` for the authored look and `render` for the current preview.
+For example, the scene may save `ssr=1` while the Unlit editing profile
+has `enabled=none`. The available profiles are `full`, `editing` and
+`helper`. The feature list combines the preview pass configuration with
+the runtime switches for bloom, motion blur, DOF, SSR and fog. Other
+entries report the pass configuration for cascaded shadows (`csm`),
+terrain detail, procedural placement, motion vectors and particles.
+The render graph can still skip work depending on inputs and visibility.
+
+`target` is the output texture size, which a helper view can share with
+other viewports. `scale` is the configured linear render scale. The
+internal resolution may differ with dynamic scaling or reconstruction.
+Like `pixels`, `render` requires a fresh offscreen frame.
 
 Use `pixels` for image checks on demand. It reads the 8-bit RGB output
 before ImGui composition. Values are stored display codes in [0,255].

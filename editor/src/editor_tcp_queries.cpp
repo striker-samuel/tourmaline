@@ -189,12 +189,38 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         }
         return "none";
     };
-    if (a.verb == Verb::Pixels) {
-        // Explicit diagnostic only. This synchronizes a full offscreen
-        // readback. Geometry queries and polling never enter this path.
+    if (a.verb == Verb::Render || a.verb == Verb::Pixels) {
         const auto& src = m_tcpPreview;
         if (src.image.empty() || !m_context || src.scene != m_tcpScene || src.mode != vp.viewMode)
             return {"no_preview"};
+        if (a.verb == Verb::Render) {
+            auto& info = result.data.emplace<tcp::RenderInfo>();
+            info.frame = m_frameCounter;
+            info.view = viewName(src.mode);
+            info.terrain = renderedTerrain();
+            info.width = src.extent.width;
+            info.height = src.extent.height;
+            // Report the preview policy and runtime switches. The graph
+            // can still skip work without inputs or visible draws.
+            if (LiveViewViewport() == 0 && m_wysiwyg) {
+                const auto& passes = m_wysiwyg->Passes();
+                info.profile = m_previewUnlit ? "editing" : "full";
+                info.scale = m_previewScale;
+                info.shadows = passes.directionalShadows;
+                info.detail = passes.terrain && passes.terrainDetail;
+                info.placement = passes.proceduralPlacement;
+                info.motion = passes.motionVectors;
+                info.bloom = passes.bloom && m_wysiwyg->BloomEnabled();
+                info.blur = passes.motionBlur && m_wysiwyg->MotionBlurEnabled();
+                info.dof = passes.dof && m_wysiwyg->DofEnabled();
+                info.ssr = passes.ssr && m_wysiwyg->SsrEnabled();
+                info.fog = passes.volumetric && m_wysiwyg->VolumetricEnabled();
+                info.particles = passes.particles;
+            }
+            return result;
+        }
+        // Explicit diagnostic only. This synchronizes a full offscreen
+        // readback. Geometry queries and polling never enter this path.
         const auto format = m_swapchain->GetSurfaceFormat();
         const bool bgra = format == smvk::Format::BGRA8_SRGB || format == smvk::Format::BGRA8_UNorm;
         const bool rgba = format == smvk::Format::RGBA8_SRGB || format == smvk::Format::RGBA8_UNorm;

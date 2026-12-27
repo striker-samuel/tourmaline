@@ -48,6 +48,7 @@ enum class Verb {
     Region,
     Pixels,
     Asset,
+    Render,
     View
 };
 enum class Stroke { Line, Dab, Erase, Raise, Lower, Flatten, Smooth, Rake };
@@ -123,6 +124,16 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct RenderInfo {
+    View view;
+    uint64_t frame;
+    uint32_t width, height;
+    const char* terrain = "none";
+    const char* profile = "helper";
+    float scale = 1.f;
+    bool shadows{}, detail{}, placement{}, motion{}, bloom{}, blur{}, dof{}, ssr{}, fog{},
+        particles{};
+};
 struct PixelInfo {
     View view;
     uint64_t frame;
@@ -153,6 +164,7 @@ struct Result {
                  EcotopeInfo,
                  RegionInfo,
                  ViewInfo,
+                 RenderInfo,
                  PixelInfo,
                  AssetInfo>
         data{};
