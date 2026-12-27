@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include "editor_parallel.h"
 #include <Engine/Utils/bvh.h>
+#include <Engine/Utils/parallel.h>
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -115,8 +115,8 @@ class PickBounds {
         }
         // Independent, disjoint masks. Resolve duplicates serially in draw
         // order so parallel completion never changes the primary node.
-        const auto parts = parallel::partCount(1 + candidates.size() / 1024);
-        parallel::runParts(parts, [&](size_t part) {
+        const auto parts = tour::parallel::partCount(1 + candidates.size() / 1024);
+        tour::parallel::runParts(parts, [&](size_t part) {
             for (size_t i = candidates.size() * part / parts;
                  i < candidates.size() * (part + 1) / parts;
                  ++i) {

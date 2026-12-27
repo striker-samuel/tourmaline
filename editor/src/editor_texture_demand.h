@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "editor_parallel.h"
 #include <Engine/App/world.h>
+#include <Engine/Utils/parallel.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -69,11 +69,11 @@ class TextureDemand {
         const auto& indices = world.ItemIndicesFor(tour::IteratorFlagBit_Renderable);
         const size_t count = key.materials;
         const size_t grain = std::max<size_t>(16384, 4 * count);
-        const size_t parts = parallel::partCount(std::max<size_t>(1, indices.size() / grain));
+        const size_t parts = tour::parallel::partCount(std::max<size_t>(1, indices.size() / grain));
         // Bound extra scratch to one float per four draws even for scenes
         // with very little sharing. No per-draw storage survives this call.
         std::vector<float> reduced(count * parts, std::numeric_limits<float>::infinity());
-        parallel::runParts(parts, [&](size_t p) {
+        tour::parallel::runParts(parts, [&](size_t p) {
             const size_t end = indices.size() * (p + 1) / parts;
             for (size_t i = indices.size() * p / parts; i < end; ++i) {
                 const auto& item = world.drawItems[indices[i]];

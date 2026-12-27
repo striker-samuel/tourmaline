@@ -4,9 +4,9 @@
 #include "editor_ecotope.h"
 #include "../../tools/pak_cooker/ecotope_collections.h"
 #include "../../tools/pak_cooker/terrain_channels.h"
-#include "editor_parallel.h"
 #include <Engine/App/world.h>
 #include <Engine/Graph/world_effects.h>
+#include <Engine/Utils/parallel.h>
 
 #include <algorithm>
 #include <bit>
@@ -575,8 +575,8 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
         bool membership{}, stands{};
     };
     std::vector<Effects> effects(changed.size());
-    const auto parts = parallel::partCount(changed.size());
-    parallel::runParts(parts, [&](size_t part) {
+    const auto parts = tour::parallel::partCount(changed.size());
+    tour::parallel::runParts(parts, [&](size_t part) {
         for (size_t index = part; index < changed.size(); index += parts) {
             const auto i = changed[index];
             const auto& tile = tiles[i].live;
@@ -919,7 +919,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         hi = glm::max(hi, stamps[i].hi);
     }
     const auto path = std::span(stamps).first(centers.size());
-    const auto parts = parallel::partCount(std::max<size_t>(1, work / 8192));
+    const auto parts = tour::parallel::partCount(std::max<size_t>(1, work / 8192));
     const RowBlend blend(program.selected);
     const auto rowCount = ecotopes.rows.size();
     const bool fixedBlend = c.ecotope > 0 && c.ecotopeOp == "blend" &&
@@ -956,8 +956,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
             span.first = std::min(span.first, stamp.lo.x / side);
             span.last = std::max(span.last, stamp.hi.x / side);
         }
-    std::array<std::vector<Row>, parallel::maxParts> output;
-    parallel::runParts(parts, [&](size_t part) {
+    std::array<std::vector<Row>, tour::parallel::maxParts> output;
+    tour::parallel::runParts(parts, [&](size_t part) {
         auto& rows = output[part];
         size_t count = 0;
         for (size_t i = part; i < spans.size(); i += parts)
@@ -1184,7 +1184,7 @@ DabPreview Document::footprint(glm::vec2 center,
         TileSet touched;
         unsigned changed{}, ecotope{}, density{}, coverage{}, holes{}, filled{};
     };
-    std::array<Partial, parallel::maxParts> partials{};
+    std::array<Partial, tour::parallel::maxParts> partials{};
     visitDab<true>(center,
                    b,
                    surface,
@@ -1251,10 +1251,11 @@ void Document::visitDab(glm::vec2 center,
         (b.mode != Mode::Paint || bound.evaluation == tour::brush::Evaluation::Parallel);
     const int width = hi.x - lo.x + 1, rows = hi.y - lo.y + 1;
     const int grain = c.ecotope > 0 ? 4096 : 8192;
-    const auto parts = independent ? parallel::partCount(std::max(1, width * rows / grain)) : 1;
-    std::array<std::vector<Row>, parallel::maxParts> changes;
+    const auto parts =
+        independent ? tour::parallel::partCount(std::max(1, width * rows / grain)) : 1;
+    std::array<std::vector<Row>, tour::parallel::maxParts> changes;
     const bool buffered = !Preview && (parts > 1 || b.mode == Mode::Smooth);
-    parallel::runParts(parts, [&](size_t part) {
+    tour::parallel::runParts(parts, [&](size_t part) {
         const int first = lo.y + int(rows * part / parts);
         const int end = lo.y + int(rows * (part + 1) / parts);
         auto& output = changes[part];

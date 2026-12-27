@@ -8,11 +8,10 @@
 #include <future>
 #include <thread>
 
-namespace editor::parallel {
+namespace tour::parallel {
 
-// Short, synchronous CPU work. Keep the editor thread on one partition
-// and join before any renderer, history or preview consumer can run.
-// Mask strokes and scene name scans can span millions of rows. Leave
+// Short, synchronous CPU work. Keep the caller on one partition
+// and join all workers before publishing their results. Leave
 // about a quarter of larger machines available for rendering and streaming.
 // Callers limit the requested count by the amount of independent work.
 inline constexpr size_t maxParts = 24;
@@ -25,8 +24,11 @@ inline size_t partCount(size_t requested) {
 }
 
 template <class Run> void runParts(size_t count, const Run& run) {
-    if (count <= 1) {
-        run(0);
+    // Callers normally use partCount. A direct call must never index
+    // past the fixed future array or invent work for an empty range.
+    if (count <= 1 || count > maxParts) {
+        for (size_t i = 0; i < count; ++i)
+            run(i);
         return;
     }
     std::array<std::future<void>, maxParts - 1> workers;
@@ -37,4 +39,4 @@ template <class Run> void runParts(size_t count, const Run& run) {
         workers[i - 1].get();
 }
 
-} // namespace editor::parallel
+} // namespace tour::parallel

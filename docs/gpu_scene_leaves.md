@@ -61,6 +61,16 @@ member order, repairs offsets and publishes in signed cell order. Empty
 cells release their indices only after successful publication. A recent
 destination lookup checks the full cell key and rejects empty slots.
 
+For 1,024 or more dirty cells, flush can split preparation into up to
+eight parts with at least 512 cells each. Each instance slot belongs to
+one cell, so workers sort disjoint member lists, repair their offsets
+and compute conservative bounds against a read-only database. The caller
+reserves up to 512 KiB of frame scratch and reuses it across batches of
+8,192 cells. Small batches run inline without scratch. The caller joins
+the workers before allocating or publishing rows in signed cell order.
+On failure the failed cell and all later cells stay queued, even if
+their bounds were already computed. A retry recomputes those bounds.
+
 When a flight has at least 256 dirty rows covering at least one eighth of
 a table, the publisher reads that flight's dirty bits to find consecutive
 runs. Sparse updates still sort the journal. Both paths write exactly the

@@ -10,8 +10,8 @@
 #include "editor_app.h"
 #include "editor_brush_trace.h"
 #include "editor_hierarchy.h"
-#include "editor_parallel.h"
 #include "editor_transform_trs.h"
+#include <Engine/Utils/parallel.h>
 #include <charconv>
 
 #include <algorithm>
@@ -5820,11 +5820,11 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
         // Workers only read the scene. Mint IDs in history order after joining.
         const auto& names = targets;
         const size_t count = scene.hierarchy.size();
-        const size_t parts = parallel::partCount(std::max<size_t>(1, count / 32768));
+        const size_t parts = tour::parallel::partCount(std::max<size_t>(1, count / 32768));
         const size_t stride = std::max<size_t>(64, names.size());
-        static_assert(2 * parallel::maxParts <= UINT8_MAX);
+        static_assert(2 * tour::parallel::maxParts <= UINT8_MAX);
         std::vector<uint8_t> hits(stride * parts);
-        parallel::runParts(parts, [&](size_t part) {
+        tour::parallel::runParts(parts, [&](size_t part) {
             const size_t begin = count * part / parts;
             const size_t end = count * (part + 1) / parts;
             auto* local = hits.data() + part * stride;

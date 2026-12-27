@@ -226,6 +226,70 @@ void CheckDenseMoves() {
     CHECK(leaves.Flush(db) && leaves.LeafCount() == 1);
 }
 
+void CheckBatchedFlush() {
+    // Span more than a full preparation batch, reverse each member pair
+    // and publish cells in the opposite order to insertion.
+    constexpr size_t count = 9731;
+    constexpr double origin = -1.e12;
+    RenderDatabase db;
+    LeafRegistry leaves;
+    const auto mesh = db.meshes.Insert(Mesh{0, 0, 0, MeshFlagCompleteBounds});
+    std::vector<std::array<Id, 2>> ids(count);
+    for (size_t i = count; i-- > 0;) {
+        Instance instance{};
+        instance.refs = glm::uvec4(mesh.slot, mesh.generation, 0, 0);
+        instance.localSphere = glm::vec4(0, 0, 0, 1);
+        for (size_t j = 0; j < 2; ++j) {
+            const double x = origin + double(i) * kLeafCellMeters + 0.125 + 4.0 * double(j);
+            instance.worldPosition = tour::SplitDoubleFloat(glm::dvec3(x, 0, 0));
+            ids[i][j] = db.instances.Insert(instance);
+        }
+        leaves.Upsert(ids[i][1], db);
+        leaves.Upsert(ids[i][0], db);
+    }
+    CHECK(leaves.Flush(db) && leaves.PendingLeafCount() == 0);
+    const auto tickets = leaves.Tickets(db);
+    CHECK(tickets.size() == count);
+    if (tickets.size() != count)
+        return;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& t = tickets[i];
+        CHECK(t.boundsComplete && t.leaf.slot == i && t.firstMember == 2 * i && t.memberCount == 2);
+        const auto* row = db.leaves.Get(t.leaf);
+        CHECK(row && row->halfExtents.x > 3.73f && row->halfExtents.x < 3.74f);
+        if (row)
+            CHECK(tour::JoinDoubleFloat(row->worldCenter).x ==
+                  origin + double(i) * kLeafCellMeters + 2.125);
+        for (size_t j = 0; j < 2; ++j) {
+            const auto ref = db.leafMembers.Rows()[t.firstMember + j].value.ref;
+            CHECK(ref.x == ids[i][j].slot && ref.y == ids[i][j].generation);
+        }
+    }
+
+    // Reject a stale destination halfway through a batch. Preparation
+    // may have run ahead, but only the published prefix may be dequeued.
+    constexpr size_t failed = 5301;
+    CHECK(db.leaves.Erase(tickets[failed].leaf));
+    leaves.RefreshSafety();
+    CHECK(!leaves.Flush(db));
+    CHECK(leaves.PendingLeafCount() == count - failed);
+    for (const auto id : ids[failed])
+        leaves.Remove(id);
+    // Swap-erase in a previously sorted cell beyond the failed one. This
+    // checks the repaired offset and member generation on retry.
+    leaves.Remove(ids.back()[0]);
+    CHECK(leaves.Flush(db) && leaves.PendingLeafCount() == 0);
+    CHECK(db.leaves.LiveCount() == count - 1 && db.leafMembers.LiveCount() == count * 2 - 3);
+    const auto* last = db.leaves.Get(tickets.back().leaf);
+    CHECK(last && last->range.y == 1);
+    if (last)
+        CHECK(db.leafMembers.Rows()[last->range.x].value.ref.x == ids.back()[1].slot);
+    Ack(db);
+    leaves.RefreshSafety();
+    CHECK(leaves.Flush(db));
+    CHECK(db.leaves.PendingRows(0) == 0 && db.leafMembers.PendingRows(0) == 0);
+}
+
 void CheckLargeWorldAndShear() {
     RenderDatabase db{};
     LeafRegistry leaves{};
@@ -264,6 +328,7 @@ void CheckLargeWorldAndShear() {
 int main() {
     CheckMembership();
     CheckDenseMoves();
+    CheckBatchedFlush();
     CheckLargeWorldAndShear();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
