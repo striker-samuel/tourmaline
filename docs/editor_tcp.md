@@ -65,8 +65,7 @@ to renew an active reservation. Status and `work` do not renew it.
 Reconnect after `work_lost`. Nested starts fail with `already_started`.
 Single requests remain available when no one owns the editor.
 
-Background work can run alongside an active block. Both modes share the
-bounded frame-boundary queue and can receive `busy`. A background block
+Background work can run alongside an active block. A background block
 allows only status, `state`, `work`, `end`, lookups (`asset`, `resolve`),
 `changes` and `anim`. For project requests use P in place of S, even when
 the user switches tabs. A project change yields `stale_project`. End the
@@ -88,8 +87,7 @@ Only registered project animation files up to 16 MiB are accepted. Writes
 reject the selected or playing asset, a running cook, and stale source
 versions. Read the version as an opaque decimal string. Each edit saves
 independently of world undo. The editor resolves the GUID, then a worker
-reads and parses the clip and stages any changes. This holds one request
-slot, so another client can receive `busy` during preparation. The editor
+reads and parses the clip and stages any changes. The editor
 rechecks the project, asset path, selection and playback before publishing.
 It checks the original bytes again before replacing the file. Avoid
 simultaneous external writes during the final check and rename.
@@ -1470,8 +1468,11 @@ These settings apply across viewports and leave scene assets untouched.
 
 ### Scheduling
 
-Actions run on the editor thread at a frame boundary. Only one request
-can occupy the action slot. `busy` can also mean an active gesture,
+The editor starts one request per frame in arrival order. Background
+`anim` requests have a dedicated slot. Live commands, registry queries
+and session controls share a second slot and can proceed while a clip is
+being parsed. A request to an occupied slot returns `busy`. The same
+response can also mean an active gesture,
 dialog or text field. Wait for channel loading after `not_ready`. Recheck
 the document after `stale_scene`. Queued work expires after five seconds.
 A disconnect can lose a reply to an applied edit. Check state before

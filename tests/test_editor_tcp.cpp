@@ -1220,9 +1220,7 @@ void workSessions() {
     acquire(2, start + 16s);
     id = b.submit(held, start + 17s);
     assert(b.take(start + 17s));
-    assert(b.executionCurrent());
     b.disconnect(2, id);
-    assert(!b.executionCurrent());
     b.publish({}, Result{}, start + 18s);
     assert(!b.owner());
     acquire(3, start + 19s);
@@ -1261,6 +1259,27 @@ void workSessions() {
         auto a = parse(cmd);
         assert(a && std::string_view(bg.prepare(*a, 3)) == "background_only");
     }
+    // A long parse can finish in the same frame as a different client's
+    // foreground edit. Never swap replies, even after a disconnect.
+    Bridge concurrent;
+    const auto t = concurrent.submit(*add, start);
+    Action ui;
+    ui.verb = Verb::Select;
+    const auto foreground = concurrent.submit(ui, start);
+    assert(t && foreground && t != foreground && !concurrent.submit(*add, start));
+    assert(concurrent.take(start)->verb == Verb::AnimationAsset);
+    assert(concurrent.clipCurrent() && concurrent.take(start)->verb == Verb::Select);
+    concurrent.publish({}, Result{.scene = 99}, start + 1s, Result{.scene = 1});
+    assert(concurrent.receive(foreground, start + 1s)->scene == 99);
+    assert(concurrent.receive(t, start + 1s)->scene == 1 && !concurrent.clipCurrent());
+    auto disconnected = concurrent.submit(*add, start);
+    assert(concurrent.take(start) && concurrent.clipCurrent());
+    concurrent.disconnect(5, disconnected);
+    assert(!concurrent.clipCurrent() && !concurrent.submit(*add, start));
+    const auto next = concurrent.submit(ui, start);
+    assert(next && concurrent.take(start));
+    concurrent.publish({}, Result{.scene = 7}, start, Result{"cancelled"});
+    assert(concurrent.receive(next, start)->scene == 7 && concurrent.submit(*add, start));
     editor::AssetUpdates updates;
     using Kind = editor::AssetUpdates::Kind;
     assert(!updates.after(0).reset && !updates.after(0).guid[0]);
@@ -1332,7 +1351,10 @@ int main(int argc, char** argv) {
                                      action->session,
                                      2,
                                      0};
-                    server.publish({false, 1}, result);
+                    if (action->verb == Verb::AnimationAsset)
+                        server.publish({false, 1}, {}, result);
+                    else
+                        server.publish({false, 1}, result);
                 }
             }
             std::cout << "ok" << std::endl;

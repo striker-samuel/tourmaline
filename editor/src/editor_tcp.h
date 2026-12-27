@@ -685,7 +685,7 @@ struct Result {
     std::optional<size_t> changed{};
 };
 
-// One worker, one bounded action slot. Only the editor thread calls this
+// One socket worker and bounded live and clip slots. Only the editor thread calls this
 // interface. The worker has no route to an EditorApp or its documents.
 class Endpoint {
   public:
@@ -699,8 +699,10 @@ class Endpoint {
     bool failed() const;
     std::optional<Action> take(bool interrupt = false);
     uint64_t owner() const;
-    bool executionCurrent() const;
-    void publish(Status status, std::optional<Result> result = {});
+    bool clipCurrent() const;
+    void publish(Status status,
+                 std::optional<Result> result = {},
+                 std::optional<Result> clipResult = {});
 
   private:
     struct Server;

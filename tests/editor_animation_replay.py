@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Run the hidden, no-scene animation editor on an isolated project (requires GPU)."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import math
 import os
@@ -483,7 +484,14 @@ def exercise_work(active, port, key, writes, content):
                     # untouched while editing a multi-take copy in the project.
                     request = f"anim {p} {'f'*32} 0"
                     first = send(bg, request, cues=0)
-                    added = send(bg, request + f" add {first['version']} 0.1 effect footstep", cues=1)
+                    with ThreadPoolExecutor(max_workers=1) as worker:
+                        add = request + f" add {first['version']} 0.1 effect footstep"
+                        pending = worker.submit(send, bg, add, cues=1)
+                        time.sleep(.025)
+                        scene = send(active, f"workspace {scene} assets", workspace="assets",
+                                     asset=other)["scene"]
+                        print("Live workspace switched while clip pending", not pending.done())
+                        added = pending.result()
                     send(bg, request + " cue 0", tag="footstep")
                     send(active, f"workspace {scene}", asset=other)
                     send(bg, request + f" remove 0 {added['version']}", version=first["version"], cues=0)

@@ -168,7 +168,7 @@ tcp::Result EditorApp::TcpProject(const tcp::Action& a) {
     job->request = a;
     if (const char* error = ResolveProjectClip(a, job->path))
         return {error};
-    // One bounded request at a time. Never access a live editor object
+    // One bounded clip request at a time. Never access a live editor object
     // or mutate a source from the worker.
     m_tcpClip = std::async(std::launch::async, [job] {
         job->result = job->prepare();
@@ -179,7 +179,7 @@ tcp::Result EditorApp::TcpProject(const tcp::Action& a) {
 
 tcp::Result EditorApp::FinishProjectClip() {
     auto job = m_tcpClip.get();
-    if (!m_tcp.executionCurrent())
+    if (!m_tcp.clipCurrent())
         return {"cancelled"};
     std::string path;
     if (const char* error = ResolveProjectClip(job->request, path))

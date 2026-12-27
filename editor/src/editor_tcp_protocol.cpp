@@ -1412,53 +1412,67 @@ Sample Bridge::read() {
     std::lock_guard lock(mutex);
     return sample;
 }
-void Bridge::publish(Status status, std::optional<Result> result, Time now) {
+void Bridge::publish(Status status,
+                     std::optional<Result> result,
+                     Time now,
+                     std::optional<Result> clipResult) {
+    // Only the editor thread writes completed. Preserve both replies if the
+    // socket worker owns the lock during this publication.
     if (result)
-        completed = result;
+        live.completed = std::move(result);
+    if (clipResult)
+        clip.completed = std::move(clipResult);
     std::unique_lock lock(mutex, std::try_to_lock);
     if (!lock)
         return;
     sample = {sample.number + 1, now, status};
-    if (completed) {
-        if (executing && executing == ticket) {
-            if (!completed->error && pending.verb == Verb::Start &&
-                pending.mode == WorkMode::Active)
-                active = pending.session;
-            if (pending.session && active == pending.session) {
+    for (auto* s : {&live, &clip}) {
+        if (!s->completed)
+            continue;
+        if (s->executing && s->executing == s->ticket) {
+            const auto& a = s->pending;
+            if (!s->completed->error && a.verb == Verb::Start && a.mode == WorkMode::Active)
+                active = a.session;
+            if (a.session && active == a.session) {
                 idleUntil = now + workIdle;
-                if (pending.verb == Verb::End && !completed->error)
+                if (a.verb == Verb::End && !s->completed->error)
                     active = 0;
             }
-            reply = completed;
+            s->reply = std::move(s->completed);
         }
-        executing = 0;
-        completed.reset();
+        s->executing = 0;
+        s->completed.reset();
     }
 }
 uint64_t Bridge::submit(const Action& action, Time now) {
     std::lock_guard lock(mutex);
-    if (ticket || executing)
+    auto& s = action.verb == Verb::AnimationAsset ? clip : live;
+    if (s.ticket || s.executing)
         return 0;
-    ticket = ++next;
-    pending = action;
-    deadline = now + 5s;
-    return ticket;
+    s.ticket = ++next;
+    s.pending = action;
+    s.deadline = now + 5s;
+    return s.ticket;
+}
+void Bridge::cancelLocked(uint64_t id) {
+    if (!id)
+        return;
+    for (auto* s : {&live, &clip}) {
+        if (s->ticket == id) {
+            s->ticket = 0;
+            s->reply.reset();
+        }
+    }
 }
 void Bridge::cancel(uint64_t id) {
     std::lock_guard lock(mutex);
-    if (ticket == id) {
-        ticket = 0;
-        reply.reset();
-    }
+    cancelLocked(id);
 }
 void Bridge::disconnect(uint64_t session, uint64_t id) {
     std::lock_guard lock(mutex);
     if (session && active == session)
         active = 0;
-    if (id && ticket == id) {
-        ticket = 0;
-        reply.reset();
-    }
+    cancelLocked(id);
 }
 
 std::optional<Action> Bridge::take(Time now, bool interrupt) {
@@ -1467,29 +1481,31 @@ std::optional<Action> Bridge::take(Time now, bool interrupt) {
         return {};
     if (active && (interrupt || now >= idleUntil))
         active = 0;
-    if (!ticket || executing || reply || now >= deadline)
+    // Start at most one action per frame in ticket order. A running clip
+    // parse never blocks a user takeover or a request on the live editor.
+    auto& s = clip.ready(now) && (!live.ready(now) || clip.ticket < live.ticket) ? clip : live;
+    if (!s.ready(now))
         return {};
-    // Recheck at execution. A local takeover or timeout can happen
-    // after the socket worker queued a command, even in this frame.
-    if (pending.mode == WorkMode::Active && pending.verb != Verb::Start &&
-        pending.session != active) {
-        reply = Result{"work_lost"};
+    if (s.pending.mode == WorkMode::Active && s.pending.verb != Verb::Start &&
+        s.pending.session != active) {
+        s.reply = Result{"work_lost"};
         return {};
     }
-    executing = ticket;
-    return pending;
+    s.executing = s.ticket;
+    return s.pending;
 }
 std::optional<Result> Bridge::receive(uint64_t id, Time now) {
     std::lock_guard lock(mutex);
-    if (ticket != id)
+    auto& s = clip.ticket == id ? clip : live;
+    if (!id || s.ticket != id)
         return Result{"cancelled"};
-    if (!executing && !reply && now >= deadline)
-        reply = Result{"timeout"};
-    if (!reply)
+    if (!s.executing && !s.reply && now >= s.deadline)
+        s.reply = Result{"timeout"};
+    if (!s.reply)
         return {};
-    auto result = reply;
-    reply.reset();
-    ticket = 0;
+    auto result = std::move(s.reply);
+    s.reply.reset();
+    s.ticket = 0;
     return result;
 }
 

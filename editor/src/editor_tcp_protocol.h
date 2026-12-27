@@ -28,16 +28,19 @@ std::string format(const Result& result);
 class Bridge {
   public:
     Sample read();
-    void publish(Status status, std::optional<Result> result, Time now);
+    void publish(Status status,
+                 std::optional<Result> result,
+                 Time now,
+                 std::optional<Result> clipResult = {});
     uint64_t submit(const Action& action, Time now);
     void cancel(uint64_t id);
     std::optional<Action> take(Time now, bool interrupt = false);
     uint64_t owner() const {
         return active.load();
     }
-    bool executionCurrent() {
+    bool clipCurrent() {
         std::lock_guard lock(mutex);
-        return executing && executing == ticket;
+        return clip.executing && clip.executing == clip.ticket;
     }
     void disconnect(uint64_t session, uint64_t id);
     std::optional<Result> receive(uint64_t id, Time now);
@@ -45,12 +48,21 @@ class Bridge {
   private:
     std::mutex mutex;
     Sample sample{};
-    uint64_t next = 0, ticket = 0, executing = 0;
-    Time deadline{}, idleUntil{};
+    uint64_t next = 0;
+    Time idleUntil{};
     std::atomic<uint64_t> active{};
     static constexpr auto workIdle = std::chrono::seconds(15);
-    Action pending{};
-    std::optional<Result> reply, completed;
+    struct Slot {
+        uint64_t ticket{}, executing{};
+        Time deadline{};
+        Action pending{};
+        std::optional<Result> reply, completed;
+        bool ready(Time now) const {
+            return ticket && !executing && !reply && now < deadline;
+        }
+    };
+    Slot live, clip;
+    void cancelLocked(uint64_t id);
 };
 
 // The receive scratch may span many frames and contain several commands.

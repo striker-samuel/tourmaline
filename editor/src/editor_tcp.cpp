@@ -293,16 +293,18 @@ uint16_t Endpoint::port() const {
 uint64_t Endpoint::owner() const {
     return server ? server->bridge.owner() : 0;
 }
-bool Endpoint::executionCurrent() const {
-    return server && !server->fatal && server->bridge.executionCurrent();
+bool Endpoint::clipCurrent() const {
+    return server && !server->fatal && server->bridge.clipCurrent();
 }
 std::optional<Action> Endpoint::take(bool interrupt) {
     if (!server || server->token.empty())
         return {};
     return server->bridge.take(Clock::now(), interrupt);
 }
-void Endpoint::publish(Status status, std::optional<Result> result) {
+void Endpoint::publish(Status status,
+                       std::optional<Result> result,
+                       std::optional<Result> clipResult) {
     if (server)
-        server->bridge.publish(status, result, Clock::now());
+        server->bridge.publish(status, std::move(result), Clock::now(), std::move(clipResult));
 }
 } // namespace editor::tcp

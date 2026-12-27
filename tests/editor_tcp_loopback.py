@@ -85,6 +85,7 @@ def exercise(server, stack):
     assert b"mode=background" in action(other, reader, b"start 7 background")
     assert action(other, reader, b"clear 7") == b"v2 error background_only\n"
     assert b"scene=7" in action(other, reader, b"asset 2 0 *")
+    assert b"scene=7" in action(other, reader, b"anim 2 " + b"a"*32 + b" 0")
     assert b"mode=none" in action(other, reader, b"end")
     assert b"mode=none" in action(sock, stream, b"end")
     assert b"mode=active" in action(other, reader, b"start 7 active")
