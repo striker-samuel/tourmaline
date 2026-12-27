@@ -189,6 +189,36 @@ def verify(client, token, counts, contacts, args):
         expect(brush + " spacing .25", spacing=0.25)
         probe = f"terrain {scene} {x} {z}"
         original = expect(probe)
+        if args.wide_paint and count >= 2:
+            before_rows = expect(brush, row=0)
+            for invalid in (str(count), f"1 {count} .5"):
+                assert client.request(f"v2 {brush} rows {invalid}") == "v2 error invalid_ecotope"
+                assert expect(brush) == before_rows
+            expect(f"{brush} layer density")
+            assert client.request(f"v2 {brush} rows 1") == "v2 error wrong_channel"
+            expect(f"{brush} layer ecotope")
+            blended = expect(f"{brush} rows 1 0 .5", row=1, second=0, blend=0.5)
+            expect(f"paint {scene} dab {x} {z}")
+            painted = expect(probe, mix="0:128,1:127")
+            assert painted != original
+            edge = f"terrain {scene} {x + float(blended['radius'])} {z}"
+            border = expect(edge)
+            point = f"{x} {z} {x} {z}"
+            expect(f"paint {scene} smooth {point}")
+            smooth = expect(edge)
+            assert smooth != border and expect(brush) == blended
+            expect(f"undo {scene} channels")
+            assert expect(edge) == border and expect(probe) == painted
+            expect(f"paint {scene} erase {point}")
+            assert expect(probe) == original and expect(brush) == blended
+            expect(f"undo {scene} channels")
+            assert expect(probe) == painted
+            expect(f"undo {scene} channels")
+            assert expect(probe) == original
+            assert expect(f"{brush} rows 0") == before_rows
+            for name, result in (("blended", painted), ("edge", border), ("smooth", smooth),
+                                 ("restore", original)):
+                print("Rows", name, result["rgba"], result["mix"], flush=True)
         rgba = original["rgba"].split(",")
         snapshots = [original]
         for layer, lane, target, byte in (("density", 1, .8, 204), ("coverage", 3, .75, 191)):

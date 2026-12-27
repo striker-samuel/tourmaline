@@ -39,6 +39,9 @@ class EditorClientTests(unittest.TestCase):
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),
             ("brush 3 fit 0", "v2 brush 3 fit 0.0"),
             ("brush 3 layer density", "v2 brush 3 layer density"),
+            ("brush 3 rows 2", "v2 brush 3 rows 2"),
+            ("brush 3 rows 1 4 .75", "v2 brush 3 rows 1 4 0.75"),
+            ("paint 3 --type smooth 1 2 3 4", "v2 paint 3 smooth 1.0 2.0 3.0 4.0"),
             ("brush 3 hardness .6", "v2 brush 3 hardness 0.6"),
             ("stroke 3 --type dab .3 .51", "v2 stroke 3 dab 0.3 0.51"),
             ("paint 3 --type lower -415 -8801 -375 -8801",
@@ -59,6 +62,15 @@ class EditorClientTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.invoke(command, wire)
+
+    def test_invalid_rows(self):
+        for args in ("rows 0 1", "rows 0 -1 .25", "rows hi", "rows 0 1 nan",
+                     "rows -1", "rows 0 1 1.01", "layer density 0 1"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "brush", "3", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
 
     def test_no_retry_after_disconnect(self):
         with patch("socket.create_connection") as connect:

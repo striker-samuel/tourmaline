@@ -358,6 +358,25 @@ void Panel::channelControls(glm::vec2 p) {
         ImGui::TextWrapped("Give at least one channel a nonzero weight.");
 }
 
+bool Panel::selectRows(int first, int second, float blend) {
+    if (!doc || doc->drawing())
+        return false;
+    const auto count = int(doc->ecotopes.rows.size());
+    if (first < 0 || first >= count || second < -1 || second >= count ||
+        !(blend >= 0 && blend <= 1))
+        return false;
+    auto& c = brush.channels;
+    c.useRows(first);
+    c.second = second;
+    c.blend = second >= 0 ? blend : 0.f;
+    brush.mode = Mode::Paint;
+    map.tool = wm::Tool::Sculpt;
+    // A previous map undo may have suppressed the rest of that drag.
+    // Selecting a target starts a fresh gesture even with the map closed.
+    suppress = picking = sampleOnClick = false;
+    return true;
+}
+
 void Panel::ecotopeControls() {
     auto& rows = doc->ecotopes.rows;
     auto& c = brush.channels;
@@ -380,31 +399,29 @@ void Panel::ecotopeControls() {
             return std::string("Foundation mix");
         return std::to_string(i) + "  " + (i < int(rows.size()) ? rows[i].Name() : "Missing row");
     };
-    auto choose = [&](const char* title, int& id) {
+    auto choose = [&](const char* title, int id, bool secondary) {
         if (ImGui::BeginCombo(title, label(id).c_str())) {
             for (int i = 0; i < int(rows.size()); ++i) {
                 ImGui::PushID(i);
                 if (ImGui::Selectable(label(i).c_str(), i == id)) {
-                    c.picked.reset();
-                    id = i;
-                    brush.mode = Mode::Paint;
-                    map.tool = wm::Tool::Sculpt;
-                    picking = sampleOnClick = false;
+                    if (secondary)
+                        selectRows(c.first, i, c.blend);
+                    else
+                        selectRows(i, c.second < int(rows.size()) ? c.second : -1, c.blend);
                 }
                 ImGui::PopID();
             }
             ImGui::EndCombo();
         }
     };
-    choose("Ecotope", c.first);
+    choose("Ecotope", c.first, false);
     if (c.first >= 0 && c.first < int(rows.size()) && rows.size() > 1) {
         bool blending = c.second >= 0;
         if (ImGui::Checkbox("Blend rows", &blending)) {
-            c.second = blending ? (c.first + 1) % int(rows.size()) : -1;
-            c.blend = blending ? .5f : 0.f;
+            selectRows(c.first, blending ? (c.first + 1) % int(rows.size()) : -1, .5f);
         }
         if (blending) {
-            choose("Second", c.second);
+            choose("Second", c.second, true);
             ImGui::SliderFloat("Blend", &c.blend, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         }
     }
@@ -423,12 +440,8 @@ void Panel::ecotopeControls() {
             ImGui::TableNextColumn();
             ImGui::Text("%d", i);
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(rows[i].Name(), i == c.first)) {
-                c.useRows(i);
-                brush.mode = Mode::Paint;
-                map.tool = wm::Tool::Sculpt;
-                picking = sampleOnClick = false;
-            }
+            if (ImGui::Selectable(rows[i].Name(), i == c.first))
+                selectRows(i);
             ImGui::PopID();
         }
         ImGui::EndTable();

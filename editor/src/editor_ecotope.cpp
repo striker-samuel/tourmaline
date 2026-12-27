@@ -830,13 +830,22 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                 };
                 if (pixel.a >= 128) {
                     if (strength.r > 0) {
-                        for (auto& weight : goal.w)
-                            weight *= strength.r;
-                        goal.Add(paint, 1 - strength.r);
-                        result = goal.Pack();
-                        const float sum = std::max(1.f, mix.r + mix.b);
-                        out.r = byte(mix.r / sum);
-                        out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
+                        if (b.mode == Mode::Restore && strength.r == 1.f) {
+                            // Source runs need not be sorted by weight. A full
+                            // restore keeps the exact slot IDs and base bytes.
+                            const auto& original = tiles[tile(x, z)].original;
+                            result = original.mix(index(x, z));
+                            out.r = original.pixels[index(x, z)].r;
+                            out.b = original.pixels[index(x, z)].b;
+                        } else {
+                            for (auto& weight : goal.w)
+                                weight *= strength.r;
+                            goal.Add(paint, 1 - strength.r);
+                            result = goal.Pack();
+                            const float sum = std::max(1.f, mix.r + mix.b);
+                            out.r = byte(mix.r / sum);
+                            out.b = std::min(uint8_t(255 - out.r), byte(mix.b / sum));
+                        }
                     }
                     if (strength.g > 0)
                         out.g = byte(mix.g);

@@ -93,8 +93,35 @@ for **Paint only**. This changes the live weights to isolate the requested
 channel. A weighted brush reports `layer=mix`. Save a preset first if you
 want to restore the mix later. In Paint mode, `brush S target 0.8` sets the
 scalar input for the selected density or coverage operation. Ecotope
-palette rows remain separate from scalar inputs. Coverage below 0.5 opens
+palette rows use the controls below. Coverage below 0.5 opens
 holes in the terrain. Use `terrain S X Z` to inspect the resulting bytes.
+
+### Painting ecotope rows
+
+Use `ecotope S INDEX` to look up the name and surface weights for a row
+in the bound landscape. After selecting the channels tool, choose
+`brush S layer ecotope` to isolate the palette. Then use
+`brush S rows FIRST` for one row or `brush S rows FIRST SECOND WEIGHT`
+for a blend. Row indices are zero-based. The weight belongs to the second
+row and ranges from 0 to 1. In a weighted brush the other lanes keep
+their existing weights.
+
+```sh
+python tools/editor_tcp.py 49321 tool 3 channels
+python tools/editor_tcp.py 49321 brush 3 layer ecotope
+python tools/editor_tcp.py 49321 brush 3 rows 1 4 .25
+python tools/editor_tcp.py 49321 paint 3 --type dab -415 -8801
+python tools/editor_tcp.py 49321 terrain 3 -415 -8801
+python tools/editor_tcp.py 49321 undo 3 channels
+```
+
+The example targets 75% of row 1 and 25% of row 4. Flow, falloff and
+the current row operation affect the actual mix. Inspect `terrain` for
+the resulting row IDs and byte weights. A `brush` query reports the
+target as `row`, plus `second` and `blend` when active. The special
+readbacks `sampled` and `foundation` indicate the eyedropper or base
+weights. Choosing rows clears a sampled mix and returns to Paint mode,
+as in the panel. Invalid row indices leave the brush untouched.
 
 ### Typed strokes and direct queries
 
@@ -104,7 +131,9 @@ Insert a stroke type after the scene generation, for example
 The default `line` delegates spacing to the brush. `dab` takes just one
 coordinate pair. `erase` applies the pen eraser behavior. Sculpt also
 accepts `raise`, `lower`, `flatten`, `smooth` and `rake` as one-stroke
-overrides without changing the preset.
+overrides without changing the preset. On Channels, `smooth` uses the
+Shift brush and `erase` restores the source like Ctrl. Both honor layer
+weights and leave the brush mode intact after the stroke.
 
 Run `python tools/editor_tcp.py 49321 brush 3 strength .12` to change the
 same control as the inspector. Brush settings are session edits. They do
@@ -257,7 +286,10 @@ density, ecotope and coverage separately. Choose a start point surrounded
 by editable terrain with room for at least 2.5 radii on either side.
 The test centers each line on the first X coordinate and offsets Z by
 minus 3/16 of a radius. It prints seven RGBA samples and checks the full
-sample replies after undo, redo and a second undo. On Highlands, the
+sample replies after undo, redo and a second undo. With two or more
+palette entries it also tests an equal mix of rows 1 and 0, smoothing
+at its edge, and source restoration. Choose a point where those edits
+are visible and the terrain extends past the tip. On Highlands the
 example above straddles the 1 km tile edges at X = -1000 and X = 0.
 The printed milliseconds include TCP and frame scheduling for the whole
 line. Use the brush trace for per-frame CPU costs.

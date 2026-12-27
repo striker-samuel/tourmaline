@@ -96,6 +96,12 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         case BrushSetting::Layer:
             m_ecotopes.paintOnly(int(a.channel));
             break;
+        case BrushSetting::Rows:
+            if (c.ecotope <= 0)
+                return {"wrong_channel"};
+            if (!m_ecotopes.selectRows(a.firstRow, a.secondRow, p[0]))
+                return {"invalid_ecotope"};
+            break;
         case BrushSetting::Flow:
             b.flow = p[0];
             break;
@@ -126,7 +132,11 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                        doc->pitch(),
                                        doc->maxBrushRadius(),
                                        target() ? std::optional(*target()) : std::nullopt,
-                                       mode};
+                                       mode,
+                                       c.first,
+                                       c.second,
+                                       c.blend,
+                                       c.picked.has_value()};
         return result;
     }
     if (a.verb == Verb::Brush) {

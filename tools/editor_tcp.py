@@ -65,8 +65,9 @@ def main():
             cmd.add_argument("index", type=int)
         elif name == "brush":
             cmd.add_argument("mode", nargs="?", choices=("radius", "strength", "spacing", "fit",
-                             "layer", "flow", "hardness", "target"))
+                             "layer", "flow", "hardness", "target", "rows"))
             cmd.add_argument("value", nargs="?")
+            cmd.add_argument("blend", nargs="*", help="rows accepts a second row and its weight")
         elif name == "tool":
             cmd.add_argument("mode", choices=("select", "sculpt", "scatter", "channels"))
         elif name in ("stroke", "paint"):
@@ -86,7 +87,18 @@ def main():
     if args.command == "brush" and (args.mode is None) != (args.value is None):
         parser.error("brush takes either no settings or one setting and its value")
     if args.command == "brush" and args.value is not None:
-        if args.mode == "layer":
+        if args.blend and (args.mode != "rows" or len(args.blend) != 2):
+            parser.error("brush rows takes FIRST or FIRST SECOND WEIGHT")
+        if args.mode == "rows":
+            try:
+                args.value = int(args.value)
+                if args.blend:
+                    args.blend = [int(args.blend[0]), float(args.blend[1])]
+            except ValueError:
+                parser.error("brush rows requires integer row indices and a numeric weight")
+            if args.value < 0 or (args.blend and (args.blend[0] < 0 or not 0 <= args.blend[1] <= 1)):
+                parser.error("indices must be nonnegative and weight must be in [0,1]")
+        elif args.mode == "layer":
             if args.value not in ("ecotope", "density", "coverage"):
                 parser.error("layer must be ecotope, density or coverage")
         else:
@@ -109,6 +121,7 @@ def main():
                     fields.append(args.mode)
                 if args.command == "brush" and args.value is not None:
                     fields.append(str(args.value))
+                    fields.extend(map(str, args.blend))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
                 if args.command == "asset":

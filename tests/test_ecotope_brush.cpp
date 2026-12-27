@@ -197,6 +197,22 @@ void panelGesture(const fs::path& dir) {
     check(panel.undo() && bound->sample(contact) == painted && panel.undo() &&
               bound->sample(contact) == original && !panel.dirty(),
           "independent channel edits roll back in order");
+    panel.paintOnly(0);
+    tip.mode = Mode::Smooth;
+    panel.sampleOnClick = true;
+    check(panel.selectRows(1, 2, .25f) && tip.mode == Mode::Paint && !panel.sampleOnClick,
+          "choosing a blend exits picking and smoothing");
+    check(!panel.selectRows(2, 3, 0) && !panel.selectRows(-1) && !panel.selectRows(1, 2, 1.2f),
+          "reject invalid ecotope rows before changing the active blend");
+    panel.paint(contact, 1, 1, false);
+    check(!panel.selectRows(0), "cannot switch rows during a stroke");
+    panel.finishViewport(false);
+    const auto rows = bound->painted(contact);
+    check(rows.index[0] == 1 && rows.weight[0] == 191 && rows.index[1] == 2 &&
+              rows.weight[1] == 64 && panel.undo() && bound->sample(contact) == original,
+          "selected ecotope rows paint normalized weights and undo");
+    check(panel.selectRows(0) && tip.channels.second == -1 && tip.channels.blend == 0,
+          "single row clears the secondary target");
     ImGui::End();
     ImGui::Render();
     ImGui::DestroyContext();
@@ -315,6 +331,46 @@ void wideBrush(const fs::path& dir) {
     wide.doc.cancel();
     wide.publish();
     check(wide.masks == painted && wide.doc.dirtyCount() == 4, "wide smooth cancel exact");
+}
+
+void restoreSource(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    // Source paint may be in authored order rather than sorted by weight.
+    EcotopeTable table;
+    table.rows = {{"Base", 0, 0}, {"Copper", 240, 0}, {"Cedar", 0, 185}};
+    const EcotopeMix authored{{1, 2, 0, 0}, {25, 75, 0, 0}};
+    const EcotopeTable::Tile tile(256 * 256, authored);
+    const auto data = table.Encode(2, 256, [&](unsigned) -> const auto& { return tile; });
+    std::ofstream(dir / EcotopeTable::File, std::ios::binary)
+        .write(reinterpret_cast<const char*>(data.data()), data.size());
+    Document doc;
+    doc.load(dir);
+    const glm::vec2 p(12, 12);
+    const auto original = doc.sample(p);
+    Brush b;
+    b.radius = 20;
+    b.flow = b.hardness = 1;
+    b.channels.first = 0;
+    doc.stroke(p, b);
+    doc.finish();
+    check(doc.painted(p).Total() == 255, "overwrite imported mix");
+    b.mode = Mode::Restore;
+    b.flow = .5f;
+    doc.stroke(p, b);
+    doc.finish();
+    const auto partial = doc.painted(p);
+    check(partial.Total() > 100 && partial.Total() < 255, "partial restore blends weights");
+    b.flow = 1;
+    doc.stroke(p, b);
+    doc.finish();
+    check(doc.sample(p) == original && doc.painted(p) == authored,
+          "restore keeps original palette slot order");
+    doc.undo();
+    check(doc.painted(p) == partial, "undo recovers partial mix");
+    doc.redo();
+    doc.save();
+    check(EcotopeTable::Read(dir) == data, "restored source round trips byte for byte");
 }
 
 void indexedPaint(const fs::path& dir) {
@@ -785,6 +841,7 @@ int main(int argc, char** argv) {
     try {
         test(dir);
         indexedPaint(dir / "palette");
+        restoreSource(dir / "restore");
         fs::create_directory(dir / "panel");
         fixture(dir / "panel");
         wideBrush(dir / "panel");

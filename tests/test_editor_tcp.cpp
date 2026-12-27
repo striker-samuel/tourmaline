@@ -83,6 +83,10 @@ void protocol() {
     assert(action("v2 brush 7 spacing 2").action->setting == BrushSetting::Spacing);
     assert(action("v2 brush 7 layer density").action->channel == Channel::Density);
     assert(action("v2 brush 7 layer coverage").action->channel == Channel::Coverage);
+    assert(action("v2 brush 7 rows 0").action->secondRow == -1);
+    const auto rows = action("v2 brush 7 rows 1 4 .75").action;
+    assert(rows && rows->setting == BrushSetting::Rows && rows->firstRow == 1 &&
+           rows->secondRow == 4 && rows->points[0] == .75f);
     assert(action("v2 brush 7 target .6").action->setting == BrushSetting::Target);
     assert(action("v2 brush 7 flow 1").action->setting == BrushSetting::Flow);
     assert(action("v2 brush 7 hardness 0").action->setting == BrushSetting::Hardness);
@@ -117,6 +121,14 @@ void protocol() {
                          "v2 brush 7 radius 40001",
                          "v2 brush 7 radius 0",
                          "v2 brush 7 layer mix",
+                         "v2 brush 7 rows 1.5",
+                         "v2 brush 7 rows -1",
+                         "v2 brush 7 rows 2 3",
+                         "v2 brush 7 rows 2 -1 .5",
+                         "v2 brush 7 rows 2 1 nan",
+                         "v2 brush 7 rows 2 1 1.001",
+                         "v2 brush 7 rows 2 1 -.001",
+                         "v2 brush 7 layer density 1 2",
                          "v2 brush 7 layer invalid",
                          "v2 brush 7 flow 0",
                          "v2 brush 7 target 1.1",
@@ -180,6 +192,8 @@ void queries() {
     r.data = ChannelInfo{Channel::Density, 320, 1, .5f, .25f, 2, 512, 0, "paint"};
     assert(format(r).ends_with(" tool=channels layer=density mode=paint radius=320 flow=1 "
                                "hardness=0.5 spacing=0.25 pitch=2 max_radius=512 target=0\n"));
+    r.data = ChannelInfo{Channel::Ecotope, 10, 1, .5f, .25f, 2, 512, {}, "paint", 1, 4, .75f};
+    assert(format(r).ends_with(" row=1 second=4 blend=0.75\n"));
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, 0, 0, 0, true};
@@ -213,6 +227,9 @@ void queries() {
     assert(format(r).size() <= maxReply);
     auto& t = r.data.emplace<TerrainInfo>();
     assert(format(r).ends_with(" rows=0 mix=none\n"));
+    t.index = {0, 4, 0, 5};
+    t.weight = {0, 25, 0, 75};
+    assert(format(r).ends_with(" mix=4:25,5:75\n"));
     t.height = -123.125f;
     t.normal = {0, 1, 0};
     t.spacing = .5f;

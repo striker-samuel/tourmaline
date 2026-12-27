@@ -34,16 +34,21 @@ const char* EditorApp::TcpStroke(const tcp::Action& a) {
         return "not_ready";
     if (m_tool == Tool::Scatter && !m_placement.preview.ok)
         return "not_ready";
-    // Explicit sculpt operations are scoped to this transaction, just as
+    // Explicit brush operations are scoped to this transaction, just as
     // the pen eraser overrides a tip without changing the saved preset.
     struct RestoreOp {
         int& op;
         int original;
+        ecotope::Mode& mode;
+        ecotope::Mode originalMode;
         ~RestoreOp() {
             op = original;
+            mode = originalMode;
         }
-    } restore{m_paintOp, m_paintOp};
-    if (a.stroke >= tcp::Stroke::Raise) {
+    } restore{m_paintOp, m_paintOp, m_ecotopes.liveBrush().mode, m_ecotopes.liveBrush().mode};
+    if (a.stroke == tcp::Stroke::Smooth && m_tool == Tool::Channels) {
+        restore.mode = ecotope::Mode::Smooth;
+    } else if (a.stroke >= tcp::Stroke::Raise) {
         if (m_tool != Tool::Sculpt)
             return "wrong_tool";
         m_paintOp = int(a.stroke) - int(tcp::Stroke::Raise);

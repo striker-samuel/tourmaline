@@ -44,15 +44,16 @@ std::string statusLine(const Sample& sample, Time now) {
 }
 
 constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
-constexpr std::array<Text, 9> settings{"current",
-                                       "radius",
-                                       "strength",
-                                       "spacing",
-                                       "fit",
-                                       "layer",
-                                       "flow",
-                                       "hardness",
-                                       "target"};
+constexpr std::array<Text, 10> settings{"current",
+                                        "radius",
+                                        "strength",
+                                        "spacing",
+                                        "fit",
+                                        "layer",
+                                        "flow",
+                                        "hardness",
+                                        "target",
+                                        "rows"};
 constexpr std::array<Text, 4> layers{"ecotope", "density", "coverage", "mix"};
 constexpr std::array<Text, 8>
     strokes{"line", "dab", "erase", "raise", "lower", "flatten", "smooth", "rake"};
@@ -137,10 +138,20 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Tool;
         if (!choice(args[2], tools, a.tool) || a.tool == Tool::Other)
             return {bad, {}};
-    } else if (cmd == "brush" && (n == 2 || n == 4)) {
+    } else if (cmd == "brush" && (n == 2 || n == 4 || n == 6)) {
         a.verb = Verb::Brush;
-        if (n == 4) {
+        if (n > 2) {
             if (!choice(args[2], settings, a.setting) || a.setting == BrushSetting::Current)
+                return {bad, {}};
+            if (a.setting == BrushSetting::Rows) {
+                if (!number(args[3], a.firstRow) || a.firstRow < 0)
+                    return {bad, {}};
+                if (n == 6 && (!number(args[4], a.secondRow) || a.secondRow < 0 || !coords(5, 1) ||
+                               a.points[0] < 0 || a.points[0] > 1))
+                    return {bad, {}};
+                return {{}, a};
+            }
+            if (n != 4)
                 return {bad, {}};
             if (a.setting == BrushSetting::Layer) {
                 if (!choice(args[3], layers, a.channel) || a.channel == Channel::Mix)
@@ -289,11 +300,21 @@ std::string format(const Result& r) {
         return std::string("v2 error ") + r.error + "\n";
     std::string prefix = "v2 ok scene=" + std::to_string(r.scene);
     if (auto* c = std::get_if<ChannelInfo>(&r.data)) {
-        return prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +
-               " mode=" + c->mode + " radius=" + decimal(c->radius) + " flow=" + decimal(c->flow) +
-               " hardness=" + decimal(c->hardness) + " spacing=" + decimal(c->spacing) +
-               " pitch=" + decimal(c->pitch) + " max_radius=" + decimal(c->maxRadius) +
-               (c->target ? " target=" + decimal(*c->target) : "") + "\n";
+        auto line = prefix + " tool=channels layer=" + std::string(layers[size_t(c->layer)]) +
+                    " mode=" + c->mode + " radius=" + decimal(c->radius) +
+                    " flow=" + decimal(c->flow) + " hardness=" + decimal(c->hardness) +
+                    " spacing=" + decimal(c->spacing) + " pitch=" + decimal(c->pitch) +
+                    " max_radius=" + decimal(c->maxRadius) +
+                    (c->target ? " target=" + decimal(*c->target) : "");
+        if (c->layer == Channel::Ecotope || c->layer == Channel::Mix) {
+            line += " row=";
+            line += c->picked         ? "sampled"
+                    : c->firstRow < 0 ? "foundation"
+                                      : std::to_string(c->firstRow);
+            if (c->secondRow >= 0)
+                line += " second=" + std::to_string(c->secondRow) + " blend=" + decimal(c->blend);
+        }
+        return line + "\n";
     }
     if (auto* s = std::get_if<ScatterInfo>(&r.data)) {
         auto line = prefix + " tile=" + std::to_string(s->x) + "," + std::to_string(s->z);
@@ -331,11 +352,17 @@ std::string format(const Result& r) {
         for (size_t i = 0; i < t->packed.size(); ++i)
             line += (i ? "," : "") + std::to_string(t->packed[i]);
         line += " rows=" + std::to_string(t->rows) + " mix=";
-        if (!t->weight[0])
+        bool empty = true;
+        for (size_t i = 0; i < t->weight.size(); ++i) {
+            if (!t->weight[i])
+                continue;
+            if (!empty)
+                line += ",";
+            line += std::to_string(t->index[i]) + ":" + std::to_string(t->weight[i]);
+            empty = false;
+        }
+        if (empty)
             line += "none";
-        for (size_t i = 0; i < t->weight.size() && t->weight[i]; ++i)
-            line +=
-                (i ? "," : "") + std::to_string(t->index[i]) + ":" + std::to_string(t->weight[i]);
         return line + "\n";
     }
     if (auto* e = std::get_if<EcotopeInfo>(&r.data)) {
