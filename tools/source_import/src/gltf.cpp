@@ -147,7 +147,9 @@ uint32_t readIndex(const tinygltf::Model& m, const tinygltf::Accessor& a, size_t
         throw std::runtime_error("Unsupported index componentType");
     }
 }
-// Reads a whole host file into bytes (HostTextureSource backend).
+// Shared by host textures and scene references. Read into a single allocation.
+// Large geometry artifacts can be hundreds of MiB, so iterator-by-iterator
+// input and repeated vector growth are visible on every editor reopen.
 inline std::optional<std::vector<uint8_t>> ReadHostBytes(const std::filesystem::path& p) {
     std::ifstream f(p, std::ios::binary | std::ios::ate);
     if (!f)
@@ -3848,12 +3850,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             if (vfs->Exists(mp))
                                 metaBytes = vfs->TryRead(mp);
                         } else {
-                            std::ifstream in(std::filesystem::path(dir) / metaRel,
-                                             std::ios::binary);
-                            if (in)
-                                metaBytes =
-                                    std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                         std::istreambuf_iterator<char>());
+                            metaBytes = ReadHostBytes(std::filesystem::path(dir) / metaRel);
                         }
                         if (metaBytes && !metaBytes->empty()) {
                             smvk::assets::AssetManifest m;
@@ -4089,11 +4086,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                         }
                         if (std::filesystem::exists(hp, ec)) {
                             meshResolved = hp.generic_string();
-                            std::ifstream in(hp, std::ios::binary);
-                            if (in)
-                                meshBytes =
-                                    std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                         std::istreambuf_iterator<char>());
+                            meshBytes = ReadHostBytes(hp);
                         }
                     }
                     if (meshBytes && !meshBytes->empty()) {
@@ -4324,14 +4317,9 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                                 break;
                             }
                         } else {
-                            std::ifstream in(std::filesystem::path(meshDir) / metaRel,
-                                             std::ios::binary);
-                            if (in) {
-                                metaBytes =
-                                    std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                         std::istreambuf_iterator<char>());
+                            metaBytes = ReadHostBytes(std::filesystem::path(meshDir) / metaRel);
+                            if (metaBytes)
                                 break;
-                            }
                         }
                     }
                     if (metaBytes && !metaBytes->empty()) {
@@ -4351,12 +4339,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             return vfs->TryRead(p);
                         return std::nullopt;
                     }
-                    std::ifstream in(std::filesystem::path(resolved).parent_path() / file,
-                                     std::ios::binary);
-                    if (!in)
-                        return std::nullopt;
-                    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                std::istreambuf_iterator<char>());
+                    return ReadHostBytes(std::filesystem::path(resolved).parent_path() / file);
                 };
                 // Source reader is immutable and shared across placements.
                 // Avoid constructing N identical texture-source adapters.
@@ -4470,11 +4453,7 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                             return vfs->TryRead(p);
                         return std::nullopt;
                     }
-                    std::ifstream in(std::filesystem::path(partitionDir) / file, std::ios::binary);
-                    if (!in)
-                        return std::nullopt;
-                    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                std::istreambuf_iterator<char>());
+                    return ReadHostBytes(std::filesystem::path(partitionDir) / file);
                 };
                 bool anyPartBuilt = false;
                 for (size_t pi = 0; pi < partFiles.size(); ++pi) {
@@ -4489,12 +4468,9 @@ size_t ApplySceneReferences(tour::WorldPage& cluster,
                         }
                     } else {
                         std::filesystem::path hp = std::filesystem::path(partitionDir) / partFile;
-                        std::ifstream in(hp, std::ios::binary);
-                        if (in) {
-                            partBytes = std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
-                                                             std::istreambuf_iterator<char>());
+                        partBytes = ReadHostBytes(hp);
+                        if (partBytes)
                             partResolved = hp.generic_string();
-                        }
                     }
                     if (!partBytes || partBytes->empty()) {
                         const std::string m =
