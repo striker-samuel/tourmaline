@@ -101,6 +101,29 @@ template <class T, size_t N> bool choice(Text text, const std::array<Text, N>& o
     out = T(it - options.begin());
     return true;
 }
+// Length of one Unicode scalar, or zero for malformed/truncated UTF-8.
+// The same check keeps bounded replies from splitting a multibyte tag.
+size_t scalarLength(Text text) {
+    if (text.empty())
+        return 0;
+    const auto first = static_cast<unsigned char>(text.front());
+    if (first < 0x80)
+        return 1;
+    if (first < 0xc2 || first > 0xf4)
+        return 0;
+    const size_t count = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+    if (text.size() < count)
+        return 0;
+    for (size_t i = 1; i < count; ++i)
+        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
+            return 0;
+    const auto second = static_cast<unsigned char>(text[1]);
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+        (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90))
+        return 0;
+    return count;
+}
+
 // Decode an opaque display label or literal registry search term.
 // Callers never interpret it as a file path or a command.
 template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
@@ -124,6 +147,13 @@ template <size_t N> bool decodeLabel(Text text, std::array<char, N>& label) {
         label[i++] = char(c);
     }
     label[i] = '\0';
+    Text decoded(label.data(), i);
+    while (!decoded.empty()) {
+        const auto count = scalarLength(decoded);
+        if (!count)
+            return false;
+        decoded.remove_prefix(count);
+    }
     return i > 0;
 }
 bool projectGuid(Text text) {
@@ -855,18 +885,23 @@ std::string surface(Hit h) {
 std::string field(Text text, size_t limit, bool& truncated) {
     constexpr char digits[] = "0123456789ABCDEF";
     std::string result;
-    for (unsigned char c : text) {
+    while (!text.empty()) {
+        const auto count = scalarLength(text);
+        const auto c = static_cast<unsigned char>(text.front());
         const bool quote = c <= 32 || c >= 127 || c == '%' || c == '=';
-        if (result.size() + (quote ? 3 : 1) > limit) {
+        if (!count || result.size() + (quote ? count * 3 : 1) > limit) {
             truncated = true;
             break;
         }
         if (quote) {
-            result += '%';
-            result += digits[c >> 4];
-            result += digits[c & 15];
+            for (unsigned char octet : text.substr(0, count)) {
+                result += '%';
+                result += digits[octet >> 4];
+                result += digits[octet & 15];
+            }
         } else
             result += char(c);
+        text.remove_prefix(count);
     }
     return result;
 }

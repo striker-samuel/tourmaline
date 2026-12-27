@@ -1241,6 +1241,15 @@ void workSessions() {
     for (auto invalid :
          {"cue -1", "set 0 1 nan sound whoosh", "add 1 1 sound %00", "remove -2 1", "remove 0"})
         assert(!parse(anim + invalid));
+    assert(parse(anim + "add 1 1 sound %F0%9F%8E%B5"));
+    for (auto invalid :
+         {"%FF", "%80", "%C0%81", "%E0%81%81", "%ED%A0%80", "%F0%90%80", "%F4%90%80%80"})
+        assert(!parse(anim + "add 1 1 sound " + invalid));
+    Result cueResult;
+    auto& output = cueResult.data.emplace<CueInfo>();
+    const std::string tag = std::string(131, 'A') + "\xc3\xa9";
+    std::copy(tag.begin(), tag.end(), output.tag.begin());
+    assert(format(cueResult).ends_with("tag=" + std::string(131, 'A') + " truncated=1\n"));
     assert(!parse("v2 start 3 preview") && !parse("v2 end 2") && !parse("v2 changes 1 -2"));
     Client bg;
     bg.mode = WorkMode::Background;

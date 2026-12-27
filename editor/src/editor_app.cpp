@@ -48,6 +48,7 @@
 #include <source_import/gltf.h>
 #include <stb_image_write.h> // PNG writers (probe previews)
 
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_filesystem.h> // SDL_GetBasePath: font independent of working dir
 #include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_video.h> // multi-display window recovery
@@ -372,7 +373,22 @@ bool EditorApp::Initialize() {
         // starting in an editor panel's CONTENT as a window move.
         io.ConfigWindowsMoveFromTitleBarOnly = true;
         io.IniFilename = m_dockIniPath.c_str();
-        imguiEventHook_ = &smvk::ImGuiOverlay::ProcessEvent;
+        // A detached panel owns its native keys. The host intentionally
+        // does not forward those keys to AcceptLiveInput. Observe Escape
+        // here as well, even while ImGui input is suspended by a work unit.
+        io.UserData = this;
+        imguiEventHook_ = [](const void* input) {
+            const auto& event = *static_cast<const SDL_Event*>(input);
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE &&
+                !event.key.repeat && ImGui::GetCurrentContext()) {
+                auto* editor = static_cast<EditorApp*>(ImGui::GetIO().UserData);
+                if (editor && editor->m_tcpOwner) {
+                    editor->m_tcpInterrupt = true;
+                    return true;
+                }
+            }
+            return smvk::ImGuiOverlay::ProcessEvent(input);
+        };
         // The editor owns its opaque workspace palette. The shared
         // overlay preserves these colors when DPI scaling resets dimensions.
         ApplyEditorStyle(m_swapchain->GetSurfaceFormat());
