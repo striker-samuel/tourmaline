@@ -899,6 +899,16 @@ void wideBrush(const fs::path& dir) {
     mixed.spacing = .1f;
     sweep(mixed);
     trail(mixed);
+    for (auto profile : {tour::brush::Profile::Bell,
+                         tour::brush::Profile::Linear,
+                         tour::brush::Profile::Plateau,
+                         tour::brush::Profile::Crease}) {
+        auto radial = mixed;
+        radial.tip.profile = profile;
+        radial.tip.focus = -.42f;
+        radial.hardness = profile == tour::brush::Profile::Linear ? 1.f : .2f;
+        sweep(radial);
+    }
     mixed.channels.ecotopeOp = "remove";
     mixed.channels.densityOp = "subtract";
     mixed.channels.coverageOp = "max";

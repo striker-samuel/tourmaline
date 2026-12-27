@@ -103,10 +103,36 @@ float scalarTarget(tour::brush::ScalarOperation op, float old, float value) {
     return std::isfinite(result) ? std::clamp(result, 0.f, 1.f) : old;
 }
 
+// A wide pointwise pass reuses the same operator and target over thousands
+// of byte samples. Only the flow varies per cell. Build these on the calling
+// thread once, only for unlocked lanes of a parallel (pure) mask program.
+struct ScalarLane {
+    struct Range {
+        float value, target;
+    };
+    std::array<Range, 256> entries{};
+    ScalarLane(float weight, float target, tour::brush::ScalarOperation op) {
+        if (weight > 0) {
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const float old = float(i) / 255.f;
+                entries[i] = {old, scalarTarget(op, old, target)};
+            }
+        }
+    }
+    uint8_t apply(uint8_t current, float amount) const {
+        const auto [value, target] = entries[current];
+        return channelByte(glm::mix(value, target, amount));
+    }
+};
+
 void setFoundation(Pixel& pixel, glm::vec4 mix) {
     const float sum = std::max(1.f, mix.r + mix.b);
     pixel.r = channelByte(mix.r / sum);
     pixel.b = std::min(uint8_t(255 - pixel.r), channelByte(mix.b / sum));
+}
+
+float radialDistance(float distance, float hardness) {
+    return hardness >= 1.f ? 0.f : (distance - hardness) / (1.f - hardness);
 }
 
 float tipAmount(const Brush& b,
@@ -115,7 +141,7 @@ float tipAmount(const Brush& b,
                 glm::vec2 local,
                 glm::vec2 p,
                 float mask) {
-    const float radial = b.hardness >= 1.f ? 0.f : (distance - b.hardness) / (1.f - b.hardness);
+    const float radial = radialDistance(distance, b.hardness);
     return glm::clamp(
         b.flow * mask * sampler.influence(radial, local.x, local.y, p.x, p.y), 0.f, 1.f);
 }
@@ -920,6 +946,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
     }
     const auto path = std::span(stamps).first(centers.size());
     const auto parts = tour::parallel::partCount(std::max<size_t>(1, work / 8192));
+    const bool radialOnly = !b.tip.alpha && b.tip.stencil == tour::brush::Stencil::None &&
+                            (!b.tip.texture || b.tip.textureMix == 0);
     const RowBlend blend(program.selected);
     const auto rowCount = ecotopes.rows.size();
     const bool fixedBlend = c.ecotope > 0 && c.ecotopeOp == "blend" &&
@@ -943,7 +971,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         goal.Add(prior, 1 - amount);
         return goal.PackRows(candidates);
     };
-    const bool setDensity = c.densityOp == "set", setCoverage = c.coverageOp == "set";
+    const ScalarLane density(c.density, c.densityTarget, program.density);
+    const ScalarLane coverage(c.coverage, c.coverageTarget, program.coverage);
     // Restrict row buffers to tiles intersecting the swept area. A long
     // diagonal would otherwise reserve both empty corners of its bounds.
     struct Range {
@@ -990,8 +1019,10 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                         const float distance = glm::length(offset) / radius;
                         if (distance >= 1.f)
                             continue;
+                        const float radial = radialDistance(distance, b.hardness);
                         const float amount =
-                            tipAmount(b, sampler, distance, offset / radius, p, 1.f);
+                            radialOnly ? glm::clamp(b.flow * sampler.falloff(radial), 0.f, 1.f)
+                                       : tipAmount(b, sampler, distance, offset / radius, p, 1.f);
                         if (amount <= 0)
                             continue;
                         const auto old = pixel;
@@ -1016,21 +1047,11 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                                     setFoundation(pixel, glm::mix(base, base, a));
                                 }
                             }
-                            if (c.density > 0) {
-                                const float v = old.g / 255.f;
-                                const float dst =
-                                    setDensity ? c.densityTarget
-                                               : scalarTarget(program.density, v, c.densityTarget);
-                                pixel.g = channelByte(glm::mix(v, dst, c.density * amount));
-                            }
+                            if (c.density > 0)
+                                pixel.g = density.apply(old.g, c.density * amount);
                         }
-                        if (c.coverage > 0) {
-                            const float v = old.a / 255.f;
-                            const float dst =
-                                setCoverage ? c.coverageTarget
-                                            : scalarTarget(program.coverage, v, c.coverageTarget);
-                            pixel.a = channelByte(glm::mix(v, dst, c.coverage * amount));
-                        }
+                        if (c.coverage > 0)
+                            pixel.a = coverage.apply(old.a, c.coverage * amount);
                         if (pixel != old)
                             row.pixelsChanged |= uint64_t{1} << (firstBlock + (x - x0) / blockSide);
                     }
