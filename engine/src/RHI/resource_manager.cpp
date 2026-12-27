@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Samuel Martin
 // SPDX-License-Identifier: MIT
 
+#include "ray_texture_dependencies.h"
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Renderer/spirv_reflection.h>
 #include <Engine/smvk.h>
 #include <array>
 #include <atomic>
 #include <mutex>
-#include <unordered_set>
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
@@ -41,14 +41,21 @@ struct ResourceManager::Impl {
     std::atomic<uint64_t> textureBindingRevision{1};
     std::atomic<uint64_t> nonCubeTextureBindingRevision{1};
     std::atomic<uint64_t> rayTextureRevision{1};
-    std::mutex opacityMutex;
-    std::unordered_set<uint32_t> opacitySlots;
+    std::mutex rayTextureMutex;
+    detail::RayTextureDependencies rayTextures;
     uint64_t rayTracingWorldRevision = 0;
-    void BindingChanged(bool cube, bool affectsOpacity = true) {
-        if (!cube && affectsOpacity)
-            rayTextureRevision.fetch_add(1, std::memory_order_release);
-        if (!cube)
+    uint32_t TextureSlot(TextureHandle h) const {
+        // A failed descriptor allocation may leave an empty sampled handle.
+        const auto* t = vulkan.textures_.get(h);
+        return t && !t->bindless.empty() ? t->bindless.index() : UINT32_MAX;
+    }
+    void BindingChanged(bool cube, uint32_t slot, bool stableMip = false) {
+        if (!cube) {
+            std::lock_guard lock(rayTextureMutex);
+            if (rayTextures.invalidates(slot, stableMip))
+                rayTextureRevision.fetch_add(1, std::memory_order_release);
             nonCubeTextureBindingRevision.fetch_add(1, std::memory_order_release);
+        }
         textureBindingRevision.fetch_add(1, std::memory_order_release);
     }
     VulkanResourceManager vulkan;
@@ -105,7 +112,7 @@ Holder<TextureHandle> ResourceManager::CreateTexture(const ImageCreateInfo& ci, 
     auto h = impl_->vulkan.CreateTexture(ci, data);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
@@ -114,7 +121,7 @@ Holder<TextureHandle> ResourceManager::CreateTexture(ktxTexture2& texture,
     auto h = impl_->vulkan.CreateTexture(texture, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& texture,
@@ -126,7 +133,7 @@ Holder<TextureHandle> ResourceManager::CreateStreamingTexture(ktxTexture2& textu
         texture, firstMip, mipCount, debugName, imageCreateInfo);
     TextureHandle raw = h.release();
     if (raw.valid())
-        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw));
+        impl_->BindingChanged(impl_->vulkan.IsCubemapTexture(raw), impl_->TextureSlot(raw));
     return Holder<TextureHandle>{this, raw};
 }
 void ResourceManager::RetargetStreamingTexture(TextureHandle handle,
@@ -149,10 +156,8 @@ bool ResourceManager::StageStreamingTexture(TextureHandle handle,
     if (!impl_->vulkan.StageStreamingTexture(
             handle, texture, firstMip, mipCount, debugName, upload, budget))
         return false;
-    const auto slot = GetTextureBindlessIndex(handle);
-    std::lock_guard lock(impl_->opacityMutex);
-    impl_->BindingChanged(wasCube && impl_->vulkan.IsCubemapTexture(handle),
-                          impl_->opacitySlots.contains(slot));
+    impl_->BindingChanged(
+        wasCube && impl_->vulkan.IsCubemapTexture(handle), impl_->TextureSlot(handle), true);
     return true;
 }
 Holder<BindlessImageHandle> ResourceManager::CreateBindlessImage(ImageViewHandle viewHandle,
@@ -597,12 +602,12 @@ bool ResourceManager::BuildRayTracingWorld(std::span<const RayTracingInstance> i
     // The build reads the static monoblocks, which may still be uploading.
     impl_->vulkan.WaitForUploads();
     ++impl_->rayTracingWorldRevision;
+    detail::RayTextureDependencies inputs;
+    for (const auto& inst : instances)
+        inputs.include(inst);
     {
-        std::lock_guard lock(impl_->opacityMutex);
-        impl_->opacitySlots.clear();
-        for (const auto& inst : instances)
-            if (inst.opacityMode == 1 && inst.opacityTextureIndex != UINT32_MAX)
-                impl_->opacitySlots.insert(inst.opacityTextureIndex);
+        std::lock_guard lock(impl_->rayTextureMutex);
+        impl_->rayTextures = inputs;
     }
     return impl_->vulkan.BuildRayTracingWorld(
         instances, allowTlasRefit, RayTracingTextureRevision());
@@ -626,8 +631,8 @@ uint64_t ResourceManager::RayTracingWorldRevision() const {
 void ResourceManager::ClearRayTracingWorld() {
     ++impl_->rayTracingWorldRevision;
     {
-        std::lock_guard lock(impl_->opacityMutex);
-        impl_->opacitySlots.clear();
+        std::lock_guard lock(impl_->rayTextureMutex);
+        impl_->rayTextures = {};
     }
     impl_->vulkan.ClearRayTracingWorld();
 }
@@ -668,9 +673,12 @@ void ResourceManager::DestroyBuffer(BufferHandle h) {
     destroy(&impl_->vulkan, h);
 }
 void ResourceManager::DestroyTexture(TextureHandle h) {
+    if (h.empty())
+        return;
     const bool cube = impl_->vulkan.IsCubemapTexture(h);
+    const auto slot = impl_->TextureSlot(h);
     destroy(&impl_->vulkan, h);
-    impl_->BindingChanged(cube);
+    impl_->BindingChanged(cube, slot);
 }
 void ResourceManager::DestroyBindlessImage(BindlessImageHandle h) {
     destroy(&impl_->vulkan, h);

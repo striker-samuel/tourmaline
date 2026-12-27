@@ -585,10 +585,12 @@ int main() {
             ci.arrayLayers = ci.isCubemap ? 6u : 1u;
             const auto before = rm.NonCubeTextureBindingRevision();
             const auto allBefore = rm.TextureBindingRevision();
+            const auto rayBefore = rm.RayTracingTextureRevision();
             auto holder = rm.CreateTexture(ci, nullptr);
             if (holder.empty())
                 Fail("texCreate", iter, op, "texture creation failed");
             if (rm.TextureBindingRevision() == allBefore ||
+                rm.RayTracingTextureRevision() != rayBefore ||
                 (rm.NonCubeTextureBindingRevision() == before) != ci.isCubemap)
                 Fail("texCreate", iter, op, "incorrect texture binding revision");
             const uint32_t slot = rm.GetTextureBindlessIndex(holder);
@@ -604,8 +606,10 @@ int main() {
             const bool cube = rm.IsCubemapTexture(m.textures[slot]);
             const auto before = rm.NonCubeTextureBindingRevision();
             const auto allBefore = rm.TextureBindingRevision();
+            const auto rayBefore = rm.RayTracingTextureRevision();
             m.textures.erase(m.textures.begin() + slot);
             if (rm.TextureBindingRevision() == allBefore ||
+                rm.RayTracingTextureRevision() != rayBefore ||
                 (rm.NonCubeTextureBindingRevision() == before) != cube)
                 Fail("texDestroy", iter, op, "incorrect texture binding revision");
             m.texSlotsLive.erase(m.texSlotsLive.begin() + slot);

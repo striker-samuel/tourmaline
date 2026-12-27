@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <iostream>
 
+#include "../engine/src/RHI/ray_texture_dependencies.h"
 #include <Engine/App/RunConfig.h>
 #include <Engine/Placement/placement_draw.h>
 #include <Engine/Renderer/Renderer.h>
@@ -608,6 +609,35 @@ int main() {
         const auto reset = arena.Allocate(32, 1, recycledOffset);
         Check(reset != 0 && reset != recycled && reset != first,
               "contract.rt-alloc-reset-identity");
+    }
+
+    // A view change can replace many unrelated images. Only descriptors
+    // consumed by the ray scene require invalidation.
+    {
+        smvk::detail::RayTextureDependencies inputs;
+        smvk::RayTracingInstance hit{};
+        hit.opacityTextureIndex = 42;
+        hit.pbr[2] = 1.f;
+        hit.pbr[3] = float((smvk::limits::MaxTextures << 2) | 3);
+        inputs.include(hit);
+        Check(!inputs.invalidates(42, false), "contract.rt-opaque-ignores-alpha");
+        Check(inputs.invalidates(0, false) && !inputs.invalidates(0, true),
+              "contract.rt-base-color-identity-only");
+        const auto last = smvk::limits::MaxTextures - 1;
+        Check(inputs.invalidates(last, false) && !inputs.invalidates(last, true),
+              "contract.rt-metallic-identity-only");
+        hit.opacityMode = 1;
+        inputs.include(hit);
+        Check(inputs.invalidates(42, true) && inputs.invalidates(42, false),
+              "contract.rt-opacity-mip-and-identity");
+        Check(!inputs.invalidates(17, true) && !inputs.invalidates(17, false),
+              "contract.rt-unrelated-binding");
+        Check(inputs.invalidates(UINT32_MAX, false), "contract.rt-unknown-slot-conservative");
+        inputs = {};
+        inputs.include({});
+        Check(!inputs.invalidates(0, false) && !inputs.invalidates(42, true) &&
+                  !inputs.invalidates(last, false),
+              "contract.rt-no-stale-slots");
     }
 
     // TLAS maintenance uses observed transforms, not authored mobility.
