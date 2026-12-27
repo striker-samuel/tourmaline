@@ -1870,6 +1870,43 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 assert expect(query) == endpoint, (row, endpoint)
                 assert expect(nearby) == placed, (row, placed)
         print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
+    if args.check_workspaces:
+        x, z = args.paint[:2]
+        expect(f"tool {scene} channels")
+        brush = f"brush {scene}"
+        expect(brush + " reset_tip")
+        expect(brush + " layer ecotope")
+        expect(brush + " weights 1 0 0")
+        expect(brush + " rows 1 0 .5")
+        expect(brush + " hardness 1")
+        expect(brush + " flow 1")
+        before = expect(f"terrain {scene} {x} {z}")
+        expect(f"paint {scene} dab {x} {z}")
+        after = expect(f"terrain {scene} {x} {z}", mix="0:128,1:127")
+        assert after != before
+        saved = expect("state")
+        tip = expect(brush)
+        history = expect(brush + " history")
+        for _ in range(4):
+            for mode in ("animation", "graph", "assets", "world"):
+                prior = scene
+                scene = expect(f"workspace {prior} {mode}", workspace=mode, world=1)["scene"]
+                assert prior != scene
+                assert client.request(f"v2 clear {prior}") == "v2 error stale_scene"
+                if mode != "world":
+                    assert client.request(f"v2 undo {scene} channels") == "v2 error not_ready"
+                    expect(f"pacing {scene}")
+            assert expect("state") == dict(saved, scene=scene)
+            assert expect(f"brush {scene}") == dict(tip, scene=scene)
+            assert expect(f"brush {scene} history") == dict(history, scene=scene)
+            assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
+        expect(f"undo {scene} channels")
+        assert expect(f"terrain {scene} {x} {z}") == dict(before, scene=scene)
+        expect(f"redo {scene} channels")
+        assert expect(f"terrain {scene} {x} {z}") == dict(after, scene=scene)
+        expect(f"undo {scene} channels")
+        print("Workspace round trips preserved paint, brush and history", after["rgba"],
+              after["mix"], flush=True)
     return drag_markers
 
 
@@ -2039,6 +2076,8 @@ if __name__ == "__main__":
                              "(needs Pillow and a stable preview)")
     parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
                         help="request a presentation mode and report the active mode on startup")
+    parser.add_argument("--check-workspaces", action="store_true",
+                        help="round-trip a dirty two-row ecotope stroke through asset workspaces")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
     parser.add_argument("--check-gpu", action="store_true",
@@ -2111,6 +2150,8 @@ if __name__ == "__main__":
         parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
     if options.check_presets and not (options.paint and options.check_path):
         parser.error("--check-presets requires --paint and --check-path")
+    if options.check_workspaces and not options.paint:
+        parser.error("--check-workspaces requires --paint")
     if options.check_scatter_history and not options.paint:
         parser.error("--check-scatter-history requires --paint")
     if options.check_wiring:

@@ -1511,6 +1511,12 @@ It checks that placement is active, that vegetation changes the central
 region and that packed tree metadata does not show through as saturated
 blue. Skip this color check for water, blue-tinted biomes and sparse views.
 
+Use `--check-workspaces` with `--paint` at a point with two or more available
+ecotope rows and a different initial mix from `0:128,1:127`. The replay
+leaves a stroke unsaved while switching between the scene, animation,
+graph and project workspaces four times. It checks stale command rejection,
+the active brush, channel data, undo and redo.
+
 Add `--check-scatter-history` with `--paint` to stress a long World Map
 session. Leave 80 m of editable landscape around the first point. The
 test finishes with 72 alternating lines of 127 stamps each and verifies
