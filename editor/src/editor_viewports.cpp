@@ -464,47 +464,32 @@ void EditorApp::FinishBoxSelect() {
     ApplyBoxSelect(vp, {m_vpBoxX0, m_vpBoxY0}, {m_vpBoxX1, m_vpBoxY1}, m_vpBoxAdditive);
 }
 
-bool EditorApp::CollectBoxNodes(const EditorViewport& vp,
-                                glm::vec2 start,
-                                glm::vec2 end,
-                                std::vector<uint32_t>& nodes) const {
+std::span<const uint32_t> EditorApp::CollectBoxNodes(const EditorViewport& vp,
+                                                     glm::vec2 start,
+                                                     glm::vec2 end) const {
     const float x0 = std::min(start.x, end.x);
     const float x1 = std::max(start.x, end.x);
     const float y0 = std::min(start.y, end.y);
     const float y1 = std::max(start.y, end.y);
-    const smvk::Extent2D ext{uint32_t(vp.rect.w), uint32_t(vp.rect.h)};
-    if (!ext.width || !ext.height)
-        return false;
-    // Include reversed-Z near and far at both levels of the picking index.
-    // A surviving box can still straddle a depth plane.
-    const auto rows = glm::transpose(vp.viewProj);
-    const auto x = [&](float px) { return rows[0] - (2.f * px / ext.width - 1.f) * rows[3]; };
-    const auto y = [&](float py) { return rows[1] - (2.f * py / ext.height - 1.f) * rows[3]; };
-    const glm::vec4 planes[] = {x(x0), -x(x1), y(y0), -y(y1), rows[2], rows[3] - rows[2]};
-    const auto& scene = m_world->m_hierarchy;
-    auto overlaps = [&](const tour::Aabb& box) { return tour::aabbInFrustum(planes, 6, box); };
-    auto matches = [&](const PickBounds::Entry& item) {
-        if (!overlaps(item.bounds) || !tour::IsVisibleNode(scene, int(item.node)))
-            return false;
-        const auto* mesh = m_world->GetMesh(item.mesh);
-        if (!mesh)
-            return false;
-        const auto clip = vp.viewProj * scene.globalTransform[item.node];
-        const auto box = picking::ProjectBox(clip, mesh->geometry.aabbMin, mesh->geometry.aabbMax);
-        return box.intersects() && box.hi.x * ext.width >= x0 && box.lo.x * ext.width <= x1 &&
-               box.hi.y * ext.height >= y0 && box.lo.y * ext.height <= y1;
-    };
-    std::vector<uint8_t> selected(scene.hierarchy.size());
-    for (auto node : nodes)
-        if (node < selected.size())
-            selected[node] = 1;
-    PickCandidates().ForEachCandidate(overlaps, [&](const PickBounds::Entry& item) {
-        if (item.node < selected.size() && !selected[item.node] && matches(item)) {
-            selected[item.node] = 1;
-            nodes.push_back(item.node);
-        }
-    });
-    return m_selected < selected.size() && selected[m_selected];
+    const glm::uvec2 ext(uint32_t(vp.rect.w), uint32_t(vp.rect.h));
+    const auto& world = *m_world;
+    const auto& scene = world.m_hierarchy;
+    const PickBounds::BoxQuery query{vp.viewProj, {x0, y0, x1, y1}, ext, scene.hierarchy.size()};
+    return PickCandidates().BoxNodes(
+        query, scene.hidden, [&](const PickBounds::Entry& item, bool inside) {
+            if (!tour::IsVisibleNode(scene, int(item.node)))
+                return false;
+            if (inside)
+                return true;
+            const auto* mesh = world.GetMesh(item.mesh);
+            if (!mesh)
+                return false;
+            const auto clip = vp.viewProj * scene.globalTransform[item.node];
+            const auto box =
+                picking::ProjectBox(clip, mesh->geometry.aabbMin, mesh->geometry.aabbMax);
+            return box.intersects() && box.hi.x * ext.x >= x0 && box.lo.x * ext.x <= x1 &&
+                   box.hi.y * ext.y >= y0 && box.lo.y * ext.y <= y1;
+        });
 }
 
 void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
@@ -513,9 +498,20 @@ void EditorApp::ApplyBoxSelect(const EditorViewport& vp,
                                bool additive) {
     if (vp.rect.w < 1 || vp.rect.h < 1)
         return;
-    if (!additive)
-        m_selection.clear();
-    const bool keepPrimary = CollectBoxNodes(vp, start, end, m_selection);
+    const auto hits = CollectBoxNodes(vp, start, end);
+    if (!additive || m_selection.empty())
+        m_selection.assign(hits.begin(), hits.end());
+    else if (!hits.empty() &&
+             !std::equal(m_selection.begin(), m_selection.end(), hits.begin(), hits.end())) {
+        std::vector<uint8_t> selected(m_world->m_hierarchy.hierarchy.size());
+        for (auto node : m_selection)
+            if (node < selected.size())
+                selected[node] = 1;
+        for (auto node : hits)
+            if (!selected[node])
+                m_selection.push_back(node);
+    }
+    const bool keepPrimary = IsSelected(m_selected);
     // Primary: keep the previous primary when still selected, else last.
     if (!keepPrimary)
         m_selected = m_selection.empty() ? UINT32_MAX : m_selection.back();

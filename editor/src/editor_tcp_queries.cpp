@@ -875,8 +875,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         return result;
     }
     if (a.verb == Verb::Box) {
-        std::vector<uint32_t> nodes;
-        CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h}, nodes);
+        const auto nodes =
+            CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h});
         if (uint64_t(a.cursor) > nodes.size())
             return {"invalid_cursor"};
         auto& info = result.data.emplace<tcp::BoxInfo>();

@@ -455,6 +455,57 @@ void TestPickBounds() {
     Check(!tested, "pick.rebuild-discards-old-bounds");
     gather(-3.f);
     Check(hits == std::vector<uint32_t>{7}, "pick.rebuild-new-bounds");
+
+    using Index = editor::picking::PickBounds;
+    Index::BoxQuery query{glm::mat4(1.f), {0, 0, 100, 100}, {100, 100}, 40000};
+    std::vector<uint8_t> hidden(query.nodeCount);
+    const auto box = [](uint32_t node) {
+        return Index::Entry{node, 0, {{-.25f, -.5f, .2f}, {.25f, .5f, .8f}}};
+    };
+    blocks.Rebuild(4, [&](auto& rows) {
+        for (auto node : {5u, 3u, 5u, 9u})
+            rows.push_back(box(node));
+    });
+    unsigned visits = 0;
+    const auto selected = [&]() {
+        auto list = blocks.BoxNodes(query, hidden, [&](const auto& entry, bool inside) {
+            ++visits;
+            return inside && !hidden[entry.node];
+        });
+        return std::vector<uint32_t>(list.begin(), list.end());
+    };
+    Check(selected() == std::vector<uint32_t>{5, 3, 9}, "marquee.order-dedup");
+    const auto count = visits;
+    Check(selected().size() == 3 && visits == count, "marquee.stable-page-reuse");
+    hidden[3] = 1;
+    Check(selected() == std::vector<uint32_t>{5, 9} && visits > count, "marquee.hide-invalidation");
+    hidden[3] = 0;
+    query.pixels.z = 15;
+    Check(selected().empty(), "marquee.rectangle-invalidation");
+    query.pixels.z = 100;
+    Check(selected().size() == 3, "marquee.restored-rectangle");
+    query.extent.x = 500;
+    Check(selected().empty(), "marquee.extent-invalidation");
+    query.extent.x = 100;
+    Check(selected().size() == 3, "marquee.restored-extent");
+    query.viewProj[3].z = 1.f;
+    Check(selected().empty(), "marquee.camera-invalidation");
+    query.viewProj = glm::mat4(1.f);
+    Check(selected().size() == 3, "marquee.restored-camera");
+    blocks.Rebuild(33002, [&](auto& rows) {
+        for (uint32_t n = 33001; n > 0; --n)
+            rows.push_back(box(n));
+        rows.push_back(box(5500));
+    });
+    // The test callback above counts visits on one block. The parallel
+    // case has no mutable shared state.
+    auto ordered = blocks.BoxNodes(query, hidden, [](const auto&, bool inside) { return inside; });
+    bool correct = ordered.size() == 33001;
+    for (size_t i = 0; i < ordered.size(); ++i)
+        correct &= ordered[i] == 33001 - i;
+    Check(correct, "marquee.parallel-rebuild-stable-order-and-partial-block");
+    blocks.Rebuild(0, [](auto&) {});
+    Check(selected().empty(), "marquee.empty-after-rebuild");
 }
 
 void TestMeshletPicks() {

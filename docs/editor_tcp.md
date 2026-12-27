@@ -480,9 +480,11 @@ far planes. A mesh fully outside the depth range is skipped.
 
 Start at cursor 0. Read `total` for the whole rectangle and `nodes` for
 up to 12 node IDs in draw order, or `none`. Use `next` as the next offset
-until it is zero. Each request reevaluates the rectangle. Keep the camera
-and scene fixed while paging. An offset past the last entry returns
-`invalid_cursor`.
+until it is zero. The editor reuses the most recent ordered result while
+the camera, viewport size, rectangle, geometry, transforms, hierarchy and
+visibility stay unchanged. Hiding a parent also invalidates the result.
+Pages are live queries. Keep the camera and scene fixed while paging.
+An offset past the last entry returns `invalid_cursor`.
 
 The CLI supplies the initial cursor. For example, inspect the upper left
 of the viewport, then select that set and extend it to the lower right.
@@ -823,6 +825,11 @@ least one mesh, the second must add one, and each must contain at most
 768 nodes within the replay frame budget. The test inspects the primary
 node before and after clearing selection. With `--asset` it also checks
 the enclosing reference GUID against the project registry when present.
+
+Use `--check-overview` to frame the scene, sample the first four pages
+and the tail of a large rectangle, then verify the selection count and
+primary node after replace and Shift-add. This requires at least one
+visible mesh and works with more than 768 hits.
 
 For a camera looking into a dense green or brown forest, add
 `--check-foliage`. The test toggles procedural detail over a Clay preview.

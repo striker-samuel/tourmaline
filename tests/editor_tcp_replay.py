@@ -1003,6 +1003,37 @@ def verify(client, token, counts, contacts, args):
         expect(f"clear {scene}")
         print("Gizmo, matrix, pivot, framing and projection OK", camera, projection, flush=True)
 
+    if args.check_overview:
+        expect(f"tool {scene} select")
+        initial = expect(f"clear {scene}", selected_nodes=0)
+        expect(f"frame {scene} all")
+        expect("state")  # Let the viewport publish the new camera.
+        rect = ".02 .02 .98 .98"
+        first = expect(f"box {scene} 0 {rect}")
+        total = int(first["total"])
+        assert total > 0, "choose a scene with visible meshes"
+        # Probe both ends without walking thousands of pages on large maps.
+        seen = set()
+        page = first
+        for offset in range(0, min(48, total), 12):
+            if offset:
+                page = expect(f"box {scene} {offset} {rect}", total=total)
+            ids = page["nodes"].split(",")
+            assert len(ids) == min(12, total - offset) and len(ids) == len(set(ids))
+            assert seen.isdisjoint(ids)
+            seen.update(ids)
+            assert int(page["next"]) == (offset + 12 if offset + 12 < total else 0)
+        tail = expect(f"box {scene} {total-1} {rect}", total=total, next=0)
+        assert expect(f"box {scene} 0 {rect}") == first
+        expect(f"box {scene} {total} {rect}", total=total, nodes="none", next=0)
+        assert client.request(f"v2 box {scene} {total+1} {rect}") == "v2 error invalid_cursor"
+        assert expect("state") == initial
+        changed = expect(f"marquee {scene} replace {rect}", selected_nodes=total,
+                         primary=tail["nodes"])
+        assert expect(f"marquee {scene} add {rect}") == changed
+        assert expect(f"clear {scene}") == initial
+        print("Overview", total, changed["primary"], first["nodes"], flush=True)
+
 
 def run(args, prefs):
     key = secrets.token_hex(32)
@@ -1078,6 +1109,8 @@ if __name__ == "__main__":
     parser.add_argument("--check-ray-cache", action="store_true",
                         help="require stable RT revisions through six Lit/MatCap cycles "
                              "(static scene with live ray tracing in Lit)")
+    parser.add_argument("--check-overview", action="store_true",
+                        help="sample both ends of a scene-wide rectangle and select all hits")
     parser.add_argument("--check-box", action="store_true",
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",
