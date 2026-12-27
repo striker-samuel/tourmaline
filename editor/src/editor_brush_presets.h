@@ -58,6 +58,21 @@ using tour::worldchannels::EcotopeTable;
 using PaletteWeights = EcotopeTable::Weights;
 using PaletteOperation = void (*)(const EcotopeMix& current, PaletteWeights& target) noexcept;
 struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
+    static void Fill(const EcotopeMix& current, PaletteWeights& target) noexcept {
+        const float free = (255u - current.Total()) / 255.f;
+        for (float& w : target.w)
+            w *= free;
+        target.Add(current, 1.f);
+    }
+    static void Underpaint(const EcotopeMix& current, PaletteWeights& target) noexcept {
+        Fill(current, target);
+        // Never evict existing paint or change the ratio of a selected blend.
+        if (std::count_if(target.w.begin(), target.w.end(), [](float v) { return v > 0.f; }) > 4) {
+            target = {};
+            target.Add(current, 1.f);
+        }
+    }
+
     PaletteOperations() {
         constexpr auto parallel = tour::brush::Evaluation::Parallel;
         Register("blend", "Blend", [](const EcotopeMix&, PaletteWeights&) noexcept {}, parallel);
@@ -72,24 +87,7 @@ struct PaletteOperations : tour::brush::Interactions<PaletteOperation> {
                 target = rest;
             },
             parallel);
-        Register(
-            "underpaint",
-            "Fill unpainted weight",
-            [](const EcotopeMix& current, PaletteWeights& target) noexcept {
-                const float free = (255u - current.Total()) / 255.f;
-                for (float& w : target.w)
-                    w *= free;
-                target.Add(current, 1.f);
-                // Pack reduces five contributors to four by redistributing
-                // their weights. Underpaint must never evict existing paint
-                // or change the ratio of a selected blend to make it fit.
-                if (std::count_if(
-                        target.w.begin(), target.w.end(), [](float v) { return v > 0.f; }) > 4) {
-                    target = {};
-                    target.Add(current, 1.f);
-                }
-            },
-            parallel);
+        Register("underpaint", "Fill unpainted weight", Underpaint, parallel);
     }
 };
 inline PaletteOperations& PaletteMasks() {
@@ -198,7 +196,12 @@ struct MaskProgram {
                                size_t count,
                                uint32_t candidates = UINT32_MAX) const {
         auto result = selected;
-        palette(current, result);
+        // The union of the selected and painted rows already bounds
+        // the result. Counting all 32 weights is only needed on overflow.
+        if (palette == PaletteOperations::Underpaint && std::popcount(candidates) <= 4)
+            PaletteOperations::Fill(current, result);
+        else
+            palette(current, result);
         float sum = 0;
         // Visit in ordinal order so total-weight validation is identical
         // for sparse built-ins and arbitrary project operations.

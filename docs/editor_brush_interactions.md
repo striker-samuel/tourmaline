@@ -217,13 +217,18 @@ callbacks without adding alternatives to every other brush.
 ## Wide world-channel strokes
 
 The 2D map, viewport and TCP use the same distance spacing. A single
-mouse event can cross several intervals. Wide, unfiltered Blend and Set
-strokes process up to 16 contacts together, then continue with the rest of
-the stroke. This applies when the radius spans at least 24 mask pixels.
-Each worker owns a set of tile rows and applies every contact in order,
-including coverage tests and byte rounding. Palette reduction visits only
-the rows in the source pixel and the brush. The editor publishes the
-changed rows after all workers finish and keeps one undo entry per gesture.
+mouse event can cross several intervals. Wide, unfiltered paint strokes
+process up to 16 contacts together when the radius spans at least 24 mask
+pixels and all active operations allow parallel calls. This includes mixed
+presets such as Fill unpainted weight, Add density and Multiply coverage.
+
+Each worker owns a set of tile rows. It applies the contacts in order,
+rounds each result to bytes and checks the updated coverage before the
+next contact. A newly cut hole locks density and palette edits until
+coverage recovers. Built-in palette operations only need rows present
+in the brush or source pixel. Project callbacks can introduce other rows,
+so the editor checks their full result. The editor commits changed rows
+after all workers finish and keeps one undo entry per gesture.
 
 The World Map groups consecutive positions delivered in one frame when
 the pressure and eraser state agree. Rotating a local alpha or stencil
@@ -236,8 +241,16 @@ Up to 24 participants share this work, including the editor thread.
 The cap is lower on smaller machines. A 24-thread CPU can use up to 18.
 Smoothing reads a consistent neighborhood across tile boundaries
 and finishes each dab before starting the next. Height, slope and depth
-filters also evaluate one dab at a time. Project callbacks and paged terrain
-reads stay on the editor thread.
+filters also evaluate one dab at a time. Sampling a paged heightfield stays
+on the editor thread.
+
+The optional fourth argument to `Register` is a `tour::brush::Evaluation`.
+Project callbacks default to `EditOnly` and run on the editor thread.
+Use `Preview` for deterministic, side-effect-free callbacks that permit
+repeated evaluation. Use `Parallel` when they also permit concurrent
+calls across different cells. A locked channel never restricts the other
+operations. See [dab forecasts](editor_tcp.md#preview-a-world-channels-dab)
+for the same read-only checks over TCP.
 
 The editor packs dirty preview tiles independently, then publishes tile
 IDs and placement changes in order before rendering. Undo and cancel use

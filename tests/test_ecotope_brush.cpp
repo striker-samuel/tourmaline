@@ -481,6 +481,9 @@ void sparseWeights() {
     check(tied.Pack() == EcotopeMix{{18, 3, 2, 23}, {25, 13, 12, 13}},
           "preserve imported ordering when a high weight displaces a tie");
     std::mt19937 rng(292);
+    editor::brush::MaskProgram program;
+    program.palette = editor::brush::PaletteMasks().Find("underpaint")->impl;
+    EcotopeMix prior{};
     for (unsigned trial = 0; trial < 24000; ++trial) {
         EcotopeTable::Weights weights;
         uint32_t bits = 0;
@@ -528,6 +531,21 @@ void sparseWeights() {
         check(dense == expected && weights.PackRows(bits) == expected &&
                   weights.PackRows(bits | 0xFFA0u) == expected,
               "sparse row ranking and rounding");
+
+        // Use the previous trial as the current paint. This crosses the
+        // four-contributor limit in both directions. Compare floats before
+        // applying flow, which could otherwise hide a different destination.
+        program.selected = {};
+        program.selected.Add(dense, 1.f);
+        uint32_t rows = 0;
+        for (const auto& mix : {prior, dense})
+            for (size_t i = 0; i < mix.weight.size(); ++i)
+                if (mix.weight[i])
+                    rows |= 1u << mix.index[i];
+        const auto full = program.destination(prior, EcotopeTable::Capacity);
+        const auto sparse = program.destination(prior, EcotopeTable::Capacity, rows);
+        check(sparse.w == full.w, "sparse underpaint agrees with a full capacity check");
+        prior = dense;
     }
 }
 
