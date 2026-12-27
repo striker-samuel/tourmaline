@@ -3794,8 +3794,7 @@ bool LoadTourFromString(const std::string& text,
 }
 
 void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t newParent) {
-    if (node >= scene.hierarchy.size() || newParent >= scene.hierarchy.size() ||
-        node == newParent || node == 0)
+    if (!IsLiveSlot(scene, node) || !IsLiveSlot(scene, newParent) || node == newParent || node == 0)
         return;
     // Cycle guard.
     for (int n = int(newParent); n >= 0 && n < int(scene.hierarchy.size());) {
@@ -3821,47 +3820,14 @@ void TourReparent(::tour::TransformHierarchy& scene, uint32_t node, uint32_t new
         if (newLevel + maxDepth >= ::tour::MAX_NODE_LEVEL)
             return;
     }
-    // Unlink.
-    if (oldParent >= 0) {
-        NodeLinks& op = scene.hierarchy[size_t(oldParent)];
-        int prev = -1;
-        for (int c = op.firstChild; c != -1; c = scene.hierarchy[c].nextSibling) {
-            if (c == int(node)) {
-                if (prev < 0)
-                    op.firstChild = scene.hierarchy[c].nextSibling;
-                else
-                    scene.hierarchy[size_t(prev)].nextSibling = scene.hierarchy[c].nextSibling;
-                break;
-            }
-            prev = c;
-        }
-        int last = -1;
-        for (int c = op.firstChild; c != -1; c = scene.hierarchy[c].nextSibling)
-            last = c;
-        op.lastSibling = last;
-    }
-    // Link (append).
-    NodeLinks& np = scene.hierarchy[newParent];
-    scene.hierarchy[node].parent = int(newParent);
-    scene.hierarchy[node].nextSibling = -1;
-    if (np.firstChild < 0) {
-        np.firstChild = int(node);
-        np.lastSibling = int(node);
-    } else {
-        int last = (np.lastSibling >= 0) ? np.lastSibling : np.firstChild;
-        for (; scene.hierarchy[size_t(last)].nextSibling >= 0;
-             last = scene.hierarchy[size_t(last)].nextSibling) {
-        }
-        scene.hierarchy[size_t(last)].nextSibling = int(node);
-        np.lastSibling = int(node);
-    }
-    scene.hierarchy[node].lastSibling = int(node);
+    UnlinkNodeFromParent(scene, int(node));
+    AppendChildLink(scene, int(node), int(newParent));
     // Maya DAG sibling-name rule after a move. This only renames on
     // collision; descendants retain local names and inherit the new path.
     const std::string oldName = ::tour::getNodeName(scene, int(node));
     const std::string uniqueName = UniqueSiblingNodeName(scene, int(node), oldName);
     if (uniqueName != oldName)
-        ::tour::setNodeName(scene, int(node), uniqueName);
+        ::tour::setNodeName(scene, int(node), uniqueName, /*dedupe=*/false);
     // Levels.
     {
         std::vector<uint32_t> stack{node};

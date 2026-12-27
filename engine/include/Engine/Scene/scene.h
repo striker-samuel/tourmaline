@@ -40,7 +40,7 @@ struct NodeLinks {
     int firstChild = -1;
     // next sibling for a node (or -1)
     int nextSibling = -1;
-    // last added node (or -1)
+    // Only the first sibling caches the tail of its chain (-1 if uncached).
     int lastSibling = -1;
     // cached node level
     int level = 0;
@@ -555,6 +555,9 @@ std::vector<uint32_t> BuildSlotToDenseMap(const TransformHierarchy& scene);
 // the node's parent/nextSibling cleared). No-op for root nodes. The
 // retirement pair: UnlinkNodeFromParent then RetireNodeSlot.
 void UnlinkNodeFromParent(TransformHierarchy& scene, int node);
+
+// Append a new or detached node. Caller checks ancestry and updates levels.
+void AppendChildLink(TransformHierarchy& scene, int node, int parent);
 
 // Retire one node's slot: drops every association row (the rows-never-
 // outlive-nodes discipline), clears the slot's per-node state (flags,

@@ -424,7 +424,43 @@ void TestReparent() {
     // Root guard.
     tour::TourReparent(s, 0, uint32_t(b));
     Check(s.hierarchy[0].parent == -1, "reparent root guard");
-    (void)a;
+    tour::TourReparent(s, b, kid);
+    Check(s.hierarchy[b].parent == root, "non-root cycle guard");
+
+    // The tail of root's child list lives on a, even when a has its own children.
+    const int x = addNode(s, a, 2);
+    const int y = addNode(s, a, 2);
+    const int z = addNode(s, b, 2);
+    const int leaf = addNode(s, kid, 3);
+    tour::TourReparent(s, kid, a);
+    const int moreA = addNode(s, a, 2);
+    const int moreB = addNode(s, b, 2);
+    const int moreRoot = addNode(s, root, 1);
+    auto chain = [&](int parent, std::initializer_list<int> children) {
+        int child = s.hierarchy[parent].firstChild;
+        int tail = -1;
+        for (int expected : children) {
+            if (child != expected || s.hierarchy[child].parent != parent)
+                return false;
+            tail = child;
+            child = s.hierarchy[child].nextSibling;
+        }
+        return child == -1 &&
+               (tail < 0 || s.hierarchy[s.hierarchy[parent].firstChild].lastSibling == tail);
+    };
+    Check(chain(root, {a, b, moreRoot}) && chain(a, {x, y, kid, moreA}) && chain(b, {z, moreB}),
+          "move first child then append to both parents and their parent");
+    tour::TourReparent(s, moreA, leaf);
+    tour::TourReparent(s, kid, root);
+    Check(chain(a, {x, y}) && chain(root, {a, b, moreRoot, kid}) && chain(leaf, {moreA}) &&
+              s.hierarchy[moreA].level == 3,
+          "move tail and update subtree levels");
+    tour::UnlinkNodeFromParent(s, moreB);
+    tour::RetireNodeSlot(s, moreB);
+    tour::TourReparent(s, z, moreB);
+    tour::TourReparent(s, moreB, a);
+    Check(chain(b, {z}) && chain(a, {x, y}) && !tour::IsLiveSlot(s, moreB),
+          "reject retired source and destination slots");
 }
 
 void TestReplay() {

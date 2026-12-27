@@ -7,10 +7,10 @@
 // Graphics Programming with Vulkan", Packt 2022). See the third-party
 // notice in LICENSE for details.
 
-#include <Engine/Utils/staged_output.h>
 #include "Engine/Scene/scene.h"
 #include "Engine/Scene/scene_utils.h"
 #include <Engine/Memory/memory.h>
+#include <Engine/Utils/staged_output.h>
 
 #include <algorithm>
 #include <array>
@@ -249,29 +249,7 @@ int addNode(TransformHierarchy& scene, int parent, int level, bool autoName) {
                 scene.nodeGeneration[i] = kNodeSlotAliveBit;
         }
     }
-    // The linking block below only mutates the PARENT's entry (and
-    // siblings'); the node's own .parent is set HERE for both branches
-    // (the append branch's push_back initializer already carries it —
-    // the reuse branch reset the entry to defaults above).
-    scene.hierarchy[size_t(node)].parent = parent;
-    if (parent > -1) {
-        // find first item (sibling)
-        const int s = scene.hierarchy[parent].firstChild;
-        if (s == -1) {
-            scene.hierarchy[parent].firstChild = node;
-            scene.hierarchy[node].lastSibling = node;
-        } else {
-            int dest = scene.hierarchy[s].lastSibling;
-            if (dest <= -1) {
-                // no cached lastSibling, iterate nextSibling indices
-                for (dest = s; scene.hierarchy[dest].nextSibling != -1;
-                     dest = scene.hierarchy[dest].nextSibling)
-                    ;
-            }
-            scene.hierarchy[dest].nextSibling = node;
-            scene.hierarchy[s].lastSibling = node;
-        }
-    }
+    AppendChildLink(scene, node, parent);
     scene.hierarchy[node].level = level;
     scene.hierarchy[node].nextSibling = -1;
     scene.hierarchy[node].firstChild = -1;
@@ -304,6 +282,18 @@ std::vector<uint32_t> BuildSlotToDenseMap(const TransformHierarchy& scene) {
     return map;
 }
 
+static int ChildTail(const TransformHierarchy& scene, int first, int cached) {
+    // Merged or partially populated hierarchies may have no usable cache.
+    if (cached >= 0 && IsLiveSlot(scene, uint32_t(cached)) &&
+        scene.hierarchy[size_t(cached)].parent == scene.hierarchy[size_t(first)].parent &&
+        scene.hierarchy[size_t(cached)].nextSibling < 0)
+        return cached;
+    int tail = first;
+    while (scene.hierarchy[size_t(tail)].nextSibling >= 0)
+        tail = scene.hierarchy[size_t(tail)].nextSibling;
+    return tail;
+}
+
 void UnlinkNodeFromParent(TransformHierarchy& scene, int node) {
     if (node < 0 || (size_t)node >= scene.hierarchy.size())
         return;
@@ -314,24 +304,41 @@ void UnlinkNodeFromParent(TransformHierarchy& scene, int node) {
         return;
     }
     NodeLinks& hp = scene.hierarchy[size_t(p)];
-    if (hp.firstChild == node) {
+    const int first = hp.firstChild;
+    int prev = -1;
+    if (first == node) {
         hp.firstChild = h.nextSibling;
     } else {
-        int prev = hp.firstChild;
+        prev = first;
         while (prev >= 0 && scene.hierarchy[size_t(prev)].nextSibling != node)
             prev = scene.hierarchy[size_t(prev)].nextSibling;
         if (prev >= 0)
             scene.hierarchy[size_t(prev)].nextSibling = h.nextSibling;
     }
-    // Refresh the cached tail on the (possibly new) first child.
+    // Transfer the cache even when removing the first of many siblings.
     if (hp.firstChild >= 0) {
-        int tailId = -1;
-        for (int s = hp.firstChild; s >= 0; s = scene.hierarchy[size_t(s)].nextSibling)
-            tailId = s;
-        scene.hierarchy[size_t(hp.firstChild)].lastSibling = tailId;
+        int tail = scene.hierarchy[size_t(first)].lastSibling;
+        if (tail == node)
+            tail = prev;
+        scene.hierarchy[size_t(hp.firstChild)].lastSibling = ChildTail(scene, hp.firstChild, tail);
     }
-    h.parent = -1;
-    h.nextSibling = -1;
+    h.parent = h.nextSibling = h.lastSibling = -1;
+}
+
+void AppendChildLink(TransformHierarchy& scene, int node, int parent) {
+    auto& links = scene.hierarchy[size_t(node)];
+    links.parent = parent;
+    links.nextSibling = links.lastSibling = -1;
+    if (parent < 0)
+        return;
+    int& first = scene.hierarchy[size_t(parent)].firstChild;
+    if (first < 0) {
+        first = node;
+    } else {
+        const int tail = ChildTail(scene, first, scene.hierarchy[size_t(first)].lastSibling);
+        scene.hierarchy[size_t(tail)].nextSibling = node;
+    }
+    scene.hierarchy[size_t(first)].lastSibling = node;
 }
 
 void RetireNodeSlot(TransformHierarchy& scene, ::tour::NodeId node) {
