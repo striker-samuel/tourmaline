@@ -596,6 +596,17 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     if (!m_dockViewportVisible || rect.w < 1 || rect.h < 1 || vp.viewMode == ViewMode::FlatUv0 ||
         vp.viewMode == ViewMode::FlatUv1)
         return {"no_viewport"};
+    if (a.verb == Verb::Project) {
+        auto& info = result.data.emplace<tcp::ProjectionInfo>();
+        info.view = viewName(vp.viewMode);
+        info.frame = m_frameCounter;
+        // Preserve the low bits when the camera and point are far from
+        // the origin. Use the same unjittered matrix as MouseRay.
+        const auto c = glm::dmat4(vp.viewProj) * glm::dvec4(p[0], p[1], p[2], 1.);
+        if (!tcp::projectPoint(info, {c.x, c.y, c.z, c.w}, rect.w, rect.h))
+            return {"invalid_projection"};
+        return result;
+    }
     if (a.verb == Verb::Box) {
         std::vector<uint32_t> nodes;
         CollectBoxNodes(vp, {p[0] * rect.w, p[1] * rect.h}, {p[2] * rect.w, p[3] * rect.h}, nodes);

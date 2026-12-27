@@ -45,6 +45,7 @@ enum class Verb {
     Rotate,
     Scale,
     Ray,
+    Project,
     Trace,
     Terrain,
     Ecotope,
@@ -174,6 +175,12 @@ struct RayInfo {
     Triple point{};
     float distance = 0;
 };
+struct ProjectionInfo {
+    View view;
+    uint64_t frame;
+    enum class Clip { Inside, Outside, Behind, TooClose, TooFar } clip;
+    float u{}, v{}, depth{};
+};
 struct TerrainInfo {
     float height, spacing;
     Triple normal;
@@ -261,6 +268,7 @@ struct Result {
                  NodeInfo,
                  TransformInfo,
                  RayInfo,
+                 ProjectionInfo,
                  TerrainInfo,
                  EcotopeInfo,
                  RegionInfo,

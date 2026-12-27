@@ -139,6 +139,9 @@ void protocol() {
     assert(action("v2 translate 1 4 0 1 2").action->verb == Verb::Translate);
     assert(action("v2 scale 1 4 2 2 2").action->verb == Verb::Scale);
     assert(action("v2 ray 1 .5 .5").action->verb == Verb::Ray);
+    const auto point = action("v2 project 42 -415 980.5 -8801").action;
+    assert(point && point->verb == Verb::Project && point->scene == 42 &&
+           point->points[0] == -415 && point->points[1] == 980.5f && point->points[2] == -8801);
     assert(action("v2 trace 1 5 2 1 0 -1 0").action->points[4] == -1);
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
@@ -225,6 +228,10 @@ void protocol() {
                          "v2 region 1 .6 0 .4 .8",
                          "v2 trace 1 0 0 0 0 0 0",
                          "v2 ray 1 .5 nan",
+                         "v2 project 1 4 inf 0",
+                         "v2 project 1 nan 0 0",
+                         "v2 project 1 0 0",
+                         "v2 project 1 1 2 3 4",
                          "v2 terrain 1 0 inf",
                          "v2 terrain 1 42",
                          "v2 terrain 1 0 0 0",
@@ -256,6 +263,32 @@ void protocol() {
         assert(!action(invalid).action);
     assert(!action("v2 auth " + std::string(64, 'f')).action && !authorized);
     assert(!action("v2 translate 1 4 1 2 3").action && !action("v2 view 1").action);
+}
+
+void projections() {
+    using Clip = ProjectionInfo::Clip;
+    ProjectionInfo p{View::MatCap, 77, Clip::Outside};
+    assert(projectPoint(p, {-1, 1, .5, 2}, 1200, 900));
+    assert(format(Result{.scene = 3, .data = p}) ==
+           "v2 ok scene=3 frame=77 view=matcap clip=inside uv=0.25,0.75 depth=0.25\n");
+    // Match the integer divisor used to unproject a fractional dock.
+    assert(projectPoint(p, {0, 0, 1, 1}, 1146.625f, 860.5f));
+    assert(p.clip == Clip::Inside && p.depth == 1);
+    assert(std::abs(p.u * 1146.625f - 573) < .001f && std::abs(p.v * 860.5f - 430) < .001f);
+    assert(projectPoint(p, {-1, -1, 0, 1}, 10, 10));
+    assert(p.clip == Clip::Inside && p.depth == 0 && p.u == 0 && p.v == 0);
+    assert(projectPoint(p, {1. - 1.e-10, 0, 1, 1}, 1080, 810));
+    assert(p.clip == Clip::Inside && p.u < 1.f && p.u > .9999f);
+    assert(projectPoint(p, {1, 0, 1, 1}, 10, 10) && p.clip == Clip::Outside);
+    assert(projectPoint(p, {0, -2, 1, 1}, 10, 10) && p.clip == Clip::Outside);
+    assert(projectPoint(p, {0, 0, -1, 1}, 10, 10) && p.clip == Clip::TooFar);
+    assert(projectPoint(p, {0, 0, 2, 1}, 10, 10) && p.clip == Clip::TooClose);
+    assert(projectPoint(p, {0, 0, 1, 0}, 10, 10) && p.clip == Clip::Behind);
+    assert(projectPoint(p, {0, 0, 1, -1}, 10, 10) && p.clip == Clip::Behind);
+    assert(format(Result{.scene = 3, .data = p}).ends_with(" clip=behind\n"));
+    assert(!projectPoint(p, {NAN, 1, 1, 1}, 10, 10));
+    assert(!projectPoint(p, {1, 1, 1, INFINITY}, 10, 10));
+    assert(!projectPoint(p, {0, 0, 1, 1}, .75f, 10));
 }
 
 void pixels() {
@@ -595,6 +628,7 @@ int main(int argc, char** argv) {
     }
     protocol();
     queries();
+    projections();
     pixels();
     framing();
     actions();

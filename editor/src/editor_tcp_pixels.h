@@ -7,6 +7,39 @@
 #include <span>
 
 namespace editor::tcp {
+// Project to the same primary-view input coordinates used by ray and
+// stroke. MouseRay divides the local cursor by the integer viewport
+// extent, even on a fractional dock rectangle. Invert that mapping here.
+inline bool projectPoint(ProjectionInfo& out,
+                         std::array<double, 4> clip,
+                         float width,
+                         float height) {
+    using Clip = ProjectionInfo::Clip;
+    const auto [x, y, z, w] = clip;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w) ||
+        !std::isfinite(width) || !std::isfinite(height) || width < 1 || height < 1)
+        return false;
+    if (w <= 0)
+        out.clip = Clip::Behind;
+    else if (z > w)
+        out.clip = Clip::TooClose;
+    else if (z < 0)
+        out.clip = Clip::TooFar;
+    else if (x < -w || x >= w || y < -w || y >= w)
+        out.clip = Clip::Outside;
+    else {
+        const auto cursor = [w](double axis, float span) {
+            const double uv = .5 * (axis / w + 1.);
+            return std::min(float(uv * std::floor(span) / span), std::nextafter(1.f, 0.f));
+        };
+        out.clip = Clip::Inside;
+        out.u = cursor(x, width);
+        out.v = cursor(y, height);
+        out.depth = float(z / w);
+    }
+    return true;
+}
+
 // Bounds are relative to the primary viewport, which can occupy just a
 // subrect of a shared debug target. Never include a neighboring viewport.
 inline bool pixelBounds(PixelInfo& out,

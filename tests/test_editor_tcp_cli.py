@@ -72,6 +72,7 @@ class EditorClientTests(unittest.TestCase):
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),
+            ("project 3 -415 980.5 -8801", "v2 project 3 -415.0 980.5 -8801.0"),
             ("trace 3 1 2 3 0 -1 0", "v2 trace 3 1.0 2.0 3.0 0.0 -1.0 0.0"),
             ("box 3 0 0 1 1", "v2 box 3 0 0.0 0.0 1.0 1.0"),
             ("box 3 0 0 1 1 --cursor 12", "v2 box 3 12 0.0 0.0 1.0 1.0"),

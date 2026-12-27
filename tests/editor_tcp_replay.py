@@ -111,6 +111,16 @@ def verify(client, token, counts, contacts, args):
             node, size = args.range_end
             expect(f"range {scene} {node}", selected_nodes=size, primary=node)
         expect(f"clear {scene}", selected_nodes=0)
+
+    def reproject(point, uv, view, extent):
+        pos = expect(f"project {scene} {point}", view=view, clip="inside")
+        coords = tuple(map(float, pos["uv"].split(",")))
+        assert len(coords) == 2 and all(0 <= v < 1 for v in coords)
+        assert 0 <= float(pos["depth"]) <= 1
+        error = max(abs(a - b) * n for a, b, n in zip(uv, coords, extent, strict=True))
+        assert error <= 1, (uv, pos, point, error)
+        return error
+
     # The pen trace runs across four real input frames before the client
     # connects. The socket submits the entire gesture in one frame.
     viewport = "line path .3,.51,1 .44,.6,.45 .53,.49,.8 .7,.59,.25"
@@ -183,6 +193,13 @@ def verify(client, token, counts, contacts, args):
             if method == "stroke":
                 assert after == counts[tool], (tool, after, counts)
             if compare_pixels:
+                # The UI samples the first contact on the edited heightfield
+                # before undoing its gesture. Recover the pointer from world XYZ.
+                settings = expect(f"view {scene}")
+                extent = tuple(map(int, settings["viewport"].split("x")))
+                y = ui_value if tool == "sculpt" else expect(f"terrain {scene} {u} {v}")["height"]
+                error = reproject(f"{u} {y} {v}", (.3, .51), settings["view"], extent)
+                print("Projected contact", tool, round(error, 4), "px", flush=True)
                 after_rgb = check_pixels(expect, args.check_pixels, scene, tool, "after")
                 if tool != "scatter":
                     assert after_rgb != before_rgb, f"choose a view showing the {tool} stroke"
@@ -286,6 +303,18 @@ def verify(client, token, counts, contacts, args):
     hits = region["hits"].split(",")
     assert len(hits) == 9 and hits[4] == center["hit"], (center, hits)
     print("Region", hits, "round trip ms", round((time.perf_counter() - start)*1000, 2), flush=True)
+    if args.check_pixels:
+        previous = expect("state")
+        extent = tuple(map(int, expect(f"view {scene}")["viewport"].split("x")))
+        errors = []
+        for i, surface in enumerate(hits):
+            u, v = (.25 + (i % 3 + .5) / 6), (.25 + (i // 3 + .5) / 6)
+            pick = expect(f"ray {scene} {u} {v}", hit=surface)
+            if surface != "miss":
+                errors.append(reproject(pick["point"].replace(",", " "), (u, v), "unlit", extent))
+        assert expect("state") == previous
+        print("Projected grid", len(errors), "hits, max", round(max(errors, default=0), 4),
+              "px", flush=True)
     if args.check_box:
         # Keep the camera fixed. Pages are live queries on successive frames.
         left, right = ".125 .125 .625 .625", ".5 .25 .875 .75"

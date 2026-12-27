@@ -239,6 +239,7 @@ stays the same.
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
+| `project S X Y Z` | Project a world point through the primary viewport camera. Returns its clip status and, when inside, normalized pointer coordinates and reversed depth. |
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
@@ -261,6 +262,29 @@ without retained geometry uses its bounds. The samples do not test texture
 alpha, procedural GPU vegetation or the final depth buffer. Thin objects
 can fall between rays. Use `region` for orientation and individual rays for
 precise targeting.
+
+### Find a world point on screen
+
+Use `project` with a known world position, such as a contact on the island.
+For a map location, take Y from the `height` in the `terrain` response.
+This example assumes the sampled height is 981.01074 m.
+
+```sh
+python tools/editor_tcp.py 49321 terrain 3 -415 -8801
+python tools/editor_tcp.py 49321 project 3 -415 981.01074 -8801
+```
+
+The reply identifies the editor frame and view. When `clip=inside`,
+`uv=U,V` is measured from the top left in the same [0,1) units as
+`ray` and `stroke`. The `depth` value is reversed, with 1 at the near
+plane and 0 at the far plane. It comes from the projected point. The
+command does no GPU readback or occlusion test. Run `ray` at that UV to
+check for a closer pickable surface. Keep the camera still between calls.
+
+For `clip=outside` (past a side edge), `behind` (at or behind the eye),
+`near` or `far` (beyond the corresponding depth plane), the reply omits
+UV and depth. Flat UV views and unavailable viewport rectangles return
+`no_viewport`. The query leaves selection, tool and history unchanged.
 
 ### Inspect a selection rectangle
 
@@ -497,7 +521,9 @@ across the three tools. The test compares the full RGB images before and
 after undo and redo. The TCP replay checks two corner pixels, two
 contact regions and a strip around the stroke before and after each
 gesture, then after undo, redo and a second undo. It compares all 75
-sets of RGB statistics with the corresponding pointer captures. Scatter
+sets of RGB statistics with the corresponding pointer captures. It also
+projects the recorded brush contacts and the hits of a 3×3 Unlit pick
+grid back to the viewport within one input pixel. Scatter
 markers are drawn later by ImGui, so placement changes are verified by
 stamp counts and tile queries. Keep animated detail out of the comparison.
 

@@ -247,6 +247,8 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
         a.verb = Verb::Ray;
+    } else if (cmd == "project" && coords(2, 3)) {
+        a.verb = Verb::Project;
     } else if (cmd == "trace" && coords(2, 6)) {
         a.verb = Verb::Trace;
         if (a.points[3] == 0 && a.points[4] == 0 && a.points[5] == 0)
@@ -493,6 +495,15 @@ std::string format(const Result& r) {
         return prefix + " index=" + std::to_string(e->index) + " rows=" + std::to_string(e->rows) +
                " heath=" + std::to_string(e->heath) + " wetland=" + std::to_string(e->wetland) +
                " name=" + name + " truncated=" + std::to_string(cut) + "\n";
+    }
+    if (auto* p = std::get_if<ProjectionInfo>(&r.data)) {
+        constexpr const char* labels[]{"inside", "outside", "behind", "near", "far"};
+        auto line = prefix + " frame=" + std::to_string(p->frame) +
+                    " view=" + std::string(views[size_t(p->view)]) +
+                    " clip=" + labels[size_t(p->clip)];
+        if (p->clip == ProjectionInfo::Clip::Inside)
+            line += " uv=" + decimal(p->u) + "," + decimal(p->v) + " depth=" + decimal(p->depth);
+        return line + "\n";
     }
     if (auto* ray = std::get_if<RayInfo>(&r.data))
         return prefix + " hit=" + surface(ray->hit) +
