@@ -1063,7 +1063,9 @@ std::string SerializeShapePlacements(const Doc& doc) {
     return out.str();
 }
 
-bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
+static constexpr size_t kHeightRunLimit = 128;
+
+bool SaveTour(const std::string& path, const Doc& doc, std::string& err, HeightEncoding encoding) {
     // Validate before truncating the destination; invalid authored names
     // are an error, never a request to generate a fallback identity.
     for (const Command& c : doc.commands) {
@@ -1237,29 +1239,52 @@ bool SaveTour(const std::string& path, const Doc& doc, std::string& err) {
     if (!doc.terrainGuid.empty()) {
         f << "terrainAsset -guid " << doc.terrainGuid << " -width " << doc.terrainWidth << " ;\n";
         // A sculpt session can leave thousands of sparse overrides in each
-        // recovery save. Batch the original decimal records with bounded
-        // scratch space instead of formatting every token through iostreams.
+        // recovery save. Group contiguous overrides in scratch files only.
+        // Each run stores its count and exactly four hex digits per sample,
+        // most significant first. Isolated samples keep the decimal form.
         if (!doc.terrainHeights.empty()) {
             constexpr std::string_view prefix = "terrainHeight -n ";
-            constexpr std::string_view separator = " -v ";
             constexpr std::string_view suffix = " ;\n";
-            constexpr size_t maxRow = prefix.size() + 10 + separator.size() + 5 + suffix.size();
+            constexpr size_t maxRow = prefix.size() + 10 + 10 + 4 * kHeightRunLimit + suffix.size();
             std::string batch(64 * 1024, '\0');
             auto* next = batch.data();
             const auto end = next + batch.size();
             auto append = [&](std::string_view word) {
                 next = std::copy(word.begin(), word.end(), next);
             };
-            for (auto [index, height] : doc.terrainHeights) {
+            const auto& samples = doc.terrainHeights;
+            for (size_t i = 0; i < samples.size();) {
+                const auto [index, height] = samples[i];
+                size_t count = 1;
+                if (encoding == HeightEncoding::Runs) {
+                    const auto limit = std::min(kHeightRunLimit, samples.size() - i);
+                    while (count < limit && samples[i + count].first == uint64_t(index) + count)
+                        ++count;
+                }
                 if (size_t(end - next) < maxRow) {
                     f.write(batch.data(), next - batch.data());
                     next = batch.data();
                 }
                 append(prefix);
                 next = std::to_chars(next, end, index).ptr;
-                append(separator);
-                next = std::to_chars(next, end, height).ptr;
+                if (count == 1) {
+                    append(" -v ");
+                    next = std::to_chars(next, end, height).ptr;
+                } else {
+                    append(" -run ");
+                    next = std::to_chars(next, end, count).ptr;
+                    *next++ = ' ';
+                    constexpr char hex[] = "0123456789abcdef";
+                    for (size_t j = 0; j < count; ++j) {
+                        auto v = samples[i + j].second;
+                        *next++ = hex[v >> 12];
+                        *next++ = hex[(v >> 8) & 15];
+                        *next++ = hex[(v >> 4) & 15];
+                        *next++ = hex[v & 15];
+                    }
+                }
                 append(suffix);
+                i += count;
             }
             f.write(batch.data(), next - batch.data());
         }
@@ -1827,6 +1852,26 @@ bool LoadTourFromString(const std::string& text,
         doc.terrainHeights.emplace_back(index, uint16_t(value));
         return true;
     };
+    auto appendRun =
+        [&](std::string_view sample, std::string_view length, std::string_view digits) {
+            uint32_t first, count;
+            const auto limit = doc.terrainWidth * doc.terrainWidth;
+            if (!terrainNumber(sample, first) || first >= limit ||
+                (!doc.terrainHeights.empty() && first <= doc.terrainHeights.back().first) ||
+                !terrainNumber(length, count) || count < 2 || count > kHeightRunLimit ||
+                count > limit - first || digits.size() != count * 4)
+                return false;
+            uint16_t values[kHeightRunLimit];
+            for (uint32_t i = 0; i < count; ++i) {
+                const char* p = digits.data() + 4 * i;
+                const auto parsed = std::from_chars(p, p + 4, values[i], 16);
+                if (parsed.ec != std::errc{} || parsed.ptr != p + 4)
+                    return false;
+            }
+            for (uint32_t i = 0; i < count; ++i)
+                doc.terrainHeights.emplace_back(first + i, values[i]);
+            return true;
+        };
     brush::TipStream tips;
     std::string_view remaining(text);
     int lineNo = 0;
@@ -1845,10 +1890,22 @@ bool LoadTourFromString(const std::string& text,
         if (line.starts_with(prefix) && line.size() >= prefix.size() + separator.size() + 4 &&
             line.ends_with(" ;")) {
             const auto body = line.substr(prefix.size(), line.size() - prefix.size() - 2);
-            const auto split = body.find(separator);
-            if (split != std::string_view::npos &&
-                appendHeight(body.substr(0, split), body.substr(split + separator.size())))
-                continue;
+            const auto split = body.find(' ');
+            if (split != std::string_view::npos) {
+                const auto first = body.substr(0, split);
+                auto args = body.substr(split);
+                if (args.starts_with(separator) &&
+                    appendHeight(first, args.substr(separator.size())))
+                    continue;
+                constexpr std::string_view run = " -run ";
+                if (args.starts_with(run)) {
+                    args.remove_prefix(run.size());
+                    const auto pos = args.find(' ');
+                    if (pos != std::string_view::npos &&
+                        appendRun(first, args.substr(0, pos), args.substr(pos + 1)))
+                        continue;
+                }
+            }
         }
         auto toks = Tokenize(line);
         if (toks.empty())
@@ -2330,6 +2387,9 @@ bool LoadTourFromString(const std::string& text,
             }
             if (verb == "terrainHeight" && toks.size() == 5 && toks[1] == "-n" && toks[3] == "-v" &&
                 appendHeight(toks[2], toks[4]))
+                continue;
+            if (verb == "terrainHeight" && toks.size() == 6 && toks[1] == "-n" &&
+                toks[3] == "-run" && appendRun(toks[2], toks[4], toks[5]))
                 continue;
             err = "line " + std::to_string(lineNo) + ": invalid or duplicate " + verb;
             return false;

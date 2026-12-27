@@ -5466,7 +5466,7 @@ bool EditorApp::AutosaveTour() {
         return false;
     }
     const auto staged = pending / target.filename();
-    const bool saved = SaveTourTo(staged.generic_string(), false, true);
+    const bool saved = SaveTourTo(staged.generic_string(), false, true, tour::HeightEncoding::Runs);
     if (saved)
         fs::rename(staged, target, ec);
     if (ec)
@@ -5537,7 +5537,10 @@ bool EditorApp::SaveTourIncremental() {
     return true;
 }
 
-bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowExternal) {
+bool EditorApp::SaveTourTo(const std::string& tp,
+                           bool becomeTarget,
+                           bool allowExternal,
+                           tour::HeightEncoding heights) {
     if (tp.empty() || !m_world)
         return false;
     // Project workflow: scenes live inside the project folder. User
@@ -6188,7 +6191,7 @@ bool EditorApp::SaveTourTo(const std::string& tp, bool becomeTarget, bool allowE
     // setExportAttr lines); outPak/contentDir stay session-only — a
     // checked-in .tour must not pin a local output path.
     std::string err;
-    if (!tour::SaveTour(tp, doc, err)) {
+    if (!tour::SaveTour(tp, doc, err, heights)) {
         Log("tour save failed: " + err);
         return false;
     }

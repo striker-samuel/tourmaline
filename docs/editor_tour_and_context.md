@@ -493,6 +493,11 @@ tour::App (window, smvk::ResourceManager via m_context, swapchain, frame loop)
   save target, including the project directory. Pre-existing unkeyed files
   directly under `autosave/` stay untouched. Check these manually before
   moving a scene or restoring an older session.
+* Recovery files group 2 to 128 consecutive sculpt overrides per
+  `terrainHeight -n FIRST -run COUNT HEX ;` line. Each R16 sample uses
+  four hexadecimal digits, most significant first. Isolated overrides
+  and all explicit scene saves keep the decimal `-v` form. Both forms
+  require strictly increasing indices. Older builds cannot read runs.
 * **Recover autosave** rebuilds the scene from that document at the next
   frame boundary. It retains the recovery file and marks the original target
   dirty. Save commits the restored edits to the project. **Keep tour file**

@@ -447,11 +447,25 @@ def check_sculpt_session(expect, scene, recovery_root, name):
     # Check the on-disk recovery stream, not just the live sample count.
     recovery, = [f for f in recovery_root.glob("*/*.tour") if f.name == name]
     def records():
-        return [line for line in recovery.read_bytes().splitlines()
-                if line.startswith(b"terrainHeight ")]
+        samples = []
+        for line in recovery.read_bytes().splitlines():
+            if not line.startswith(b"terrainHeight "):
+                continue
+            fields = line.split()
+            assert fields[1] == b"-n" and fields[-1] == b";"
+            first = int(fields[2])
+            if fields[3] == b"-v":
+                assert len(fields) == 6
+                samples.append((first, int(fields[4])))
+            else:
+                assert len(fields) == 7 and fields[3] == b"-run"
+                count, digits = int(fields[4]), fields[5]
+                assert 2 <= count <= 128 and len(digits) == 4 * count
+                samples.extend((first + i, int(digits[4*i:4*i+4], 16)) for i in range(count))
+        return samples
     saved = records()
     assert len(saved) == totals[-1]
-    indices = [int(line.split()[2]) for line in saved]
+    indices = [index for index, _ in saved]
     assert indices == sorted(set(indices))
     for k in range(63, 58, -1):
         expect(f"undo {scene} tour", heights=totals[k])

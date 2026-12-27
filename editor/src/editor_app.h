@@ -1266,7 +1266,9 @@ class EditorApp : public tour::App {
     bool SaveTour();                // -> current target
     bool SaveTourTo(const std::string& path,
                     bool becomeTarget = true,
-                    bool allowExternal = false); // allowExternal: internal temp
+                    bool allowExternal = false,
+                    tour::HeightEncoding heights = tour::HeightEncoding::Individual);
+    // allowExternal: internal temp
     // snapshots (cook/reload) may land outside the project; user
     // saves into a foreign dir are refused (scenes live in-project)
     // becomeTarget = false: snapshot write only (cook temp tour) — the

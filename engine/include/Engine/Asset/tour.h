@@ -713,7 +713,13 @@ struct Doc {
 // file is missing.
 std::string Fingerprint(const std::string& path);
 
-bool SaveTour(const std::string& path, const Doc& doc, std::string& err);
+// Explicit saves retain one decimal record per sample for source diffs.
+// Recovery files may group adjacent R16 samples on a single text line.
+enum class HeightEncoding { Individual, Runs };
+bool SaveTour(const std::string& path,
+              const Doc& doc,
+              std::string& err,
+              HeightEncoding encoding = HeightEncoding::Individual);
 bool LoadTour(const std::string& path,
               Doc& doc,
               std::string& err,

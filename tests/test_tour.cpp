@@ -5106,6 +5106,28 @@ void TestTerrainAsset() {
     Check(SaveTour(path, doc, err) && LoadTour(path, restored, err) &&
               restored.terrainHeights == doc.terrainHeights,
           "multi-buffer sculpt recovery preserves all indices and values");
+    doc.terrainHeights = {{0, 0}, {1, 65535}, {3, 5}};
+    for (uint32_t i = 0; i < 32769; ++i)
+        doc.terrainHeights.emplace_back(i + 8, uint16_t(i * 5));
+    const auto contents = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    Check(
+        SaveTour(path, doc, err, HeightEncoding::Runs) &&
+            contents().find("terrainHeight -n 0 -run 2 0000ffff ;\nterrainHeight -n 3 -v 5 ;\n") !=
+                std::string::npos &&
+            LoadTour(path, restored, err) && restored.terrainHeights == doc.terrainHeights,
+        "recovery runs preserve gaps, singleton tails and multiple buffers");
+    Check(SaveTour(path, restored, err) && contents().find(" -run ") == std::string::npos &&
+              LoadTour(path, restored, err) && restored.terrainHeights == doc.terrainHeights,
+          "explicit saves return recovered terrain to individual decimal records");
+    Check(LoadTourFromString(
+              source + " terrainHeight -n 16777214 -run 2 FE00000a; // final\r\n", restored, err) &&
+              restored.terrainHeights.size() == 2 && restored.terrainHeights[0].second == 0xfe00 &&
+              restored.terrainHeights[1].first == 16777215 &&
+              restored.terrainHeights[1].second == 10,
+          "human-edited run at the end of the heightfield");
     std::remove(path.c_str());
     Check(LoadTourFromString(source + "terrainHeight -n 1 -v 30 ;\r\n"
                                       " terrainHeight -n 2 -v 42; // hand edit\n"
@@ -5124,6 +5146,16 @@ void TestTerrainAsset() {
                             "terrainHeight -n 1 -v 65536 ;",
                             "terrainHeight -n 4294967296 -v 1 ;",
                             "terrainHeight -n 1 -v 5 extra ;",
+                            "terrainHeight -n 1 -run 1 0000 ;",
+                            "terrainHeight -n 1 -run 2 0000 ;",
+                            "terrainHeight -n 1 -run 2 000000000 ;",
+                            "terrainHeight -n 1 -run 2 0000000G ;",
+                            "terrainHeight -n 1 -run 2 FFFF0000 extra ;",
+                            "terrainHeight -n 4294967295 -run 2 FFFF0000 ;",
+                            "terrainHeight -n 1 -run 4294967295 00000000 ;",
+                            "terrainHeight -n 16777215 -run 2 123400ff ;",
+                            "terrainHeight -n 1 -run 2 0000ffff ;\nterrainHeight -n 2 -v 1 ;",
+                            "terrainHeight -n 1 -v 2 ;\nterrainHeight -n 1 -run 2 00000000 ;",
                             "terrainHeight -n 1 -v 3 ;\nterrainHeight -n 1 -v 4 ;",
                             "terrainHeight -n 16777216 -v 1;",
                             "terrainHeight -n 0 -v 65536;",
