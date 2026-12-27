@@ -54,4 +54,9 @@ inline std::filesystem::path UniqueAssetCreatePath(const std::filesystem::path& 
     }
     return {};
 }
+// Both legacy and current clips are read through the same inspector.
+// New documents always use the importer spelling.
+inline std::filesystem::path NewAnimationClipPath(const std::filesystem::path& directory) {
+    return UniqueAssetCreatePath(directory, "New Animation Clip", ".anim");
+}
 } // namespace editor

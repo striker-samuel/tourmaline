@@ -26,12 +26,14 @@
 #include <memory>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <glm/gtc/type_ptr.hpp>
 
 #include <Engine/Asset/mesh_optimizer.h>
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/shape_asset.h>
+#include <source_import/source_formats.h>
 #include <Engine/Profile/profile.h>
 
 #include <Engine/Asset/spriteset.h>
@@ -239,7 +241,7 @@ void EditorApp::DrawAssetsPanel() {
     const char* filters[7] = {"All items",
                               "Meshes",
                               "Materials",
-                              "Animations",
+                              "Animation Clips",
                               "GI bakes",
                               "Lightmap cooks",
                               "GI volumes"};
@@ -268,6 +270,37 @@ void EditorApp::DrawAssetsPanel() {
     const auto drawNewAssetMenu = [&]() {
         if (ImGui::MenuItem("New Scene (.tour)", nullptr, false, !m_cookRunning))
             CreateSceneAsset(m_assetsDir);
+        if (ImGui::BeginMenu("New Animation Clip", !m_cookRunning)) {
+            static float seconds = 1.0f;
+            ImGui::SetNextItemWidth(130);
+            ImGui::InputFloat("Duration (s)", &seconds, 0.1f, 1.0f, "%.3f");
+            ImGui::BeginDisabled(!std::isfinite(seconds) || seconds <= 0);
+            if (ImGui::MenuItem("Create clip")) {
+                const auto dir = AssetCreateDirectory(m_projectRoot, m_assetsDir, "animations");
+                std::error_code createError;
+                fs::create_directories(dir, createError);
+                const auto target = createError ? fs::path{} : NewAnimationClipPath(dir);
+                tour::AnimDoc doc;
+                auto& clip = doc.clips.emplace_back();
+                clip.name = target.stem().string();
+                clip.duration = seconds;
+                std::string error;
+                if (target.empty())
+                    Log("Could not create animation clip in " + dir.generic_string());
+                else if (!tour::SaveTourAnim(target.string(), doc, error))
+                    Log("Could not save animation clip: " + error);
+                else {
+                    navigateAssetDirectory(dir.generic_string());
+                    m_assetSearch.Clear();
+                    m_assetsMetaScanDir.clear();
+                    m_assetsSel = m_assetsAnchor = target.generic_string();
+                    m_assetsSelSet = {m_assetsSel};
+                    Log("Created animation clip: " + m_assetsSel);
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("New Folder"))
             CreateAssetFolder(m_assetsDir);
         ImGui::Separator();
@@ -592,7 +625,7 @@ void EditorApp::DrawAssetsPanel() {
         static const VFolderDef kVFolders[6] = {
             {"Meshes", 1, IconType::Model},
             {"Materials", 2, IconType::Texture},
-            {"Animations", 3, IconType::Animation},
+            {"Animation Clips", 3, IconType::Animation},
             {"GI bakes", 4, IconType::GI},
             {"Lightmap cooks", 5, IconType::GI},
             {"GI volumes", 6, IconType::GI},
@@ -658,9 +691,9 @@ void EditorApp::DrawAssetsPanel() {
                 out.push_back(std::move(t));
             }
         };
-    // Recursive .gltf.meta scan under the current directory (the
-    // Meshes/Materials/Animations collection views list every derived
-    // asset of the kind). CACHED: the O(tree) filesystem walk + manifest
+    // Scan mesh manifests and standalone clips together. Manifest rows
+    // supply the display name for imported clips regardless of traversal
+    // order. CACHED: the O(tree) filesystem walk + manifest
     // parse must not run every frame while a filter is active (the
     // large-project browser stalls). Rebuilt on a directory change or
     // every kAssetMetaScanRefreshFrames (~2s at 60 fps) so new files
@@ -672,6 +705,8 @@ void EditorApp::DrawAssetsPanel() {
             m_assetsMetaScanDir = m_assetsDir;
             m_assetsMetaScanFrame = m_frameCounter;
             m_assetsMetaCache.clear();
+            std::vector<fs::path> clips;
+            std::unordered_set<std::string> importedClips;
             std::vector<fs::path> stack{fs::path(m_assetsDir)};
             while (!stack.empty()) {
                 const fs::path d = stack.back();
@@ -688,7 +723,9 @@ void EditorApp::DrawAssetsPanel() {
                     if (!it->is_regular_file(fec) || fec)
                         continue;
                     const std::string n = it->path().filename().string();
-                    if (!(n.size() > 10 && n.compare(n.size() - 10, 10, ".gltf.meta") == 0))
+                    if (ClassifyBrowserInspector(it->path()) == BrowserInspectorKind::AnimationClip)
+                        clips.push_back(it->path());
+                    if (!smvk::assets::IsMeshSourceMetaSidecar(n))
                         continue;
                     const std::string meta = it->path().string();
                     const std::string gltf = meta.substr(0, meta.size() - 5); // strip ".meta"
@@ -702,9 +739,16 @@ void EditorApp::DrawAssetsPanel() {
                         row.abs = (fs::path(base) / e.file).generic_string();
                         row.name = e.name.empty() ? e.file : e.name;
                         row.kind = static_cast<int>(e.kind);
+                        if (e.kind == smvk::assets::AssetKind::Anim)
+                            importedClips.insert(row.abs);
                         m_assetsMetaCache.push_back(std::move(row));
                     }
                 }
+            }
+            for (const auto& clip : clips) {
+                if (!importedClips.contains(clip.generic_string()))
+                    m_assetsMetaCache.push_back({clip.generic_string(), clip.filename().string(),
+                                                 int(smvk::assets::AssetKind::Anim)});
             }
         }
     }
@@ -771,6 +815,7 @@ void EditorApp::DrawAssetsPanel() {
         src.gltf = false; // inside the folder, double-click opens the source
         files.push_back(src);
     } else {
+        std::unordered_set<std::string> importedClips;
         for (fs::directory_iterator it(m_assetsDir, ec), end; !ec && it != end; it.increment(ec)) {
             if (ec)
                 break;
@@ -795,7 +840,7 @@ void EditorApp::DrawAssetsPanel() {
                 // as logical subassets through their source manifest, rather
                 // than appearing again as loose sibling files.
                 const bool generated =
-                    e == ".geometry" || e == ".mesh" || e == ".material" || e == ".anim";
+                    e == ".geometry" || e == ".mesh" || e == ".material";
                 if (e == ".meta" || generated || HideAssetBrowserFile(p))
                     continue; // generated output or internal bake artifact
                 if (smvk::assets::IsMeshSourceExtension(e)) {
@@ -805,9 +850,15 @@ void EditorApp::DrawAssetsPanel() {
                     std::string merr;
                     smvk::assets::AssetManifest man;
                     isGltf = smvk::assets::LoadAssetManifest(p.generic_string(), man, merr);
-                    if (isGltf)
+                    if (isGltf) {
                         icon = IconType::Folder;
-                } else if (e == ".geometry" || e == ".mesh")
+                        for (const auto& child : man.entries)
+                            if (child.kind == smvk::assets::AssetKind::Anim)
+                                importedClips.insert(child.file);
+                    }
+                } else if (ClassifyBrowserInspector(p) == BrowserInspectorKind::AnimationClip)
+                    icon = IconType::Animation;
+                else if (e == ".geometry" || e == ".mesh")
                     dragMesh = true;
                 else if (e == ".material")
                     dragMaterial = true;
@@ -822,6 +873,9 @@ void EditorApp::DrawAssetsPanel() {
                             dragMesh,
                             dragMaterial});
         }
+        std::erase_if(files, [&](const Entry& file) {
+            return file.icon == IconType::Animation && importedClips.contains(file.name.Str());
+        });
     }
     if (m_assetSearch.IsActive()) {
         auto hidden = [&](const Entry& entry) {

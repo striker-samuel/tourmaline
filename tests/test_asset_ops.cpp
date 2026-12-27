@@ -395,6 +395,9 @@ void TestAssetInspectorFallback() {
           "inspector.givolume");
     Check(ClassifyBrowserInspector("old.MESH") == BrowserInspectorKind::Geometry,
           "inspector.legacy-mesh");
+    for (const char* path : {"walk.anim", "walk.ANIM", "walk.tourAnim", "walk.TOURANIM"})
+        Check(ClassifyBrowserInspector(path) == BrowserInspectorKind::AnimationClip,
+              "inspector.animation-clip");
     Check(ClassifyBrowserInspector("notes.TXT") == BrowserInspectorKind::Generic,
           "inspector.generic-text");
     Check(ClassifyBrowserInspector("photo.PNG") == BrowserInspectorKind::TextureSource,
@@ -665,6 +668,10 @@ void TestAssetCreationPaths() {
     Check(editor::AssetCreateDirectory(root, root) == content, "create.project-root-fallback");
     Check(editor::AssetCreateDirectory(root, root.parent_path()) == content,
           "create.outside-fallback");
+    const auto animation = editor::NewAnimationClipPath(scenes);
+    Check(animation.extension() == ".anim", "create.animation-canonical");
+    std::ofstream(animation) << "original";
+    Check(editor::NewAnimationClipPath(scenes) != animation, "create.animation-unique");
     const fs::path first = editor::UniqueAssetCreatePath(scenes, "New Scene", ".tour");
     Check(first.filename() == "New Scene.tour", "create.first-scene");
     Write(first.generic_string(), "test");

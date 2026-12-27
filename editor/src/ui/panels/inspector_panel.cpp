@@ -89,7 +89,8 @@ void EditorApp::DrawInspector() {
                               : ClassifyBrowserInspector(m_assetsSel);
         if (kind == BrowserInspectorKind::TextureSource)
             DrawImportableTexturePage();
-        else if (kind == BrowserInspectorKind::Generic)
+        else if (kind == BrowserInspectorKind::Generic ||
+                 kind == BrowserInspectorKind::AnimationClip)
             DrawAssetGenericPage();
         else
             DrawAssetReadonlyPage();
