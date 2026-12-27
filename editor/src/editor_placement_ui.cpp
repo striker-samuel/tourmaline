@@ -706,12 +706,11 @@ void EditorApp::DrawPlacementGraph() {
             if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
                 m_placement.linkFrom < 0) {
                 auto* storage = ImGui::GetStateStorage();
-                if (!storage->GetBool(ImGui::GetItemID())) {
-                    m_placement.pushUndo();
+                const auto delta = ImGui::GetIO().MouseDelta;
+                const bool first = !storage->GetBool(ImGui::GetItemID());
+                if (m_placement.moveNode(nid, {n.pos[0] + delta.x, n.pos[1] + delta.y}, first) &&
+                    first)
                     storage->SetBool(ImGui::GetItemID(), true);
-                }
-                n.pos[0] += ImGui::GetIO().MouseDelta.x;
-                n.pos[1] += ImGui::GetIO().MouseDelta.y;
             }
             // Canvas layout never changes the placement program or its tiles.
             if (ImGui::IsItemDeactivated() &&

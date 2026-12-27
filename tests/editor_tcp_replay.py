@@ -212,6 +212,22 @@ def check_wiring(client, expect, scene, x, z):
     assert old["from"] == mul and old["output"] == "out"
     around = f"nearby {scene} {x} {z} 500"
     before = expect(around)
+    layout = f"graph {scene} {density}"
+    start = expect(layout, changed=0)
+    px, py = map(float, start["xy"].split(","))
+    coords = f"{density} {px+28} {py+22}"
+    assert client.request(f"v2 graph {scene} move {graph+1} {coords}") == "v2 error stale_graph"
+    move = f"graph {scene} move {graph} {coords}"
+    moved = expect(move, changed=1)
+    assert list(map(float, moved["xy"].split(","))) == [px+28, py+22], moved
+    assert expect(move, changed=0) == expect(layout)
+    assert expect(around) == before
+    expect(f"undo {scene} scatter", stamps=2)
+    assert expect(layout) == start and expect(around) == before
+    expect(f"redo {scene} scatter", stamps=2)
+    assert expect(layout) == dict(moved, changed="0") and expect(around) == before
+    expect(f"undo {scene} scatter", stamps=2)
+    print("Graph canvas", start["xy"], moved["xy"], "unchanged", before["count"], flush=True)
     state = expect("state")
     assert client.request(f"v2 wire {scene} {graph+1} {accept} density clear") == "v2 error stale_graph"
     assert client.request(f"v2 {wire} {terrain} domain") == "v2 error invalid_pin"

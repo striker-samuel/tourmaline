@@ -157,6 +157,7 @@ struct Action {
     Stroke stroke = Stroke::Line;
     Pin pin = Pin::Current;
     Wire wire;
+    uint64_t moveGraph{}; // Graph: nonzero only for a guarded canvas move
     std::array<uint32_t, 4> stable{};
     std::array<PenContact, maxContacts> contacts{};
     size_t contactCount{};
@@ -230,6 +231,8 @@ struct GraphInfo {
     uint64_t graph{};
     uint32_t node{}, next{};
     std::string type, inputs, outputs;
+    float x{}, y{};
+    bool changed{};
 };
 struct WireInfo {
     Wire wire;

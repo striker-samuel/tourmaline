@@ -473,6 +473,8 @@ struct EditorDoc {
     std::vector<Snapshot> undoStack;
     int undoPos = -1;
     void pushUndo();
+    // A canvas-only edit. Capture history once at the first drag delta.
+    bool moveNode(uint32_t node, glm::vec2 at, bool firstDelta);
     // Atomically connect or replace an input. An empty source disconnects it.
     WireEdit wire(uint32_t to,
                   const std::string& input,

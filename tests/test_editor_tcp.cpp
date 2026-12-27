@@ -203,6 +203,15 @@ void protocol() {
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 graph 4").action->verb == Verb::Graph);
+    const auto layout = action("v2 graph 4 move 7 3 -8 12.5").action;
+    assert(layout && layout->verb == Verb::Graph && layout->moveGraph == 7 && layout->cursor == 3 &&
+           layout->points[0] == -8 && layout->points[1] == 12.5f);
+    for (auto line : {"v2 graph 3 move 0 4 0 0",
+                      "v2 graph 3 move 1 0 0 0",
+                      "v2 graph 3 move 1 2 0 nan",
+                      "v2 graph 3 move 1 2 1000001 0",
+                      "v2 graph 3 move 1 2 1 2 3"})
+        assert(!action(line).action);
     assert(action("v2 graph 4 9").action->cursor == 9);
     const auto wire = action("v2 wire 4 7 3 density 2 out").action;
     assert(wire && wire->verb == Verb::Wire && wire->wire.edit && wire->wire.graph == 7 &&

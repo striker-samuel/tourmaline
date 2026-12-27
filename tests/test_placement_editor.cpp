@@ -165,6 +165,24 @@ void TestLinkRules() {
     Check(!cr.ok, "pe.link.missing-input-errors");
 }
 
+void TestCanvasMove() {
+    EditorDoc e;
+    e.addGraph("Forest");
+    auto* g = e.current();
+    const auto before = *g;
+    const auto id = g->nodes.begin()->first;
+    const auto& original = g->nodes.at(id);
+    e.preview.dirty = false;
+    Check(!e.moveNode(id, {original.pos[0], original.pos[1]}, true) && e.undoStack.empty(),
+          "pe.canvas.unchanged");
+    Check(e.moveNode(id, {11, 12}, true) && e.moveNode(id, {51, -90}, false) && !e.preview.dirty &&
+              e.undoStack.size() == 1,
+          "pe.canvas.drag-skips-preview");
+    const auto after = *g;
+    Check(e.undo() && *e.current() == before && e.redo() && *e.current() == after,
+          "pe.canvas.atomic-history");
+}
+
 void TestRewire() {
     EditorDoc e;
     e.addGraph("Forest");
@@ -961,6 +979,11 @@ void TestSceneScatter() {
           "pe.scene.inspect-unpainted");
     Check(update() && !preview.rebuilt && preview.sample({-64, -64}).accepted == first.size(),
           "pe.scene.reuse");
+    for (auto& [id, node] : graph.nodes) {
+        node.pos[0] += 28;
+        node.pos[1] += 22;
+    }
+    Check(update() && !preview.rebuilt && accepted.size() == first.size(), "pe.scene.layout-reuse");
     for (auto& [id, node] : graph.nodes)
         if (node.kind == NodeKind::Density)
             node.f[0] = std::nextafter(node.f[0], 2.f);
@@ -1097,6 +1120,7 @@ int main() {
     TestAcceptScale();
     TestFieldChain();
     TestLinkRules();
+    TestCanvasMove();
     TestRewire();
     TestCycle();
     TestErrors();

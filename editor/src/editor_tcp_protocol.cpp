@@ -349,6 +349,10 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Footprint;
     } else if (cmd == "scatter" && coords(2, 2)) {
         a.verb = Verb::Scatter;
+    } else if (cmd == "graph" && n == 7 && args[2] == "move" && number(args[3], a.moveGraph) &&
+               a.moveGraph && number(args[4], a.cursor) && a.cursor > 0 && a.cursor <= UINT32_MAX &&
+               coords(5, 2) && std::abs(a.points[0]) <= 1e6f && std::abs(a.points[1]) <= 1e6f) {
+        a.verb = Verb::Graph;
     } else if (cmd == "graph" && (n == 2 || (n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                                              a.cursor <= UINT32_MAX))) {
         a.verb = Verb::Graph;
@@ -657,7 +661,9 @@ std::string format(const Result& r) {
         if (!q->node)
             return line + "\n";
         // Only registered schema tokens cross this boundary, never user strings.
-        return line + " type=" + q->type + " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
+        return line + " xy=" + decimal(q->x) + "," + decimal(q->y) +
+               " changed=" + std::to_string(q->changed) + " type=" + q->type +
+               " inputs=" + q->inputs + " outputs=" + q->outputs + "\n";
     }
     if (auto* q = std::get_if<WireInfo>(&r.data)) {
         const auto& w = q->wire;

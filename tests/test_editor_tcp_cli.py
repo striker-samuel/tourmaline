@@ -110,6 +110,7 @@ class EditorClientTests(unittest.TestCase):
             ("view 3 matcap", "v2 view 3 matcap"),
             ("scatter 3 -415 -8801", "v2 scatter 3 -415.0 -8801.0"),
             ("graph 3", "v2 graph 3 0"),
+            ("graph 3 --move 1 2 -8 12.5", "v2 graph 3 move 1 2 -8.0 12.5"),
             ("graph 3 --cursor 7", "v2 graph 3 7"),
             ("wire 3 1 4 density", "v2 wire 3 1 4 density"),
             ("wire 3 1 4 density clear", "v2 wire 3 1 4 density clear"),
@@ -142,6 +143,15 @@ class EditorClientTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.invoke(command, wire)
+
+    def test_invalid_graph_move(self):
+        for args in ("0 2 0 1", "3 0 0 1", "3 2 -inf 0", "1 2 0 1000001",
+                     "4 3 x 0", "1 2 3 4 --cursor 7"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "graph", "3", "--move", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
 
     def test_invalid_wire(self):
         for args in ("0 3 a", "2 -1 a", "1 4 no-name", "1 2 a clear extra", "1 2 a 0 out",

@@ -74,6 +74,8 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (!graph)
             return {"no_graph"};
         if (a.verb == Verb::Graph) {
+            if (a.moveGraph && a.moveGraph != m_placement.active)
+                return {"stale_graph"};
             auto& out = result.data.emplace<tcp::GraphInfo>();
             out.graph = m_placement.active;
             auto it = a.cursor ? graph->nodes.find(uint32_t(a.cursor)) : graph->nodes.begin();
@@ -93,6 +95,12 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
             };
             const auto kind = it->second.kind;
             out.node = it->first;
+            if (a.moveGraph && m_placement.moveNode(out.node, {p[0], p[1]}, true)) {
+                out.changed = true;
+                AutosaveTour();
+            }
+            out.x = it->second.pos[0];
+            out.y = it->second.pos[1];
             out.type = placement::NodeKindName(kind);
             out.inputs = names(placement::NodeInputs(kind));
             out.outputs = names(placement::NodeOutputs(kind));

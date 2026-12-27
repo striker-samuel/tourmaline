@@ -338,7 +338,8 @@ stays the same.
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
 | `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
-| `graph S [CURSOR]` | Read one node and its input and output pin names in the active Placement Graph. |
+| `graph S [CURSOR]` | Read one node, its canvas position and pin names in the active Placement Graph. |
+| `graph S move GRAPH NODE X Y` | Move a placement node to an absolute canvas position in one undo step. |
 | `wire S GRAPH TO INPUT` | Inspect the wire feeding a graph input. Append `FROM OUTPUT` to connect or replace it, or `clear` to disconnect it. |
 | `pin S` | Read the placement pinned in the graph trace. Use `pin S clear` to release it. |
 | `pin S pick U V` | Pin a displayed dot in the primary viewport. |
@@ -854,7 +855,7 @@ and spacing. Use the wheel or drag with the middle button to pan.
 
 Over authenticated TCP, start with `graph S` and follow each `next`
 until zero. The CLI accepts `--cursor`. Each row includes the active
-`graph` ID, a graph-local `node`, its registered `type`, and comma-separated
+`graph` ID, a graph-local `node`, its registered `type`, `xy` position and comma-separated
 `inputs` and `outputs` (`none` for an empty list). Graph node IDs are
 independent of scene selection. Use the IDs and pin names from your
 own graph. For example, on a fresh terrain Scatter graph with ID 1,
@@ -876,6 +877,14 @@ active graph returns `stale_graph`. Bad pins, self-links and incompatible
 types return `invalid_pin`. A cycle returns `invalid_graph`. Rejected
 connections preserve the original wire and redo history. You can edit
 an incomplete graph, but the preview needs its required inputs connected.
+
+To arrange nodes, drag the node body or run
+`python tools/editor_tcp.py 49321 graph 3 --move 1 2 278 82`.
+Coordinates refer to the top left of the node in canvas pixels, independent
+of pan. TCP accepts coordinates between -1,000,000 and 1,000,000 on each
+axis. A move returns the updated node row with `changed=1`. Repeating
+the position returns `changed=0`. Layout edits preserve cached Scatter
+tiles and participate in `undo S scatter` and `redo S scatter`.
 
 ### Trace a placement while painting
 

@@ -456,6 +456,21 @@ std::optional<SceneScatterPreview::Sample> EditorDoc::scatterAt(glm::vec2 point)
     return SceneScatterPreview::Sample{SceneScatterPreview::key(point)};
 }
 
+// History includes node positions. Cell generation only consumes the
+// wiring, node identities and attribute values. A later stroke or undo
+// after a layout change should reuse every untouched terrain tile.
+static bool SamePlacementInputs(const GraphDoc& a, const GraphDoc& b) {
+    if (a.links != b.links || a.nodes.size() != b.nodes.size())
+        return false;
+    return std::equal(
+        a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [](const auto& lhs, const auto& rhs) {
+            const auto& x = lhs.second;
+            const auto& y = rhs.second;
+            return lhs.first == rhs.first && x.id == y.id && x.kind == y.kind && x.f == y.f &&
+                   x.i == y.i && x.s == y.s;
+        });
+}
+
 bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
                                  const std::vector<PaintStamp>& stamps,
                                  glm::vec2 center,
@@ -471,7 +486,8 @@ bool SceneScatterPreview::update(const smvk::terrain::TerrainHField& world,
     const auto n = layer.config.candidatesPerTile;
     if (!world.valid() || !n || n > 65536)
         return false;
-    if (previousGraph != graph || previousSeed != layer.program.graphSeed || previousCount != n ||
+    if (!previousGraph || !SamePlacementInputs(*previousGraph, graph) ||
+        previousSeed != layer.program.graphSeed || previousCount != n ||
         previousRejected != showRejected) {
         cells.clear();
         previousGraph = graph;
@@ -1245,6 +1261,19 @@ static ::tour::ValidationResult ValidateTopology(const GraphDoc& doc) {
     for (const auto& [id, link] : doc.links)
         topology.links.emplace(id, ::tour::Link{id, link.from, link.to, link.fromPin, link.toPin});
     return ::tour::Validate(topology);
+}
+
+bool EditorDoc::moveNode(uint32_t node, glm::vec2 at, bool firstDelta) {
+    auto* graph = current();
+    auto* target = graph ? graph->find(node) : nullptr;
+    if (!target || painting() || !std::isfinite(at.x) || !std::isfinite(at.y) ||
+        (target->pos[0] == at.x && target->pos[1] == at.y))
+        return false;
+    if (firstDelta)
+        pushUndo();
+    target->pos[0] = at.x;
+    target->pos[1] = at.y;
+    return true;
 }
 
 WireEdit EditorDoc::wire(uint32_t to,

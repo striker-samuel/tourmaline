@@ -233,7 +233,11 @@ def main():
         elif name in nodes:
             cmd.add_argument("node", type=int)
         if name in ("box", "selection", "children", "graph"):
-            cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
+            paging = cmd.add_mutually_exclusive_group() if name == "graph" else cmd
+            paging.add_argument("--cursor", type=int, default=0, help="previous next value")
+            if name == "graph":
+                paging.add_argument("--move", nargs=4, metavar=("GRAPH", "NODE", "X", "Y"),
+                                    help="set an absolute placement node position on the canvas")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
         if name in counts:
@@ -347,6 +351,16 @@ def main():
             parser.error(str(exc))
     if args.command == "graph" and not 0 <= args.cursor <= 0xffffffff:
         parser.error("graph cursor must be an unsigned 32-bit node ID")
+    if args.command == "graph" and args.move:
+        try:
+            graph, node = map(int, args.move[:2])
+            x, y = map(float, args.move[2:])
+        except ValueError:
+            parser.error("expected GRAPH NODE X Y for a canvas move")
+        if not (0 < graph < 1 << 64 and 0 < node < 1 << 32
+                and abs(x) <= 1e6 and abs(y) <= 1e6):
+            parser.error("expected positive IDs and canvas coordinates within +/-1000000")
+        args.move = (graph, node, x, y)
     if args.command == "wire":
         if not (0 < args.graph < 1 << 64 and 0 < args.to < 1 << 32):
             parser.error("expected a positive graph and destination node ID")
@@ -528,7 +542,9 @@ def main():
                     fields.append(str(args.index))
                 if args.command == "wire":
                     fields.extend((str(args.graph), str(args.to), args.input, *args.source))
-                if args.command in ("box", "selection", "children", "graph"):
+                if args.command == "graph" and args.move:
+                    fields.extend(("move", *map(str, args.move)))
+                elif args.command in ("box", "selection", "children", "graph"):
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()
