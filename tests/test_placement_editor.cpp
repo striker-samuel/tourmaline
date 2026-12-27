@@ -621,8 +621,9 @@ void TestScatterPersistence() {
     std::vector<std::pair<std::string, std::string>> rows;
     tour::brush::TipStream writer, reader;
     SavePaintRuns(rows, 19, paint, writer);
-    Check(rows.size() == 41 && rows[1].first == "place.paint.19.256" &&
-              rows.back().first == "place.paint.19.9150",
+    Check(rows.size() == 38 && rows[1].first == "place.paint.19.256" &&
+              rows.back().first == "place.paint.19.9148" &&
+              rows.back().second.find('~') != std::string::npos,
           "pe.paint.group-by-parameters");
     std::vector<PaintStamp> restored;
     bool ok = true;
@@ -655,10 +656,42 @@ void TestScatterPersistence() {
                      "1 2 4 .5 0|0 inf",
                      "1 2 4 .5 0|3 4oops",
                      "1 2 4 .5 0|0",
+                     "1 2 4 .5 0~3 4",
+                     "1 2 4 .5 0~3 4 2 .25",
+                     "1 2 4 .5 0~3 4 2 .25 361",
+                     "1 2 4 .5 0~3 4 2 1.1 0",
+                     "1 2 4 .5 0~3 4 .4 .5 0",
+                     "1 2 4 .5 0~3 4 2 nan 0",
+                     "1 2 4 .5 0~3 4 2 .5 0|5",
                      "1 2 .3 .5 0|1 2"})
         rejected &= !LoadPaintRun(bad, restored, reader);
     rejected &= !LoadPaintRun(rows.front().second + "|1 2", restored, reader);
     Check(rejected && restored == paint, "pe.paint.reject-incomplete-without-appending");
+
+    // Every contact changes strength, radius or orientation. Keep the
+    // image reference and every pressure transition across row boundaries.
+    rows.clear();
+    paint.clear();
+    restored.clear();
+    stamp.erase = false;
+    for (int i = 0; i < 2048; ++i) {
+        stamp.radius = .5f + float(i % 64) / 17.f;
+        stamp.opacity = float(i % 33) / 32.f;
+        stamp.tip.angle = float(i % 360) - 180.f;
+        stamp.x = float(i) / 3.f;
+        paint.push_back(stamp);
+    }
+    SavePaintRuns(rows, 20, paint, writer);
+    ok = rows.size() == 8;
+    for (const auto& row : rows)
+        ok &= LoadPaintRun(row.second, restored, reader);
+    if (ok && !restored.empty()) {
+        for (auto& s : paint) {
+            s.tip.alpha = restored.front().tip.alpha;
+            s.tip.texture = restored.front().tip.texture;
+        }
+    }
+    Check(ok && restored == paint, "pe.paint.dense-pressure-and-rotation");
 }
 
 void TestScatterMask() {

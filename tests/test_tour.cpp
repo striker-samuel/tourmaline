@@ -2281,7 +2281,8 @@ void TestTerrainVerbs() {
     c.vec4.x = 18.123456f;
     c.number = 0.12345678;
     doc.commands.push_back(c);
-    const std::string scatterStamp = "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f');
+    const std::string scatterStamp =
+        "0 0 1 1 0 45 7 0.55 0 1 " + std::string(8192, 'f') + "|-1 0~1 2 4 .5 -135|1.5 2";
     doc.editorSettings.emplace_back("place.paint.1.0", scatterStamp);
     Check(tour::SaveTour(TempTour(), doc, err), "terrain tour save");
     tour::Doc back;

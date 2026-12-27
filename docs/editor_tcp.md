@@ -337,6 +337,7 @@ stays the same.
 | `ray S U V` | Primary viewport pick at a normalized point. Distance starts at the unprojected near plane. |
 | `trace S X Y Z DX DY DZ` | Cast from a world point in a nonzero direction. The editor normalizes the direction. |
 | `scatter S X Z` | Read the active scene Scatter preview at a world XZ. Returns the tile and preview state. A ready tile includes the bilinear density mask and accepted and candidate counts. |
+| `nearby S X Z R` | Count accepted Scatter preview points within R metres of XZ and identify the closest one by stable ID and graph trace index. |
 | `terrain S X Z` | Read editable ground height, surface normal, height sample spacing, resolved mask bytes and painted palette weights at world XZ. |
 | `ecotope S INDEX` | Read a terrain palette row by zero-based index. Returns a percent-encoded name, truncation flag and heath and wetland bytes. |
 | `region S U0 V0 U1 V1` | Sample the centers of nine equal cells in the normalized rectangle, row-major from top left. The bottom and right edges can be 1. |
@@ -1014,12 +1015,12 @@ states and the test keeps them in the temporary session until exit.
 The 16-tile preview window limits resident placement cells only. All
 authored stamps remain in the document and its recovery file.
 
-Scatter recovery stores up to 256 consecutive points with identical
-radius, strength, erase mode and brush pattern in each `place.paint`
-row. Each change of pressure or oriented tip starts a new row when
-it changes those parameters. Brush order and coordinates are preserved.
-Use a current editor to reopen these files. Earlier builds only read
-single-point rows and can silently lose paint when saving again.
+Scatter recovery groups up to 256 consecutive points that share an
+erase mode and brush definition in each `place.paint` row. It records
+the position of each point and any change to radius, strength or tip
+angle. Reloading preserves the order of the dabs, including erasers.
+Use a current editor to reopen these files. Earlier builds may skip
+grouped points or pressure changes and lose paint when saving again.
 
 Add `--check-scatter-focus` with `--paint` to replay a 64-contact Scatter
 path in both directions. Allow 1,120 m on either side of the first X

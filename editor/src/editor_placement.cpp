@@ -80,12 +80,14 @@ void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
     for (size_t first = 0; first < stamps.size();) {
         const auto& head = stamps[first];
         const bool patterned = head.tip.patterned();
+        auto shape = head.tip;
         size_t end = first + 1;
         while (end < stamps.size() && end - first < kMaxPaintRun) {
             const auto& s = stamps[end];
-            // Round dabs ignore orientation, even on a curved path.
-            if (s.radius != head.radius || s.opacity != head.opacity || s.erase != head.erase ||
-                (patterned ? head.tip != s.tip : s.tip.patterned()))
+            // A pressure path can change scale, force and orientation
+            // every contact while retaining the same brush definition.
+            shape.angle = s.tip.angle;
+            if (s.erase != head.erase || (patterned ? shape != s.tip : s.tip.patterned()))
                 break;
             ++end;
         }
@@ -105,10 +107,22 @@ void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
             value += tips.encode(head.tip);
         }
         for (size_t i = first + 1; i < end; ++i) {
-            value += '|';
-            number(stamps[i].x);
+            const auto& prev = stamps[i - 1];
+            const auto& point = stamps[i];
+            const bool changed = point.radius != prev.radius || point.opacity != prev.opacity ||
+                                 (patterned && point.tip.angle != prev.tip.angle);
+            // '|' inherits the preceding point. '~' explicitly replaces
+            // the three pen values so a truncated row is detectable.
+            value += changed ? '~' : '|';
+            number(point.x);
             value += ' ';
-            number(stamps[i].z);
+            number(point.z);
+            if (changed) {
+                for (float v : {point.radius, point.opacity, patterned ? point.tip.angle : 0.f}) {
+                    value += ' ';
+                    number(v);
+                }
+            }
         }
         first = end;
     }
@@ -119,24 +133,39 @@ bool LoadPaintRun(std::string_view value,
                   tour::brush::TipStream& tips) {
     // Validate the entire run before advancing image references or appending
     // any points. A truncated row must not leave a partial brush stroke.
-    std::array<glm::vec2, kMaxPaintRun - 1> points; // The header holds the first point.
+    struct Point {
+        float x, z, radius, opacity, angle;
+        bool changed;
+    };
+    std::array<Point, kMaxPaintRun - 1> points; // The header holds the first point.
     size_t count = 0;
-    const auto split = value.find('|');
-    const auto head = value.substr(0, split);
+    const auto head = value.substr(0, value.find_first_of("|~"));
     value.remove_prefix(head.size());
-    while (!value.empty()) {
-        if (count == points.size() || value.front() != '|')
+    const auto number = [&](float& field) {
+        const auto read = std::from_chars(value.data(), value.data() + value.size(), field);
+        if (read.ec != std::errc{} || !std::isfinite(field))
+            return false;
+        value.remove_prefix(size_t(read.ptr - value.data()));
+        return true;
+    };
+    const auto next = [&](float& field) {
+        if (value.empty() || value.front() != ' ')
             return false;
         value.remove_prefix(1);
+        return number(field);
+    };
+    while (!value.empty()) {
+        if (count == points.size() || (value.front() != '|' && value.front() != '~'))
+            return false;
         auto& p = points[count++];
-        const auto end = value.data() + value.size();
-        const auto x = std::from_chars(value.data(), end, p.x);
-        if (x.ec != std::errc{} || x.ptr == end || *x.ptr != ' ' || !std::isfinite(p.x))
+        p.changed = value.front() == '~';
+        value.remove_prefix(1);
+        if (!number(p.x) || !next(p.z))
             return false;
-        const auto z = std::from_chars(x.ptr + 1, end, p.y);
-        if (z.ec != std::errc{} || !std::isfinite(p.y))
+        if (p.changed &&
+            (!next(p.radius) || !next(p.opacity) || !next(p.angle) || p.radius < .5f ||
+             p.radius > 256.f || p.opacity < 0.f || p.opacity > 1.f || std::abs(p.angle) > 360.f))
             return false;
-        value.remove_prefix(size_t(z.ptr - value.data()));
     }
     PaintStamp stamp;
     int erase;
@@ -152,8 +181,14 @@ bool LoadPaintRun(std::string_view value,
     stamp.erase = erase != 0;
     stamps.push_back(stamp);
     for (size_t i = 0; i < count; ++i) {
-        stamp.x = points[i].x;
-        stamp.z = points[i].y;
+        const auto& p = points[i];
+        stamp.x = p.x;
+        stamp.z = p.z;
+        if (p.changed) {
+            stamp.radius = p.radius;
+            stamp.opacity = p.opacity;
+            stamp.tip.angle = p.angle;
+        }
         stamps.push_back(stamp);
     }
     return true;

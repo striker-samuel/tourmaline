@@ -23,7 +23,8 @@
 //                                              unchanged — slot-compat)
 //   place.graph.<gid>.pos.<nid>                = <x> <y>
 //   place.graph.<gid>.link.<lid>               = <from> <fromPin> <to> <toPin>
-//   place.paint.<gid>.<start>                 = x z radius opacity erase [tip] [|x z]...
+//   place.paint.<gid>.<start>                 = x z radius opacity erase [tip] [point]...
+//       point = |x z (retain pen values) or ~x z radius opacity angle
 //   place.ui.active                            = <gid>
 //   place.ui.open                              = 0|1
 // Node id allocation reuses freed ids (keeps files compact).
@@ -277,7 +278,7 @@ struct PaintStamp {
     tour::brush::Tip tip;
     bool operator==(const PaintStamp&) const = default;
 };
-// Group only consecutive stamps with identical brush parameters. A run
+// Group consecutive stamps with the same tip shape and erase mode. A run
 // never crosses a graph. The TipStream follows file order across rows.
 void SavePaintRuns(std::vector<std::pair<std::string, std::string>>& rows,
                    uint64_t graph,
