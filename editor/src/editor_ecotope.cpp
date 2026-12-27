@@ -19,6 +19,7 @@
 #include <stb_image_write.h>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 
 namespace editor::ecotope {
 namespace fs = std::filesystem;
@@ -644,13 +645,106 @@ size_t Document::dirtyCount() const {
     return std::count_if(tiles.begin(), tiles.end(), [](const Source& t) { return t.dirty(); });
 }
 
+// A block contains 32 short rows in the source tile. Copy only on
+// first write, even when a drag crosses itself or changes brush mode.
+template <class T> void Document::Blocks<T>::capture(const std::vector<T>& live, uint64_t mask) {
+    for (mask &= ~occupied; mask; mask &= mask - 1) {
+        const int slot = std::countr_zero(mask);
+        auto& dst = data[slot];
+        if (live.empty())
+            dst = std::make_unique<Block>();
+        else {
+            dst = std::make_unique_for_overwrite<Block>();
+            const int base = (slot / across * side + slot % across) * blockSide;
+            for (int z = 0; z < blockSide; ++z)
+                std::copy_n(live.data() + base + z * side, blockSide, dst->data() + z * blockSide);
+        }
+        occupied |= uint64_t{1} << slot;
+    }
+}
+
+template <class T> void Document::Blocks<T>::retain(uint64_t mask) {
+    for (auto release = occupied & ~mask; release; release &= release - 1)
+        data[std::countr_zero(release)].reset();
+    occupied &= mask;
+}
+
+template <class T> void Document::Blocks<T>::exchange(std::vector<T>& live) {
+    for (auto mask = occupied; mask; mask &= mask - 1) {
+        const int slot = std::countr_zero(mask);
+        const int base = (slot / across * side + slot % across) * blockSide;
+        for (int z = 0; z < blockSide; ++z) {
+            auto* row = data[slot]->data() + z * blockSide;
+            auto* target = live.data() + base + z * side;
+            // Keep each fixed-width swap a row copy even for packed vector types.
+            static_assert(std::is_trivially_copyable_v<T>);
+            std::byte scratch[sizeof(T) * blockSide];
+            std::memcpy(scratch, row, sizeof scratch);
+            std::memcpy(row, target, sizeof scratch);
+            std::memcpy(target, scratch, sizeof scratch);
+        }
+    }
+}
+
+void Document::Source::remember(uint64_t pixels, uint64_t paint) {
+    if (!original)
+        original = std::make_unique<Snapshot>();
+    original->pixels.capture(live.pixels, pixels);
+    original->paint.capture(live.paint, paint);
+}
+
 void Document::exchange(Edit& change) {
     // Undo restores older tile revisions. The map cache needs an independent
     // monotonic change signal even when a gesture is cancelled.
     if (!change.empty())
         ++serial;
-    for (auto& [id, buffer] : change)
-        std::swap(tiles[id].live, buffer);
+    for (auto& [id, patch] : change) {
+        auto& source = tiles[id];
+        auto& live = source.live;
+        // A redo after returning to the imported version needs the
+        // original values again, including blocks first edited later.
+        const bool redo = patch.revision > live.revision;
+        if (redo)
+            source.remember(patch.pixels.occupied, patch.paint.occupied);
+        const bool hadPaint = !live.paint.empty();
+        if (!hadPaint && patch.paint.occupied)
+            live.paint.resize(side * side);
+        patch.pixels.exchange(live.pixels);
+        patch.paint.exchange(live.paint);
+        if (!patch.hadPaint)
+            EcotopeTable::Tile{}.swap(live.paint);
+        patch.hadPaint = hadPaint;
+        std::swap(live.used, patch.used);
+        std::swap(live.revision, patch.revision);
+        std::swap(live.paintRevision, patch.paintRevision);
+        if (!redo) {
+            if (!(patch.priorPixels | patch.priorPaint))
+                source.original.reset();
+            else {
+                source.original->pixels.retain(patch.priorPixels);
+                source.original->paint.retain(patch.priorPaint);
+            }
+        }
+    }
+}
+
+size_t Document::editBytes(const Edit& change) {
+    size_t bytes = 0;
+    for (const auto& [id, patch] : change)
+        bytes += patch.bytes();
+    return bytes;
+}
+
+Document::History Document::history() const {
+    History result{past.size(), future.size()};
+    for (const auto& edit : past)
+        result.undoBytes += editBytes(edit);
+    for (const auto& edit : future)
+        result.redoBytes += editBytes(edit);
+    for (const auto& tile : tiles)
+        if (tile.original)
+            result.restoreBytes += sizeof(Snapshot) + tile.original->blockBytes();
+    return result;
 }
 
 void Document::finish() {
@@ -661,15 +755,13 @@ void Document::finish() {
     future.clear();
     past.push_back(std::move(pending));
     pending.clear();
-    // Retain at most 128 gestures and 128 MiB of old tiles, but never
-    // discard part of a stroke, even if it alone exceeds the budget.
-    size_t count = 0;
+    // Budget either direction of a swap equally. Even one enormous
+    // gesture must be undoable in full.
+    size_t bytes = 0;
     for (const auto& edit : past)
-        for (const auto& [id, t] : edit)
-            count += t.paint.empty() ? 1 : 3;
-    while (past.size() > 1 && (past.size() > 128 || count > 512)) {
-        for (const auto& [id, t] : past.front())
-            count -= t.paint.empty() ? 1 : 3;
+        bytes += editBytes(edit);
+    while (past.size() > 1 && (past.size() > History::maxGestures || bytes > History::budget)) {
+        bytes -= editBytes(past.front());
         past.pop_front();
     }
 }
@@ -785,17 +877,19 @@ void Document::strokePath(std::span<const glm::vec2> points,
     flush();
 }
 
-Document::Tile& Document::editTile(int id, uint64_t revision) {
-    auto& t = tiles[id];
-    if (t.live.revision != revision) {
-        if (!pending.contains(id)) {
-            pending.emplace(id, t.live);
-            if (t.original.pixels.empty())
-                t.original = t.live;
-        }
-        t.live.revision = revision;
+Document::Tile& Document::editTile(int id, uint64_t revision, uint64_t pixels, uint64_t paint) {
+    auto& source = tiles[id];
+    auto& t = source.live;
+    auto& patch = pending.try_emplace(id, t, source.original.get()).first->second;
+    pixels &= ~patch.pixels.occupied;
+    paint &= ~patch.paint.occupied;
+    if (pixels || paint) {
+        source.remember(pixels, paint);
+        patch.pixels.capture(t.pixels, pixels);
+        patch.paint.capture(t.paint, paint);
     }
-    return t.live;
+    t.revision = revision;
+    return t;
 }
 
 // A fast drag can cross many spacing intervals in a single event. Process
@@ -843,7 +937,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
         }
     struct Row {
         int id, start;
-        bool pixelsChanged{}, paintChanged{};
+        uint64_t pixelsChanged{}, paintChanged{};
         uint32_t used{};
         std::array<Pixel, side> pixels;
         std::array<EcotopeMix, side> paint;
@@ -868,6 +962,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                 std::copy_n(live.pixels.data() + start, side, row.pixels.data());
                 if (c.ecotope > 0 && !live.paint.empty())
                     std::copy_n(live.paint.data() + start, side, row.paint.data());
+                const int firstBlock = block(start);
                 for (const auto& stamp : path) {
                     if (z < stamp.lo.y || z > stamp.hi.y)
                         continue;
@@ -893,7 +988,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                                 const auto result = blend.apply(prior, a);
                                 if (result != prior) {
                                     prior = result;
-                                    row.paintChanged = true;
+                                    row.paintChanged |= uint64_t{1}
+                                                        << (firstBlock + (x - x0) / blockSide);
                                     for (unsigned k = 0; k < 4; ++k)
                                         if (result.weight[k])
                                             row.used |= 1u << result.index[k];
@@ -913,7 +1009,8 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
                         if (c.coverage > 0)
                             pixel.a = channelByte(
                                 glm::mix(old.a / 255.f, c.coverageTarget, c.coverage * amount));
-                        row.pixelsChanged |= pixel != old;
+                        if (pixel != old)
+                            row.pixelsChanged |= uint64_t{1} << (firstBlock + (x - x0) / blockSide);
                     }
                 }
                 if (!row.pixelsChanged && !row.paintChanged)
@@ -924,7 +1021,7 @@ void Document::paintRun(std::span<const glm::vec2> centers, const Brush& b) {
     serial += centers.size();
     for (const auto& rows : output)
         for (const auto& row : rows) {
-            auto& dst = editTile(row.id, serial);
+            auto& dst = editTile(row.id, serial, row.pixelsChanged, row.paintChanged);
             if (row.pixelsChanged)
                 std::copy_n(row.pixels.data(), side, dst.pixels.data() + row.start);
             if (row.paintChanged) {
@@ -961,13 +1058,18 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
     // drag may touch the same tile in many successive rendered frames.
     const uint64_t revision = ++serial;
     auto put = [&](int x, int z, Pixel value, EcotopeMix paint) {
-        auto& dst = editTile(tile(x, z), revision);
-        dst.pixels[index(x, z)] = value;
-        if (dst.mix(index(x, z)) != paint) {
+        const int id = tile(x, z), i = index(x, z);
+        const auto& live = tiles[id].live;
+        const auto bit = uint64_t{1} << block(i);
+        const bool changePaint = live.mix(i) != paint;
+        auto& dst =
+            editTile(id, revision, live.pixels[i] != value ? bit : 0, changePaint ? bit : 0);
+        dst.pixels[i] = value;
+        if (changePaint) {
             dst.paintRevision = revision;
             if (dst.paint.empty())
                 dst.paint.resize(side * side);
-            dst.paint[index(x, z)] = paint;
+            dst.paint[i] = paint;
             for (unsigned k = 0; k < 4; ++k)
                 if (paint.weight[k])
                     dst.used |= 1u << paint.index[k];
@@ -1036,12 +1138,19 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                         target.a = apply(program.coverage, target.a, c.coverageTarget);
                 }
                 EcotopeTable::Weights goal;
+                auto basePixel = pixel;
+                auto basePaint = paint;
                 if (b.mode == Mode::Restore) {
                     const auto& original = tiles[tile(x, z)].original;
-                    if (original.pixels.empty())
+                    if (!original)
                         continue;
-                    target = weights(original.pixels[index(x, z)]);
-                    goal.Add(original.mix(index(x, z)), 1.f);
+                    const int i = index(x, z);
+                    basePixel = original->pixels.at(i, pixel);
+                    basePaint = original->paint.at(i, paint);
+                    if (basePixel == pixel && basePaint == paint)
+                        continue;
+                    target = weights(basePixel);
+                    goal.Add(basePaint, 1.f);
                 } else if (b.mode == Mode::Smooth) {
                     target = {};
                     int n = 0;
@@ -1076,10 +1185,9 @@ void Document::dab(glm::vec2 center, const Brush& b, const smvk::terrain::Terrai
                         if (b.mode == Mode::Restore && strength.r == 1.f) {
                             // Source runs need not be sorted by weight. A full
                             // restore keeps the exact slot IDs and base bytes.
-                            const auto& original = tiles[tile(x, z)].original;
-                            result = original.mix(index(x, z));
-                            out.r = original.pixels[index(x, z)].r;
-                            out.b = original.pixels[index(x, z)].b;
+                            result = basePaint;
+                            out.r = basePixel.r;
+                            out.b = basePixel.b;
                         } else {
                             for (auto& weight : goal.w)
                                 weight *= strength.r;

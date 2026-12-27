@@ -718,6 +718,87 @@ void wideBrush(const fs::path& dir) {
     sweep(brush);
 }
 
+void patchHistory(const fs::path& dir) {
+    fs::create_directory(dir);
+    fixture(dir);
+    Document doc;
+    doc.load(dir);
+    doc.ecotopes.rows = {{"Base", 0, 0}, {"Stone", 255, 0}, {"Grass", 0, 255}};
+    Brush b;
+    b.radius = 10;
+    b.flow = b.hardness = 1;
+    const glm::vec2 p(-1, -1), q(-102, -102);
+    const auto base = doc.sample(p);
+    auto dab = [&](glm::vec2 at) {
+        doc.stroke(at, b);
+        doc.finish();
+    };
+    // Small strokes near a four-way seam used to consume 3 MiB apiece.
+    for (int i = 0; i < 128; ++i) {
+        b.channels.useRows(1 + i % 2);
+        dab({0, 0});
+        check(doc.lastStrokeTiles() == 4, "overlap across all four corners");
+    }
+    const auto full = doc.history();
+    check(full.undo == 128 && !full.redo && full.undoBytes < (8u << 20) && !full.redoBytes &&
+              full.restoreBytes < (64u << 10),
+          "four sparse corner blocks per gesture");
+    doc.stroke(q, b);
+    check(doc.history().restoreBytes > full.restoreBytes, "other blocks retain imported data");
+    doc.cancel();
+    check(doc.history().restoreBytes == full.restoreBytes,
+          "cancel releases extra blocks on a dirty tile");
+    for (int i = 127; i >= 0; --i) {
+        check(doc.canUndo() && doc.painted(p).index[0] == 1 + i % 2,
+              "history holds all 128 seam dabs");
+        doc.undo();
+    }
+    check(!doc.canUndo() && !doc.dirtyCount() && doc.painted(p).Total() == 0 &&
+              doc.sample(p) == base,
+          "undo restores unpainted source");
+    doc.stroke(q, b);
+    doc.cancel();
+    const auto undone = doc.history();
+    check(undone.redo == 128 && !undone.undoBytes && undone.redoBytes == full.undoBytes &&
+              !undone.restoreBytes && !doc.dirtyCount(),
+          "cancel keeps redo and releases new blocks");
+    for (int i = 0; i < 128; ++i) {
+        doc.redo();
+        check(doc.painted(p).index[0] == 1 + i % 2, "redo replays overlapping dabs in order");
+    }
+    // A stroke at another site on the same tile can modify the scalar
+    // plane first, then the palette, while the history limit evicts the
+    // first edit. Restore still refers to imported data across a save.
+    b.channels.ecotope = 0;
+    b.channels.density = 1;
+    b.channels.densityTarget = 1;
+    dab(q);
+    const auto density = doc.sample(q);
+    check(density.g == 255 && !doc.painted(q).Total(), "density without palette changes");
+    b.channels.ecotope = 1;
+    b.channels.density = 0;
+    dab(q);
+    doc.save();
+    const auto edited = doc.sample(q);
+    check(edited.b == 255 && edited.g == 255, "independent planes retained");
+    doc.undo();
+    check(doc.sample(q) == density, "undo palette leaves density");
+    doc.undo();
+    check(doc.sample(q) == base, "undo density restores imported pixel");
+    doc.redo();
+    doc.redo();
+    check(doc.sample(q) == edited && !doc.dirtyCount(), "redo to saved revisions");
+    b.mode = Mode::Restore;
+    b.channels.density = 1;
+    dab(q);
+    dab(p);
+    check(doc.sample(q) == base && doc.sample(p) == base && !doc.painted(p).Total(),
+          "restore after history rollover and save");
+    for (int i = 0; i < 128; ++i)
+        doc.undo();
+    check(!doc.canUndo() && doc.dirtyCount(), "history retains the most recent 128 gestures");
+}
+
 void restoreSource(const fs::path& dir) {
     fs::create_directory(dir);
     fixture(dir);
@@ -1227,6 +1308,7 @@ int main(int argc, char** argv) {
         test(dir);
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");
+        patchHistory(dir / "patches");
         fs::create_directory(dir / "panel");
         fixture(dir / "panel");
         sparseWeights();

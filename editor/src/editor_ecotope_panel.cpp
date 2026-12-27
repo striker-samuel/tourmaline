@@ -722,6 +722,18 @@ void Panel::controls() {
     }
     wm::next("Status");
     ImGui::TextDisabled("%zu dirty  |  %.2f m/px", d.dirtyCount(), d.pitch());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        const auto h = d.history();
+        constexpr double kib = 1024;
+        ImGui::SetTooltip("World Channels\nUndo %zu  |  Redo %zu  |  Limit %zu strokes\n"
+                          "History %.1f KiB of %zu MiB\nRestore source %.1f KiB",
+                          h.undo,
+                          h.redo,
+                          h.maxGestures,
+                          (h.undoBytes + h.redoBytes) / kib,
+                          h.budget >> 20,
+                          h.restoreBytes / kib);
+    }
 
     resolutions();
     ecotopeControls();

@@ -10,6 +10,8 @@
 #include <Engine/WorldPartition/EcotopeTable.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -71,8 +73,8 @@ struct Brush {
 };
 
 // One terrain.meta source directory. Cooked files are never modified.
-// A stroke snapshots only touched tiles. Undo swaps their buffers with
-// the previous version so redo does not re-evaluate filters or pressure.
+// Keep the live planes contiguous for publication. History and the Restore
+// brush retain only modified blocks, independently for each plane.
 class Document {
   public:
     static constexpr int side = smvk::terrain::kMaskTileRes;
@@ -122,6 +124,13 @@ class Document {
     bool drawing() const {
         return anchor.has_value() || !pending.empty();
     }
+    struct History {
+        size_t undo = 0, redo = 0;
+        size_t undoBytes = 0, redoBytes = 0, restoreBytes = 0;
+        static constexpr size_t maxGestures = 128, budget = 128u << 20;
+    };
+    // Count retained data on demand, outside the per-frame UI path.
+    History history() const;
     size_t dirtyCount() const;
     // Number of tiles in the most recent finish(), independent of how
     // many of those tiles were already dirty when this gesture began.
@@ -156,6 +165,48 @@ class Document {
         uint64_t stamp(const EcotopeTable& table) const;
         uint64_t revision = 0, paintRevision = 0;
     };
+    static constexpr int blockSide = 32, across = side / blockSide;
+    static_assert(side % blockSide == 0 && across * across <= 64);
+    static constexpr int block(int i) {
+        return i / (side * blockSide) * across + i % side / blockSide;
+    }
+    template <class T> struct Blocks {
+        using Block = std::array<T, blockSide * blockSide>;
+        std::array<std::unique_ptr<Block>, across * across> data;
+        uint64_t occupied = 0;
+        size_t bytes() const {
+            return std::popcount(occupied) * sizeof(Block);
+        }
+        const T& at(int i, const T& fallback) const {
+            const auto& b = data[block(i)];
+            return b ? (*b)[i / side % blockSide * blockSide + i % blockSide] : fallback;
+        }
+        void capture(const std::vector<T>& live, uint64_t mask);
+        void exchange(std::vector<T>& live);
+        void retain(uint64_t mask);
+    };
+    struct Snapshot {
+        Blocks<Pixel> pixels;
+        Blocks<EcotopeMix> paint;
+        size_t blockBytes() const {
+            return pixels.bytes() + paint.bytes();
+        }
+    };
+    struct Patch : Snapshot {
+        Patch(const Tile& t, const Snapshot* original)
+            : priorPixels(original ? original->pixels.occupied : 0),
+              priorPaint(original ? original->paint.occupied : 0), revision(t.revision),
+              paintRevision(t.paintRevision), used(t.used), hadPaint(!t.paint.empty()) {}
+        size_t bytes() const {
+            return sizeof(*this) + blockBytes();
+        }
+        // Returning to a partially edited tile can still free the Restore
+        // blocks introduced by this gesture.
+        uint64_t priorPixels, priorPaint;
+        uint64_t revision, paintRevision;
+        uint32_t used;
+        bool hadPaint;
+    };
     struct Source {
         Tile live;
         uint64_t saved = 0, savedPaint = 0;
@@ -163,10 +214,12 @@ class Document {
             return live.revision != saved || live.paintRevision != savedPaint;
         }
         uint64_t fingerprint = 0;
-        Tile original;
+        std::unique_ptr<Snapshot> original;
+        void remember(uint64_t pixels, uint64_t paint);
         uint64_t savedStamp = 0;
     };
-    using Edit = std::map<int, Tile>;
+    using Edit = std::map<int, Patch>;
+    static size_t editBytes(const Edit& change);
     int blocks = 0, heightWidth = 0;
     uint64_t serial = 0, metaFingerprint = 0;
     std::vector<uint8_t> savedEcotopeBytes;
@@ -180,7 +233,7 @@ class Document {
     editor::brush::MaskProgram program;
     float toNext = 0;
     void exchange(Edit& change);
-    Tile& editTile(int id, uint64_t revision);
+    Tile& editTile(int id, uint64_t revision, uint64_t pixels, uint64_t paint);
     void paintRun(std::span<const glm::vec2> centers, const Brush& brush);
     void dab(glm::vec2 center, const Brush& brush, const smvk::terrain::TerrainHField* surface);
     int tile(int x, int z) const {
