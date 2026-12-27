@@ -160,6 +160,11 @@ int main() {
                                          smvk::AccessFlags::ShaderRead);
             rm.FlushUploads();
             rm.WaitForUploads();
+            std::vector<uint8_t> region(pixels.size() * sizeof(uint16_t));
+            Check(rm.DownloadImageRegion(
+                      image, smvk::ImageLayout::ShaderReadOnlyOptimal, rect, region) &&
+                      std::memcmp(region.data(), pixels.data(), region.size()) == 0,
+                  "gpu.terrain-edit-region-readback");
             Check(rm.DownloadDataFromImage(image,
                                            smvk::ImageLayout::ShaderReadOnlyOptimal,
                                            readback.data(),
@@ -325,6 +330,17 @@ int main() {
             }
         (void)firstDiff;
         Check(equal, "gpu.atlas-bytes-match (region uploads land exactly)");
+        // Exercise nonzero z, tight rows and tight slices in a 3D atlas.
+        const smvk::ImageRegion3D crop{0, 0, {1, 2, 3}, {11, 13, 5}};
+        std::vector<uint8_t> slice(11 * 13 * 5);
+        bool packed =
+            rm.DownloadImageRegion(atlas, smvk::ImageLayout::ShaderReadOnlyOptimal, crop, slice);
+        for (size_t z = 0; z < 5; ++z)
+            for (size_t y = 0; y < 13; ++y)
+                packed &= std::memcmp(slice.data() + (z * 13 + y) * 11,
+                                      expected.data() + ((z + 3) * ah + y + 2) * aw + 1,
+                                      11) == 0;
+        Check(packed, "gpu.atlas-packed-slices");
     }
 
     // ---- 3) semantic: every resident page's slot holds THAT page's

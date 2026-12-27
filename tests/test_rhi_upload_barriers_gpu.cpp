@@ -365,6 +365,41 @@ int main() {
         std::fprintf(stderr, "[rhi-gpu] frame1: %zu/%zu pixels lit\n", lit, px.size() / 4);
     }
 
+    // A subrect crossing the triangle edge has distinct rows. Check the
+    // packed stride, allocation bounds and the layout handoff to frame 2.
+    {
+        constexpr auto layout = smvk::ImageLayout::ColorAttachmentOptimal;
+        smvk::ImageRegion3D area{0, 0, {31, 73, 0}, {193, 103, 1}};
+        constexpr size_t stride = 193 * 4, bytes = stride * 103;
+        std::vector<uint8_t> region(bytes + 1, 0x7d);
+        bool match = rm.DownloadImageRegion(target, layout, area, region);
+        for (size_t y = 0; y < area.extent.height; ++y)
+            match &= std::memcmp(region.data() + y * stride,
+                                 px.data() + ((73 + y) * targetW + 31) * 4,
+                                 stride) == 0;
+        Check(match && region.back() == 0x7d, "rhi.region.packed-subrect");
+        auto last = std::span(region).first(4);
+        area = {0, 0, {int32_t(targetW - 1), int32_t(targetH - 1), 0}, {1, 1, 1}};
+        Check(rm.DownloadImageRegion(target, layout, area, last) &&
+                  std::memcmp(last.data(), px.data() + px.size() - 4, 4) == 0,
+              "rhi.region.last-texel");
+        const auto saved = region;
+        Check(!rm.DownloadImageRegion(target, layout, area, last.first(3)) &&
+                  !rm.DownloadDataFromImage(target, layout, last.data(), last.size()) &&
+                  !rm.DownloadImageRegion(target, smvk::ImageLayout::Undefined, area, last),
+              "rhi.region.reject-short-or-undefined");
+        for (const smvk::ImageRegion3D bad :
+             {smvk::ImageRegion3D{0, 0, {-1, 0, 0}, {1, 1, 1}},
+              smvk::ImageRegion3D{0, 0, {255, 255, 0}, {2, 1, 1}},
+              smvk::ImageRegion3D{0, 0, {1, 0, 0}, {UINT32_MAX, 1, 1}},
+              smvk::ImageRegion3D{0, 0, {}, {0, 1, 1}},
+              smvk::ImageRegion3D{0, 0, {0, 0, 1}, {1, 1, 1}},
+              smvk::ImageRegion3D{1, 0, {}, {1, 1, 1}},
+              smvk::ImageRegion3D{0, 1, {}, {1, 1, 1}}})
+            Check(!rm.DownloadImageRegion(target, layout, bad, region), "rhi.region.reject-bounds");
+        Check(region == saved, "rhi.region.invalid-keeps-output");
+    }
+
     // ---- FRAME 2: the stability leg (the historical healing frame). ----
     std::fprintf(stderr, "[rhi-gpu] stage: frame 2 (stability)\n");
     recordFrame(rg, 1);
@@ -380,6 +415,45 @@ int main() {
                 ++lit;
         Check(lit > 10000, "rhi.frame2.pixels.stability");
         std::fprintf(stderr, "[rhi-gpu] frame2: %zu/%zu pixels lit\n", lit, px.size() / 4);
+    }
+
+    // A non-square BC1 array has 5x3 blocks per layer at mip 0 and
+    // 3x2 at mip 1. The bottom-right crop at mip 1 covers two blocks
+    // even though the last one has only one visible texel.
+    {
+        smvk::ImageCreateInfo ci{};
+        ci.extent = {18, 10, 1};
+        ci.mipLevels = 2;
+        ci.arrayLayers = 2;
+        ci.usage |= smvk::ImageUsage::TransferSrc;
+        ci.format = smvk::Format::BC1_RGBA_UNorm;
+        ci.name = "rhi test readback blocks";
+        std::vector<uint8_t> blocks((5 * 3 + 3 * 2) * 2 * 8);
+        for (size_t i = 0; i < blocks.size(); ++i)
+            blocks[i] = uint8_t(i * 83);
+        auto texture = rm.CreateTexture(ci, blocks.data());
+        Check(!texture.empty(), "rhi.region.bc1-array");
+        if (!texture.empty()) {
+            rm.FlushUploads();
+            rm.WaitForUploads();
+            const auto image = rm.GetTextureImageHandle(texture);
+            constexpr auto layout = smvk::ImageLayout::ShaderReadOnlyOptimal;
+            std::vector<uint8_t> result(16);
+            smvk::ImageRegion3D area{1, 1, {4, 4, 0}, {5, 1, 1}};
+            Check(rm.DownloadImageRegion(image, layout, area, result) &&
+                      std::memcmp(result.data(), blocks.data() + blocks.size() - 16, 16) == 0,
+                  "rhi.region.bc1-mip-layer-edge");
+            area.extent.width = 3;
+            Check(!rm.DownloadImageRegion(image, layout, area, result),
+                  "rhi.region.bc1-unaligned-end");
+            area.offset.x = 6;
+            Check(!rm.DownloadImageRegion(image, layout, area, result),
+                  "rhi.region.bc1-unaligned-start");
+            area = {0, 0, {}, {4, 4, 1}};
+            Check(rm.DownloadImageRegion(image, layout, area, result) &&
+                      std::memcmp(result.data(), blocks.data(), 8) == 0,
+                  "rhi.region.bc1-other-subresource");
+        }
     }
 
     // Force host-visible memory even on a discrete GPU without a large BAR.

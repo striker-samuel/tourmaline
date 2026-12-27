@@ -268,6 +268,15 @@ class ResourceManager {
     // TRANSFER_SRC and back, so the layout is preserved. out must hold
     // width * height * bytes-per-texel bytes.
     bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    // Same synchronous readback for one region of a single mip and layer.
+    // The destination is tightly packed, with no row or slice padding.
+    // The offset is in texels. Compressed regions must start on block
+    // boundaries and end on a block boundary or at the edge of the mip.
+    // Invalid regions or insufficient space fail before submission.
+    bool DownloadImageRegion(ImageHandle src,
+                             ImageLayout currentLayout,
+                             const ImageRegion3D& region,
+                             std::span<uint8_t> out);
     // Nonblocking one-texel depth readback for screen-space editor tools.
     // Poll on later frames; currentLayout must be the image's actual layout.
     // Reversed-Z remains the caller's interpretation.

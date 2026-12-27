@@ -6146,8 +6146,9 @@ bool smvk::VulkanResourceManager::RecordSnapshotImageCopy(void* nativeCmd,
 bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                                                         ImageLayout currentLayout,
                                                         void* out,
-                                                        size_t outSize) {
-    if (outSize == 0 || out == nullptr || src.empty())
+                                                        size_t capacity,
+                                                        const ImageRegion3D* requested) {
+    if (!capacity || !out || src.empty() || currentLayout == ImageLayout::Undefined)
         return false;
     auto srcImg = images_.get(src);
     if (!srcImg || srcImg->vkImage == VK_NULL_HANDLE)
@@ -6161,6 +6162,38 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
                      srcImg->name.valid() ? srcImg->name.data() : "<anon>");
         return false;
     }
+    const ImageRegion3D full{0, 0, {}, srcImg->extent};
+    const auto& area = requested ? *requested : full;
+    const auto mip = area.mipLevel;
+    const auto layer = area.baseArrayLayer;
+    if (srcImg->samples != SampleCount::Count1 || mip >= srcImg->mipLevels ||
+        layer >= srcImg->arrayLayers)
+        return false;
+    const VkFormat srcFmt = toVkFormat(srcImg->format);
+    if (srcFmt == VK_FORMAT_UNDEFINED)
+        return false;
+    auto fmt = getFormatInfo(srcFmt);
+    // Packed depth/stencil exports just the depth aspect, four bytes per texel.
+    if (srcFmt == VK_FORMAT_D32_SFLOAT_S8_UINT || srcFmt == VK_FORMAT_D24_UNORM_S8_UINT)
+        fmt.bytesPerBlock = 4;
+    const auto fits = [mip](int32_t first, uint32_t count, uint32_t base, uint32_t block) {
+        const auto limit = std::max(1u, base >> mip);
+        if (first < 0 || uint32_t(first) >= limit || !count || uint32_t(first) % block)
+            return false;
+        const auto remaining = limit - uint32_t(first);
+        return count == remaining || (count < remaining && count % block == 0);
+    };
+    const auto& o = area.offset;
+    const auto& e = area.extent;
+    if (!fits(o.x, e.width, srcImg->extent.width, fmt.blockWidth) ||
+        !fits(o.y, e.height, srcImg->extent.height, fmt.blockHeight) ||
+        !fits(o.z, e.depth, srcImg->extent.depth, 1))
+        return false;
+    const size_t cols = 1 + (e.width - 1) / fmt.blockWidth;
+    const size_t rows = 1 + (e.height - 1) / fmt.blockHeight;
+    if (capacity / fmt.bytesPerBlock / cols / rows < e.depth)
+        return false;
+    const size_t outSize = cols * rows * e.depth * fmt.bytesPerBlock;
     if (!EnsureReadbackStaging(static_cast<VkDeviceSize>(outSize)))
         return false;
     auto stagingBuf = buffers_.get(m_readbackStaging);
@@ -6176,7 +6209,6 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
     const VkImageLayout tracked = ToVkImageLayout(currentLayout);
     // Depth/stencil images copy through their own aspect — a COLOR-aspect
     // copy from a D32F image is invalid and yields garbage.
-    const VkFormat srcFmt = toVkFormat(srcImg->format);
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     if (srcFmt == VK_FORMAT_D16_UNORM || srcFmt == VK_FORMAT_D32_SFLOAT)
         aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -6184,39 +6216,36 @@ bool smvk::VulkanResourceManager::DownloadDataFromImage(ImageHandle src,
         aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     else if (srcFmt == VK_FORMAT_S8_UINT)
         aspect = VK_IMAGE_ASPECT_STENCIL_BIT;
-    const VkImageSubresourceRange range{aspect, 0, 1, 0, 1};
+    const VkImageSubresourceRange range{aspect, mip, 1, layer, 1};
     const bool needTransition =
         tracked != VK_IMAGE_LAYOUT_GENERAL && tracked != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
     auto han = m_submitter->acquire();
     auto cmd = m_submitter->GetCommandBuffer(han);
-    if (needTransition) {
-        ImageBarrier(cmd,
-                     srcImg->vkImage,
-                     tracked,
-                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                     range,
-                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                     VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-                     VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                     VK_ACCESS_2_TRANSFER_READ_BIT,
-                     VK_QUEUE_FAMILY_IGNORED,
-                     VK_QUEUE_FAMILY_IGNORED);
-    }
+    // A compute producer can leave its writes in GENERAL. Even when the
+    // layout is copyable, make prior writes visible to the transfer.
+    const auto copyLayout = needTransition ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : tracked;
+    ImageBarrier(cmd,
+                 srcImg->vkImage,
+                 tracked,
+                 copyLayout,
+                 range,
+                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                 VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                 VK_ACCESS_2_TRANSFER_READ_BIT,
+                 VK_QUEUE_FAMILY_IGNORED,
+                 VK_QUEUE_FAMILY_IGNORED);
     // Transition both aspects together above, but a buffer copy can
     // select only one. Combined depth/stencil targets export depth.
     VkBufferImageCopy region{};
     const VkImageAspectFlags copyAspect = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
                                               ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
                                               : aspect;
-    region.imageSubresource = {copyAspect, 0, 0, 1};
-    region.imageExtent = {srcImg->extent.width, srcImg->extent.height, srcImg->extent.depth};
-    vkCmdCopyImageToBuffer(cmd,
-                           srcImg->vkImage,
-                           needTransition ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : tracked,
-                           stagingBuf->vkBuffer,
-                           1,
-                           &region);
+    region.imageSubresource = {copyAspect, mip, layer, 1};
+    region.imageOffset = {o.x, o.y, o.z};
+    region.imageExtent = {e.width, e.height, e.depth};
+    vkCmdCopyImageToBuffer(cmd, srcImg->vkImage, copyLayout, stagingBuf->vkBuffer, 1, &region);
     if (needTransition) {
         ImageBarrier(cmd,
                      srcImg->vkImage,

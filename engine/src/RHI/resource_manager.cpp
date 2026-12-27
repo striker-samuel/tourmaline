@@ -294,6 +294,12 @@ bool ResourceManager::DownloadDataFromImage(ImageHandle src,
                                             size_t size) {
     return impl_->vulkan.DownloadDataFromImage(src, currentLayout, out, size);
 }
+bool ResourceManager::DownloadImageRegion(ImageHandle src,
+                                          ImageLayout currentLayout,
+                                          const ImageRegion3D& region,
+                                          std::span<uint8_t> out) {
+    return impl_->vulkan.DownloadDataFromImage(src, currentLayout, out.data(), out.size(), &region);
+}
 uint64_t ResourceManager::SubmitDepthPixelDownload(ImageHandle src,
                                                    ImageLayout currentLayout,
                                                    uint32_t x,

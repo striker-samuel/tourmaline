@@ -1099,7 +1099,11 @@ struct VulkanResourceManager final /*: public IResourceManager*/ {
     // currentLayout must be the image's ACTUAL layout (the rendergraph
     // does not write sync states back; Undefined would discard the
     // contents on transition). Transitions to TRANSFER_SRC and back.
-    bool DownloadDataFromImage(ImageHandle src, ImageLayout currentLayout, void* out, size_t size);
+    bool DownloadDataFromImage(ImageHandle src,
+                               ImageLayout currentLayout,
+                               void* out,
+                               size_t size,
+                               const ImageRegion3D* region = nullptr);
     uint64_t SubmitDepthPixelDownload(ImageHandle src,
                                       ImageLayout currentLayout,
                                       uint32_t x,
