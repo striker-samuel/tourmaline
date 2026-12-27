@@ -85,7 +85,8 @@ std::string EditorApp::CreateCookAsset(bool gi, const std::string& dir) {
         ok = smvk::cook::SaveLightmapCookAsset(path.generic_string(), a, werr);
     }
     if (!ok) {
-        Log("New cook asset: cannot write '" + path.generic_string() + "': " + werr);
+        Log("New cook asset: cannot write '" + path.generic_string() + "': " + werr,
+            console::Level::Error);
         return {};
     }
     // Identity: the .meta sidecar + assetdb row (kind gicook/lmcook, so
@@ -146,13 +147,14 @@ std::string EditorApp::CreateCubemapAsset(const std::string& dir) {
     a.capture = scene; // capture sets are NAMELESS (scene stem)
     std::string werr;
     if (!smvk::cook::SaveCubemapAsset(path.generic_string(), a, werr)) {
-        Log("New cubemap asset: cannot write '" + path.generic_string() + "': " + werr);
+        Log("New cubemap asset: cannot write '" + path.generic_string() + "': " + werr,
+            console::Level::Error);
         return {};
     }
     std::string merr;
     if (!smvk::cache::WriteAssetMeta(
             path.generic_string(), a.guid, smvk::cook::kCookAssetKindCubemap, merr)) {
-        Log("New cubemap asset: .meta write failed: " + merr);
+        Log("New cubemap asset: .meta write failed: " + merr, console::Level::Error);
         return {};
     }
     AdoptProjectAsset(path.generic_string(), smvk::cook::kCookAssetKindCubemap);
@@ -201,13 +203,14 @@ std::string EditorApp::CreateGivolumeAsset(const std::string& dir, uint32_t node
     a.priority = priority;
     std::string werr;
     if (!smvk::cook::SaveGivolumeAsset(path.generic_string(), a, werr)) {
-        Log("New GI volume asset: cannot write '" + path.generic_string() + "': " + werr);
+        Log("New GI volume asset: cannot write '" + path.generic_string() + "': " + werr,
+            console::Level::Error);
         return {};
     }
     std::string merr;
     if (!smvk::cache::WriteAssetMeta(
             path.generic_string(), a.guid, smvk::cook::kCookAssetKindGivolume, merr)) {
-        Log("New GI volume asset: .meta write failed: " + merr);
+        Log("New GI volume asset: .meta write failed: " + merr, console::Level::Error);
         return {};
     }
     AdoptProjectAsset(path.generic_string(), smvk::cook::kCookAssetKindGivolume);
@@ -335,7 +338,8 @@ void EditorApp::RecordBakeAssetsFromCook() {
     {
         std::string werr;
         if (!smvk::cook::SaveGiCookAsset(aPath, a, werr)) {
-            Log("cook assets: GiCook save failed ('" + aPath + "'): " + werr);
+            Log("cook assets: GiCook save failed ('" + aPath + "'): " + werr,
+                console::Level::Error);
             return;
         }
     }
@@ -345,7 +349,8 @@ void EditorApp::RecordBakeAssetsFromCook() {
     if (fresh) {
         std::string merr;
         if (!smvk::cache::WriteAssetMeta(aPath, a.guid, smvk::cook::kCookAssetKindGiCook, merr)) {
-            Log("cook assets: .meta write failed ('" + aPath + "'): " + merr);
+            Log("cook assets: .meta write failed ('" + aPath + "'): " + merr,
+                console::Level::Error);
             return;
         }
     }
@@ -408,8 +413,8 @@ void EditorApp::RecordBakeAssetsFromCook() {
                 AdoptProjectAsset(cmPath.generic_string(), smvk::cook::kCookAssetKindCubemap);
                 m_bakeCubemapGuid = cm.guid;
             } else {
-                Log("cook assets: Cubemap save failed ('" + cmPath.generic_string() +
-                    "'): " + werr);
+                Log("cook assets: Cubemap save failed ('" + cmPath.generic_string() + "'): " + werr,
+                    console::Level::Error);
             }
         }
     }

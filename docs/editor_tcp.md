@@ -1958,3 +1958,34 @@ Inspector's light creation, property and undo handlers.
 - `lighting S performance 1` enables independent pass timing. Query
   `lighting S performance` for total GPU median and p95 in milliseconds.
   `lighting S performance 0` turns off this timing request.
+
+## Console and component selection
+
+The square cube in the toolbar cycles Mesh, Face and Vertex. The fill
+shows which part is selectable. Use File > Build or Ctrl+Shift+C for
+Build. GI tools remain available through the command palette.
+
+The Console defaults to Info. Choose Errors, Warnings, Info or Trace to
+include entries up through that severity in the live pane and on stderr.
+Trace includes background activity. All four levels share a bounded history
+of 512 nonempty lines, each capped at 4096 UTF-8 bytes. Select freezes a
+copy for text selection while the live log keeps collecting. Live resumes
+tailing. Copy copies the filtered text. These levels govern editor messages,
+independently of raw driver messages and the engine profiler.
+
+With authenticated v2 actions, substitute the current scene token for
+`S`. Use an active work session to change settings.
+
+- `v2 select-mode S` reads the current mode. Append `cycle`, `mesh`,
+  `face` or `vertex` to use the same commands as the toolbar.
+- `v2 console S` returns the display level, first and last sequence
+  numbers, and shown and retained counts. Append `level error`,
+  `level warning`, `level info` or `level trace` to change the filter.
+- `v2 console S next CURSOR [LEVEL]` returns one matching line after
+  CURSOR. Start at 0. Carry forward each nonzero `id`. An explicit level
+  overrides the display filter for this query only. The reply level is
+  the returned line's severity. Decode percent escapes in `text`.
+  `cut=1` means the wire limit clipped the line. An id of 0 means no
+  match yet. If CURSOR + 1 precedes `first`, older lines have expired.
+- `v2 console S clear` clears the retained history without recycling ids.
+  Reset the cursor on editor restart.

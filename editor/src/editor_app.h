@@ -1012,7 +1012,8 @@ class EditorApp : public tour::App {
     void DrawLightmapPanel(); // .sglm atlas inspection (bake output)
     void DrawConsolePanel();
     void DrawInsetTag(); // UV inset label (the legend window is gone)
-    void Log(const std::string& s);
+    void Log(const std::string& s, console::Level severity = console::Level::Info);
+    ui::PaletteAction NextSelectionAction() const;
 
     // ---- commands + tour (editor_commands.cpp) ----
     // Execute a command forward (do/redo) or backward (undo) against the
@@ -3673,7 +3674,9 @@ class EditorApp : public tour::App {
 
     // ---- cook ----
     CookSettings m_cook{};
-    std::vector<std::string> m_consoleLines;
+    console::History m_console;
+    std::string m_consoleSnapshot;
+    bool m_consoleSelecting = false;
     bool m_cookRunning = false;
     bool m_bakeRunning = false; // on-demand GiBaker worker (see above)
     // Cook/bake job result: the stage-exit tail (self-describing

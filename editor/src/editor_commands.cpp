@@ -1931,7 +1931,7 @@ void EditorApp::ExecCreateAudioRoom(EditCmd& c) {
     const int level = scene.hierarchy[parent].level + 1;
     const int created = addNode(scene, int(parent), level);
     if (created < 0) {
-        Log("Create audio room: addNode failed.");
+        Log("Create audio room: addNode failed.", console::Level::Error);
         return;
     }
     c.node = uint32_t(created); // recorded back for undo
@@ -5246,7 +5246,7 @@ void EditorApp::ProcessAutosaveRecovery() {
     const std::string target = m_recoverTour;
     if (!m_world || target != TourTarget() || m_recoverAutosave != AutosavePath() ||
         !recovery::Newer(m_recoverAutosave, target) || !OpenTourFile(target, TourOpen::Recovery)) {
-        Log("Recovery failed. The autosave remains at " + m_recoverAutosave);
+        Log("Recovery failed. The autosave remains at " + m_recoverAutosave, console::Level::Error);
         return;
     }
     m_tourDirty = true;
@@ -6227,7 +6227,7 @@ bool EditorApp::SaveTourTo(const std::string& tp,
     // checked-in .tour must not pin a local output path.
     std::string err;
     if (!tour::SaveTour(tp, doc, err, heights)) {
-        Log("tour save failed: " + err);
+        Log("tour save failed: " + err, console::Level::Error);
         return false;
     }
     if (!becomeTarget)
@@ -7130,11 +7130,11 @@ bool EditorApp::LoadTour() {
     std::string err;
     std::vector<std::string> warns;
     if (!tour::LoadTour(tp, doc, err, &warns)) {
-        Log("tour load failed: " + err);
+        Log("tour load failed: " + err, console::Level::Error);
         return false;
     }
     for (auto& w : warns)
-        Log(w);
+        Log(w, console::Level::Warning);
     return ReplayTourDoc(doc, m_gltfPath);
 }
 
@@ -7186,9 +7186,10 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         const smvk::TextureHandle h = smvk::assets::ImportTextureAssetToCluster(
             *cl, hp, m_context.get(), imErr, false, nullptr, ta.path);
         if (h.empty()) {
-            Log("tour: textureAsset import failed: '" + ta.path +
-                "': " + (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +
-                " (cookie/material refs to it resolve empty).");
+            Log("tour: textureAsset import failed: '" + ta.path + "': " +
+                    (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +
+                    " (cookie/material refs to it resolve empty).",
+                console::Level::Error);
             continue;
         }
         RebuildTexHandleMap();
@@ -7229,9 +7230,10 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         const tour::WorldPageMaterialHandle h =
             smvk::assets::ImportMaterialAssetToCluster(*cl, hp, m_context.get(), imErr);
         if (h.empty()) {
-            Log("tour: materialAsset import failed: '" + ma.path +
-                "': " + (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +
-                " — later material indices may shift.");
+            Log("tour: materialAsset import failed: '" + ma.path + "': " +
+                    (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +
+                    " — later material indices may shift.",
+                console::Level::Error);
             continue;
         }
         RebuildTexHandleMap();
@@ -7270,7 +7272,8 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
                 orphan.node = tour::kCreateTransformRefBase | it->second;
             } else {
                 // A dangling ordinal cannot be safely assigned to a future create.
-                Log("tour: missing transform owner for " + tour::Describe(tc));
+                Log("tour: missing transform owner for " + tour::Describe(tc),
+                    console::Level::Warning);
             }
             continue;
         }
@@ -7339,7 +7342,7 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         const auto& create = m_history[owner];
         for (const auto& component : create.transformComponents)
             if (!tour::ApplyTransformComponent(m_world->m_hierarchy, create.node, component))
-                Log("tour: cannot attach " + tour::Describe(component));
+                Log("tour: cannot attach " + tour::Describe(component), console::Level::Warning);
     }
     if (!doc.terrainGuid.empty())
         BindTerrain(doc.terrainGuid, &doc);
@@ -7527,11 +7530,11 @@ bool EditorApp::OpenTourFile(const std::string& path, TourOpen intent) {
     std::vector<std::string> warns;
     const auto& input = intent == TourOpen::Recovery ? m_recoverAutosave : path;
     if (!tour::LoadTour(input, doc, err, &warns)) {
-        Log("tour open failed: " + err);
+        Log("tour open failed: " + err, console::Level::Error);
         return false;
     }
     for (const auto& w : warns)
-        Log(w);
+        Log(w, console::Level::Warning);
     // A best-effort parse may skip commands. Do not let a partial recovery
     // become the new document or replace the last complete autosave.
     if (intent == TourOpen::Recovery &&
@@ -7550,7 +7553,7 @@ bool EditorApp::OpenTourFile(const std::string& path, TourOpen intent) {
     // Always rebuild with the exact document we just parsed. Recovery reads
     // from a separate slot but resolves and saves relative to the original.
     if (!LoadGltfIntoWorld(src, path, &doc)) {
-        Log("tour open: failed to build the scene from the definition.");
+        Log("tour open: failed to build the scene from the definition.", console::Level::Error);
         return false;
     }
     if (intent == TourOpen::Document)
@@ -7619,7 +7622,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
             continue;
         tour::MeshData upload;
         if (!tour::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
-            Log("Terrain tile rebuild failed.");
+            Log("Terrain tile rebuild failed.", console::Level::Error);
             ok = false;
             continue;
         }
@@ -7629,7 +7632,7 @@ bool EditorApp::RebuildTerrainTiles(uint32_t groupNode,
             loc.cluster->DestroyMesh(loc.handle);
         const tour::WorldPageStaticMeshHandle mh = cl->UploadMesh(upload);
         if (!mh.valid()) {
-            Log("Terrain tile upload failed.");
+            Log("Terrain tile upload failed.", console::Level::Error);
             ok = false;
             continue;
         }
@@ -7713,12 +7716,12 @@ void EditorApp::ExecCreateTerrain(EditCmd& c) {
             SetNodeNameIndex(scene, t, tName);
             tour::MeshData upload;
             if (!tour::BuildTerrainTileUpload(g.data, tx, tz, upload)) {
-                Log("Terrain tile build failed.");
+                Log("Terrain tile build failed.", console::Level::Error);
                 return;
             }
             const tour::WorldPageStaticMeshHandle mh = cl->UploadMesh(upload);
             if (!mh.valid()) {
-                Log("Terrain tile upload failed.");
+                Log("Terrain tile upload failed.", console::Level::Error);
                 return;
             }
             cl->RegisterMeshUri("terrain/" + std::to_string(group) + "_" + std::to_string(tx) +
@@ -7801,7 +7804,7 @@ int EditorApp::AddTextureFromFile(const std::string& path) {
     // cook re-embeds; the URI IS the file path — a filepath ref).
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        Log("Material editor: cannot open texture '" + path + "'.");
+        Log("Material editor: cannot open texture '" + path + "'.", console::Level::Error);
         return -1;
     }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
@@ -7835,7 +7838,8 @@ int EditorApp::AddTextureFromFile(const std::string& path) {
         // sRGB transfer (color textures): normal maps want linear —
         // prefer a pre-converted .ktx2 for those.
         if (!TranscodeImageToKtx2(bytes.data(), bytes.size(), true, path, ktx, terr)) {
-            Log("Material editor: texture transcode failed '" + path + "': " + terr);
+            Log("Material editor: texture transcode failed '" + path + "': " + terr,
+                console::Level::Error);
             return -1;
         }
         payload = std::move(ktx);
@@ -7845,7 +7849,7 @@ int EditorApp::AddTextureFromFile(const std::string& path) {
     }
     auto holder = smvk::LoadKtxTextureMemory(*m_context, payload.data(), payload.size(), path);
     if (!holder.valid()) {
-        Log("Material editor: KTX2 load failed: " + path);
+        Log("Material editor: KTX2 load failed: " + path, console::Level::Error);
         return -1;
     }
     const smvk::TextureHandle h = holder;
@@ -7932,8 +7936,9 @@ bool EditorApp::ImportCookieTexture(const std::string& cookieRef, bool refresh) 
         *cl, hp, m_context.get(), imErr, refresh, &previous, cookieRef);
     if (h.empty()) {
         Log("Cookie: texture import failed for '" + cookieRef +
-            "': " + (imErr.empty() ? "not found" : imErr) +
-            " (the light renders unshadowed until it resolves).");
+                "': " + (imErr.empty() ? "not found" : imErr) +
+                " (the light renders unshadowed until it resolves).",
+            console::Level::Error);
         return false;
     }
     if (previous.valid())
@@ -7980,7 +7985,7 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
     smvk::assets::MaterialAsset m;
     std::string err;
     if (!smvk::assets::LoadMaterialAsset(assetPath, m, err)) {
-        Log("Assets: material load failed: " + err);
+        Log("Assets: material load failed: " + err, console::Level::Error);
         return;
     }
     tour::WorldPage* cl = m_world->pages[0].get();
@@ -7993,7 +7998,8 @@ void EditorApp::AssignMaterialAsset(const std::string& assetPath) {
         imported =
             smvk::assets::ImportMaterialAssetToCluster(*cl, assetPath, m_context.get(), imErr);
         if (imported.empty()) {
-            Log("Assets: material creation failed for '" + assetPath + "': " + imErr);
+            Log("Assets: material creation failed for '" + assetPath + "': " + imErr,
+                console::Level::Error);
             return;
         }
         // Pool->RHI-handle refresh (editor-side maps; the shared import

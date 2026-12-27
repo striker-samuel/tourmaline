@@ -462,6 +462,46 @@ void protocol() {
     assert(action("v2 layout 1 light").action->layout == Layout::Light);
     assert(action("v2 lighting 1 readback 1").action->lighting == Lighting::Readback);
     assert(!action("v2 lighting 1 readback 2").action);
+    assert(action("v2 console 1").action->consoleOp == ConsoleOp::Status);
+    assert(action("v2 console 1 next 123").action->consoleDefault);
+    assert(action("v2 console 1 next 1 error").action->consoleLevel ==
+           editor::console::Level::Error);
+    assert(action("v2 console 1 level trace").action->consoleOp == ConsoleOp::Level);
+    assert(!action("v2 console 1 next -1").action);
+    assert(!action("v2 console 1 level verbose").action);
+    assert(!action("v2 console 1 clear now").action);
+    assert(action("v2 select-mode 1 cycle").action->selection == Selection::Cycle);
+    assert(action("v2 select-mode 1").action->selection == Selection::Status);
+    assert(!action("v2 select-mode 1 edge").action);
+    {
+        using L = editor::console::Level;
+        editor::console::History h;
+        h.append(L::Warning, "warning\r\nnext");
+        h.append(L::Trace, "trace");
+        h.append(L::Info, "event");
+        assert(h.count(L::Error) == 0 && h.count(L::Warning) == 2 && h.count(L::Info) == 3);
+        assert(h.after(L::Warning, 1)->text == "next" && !h.after(L::Warning, 2));
+        for (size_t i = 0; i < h.capacity; i++)
+            h.append(L::Trace, "tick");
+        assert(h.first() == 5 && h.size() == h.capacity && h.count(L::Info) == 0);
+        h.append(L::Error, "last");
+        assert(h.snapshot(L::Info) == "[error] last\n");
+        auto last = h.last();
+        h.clear();
+        assert(h.first() == last + 1 && h.size() == 0 && !h.after(L::Trace, 0));
+        std::string longText(h.maxBytes - 4, 'X');
+        h.append(L::Info, longText + "\xe2\x82\xac" + "12");
+        assert(h.at(L::Info, 0).text == longText + "...");
+        Result result{.scene = UINT64_MAX};
+        auto& row = result.data.emplace<ConsoleInfo>();
+        row.query = true;
+        row.level = L::Warning;
+        row.first = row.last = row.id = UINT64_MAX;
+        row.text = "line 1\n= %" + longText;
+        const auto encoded = format(result);
+        assert(encoded.size() <= 256 &&
+               encoded.find("cut=1 text=line%201%0A%3D%20%25") != std::string::npos);
+    }
     assert(action("v2 lighting 1 spot").action->lighting == Lighting::Spot);
     assert(action("v2 lighting 1 face 5").action->lighting == Lighting::Face);
     assert(action("v2 lighting 1 affected").action->lighting == Lighting::Affected);

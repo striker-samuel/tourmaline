@@ -1771,6 +1771,12 @@ void EditorApp::DrawCommandPalette() {
     }
 }
 
+PaletteAction EditorApp::NextSelectionAction() const {
+    return m_selMode == SelMode::Mesh   ? PaletteAction::SelectFace
+           : m_selMode == SelMode::Face ? PaletteAction::SelectVertex
+                                        : PaletteAction::SelectMesh;
+}
+
 void EditorApp::RunCommandPaletteAction(PaletteAction action) {
     if (CommandUnavailable(action))
         return;
@@ -2108,8 +2114,8 @@ void EditorApp::DrawStatusBar(ui::Rect bar) {
                              : (m_taskWindow.done ? m_taskWindow.result : "Ready");
     if (!m_verbToast.empty())
         status += "  |  Last: " + m_verbToast;
-    if (!m_consoleLines.empty())
-        status += "  |  Console: " + m_consoleLines.back();
+    if (const auto n = m_console.count(m_console.level))
+        status += "  |  Console: " + m_console.at(m_console.level, n - 1).text;
     const std::string fullStatus = status;
     const auto start = ImGui::GetCursorScreenPos();
     ui::Rect message, task;
@@ -2546,7 +2552,7 @@ void EditorApp::DrawMenuBar() {
                             false,
                             m_world != nullptr && !m_cookRunning && !m_bakeRunning))
             ModalSaveIncremental();
-        if (ImGui::MenuItem("Export Project...",
+        if (ImGui::MenuItem("Build...",
                             "Ctrl+Shift+C",
                             false,
                             !m_projectRoot.empty() && !m_cookRunning && !m_bakeRunning))
@@ -3173,7 +3179,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
     // keyboard-legend row. This also keeps tooltips on the whole tool.
     using A = PaletteAction;
     using I = IconType;
-    const bool task = m_cookRunning || m_bakeRunning;
+    const auto nextSelection = NextSelectionAction();
     struct ToolbarItem {
         A action;
         I icon;
@@ -3186,13 +3192,7 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         {A::Undo, I::Count, "Undo"},
         {A::Redo, I::Count, "Redo"},
         {A::ShowAssets, I::Folder, "Assets", false, true},
-        {A::SelectMesh,
-         I::ToolObject,
-         "Mesh",
-         m_tool == Tool::Select && m_selMode == SelMode::Mesh,
-         true},
-        {A::SelectFace, I::ToolFace, "Face", m_selMode == SelMode::Face},
-        {A::SelectVertex, I::ToolVertex, "Vertex", m_selMode == SelMode::Vertex},
+        {nextSelection, I::ToolObject, SelModeName(m_selMode), m_tool == Tool::Select, true},
         {A::FrameSelection, I::ToolFrame, "Frame"},
         {A::GizmoMove,
          I::ToolMove,
@@ -3211,8 +3211,6 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         {A::Brush, I::Brush, "Brush", BrushActive(), true},
         {A::ModeLayout, I::ToolLayout, "Layout", m_mode == EditorMode::Layout, true},
         {A::ModeLighting, I::ToolLighting, "Light", m_mode == EditorMode::Lighting},
-        {A::BakeGi, I::GI, task ? "Tasks" : "GI", task, true},
-        {A::ExportProject, I::Pak, "Build"},
         {A::ClearSelection, I::ToolClear, "Clear"}};
 
     const auto origin = ImGui::GetCursorScreenPos();
@@ -3230,13 +3228,12 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
     };
     auto dispatch = [&](const ToolbarItem& t, bool menu) {
         const auto& c = tip(t.action);
-        const bool progress = t.action == A::BakeGi && task;
-        const char* why = progress ? nullptr : CommandUnavailable(t.action);
+        const bool cycle = t.action == nextSelection;
+        const char* why = CommandUnavailable(t.action);
         bool clicked = false;
         ImGui::PushID(int(t.action));
         if (menu)
-            clicked = ImGui::MenuItem(
-                progress ? "Show task progress" : c.name, c.shortcut, t.active, !why);
+            clicked = ImGui::MenuItem(c.name, c.shortcut, t.active, !why);
         else {
             ImGui::BeginDisabled(why != nullptr);
             clicked = ImGui::InvisibleButton("##tool", {button, height});
@@ -3256,7 +3253,26 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
                                 2);
             }
             const float cx = (lo.x + hi.x) * .5f, cy = lo.y + 14;
-            if (t.icon != I::Count) {
+            if (cycle) {
+                // An isometric cube, with the entire object, one face or
+                // the near corner highlighted at the current selection level.
+                const ImVec2 a{cx, cy - 11}, b{cx + 10, cy - 6}, c0{cx, cy}, d{cx - 10, cy - 6};
+                const ImVec2 e{cx - 10, cy + 5}, f{cx, cy + 11}, g{cx + 10, cy + 5};
+                const ImU32 ink = IM_COL32(255, 215, 145, 255);
+                if (m_selMode == SelMode::Mesh) {
+                    dl->AddQuadFilled(a, b, c0, d, ink);
+                    dl->AddQuadFilled(d, c0, f, e, IM_COL32(220, 154, 86, 255));
+                    dl->AddQuadFilled(c0, b, g, f, IM_COL32(162, 100, 51, 255));
+                } else if (m_selMode == SelMode::Face)
+                    dl->AddQuadFilled(c0, b, g, f, ink);
+                dl->AddQuad(a, b, c0, d, fg);
+                dl->AddQuad(d, c0, f, e, fg);
+                dl->AddQuad(c0, b, g, f, fg);
+                if (m_selMode == SelMode::Vertex) {
+                    dl->AddCircleFilled(c0, 4, IM_COL32(31, 35, 40, 255));
+                    dl->AddCircleFilled(c0, 3, ink);
+                }
+            } else if (t.icon != I::Count) {
                 const auto tex = m_icons[size_t(t.icon)].imgui;
                 if (tex)
                     dl->AddImage(tex, {cx - 11, cy - 11}, {cx + 11, cy + 11}, {0, 0}, {1, 1}, fg);
@@ -3281,7 +3297,10 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::BeginTooltip();
-            ImGui::TextUnformatted(progress ? "Show task progress" : c.name);
+            if (cycle)
+                ImGui::Text("Selection: %s. Next: %s", t.text, c.name);
+            else
+                ImGui::TextUnformatted(c.name);
             if (*c.shortcut) {
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", c.shortcut);
@@ -3290,12 +3309,8 @@ void EditorApp::DrawToolTabs(ui::Rect bar) {
             ImGui::EndTooltip();
         }
         ImGui::PopID();
-        if (clicked) {
-            if (progress)
-                ReopenTaskWindow();
-            else
-                RunCommandPaletteAction(t.action);
-        }
+        if (clicked)
+            RunCommandPaletteAction(t.action);
     };
     float x = slots.tools.x;
     size_t i = 0;

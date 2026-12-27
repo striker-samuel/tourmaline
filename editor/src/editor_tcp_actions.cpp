@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "editor_app.h"
 #include "editor_brush_trace.h"
+#include "ui/commands.h"
 #include <algorithm>
 #include <span>
 
@@ -218,6 +219,37 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Changes)
         return TcpProject(a);
+    if (a.verb == Verb::Console) {
+        using C = tcp::ConsoleOp;
+        if (a.consoleOp == C::Clear || a.consoleOp == C::Level) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            m_consoleSelecting = false;
+            m_consoleSnapshot.clear();
+            if (a.consoleOp == C::Clear)
+                m_console.clear();
+            else
+                m_console.level = a.consoleLevel;
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::ConsoleInfo>();
+        info.first = m_console.first();
+        info.last = m_console.last();
+        info.level = m_console.level;
+        info.retained = uint32_t(m_console.size());
+        info.shown = uint32_t(m_console.count(info.level));
+        if (a.consoleOp == C::Next) {
+            info.query = true;
+            const auto through = a.consoleDefault ? info.level : a.consoleLevel;
+            if (auto* row = m_console.after(through, uint64_t(a.cursor))) {
+                info.id = row->id;
+                info.level = row->level;
+                info.text = row->text;
+            }
+        }
+        return result;
+    }
     // Project operations and window pacing are available without a world.
     if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing)
         return TcpInspect(a);
@@ -303,6 +335,25 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         return TcpPages(a);
     if (a.verb == Verb::Probe)
         return TcpProbe(a);
+    if (a.verb == Verb::SelectMode) {
+        using S = tcp::Selection;
+        if (a.selection != S::Status) {
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (a.selection == S::Cycle)
+                RunCommandPaletteAction(NextSelectionAction());
+            else
+                RunCommandPaletteAction(a.selection == S::Face     ? ui::PaletteAction::SelectFace
+                                        : a.selection == S::Vertex ? ui::PaletteAction::SelectVertex
+                                                                   : ui::PaletteAction::SelectMesh);
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        result.data = tcp::SelectionInfo{m_selMode == SelMode::Face     ? S::Face
+                                         : m_selMode == SelMode::Vertex ? S::Vertex
+                                                                        : S::Mesh};
+        return result;
+    }
     if (a.verb == Verb::Lighting)
         return TcpLighting(a);
     if (a.verb == Verb::Resolution)

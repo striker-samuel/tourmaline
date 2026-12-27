@@ -3,6 +3,7 @@
 #pragma once
 
 #include "editor_asset_updates.h"
+#include "editor_console.h"
 #include "editor_ground.h"
 #include "editor_particle_actions.h"
 #include "editor_workspace.h"
@@ -96,6 +97,8 @@ enum class Verb {
     AssetId,
     WorkspaceMode,
     Layout,
+    Console,
+    SelectMode,
     Probe,
     Lighting,
     Pages,
@@ -164,6 +167,8 @@ struct PagePlan {
 };
 enum class Probe { Status, Arm, Off, Camera, Place, Set };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll, Light };
+enum class ConsoleOp { Status, Level, Next, Clear };
+enum class Selection { Status, Mesh, Face, Vertex, Cycle };
 enum class Lighting {
     Status,
     Point,
@@ -306,6 +311,10 @@ struct Action {
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     Probe probe = Probe::Status;
+    ConsoleOp consoleOp{};
+    console::Level consoleLevel{};
+    bool consoleDefault{};
+    Selection selection{};
     Lighting lighting{};
     uint32_t tileX{}, tileY{};
     PageOp pages = PageOp::Status;
@@ -683,6 +692,16 @@ struct LightingInfo {
     const char* type = "none";
     const char* view = "off";
 };
+struct ConsoleInfo {
+    console::Level level{};
+    uint64_t first{}, last{}, id{};
+    uint32_t shown{}, retained{};
+    bool query{};
+    std::string text;
+};
+struct SelectionInfo {
+    Selection selection;
+};
 struct LayoutInfo {
     bool quad, panels;
     int active;
@@ -778,6 +797,8 @@ struct Result {
                  CueInfo,
                  WorkspaceInfo,
                  ProbeInfo,
+                 ConsoleInfo,
+                 SelectionInfo,
                  LightingInfo,
                  PageInfo,
                  LayoutInfo,

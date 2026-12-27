@@ -462,12 +462,15 @@ void EditorApp::OpenScratchScene() {
             if (OpenTourFile(tempScene.string()))
                 m_startupTempTour = tempScene.string();
             else
-                Log("Startup scene: could not open temporary scene '" + tempScene.string() + "'.");
+                Log("Startup scene: could not open temporary scene '" + tempScene.string() + "'.",
+                    console::Level::Error);
         } else {
-            Log("Startup scene: could not write temporary scene: " + saveError);
+            Log("Startup scene: could not write temporary scene: " + saveError,
+                console::Level::Error);
         }
     } else {
-        Log("Startup scene: could not locate temporary directory: " + tempError.message());
+        Log("Startup scene: could not locate temporary directory: " + tempError.message(),
+            console::Level::Error);
     }
 }
 
@@ -495,7 +498,8 @@ void EditorApp::Shutdown() {
     // rather than silently destroying the user's work on shutdown.
     if (!m_startupTempTour.empty()) {
         if (preserveScratch)
-            Log("Unsaved temporary scene preserved for recovery: " + m_startupTempTour);
+            Log("Unsaved temporary scene preserved for recovery: " + m_startupTempTour,
+                console::Level::Warning);
         else {
             std::error_code ec;
             std::filesystem::remove(m_startupTempTour, ec);
@@ -503,13 +507,13 @@ void EditorApp::Shutdown() {
         m_startupTempTour.clear();
     }
     if (!m_discardOnExit && m_ecotopes.dirty() && !m_ecotopes.save())
-        Log("Ecotope shutdown save failed: " + m_ecotopes.message);
+        Log("Ecotope shutdown save failed: " + m_ecotopes.message, console::Level::Error);
     SavePrefs(); // save editor pr on close
     // Same shutdown contract as the parent scene: flush unsaved prefab
     // source edits before destroying the second world. Explicit Revert
     // is available in the prefab pane before closing the application.
     if (!m_discardOnExit && m_prefab.world && m_prefab.dirty && !SavePrefab())
-        Log("Prefab: automatic shutdown save failed: " + m_prefab.error);
+        Log("Prefab: automatic shutdown save failed: " + m_prefab.error, console::Level::Error);
     // The secondary .tour world and its renderer share the RHI:
     // tear them down before device resources and ImGui are destroyed.
     ClosePrefabWorld();
@@ -687,14 +691,15 @@ bool EditorApp::OpenCacheDb() {
     root = smvk::cache::EnsureRegistryRoot(root);
     if (root.empty()) {
         Log("Artifact cache unavailable (cannot create '" + ProjectArtifactDir() +
-            "') — cache disabled for this "
-            "session.");
+                "') — cache disabled for this "
+                "session.",
+            console::Level::Warning);
         return false;
     }
     const std::filesystem::path dbPath = std::filesystem::path(root) / "cache.db";
     std::string err;
     if (!m_cacheDb.Open(dbPath.generic_string(), err)) {
-        Log("Artifact cache db open failed: " + err);
+        Log("Artifact cache db open failed: " + err, console::Level::Warning);
         return false;
     }
     m_store = std::make_unique<smvk::cache::ArtifactStore>(root, m_cacheDb);
@@ -702,7 +707,8 @@ bool EditorApp::OpenCacheDb() {
     std::string cerr;
     const uint64_t count = m_cacheDb.Count(cerr);
     Log("Artifact cache: " + root + " (cache.db ready, " + std::to_string(count) +
-        " artifact(s) registered)" + " [project '" + m_projectName + "']");
+            " artifact(s) registered)" + " [project '" + m_projectName + "']",
+        console::Level::Trace);
     // Editor VFS: register the registry class paks (the cooked-resource
     // overlay the display path resolves through). ONLY tour + registry
     // mount here — never the release content tree (editor -> release
@@ -723,7 +729,8 @@ bool EditorApp::OpenCacheDb() {
         const std::string name = std::string("registry-") + klass;
         m_editorVfs.Unmount(name);
         m_editorVfs.Mount(backend, 20, name);
-        Log("Editor VFS: '" + name + "' registered (cooked " + std::string(klass) + " artifacts).");
+        Log("Editor VFS: '" + name + "' registered (cooked " + std::string(klass) + " artifacts).",
+            console::Level::Trace);
     }
     return true;
 }
@@ -951,9 +958,10 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
     // source); empty means the opened tour carries the source.
     addNode(cluster.m_hierarchy, -1, 0); // empty scene root
     Log(std::string("Binding scene definition (textures: ") +
-        (m_textureStreamer ? (m_texMode == TexMode::Coarse ? "coarsest-only" : "streaming")
-                           : "full") +
-        ")...");
+            (m_textureStreamer ? (m_texMode == TexMode::Coarse ? "coarsest-only" : "streaming")
+                               : "full") +
+            ")...",
+        console::Level::Trace);
     m_references.clear();
     m_materialAssets.clear(); // rebuilt from the tour's records below
     m_textureAssets.clear();  // cookie/.texture imports (rebuilt below)
@@ -982,7 +990,7 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
                                             tour::LoadTour(latestTour, refDoc, refErr, &refWarns));
         if (haveDoc)
             for (auto& w : refWarns)
-                Log(w);
+                Log(w, console::Level::Warning);
         // The root reference leads the definition. Direct opens carry
         // the source (the file the user opened wins over any recorded
         // variant); tour opens take the doc's root reference as-is.
@@ -1205,10 +1213,11 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
         std::vector<std::string> tmpWarns;
         if (tour::LoadTour(tourOverride, tmpDoc, tmpErr, &tmpWarns)) {
             for (auto& w : tmpWarns)
-                Log(w);
+                Log(w, console::Level::Warning);
             ReplayTourDoc(tmpDoc, path);
         } else {
-            Log("reload snapshot unreadable (" + tmpErr + ") — falling back to the tour file.");
+            Log("reload snapshot unreadable (" + tmpErr + ") — falling back to the tour file.",
+                console::Level::Warning);
             LoadTour();
             CheckAutosaveOffer();
         }
@@ -1257,10 +1266,12 @@ bool EditorApp::LoadGltfIntoWorld(const std::string& pathIn,
         const size_t stagedCount = m_store->StagedCount();
         std::string flushErr;
         if (m_store->Flush(flushErr))
-            Log("Artifact cache: " + std::to_string(stagedCount) + " texture artifact(s) flushed.");
+            Log("Artifact cache: " + std::to_string(stagedCount) + " texture artifact(s) flushed.",
+                console::Level::Trace);
         else
             Log("Artifact cache flush failed: " + flushErr +
-                " (artifacts stay staged; nothing is lost).");
+                    " (artifacts stay staged; nothing is lost).",
+                console::Level::Warning);
     }
     char buf[512];
     std::snprintf(buf,
@@ -1371,7 +1382,7 @@ bool EditorApp::LoadSglm(const std::string& sglmPath) {
     if (!tour::SgLightmapAtlas::ReadFile(sglmPath, atlas, err)) {
         m_hasSglm = false;
         m_sglmStatus = "sglm load failed: " + err;
-        Log("Lightmap atlas load failed '" + sglmPath + "': " + err);
+        Log("Lightmap atlas load failed '" + sglmPath + "': " + err, console::Level::Error);
         return false;
     }
     m_sglm = std::move(atlas);
@@ -1465,7 +1476,7 @@ bool EditorApp::TryLoadGiVolumes() {
     std::string discoveryError;
     if (m_projectRoot.empty() ||
         !content.AddLooseOverride("editor-project", m_projectRoot, discoveryError)) {
-        Log("GI content discovery unavailable: " + discoveryError);
+        Log("GI content discovery unavailable: " + discoveryError, console::Level::Warning);
         return false;
     }
     // Stage an entire new generation before changing the borrowed
@@ -1482,16 +1493,17 @@ bool EditorApp::TryLoadGiVolumes() {
         std::string err;
         const std::optional<std::vector<uint8_t>> bytes = content.ReadPath(b.path, err);
         if (!bytes) {
-            Log("Convex volume discovery failed '" + b.path + "': " + err);
+            Log("Convex volume discovery failed '" + b.path + "': " + err, console::Level::Error);
             continue;
         }
         tour::GiVolume vol;
         if (!vol.ReadFromMemory(*bytes, err)) {
-            Log("Convex volume load failed '" + volPath.string() + "': " + err);
+            Log("Convex volume load failed '" + volPath.string() + "': " + err,
+                console::Level::Error);
             continue;
         }
         if (vol.bc6hFormat && vol.coeffs.empty() && !vol.DecodeBc6hCoeffs(err)) {
-            Log("Convex volume decode failed '" + b.path + "': " + err);
+            Log("Convex volume decode failed '" + b.path + "': " + err, console::Level::Error);
             continue;
         }
         GiVolumePreview pv;
@@ -1696,7 +1708,8 @@ void EditorApp::UploadSglmLayers() {
             m_lmLayers[l] =
                 m_context->CreateTexture(ci, m_sglm.bc6hBlocks.data() + size_t(l) * blockBytes);
             if (m_lmLayers[l].empty()) {
-                Log("Lightmap BC6H upload failed at lobe " + std::to_string(l));
+                Log("Lightmap BC6H upload failed at lobe " + std::to_string(l),
+                    console::Level::Error);
                 ClearSglmLayers();
                 return;
             }
@@ -1716,7 +1729,8 @@ void EditorApp::UploadSglmLayers() {
             ci.name = "editor sglm atlas layer";
             m_lmLayers[t] = m_context->CreateTexture(ci, layers[t].data());
             if (m_lmLayers[t].empty()) {
-                Log("Lightmap GPU upload failed at layer " + std::to_string(t));
+                Log("Lightmap GPU upload failed at layer " + std::to_string(t),
+                    console::Level::Error);
                 ClearSglmLayers();
                 return;
             }
@@ -2386,11 +2400,12 @@ void EditorApp::DrawFrame() {
         PumpTcp();
 }
 
-void EditorApp::Log(const std::string& s) {
-    m_consoleLines.push_back(s);
-    if (m_consoleLines.size() > 400)
-        m_consoleLines.erase(m_consoleLines.begin());
-    std::cerr << "[Editor] " << s << "\n";
+void EditorApp::Log(const std::string& s, console::Level severity) {
+    m_console.append(severity, s);
+    // Keep trace collection available to the authenticated editor client
+    // without forcing every trace through a flushed stream.
+    if (severity <= m_console.level)
+        std::fprintf(stderr, "[Editor] %s\n", s.c_str());
 }
 
 } // namespace editor

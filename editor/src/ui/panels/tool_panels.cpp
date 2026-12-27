@@ -191,64 +191,59 @@ void EditorApp::DrawTexturePanel() {
 }
 
 void EditorApp::DrawConsolePanel() {
-    // Selectable log: readonly multiline text (mouse-drag selection +
-    // Ctrl+C) with Clear/Copy buttons and stick-to-bottom autoscroll.
-    const auto pos = ImGui::GetCursorScreenPos();
-    const auto avail = ImGui::GetContentRegionAvail();
-    const auto& style = ImGui::GetStyle();
-    const auto button = [&](const char* title, auto action) {
-        const float width = ImGui::CalcTextSize(title).x + 2 * style.FramePadding.x;
-        return ui::Widget({width, ui::Fill}, [=](ui::Rect r) {
-            ImGui::SetCursorScreenPos({r.x, r.y});
-            if (ImGui::SmallButton(title))
-                action();
-        });
-    };
-    bool copy = false;
-    ui::Rect logArea;
-    ui::Render({pos.x, pos.y, avail.x, avail.y},
-               ui::Column({},
-                          uint16_t(style.ItemSpacing.y),
-                          ui::Row({ui::Fill, ImGui::GetTextLineHeight()},
-                                  uint16_t(style.ItemSpacing.x),
-                                  button("Clear", [this] { m_consoleLines.clear(); }),
-                                  button("Copy all", [&] { copy = true; }),
-                                  ui::Widget({},
-                                             [this](ui::Rect r) {
-                                                 ImGui::SetCursorScreenPos({r.x, r.y});
-                                                 ImGui::TextDisabled(
-                                                     "%zu lines (drag to select, Ctrl+C to copy)",
-                                                     m_consoleLines.size());
-                                             })),
-                          ui::Slot({}, logArea)));
-    std::string all;
-    {
-        size_t total = 0;
-        for (auto& l : m_consoleLines)
-            total += l.size() + 1;
-        all.reserve(total + 1);
-        for (auto& l : m_consoleLines) {
-            all += l;
-            all += '\n';
+    constexpr const char* labels[] = {"Errors", "Warnings", "Info", "Trace"};
+    int through = int(m_console.level);
+    ImGui::SetNextItemWidth(108);
+    if (ImGui::Combo("##verbosity", &through, labels, 4)) {
+        m_console.level = console::Level(through);
+        m_consoleSelecting = false;
+    }
+    ImGui::SetItemTooltip(
+        "Show this level and all more severe entries. Trace includes background activity.");
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) {
+        m_console.clear();
+        m_consoleSelecting = false;
+        m_consoleSnapshot.clear();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Copy"))
+        ImGui::SetClipboardText(m_consoleSelecting ? m_consoleSnapshot.c_str()
+                                                   : m_console.snapshot(m_console.level).c_str());
+    ImGui::SetItemTooltip("Copy all visible lines");
+    ImGui::SameLine();
+    if (ImGui::Button(m_consoleSelecting ? "Live" : "Select")) {
+        m_consoleSelecting = !m_consoleSelecting;
+        if (m_consoleSelecting)
+            m_consoleSnapshot = m_console.snapshot(m_console.level);
+    }
+    ImGui::SetItemTooltip("Freeze a selectable copy for Ctrl+C. Logging continues.");
+    if (m_consoleSelecting) {
+        ImGui::InputTextMultiline("##consoletext",
+                                  m_consoleSnapshot.data(),
+                                  m_consoleSnapshot.size() + 1,
+                                  ImVec2(-1, -1),
+                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoUndoRedo);
+        return;
+    }
+    ImGui::BeginChild("##logscroll", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
+    const bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8;
+    ImGuiListClipper clip;
+    clip.Begin(int(m_console.count(m_console.level)), ImGui::GetTextLineHeightWithSpacing());
+    while (clip.Step()) {
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+            const auto& line = m_console.at(m_console.level, size_t(i));
+            const auto col = line.level == console::Level::Error ? ImVec4(1, .48f, .38f, 1)
+                             : line.level == console::Level::Warning
+                                 ? ImVec4(1, .77f, .35f, 1)
+                                 : ImGui::GetStyleColorVec4(line.level == console::Level::Trace
+                                                                ? ImGuiCol_TextDisabled
+                                                                : ImGuiCol_Text);
+            ImGui::TextColored(col, "[%s] %s", console::name(line.level).data(), line.text.c_str());
         }
     }
-    if (copy)
-        ImGui::SetClipboardText(all.c_str());
-    ImGui::SetCursorScreenPos({logArea.x, logArea.y});
-    // ImGui needs a mutable char buffer for InputTextMultiline; the
-    // console caps at 400 lines so rebuilding each frame is cheap.
-    static std::vector<char> buf;
-    buf.assign(all.begin(), all.end());
-    buf.push_back('\0');
-    ImGui::BeginChild("##logscroll", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::InputTextMultiline("##consoletext",
-                              buf.data(),
-                              buf.size(),
-                              ImVec2(-1, -1),
-                              ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_NoUndoRedo);
-    // Stick to bottom while new lines arrive (unless the user scrolled up).
-    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f)
-        ImGui::SetScrollHereY(1.0f);
+    if (follow)
+        ImGui::SetScrollFromPosY(ImGui::GetCursorPosY(), 1.f);
     ImGui::EndChild();
 }
 

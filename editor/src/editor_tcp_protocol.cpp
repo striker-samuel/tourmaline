@@ -867,6 +867,25 @@ Request control(Text rest, Text token, bool& authorized) {
             p.solar = args[6] == "solar";
         } else
             return {bad, {}};
+    } else if (cmd == "console") {
+        a.verb = Verb::Console;
+        if (n == 2)
+            a.consoleOp = ConsoleOp::Status;
+        else if (n == 3 && args[2] == "clear")
+            a.consoleOp = ConsoleOp::Clear;
+        else if (n == 4 && args[2] == "level" && choice(args[3], console::levels, a.consoleLevel))
+            a.consoleOp = ConsoleOp::Level;
+        else if ((n == 4 || n == 5) && args[2] == "next" && number(args[3], a.cursor) &&
+                 a.cursor >= 0 && (n == 4 || choice(args[4], console::levels, a.consoleLevel))) {
+            a.consoleOp = ConsoleOp::Next;
+            a.consoleDefault = n == 4;
+        } else
+            return {bad, {}};
+    } else if (cmd == "select-mode") {
+        a.verb = Verb::SelectMode;
+        constexpr std::array<Text, 5> modes{"status", "mesh", "face", "vertex", "cycle"};
+        if (n != 2 && (n != 3 || !choice(args[2], modes, a.selection)))
+            return {bad, {}};
     } else if (cmd == "lighting") {
         a.verb = Verb::Lighting;
         using L = Lighting;
@@ -1685,6 +1704,21 @@ std::string format(const Result& r) {
             line += " selected=" + std::to_string(v->selected) + " position=" + vec(v->position) +
                     " influence=" + decimal(v->influence);
         return line + "\n";
+    }
+    if (auto* v = std::get_if<ConsoleInfo>(&r.data)) {
+        auto line = prefix + " level=" + std::string(console::name(v->level)) +
+                    " first=" + decimal(v->first) + " last=" + decimal(v->last);
+        if (!v->query)
+            return line + " shown=" + decimal(v->shown) + " retained=" + decimal(v->retained) +
+                   "\n";
+        line += " id=" + decimal(v->id);
+        bool truncated = false;
+        auto escaped = field(v->text, 255 - line.size() - 12, truncated);
+        return line + " cut=" + (truncated ? "1" : "0") + " text=" + escaped + "\n";
+    }
+    if (auto* v = std::get_if<SelectionInfo>(&r.data)) {
+        constexpr const char* names[] = {"status", "mesh", "face", "vertex", "cycle"};
+        return prefix + " mode=" + names[int(v->selection)] + "\n";
     }
     if (auto* v = std::get_if<LightingInfo>(&r.data)) {
         const auto id = [](uint32_t x) {
