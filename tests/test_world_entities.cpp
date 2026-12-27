@@ -413,13 +413,26 @@ void TestMeshEntitiesAndAnimators() {
     track.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
                   tour::AnimKey{1.0, glm::vec4(0, 2, 0, 0)}};
     clip.tracks.push_back(track);
+    clip.cues = {{0, tour::CueKind::Sound, "rise.start"},
+                 {.25, tour::CueKind::Sound, "step"},
+                 {.25, tour::CueKind::Effect, "dust"},
+                 {.5, tour::CueKind::Effect, "peak"},
+                 {1, tour::CueKind::Sound, "rise.end"}};
     ::tour::Animator anim = w.AddAnimator(h, clip);
     Check(bool(anim) && anim.Playing(), "anim.add-ok");
 
     // The playback engine: Update advances + flushes the pose into the
     // TARGET cluster's scene (the first animator claims it).
     w.AdvanceAnimations(0.25f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 3 && cues[0].tag == "rise.start" && cues[1].tag == "step" &&
+                  cues[2].tag == "dust" && cues[2].kind == tour::CueKind::Effect &&
+                  anim.TakeCues().empty(),
+              "anim.cues-inclusive-start-stable-ties-drain-once");
+    }
     w.AdvanceAnimations(0.25f); // two simulation ticks, no render
+    Check(anim.TakeCues().size() == 1, "anim.cues-no-double-tick");
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.flush-sample");
@@ -450,6 +463,7 @@ void TestMeshEntitiesAndAnimators() {
     // Pause freezes; resume continues.
     anim.Pause();
     w.Update(0.25f);
+    Check(anim.TakeCues().empty(), "anim.cues-pause");
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 1.0f) < 1e-4f, "anim.pause-freezes");
@@ -468,6 +482,12 @@ void TestMeshEntitiesAndAnimators() {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 0.5f) < 1e-4f, "anim.speed-loop-wrap");
     }
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 4 && cues.front().tag == "rise.end" && cues[1].tag == "rise.start" &&
+                  cues.back().tag == "dust",
+              "anim.cues-loop-end-before-zero");
+    }
     Check(std::abs(anim.Speed() - 2.0f) < 1e-5f, "anim.speed-reads");
 
     // CrossFade (back to speed 1): the current (rise @ 0.25, heading
@@ -485,15 +505,27 @@ void TestMeshEntitiesAndAnimators() {
     sinkTrack.keys = {tour::AnimKey{0.0, glm::vec4(0, 0, 0, 0)},
                       tour::AnimKey{1.0, glm::vec4(0, -2, 0, 0)}};
     sink.tracks.push_back(sinkTrack);
+    sink.cues = {{0, tour::CueKind::Sound, "sink"}, {1, tour::CueKind::Effect, "splash"}};
     anim.CrossFade(sink, 1.0f);
     w.Update(0.5f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 1 && cues[0].tag == "sink", "anim.cues-fade-incoming-only");
+    }
     {
         const glm::vec3 t(ap->m_hierarchy.localTransform[jointChild][3]);
         Check(std::abs(t.y - 0.25f) < 1e-3f, "anim.crossfade-blend");
     }
 
+    w.Update(0.5f);
+    {
+        const auto cues = anim.TakeCues();
+        Check(cues.size() == 2 && cues[0].tag == "splash" && cues[1].tag == "sink",
+              "anim.cues-fade-promotion");
+    }
     anim.Play(clip, false);
     w.Update(1.25f);
+    Check(anim.TakeCues().size() == clip.cues.size(), "anim.cues-one-shot");
     Check(!anim.Playing() &&
               std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 2.0f) < 1e-4f,
           "anim.one-shot-endpoint");
@@ -503,6 +535,7 @@ void TestMeshEntitiesAndAnimators() {
     anim.Play(clip, true);
     anim.SetSpeed(1e20f);
     w.Update(1.0f);
+    Check(anim.TakeCues().size() == 256, "anim.cues-huge-dt-bounded");
     anim.SetSpeed(1.0f);
     w.Update(0.25f);
     Check(std::abs(ap->m_hierarchy.localTransform[jointChild][3].y - 0.5f) < 1e-4f,

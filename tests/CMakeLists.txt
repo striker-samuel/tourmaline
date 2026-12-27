@@ -1403,7 +1403,7 @@ add_test(NAME shader_hot_reload_tests COMMAND ShaderHotReloadTests)
 # exe (the shared build root): legacy BuildProject vs ExecuteBuildPlan
 # through the subprocess adapter, byte-compared. They are build
 # prerequisites of the test, not runtime finds.
-add_dependencies(ProjectPipelineTests Cook GiBaker Pak)
+add_dependencies(ProjectPipelineTests Cook GiBaker Pak Project)
 
 # The BUNDLED-PROJECT END-TO-END ACCEPTANCE GATE (CPU-only): the
 # checked-in samples/04_project_game content driven through the

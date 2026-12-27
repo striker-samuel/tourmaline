@@ -48,6 +48,7 @@
 #include <Engine/Asset/catalog_c.h> // TOUR_C_KIND_* (the C ABI kind bytes)
 #include <Engine/Asset/pak.h>
 #include <Engine/Asset/tour.h>
+#include <Engine/Asset/touranim.h>
 #include <Engine/Scene/skybox_asset.h>
 
 #include "cook_tool.h"
@@ -319,6 +320,96 @@ void TestProjectModel() {
         Check(!p.Valid() && err.find("guid") != std::string::npos,
               "proj.open-rejects-malformed-guid");
     }
+}
+
+// Model a DCC re-export with two named animations whose source indices swap.
+void TestAnimationCueReimport() {
+    const auto root = fs::temp_directory_path() / "tourmaline_pp_cues";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const auto external = root / "external";
+    const auto family = root / "project/content/models/actor";
+    bool created = false;
+    std::string err;
+    smvk::project::ImportRequest req;
+    req.project =
+        smvk::project::Project::Init((root / "project").generic_string(), "Cues", created, err);
+    smvk::project::ImportResult result;
+    auto reimport = [&](bool reversed, float duration) {
+        const auto src = WriteGridGltf(external, "actor", 12);
+        req.source = src.gltf;
+        std::ifstream input(src.gltf, std::ios::binary);
+        std::string json((std::istreambuf_iterator<char>(input)), {});
+        input.close();
+        // Keep the grid's existing indices, append two accessors in a second buffer.
+        auto append = [&](const char* key, const std::string& data) {
+            const auto start = json.find(std::string("\"") + key + "\":[");
+            json.insert(json.find("}]", start) + 1, "," + data);
+        };
+        append("buffers", R"({"uri":"motion.bin","byteLength":32})");
+        append(
+            "bufferViews",
+            R"({"buffer":1,"byteOffset":0,"byteLength":8},{"buffer":1,"byteOffset":8,"byteLength":24})");
+        append(
+            "accessors",
+            R"({"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[)" +
+                std::to_string(duration) +
+                R"(]},{"bufferView":4,"componentType":5126,"count":2,"type":"VEC3"})");
+        const auto motion = [](const std::string& name) {
+            return R"({"name":")" + name +
+                   R"(","samplers":[{"input":3,"output":4}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]})";
+        };
+        json.insert(1,
+                    R"("animations":[)" + motion(reversed ? "run" : "walk") + "," +
+                        motion(reversed ? "walk" : "run") + "],");
+        const float samples[] = {0, duration, 0, 0, 0, 0, 1, 0};
+        std::ofstream(src.gltf, std::ios::binary) << json;
+        std::ofstream(external / "motion.bin", std::ios::binary)
+            .write(reinterpret_cast<const char*>(samples), sizeof(samples));
+        err.clear();
+        const bool ok = smvk::project::ImportProjectAsset(req, result, err);
+        if (!ok)
+            std::cerr << "Cue import: " << err << "\n";
+        return ok;
+    };
+    auto lookup = [&](const char* name, fs::path& file) {
+        smvk::assets::AssetManifest m;
+        if (smvk::assets::LoadAssetManifest(family / "actor.gltf", m, err))
+            for (const auto& entry : m.entries)
+                if (entry.kind == smvk::assets::AssetKind::Anim && entry.name == name) {
+                    file = family / entry.file;
+                    return entry.guid;
+                }
+        return std::string{};
+    };
+    fs::path walk, run;
+    Check(reimport(false, 1.f), "cue.import");
+    const auto id = lookup("walk", walk);
+    Check(!id.empty(), "cue.import.named-clip");
+    if (id.empty())
+        return;
+    std::ofstream(walk, std::ios::binary | std::ios::app)
+        << "\ncue 0.75 sound \"step.left\";\ncue 0.75 effect \"dust\";\n";
+    Check(reimport(true, 1.f) && result.derived && lookup("walk", walk) == id,
+          "cue.reimport.keeps-reordered-guid");
+    tour::AnimDoc doc;
+    const auto intact = [&] {
+        doc = {};
+        return tour::LoadTourAnim(walk.string(), doc, err) && doc.clips.size() == 1 &&
+               doc.clips[0].name == "walk" && doc.clips[0].cues.size() == 2 &&
+               doc.clips[0].cues[0].tag == "step.left" && doc.clips[0].cues[1].tag == "dust";
+    };
+    Check(intact(), "cue.reimport.keeps-tags");
+    doc = {};
+    Check(!lookup("run", run).empty() && tour::LoadTourAnim(run.string(), doc, err) &&
+              doc.clips.size() == 1 && doc.clips.front().cues.empty(),
+          "cue.reimport.unrelated-clean");
+    Check(!reimport(true, .5f) && err.find("step.left") != std::string::npos,
+          "cue.reimport.rejects-shorter");
+    Check(intact() && doc.clips[0].duration == 1, "cue.reimport.failed-publish-keeps-prior");
+    std::ofstream(walk, std::ios::binary | std::ios::app) << "cue -1 effect \"bad\";\n";
+    Check(!reimport(true, 2.f) && err.find("invalid cue") != std::string::npos,
+          "cue.reimport.rejects-malformed");
 }
 
 void TestImportLifecycle() {
@@ -4972,6 +5063,7 @@ int main(int argc, char** argv) {
     TestProjectResourcePaths();
     TestProjectModel();
     TestImportLifecycle();
+    TestAnimationCueReimport();
     TestFingerprint();
     TestSubassetIdentity();
     TestShaderAssets();

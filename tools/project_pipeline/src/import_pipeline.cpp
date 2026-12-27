@@ -49,8 +49,7 @@ bool IsDerivedFamilyFile(const std::string& name) {
     // (<stem>.gltf.meta / .glb.meta / .obj.meta — see
     // IsMeshSourceMetaSidecar), not just the glTF spelling.
     return endsWith(".geometry") || smvk::assets::IsMeshSourceMetaSidecar(name) ||
-           endsWith(".material") || endsWith(".packed.png") ||
-           endsWith(".packed.texture");
+           endsWith(".material") || endsWith(".packed.png") || endsWith(".packed.texture");
 }
 
 bool CopyFileTo(const std::filesystem::path& from,
@@ -317,6 +316,17 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
                 std::string error;
                 if (!smvk::assets::LoadAssetManifest(projectSource, current, error))
                     return false;
+                // The published copy can still match its manifest after the
+                // DCC changed the incoming model or a referenced buffer.
+                if (src.lexically_normal() != projectSource.lexically_normal()) {
+                    tinygltf::Model incoming;
+                    std::vector<std::string> deps;
+                    if (current.sourceDigest.empty() ||
+                        !LoadModelFromSourceFile(incoming, src.string().c_str(), &deps) ||
+                        smvk::assets::SourceContentDigest(src, incoming, deps) !=
+                            current.sourceDigest)
+                        return false;
+                }
                 for (const auto& entry : current.entries) {
                     if (entry.kind != smvk::assets::AssetKind::Material)
                         continue;
@@ -397,17 +407,16 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         for (const auto& entry : manifest.entries) {
             if (entry.kind != smvk::assets::AssetKind::Anim || entry.guid.empty())
                 continue;
-            auto prior = std::find_if(prevLedger.entries.begin(), prevLedger.entries.end(),
-                                            [&](const auto& old) {
-                                                return old.kind == entry.kind && old.guid == entry.guid;
-                                            });
+            auto prior = std::find_if(
+                prevLedger.entries.begin(), prevLedger.entries.end(), [&](const auto& old) {
+                    return old.kind == entry.kind && old.guid == entry.guid;
+                });
             // Older exporters recorded a moved-from (empty) clip name.
             if (prior == prevLedger.entries.end())
-                prior = std::find_if(prevLedger.entries.begin(), prevLedger.entries.end(),
-                                     [&](const auto& old) {
-                                         return old.kind == entry.kind && old.name.empty() &&
-                                                old.file == entry.file;
-                                     });
+                prior = std::find_if(
+                    prevLedger.entries.begin(), prevLedger.entries.end(), [&](const auto& old) {
+                        return old.kind == entry.kind && old.name.empty() && old.file == entry.file;
+                    });
             if (prior == prevLedger.entries.end() || prior->file.empty() ||
                 fs::path(prior->file).has_parent_path())
                 continue;
@@ -416,9 +425,21 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
                 continue;
             tour::AnimDoc previous, next;
             const auto staged = stageRoot / entry.file;
-            if (!tour::LoadTourAnim(published.string(), previous, err) || previous.clips.size() != 1) {
+            std::vector<std::string> warnings;
+            if (!tour::LoadTourAnim(published.string(), previous, err, &warnings) ||
+                previous.clips.size() != 1) {
                 err = "Cannot recover animation tags from " + published.string();
                 return false;
+            }
+            // The runtime tolerates bad authoring. Reimport would discard
+            // skipped tags permanently, so fail before publishing anything.
+            for (const auto& warning : warnings) {
+                if (warning.starts_with("invalid cue") ||
+                    warning.find(": cue outside") != std::string::npos) {
+                    err = "Correct invalid cue in " + published.string() +
+                          " before reimport: " + warning;
+                    return false;
+                }
             }
             const auto& cues = previous.clips.front().cues;
             if (cues.empty())
