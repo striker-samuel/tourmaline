@@ -47,6 +47,58 @@ bool Near(float a, float b, float eps = 1e-3f) {
 // Text loader: the grammar in touranim.h's header comment (clips, tracks,
 // keys; rotate = unit quat xyzw, translate/scale = 3 floats).
 // ---------------------------------------------------------------------------
+void TestAnimationCues() {
+    const std::string source = R"(clip -name "run" -duration 1 -fps 30;
+cue 1 sound "end";
+cue 0 sound "start";
+cue 0.5 effect "dust // left";
+cue 0.5 sound "step";
+cue 0.3 unknown "bad";
+cue -1 effect "bad";
+cue 1.1 sound "late";
+cue 0 sound " ";
+track -joint 1 -attr translate -interp linear;
+  0.000000001  1 2 3;
+clip -name "idle" -duration 1 -fps 30;
+)";
+    tour::AnimDoc doc;
+    std::string err;
+    std::vector<std::string> warnings;
+    Check(tour::LoadTourAnimText(source, doc, err, &warnings), "cue.load");
+    Check(warnings.size() == 4, "cue.invalid");
+    if (doc.clips.size() != 2 || doc.clips[0].cues.size() != 4) {
+        Check(false, "cue.count");
+        return;
+    }
+    const auto& cues = doc.clips[0].cues;
+    Check(doc.clips[1].cues.empty() && doc.clips[0].tracks.size() == 1, "cue.scope");
+    Check(cues[1].tag == "dust // left" && cues[1].kind == tour::CueKind::Effect &&
+              cues[2].tag == "step", "cue.stable");
+    std::ostringstream saved;
+    saved << "clip -name \"run\" -duration 1;\n";
+    tour::WriteAnimationCues(saved, cues);
+    tour::AnimDoc again;
+    Check(tour::LoadTourAnimText(saved.str(), again, err) && again.clips[0].cues.size() == 4 &&
+              again.clips[0].cues[1].tag == cues[1].tag, "cue.roundtrip");
+    std::vector<tour::AnimationCue> hits;
+    tour::CollectAnimationCues(cues, 1, 0, 0, true, true, hits);
+    Check(hits.empty(), "cue.stationary");
+    tour::CollectAnimationCues(cues, 1, 0, 0.5, true, true, hits);
+    Check(hits.size() == 3 && hits[0].tag == "start", "cue.first");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0.5, 0.5, true, false, hits);
+    Check(hits.size() == 2 && hits[0].tag == "end" && hits[1].tag == "start", "cue.wrap");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0.5, 3, false, false, hits);
+    Check(hits.size() == 1 && hits[0].tag == "end", "cue.one-shot");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0, 2.25, true, true, hits);
+    Check(hits.size() == 9, "cue.multi-wrap");
+    hits.clear();
+    tour::CollectAnimationCues(cues, 1, 0, 1e20, true, true, hits);
+    Check(hits.size() == 256, "cue.bounded");
+}
+
 void TestLoadText() {
     const std::string text = "// .tourAnim 1 - unit test\n"
                              "source -p \"test.gltf\";\n"
@@ -295,6 +347,7 @@ int main() {
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
     std::cerr << "[touranim-tests] begin\n";
+    TestAnimationCues();
     TestLoadText();
     std::cerr << "[touranim-tests] load ok\n";
     TestBlendShapes();

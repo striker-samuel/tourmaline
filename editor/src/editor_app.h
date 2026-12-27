@@ -2681,6 +2681,15 @@ class EditorApp : public tour::App {
     std::vector<std::string> m_animationInspectWarnings;
     int m_animationInspectClip = 0;
     int m_animationInspectTrack = 0;
+    std::string m_animationSourceText;
+    struct CueDraft {
+        double time = 0;
+        int kind = 0;
+        int selected = -1;
+        char tag[256]{};
+        std::string error;
+    } m_cueDraft;
+    int m_previewClipIndex = -1;
     std::string m_assetInspectPath;
     std::optional<smvk::assets::MaterialAsset> m_assetInspectMat;
     std::optional<smvk::assets::MeshAsset> m_assetInspectMesh;

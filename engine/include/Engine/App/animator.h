@@ -65,6 +65,7 @@ struct AnimatorLayer {
     float weight = 1.0f; // the blend weight (crossfade ramps it)
     bool loop = true;
     bool active = false;
+    bool atStart = true;
 };
 
 // World-owned playback state (one per AddAnimator; the registry's
@@ -73,6 +74,7 @@ struct AnimatorLayer {
 // loaded locals = the bind pose; document: attach before any other
 // writer moves the joints if you need exact bind).
 struct AnimatorState {
+    std::vector<AnimationCue> frameCues;
     AnimatorLayer current;
     AnimatorLayer fade;        // the crossfade target
     float fadeDuration = 0.0f; // seconds; 0 = snap
@@ -123,6 +125,8 @@ class Animator {
     void Pause();
     void Resume();
     void Stop();
+    // Call once after World::Update. Unconsumed events expire on the next update.
+    [[nodiscard]] std::vector<AnimationCue> TakeCues();
     [[nodiscard]] float Speed() const;
     [[nodiscard]] bool Playing() const;
 
