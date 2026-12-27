@@ -185,7 +185,7 @@ void EditorApp::DrawFixtureCookie(uint32_t node) {
         ImGui::TextWrapped("%s", m_cookieStatus.c_str());
     if (!draft.output.empty() && !m_world->pages.empty() && m_world->pages[0]) {
         if (auto h = m_world->pages[0]->FindTextureByUri(draft.output))
-            if (auto thumb = TextureThumb(*h))
+            if (const ImTextureID thumb = TextureThumb(*h).id)
                 ImGui::Image(thumb, ImVec2(128, 128));
     }
     ImGui::TreePop();
