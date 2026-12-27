@@ -426,6 +426,8 @@ def check_scatter_pin(client, expect, scene, x, z, wiring):
 
 
 def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
+    drag_markers = []
+
     def expect(line, **expected):
         reply = client.request("v2 " + line)
         if not reply.startswith("v2 ok "):
@@ -1139,7 +1141,11 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             expect(brush + " hardness .55")
             trail = " ".join(f"{u},{v},1" for u, v, *_ in route)
             samples = []
-            for i in range(6):
+            for i in range(args.mixed_drags or 6):
+                if args.mixed_drags:
+                    # Mark this request independently of its cost. Even a very
+                    # short paint must count. Exclude the marker from the RTT.
+                    drag_markers.append(int(expect(f"render {scene}")["frame"]))
                 start = time.perf_counter()
                 expect(f"paint {scene} line path {trail}", changed=8)
                 samples.append(1000 * (time.perf_counter() - start))
@@ -1153,7 +1159,10 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                     expect(probe, rgba=route[1][2], mix=route[1][3])
                 expect(f"undo {scene} channels")
                 assert expect(probe) == original
-            print("Mixed drag 65 dabs, 8 tiles, round trip ms", [round(v, 2) for v in samples], flush=True)
+            if args.mixed_drags:
+                print("Mixed drag 65 dabs, 8 tiles, round trip", timing_summary(samples), flush=True)
+            else:
+                print("Mixed drag 65 dabs, 8 tiles, round trip ms", [round(v, 2) for v in samples], flush=True)
             expect(brush + " flow 1")
             expect(brush + " spacing .25")
             expect(brush + " hardness 1")
@@ -1766,11 +1775,22 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 assert expect(query) == endpoint, (row, endpoint)
                 assert expect(nearby) == placed, (row, placed)
         print("Scatter history 72 rows, 9144 stamps and endpoint redo OK", flush=True)
+    return drag_markers
 
 
-def profile_summary(text):
+def timing_summary(times):
+    p95 = sorted(times)[math.ceil(.95 * len(times)) - 1]
+    return (f"n={len(times)} median={statistics.median(times):.3f} "
+            f"p95={p95:.3f} max={max(times):.3f} ms")
+
+
+def profile_summary(text, drag_markers=()):
     """Report inclusive frame cost and nested work separately, including startup."""
     groups = {}
+    markers = iter(drag_markers)
+    marker = next(markers, None)
+    publication = None
+    armed = False
     for line in text.splitlines():
         if not line.startswith("[BrushFrame] "):
             continue
@@ -1780,6 +1800,25 @@ def profile_summary(text):
         def add(group, field):
             groups.setdefault(group, []).append((float(row[field]), frame))
 
+        # render reports the frame counter after it has advanced. The next
+        # paint can land in that frame or later after some idle frames.
+        if publication is not None:
+            if frame != publication:
+                raise ValueError(f"missing frame after mixed drag {publication - 1}")
+            add("mixed/next_frame", "cpu")
+            add("mixed/masks", "masks")
+            publication = None
+        if marker is not None:
+            if frame == marker - 1:
+                armed = row["cmd"] == "render"
+            if frame >= marker and row["cmd"] != "none":
+                if not armed or row["cmd"] != "paint":
+                    raise ValueError(f"expected marked mixed drag at frame {frame}")
+                armed = False
+                add("mixed/frame", "cpu")
+                add("mixed/handler", "tcp")
+                publication = frame + 1
+                marker = next(markers, None)
         add("all", "cpu")
         for field in ("capture", "png", "pixels", "recreate", "demand", "live"):
             if float(row[field]) > 0:
@@ -1790,12 +1829,11 @@ def profile_summary(text):
             add("pointer/" + row["tool"] + "/" + row["action"], "cpu")
     if not groups:
         raise ValueError("no brush frame trace in the editor log")
+    if marker is not None or publication is not None:
+        raise ValueError("incomplete mixed drag trace")
     for group, samples in sorted(groups.items()):
-        times = sorted(ms for ms, _ in samples)
-        peak, frame = max(samples)
-        p95 = times[math.ceil(.95 * len(times)) - 1]
-        yield (f"CPU {group} n={len(times)} median={statistics.median(times):.3f} "
-               f"p95={p95:.3f} max={peak:.3f} ms frame={frame}")
+        _, frame = max(samples)
+        yield f"CPU {group} {timing_summary([ms for ms, _ in samples])} frame={frame}"
 
 
 def run(args, prefs):
@@ -1855,13 +1893,16 @@ def run(args, prefs):
             if args.check_scatter_focus:
                 assert mouse_pin and mouse_pin[-1], "aim the camera at a visible Scatter stroke"
             with Client(int(port)) as client:
-                verify(client, key, counts, contacts, mouse_boxes, mouse_pin, args)
+                drag_frames = verify(client, key, counts, contacts, mouse_boxes, mouse_pin, args)
+                if args.mixed_drags and len(drag_frames) != args.mixed_drags:
+                    raise ValueError("missing mixed drag markers")
             if editor.wait(timeout=180):
                 raise RuntimeError(f"editor exit failed, see {args.log}")
             if args.check_pixels:
                 check_pointer_history(args.check_pixels)
             if args.profile:
-                for line in profile_summary(args.log.read_text(encoding="utf-8", errors="replace")):
+                text = args.log.read_text(encoding="utf-8", errors="replace")
+                for line in profile_summary(text, drag_frames):
                     print(line)
         finally:
             if editor.poll() is None:
@@ -1929,6 +1970,9 @@ if __name__ == "__main__":
                         help="replace and restore the active default Scatter graph's density link")
     parser.add_argument("--check-scatter-focus", action="store_true",
                         help="cross the Scatter preview window in both directions around --paint")
+    parser.add_argument("--mixed-drags", type=int, choices=range(1, 129), metavar="RUNS",
+                        help="profile 1 to 128 Highlands mixed-operation drags, implies "
+                             "--check-operations and --profile")
     parser.add_argument("--wide-paint", type=int, nargs="?", const=1, default=0,
                         choices=range(1, 9), metavar="RUNS",
                         help="exercise multi-tile lines around the first --paint contact "
@@ -1941,6 +1985,8 @@ if __name__ == "__main__":
             from PIL import Image, ImageStat
         except ImportError:
             parser.error("--check-pixels requires Pillow")
+    if options.mixed_drags:
+        options.check_operations = options.profile = True
     if options.check_operations and (not options.paint or options.paint[:2] != [-415, -8801]):
         parser.error("--check-operations requires the Highlands --paint start at -415 -8801")
     if options.check_presets and not (options.paint and options.check_path):

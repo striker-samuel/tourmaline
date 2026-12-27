@@ -1509,6 +1509,23 @@ a freshly cut hole. The test checks the mask and explicit palette rows at
 each turn, then verifies undo and redo. It reports six request durations
 including TCP and frame scheduling.
 
+For a longer profile, add `--mixed-drags 64` to the same Highlands replay.
+This enables `--check-operations` and `--profile` and accepts 1 to 128
+repetitions. Each request gets a render frame marker before timing starts.
+The round trip includes transport and scheduling. Use the four CPU rows
+to separate brush work from the following frame's mask upload preparation.
+
+| CPU row | Measurement |
+| --- | --- |
+| `mixed/frame` | Full CPU frame that handles the stroke |
+| `mixed/handler` | Time inside the paint handler on that frame |
+| `mixed/next_frame` | Full CPU frame immediately after the stroke |
+| `mixed/masks` | Time publishing masks on the following frame |
+
+The handler and mask costs are already included in their respective frame
+times. These measurements do not measure GPU completion. Missing markers,
+unexpected intervening commands or a missing publication frame fail the run.
+
 The optional `--sample-corner X Z` check needs a grid intersection on a
 coarse heightfield with an unmasked round tip. It assumes a 12 cm raise
 rounds away with fitting off and raises four samples with fitting on.

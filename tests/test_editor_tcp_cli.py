@@ -414,6 +414,26 @@ class EditorClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(profile_summary("no timing"))
 
+    def test_mixed_drag_profile(self):
+        from editor_tcp_replay import profile_summary
+
+        def trace(commands):
+            return "\n".join(
+                f"[BrushFrame] frame={i} cpu={i+1} tool=idle action=idle capture=0 png=0 "
+                f"pixels=0 recreate=0 demand=0 live=0 cmd={cmd} tcp={i/10} masks={i/100}"
+                for i, cmd in enumerate(commands.split()))
+
+        # One unmarked paint, then one immediate paint and one queued behind idle frames.
+        text = trace("paint render paint brush render none none paint none undo")
+        lines = list(profile_summary(text, [2, 5]))
+        self.assertIn("CPU mixed/frame n=2 median=5.500 p95=8.000 max=8.000 ms frame=7", lines)
+        self.assertIn("CPU mixed/handler n=2 median=0.450 p95=0.700 max=0.700 ms frame=7", lines)
+        self.assertIn("CPU mixed/next_frame n=2 median=6.500 p95=9.000 max=9.000 ms frame=8", lines)
+        self.assertIn("CPU mixed/masks n=2 median=0.055 p95=0.080 max=0.080 ms frame=8", lines)
+        for commands in ("none paint brush", "render undo paint brush", "render", "render paint"):
+            with self.subTest(commands=commands), self.assertRaises(ValueError):
+                list(profile_summary(trace(commands), [1]))
+
     def test_inspect_mesh_and_moving_target(self):
         guid = "a" * 32
         view = "view=lit viewport=200x100"
