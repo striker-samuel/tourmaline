@@ -75,6 +75,7 @@ class EditorClientTests(unittest.TestCase):
             ("view 3", "v2 view 3"),
             ("node 3 0", "v2 node 3 0"),
             ("render 3", "v2 render 3"),
+            ("rayscene 3", "v2 rayscene 3"),
             ("pacing 3", "v2 pacing 3"),
             ("pacing 3 mailbox 90", "v2 pacing 3 mailbox 90"),
             ("pacing 3 fifo 0", "v2 pacing 3 fifo 0"),

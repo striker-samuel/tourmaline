@@ -58,6 +58,7 @@ enum class Verb {
     Asset,
     AssetId,
     Render,
+    RayScene,
     Preview,
     Pacing,
     View
@@ -248,6 +249,10 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct RaySceneInfo {
+    uint64_t frame, worldRevision, textureRevision, bindingRevision;
+    bool supported, micromaps, ready;
+};
 struct RenderInfo {
     View view;
     uint64_t frame;
@@ -312,6 +317,7 @@ struct Result {
                  RegionInfo,
                  BoxInfo,
                  ViewInfo,
+                 RaySceneInfo,
                  RenderInfo,
                  PreviewInfo,
                  PacingInfo,

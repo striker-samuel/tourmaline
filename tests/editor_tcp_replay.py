@@ -826,7 +826,9 @@ def verify(client, token, counts, contacts, args):
 
     # The scene look stays intact across editing modes. Check the full
     # renderer separately so we can detect a stuck editing pass set.
-    for mode, layer, profile in (("lit", "material", "full"), ("matcap", "matcap", "editing")):
+    views = (("lit", "material", "full"), ("matcap", "matcap", "editing"))
+    ray_scene = None
+    for mode, layer, profile in views * (6 if args.check_ray_cache else 1):
         expect(f"view {scene} {mode}", view=mode)
         for _ in range(4):
             expect("state")
@@ -837,6 +839,15 @@ def verify(client, token, counts, contacts, args):
         else:
             assert info["enabled"] == render["enabled"] and info["scale"] == render["scale"]
         expect(f"view {scene}", ssr=settings["ssr"], bloom=settings["bloom"])
+        if args.check_ray_cache:
+            # One static world on a ray-query device. New texture slots
+            # from a view change should not republish the ray scene.
+            current = expect(f"rayscene {scene}", supported=1, ready=1)
+            if ray_scene is None:
+                ray_scene = current
+            for key in ("world_rev", "texture_rev"):
+                assert current[key] == ray_scene[key], (mode, key, ray_scene, current)
+            print("Ray scene", mode, current, flush=True)
 
 
 def run(args, prefs):
@@ -910,6 +921,9 @@ if __name__ == "__main__":
                         help="request a presentation mode and report the active mode on startup")
     parser.add_argument("--check-pacing", action="store_true",
                         help="switch presentation and FPS limits, then restore and verify the viewport")
+    parser.add_argument("--check-ray-cache", action="store_true",
+                        help="require stable RT revisions through six Lit/MatCap cycles "
+                             "(static scene with live ray tracing in Lit)")
     parser.add_argument("--check-box", action="store_true",
                         help="exercise two overlapping mesh rectangles and Shift-add")
     parser.add_argument("--check-foliage", action="store_true",

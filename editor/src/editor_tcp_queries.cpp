@@ -68,6 +68,20 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::RayScene) {
+        if (!m_context)
+            return {"not_ready"};
+        // Device-wide state. A ready scene may be retained by an editing
+        // view that does not currently trace any rays.
+        result.data = tcp::RaySceneInfo{m_frameCounter,
+                                        m_context->RayTracingWorldRevision(),
+                                        m_context->RayTracingTextureRevision(),
+                                        m_context->TextureBindingRevision(),
+                                        m_context->SupportsRayQueries(),
+                                        m_context->SupportsOpacityMicromaps(),
+                                        m_context->RayTracingWorldReady()};
+        return result;
+    }
     if (a.verb == Verb::Pacing) {
         if (!m_swapchain)
             return {"not_ready"};

@@ -325,6 +325,7 @@ stays the same.
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
+| `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |
 | `asset S CURSOR TERM` | Scan up to 128 registry entries for a literal path or kind substring or exact GUID. Use a printable ASCII token of up to 64 bytes or `*` for all. |
@@ -507,6 +508,16 @@ python tools/editor_tcp.py 49321 render 3
 python tools/editor_tcp.py 49321 pixels 3 .25 .25 .75 .75
 ```
 
+Use `rayscene` before and after a view switch to detect ray-scene updates.
+`world_rev` advances on builds, transform updates and clears. `texture_rev`
+tracks changes to slots used by the ray scene, including streamed opacity
+changes. `binding_rev` also counts unrelated texture activity. A static
+island can change that last counter while retaining its ray scene.
+`ready=1` means the device has a usable acceleration structure. A MatCap
+view can retain it while ray tracing is idle. Another viewport can replace
+it. `supported` and `omm_supported` describe device capabilities. Use
+`ray` or `trace` separately to pick editable geometry.
+
 Use `view` for the authored look and `render` for the current preview.
 For example, the scene may save `ssr=1` while the Unlit editing profile
 has `enabled=none`. The available profiles are `full`, `editing` and
@@ -670,6 +681,12 @@ Add `--check-pacing` to switch through all four presentation modes,
 verify a fresh Unlit region after each change and restore both settings.
 This replay checks configuration and swapchain changes. Measure FPS
 limits separately in an interactive session.
+
+Add `--check-ray-cache` on a static scene with live ray tracing in Lit.
+The replay alternates Lit and MatCap six times. It checks that the
+acceleration structure stays ready and its world and texture revisions
+stay fixed after the first Lit frame. Run this check on a ray-query
+device with no concurrent world edits or opacity streaming.
 
 Add `--check-box` to test inspection, paging, replace and additive
 selection using the two rectangles above. The first must contain at

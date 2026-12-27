@@ -367,6 +367,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
+    } else if (cmd == "rayscene" && n == 2) {
+        a.verb = Verb::RayScene;
     } else if (cmd == "render" && n == 2) {
         a.verb = Verb::Render;
     } else if (cmd == "view" && (n == 2 || n == 3)) {
@@ -658,6 +660,14 @@ std::string format(const Result& r) {
                " overlay=" + std::to_string(v->overlay) +
                " finish=" + std::string(finishes[size_t(v->finish)]) +
                " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) + "\n";
+    if (auto* rt = std::get_if<RaySceneInfo>(&r.data))
+        return prefix + " frame=" + std::to_string(rt->frame) +
+               " supported=" + std::to_string(rt->supported) +
+               " omm_supported=" + std::to_string(rt->micromaps) +
+               " ready=" + std::to_string(rt->ready) +
+               " world_rev=" + std::to_string(rt->worldRevision) +
+               " texture_rev=" + std::to_string(rt->textureRevision) +
+               " binding_rev=" + std::to_string(rt->bindingRevision) + "\n";
     if (auto* v = std::get_if<RenderInfo>(&r.data)) {
         auto line = prefix + " frame=" + std::to_string(v->frame) +
                     " view=" + std::string(views[size_t(v->view)]) + " terrain=" + v->terrain +

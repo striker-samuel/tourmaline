@@ -185,6 +185,8 @@ void protocol() {
     assert(action("v2 region 1 0 0 1 1").action->verb == Verb::Region);
     assert(action("v2 pixels 1 .1 .1 .9 .9").action->verb == Verb::Pixels);
     assert(!action("v2 pixels 1 0 0 2 1").action);
+    assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
+    assert(!action("v2 rayscene 1 on").action);
     assert(action("v2 render 1").action->verb == Verb::Render);
     assert(!action("v2 render 1 lit").action);
     assert(action("v2 view 1").action->view == View::Current);
@@ -487,6 +489,11 @@ void queries() {
     r.data = PreviewInfo{.75f, false, true, Finish::Terracotta, -35, 2.25f};
     assert(format(r).ends_with(
         " scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25\n"));
+    r.data = RaySceneInfo{10, 5, 6, 43, true, false, true};
+    assert(format(r).ends_with(" frame=10 supported=1 omm_supported=0 ready=1 world_rev=5 "
+                               "texture_rev=6 binding_rev=43\n"));
+    r.data = RaySceneInfo{UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, true, true, true};
+    assert(format(r).size() <= maxReply);
     auto& v = r.data.emplace<RenderInfo>();
     v.view = View::Meshlets;
     v.frame = UINT64_MAX;
