@@ -174,6 +174,17 @@ class FreeRanges {
     };
     std::vector<uint64_t> words_;
     std::vector<Runs> tree_;
+    // Contiguous rows are often retired one at a time. Accumulate their
+    // bits in the last word and update its ancestors once, before the
+    // first allocation that can observe the change.
+    size_t pending_ = SIZE_MAX;
+
+    void FlushPending() {
+        if (pending_ != SIZE_MAX) {
+            Update(pending_);
+            pending_ = SIZE_MAX;
+        }
+    }
 
     static Runs Join(Runs a, Runs b, uint32_t width) {
         return {a.prefix == width ? width + b.prefix : a.prefix,
@@ -214,6 +225,7 @@ class FreeRanges {
         const auto n = std::bit_ceil(size);
         words_.resize(n);
         tree_.assign(2 * n, {});
+        pending_ = SIZE_MAX; // Rebuilding from words includes pending releases.
         for (size_t i = 0; i < n; ++i)
             tree_[n + i] = Describe(words_[i]);
         uint32_t width = Bits;
@@ -258,12 +270,18 @@ class FreeRanges {
         const size_t word = slot / Bits;
         if (word >= words_.size())
             Grow(word + 1);
+        if (pending_ != word) {
+            FlushPending();
+            pending_ = word;
+        }
         words_[word] |= uint64_t(1) << (slot % Bits);
-        Update(word);
     }
 
     uint32_t Take(uint32_t count) {
-        if (!Active() || tree_[1].longest < count)
+        if (!Active())
+            return InvalidIndex;
+        FlushPending();
+        if (tree_[1].longest < count)
             return InvalidIndex;
         const auto first = Find(count);
         assert(first != InvalidIndex);

@@ -77,6 +77,12 @@ prefix, suffix and interior run under each node. A request can therefore
 find a run that crosses word boundaries or reject a fragmented pool
 without sorting a copy of every free slot for every leaf.
 
+Releasing a slot changes its bitmap immediately. Consecutive releases
+in one word share a single tree update when a different word is touched
+or an allocation begins. Growing the index rebuilds the tree from the
+current bitmaps, including any pending changes. A request for even one
+row sees all preceding releases.
+
 This index is CPU-only. Each table grows it on demand through the highest
 returned slot, rounded to a power of two in words. The range replacement
 order, handle generations, wire layout and per-flight dirty journals stay

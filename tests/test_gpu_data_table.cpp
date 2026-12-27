@@ -255,6 +255,19 @@ void CheckRangeReuse() {
     insert(192);
     insert(1);
 
+    // Take immediately after changing only the last bitmap word. Then
+    // change a second word before searching and force a grow with a
+    // pending end word. Each operation still follows the first-fit oracle.
+    release(250, 6);
+    insert(6);
+    release(126, 4);
+    release(124, 2);
+    insert(6);
+    insert(257);
+    release(255, 259);
+    insert(257);
+    insert(2);
+
     std::mt19937 rng(823);
     for (size_t step = 0; step < 3000; ++step) {
         release(rng() % free.size(), 1 + rng() % 192);
