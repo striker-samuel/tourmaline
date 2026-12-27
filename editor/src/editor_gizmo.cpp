@@ -243,22 +243,29 @@ bool EditorApp::BeginTransformSelection(glm::vec3 pivot, bool primaryOnly) {
 const char* EditorApp::TerrainContact(uint32_t node,
                                       bool base,
                                       glm::vec3& point,
-                                      float& height) const {
+                                      float& height,
+                                      float* span) const {
     if (!m_world || !m_landscape.loaded() || !m_world->terrainSource.hasTerrain)
         return "no_terrain";
     const auto& scene = m_world->m_hierarchy;
     if (!tour::IsLiveSlot(scene, node) || node >= scene.globalTransform.size() ||
         !transform::Finite(scene.globalTransform[node]))
         return "invalid_transform";
-    if (base) {
+    point = GizmoOrigin(scene, node);
+    if (base || span) {
         const auto bounds = NodeBox(node); // Meshless locators fall back to their origin.
         if (!transform::Finite(bounds.mn) || !transform::Finite(bounds.mx) ||
             glm::any(glm::greaterThan(bounds.mn, bounds.mx)))
             return "no_bounds";
-        point = bounds.centroid();
-        point.y = bounds.mn.y;
-    } else {
-        point = GizmoOrigin(scene, node);
+        if (span) {
+            *span = bounds.mx.y - bounds.mn.y;
+            if (!std::isfinite(*span))
+                return "no_bounds";
+        }
+        if (base) {
+            point = bounds.centroid();
+            point.y = bounds.mn.y;
+        }
     }
     const auto& field = m_world->terrainSource.hfield;
     const auto& m = field.meta;
@@ -269,14 +276,14 @@ const char* EditorApp::TerrainContact(uint32_t node,
     return std::isfinite(point.y - height) ? nullptr : "invalid_transform";
 }
 
-const char* EditorApp::SnapToTerrain(bool base, float clearance) {
+const char* EditorApp::SnapToTerrain(bool base, float clearance, float embedPercent) {
     if (m_tool != Tool::Select || m_selMode != SelMode::Mesh)
         return "not_selecting";
     if (!m_world || m_selection.empty() || !tour::IsLiveSlot(m_world->m_hierarchy, m_selected))
         return "no_selection";
     if (m_gizmoDragging || m_transposeDrag || m_vpBoxDragging || m_interaction)
         return "busy";
-    if (!std::isfinite(clearance) ||
+    if (!std::isfinite(clearance) || !(embedPercent >= 0 && embedPercent <= 100) ||
         !BeginTransformSelection(GizmoOrigin(m_world->m_hierarchy, m_selected), false))
         return "invalid_transform";
 
@@ -284,14 +291,17 @@ const char* EditorApp::SnapToTerrain(bool base, float clearance) {
     // out-of-map asset must not leave the rest of the selection moved.
     for (auto& snap : m_dragRoots) {
         glm::vec3 point;
-        float height;
+        float height, span = 0;
+        // Origin-only alignment doesn't need to traverse any descendants.
         const auto error =
-            snap.node == 0 ? "scene_root" : TerrainContact(snap.node, base, point, height);
+            snap.node == 0
+                ? "scene_root"
+                : TerrainContact(snap.node, base, point, height, embedPercent ? &span : nullptr);
         if (error) {
             m_dragRoots.clear();
             return error;
         }
-        snap.pending = snap.grounded(point.y, height, clearance);
+        snap.pending = snap.grounded(point.y, height, clearance - (embedPercent * .01f) * span);
     }
     if (!ApplyPendingTransforms()) {
         m_dragRoots.clear();

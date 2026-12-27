@@ -349,7 +349,9 @@ def main():
                              help="node origin or bottom center of subtree bounds")
             if name == "snap":
                 cmd.add_argument("clearance", nargs="?", type=float,
-                                 help="height above terrain in metres, negative embeds the asset")
+                                 help="signed vertical offset in metres, defaults to zero")
+                cmd.add_argument("--embed", type=float, metavar="PERCENT",
+                                 help="lower each anchor by 0 to 100 percent of its own world height")
         elif name == "gizmo":
             cmd.add_argument("mode", nargs="?", choices=("mode", "space", "pivot"))
             cmd.add_argument("value", nargs="?")
@@ -394,6 +396,11 @@ def main():
     if args.command == "screen" and args.mode is not None:
         if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
             parser.error("screen expects a node ID")
+    if args.command == "snap":
+        if args.clearance is not None and not -4096 <= args.clearance <= 4096:
+            parser.error("snap offset must be between -4096 and 4096 metres")
+        if args.embed is not None and not 0 <= args.embed <= 100:
+            parser.error("snap embed must be between 0 and 100 percent")
     if args.command == "bounds" and args.mode is not None and args.mode != "all":
         if not re.fullmatch(r"[0-9]{1,10}", args.mode) or int(args.mode) >= 0xffffffff:
             parser.error("bounds expects a node ID or all")
@@ -640,8 +647,11 @@ def main():
                     fields.append(args.mode)
                     if args.command == "pacing":
                         fields.append(str(args.limit))
-                if args.command == "snap" and args.clearance is not None:
-                    fields.append(str(args.clearance))
+                if args.command == "snap":
+                    if args.clearance is not None or args.embed is not None:
+                        fields.append(str(args.clearance or 0.0))
+                    if args.embed is not None:
+                        fields.append(str(args.embed))
                 if args.command == "gizmo" and args.mode:
                     fields.append(args.value)
                 if args.command == "brush" and args.value is not None:

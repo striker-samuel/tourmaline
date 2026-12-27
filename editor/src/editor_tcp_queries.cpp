@@ -1094,14 +1094,15 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     }
     if (a.verb == Verb::Ground) {
         glm::vec3 point;
-        float height;
-        if (const auto error = TerrainContact(a.node, a.groundBase, point, height))
+        float height, span;
+        if (const auto error = TerrainContact(a.node, a.groundBase, point, height, &span))
             return {error};
         const auto& field = m_world->terrainSource.hfield;
         result.data = tcp::GroundInfo{a.node,
                                       a.groundBase,
                                       xyz(point),
                                       height,
+                                      span,
                                       xyz(smvk::terrain::SampleNormal(field, point.x, point.z))};
         return result;
     }

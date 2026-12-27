@@ -447,7 +447,7 @@ stays the same.
 | `translate S N X Y Z`, `rotate S N X Y Z`, `scale S N X Y Z` | Set an absolute local triple through the inspector's undoable command stack. Leave selection unchanged. |
 | `offset S DX DY DZ` | Translate the selection by a world-space vector in metres. |
 | `ground S N origin\|base` | Measure one node's vertical gap to the current heightfield without selecting or moving it. |
-| `snap S origin\|base [OFFSET]` | Place each selected root at the terrain height plus a signed offset in metres. Defaults to zero. |
+| `snap S origin\|base [OFFSET [EMBED]]` | Lower each anchor by a percentage of its subtree's height and apply a signed offset in metres. Both default to zero. |
 | `spin S X Y Z DEGREES` | Rotate the selection around the current gizmo pivot and a nonzero world axis. |
 | `resize S FACTOR` | Scale uniformly around the current gizmo pivot by a factor from 0.05 to 50. |
 | `undo S STACK`, `redo S STACK` | Target `tour` for transforms and sculpt, `scatter` for placement, or `channels` for masks. Omit the stack for normal focus routing. |
@@ -624,7 +624,9 @@ In Mesh selection mode, open **Q → Snap to terrain**. Use **Snap origins**
 for trees with pivots at their roots. **Snap bases** uses the bottom
 center of each subtree's world bounding box. A locator with no mesh
 descendants uses its origin. Set **Offset (m)** to a negative value to
-embed a rock or a positive value to raise a prop.
+lower a rock or a positive value to raise a prop. **Embed (%)** adapts
+to different sizes in a selection. At 25%, a 2 m stone sinks 50 cm and
+a 40 cm stone sinks 10 cm before the offset is applied.
 
 For example, check a rock, embed its base by 12.5 cm, then verify the gap.
 These commands use authenticated TCP and the current scene generation.
@@ -640,15 +642,26 @@ python tools/editor_tcp.py 49321 undo 3 tour
 
 `point` is the world anchor before any further move. `height` and
 `normal` describe the terrain at that XZ. A positive `gap` means the anchor
-is above ground. This samples one point on the live heightfield. It
+is above ground. `span` is the vertical extent of the subtree's world
+bounds in metres, including its current rotation and scale. The target
+gap is `OFFSET - span * EMBED / 100`. A locator with zero span only
+uses the offset. This samples one point on the live heightfield. It
 ignores other props, water and GPU-only displacement. On a slope, check
 the edges of wide objects separately.
+
+For the Highlands ridge rocks, the placement rule buries the origin
+by 39% of each upright rock's height. Repeat that placement after
+moving the selection with `python tools/editor_tcp.py 49321 snap 3 origin --embed 39`.
+The corresponding wire request is `v2 snap 3 origin 0 39`. The client
+uses explicit or default values on every request, independently of
+the current Q menu controls.
 
 `snap` preserves orientation, scale and horizontal position. Each
 selected parent carries its children once. The entire edit shares one
 undo step. Repeating a settled placement leaves history unchanged.
-The offset range is -4096 to 4096 metres. A scene root, an invalid
-transform or an anchor outside the terrain rejects the entire edit.
+The offset range is -4096 to 4096 metres. Embed accepts 0 to 100 percent.
+A scene root, an invalid transform or an anchor outside the terrain
+rejects the entire edit.
 Use `--check-ground A B` in the replay with two independent props over
 terrain to check both anchors, signed offsets, repeat, undo and redo.
 

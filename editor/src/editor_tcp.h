@@ -350,7 +350,7 @@ struct GroundInfo {
     uint32_t node;
     bool base;
     Triple point;
-    float height;
+    float height, span;
     Triple normal;
 };
 struct GizmoInfo {

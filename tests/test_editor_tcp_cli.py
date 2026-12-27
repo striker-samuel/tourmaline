@@ -39,6 +39,8 @@ class EditorClientTests(unittest.TestCase):
             ("ground 3 58 base", "v2 ground 3 58 base"),
             ("snap 3 origin", "v2 snap 3 origin"),
             ("snap 3 base -.125", "v2 snap 3 base -0.125"),
+            ("snap 3 origin --embed 39", "v2 snap 3 origin 0.0 39.0"),
+            ("snap 3 base .2 --embed 12.5", "v2 snap 3 base 0.2 12.5"),
             ("tool 3 sculpt", "v2 tool 3 sculpt"),
             ("brush 3", "v2 brush 3"),
             ("brush 3 strength .12", "v2 brush 3 strength 0.12"),
@@ -170,6 +172,14 @@ class EditorClientTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.invoke(command, wire)
+
+    def test_invalid_snap(self):
+        for args in ("0 --embed 101", "--embed nan", "-4097", "inf", "0 --embed -1"):
+            with self.subTest(args=args), patch.object(editor_tcp, "Client") as start, \
+                    patch.object(sys, "argv", ["editor_tcp.py", "1234", "snap", "3", "base", *args.split()]), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                editor_tcp.main()
+            start.assert_not_called()
 
     def test_invalid_graph_move(self):
         for args in ("0 2 0 1", "3 0 0 1", "3 2 -inf 0", "1 2 0 1000001",

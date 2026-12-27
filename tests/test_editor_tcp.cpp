@@ -215,6 +215,9 @@ void protocol() {
     const auto snap = action("v2 snap 1 base -0.125").action;
     assert(snap && snap->verb == Verb::Snap && snap->groundBase && snap->points[0] == -.125f);
     assert(action("v2 snap 1 origin").action->points[0] == 0.f);
+    const auto embedded = action("v2 snap 1 origin -0.5 39").action;
+    assert(embedded && embedded->points[0] == -.5f && embedded->points[1] == 39);
+    assert(action("v2 snap 1 base 0 100").action->points[1] == 100);
     for (const auto invalid : {"v2 ground 1 base",
                                "v2 ground 1 4",
                                "v2 ground 1 4 base 1",
@@ -223,7 +226,10 @@ void protocol() {
                                "v2 snap 1 bad",
                                "v2 snap 1 origin nan",
                                "v2 snap 1 base -4097",
-                               "v2 snap 1 base 0 0"})
+                               "v2 snap 1 base 0 101",
+                               "v2 snap 1 base 0 -1",
+                               "v2 snap 1 origin 0 inf",
+                               "v2 snap 1 base 0 0 0"})
         assert(!action(invalid).action);
     assert(action("v2 offset 1 -2 0 1").action->verb == Verb::Offset);
     assert(action("v2 spin 1 0 2 0 45").action->verb == Verb::Spin);
@@ -682,11 +688,11 @@ void queries() {
     screen.rect = std::array{0.f, .25f, 1.f, .75f};
     assert(format(r).ends_with(" source=mesh clip=partial rect=0,0.25,1,0.75\n") &&
            format(r).size() <= maxReply);
-    r.data = GroundInfo{42, true, {1, 2, 3}, 2.5f, {0, 1, 0}};
-    assert(
-        format(r).ends_with(" node=42 anchor=base point=1,2,3 height=2.5 gap=-0.5 normal=0,1,0\n"));
-    r.data =
-        GroundInfo{UINT32_MAX - 1, false, {1.e25f, -1.e25f, -1.e30f}, 1.e26f, {-.7f, .5f, -.5f}};
+    r.data = GroundInfo{42, true, {1, 2, 3}, 2.5f, 8, {0, 1, 0}};
+    assert(format(r).ends_with(
+        " node=42 anchor=base point=1,2,3 height=2.5 gap=-0.5 span=8 normal=0,1,0\n"));
+    r.data = GroundInfo{
+        UINT32_MAX - 1, false, {1.e25f, -1.e25f, -1.e30f}, 1.e26f, 3.e26f, {-.7f, .5f, -.5f}};
     assert(format(r).size() <= maxReply);
     r.data = BoundsInfo{4, false, {-1, -2, -3}, {2, 3, 4}};
     assert(format(r).ends_with(" scope=4 min=-1,-2,-3 max=2,3,4\n"));

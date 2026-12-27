@@ -386,10 +386,22 @@ void EditorApp::DrawSelectionRadial() {
                          ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Use a negative offset to embed rocks or roots.");
+        ImGui::SetNextItemWidth(92.f);
+        ImGui::DragFloat("Embed (%)",
+                         &m_terrainEmbedPercent,
+                         .25f,
+                         0.f,
+                         100.f,
+                         "%.2f",
+                         ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Lower each anchor by this percentage of its subtree's world height, "
+                              "then add the offset.");
         ImGui::BeginDisabled(m_selection.empty() || m_gizmoDragging || m_transposeDrag);
         for (bool base : {false, true}) {
             if (ImGui::Selectable(base ? "Snap bases" : "Snap origins")) {
-                if (const auto error = SnapToTerrain(base, m_terrainClearance)) {
+                if (const auto error =
+                        SnapToTerrain(base, m_terrainClearance, m_terrainEmbedPercent)) {
                     const std::string_view reason(error);
                     if (reason == "outside_map")
                         Log("Nothing moved. A selected anchor is outside the terrain.");

@@ -1343,15 +1343,21 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
             return [expect(f"matrix {scene} {n}") for n in (a, b)]
 
         before = matrix_pair()
-        for mode, clearance in (("origin", .625), ("base", -.125)):
+        for mode, clearance, embed in (("origin", .625, 0), ("base", -.125, 0),
+                                       ("origin", .625, 39), ("base", -.125, 12.5)):
+            targets = {}
             for n in (a, b):
                 row = expect(f"ground {scene} {n} {mode}", node=n, anchor=mode)
                 x, y, z = map(float, row["point"].split(","))
                 sample = expect(f"terrain {scene} {x} {z}")
                 assert row["height"] == sample["height"] and row["normal"] == sample["normal"]
                 assert abs(y - float(row["height"]) - float(row["gap"])) < .001
+                bounds = expect(f"bounds {scene} {n}")
+                span = float(bounds["max"].split(",")[1]) - float(bounds["min"].split(",")[1])
+                assert abs(float(row["span"]) - span) < .001
+                targets[n] = clearance - span * embed / 100
             expect("state", tour_undo=cursor, selected_nodes=2, primary=b)
-            request = f"snap {scene} {mode} {clearance}"
+            request = f"snap {scene} {mode} {clearance}" + (f" {embed}" if embed else "")
             expect(request, tour_undo=cursor+1, selected_nodes=2, primary=b)
             after = matrix_pair()
             for n, start, end in zip((a, b), before, after):
@@ -1360,7 +1366,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args):
                 new = list(map(float, end["o"].split(",")))
                 assert max(abs(new[i] - old[i]) for i in (0, 2)) < .001
                 contact = expect(f"ground {scene} {n} {mode}")
-                assert abs(float(contact["gap"]) - clearance) < .001, contact
+                assert abs(float(contact["gap"]) - targets[n]) < .001, contact
                 print("Ground", mode, n, end["o"], contact["point"], contact["height"], flush=True)
             expect(request, tour_undo=cursor+1)
             assert matrix_pair() == after
