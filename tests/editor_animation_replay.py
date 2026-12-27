@@ -165,6 +165,24 @@ def exercise(client, content, knight=None, capture=None):
     send("machine tick", active="idle", guid="none")
     send("machine stop", active="-")
     send("machine", states=2, params=2, transitions=2)
+    send("machine connect idle run stop", transitions=3)
+    send("machine connect idle idle stop", transitions=4)
+    for i, rule in enumerate(("idle -> run  /  start", "run -> idle  /  stop",
+                              "idle -> run  /  stop", "idle -> idle  /  stop")):
+        name = f"{i+1}  {rule} fired".replace(" ", "%20")
+        send(f"machine transition {i}", transition=i, label=name, truncated=0)
+    send("machine transition 4", error="invalid_transition")
+    send("machine priority 3 4", error="invalid_transition")
+    send("machine priority 3 2", transition=2)
+    for action, winner in ((None, "idle"), ("undo", "run"), ("redo", "idle")):
+        if action:
+            send("machine " + action)
+        send("machine reset", active="idle")
+        send("machine set stop 1")
+        send("machine tick", active=winner)
+    send("machine undo", transitions=4)
+    send("machine undo", transitions=3)
+    send("machine undo", transitions=2)
     send("machine state airborne", states=3)
     send("machine state airborne", error="invalid_state")
     send("machine move airborne 300 180")

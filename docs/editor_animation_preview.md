@@ -36,8 +36,11 @@ can save tag edits. These file changes have no scene undo history.
    fresh path in the project for Save As.
 2. Add a state named `run` and a float parameter named `speed`. Connect the
    output on `idle` to the input on `run`. Select the link and choose the
-   condition `speed > 0.1`. Transition order determines priority. Escape
-   cancels a pending connection. A node drag is one undo step.
+   condition `speed > 0.1`. Arrows show direction. Hover a wire to see its
+   condition, or pick a rule from **Transitions by priority**. The first
+   matching rule wins, including wildcard rules. Use **Priority up** or
+   **Priority down** to reorder. Escape cancels a pending connection.
+   A node drag or priority change is one undo step.
 3. Select `run`. Single-click a registered animation in the library and
    choose **Bind selected clip...**. Filter takes by name and select a row.
    The picker numbers rows from 1. Hover for track and cue counts.

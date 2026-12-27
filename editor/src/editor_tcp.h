@@ -213,6 +213,8 @@ enum class AnimationOp {
     AddParam,
     Connect,
     MoveState,
+    Transition,
+    Priority,
     Undo,
     Redo
 };
@@ -249,6 +251,7 @@ struct Action {
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     AnimationOp animation = AnimationOp::Inspect;
+    uint32_t priority{};
     std::array<char, 33> motionGuid{};
     std::array<char, 65> destination{}, parameter{};
     std::array<char, 3> comparison{};
@@ -551,6 +554,11 @@ struct AnimationInfo {
     bool playing{}, loop{}, dirty{}, pose{}, follow{};
     double seconds{}, rate{};
 };
+struct TransitionInfo {
+    size_t index{};
+    std::array<char, 192> label{};
+    bool truncated{};
+};
 struct TakeInfo {
     std::array<char, 128> name{};
     size_t index{}, count{}, tracks{}, cues{};
@@ -630,6 +638,7 @@ struct Result {
                  PacingInfo,
                  PixelInfo,
                  AnimationInfo,
+                 TransitionInfo,
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,

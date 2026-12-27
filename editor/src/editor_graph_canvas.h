@@ -7,6 +7,7 @@
 // ecotopes, animation, transitions, or any domain-specific semantics.
 #include <Engine/Graph/graph.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <imgui.h>
@@ -30,9 +31,72 @@ struct CanvasEvent {
     uint32_t moveNode = UINT32_MAX;
     CanvasPosition destination;
     bool beginMove = false;
+    int hoveredLink = -1;
     bool connect = false;
     uint32_t from = UINT32_MAX, to = UINT32_MAX;
     std::string output, input;
+};
+
+// Render and hit-test the same polyline. A click near the middle of a
+// long segment must work even when its endpoints are far apart.
+struct Wire {
+    static constexpr int stepsPerBend = 12;
+    std::array<ImVec2, 2 * (stepsPerBend + 1)> points;
+    int count = 0;
+
+    void curve(ImVec2 a, ImVec2 c1, ImVec2 c2, ImVec2 b, int steps) {
+        for (int step = 0; step <= steps; ++step) {
+            const float t = float(step) / steps, u = 1 - t;
+            points[count++] = {
+                u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
+                u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y};
+        }
+    }
+
+    static bool forward(ImVec2 a, ImVec2 b, float scale) {
+        return b.x > a.x + 12 * scale;
+    }
+
+    Wire(ImVec2 a, ImVec2 b, int lane, float scale) {
+        if (forward(a, b, scale)) {
+            const float dx = std::min(b.x - a.x, std::max(38.f * scale, (b.x - a.x) * .46f));
+            // Each additional link between the same endpoints gets a distinct arc.
+            const float dy = -36.f * lane * scale;
+            curve(a, {a.x + dx, a.y + dy}, {b.x - dx, b.y + dy}, b, stepsPerBend * 2);
+        } else {
+            // Route return paths and self-links outside the node bodies.
+            const float y = std::max(a.y, b.y) + (72.f + 27.f * lane) * scale;
+            const float dx = 42.f * scale;
+            curve(a, {a.x + dx, a.y}, {a.x + dx, y}, {a.x, y}, stepsPerBend);
+            curve({b.x, y}, {b.x - dx, y}, {b.x - dx, b.y}, b, stepsPerBend);
+        }
+    }
+
+    float distanceSquared(ImVec2 mouse) const {
+        float closest = FLT_MAX;
+        for (int i = 1; i < count; ++i) {
+            const auto a = points[i - 1], b = points[i];
+            const float dx = b.x - a.x, dy = b.y - a.y, x = mouse.x - a.x, y = mouse.y - a.y;
+            const float t =
+                std::clamp((x * dx + y * dy) / std::max(.0001f, dx * dx + dy * dy), 0.f, 1.f);
+            const float ex = x - t * dx, ey = y - t * dy;
+            closest = std::min(closest, ex * ex + ey * ey);
+        }
+        return closest;
+    }
+
+    void draw(ImDrawList& list, ImU32 color, bool selected, float scale) const {
+        list.AddPolyline(points.data(), count, color, ImDrawFlags_None, selected ? 3.3f : 2.f);
+        const auto a = points[(count - 1) / 2 - 1], b = points[count / 2 + 1];
+        const ImVec2 center{(a.x + b.x) * .5f, (a.y + b.y) * .5f};
+        const float k =
+            std::clamp(7.f * scale, 4.f, 10.f) / std::max(.01f, std::hypot(b.x - a.x, b.y - a.y));
+        const float dx = k * (b.x - a.x), dy = k * (b.y - a.y);
+        list.AddTriangleFilled({center.x + dx, center.y + dy},
+                               {center.x - dx - .72f * dy, center.y - dy + .72f * dx},
+                               {center.x - dx + .72f * dy, center.y - dy - .72f * dx},
+                               color);
+    }
 };
 
 inline CanvasEvent DrawCanvas(const tour::Document& doc,
@@ -99,34 +163,25 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
         return ImVec2(pos.x + (direction == tour::PortDirection::Output ? nodeW * scale : 0),
                       pos.y + (43.0f + 20.0f * row) * scale);
     };
-    // Wires behind nodes. Curve-distance picking is approximate but keeps
-    // the UI independent of ImGui internals.
+    std::map<std::pair<uint32_t, uint32_t>, int> lanes;
+    std::map<float, int> returnLanes;
+    float closest = 9.f * 9.f;
     for (const auto& [linkId, link] : doc.links) {
         const ImVec2 a = pin(link.from, link.output, tour::PortDirection::Output);
         const ImVec2 b = pin(link.to, link.input, tour::PortDirection::Input);
-        const float dx = std::max(38.0f, std::abs(b.x - a.x) * .46f);
-        const ImVec2 c1(a.x + dx, a.y), c2(b.x - dx, b.y);
+        const int lane = Wire::forward(a, b, scale) ? lanes[{link.from, link.to}]++
+                                                    : returnLanes[std::max(a.y, b.y)]++;
+        const Wire wire(a, b, lane, scale);
         const bool selected = state.selectedLink == int(linkId);
-        draw->AddBezierCubic(a,
-                             c1,
-                             c2,
-                             b,
-                             selected ? IM_COL32(255, 205, 92, 255) : IM_COL32(120, 193, 240, 255),
-                             selected ? 3.3f : 2.0f);
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            float distance2 = 9.0f * 9.0f;
-            for (int step = 0; step <= 24; ++step) {
-                const float t = float(step) / 24, u = 1.0f - t;
-                const float x =
-                    u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x;
-                const float y =
-                    u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y;
-                const float d = (mouse.x - x) * (mouse.x - x) + (mouse.y - y) * (mouse.y - y);
-                if (d < distance2) {
-                    distance2 = d;
-                    state.selectedLink = int(linkId);
-                    state.selectedNode = -1;
-                }
+        wire.draw(*draw,
+                  selected ? IM_COL32(255, 205, 92, 255) : IM_COL32(120, 193, 240, 255),
+                  selected,
+                  scale);
+        if (hovered) {
+            const float d = wire.distanceSquared(mouse);
+            if (d < closest) {
+                closest = d;
+                event.hoveredLink = int(linkId);
             }
         }
     }
@@ -227,6 +282,13 @@ inline CanvasEvent DrawCanvas(const tour::Document& doc,
                                  place.y + ImGui::GetIO().MouseDelta.y / scale};
         }
         ImGui::PopID();
+    }
+    // Give node bodies and plugs priority, including during connection drags.
+    if (ImGui::IsAnyItemHovered() || state.pendingFrom >= 0 || event.connect)
+        event.hoveredLink = -1;
+    if (event.hoveredLink >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        state.selectedLink = event.hoveredLink;
+        state.selectedNode = -1;
     }
     draw->PopClipRect();
     ImGui::EndChild();

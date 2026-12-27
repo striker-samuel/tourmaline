@@ -188,6 +188,11 @@ bool animationAction(const auto& args, size_t n, Action& a) {
             return op(Op::Undo);
         if (sub == "redo")
             return op(Op::Redo);
+    } else if (sub == "transition" && n == 4) {
+        return row(args[3]) && op(Op::Transition);
+    } else if (sub == "priority" && n == 5) {
+        return row(args[3]) && number(args[4], a.priority) && a.priority < UINT32_MAX &&
+               op(Op::Priority);
     } else if (sub == "take" && n == 5 && projectGuid(args[3]) && row(args[4])) {
         std::copy(args[3].begin(), args[3].end(), a.motionGuid.begin());
         return op(Op::Take);
@@ -1237,6 +1242,12 @@ std::string format(const Result& r) {
                " auto_exposure=" + std::to_string(v->autoExposure) +
                " ao=" + std::to_string(v->ao) + " aa=" + std::to_string(v->aa) +
                " tonemap=" + std::to_string(v->tonemap) + " ev=" + decimal(v->exposureEv) + "\n";
+    }
+    if (auto* t = std::get_if<TransitionInfo>(&r.data)) {
+        bool cut = t->truncated;
+        auto label = field(t->label.data(), 160, cut);
+        return prefix + " transition=" + std::to_string(t->index) + " label=" + label +
+               " truncated=" + std::to_string(cut) + "\n";
     }
     if (auto* t = std::get_if<TakeInfo>(&r.data)) {
         bool cut = t->truncated;

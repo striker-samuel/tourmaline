@@ -41,6 +41,9 @@ class StateMachineGraphEditor {
                  std::string_view compare = {},
                  double threshold = 0);
     bool Move(std::string_view name, graphui::CanvasPosition dst, bool begin = true);
+    bool SelectTransition(size_t index);
+    bool SetPriority(size_t index, size_t destination);
+    std::string TransitionLabel(size_t index) const;
     bool HasDocument() const {
         return m_hasDoc;
     }

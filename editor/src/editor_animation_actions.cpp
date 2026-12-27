@@ -138,6 +138,20 @@ tcp::Result EditorApp::TcpAnimation(const tcp::Action& a) {
             if (!graph.SetInput(a.term.data(), a.animationValue))
                 return {"invalid_input"};
             break;
+        case Op::Transition:
+        case Op::Priority: {
+            const bool move = a.animation == Op::Priority;
+            const size_t index = size_t(a.cursor);
+            if (!(move ? graph.SetPriority(index, a.priority) : graph.SelectTransition(index)))
+                return {"invalid_transition"};
+            auto& data = result.data.emplace<tcp::TransitionInfo>();
+            data.index = move ? a.priority : index;
+            const auto label = graph.TransitionLabel(data.index);
+            data.truncated = label.size() >= data.label.size();
+            std::copy_n(
+                label.data(), std::min(label.size(), data.label.size() - 1), data.label.begin());
+            return result;
+        }
         case Op::Take: {
             std::vector<StateMachineGraphEditor::Take> takes;
             std::string error;

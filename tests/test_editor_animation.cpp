@@ -59,6 +59,28 @@ void graphCanvas() {
     require(start.beginMove && start.moveNode == 1 && drag.moveNode == 1 && !drag.beginMove,
             "one drag");
     frame(110, 70, false);
+
+    // All four transitions share at least one endpoint. A reverse wire on
+    // top of the forward one used to take every click between the states.
+    topology = tour::StateMachineTopology(doc);
+    canvas = {};
+    topology.links[1] = {1, 1, 2, "out", "in"};
+    topology.links[2] = {2, 2, 1, "out", "in"};
+    topology.links[3] = {3, 1, 2, "out", "in"};
+    topology.links[4] = {4, 1, 1, "out", "in"};
+    const auto pick = [&](float x, float y, int id) {
+        x += canvas.panX;
+        y += canvas.panY;
+        canvas.selectedLink = -1;
+        frame(x, y, false);
+        frame(x, y, true);
+        frame(x, y, false);
+        return canvas.selectedLink == id;
+    };
+    require(pick(216, 43, 1), "forward link under reverse or parallel wire");
+    require(pick(216, 115, 2), "reverse transition");
+    require(pick(216, 16, 3), "second transition to same state");
+    require(pick(89, 142, 4), "self transition below node");
 }
 
 void cueTrack() {
@@ -222,6 +244,24 @@ void graphDocument() {
     require(tick("halt", 1, "idle") && tick("speed", .5, "run"), "trigger consumed once");
     graph.Undo();
     require(!graph.Player(), "undo stops preview");
+    require(graph.Connect("idle", "idle", "speed", ">", .1) && graph.Connect("*", "idle", "halt"),
+            "multiple transitions per origin");
+    const auto first = graph.TransitionLabel(0);
+    require(!graph.SelectTransition(3) && !graph.SetPriority(3, 0) && !graph.SetPriority(0, 3) &&
+                graph.SelectTransition(2),
+            "priority range");
+    require(graph.SetPriority(0, 2) && graph.TransitionLabel(2).ends_with("speed > 0.1") &&
+                graph.TransitionLabel(1).ends_with("halt fired"),
+            "stable priority move");
+    require(graph.Preview(registry, true, false) && tick("speed", 1, "idle"),
+            "self transition first");
+    require(graph.SetPriority(2, 2) && graph.Player(), "no-op keeps preview");
+    graph.Undo();
+    require(graph.TransitionLabel(0) == first && graph.Preview(registry, true, false) &&
+                tick("speed", 1, "run"),
+            "undo priority as one action");
+    graph.Redo();
+    require(graph.SetPriority(2, 0) && graph.TransitionLabel(0) == first, "restore first priority");
 }
 } // namespace
 

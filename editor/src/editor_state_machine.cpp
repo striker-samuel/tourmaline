@@ -5,6 +5,7 @@
 #include "editor_asset_inspect.h"
 #include <Engine/Asset/state_machine_writer.h>
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -478,7 +479,64 @@ void StateMachineGraphEditor::DrawParams() {
         AddParameter(m_newParam.data(), kParamKinds[m_newParamKind]);
 }
 
+bool StateMachineGraphEditor::SelectTransition(size_t index) {
+    if (!m_hasDoc || index >= m_doc.transitions.size())
+        return false;
+    m_canvas.selectedNode = m_canvas.pendingFrom = -1;
+    m_canvas.selectedLink = int(index + 1);
+    return true;
+}
+
+bool StateMachineGraphEditor::SetPriority(size_t index, size_t destination) {
+    auto& order = m_doc.transitions;
+    if (!m_hasDoc || index >= order.size() || destination >= order.size())
+        return false;
+    if (index != destination) {
+        PushUndo();
+        auto a = order.begin() + index;
+        auto b = order.begin() + destination;
+        if (index < destination)
+            std::rotate(a, a + 1, b + 1);
+        else
+            std::rotate(b, a, a + 1);
+    }
+    return SelectTransition(destination);
+}
+
+std::string StateMachineGraphEditor::TransitionLabel(size_t index) const {
+    if (index >= m_doc.transitions.size())
+        return {};
+    const auto& t = m_doc.transitions[index];
+    const auto& p = m_doc.parameters[t.parameter];
+    const auto from = t.from == UINT32_MAX ? "*" : m_doc.states[t.from].c_str();
+    auto label =
+        std::to_string(index + 1) + "  " + from + " -> " + m_doc.states[t.to] + "  /  " + p.name;
+    if (t.compare == StateCompare::Fired)
+        return label + " fired";
+    char threshold[48];
+    auto end = std::to_chars(threshold, threshold + sizeof(threshold), t.threshold).ptr;
+    return label + " " + kCompares[int(t.compare)] + " " + std::string(threshold, end);
+}
+
 void StateMachineGraphEditor::DrawSelection() {
+    if (!m_doc.transitions.empty()) {
+        const auto label =
+            m_canvas.selectedLink > 0
+                ? TransitionLabel(size_t(m_canvas.selectedLink - 1))
+                : "Transitions by priority (" + std::to_string(m_doc.transitions.size()) + ")";
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##transitions", label.c_str())) {
+            for (size_t i = 0; i < m_doc.transitions.size(); ++i) {
+                const bool active = m_canvas.selectedLink == int(i + 1);
+                if (ImGui::Selectable(TransitionLabel(i).c_str(), active))
+                    SelectTransition(i);
+                if (active)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+
     const int selected = m_canvas.selectedNode;
     if (selected > 0 && selected <= int(m_doc.states.size())) {
         const uint32_t index = uint32_t(selected - 1);
@@ -578,17 +636,15 @@ void StateMachineGraphEditor::DrawSelection() {
                 }
             }
         }
-        if (ImGui::Button("Priority up") && idx > 0) {
-            PushUndo();
-            std::swap(m_doc.transitions[idx], m_doc.transitions[idx - 1]);
-            m_canvas.selectedLink = int(idx);
-        }
+        ImGui::BeginDisabled(idx == 0);
+        if (ImGui::Button("Priority up"))
+            SetPriority(idx, idx - 1);
+        ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Priority down") && idx + 1 < m_doc.transitions.size()) {
-            PushUndo();
-            std::swap(m_doc.transitions[idx], m_doc.transitions[idx + 1]);
-            m_canvas.selectedLink = int(idx + 2);
-        }
+        ImGui::BeginDisabled(idx + 1 == m_doc.transitions.size());
+        if (ImGui::Button("Priority down"))
+            SetPriority(idx, idx + 1);
+        ImGui::EndDisabled();
         if (ImGui::Button("Delete transition")) {
             PushUndo();
             m_doc.transitions.erase(m_doc.transitions.begin() + idx);
@@ -674,6 +730,8 @@ void StateMachineGraphEditor::DrawBody(smvk::cache::AssetDatabase* registry,
             return "*";
         return id && id <= m_doc.states.size() ? std::string_view(m_doc.states[id - 1]) : "";
     };
+    if (event.hoveredLink > 0)
+        ImGui::SetTooltip("%s", TransitionLabel(size_t(event.hoveredLink - 1)).c_str());
     if (event.moveNode != UINT32_MAX)
         Move(nodeName(event.moveNode), event.destination, event.beginMove);
     if (event.connect)
