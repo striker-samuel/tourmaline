@@ -204,6 +204,13 @@ void protocol() {
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 ecotope 1 0").action->verb == Verb::Ecotope);
     assert(action("v2 ecotope 1 15").action->cursor == 15);
+    assert(action("v2 children 1 0 0").action->verb == Verb::Children);
+    assert(action("v2 children 1 32 19").action->node == 32);
+    assert(action("v2 children 1 32 19").action->cursor == 19);
+    assert(!action("v2 children 1 0").action);
+    assert(!action("v2 children 1 0 -1").action);
+    assert(!action("v2 children 1 0 4294967295").action);
+    assert(!action("v2 children 1 4294967295 0").action);
     assert(action("v2 selection 1 0").action->verb == Verb::Selection);
     assert(action("v2 selection 1 12").action->cursor == 12);
     assert(!action("v2 selection 1").action);
@@ -568,6 +575,12 @@ void queries() {
     assert(format(r).size() <= maxReply);
     box.order.reset();
     assert(format(r).find(" primary=4294967294 total=") != std::string::npos);
+    box.parent = UINT32_MAX - 1;
+    assert(format(r).find(" parent=4294967294 count=12 next=") != std::string::npos);
+    assert(format(r).size() <= maxReply);
+    box.parent = 0;
+    box.count = box.next = 0;
+    assert(format(r).ends_with(" parent=0 count=0 next=0 nodes=none\n"));
     auto& region = r.data.emplace<RegionInfo>();
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});

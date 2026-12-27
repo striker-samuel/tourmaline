@@ -76,7 +76,8 @@ enum class Verb {
     View,
     Group,
     Parent,
-    Unparent
+    Unparent,
+    Children
 };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale };
 enum class PreviewSetting { Current, Quality, MatCap, Overlay };
@@ -280,10 +281,11 @@ struct RegionInfo {
     View view;
     std::array<Hit, 9> samples{};
 };
-// Both the projected candidates and the real selection use bounded ID
-// pages. Only a viewport query has a view. Only selection page 0 carries
-// an ordered summary of the entire selection.
+// Projected candidates, selection and child lists use bounded ID pages.
+// A child cursor follows the last sibling returned, independent of filters.
+// Only selection page 0 carries a summary of the entire selection.
 struct NodePage {
+    std::optional<uint32_t> parent;
     std::optional<View> view;
     std::optional<uint64_t> order;
     uint32_t total{}, next{};

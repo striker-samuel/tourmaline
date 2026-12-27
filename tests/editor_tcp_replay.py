@@ -1048,11 +1048,16 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         before = matrices()
         group = expect(f"group {scene}", tour_undo=cursor+1, selected_nodes=1)["primary"]
         expect(f"node {scene} {group}", parent=p, selected=1)
+        expect(f"children {scene} {group} 0", parent=group, count=2, next=0, nodes=f"{a},{b}")
+        expect(f"children {scene} {group} {a}", count=1, next=0, nodes=b)
+        expect(f"children {scene} {group} {b}", count=0, next=0, nodes="none")
+        assert client.request(f"v2 children {scene} {p} {a}") == "v2 error invalid_cursor"
         for node in (a, b):
             expect(f"node {scene} {node}", parent=group)
         assert matrices() == before
         outer = expect(f"group {scene}", tour_undo=cursor+2, selected_nodes=1)["primary"]
         expect(f"node {scene} {group}", parent=outer)
+        expect(f"children {scene} {outer} 0", parent=outer, count=1, next=0, nodes=group)
         expect(f"node {scene} {outer}", parent=p)
         assert matrices() == before
         expect(f"undo {scene} tour", selected_nodes=1, primary=group, tour_undo=cursor+1)
@@ -1091,6 +1096,36 @@ def verify(client, token, counts, contacts, mouse_boxes, args):
         expect(f"clear {scene}")
         print("Hierarchy group, undo, redo, cycle guard, parent, unparent and matrices OK",
               a, b, p, group, flush=True)
+
+    if args.check_hierarchy_batch:
+        first, step, count = args.check_hierarchy_batch
+        if not step or not 2 <= count <= 512:
+            raise ValueError("use a nonzero step and 2 to 512 siblings")
+        ids = [str(first + step*i) for i in range(count)]
+        expect(f"tool {scene} select")
+        initial = expect(f"clear {scene}")
+        cursor = int(initial["tour_undo"])
+        parent = expect(f"node {scene} {first}")["parent"]
+        original = expect(f"children {scene} {parent} 0")
+        for i, n in enumerate(ids):
+            op = "select" if not i else "toggle"
+            expect(f"{op} {scene} {n}", selected_nodes=i+1, primary=n, tour_undo=cursor)
+        check_selection(ids, ids[-1])
+        group = expect(f"group {scene}", tour_undo=cursor+1, selected_nodes=1)["primary"]
+        expect(f"node {scene} {group}", parent=parent)
+        for offset in range(0, count, 12):
+            prior = ids[offset-1] if offset else "0"
+            chunk = ids[offset:offset+12]
+            expect(f"children {scene} {group} {prior}", parent=group, count=len(chunk),
+                   next=chunk[-1] if offset+12 < count else 0, nodes=",".join(chunk))
+        expect(f"undo {scene} tour", selected_nodes=count, primary=ids[-1], tour_undo=cursor)
+        check_selection(ids, ids[-1])
+        assert expect(f"children {scene} {parent} 0") == original
+        for n in (ids[0], ids[count//2], ids[-1]):
+            expect(f"node {scene} {n}", parent=parent)
+        expect(f"clear {scene}")
+        print("Hierarchy batch, ordered child pages and selection undo OK",
+              count, first, step, parent, flush=True)
 
     if args.check_overview:
         expect(f"tool {scene} select")
@@ -1211,6 +1246,9 @@ if __name__ == "__main__":
     parser.add_argument("--check-ray-cache", action="store_true",
                         help="require stable RT revisions through six Lit/MatCap cycles "
                              "(static scene with live ray tracing in Lit)")
+    parser.add_argument("--check-hierarchy-batch", type=int, nargs=3,
+                        metavar=("FIRST", "STEP", "COUNT"),
+                        help="move up to 512 sibling IDs in an arithmetic progression")
     parser.add_argument("--check-hierarchy", type=int, nargs=2, metavar=("A", "B"),
                         help="group, move and restore two non-root siblings in the main scene region")
     parser.add_argument("--check-overview", action="store_true",

@@ -84,6 +84,8 @@ class EditorClientTests(unittest.TestCase):
             ("gizmo 3 space local", "v2 gizmo 3 space local"),
             ("gizmo 3 pivot bounds", "v2 gizmo 3 pivot bounds"),
             ("gizmo 3 mode scale", "v2 gizmo 3 mode scale"),
+            ("children 3 55", "v2 children 3 55 0"),
+            ("children 3 55 --cursor 78", "v2 children 3 55 78"),
             ("group 3", "v2 group 3"),
             ("parent 3", "v2 parent 3"),
             ("unparent 3", "v2 unparent 3"),

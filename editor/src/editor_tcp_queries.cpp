@@ -522,6 +522,38 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     };
     if (a.verb == Verb::Selection)
         return nodePage(m_selection, std::nullopt);
+    if (a.verb == Verb::Children) {
+        const auto& scene = m_world->m_hierarchy;
+        auto& page = result.data.emplace<tcp::NodePage>();
+        page.parent = a.node;
+        if (m_disabledRefRoots.contains(a.node))
+            return a.cursor ? tcp::Result{"invalid_cursor"} : result;
+        int n = scene.hierarchy[a.node].firstChild;
+        if (a.cursor) {
+            const auto prior = uint32_t(a.cursor);
+            if (!tour::IsLiveSlot(scene, prior) || m_deletedNodes.contains(prior) ||
+                scene.hierarchy[prior].parent != int(a.node))
+                return {"invalid_cursor"};
+            n = scene.hierarchy[prior].nextSibling;
+        }
+        // Never rebuild outliner rows or scan from the start of a forest
+        // for every page. Hidden nodes remain addressable, deleted ones do not.
+        size_t remaining = scene.hierarchy.size();
+        while (n >= 0) {
+            if (!remaining-- || !tour::IsLiveSlot(scene, uint32_t(n)) ||
+                scene.hierarchy[n].parent != int(a.node))
+                return {"invalid_hierarchy"};
+            if (!m_deletedNodes.contains(uint32_t(n))) {
+                if (page.count == page.nodes.size()) {
+                    page.next = page.nodes.back();
+                    break;
+                }
+                page.nodes[page.count++] = uint32_t(n);
+            }
+            n = scene.hierarchy[n].nextSibling;
+        }
+        return result;
+    }
     if (a.verb == Verb::Node) {
         const auto& scene = m_world->m_hierarchy;
         auto& info = result.data.emplace<tcp::NodeInfo>();

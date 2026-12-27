@@ -354,6 +354,9 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
         a.verb = Verb::Ray;
+    } else if (cmd == "children" && n == 4 && node() && number(args[3], a.cursor) &&
+               a.cursor >= 0 && a.cursor < UINT32_MAX) {
+        a.verb = Verb::Children;
     } else if (cmd == "selection" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0 &&
                a.cursor <= UINT32_MAX) {
         a.verb = Verb::Selection;
@@ -703,15 +706,19 @@ std::string format(const Result& r) {
                "\n";
     if (auto* page = std::get_if<NodePage>(&r.data)) {
         auto line = prefix;
-        if (page->view) {
+        if (page->parent) {
+            line += " parent=" + std::to_string(*page->parent) +
+                    " count=" + std::to_string(page->count);
+        } else if (page->view) {
             line += " view=" + std::string(views[size_t(*page->view)]);
         } else {
             line += " primary=" + (r.primary == UINT32_MAX ? "none" : std::to_string(r.primary));
             if (page->order)
                 line += " order=" + std::to_string(*page->order);
         }
-        line += " total=" + std::to_string(page->total) + " next=" + std::to_string(page->next) +
-                " nodes=";
+        if (!page->parent)
+            line += " total=" + std::to_string(page->total);
+        line += " next=" + std::to_string(page->next) + " nodes=";
         if (!page->count)
             line += "none";
         for (size_t i = 0; i < std::min(page->count, page->nodes.size()); ++i) {

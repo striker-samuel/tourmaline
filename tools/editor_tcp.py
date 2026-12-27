@@ -187,7 +187,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("ping", "status", "state"):
         sub.add_parser(name)
-    nodes = ("select", "toggle", "range", "node", "transform", "matrix", "translate", "rotate", "scale")
+    nodes = ("select", "toggle", "range", "node", "children", "transform", "matrix", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "region": 4, "pixels": 4, "box": 4, "marquee": 4}
@@ -200,7 +200,7 @@ def main():
                              type=lambda value: value if value == "world" else int(value))
         elif name in nodes:
             cmd.add_argument("node", type=int)
-        if name in ("box", "selection"):
+        if name in ("box", "selection", "children"):
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
@@ -276,6 +276,8 @@ def main():
             cmd.add_argument("term", help="literal term or * for all")
             cmd.add_argument("--cursor", type=int, default=0, help="previous next value")
     args = parser.parse_args()
+    if args.command == "children" and not 0 <= args.cursor < 2**32 - 1:
+        parser.error("use zero or the last sibling ID from next")
     if args.command in ("box", "selection") and not 0 <= args.cursor < 2**32:
         parser.error("use an unsigned 32-bit node page cursor")
     if args.command == "screen" and args.mode is not None:
@@ -439,7 +441,7 @@ def main():
                         fields.append(str(args.overlay))
                 if args.command == "ecotope":
                     fields.append(str(args.index))
-                if args.command in ("box", "selection"):
+                if args.command in ("box", "selection", "children"):
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()

@@ -315,6 +315,8 @@ stays the same.
 | v2 command | Behavior |
 | --- | --- |
 | `selection S CURSOR` | Read up to 12 selected node IDs in selection order, the primary node, total count, next offset and an order checksum on page zero. |
+| `children S N CURSOR` | Read up to 12 immediate children in scene order. Use zero to start and pass back `next` until it is zero. |
+| `group S`, `parent S`, `unparent S` | Apply Ctrl+G, P or Shift+P to the current object selection. |
 | `node S N` | Read the Outliner name, parent, mesh presence, hierarchy visibility, selection and enclosing reference. |
 | `transform S N` | Read local translation, Euler angles in degrees and scale. |
 | `screen S [N]` | Project the selection or one node to a normalized viewport rectangle without changing selection. |
@@ -384,6 +386,24 @@ ordinary per-node transform records, including any pivot translation.
 Use `--check-group A B` in the replay with siblings or a parent and direct
 child to verify local poses through undo and redo.
 
+### Walk the hierarchy
+
+```text
+v2 children S 55 0
+v2 children S 55 78
+```
+
+For example, if the first page returns `parent=55 count=12 next=78`, use
+`78` as the second cursor. It is the last returned sibling ID. Following
+that node's link avoids rescanning hundreds of thousands of earlier
+siblings. The CLI accepts `children S 55 --cursor 78`. Read `nodes` as a
+comma-separated list or `none`. Only direct children are included.
+Collapsed branches, search text and visibility flags leave the results
+unchanged. Deleted nodes and the contents of disabled references are
+excluded. These pages reflect the current hierarchy. Restart at zero
+after an edit or `invalid_cursor`, which indicates that the cursor no
+longer identifies a live child of this parent.
+
 ### Group and reparent selected objects
 
 Use authenticated actions in Select object mode. The same editor handler
@@ -416,6 +436,10 @@ a rotated, nonuniformly scaled parent can preserve shear. Check the
 world-space result with `matrix`. Scene globals use float precision.
 The replay option `--check-hierarchy A B` checks all three gestures,
 undo, redo, cycle rejection and world matrices on two non-root siblings.
+Use `--check-hierarchy-batch FIRST STEP COUNT` on a disposable scene to
+exercise up to 512 siblings whose IDs follow an arithmetic progression.
+The replay checks every child page and the exact selection order on undo.
+
 A rejected operation returns `no_selection`, `not_selecting` or
 `invalid_hierarchy` without appending history. Treat a cycle, a region
 crossing, a singular destination or an empty move as invalid.
