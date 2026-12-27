@@ -1581,50 +1581,54 @@ void EditorApp::RecordMainDraw(smvk::CommandBuffer& cmd,
         cmd.PushConstants(0, sizeof(pc), &pc, smvk::ShaderStage::All);
         self->DrawWorldNodes(cmd, pc, maskedPhase, false, false, bakedOnly, f.draws);
     }
-    {
-        cmd.BindRenderPipeline(scene,
-                               fmt,
-                               smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
-                                                   .writeEnable = false,
-                                                   .depthTestEnable = true},
-                               smvk::StencilSettings{},
-                               smvk::BlendSettings::AlphaBlend(),
-                               smvk::MSAASettings{},
-                               smvk::RasterSettings{.polygonMode = wireAll
-                                                                       ? smvk::PolygonMode::Line
-                                                                       : smvk::PolygonMode::Fill,
-                                                    .cullMode = smvk::CullMode::None});
-        tour::IRenderer::PushConstants tpc = pc;
-        tpc.pad_pc = 1; // classic alpha blend
-        cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
-        if (self->m_world) {
-            const tour::IteratorFlags req = tour::IteratorFlags(
-                tour::IteratorFlagBit_Renderable | tour::IteratorFlagBit_Transparent |
-                tour::IteratorFlagBit_StaticVertexFmt);
-            VisitStageItems(*self->m_world, req, f.draws, [&](const tour::World::RenderItem& item) {
-                if (item.material == tour::World::kInvalidIndex)
-                    return;
-                if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
-                    return;
-                tour::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
-                if (!mesh)
-                    return;
-                if (bakedOnly && mesh->lmChunk == 0xFFFFFFFFu)
-                    return;
-                const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
-                uint32_t matId = item.material;
-                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
-                                  sizeof(matId),
-                                  &matId,
-                                  smvk::ShaderStage::All);
-                cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, model),
-                                  sizeof(model),
-                                  glm::value_ptr(model),
-                                  smvk::ShaderStage::All);
-                for (const auto& s : mesh->geometry.surfaces)
-                    cmd.DrawIndexed(s.indexCount, 1, s.firstIndex, s.baseVertex);
-            });
-        }
+    if (self->m_world) {
+        // Most orthographic crops have no blended surfaces. Only request
+        // their pipeline after the first visible surface survives filtering.
+        bool blending = false;
+        const tour::IteratorFlags req = tour::IteratorFlags(tour::IteratorFlagBit_Renderable |
+                                                            tour::IteratorFlagBit_Transparent |
+                                                            tour::IteratorFlagBit_StaticVertexFmt);
+        VisitStageItems(*self->m_world, req, f.draws, [&](const tour::World::RenderItem& item) {
+            if (item.material == tour::World::kInvalidIndex)
+                return;
+            if (!::tour::IsVisibleNode(self->m_world->m_hierarchy, int(item.node)))
+                return;
+            tour::StaticMesh* mesh = self->m_world->GetMesh(item.mesh);
+            if (!mesh)
+                return;
+            if (bakedOnly && mesh->lmChunk == 0xFFFFFFFFu)
+                return;
+            if (!blending) {
+                cmd.BindRenderPipeline(
+                    scene,
+                    fmt,
+                    smvk::DepthSettings{.depthFunc = smvk::CompareOp::GreaterEqual,
+                                        .writeEnable = false,
+                                        .depthTestEnable = true},
+                    smvk::StencilSettings{},
+                    smvk::BlendSettings::AlphaBlend(),
+                    smvk::MSAASettings{},
+                    smvk::RasterSettings{.polygonMode = wireAll ? smvk::PolygonMode::Line
+                                                                : smvk::PolygonMode::Fill,
+                                         .cullMode = smvk::CullMode::None});
+                tour::IRenderer::PushConstants tpc = pc;
+                tpc.pad_pc = 1; // classic alpha blend
+                cmd.PushConstants(0, sizeof(tpc), &tpc, smvk::ShaderStage::All);
+                blending = true;
+            }
+            const glm::mat4& model = self->m_world->m_hierarchy.globalTransform[item.node];
+            uint32_t matId = item.material;
+            cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, materialId),
+                              sizeof(matId),
+                              &matId,
+                              smvk::ShaderStage::All);
+            cmd.PushConstants(offsetof(tour::IRenderer::PushConstants, model),
+                              sizeof(model),
+                              glm::value_ptr(model),
+                              smvk::ShaderStage::All);
+            for (const auto& s : mesh->geometry.surfaces)
+                cmd.DrawIndexed(s.indexCount, 1, s.firstIndex, s.baseVertex);
+        });
     }
     // Selection highlight: wireframe overlay over the selected node.
     if (selectedWireOverlay && self->m_selected != UINT32_MAX &&
