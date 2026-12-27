@@ -2333,7 +2333,11 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
     // Three independent drags: width on the horizontal construction
     // plane, depth on the same plane, then height in screen space.
     // This branch owns LMB while armed (no pick, box select or gizmo).
-    if (m_tool == Tool::Volume && m_world) {
+    if (m_tool == Tool::Probe && m_world) {
+        const bool hover = inVp && !inInset && !uiEats && !altNav && !continuingTransform &&
+                           m_dragVp < 0 && !m_vpBoxDragging;
+        ProbePointer(lmx, lmy, hover, m_input.isMouseButtonPressed(::tour::TOUR_MOUSE_BUTTON_LEFT));
+    } else if (m_tool == Tool::Volume && m_world) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             ActivateTool(Tool::Select);
             m_volumeBrushDragging = false;
@@ -3116,7 +3120,7 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     // Use the renderer's existing depth-tested, cubemap-sampling mirror
     // spheres instead of foreground vector circles in the Lit viewport.
     // Keep them editor-only and gated by the probe overlay control.
-    m_wysiwyg->SetCubemapProbePreview(m_mode == EditorMode::Lighting && m_showProbeOverlay);
+    m_wysiwyg->SetCubemapProbePreview(ProbeToolsVisible() && m_showProbeOverlay);
     // Editor preview policy (independent of the renderer): advance once
     // at the live-view boundary, then publish explicit frame timing.
     m_world->AdvanceAnimations(dt);

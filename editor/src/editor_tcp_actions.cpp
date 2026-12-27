@@ -299,6 +299,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         return TcpPanel(a);
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
+    if (a.verb == Verb::Probe)
+        return TcpProbe(a);
     if (a.verb == Verb::Resolution)
         return TcpResolution(a);
     if (a.verb == Verb::Layout) {
@@ -431,11 +433,16 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         m_revealNode = UINT32_MAX;
         break;
     case Verb::Tool:
-        if (a.tool != tcp::Tool::Select && !m_landscape.loaded())
+        if (a.tool == tcp::Tool::Probe && a.mode != tcp::WorkMode::Active)
+            return {"active_required"};
+        if (a.tool != tcp::Tool::Select && a.tool != tcp::Tool::Probe && !m_landscape.loaded())
             return {"no_terrain"};
         switch (a.tool) {
         case tcp::Tool::Select:
             ActivateTool(Tool::Select);
+            break;
+        case tcp::Tool::Probe:
+            ActivateTool(Tool::Probe);
             break;
         case tcp::Tool::Sculpt:
             ActivateTool(Tool::Sculpt);
@@ -494,6 +501,7 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     result.tool = m_tool == Tool::Select     ? tcp::Tool::Select
                   : m_tool == Tool::Sculpt   ? tcp::Tool::Sculpt
                   : m_tool == Tool::Scatter  ? tcp::Tool::Scatter
+                  : m_tool == Tool::Probe    ? tcp::Tool::Probe
                   : m_tool == Tool::Channels ? tcp::Tool::Channels
                                              : tcp::Tool::Other;
     result.undo = UndoDepth();

@@ -439,6 +439,13 @@ void protocol() {
                              "v2 resolution 1 grid 20.5",
                              "v2 resolution 1 preset /x"})
         assert(!action(line).action);
+    assert(action("v2 probe 1").action->verb == Verb::Probe);
+    assert(action("v2 probe 1 arm").action->probe == Probe::Arm);
+    assert(action("v2 probe 1 camera").action->probe == Probe::Camera);
+    assert(action("v2 probe 1 set 1.65 8").action->probe == Probe::Set);
+    assert(action("v2 probe 1 place 0.1 0.9").action->probe == Probe::Place);
+    assert(!action("v2 probe 1 place 0.5 1").action && !action("v2 probe 1 set 0 0").action);
+    assert(!action("v2 probe 1 place 0 nan").action && !action("v2 probe 1 set -1 8").action);
     assert(action("v2 layout 1").action->verb == Verb::Layout);
     assert(action("v2 layout 1 single").action->layout == Layout::Single);
     assert(action("v2 layout 1 quad").action->layout == Layout::Quad);

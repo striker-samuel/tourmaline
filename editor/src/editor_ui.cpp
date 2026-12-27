@@ -2592,6 +2592,9 @@ void EditorApp::DrawMenuBar() {
             RunCommandPaletteAction(PaletteAction::DrawSpatialVolumeBox);
         if (ImGui::MenuItem("Convex volume (GI)", nullptr, false, canCreate))
             DraftCreateGiVolume();
+        if (ImGui::MenuItem(
+                "Place reflection probes...", nullptr, m_tool == Tool::Probe, canCreate))
+            ActivateTool(m_tool == Tool::Probe ? Tool::Select : Tool::Probe);
         if (ImGui::MenuItem("Cubemap capture (pinned)", nullptr, false, canCreate))
             DraftCreateCubemap();
         if (ImGui::MenuItem("Camera", nullptr, false, canCreate))
@@ -3021,8 +3024,7 @@ void EditorApp::DrawMenuBar() {
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Legend + controls: the probe overlay,\n"
                               "octahedra markers, labels, density previews,\n"
-                              "sizes/distances, and the probe counts (in level /\n"
-                              "in view / per octree level) — LIGHTING only.");
+                              "and probe counts in the level and current view.");
         // (The WYSIWYG live view needs NO toggle anymore: it IS the Lit
         // view mode (F1) — the active viewport in Lit renders through the
         // engine's full pipeline. Every other mode (F2 Unlit, F3..) is

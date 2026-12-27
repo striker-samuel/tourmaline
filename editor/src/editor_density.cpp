@@ -210,7 +210,7 @@ void EditorApp::RefreshCubemapDensity() {
 
 void EditorApp::DrawBakeDensityOverlay() {
     // MODAL: GI authoring previews belong to LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+    if (!ProbeToolsVisible())
         return;
     if (!m_world)
         return;

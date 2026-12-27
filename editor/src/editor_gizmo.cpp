@@ -508,13 +508,14 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     std::vector<LineBatch> batches;
     // MODAL-MODE GIZMO FOCUS: LIGHTING concentrates the viewport on the
     // light authoring set — light markers (sun/point/spot), convex GI
-    // volumes and cubemap pins show ONLY here, so LAYOUT stays on the
+    // volumes show here. The probe panel can also expose pins in Layout.
+    // Otherwise Layout stays on the
     // object set (meshes/cameras/grid). Cameras and the ground grid step
     // aside in LIGHTING so the light reads dominate the frame; the
     // View-menu toggles stay live in both and gate the kinds inside
     // LIGHTING mode.
     const bool lightingFocus = m_mode == EditorMode::Lighting;
-    // MODAL LIGHT SET: light markers, convex GI volumes and cubemap pins
+    // MODAL LIGHT SET: light markers and convex GI volumes
     // belong to LIGHTING mode (the light-authoring viewport) — LAYOUT
     // stays on the object set (meshes/cameras/grid). The View-menu
     // toggles below are the per-kind master switches INSIDE that mode.
@@ -805,7 +806,8 @@ void EditorApp::RecordGizmoPass(smvk::LogicalImageViewHandle swapView,
     // Rendergraph/probeball.h + the View menu) — not a gizmo: the App
     // renders it inside Main with the scene's depth/IBL.
     // LIGHTING mode only, like the rest of the light set.
-    if (lightSetVisible && m_showCubemapGizmos && !m_world->m_hierarchy.tables.cubemaps.empty()) {
+    if (ProbeToolsVisible() && m_showCubemapGizmos &&
+        !m_world->m_hierarchy.tables.cubemaps.empty()) {
         const glm::vec3 eye = EditorCamEye(ActiveCam());
         for (const CubemapRow& _row : m_world->m_hierarchy.tables.cubemaps) {
             const ::tour::NodeId node = _row.node;

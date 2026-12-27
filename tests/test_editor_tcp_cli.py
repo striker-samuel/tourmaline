@@ -133,6 +133,8 @@ class EditorClientTests(unittest.TestCase):
             ("resolution 3 spacing 5", "v2 resolution 3 spacing 5"),
             ("resolution 3 preset balanced", "v2 resolution 3 preset balanced"),
             ("resolution 3 copy", "v2 resolution 3 copy"),
+            ("probe 3", "v2 probe 3"),
+            ("probe 3 place 0.25 0.5", "v2 probe 3 place 0.25 0.5"),
             ("layout 3", "v2 layout 3"),
             ("layout 3 quad", "v2 layout 3 quad"),
             ("layout 3 focus", "v2 layout 3 focus"),

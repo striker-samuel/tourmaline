@@ -2054,6 +2054,44 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                     expect(f"ray {scene} .5 .5")
                     expect(f"pixels {scene} .25 .25 .75 .75", view="matcap")
                     print("Window", "detached" if detached else "docked", mode, size, flush=True)
+    if args.check_probes:
+        probe = f"probe {scene}"
+        panel = f"panel {scene} probes"
+        initial = expect(probe, armed=0)
+        initial_panel = expect(panel)["open"]
+        count = int(initial["count"])
+        assert client.request(f"v2 {probe} camera") == "v2 error active_required"
+        with client.work(scene):
+            expect(probe + " arm", armed=1)
+            expect("state", tool="probe")
+            expect(probe + " set 1.75 9", lift=1.75, radius=9)
+            # Check the resolved world positions on a live island viewport.
+            for u, v in ((.5, .5), (.65, .62), (.38, .56)):
+                pick = expect(f"ray {scene} {u} {v}")
+                if pick["hit"] == "miss" or pick["hit"].startswith("bounds"):
+                    raise ValueError(f"No contact for {u},{v}: {pick}")
+                goal = list(map(float, pick["point"].split(",")))
+                goal[1] += 1.75
+                row = expect(f"{probe} place {u} {v}", count=count+1, influence=9)
+                pos = list(map(float, row["position"].split(",")))
+                assert math.dist(pos, goal) < .01, (pos, goal)
+                assert client.request(f"v2 {probe} place {u} {v}") == "v2 error duplicate_probe"
+                expect(probe, count=count+1, selected=row["selected"])
+                print("Probe", pick["hit"], row["selected"], pos, "error m", math.dist(pos, goal),
+                      flush=True)
+                count += 1
+            eye = expect(f"{probe} camera", count=count+1, influence=9)
+            expect(f"undo {scene} tour")
+            expect(probe, count=count)
+            expect(f"redo {scene} tour")
+            expect(probe, count=count+1, position=eye["position"])
+            for i in range(4):
+                expect(f"undo {scene} tour")
+                expect(probe, count=count-i)
+            expect(probe + " off", armed=0, count=initial["count"])
+            if initial_panel == "0":
+                expect(panel + " hide", open=0)
+        print("Probe placement, camera, duplicate guard, undo/redo passed", flush=True)
     if args.check_particles:
         lab = f"particle {scene}"
         panel = f"panel {scene} particles"
@@ -2409,6 +2447,8 @@ if __name__ == "__main__":
                         help="exercise grid, spacing and channel presets without saving")
     parser.add_argument("--copy-resolution", action="store_true",
                         help="also create a new terrain and scene in the disposable project")
+    parser.add_argument("--check-probes", action="store_true",
+                        help="place pinned cubemaps over terrain, verify positions and undo")
     parser.add_argument("--check-particles", action="store_true",
                         help="exercise the scene particle graph and live terrain emitter preview")
     parser.add_argument("--check-windows", action="store_true",

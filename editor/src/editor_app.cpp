@@ -742,6 +742,11 @@ void EditorApp::CloseScene() {
     m_recoverRequested = m_recoverArmed = false;
     ++m_tcpScene;
     m_world.reset();
+    m_probeNames = {};
+    m_probeContact.reset();
+    m_probeStatus = nullptr;
+    if (m_tool == Tool::Probe)
+        m_tool = Tool::Select;
     m_workspace = Workspace::Assets;
     // The material-page thumbnails' bindings reference the cluster's
     // texture views — the pool dies with the world (see TextureThumb).

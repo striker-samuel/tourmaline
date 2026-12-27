@@ -96,6 +96,7 @@ enum class Verb {
     AssetId,
     WorkspaceMode,
     Layout,
+    Probe,
     Resolution,
     Panel,
     OpenAsset,
@@ -152,6 +153,7 @@ enum class BrushSetting {
     ResetTip
 };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
+enum class Probe { Status, Arm, Off, Camera, Place, Set };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Pin { Current, Clear, Pick, Map, Id, Value };
@@ -173,7 +175,7 @@ enum class View {
     FlatUv1
 };
 enum class History { Focus, Tour, Scatter, Channels };
-enum class Tool { Select, Sculpt, Scatter, Channels, Other };
+enum class Tool { Select, Sculpt, Scatter, Channels, Probe, Other };
 struct PenContact {
     float x{}, y{}, pressure{1.f};
 };
@@ -271,6 +273,7 @@ struct Action {
     int64_t cursor = 0;
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
+    Probe probe = Probe::Status;
     Layout layout = Layout::Current;
     ResolutionOp resolution = ResolutionOp::Query;
     uint32_t gridWidth{};
@@ -613,6 +616,12 @@ struct ResolutionInfo {
     const char* job = "idle";
     std::string terrain, sceneAsset;
 };
+struct ProbeInfo {
+    bool armed{};
+    uint32_t count{}, selected = UINT32_MAX;
+    float lift{}, radius{}, influence{};
+    Triple position{};
+};
 struct LayoutInfo {
     bool quad, panels;
     int active;
@@ -706,6 +715,7 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 ProbeInfo,
                  LayoutInfo,
                  ResolutionInfo,
                  PanelInfo,

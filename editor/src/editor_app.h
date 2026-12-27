@@ -607,7 +607,8 @@ class EditorApp : public tour::App {
     mutable PickBounds m_pickBounds;
     std::optional<PickHit> PickRay(glm::vec3 origin,
                                    glm::vec3 dir,
-                                   const std::optional<glm::mat4>& main = {}) const;
+                                   const std::optional<glm::mat4>& main = {},
+                                   bool trianglesOnly = false) const;
     const PickBounds& PickCandidates() const;
     std::optional<PickHit> PickNode(int vpIdx,
                                     float mouseX,
@@ -1199,7 +1200,15 @@ class EditorApp : public tour::App {
     // Unique "GIVolume_N" name over the live world GI volume nodes.
     std::string UniqueGiVolumeName() const;
     // Unique "Cube_N" name over the live world cubemap captures.
-    std::string UniqueCubemapName() const;
+    struct ProbeNameIndex {
+        size_t scanned{};
+        uint32_t next{1};
+        std::unordered_set<uint32_t> reserved;
+    } m_probeNames;
+    std::string UniqueCubemapName();
+    bool ProbeToolsVisible() const {
+        return m_mode == EditorMode::Lighting || m_tool == Tool::Probe || m_showGiVizWindow;
+    }
     // Unique "Camera_N" name over the live world cameras.
     std::string UniqueCameraName() const;
     // Unique "Locator_N" name over the live world node names.
@@ -1438,7 +1447,7 @@ class EditorApp : public tour::App {
     // When on, LMB in a 3D viewport paints the SELECTED terrain group
     // (group or any tile selects it) instead of picking. One stamp per
     // click; drag stamps at radius-spaced intervals.
-    enum class Tool { Select, Transpose, Sculpt, Scatter, Channels, Volume };
+    enum class Tool { Select, Transpose, Sculpt, Scatter, Channels, Volume, Probe };
     Tool m_tool = Tool::Select;
     Tool m_lastBrush = Tool::Sculpt;
     bool BrushActive() const {
@@ -1826,6 +1835,16 @@ class EditorApp : public tour::App {
     // Create menu: pinned cubemap capture at the active camera target
     // (influence radius 1.5 m; baked as a 'pin' row by the cook).
     void DraftCreateCubemap();
+    // Fast reflection capture placement uses a world-space contact, never
+    // the previous selection as parent. Lift and influence are in metres.
+    float m_probeLift = 1.6f, m_probeRadius = 8.0f;
+    std::optional<glm::vec3> m_probeContact;
+    const char* m_probeStatus = nullptr;
+    std::optional<glm::vec3> ProbeSurface(int vp, float x, float y) const;
+    void ProbePointer(float x, float y, bool hover, bool pressed);
+    const char* DropProbe(std::optional<glm::vec3> contact, bool camera);
+    void DrawProbeTool();
+    tcp::Result TcpProbe(const tcp::Action& action);
     // Created-GI-volume execution (ExecCmd cases): append/remove the world
     // node + node-local ::tour::SceneGiVolume definition. ExecCreateGiVolume records
     // the assigned id back into the command (c.node).

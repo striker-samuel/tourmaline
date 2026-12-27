@@ -967,21 +967,28 @@ int EditorApp::CreatedCubemapIndex(uint32_t worldNode) const {
     return -1;
 }
 
-std::string EditorApp::UniqueCubemapName() const {
-    // Next free "Cube_N" over live node names (1-based).
-    int n = 1;
-    if (m_world) {
-        for (;;) {
-            const std::string want = "Cube_" + std::to_string(n);
-            bool taken = false;
-            for (size_t i = 0; i < m_world->m_hierarchy.hierarchy.size() && !taken; ++i)
-                taken = ::tour::getNodeName(m_world->m_hierarchy, int(i)) == want;
-            if (!taken)
-                break;
-            ++n;
-        }
+std::string EditorApp::UniqueCubemapName() {
+    // The string pool is append-only, including renames and undo. Scan each
+    // entry once per scene and keep names from retired slots reserved.
+    if (!m_world)
+        return "Cube_1";
+    auto& names = m_probeNames;
+    const auto& pool = m_world->m_hierarchy.nodeNames;
+    if (names.scanned > pool.size())
+        names = {};
+    while (names.scanned < pool.size()) {
+        std::string_view name(pool[names.scanned++]);
+        if (!name.starts_with("Cube_"))
+            continue;
+        uint32_t id{};
+        auto end = name.data() + name.size();
+        auto parsed = std::from_chars(name.data() + 5, end, id);
+        if (parsed.ec == std::errc{} && parsed.ptr == end)
+            names.reserved.insert(id);
     }
-    return "Cube_" + std::to_string(n);
+    while (names.reserved.contains(names.next))
+        ++names.next;
+    return "Cube_" + std::to_string(names.next);
 }
 
 int EditorApp::CreatedCameraIndex(uint32_t worldNode) const {

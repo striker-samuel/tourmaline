@@ -112,6 +112,12 @@ void EditorApp::ActivateTool(Tool tool) {
     if (m_tool != tool)
         CancelGesture();
     m_tool = tool;
+    m_probeContact.reset();
+    m_probeStatus = nullptr;
+    if (tool == Tool::Probe) {
+        m_showGiVizWindow = m_showCubemapGizmos = true;
+        m_requestedPanel = "GI probe viz";
+    }
     m_selMode = SelMode::Mesh;
     if (BrushActive() || tool == Tool::Transpose) {
         m_showToolSettingsPanel = true;

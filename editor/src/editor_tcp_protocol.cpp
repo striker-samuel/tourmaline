@@ -66,7 +66,7 @@ std::string statusLine(const Sample& sample, Time now) {
            " selected_nodes=" + std::to_string(sample.status.selected) + "\n";
 }
 
-constexpr std::array<Text, 5> tools{"select", "sculpt", "scatter", "channels", "other"};
+constexpr std::array<Text, 6> tools{"select", "sculpt", "scatter", "channels", "probe", "other"};
 constexpr std::array<Text, 5> profiles{"smooth", "bell", "plateau", "crease", "linear"};
 constexpr std::array<Text, 3> shapes{"off", "square", "chisel"};
 constexpr std::array<Text, 33> settings{
@@ -832,6 +832,23 @@ Request control(Text rest, Text token, bool& authorized) {
             a.resolution = ResolutionOp::Preset;
         else if (n != 2)
             return {bad, {}};
+    } else if (cmd == "probe") {
+        a.verb = Verb::Probe;
+        if (n == 2)
+            a.probe = Probe::Status;
+        else if (n == 3 && args[2] == "arm")
+            a.probe = Probe::Arm;
+        else if (n == 3 && args[2] == "off")
+            a.probe = Probe::Off;
+        else if (n == 3 && args[2] == "camera")
+            a.probe = Probe::Camera;
+        else if (n == 5 && args[2] == "place" && coords(3, 2, true))
+            a.probe = Probe::Place;
+        else if (n == 5 && args[2] == "set" && coords(3, 2) && a.points[0] >= 0 &&
+                 a.points[0] <= 100 && a.points[1] >= .1f && a.points[1] <= 5000)
+            a.probe = Probe::Set;
+        else
+            return {bad, {}};
     } else if (cmd == "layout" && (n == 2 || n == 3)) {
         a.verb = Verb::Layout;
         if (n == 3) {
@@ -1534,6 +1551,15 @@ std::string format(const Result& r) {
         if (!v->terrain.empty())
             return prefix + " job=" + v->job + " asset=" + v->terrain +
                    " scene_asset=" + v->sceneAsset + "\n";
+        return line + "\n";
+    }
+    if (auto* v = std::get_if<ProbeInfo>(&r.data)) {
+        auto line = prefix + " armed=" + std::to_string(v->armed) +
+                    " count=" + std::to_string(v->count) + " lift=" + decimal(v->lift) +
+                    " radius=" + decimal(v->radius);
+        if (v->selected != UINT32_MAX)
+            line += " selected=" + std::to_string(v->selected) + " position=" + vec(v->position) +
+                    " influence=" + decimal(v->influence);
         return line + "\n";
     }
     if (auto* v = std::get_if<LayoutInfo>(&r.data))

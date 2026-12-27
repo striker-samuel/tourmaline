@@ -170,7 +170,8 @@ std::optional<EditorApp::PickHit> EditorApp::PickNode(int vpIdx,
 
 std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
                                                      glm::vec3 dir,
-                                                     const std::optional<glm::mat4>& main) const {
+                                                     const std::optional<glm::mat4>& main,
+                                                     bool trianglesOnly) const {
     std::optional<PickBounds::Frustum> inMain;
     if (main)
         inMain.emplace(*main);
@@ -226,7 +227,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickRay(glm::vec3 origin,
                 for (size_t i = 0; i + 2 < indices.size(); i += 3)
                     triangle(indices[i], indices[i + 1], indices[i + 2]);
             }
-        } else {
+        } else if (!trianglesOnly) {
             // The broad phase already intersected the rotated mesh's world bounds.
             tHit = entry;
         }
@@ -325,8 +326,9 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
                                                              float mouseX,
                                                              float mouseY,
                                                              smvk::Extent2D extent) const {
-    // MODAL: markers only draw (and only pick) in LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+    // Layout can also show pins while the probe panel is open.
+    const bool lighting = m_mode == EditorMode::Lighting;
+    if (!ProbeToolsVisible())
         return std::nullopt;
     if (!m_world || m_world->m_hierarchy.hierarchy.empty())
         return std::nullopt;
@@ -362,7 +364,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
         best.t = t;
         found = true;
     };
-    if (m_showLightGizmos) {
+    if (lighting && m_showLightGizmos) {
         for (const ::tour::LightRow& _row : scene.tables.lights) {
             const ::tour::NodeId node = _row.node;
             const auto& li = _row.light;
@@ -372,7 +374,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, glm::vec3(scene.globalTransform[node][3]));
         }
     }
-    if (m_showGiVolumeGizmos) {
+    if (lighting && m_showGiVolumeGizmos) {
         for (const ::tour::GiVolumeRow& _row : scene.tables.giVolumes) {
             const ::tour::NodeId node = _row.node;
             const auto& def = _row.volume;
@@ -383,7 +385,7 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, (mn + mx) * 0.5f);
         }
     }
-    if (m_showAudioRoomGizmos) {
+    if (lighting && m_showAudioRoomGizmos) {
         // Audio rooms: pick by the OBB's center (the same shape decode
         // the gizmo draws).
         for (const tour::AudioRoomRow& _row : scene.tables.audioRooms) {
@@ -407,6 +409,8 @@ std::optional<EditorApp::PickHit> EditorApp::PickGizmoMarker(int vpIdx,
             consider(node, glm::vec3(scene.globalTransform[node][3]));
         }
     }
+    if (!lighting)
+        return found ? std::optional<PickHit>(best) : std::nullopt;
     // Locators: bare transform nodes (the teal crosses in the gizmo
     // pass — see IsLocatorNode). Click-to-select like the light
     // markers; the 14 px threshold matches.

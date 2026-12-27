@@ -574,14 +574,20 @@ void EditorApp::DrawLiveViewStage() {
 // Read-live like the overlays (the bake manifest + the .sggi
 // cache are queried per frame — the window can never disagree with
 // what the viewports draw). LIGHTING mode only: the overlays it
-// documents are LIGHTING-gated too.
+// documents also appear in Layout while this window is open.
 void EditorApp::DrawGiVizWindow() {
-    if (!m_showGiVizWindow || m_mode != EditorMode::Lighting)
+    if (!m_showGiVizWindow) {
+        if (m_tool == Tool::Probe)
+            ActivateTool(Tool::Select);
         return;
+    }
     ImGui::SetNextWindowSize(ImVec2(420, 560), ImGuiCond_FirstUseEver);
     m_panelWindows.prepare("GI probe viz");
-    if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow))
+    if (!ImGui::Begin("GI probe viz", &m_showGiVizWindow)) {
+        ImGui::End();
         return;
+    }
+    DrawProbeTool();
     // A 12px color swatch before a text line (the legend rows):
     // drawlist rect + a dummy advance so the swatch rides IN the
     // layout flow instead of fighting SameLine offsets.
@@ -616,10 +622,7 @@ void EditorApp::DrawGiVizWindow() {
     ImGui::TextUnformatted("Cubemap probes (bake manifest)");
     std::vector<CubemapProbeRow> rows;
     CubemapProbeRowsFromFile(rows);
-    ImGui::Text("In level: %zu    in view: %u (cap 64)", rows.size(), m_probeDrawnLast);
-    if (m_world) {
-        ImGui::Text("Authored pins: %zu node(s)", m_world->m_hierarchy.tables.cubemaps.size());
-    }
+    ImGui::Text("Loaded: %zu    in view: %u", rows.size(), m_probeDrawnLast);
     legendSwatch(IM_COL32(80, 255, 120, 230));
     ImGui::TextUnformatted("camera inside influence (full weight)");
     legendSwatch(IM_COL32(255, 220, 80, 230));

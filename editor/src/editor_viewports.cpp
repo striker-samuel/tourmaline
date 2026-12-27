@@ -1442,8 +1442,7 @@ void DrawProbeOctahedron(ImDrawList* dl, const ImVec2& cpt, float r, ImU32 col) 
 }
 
 void EditorApp::DrawCaptureBallOverlay() {
-    // MODAL: the light-authoring set shows only in LIGHTING mode.
-    if (m_mode != EditorMode::Lighting)
+    if (!ProbeToolsVisible())
         return;
     if (!m_world)
         return;
@@ -1452,7 +1451,7 @@ void EditorApp::DrawCaptureBallOverlay() {
     std::vector<CubemapProbeRow> rows;
     CubemapProbeRowsFromFile(rows);
     const bool showPins = m_showCubemapGizmos && !m_world->m_hierarchy.tables.cubemaps.empty();
-    if (!m_showProbeOverlay && !showPins)
+    if (!m_showProbeOverlay && !showPins && m_tool != Tool::Probe)
         return;
     const auto pinBaked = [&](const glm::vec3& p) {
         for (const auto& r : rows)
@@ -1504,6 +1503,24 @@ void EditorApp::DrawCaptureBallOverlay() {
         dl->PushClipRect(OverlayScreenPx(vp.rect.x, vp.rect.y),
                          OverlayScreenPx(vp.rect.x + vp.rect.w, vp.rect.y + vp.rect.h),
                          true);
+        if (m_tool == Tool::Probe && m_probeContact && i == m_activeVp) {
+            ImVec2 foot, center;
+            if (projectInView(*m_probeContact, foot)) {
+                const auto color = IM_COL32(97, 234, 213, 245);
+                dl->AddCircleFilled(foot, 3.0f, color);
+                if (project(*m_probeContact + glm::vec3(0, m_probeLift, 0), center)) {
+                    dl->AddLine(foot, center, color, 2.0f);
+                    dl->AddCircle(center, 7.0f, color, 16, 2.0f);
+                    char text[96];
+                    std::snprintf(text,
+                                  sizeof(text),
+                                  "Probe   +%.2f m   R %.1f m",
+                                  m_probeLift,
+                                  m_probeRadius);
+                    dl->AddText({center.x + 12, center.y - 7}, color, text);
+                }
+            }
+        }
         // The live Lit view draws baked probes as real, depth-tested mirror
         // spheres in WorldRenderer. Do not paint 2D dots over those spheres;
         // fallback/non-Lit viewports retain compact location markers.

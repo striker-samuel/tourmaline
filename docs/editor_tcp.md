@@ -216,6 +216,32 @@ of the imported animation. With `TOURMALINE_EDITOR_BRUSH_TRACE=1`, compare
 the `tcp` timings for `cmd=anim` and `cmd=anim_finish`. They measure editor
 thread work. The time waiting for the worker is part of request latency.
 
+### Place reflection probes
+
+In World, `probe S` reports whether placement is armed, manual pin count,
+lift and radius in metres. A selected pin also reports `selected`, its true
+world `position` and `influence`. The following actions require an active
+work block. Each placement uses the same scene command and recovery file
+as the pointer tool. Use `undo S tour` and `redo S tour` for individual pins.
+
+| Action after `probe S` | Result |
+| --- | --- |
+| `arm` or `off` | Start or finish repeat-click placement in the GI probe panel. Esc finishes. |
+| `set LIFT RADIUS` | Set world-up lift (0–100 m) and influence (0.1–5000 m) for new pins. |
+| `place U V` | Place above the nearest terrain or retained triangle hit using normalized active viewport coordinates. Bounds are excluded. |
+| `camera` | Place at the perspective eye without lift. |
+
+Choose **Create > Place reflection probes** or **View > GI probe viz** in
+the editor. A teal stem shows the surface contact and the lifted location.
+**Drop at camera** is useful inside rooms. Pins are siblings under the
+primary root even when the previous pin is selected. Placement rejects a
+second pin within 10 cm or a set larger than the cooker's 64 manual pins.
+Automatic placement has a separate budget. Placing a pin does not run a bake.
+
+Use `tests/editor_tcp_replay.py --check-probes` with an island camera facing
+terrain to compare three ray contacts with created world positions, test
+the camera pin and duplicate guard, and undo the lot.
+
 ### Particle Lab
 
 Use `workspace S particles` to author an effect without a scene. To reopen
