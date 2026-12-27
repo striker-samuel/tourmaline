@@ -108,6 +108,7 @@ void AdvanceLayer(AnimatorLayer& layer, float dt) {
 } // namespace
 
 void AdvanceAnimator(AnimatorState& state, float dt) {
+    state.frameCues.clear();
     if (!state.playing || state.paused)
         return;
     const float scaled = dt * state.speed;
@@ -126,6 +127,14 @@ void AdvanceAnimator(AnimatorState& state, float dt) {
             state.fade = AnimatorLayer{};
             state.fading = false;
         }
+    }
+    // Only the incoming layer owns events during a fade, including
+    // the update where that layer is promoted to current.
+    auto& owner = state.fading ? state.fade : state.current;
+    if (owner.active && scaled > 0) {
+        CollectAnimationCues(owner.clip.cues, owner.clip.duration, owner.cursor, scaled,
+                             owner.loop, owner.atStart, state.frameCues);
+        owner.atStart = false;
     }
     AdvanceLayer(state.current, scaled);
     AdvanceLayer(state.fade, scaled);
@@ -166,6 +175,8 @@ void AdvanceAnimator(AnimatorState& state, float dt) {
 
 void AnimatorPlay(AnimatorState& state, tour::Clip clip, bool loop) {
     state.current.clip = std::move(clip);
+    state.frameCues.clear();
+    state.current.atStart = true;
     state.current.cursor = 0.0;
     state.current.weight = 1.0f;
     state.current.loop = loop;
@@ -183,6 +194,7 @@ void AnimatorCrossFade(AnimatorState& state, tour::Clip clip, float fadeSeconds)
         return;
     }
     state.fade.clip = std::move(clip);
+    state.fade.atStart = true;
     state.fade.cursor = 0.0;
     state.fade.weight = 0.0f;
     state.fade.loop = true;
@@ -226,6 +238,7 @@ void Animator::Resume() {
 
 void Animator::Stop() {
     if (AnimatorState* s = m_world ? m_world->AnimatorStateOf(m_handle) : nullptr) {
+        s->frameCues.clear();
         s->playing = false;
         s->paused = false;
         // A stop mid-fade drops the target (the current clip's last
@@ -233,6 +246,13 @@ void Animator::Stop() {
         s->fade = AnimatorLayer{};
         s->fading = false;
     }
+}
+
+std::vector<AnimationCue> Animator::TakeCues() {
+    std::vector<AnimationCue> result;
+    if (AnimatorState* s = m_world ? m_world->AnimatorStateOf(m_handle) : nullptr)
+        result.swap(s->frameCues);
+    return result;
 }
 
 float Animator::Speed() const {

@@ -27,6 +27,7 @@ enum class BrowserInspectorKind {
     Givolume,
     TextureSource,
     SpriteSet,
+    AnimationClip,
     Generic
 };
 
@@ -34,6 +35,8 @@ inline BrowserInspectorKind ClassifyBrowserInspector(const std::filesystem::path
     std::string ext = path.extension().string();
     for (char& c : ext)
         c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".anim" || ext == ".touranim")
+        return BrowserInspectorKind::AnimationClip;
     if (ext == ".spriteset")
         return BrowserInspectorKind::SpriteSet;
     if (ext == ".material")

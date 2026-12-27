@@ -21,6 +21,7 @@
 #include <system_error>
 
 #include <Engine/Asset/mesh_preparation_policy.h>
+#include <Engine/Asset/touranim.h>
 #include <source_import/asset_export.h>
 #include <source_import/gltf.h>
 #include <source_import/source_formats.h>
@@ -48,7 +49,7 @@ bool IsDerivedFamilyFile(const std::string& name) {
     // (<stem>.gltf.meta / .glb.meta / .obj.meta — see
     // IsMeshSourceMetaSidecar), not just the glTF spelling.
     return endsWith(".geometry") || smvk::assets::IsMeshSourceMetaSidecar(name) ||
-           endsWith(".material") || endsWith(".anim") || endsWith(".packed.png") ||
+           endsWith(".material") || endsWith(".packed.png") ||
            endsWith(".packed.texture");
 }
 
@@ -390,6 +391,58 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         return false; // stage stays for diagnostics? no — cleaned below
     }
 
+    // Each derived .anim contains one clip. Carry authored cues by stable
+    // subasset identity before publication, even when source order changed.
+    if (haveLedger) {
+        for (const auto& entry : manifest.entries) {
+            if (entry.kind != smvk::assets::AssetKind::Anim || entry.guid.empty())
+                continue;
+            auto prior = std::find_if(prevLedger.entries.begin(), prevLedger.entries.end(),
+                                            [&](const auto& old) {
+                                                return old.kind == entry.kind && old.guid == entry.guid;
+                                            });
+            // Older exporters recorded a moved-from (empty) clip name.
+            if (prior == prevLedger.entries.end())
+                prior = std::find_if(prevLedger.entries.begin(), prevLedger.entries.end(),
+                                     [&](const auto& old) {
+                                         return old.kind == entry.kind && old.name.empty() &&
+                                                old.file == entry.file;
+                                     });
+            if (prior == prevLedger.entries.end() || prior->file.empty() ||
+                fs::path(prior->file).has_parent_path())
+                continue;
+            const auto published = destDir / prior->file;
+            if (!fs::exists(published, ec) && !ec)
+                continue;
+            tour::AnimDoc previous, next;
+            const auto staged = stageRoot / entry.file;
+            if (!tour::LoadTourAnim(published.string(), previous, err) || previous.clips.size() != 1) {
+                err = "Cannot recover animation tags from " + published.string();
+                return false;
+            }
+            const auto& cues = previous.clips.front().cues;
+            if (cues.empty())
+                continue;
+            if (!tour::LoadTourAnim(staged.string(), next, err) || next.clips.size() != 1)
+                return false;
+            for (const auto& cue : cues) {
+                if (!cue.Valid(next.clips.front().duration)) {
+                    err = "Move tag '" + cue.tag + "' inside the shorter clip before reimporting " +
+                          published.string();
+                    return false;
+                }
+            }
+            std::ofstream out(staged, std::ios::app | std::ios::binary);
+            out << '\n';
+            tour::WriteAnimationCues(out, cues);
+            out.close();
+            if (!out) {
+                err = "Cannot preserve animation tags in " + staged.string();
+                return false;
+            }
+        }
+    }
+
     // Resolve the .tourrecipe's texture-packing rule during import.
     // Store channels and texture bindings with the derived material, not
     // in .tour scenes. Cooker and editor then consume identical metadata.
@@ -487,6 +540,22 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         }
     }
 
+    // A standalone .anim is authored content. Only the previous manifest
+    // establishes ownership. Check for collisions before removing any files.
+    std::set<std::string> ownedAnimations;
+    if (haveLedger)
+        for (const auto& entry : prevLedger.entries)
+            if (entry.kind == smvk::assets::AssetKind::Anim && entry.file.ends_with(".anim"))
+                ownedAnimations.insert(entry.file);
+    for (const auto& entry : manifest.entries) {
+        if (entry.kind != smvk::assets::AssetKind::Anim || ownedAnimations.contains(entry.file))
+            continue;
+        if (fs::exists(destDir / entry.file, ec) || ec) {
+            err = "Cannot publish over an unowned animation clip: " + entry.file;
+            return false;
+        }
+    }
+
     // ---- publish ------------------------------------------------------------
     // The derived family is REPLACED (a changed source may drop or rename
     // .material/.anim files — stale ones must not linger for cooks to
@@ -497,7 +566,7 @@ bool ImportProjectAsset(const ImportRequest& request, ImportResult& out, std::st
         if (ec || !e.is_regular_file(ec))
             continue;
         const std::string name = e.path().filename().generic_string();
-        if (IsDerivedFamilyFile(name))
+        if (IsDerivedFamilyFile(name) || ownedAnimations.contains(name))
             fs::remove(e.path(), ec);
     }
     // RECURSIVE: dependency copies keep their relative subpaths

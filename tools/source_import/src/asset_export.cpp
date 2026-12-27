@@ -2385,7 +2385,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
             for (AssetEntry& e : manifest.entries)
                 if (e.kind == AssetKind::Anim && e.sourceIndex == ai) {
                     e.file = file;
-                    e.name = clip.name; // the fallback-named key (never
+                    e.name = doc.clips.front().name; // the fallback-named key (never
                                         // empty — the ledger's name group)
                 }
             ++stats.anims;

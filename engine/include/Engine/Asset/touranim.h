@@ -72,6 +72,7 @@
 // splines, multiple clips, the shortest-path quaternion rule and the
 // optional/required flags) lives at docs/examples/sample.anim.
 
+#include <Engine/Asset/animation_cue.h>
 #include <cstdint>
 #include <iosfwd>
 #include <span>
@@ -154,6 +155,7 @@ struct Clip {
     double fps = 30.0;     // authoring rate, informational only
     std::vector<Track> tracks;
     std::vector<BlendShapeTrack> blendShapes;
+    std::vector<AnimationCue> cues; // chronological, stable for simultaneous tags
 };
 
 struct AnimDoc {

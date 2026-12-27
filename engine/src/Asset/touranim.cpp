@@ -208,11 +208,19 @@ void BuildSkinPalette(const ::tour::TransformHierarchy& scene,
 
 bool SaveTourAnim(const std::string& path, const AnimDoc& doc, std::string& err) {
     std::ostringstream o;
+    o << std::setprecision(std::numeric_limits<double>::max_digits10);
     o << "// .tourAnim " << kTourAnimVersion << " - " << doc.source << "\n";
     o << "source -p \"" << doc.source << "\";\n";
     for (const Clip& clip : doc.clips) {
         o << "clip -name \"" << clip.name << "\" -duration " << clip.duration << " -fps "
           << clip.fps << ";\n";
+        for (const auto& cue : clip.cues) {
+            if (!cue.Valid(clip.duration)) {
+                err = "invalid cue in clip " + clip.name;
+                return false;
+            }
+        }
+        WriteAnimationCues(o, clip.cues);
         for (const Track& t : clip.tracks) {
             const char* attr = (t.channel == Channel::Rotate)  ? "rotate"
                                : (t.channel == Channel::Scale) ? "scale"
@@ -344,6 +352,14 @@ bool LoadTourAnimText(const std::string& text,
             }
             if (!(clip->duration > 0.0))
                 warn("clip '" + clip->name + "': non-positive duration");
+            continue;
+        }
+        if (line == "cue" || line.rfind("cue ", 0) == 0 || line.rfind("cue\t", 0) == 0) {
+            AnimationCue cue;
+            if (clip && ParseAnimationCue(line, cue))
+                clip->cues.push_back(std::move(cue));
+            else
+                warn("invalid cue at line " + std::to_string(lineNo));
             continue;
         }
         // Independent scalar track: never let morph keys enter a joint track.
@@ -508,6 +524,10 @@ bool LoadTourAnimText(const std::string& text,
                  " shorter than last key " + std::to_string(last) + " (clamped)");
             c.duration = last;
         }
+        if (std::erase_if(c.cues, [&](const AnimationCue& cue) { return !cue.Valid(c.duration); }))
+            warn("clip '" + c.name + "': cue outside clip duration (skipped)");
+        std::stable_sort(c.cues.begin(), c.cues.end(),
+                         [](const auto& a, const auto& b) { return a.time < b.time; });
     }
     if (doc.clips.empty()) {
         err = "no clips parsed";
