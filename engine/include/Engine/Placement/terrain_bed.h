@@ -16,8 +16,24 @@ struct TerrainBed {
     float bumps = 0.f;
     std::optional<float> water;
 
+    // Nearby mesh vertices usually share a triangle. Scratch belongs to
+    // one read of a single heightfield. Never retain it across sculpt edits.
+    struct Triangle {
+        glm::vec2 cell{-1.f};
+        bool upper = false;
+        float a = 0;
+        glm::vec2 delta{};
+    };
+
     [[nodiscard]] SurfaceBumps::Sample Sample(const smvk::terrain::TerrainHField& field,
                                               glm::vec2 xz) const {
+        Triangle triangle;
+        return Sample(field, xz, triangle);
+    }
+
+    [[nodiscard]] SurfaceBumps::Sample Sample(const smvk::terrain::TerrainHField& field,
+                                              glm::vec2 xz,
+                                              Triangle& triangle) const {
         const auto& m = field.meta;
         constexpr float cells = float(terrain_lod::Side - 1);
         const float spacing = m.gBlock / cells;
@@ -30,15 +46,18 @@ struct TerrainBed {
         const bool upper = uv.x + uv.y > 1.f;
         if (upper)
             uv = 1.f - uv;
-        const auto at = [&](float i, float j) {
-            const auto corner = origin + (cell + glm::vec2(i, j)) * spacing;
-            return smvk::terrain::SampleHeight(field, corner.x, corner.y);
-        };
-        const float a = upper ? at(1, 1) : at(0, 0);
-        const float b = upper ? at(0, 1) : at(1, 0);
-        const float c = upper ? at(1, 0) : at(0, 1);
-        const glm::vec2 delta(b - a, c - a);
-        SurfaceBumps::Sample bed{a + glm::dot(delta, uv), delta / (upper ? -spacing : spacing)};
+        if (triangle.cell != cell || triangle.upper != upper) {
+            const auto at = [&](float i, float j) {
+                const auto corner = origin + (cell + glm::vec2(i, j)) * spacing;
+                return smvk::terrain::SampleHeight(field, corner.x, corner.y);
+            };
+            const float a = upper ? at(1, 1) : at(0, 0);
+            const float b = upper ? at(0, 1) : at(1, 0);
+            const float c = upper ? at(1, 0) : at(0, 1);
+            triangle = {cell, upper, a, {b - a, c - a}};
+        }
+        SurfaceBumps::Sample bed{triangle.a + glm::dot(triangle.delta, uv),
+                                 triangle.delta / (upper ? -spacing : spacing)};
         if (bumps <= 0.f)
             return bed;
 

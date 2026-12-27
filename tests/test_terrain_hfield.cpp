@@ -99,6 +99,19 @@ int main() {
                   dry.height > 8 && wet.height == 8 && wet.slope == raised.slope,
               "bed fades permanent bumps at the waterline");
         const tour::TerrainBed shore{.48f, 7.25f};
+        tour::TerrainBed::Triangle triangle;
+        for (const auto offset : {glm::vec2(4, 4),
+                                  glm::vec2(5, 6),
+                                  glm::vec2(12, 12),
+                                  glm::vec2(11, 13),
+                                  glm::vec2(16, 16),
+                                  glm::vec2(3, 56),
+                                  glm::vec2(5, 6)}) {
+            const auto sample = shore.Sample(f, p + offset, triangle);
+            const auto reference = shore.Sample(f, p + offset);
+            Check(sample.height == reference.height && sample.slope == reference.slope,
+                  "bed triangle reuse preserves height and slope across cells and the diagonal");
+        }
         const auto gradient = shore.Sample(f, upper).slope;
         for (auto step : {glm::vec2(.015625f, 0), glm::vec2(0, .015625f)})
             Check(

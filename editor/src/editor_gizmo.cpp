@@ -265,6 +265,7 @@ const char* EditorApp::TerrainContact(uint32_t node,
         if (!bed.water)
             bed.water = fx->water;
     }
+    tour::TerrainBed::Triangle triangle;
     bool found = false;
     float minGap = 0;
     const auto consider = [&](glm::vec3 p) -> const char* {
@@ -274,7 +275,7 @@ const char* EditorApp::TerrainContact(uint32_t node,
         const auto sample =
             options.rawField
                 ? tour::SurfaceBumps::Sample{smvk::terrain::SampleHeight(field, p.x, p.z), {}}
-                : bed.Sample(field, {p.x, p.z});
+                : bed.Sample(field, {p.x, p.z}, triangle);
         const float gap = p.y - sample.height;
         if (!std::isfinite(gap))
             return "invalid_transform";
