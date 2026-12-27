@@ -69,6 +69,13 @@ track -joint 1 -name "foot" -attr translate -interp linear;
         "// precision from DCC\ntrack -joint 2 -attr scale -interp step;\n 0.000000001 1 1 1;\n";
     const auto source =
         first + "clip -name \"walk\" -duration 2 -fps 30;\ncue 0 sound \"old\";\n" + tail;
+    const std::string windows =
+        "clip -name \"walk\" -duration 2 -fps 30;\r\ncue 1 sound \"step\";\r\n";
+    Check(editor::ReplaceClipCues(windows, 0, {{1, tour::CueKind::Sound, "step"}}) == windows,
+          "cue.save.keepCRLF");
+    const std::string noFinalNewline = "clip -name \"idle\" -duration 1 -fps 30;";
+    Check(editor::ReplaceClipCues(noFinalNewline, 0, {}) == noFinalNewline,
+          "cue.save.noFinalNewline");
     std::ofstream(path, std::ios::binary) << source;
     const std::vector<tour::AnimationCue> tags = {{.5, tour::CueKind::Sound, "left \"boot\""},
                                                   {.5, tour::CueKind::Effect, "dust // cloud"}};

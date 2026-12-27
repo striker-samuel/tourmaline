@@ -19,29 +19,39 @@ namespace editor {
 inline std::string ReplaceClipCues(const std::string& source,
                                    size_t index,
                                    const std::vector<tour::AnimationCue>& cues) {
-    std::ostringstream result;
+    std::string result;
+    result.reserve(source.size());
     size_t count = 0;
     bool selected = false;
     for (size_t pos = 0; pos < source.size();) {
         const auto newline = source.find('\n', pos);
         const auto next = newline == std::string::npos ? source.size() : newline + 1;
-        const auto line = source.substr(pos, next - pos);
+        const auto line = std::string_view(source).substr(pos, next - pos);
         pos = next;
         const auto first = line.find_first_not_of(" \t\r\n");
         if (first != std::string::npos && line.compare(first, 4, "clip") == 0) {
             selected = count++ == index;
-            result << line;
-            if (selected) {
+            result.append(line);
+            if (selected && !cues.empty()) {
+                // Use the take header's line ending. A round trip through
+                // cue editing must not introduce mixed endings on Windows.
+                const bool crlf = line.ends_with("\r\n");
                 if (newline == std::string::npos)
-                    result << '\n';
-                tour::WriteAnimationCues(result, cues);
+                    result += '\n';
+                std::ostringstream encoded;
+                tour::WriteAnimationCues(encoded, cues);
+                for (char c : encoded.str()) {
+                    if (crlf && c == '\n')
+                        result += '\r';
+                    result += c;
+                }
             }
         } else if (!selected || first == std::string::npos ||
                    (line.compare(first, 4, "cue ") && line.compare(first, 4, "cue\t"))) {
-            result << line;
+            result.append(line);
         }
     }
-    return result.str();
+    return result;
 }
 
 inline bool ReadCueSource(const std::filesystem::path& path,

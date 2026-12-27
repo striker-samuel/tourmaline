@@ -508,7 +508,10 @@ def run(exe, output, knight_dir=None, round_trips=0, present=None, work=None):
     fixture(root)
     if work:
         guest = root / "content/guest.anim"
-        guest.write_bytes(guest.with_name("hero.anim").read_text(encoding="utf-8").encode("utf-8"))
+        # Keep CRLF in the test on every host. The full source revision
+        # must match after an add, retime and remove round trip.
+        source = guest.with_name("hero.anim").read_text(encoding="utf-8")
+        guest.write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
         guest.with_suffix(".anim.meta").write_text(
             "guid=" + "e" * 32 + "\nimporter=anim\nversion=1\n", encoding="utf-8")
     knight = knight_fixture(root, knight_dir) if knight_dir else None
