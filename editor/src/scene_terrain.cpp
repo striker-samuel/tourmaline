@@ -14,6 +14,200 @@
 namespace editor {
 namespace fs = std::filesystem;
 
+// Reserve a previously nonexistent, private staging directory. Never
+// overwrite the active terrain, its metadata or other scenes using it.
+namespace {
+struct TerrainStage {
+    fs::path root;
+    explicit TerrainStage(const fs::path& path) : root(path) {
+        if (!fs::create_directory(root))
+            throw std::runtime_error("Cannot reserve terrain staging folder");
+    }
+    ~TerrainStage() {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+} // namespace
+
+bool EditorApp::StartTerrainCopy() {
+    auto& job = m_terrainCopy;
+    if (job.worker.valid() || !m_world || !m_landscape.loaded() || !m_assetDb.IsOpen() ||
+        m_projectRoot.empty() || !m_landscape.before.empty())
+        return false;
+    auto* document = m_ecotopes.bound(m_landscape.directory);
+    if (!document || document->grid.width() == document->sourceWidth())
+        return false;
+    job = {};
+    job.project = m_projectGeneration;
+    job.source = m_landscape.guid;
+    try {
+        auto copy = document->snapshotGrid(m_landscape.edited, m_landscape.width);
+        std::string source, guid, error;
+        if (!m_assetDb.PathForGuid(job.source, source) ||
+            !smvk::cache::ReadAssetMeta(source, guid, error) || guid != job.source ||
+            fs::path(source).parent_path() != copy.root ||
+            fs::path(source).extension() != ".terrain")
+            throw std::runtime_error("Cannot resolve terrain source in this project");
+        const auto project = fs::canonical(m_projectRoot);
+        auto inside = [&](const fs::path& dir) {
+            const auto rel = fs::weakly_canonical(dir).lexically_relative(project);
+            return !rel.empty() && *rel.begin() != "..";
+        };
+        const auto cache = project / ".tourmaline";
+        const auto parent = copy.root.parent_path();
+        if (!inside(cache) || !inside(parent) || !inside(source) || !inside(copy.root))
+            throw std::runtime_error("Terrain must be inside the open project");
+        fs::create_directories(cache);
+        job.terrainGuid = tour::GenerateUuid();
+        job.sceneGuid = tour::GenerateUuid();
+        const auto name = m_landscape.name + "_" + std::to_string(copy.target.width()) + "_" +
+                          job.terrainGuid.substr(0, 8);
+        const auto destination = parent / name;
+        job.terrain = destination / (name + ".terrain");
+        job.scene = destination / (name + ".tour");
+        auto stage = std::make_shared<TerrainStage>(cache / ("grid-" + job.terrainGuid));
+        // Current sculpt edits are baked into the new height PNGs. The
+        // companion scene must never replay those old-grid indices again.
+        SceneTerrain layer;
+        layer.guid = job.terrainGuid;
+        layer.width = copy.target.width();
+        const auto snapshot = stage->root / job.scene.filename();
+        if (!SaveTourTo(snapshot.generic_string(), false, true, tour::HeightEncoding::Runs, &layer))
+            throw std::runtime_error("Cannot snapshot this scene");
+        const auto directory = stage->root / "content";
+        const auto terrain = directory / job.terrain.filename();
+        const auto scene = directory / job.scene.filename();
+        fs::copy_file(source, stage->root / terrain.filename());
+        job.worker = std::async(
+            std::launch::async,
+            [copy = std::move(copy),
+             stage,
+             directory,
+             destination,
+             terrain,
+             scene,
+             snapshot,
+             terrainId = job.terrainGuid,
+             sceneId = job.sceneGuid] {
+                copy.write(directory);
+                fs::rename(stage->root / terrain.filename(), terrain);
+                fs::rename(snapshot, scene);
+                std::string err;
+                if (!smvk::cache::WriteAssetMeta(
+                        terrain.generic_string(), terrainId, "terrain", err) ||
+                    !smvk::cache::WriteAssetMeta(scene.generic_string(), sceneId, "scene", err))
+                    throw std::runtime_error("Cannot create asset identities: " + err);
+                if (fs::exists(destination))
+                    throw std::runtime_error("Terrain destination already exists");
+                fs::rename(directory, destination);
+            });
+        return true;
+    } catch (const std::exception& e) {
+        job.error = e.what();
+        Log("Terrain copy failed: " + job.error);
+        return false;
+    }
+}
+
+void EditorApp::PollTerrainCopy() {
+    auto& job = m_terrainCopy;
+    if (!job.worker.valid() ||
+        job.worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    try {
+        job.worker.get();
+        if (job.project != m_projectGeneration) {
+            job = {};
+            return;
+        }
+        auto publish = [&](const fs::path& path, const std::string& id, const char* importer) {
+            std::string error;
+            if (!m_assetDb.IsOpen() ||
+                !m_assetDb.AdoptFile(path.generic_string(), id, importer, error))
+                throw std::runtime_error("Copy saved. Rescan the project to register " +
+                                         path.filename().string() + " " + error);
+            NotifyAssetChanged(
+                path.generic_string(), AssetUpdates::Kind::Asset, AssetUpdates::Source::Editor, 0);
+        };
+        publish(job.terrain, job.terrainGuid, "terrain");
+        publish(job.scene, job.sceneGuid, "scene");
+        Log("Created terrain and scene copy: " + ProjectRelativePath(job.scene.generic_string()));
+    } catch (const std::exception& e) {
+        job.error = e.what();
+        Log("Terrain copy: " + job.error);
+    }
+}
+
+tcp::Result EditorApp::TcpResolution(const tcp::Action& a) {
+    using Op = tcp::ResolutionOp;
+    using tour::worldchannels::Surface;
+    if (a.resolution != Op::Query && a.resolution != Op::Assets && a.mode != tcp::WorkMode::Active)
+        return {"active_required"};
+    auto* doc = m_ecotopes.bound(m_landscape.directory);
+    if (!m_landscape.loaded() || !doc)
+        return {"not_ready"};
+    const float world = doc->meta.worldSize;
+    auto& grid = doc->grid;
+    auto& profile = doc->resolution;
+    switch (a.resolution) {
+    case Op::Grid:
+        if (!grid.setWidth(a.gridWidth))
+            return {"invalid_grid"};
+        break;
+    case Op::Spacing:
+        if (!grid.setPitch(world, a.gridSpacing))
+            return {"invalid_spacing"};
+        break;
+    case Op::Preset:
+        if (!ecotope::setWorldPreset(profile, a.term.data()))
+            return {"invalid_preset"};
+        break;
+    case Op::Saved:
+        profile = doc->meta.resolution;
+        grid.setWidth(doc->sourceWidth());
+        break;
+    case Op::Copy:
+        if (!m_tcpConfig.projectWrites)
+            return {"project_read_only"};
+        if (m_ecotopes.dirty())
+            return {"dirty_source"};
+        if (m_terrainCopy.worker.valid())
+            return {"busy"};
+        if (grid.width() == doc->sourceWidth())
+            return {"unchanged_grid"};
+        if (!StartTerrainCopy())
+            return {"copy_failed"};
+        break;
+    case Op::Assets:
+    case Op::Query:
+        break;
+    }
+    tcp::Result result;
+    result.scene = m_tcpScene;
+    auto& info = result.data.emplace<tcp::ResolutionInfo>();
+    info.source = doc->sourceWidth();
+    info.sourcePitch = world / info.source;
+    info.width = grid.width();
+    info.pitch = grid.pitch(world);
+    info.world = world;
+    info.cooked = profile.Cells(Surface::Height, info.source);
+    info.dirty = m_ecotopes.dirty();
+    info.divisors[0] = unsigned(profile.world);
+    static_assert(size_t(Surface::Count) + 1 == std::tuple_size_v<decltype(info.divisors)>);
+    for (size_t i = 0; i < size_t(Surface::Count); ++i)
+        info.divisors[i + 1] = unsigned(profile.Get(Surface(i)));
+    const auto& job = m_terrainCopy;
+    if (job.project == m_projectGeneration && job.source == m_landscape.guid) {
+        info.job = job.status();
+        if (a.resolution == Op::Assets && !job.worker.valid() && job.error.empty()) {
+            info.terrain = job.terrainGuid;
+            info.sceneAsset = job.sceneGuid;
+        }
+    }
+    return result;
+}
+
 bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
     SceneTerrain asset;
     asset.guid = guid;
@@ -63,8 +257,12 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
         for (const auto& page : m_world->pages)
             pages.push_back(page.get());
         std::string placementError;
-        asset.placement = ecotope::LoadTerrainPreview(
-            asset.directory, source, pages, placementError, m_cook.contentDir);
+        asset.placement = ecotope::LoadTerrainPreview(asset.directory,
+                                                      source,
+                                                      pages,
+                                                      placementError,
+                                                      m_cook.contentDir,
+                                                      asset.edited.empty() ? 0u : asset.width);
         if (!placementError.empty())
             Log("Terrain placement preview unavailable: " + placementError);
         std::unique_ptr<tour::worldchannels::WorldChannels> channels;
@@ -102,7 +300,7 @@ bool EditorApp::BindTerrain(const std::string& guid, const tour::Doc* scene) {
         const auto& field = source.hfield;
         const auto& m = field.meta;
         const auto width = field.tilesPerAxis() * m.hRes;
-        if (!field.valid() || !m.heightR16 || (scene && asset.width != width))
+        if (!field.valid() || !m.heightR16 || (!asset.edited.empty() && asset.width != width))
             throw std::runtime_error("height grid does not match scene");
         asset.width = width;
         const auto v = camera.value_or(std::array<float, 5>{m.originX + .5f * m.worldSize,

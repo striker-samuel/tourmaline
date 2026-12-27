@@ -41,6 +41,24 @@ void EditorApp::DrawWorldChannels() {
     ImGui::SetItemTooltip("Ctrl+S saves the terrain source for every scene using this asset.");
     if (!m_ecotopes.message.empty())
         ImGui::TextWrapped("%s", m_ecotopes.message.c_str());
+    auto& copy = m_terrainCopy;
+    if (m_ecotopes.resolutions(true, copy.worker.valid()))
+        StartTerrainCopy();
+    if (copy.project == m_projectGeneration && copy.source == m_landscape.guid) {
+        if (copy.worker.valid())
+            ImGui::TextDisabled("Resampling and verifying terrain...");
+        else if (!copy.error.empty())
+            ImGui::TextWrapped("%s", copy.error.c_str());
+        else if (!copy.scene.empty()) {
+            ImGui::TextWrapped("Saved %s", copy.scene.filename().string().c_str());
+            ImGui::BeginDisabled(m_tourDirty || m_ecotopes.dirty());
+            if (ImGui::Button("Open scene copy"))
+                OpenAnySceneFile(copy.scene.generic_string());
+            ImGui::EndDisabled();
+            if (m_tourDirty || m_ecotopes.dirty())
+                ImGui::TextWrapped("Save current edits before switching scenes.");
+        }
+    }
     m_ecotopes.channelControls(m_landscape.samplePoint);
     ImGui::TextDisabled("Ctrl+S saves the shared terrain source.");
 }

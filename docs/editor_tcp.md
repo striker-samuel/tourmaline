@@ -135,6 +135,34 @@ The response includes `raised` and `lowered` counts of distinct height samples
 relative to the start of the stroke. Their sum equals `changed`. A sample that
 returns to its starting height counts toward neither direction.
 
+### World resolution
+
+Open World Channels on the current terrain, or select `tool S channels`
+and wait for the source to load. `resolution S` returns the square world
+extent in metres, source width and pitch, the proposed copy's width and
+pitch, and the cooked height width for the current source. `world`,
+`height`, `ecotope`, `density`, `coverage` and `nav` are effective divisors
+of 1, 2 or 4 per axis. `dirty` includes pending paint and cook changes.
+A grid proposal alone leaves the original source clean.
+
+The following operations require an active work block. Replace `S` with the
+current scene generation.
+
+| Command | Effect |
+| --- | --- |
+| `resolution S grid 6144` | Select a new width, from 1024 through 8192 in steps of 1024. |
+| `resolution S spacing 5` | Select the nearest available metres per sample. Read `pitch` for the actual value. |
+| `resolution S preset balanced` | Set the world profile and replace channel overrides. Also accepts `full`, `half` or `quarter`. |
+| `resolution S saved` | Restore the saved cook profile and grid proposal. Painted masks are unchanged. |
+| `resolution S copy` | With `--editor-tcp-project` enabled, publish a new project terrain and scene. Takes no path argument. |
+
+Copy requires saved shared sources and a changed grid. Poll `resolution S`
+until `job=ready`, then query `resolution S assets` for the new terrain
+`asset` and `scene_asset` GUIDs. On
+`job=error`, see the editor console. Copying continues after the work
+block ends. It leaves the active scene and save target in place. See
+[terrain grid and channel settings](editor_brush_interactions.md#world-resolution).
+
 ### Viewport layout
 
 In the world workspace, `layout S` reports `layout=single|quad`,

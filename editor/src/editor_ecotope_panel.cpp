@@ -736,11 +736,77 @@ void Panel::presets() {
     }
 }
 
-void Panel::resolutions() {
+bool Panel::resolutions(bool scene, bool busy) {
     using namespace tour::worldchannels;
-    if (!ImGui::TreeNode("World channel resolution"))
-        return;
+    if (!doc || !ImGui::TreeNode("World resolution"))
+        return false;
+    bool copy = false;
+    const auto world = doc->meta.worldSize;
+    const auto width = doc->sourceWidth();
+    ImGui::TextDisabled(
+        "%.0f m square   %u x %u   %.3f m/sample", world, width, width, world / width);
+    auto& grid = doc->grid;
+    ImGui::PushItemWidth(116);
+    const auto label = [](unsigned w) { return std::to_string(w) + " x " + std::to_string(w); };
+    if (ImGui::BeginCombo("Source grid", label(grid.width()).c_str())) {
+        for (unsigned n = 1; n <= SourceGrid::maxTiles; ++n) {
+            unsigned w = n * SourceGrid::tile;
+            if (ImGui::Selectable(label(w).c_str(), w == grid.width()))
+                grid.setWidth(w);
+        }
+        ImGui::EndCombo();
+    }
+    float pitch = grid.pitch(world);
+    if (ImGui::InputFloat("Metres / sample", &pitch, 0, 0, "%.4f"))
+        grid.setPitch(world, pitch);
+    ImGui::SetItemTooltip("Snaps to whole 1024-sample tiles. World size stays fixed.");
+    ImGui::PopItemWidth();
+    if (grid.width() != width) {
+        ImGui::TextWrapped(
+            "New grid  %u x %u   %.4f m/sample", grid.width(), grid.width(), grid.pitch(world));
+        ImGui::TextWrapped(grid.width() < width ? "Reduces fine relief in the new terrain."
+                                                : "Interpolates heights for finer sculpting.");
+        if (scene) {
+            ImGui::BeginDisabled(dirty() || doc->drawing() || busy);
+            copy = ImGui::Button("Create resized copy");
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Creates a new terrain and scene with current sculpt edits baked "
+                                  "into the heights.");
+            if (dirty())
+                ImGui::TextWrapped("Save or revert the shared source first.");
+        } else
+            ImGui::TextWrapped("Use World Channels in the open terrain scene to create the copy.");
+    }
+    ImGui::SeparatorText("Channel cooking");
     auto& r = doc->resolution;
+    const char* current = "Custom";
+    constexpr const char* names[] = {"Full", "Balanced", "Half", "Quarter"};
+    for (size_t i = 0; i < worldPresets.size(); ++i) {
+        ResolutionProfile preset;
+        if (setWorldPreset(preset, worldPresets[i]) && preset == r)
+            current = names[i];
+    }
+    ImGui::PushItemWidth(116);
+    if (ImGui::BeginCombo("World preset", current)) {
+        for (size_t i = 0; i < worldPresets.size(); ++i)
+            if (ImGui::Selectable(names[i], current == names[i]))
+                setWorldPreset(r, worldPresets[i]);
+        ImGui::EndCombo();
+    }
+    ImGui::PopItemWidth();
+    ImGui::TextWrapped("Presets replace all overrides. Balanced halves ecotope and density only.");
+    ImGui::TextDisabled("Cooked heights  %u x %u   %.3f m/sample",
+                        r.Cells(Surface::Height, width),
+                        r.Cells(Surface::Height, width),
+                        world / r.Cells(Surface::Height, width));
+    if (ImGui::Button("Reset to saved resolution")) {
+        r = doc->meta.resolution;
+        grid.setWidth(width);
+    }
+    if (!ImGui::TreeNode("Channel overrides")) {
+        ImGui::TreePop();
+        return copy;
+    }
     auto choice = [](const char* label, Resolution& value, bool inherit) {
         if (ImGui::BeginCombo(label, ResolutionProfile::Label(value).data())) {
             for (auto v :
@@ -783,9 +849,9 @@ void Panel::resolutions() {
         ImGui::TextWrapped("%s UNORM  %u x %u  %s", type, t.side, t.side, lanes);
     }
     ImGui::TextDisabled("Height R16 UNORM  %.1f KiB per tile", r.HeightTexture().Bytes() / 1024.);
-    if (ImGui::Button("Reset to saved resolution"))
-        r = doc->meta.resolution;
     ImGui::TreePop();
+    ImGui::TreePop();
+    return copy;
 }
 
 void Panel::controls() {

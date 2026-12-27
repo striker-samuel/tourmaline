@@ -753,6 +753,23 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = cmd == "clip" ? Verb::Clip : Verb::Machine;
         if (!animationAction(args, n, a))
             return {bad, {}};
+    } else if (cmd == "resolution" && n >= 2 && n <= 4) {
+        a.verb = Verb::Resolution;
+        if (n == 3 && args[2] == "saved")
+            a.resolution = ResolutionOp::Saved;
+        else if (n == 3 && args[2] == "assets")
+            a.resolution = ResolutionOp::Assets;
+        else if (n == 3 && args[2] == "copy")
+            a.resolution = ResolutionOp::Copy;
+        else if (n == 4 && args[2] == "grid" && number(args[3], a.gridWidth) && a.gridWidth)
+            a.resolution = ResolutionOp::Grid;
+        else if (n == 4 && args[2] == "spacing" && number(args[3], a.gridSpacing) &&
+                 std::isfinite(a.gridSpacing) && a.gridSpacing > 0)
+            a.resolution = ResolutionOp::Spacing;
+        else if (n == 4 && args[2] == "preset" && graphName(args[3], a.term))
+            a.resolution = ResolutionOp::Preset;
+        else if (n != 2)
+            return {bad, {}};
     } else if (cmd == "layout" && (n == 2 || n == 3)) {
         a.verb = Verb::Layout;
         if (n == 3) {
@@ -1398,6 +1415,21 @@ std::string format(const Result& r) {
                " time=" + decimal(anim->seconds) + " playing=" + std::to_string(anim->playing) +
                " loop=" + std::to_string(anim->loop) + " pose=" + std::to_string(anim->pose) +
                " follow=" + std::to_string(anim->follow) + " rate=" + decimal(anim->rate) + "\n";
+    }
+    if (auto* v = std::get_if<ResolutionInfo>(&r.data)) {
+        auto line = prefix + " source=" + decimal(v->source) +
+                    " source_pitch=" + decimal(v->sourcePitch) + " width=" + decimal(v->width) +
+                    " pitch=" + decimal(v->pitch) + " metres=" + decimal(v->world) +
+                    " cooked=" + decimal(v->cooked) + " dirty=" + std::to_string(v->dirty) +
+                    " job=" + v->job;
+        constexpr const char* names[] = {
+            "world", "height", "ecotope", "density", "coverage", "nav"};
+        for (size_t i = 0; i < v->divisors.size(); ++i)
+            line += " " + std::string(names[i]) + "=" + decimal(v->divisors[i]);
+        if (!v->terrain.empty())
+            return prefix + " job=" + v->job + " asset=" + v->terrain +
+                   " scene_asset=" + v->sceneAsset + "\n";
+        return line + "\n";
     }
     if (auto* v = std::get_if<LayoutInfo>(&r.data))
         return prefix + " layout=" + (v->quad ? "quad" : "single") +

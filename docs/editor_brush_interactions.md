@@ -288,6 +288,32 @@ IDs and placement changes in order before rendering. Undo and cancel use
 the same publication path. The brush trace separates dab evaluation and
 mask publication from rendering.
 
+## World resolution
+
+Expand **World resolution** in **World Channels** or **World Map**.
+The terrain footprint and origin stay fixed. For a 40 km square, a
+4096 grid samples every 9.765625 m. Entering **5** in **Metres / sample**
+selects 8192, or about 4.88 m per sample. The editor supports one to
+eight 1024-sample tiles per axis.
+
+**Create resized copy** in **World Channels** creates a sibling terrain
+asset and a scene with new registry identities. Save any shared source
+changes first. The copy bakes current scene sculpt edits into the heights,
+preserves mask pixels and uses the existing procedural graph references.
+Increasing the width interpolates between existing samples and gives
+future strokes more samples. Decreasing it averages heights over the
+new cells and can soften narrow ridges. Other scenes keep their original
+terrain. The copy opens only on request.
+
+**World preset** controls cooking for the existing terrain. Full, Half
+and Quarter apply a single resolution to every channel. Balanced keeps
+height, coverage and navigation full and halves ecotope and density.
+Choosing a preset replaces individual overrides. Adjust **Channel
+overrides** afterwards, then **Save source** and recook. Existing scenes
+with sculpt edits on a reduced grid reopen on that exact grid to
+preserve sample indices. A resized copy of such a scene starts from
+the edited surface at its recorded resolution.
+
 ## World Channels history
 
 Hover the dirty tile count in the World Map to see the available undo

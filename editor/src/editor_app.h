@@ -1300,7 +1300,8 @@ class EditorApp : public tour::App {
     bool SaveTourTo(const std::string& path,
                     bool becomeTarget = true,
                     bool allowExternal = false,
-                    tour::HeightEncoding heights = tour::HeightEncoding::Individual);
+                    tour::HeightEncoding heights = tour::HeightEncoding::Individual,
+                    const SceneTerrain* terrainCopy = nullptr);
     // allowExternal: internal temp
     // snapshots (cook/reload) may land outside the project; user
     // saves into a foreign dir are refused (scenes live in-project)
@@ -2032,6 +2033,22 @@ class EditorApp : public tour::App {
                        const tour::brush::Tip& tip);
     void ReplayTerrainStroke(const EditCmd& cmd, bool forward);
     SceneTerrain m_landscape;
+    struct TerrainCopy {
+        uint64_t project{};
+        std::string source, terrainGuid, sceneGuid, error;
+        std::filesystem::path terrain, scene;
+        std::future<void> worker;
+        const char* status() const {
+            if (worker.valid())
+                return "building";
+            if (!error.empty())
+                return "error";
+            return terrain.empty() ? "idle" : "ready";
+        }
+    } m_terrainCopy;
+    bool StartTerrainCopy();
+    void PollTerrainCopy();
+    tcp::Result TcpResolution(const tcp::Action& action);
     bool m_terrainRefreshPending = false;
     void StopWysiwyg();
     // The synchronized-tick halves (WorldLayer's phases drive these —

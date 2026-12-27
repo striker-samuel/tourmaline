@@ -318,8 +318,17 @@ bool EditorApp::ReplayBrush(BrushPointerInput& pointer) {
                     std::fprintf(stderr, "[BrushValue] %zu %.9g\n", slot, values[slot]);
             }
         }
-        if (preview.traceId && ((i == 40 && preview.traced()) || (i == 47 && !preview.traced())))
-            return stop("FAILED: scatter trace did not follow history");
+        if (preview.traceId && i == 40) {
+            // A saved scene can already contain this marker. The trace
+            // must follow its stable ID through undo even if its row moves.
+            const int prior = preview.indexOf(*preview.traceId);
+            if ((!run.before && prior >= 0) || preview.picked != prior ||
+                bool(preview.traced()) != (prior >= 0))
+                return stop("FAILED: scatter trace did not follow undo");
+            std::fprintf(stderr, "[BrushPinUndo] %d\n", prior);
+        }
+        if (preview.traceId && i == 47 && !preview.traced())
+            return stop("FAILED: scatter trace did not follow redo");
         if (i == 69)
             preview.clearTrace();
     }

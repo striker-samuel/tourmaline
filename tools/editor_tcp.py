@@ -316,7 +316,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "view", "render", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "resolution", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -327,6 +327,10 @@ def main():
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | prefab 0|1 | follow 0|1 | joint INDEX"))
+        elif name == "resolution":
+            cmd.add_argument("operation", nargs="*", help=(
+                "grid SAMPLES | spacing METRES | preset full|balanced|half|quarter | saved | copy | assets. "
+                "Edits require an active block, copy also requires --editor-tcp-project."))
         elif name == "layout":
             cmd.add_argument("mode", nargs="?", choices=("single", "quad", "focus", "panels", "helpers-main", "helpers-all"),
                              help="select the viewport grid or hide/restore the workspace")
@@ -771,7 +775,7 @@ def main():
                     fields.append(str(args.cursor))
                 if args.command == "asset":
                     fields = search.split()
-                if args.command in ("machine", "clip"):
+                if args.command in ("machine", "clip", "resolution"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

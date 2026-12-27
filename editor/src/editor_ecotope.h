@@ -5,6 +5,7 @@
 
 #include "editor_brush_presets.h"
 #include "editor_mask_revision.h"
+#include "editor_terrain_grid.h"
 #include <Engine/Rendergraph/terrain_hfield.h>
 #include <Engine/Rendergraph/terrain_meta.h>
 #include <Engine/Rendergraph/terrain_pack.h>
@@ -57,7 +58,8 @@ std::shared_ptr<PlacementPreview> LoadTerrainPreview(
     tour::TerrainSource& source,
     const std::vector<const tour::WorldPage*>& pages,
     std::string& placementError,
-    const std::filesystem::path& contentDir);
+    const std::filesystem::path& contentDir,
+    uint32_t editedWidth = 0);
 void LoadTerrainEffects(const std::filesystem::path& directory,
                         tour::TerrainSource& source,
                         tour::worldchannels::WorldChannels& channels,
@@ -120,6 +122,12 @@ class Document {
     using Pixel = glm::u8vec4;
     void load(const std::filesystem::path& directory);
     void save();
+    SourceGrid grid; // Proposed copy dimensions, separate from shared source settings.
+    unsigned sourceWidth() const {
+        return unsigned(heightWidth);
+    }
+    GridCopy snapshotGrid(std::span<const std::pair<uint32_t, uint16_t>> sculpt,
+                          unsigned editWidth) const;
     glm::vec2 origin() const {
         return {meta.originX, meta.originZ};
     }
@@ -272,8 +280,10 @@ class Document {
     int blocks = 0, heightWidth = 0;
     uint64_t serial = 0, metaFingerprint = 0;
     std::vector<uint8_t> savedEcotopeBytes;
+    uint64_t savedPaintStamp{};
     EcotopeTable savedTable;
     std::vector<uint16_t> heights;
+    std::vector<uint64_t> heightStamps;
     std::vector<Source> tiles;
     // Block exchange changes values, never the occupied masks or patch size.
     struct Gesture {

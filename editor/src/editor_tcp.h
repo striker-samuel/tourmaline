@@ -93,6 +93,7 @@ enum class Verb {
     AssetId,
     WorkspaceMode,
     Layout,
+    Resolution,
     Panel,
     OpenAsset,
     OpenPrefab,
@@ -147,6 +148,7 @@ enum class BrushSetting {
     Depth,
     ResetTip
 };
+enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
 enum class Layout { Current, Single, Quad, Focus, Panels, HelpersMain, HelpersAll };
 enum class Channel { Ecotope, Density, Coverage, Mix };
 enum class Pin { Current, Clear, Pick, Map, Id, Value };
@@ -265,6 +267,9 @@ struct Action {
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
     Layout layout = Layout::Current;
+    ResolutionOp resolution = ResolutionOp::Query;
+    uint32_t gridWidth{};
+    float gridSpacing{};
     std::optional<bool> panelOpen;
     AnimationOp animation = AnimationOp::Inspect;
     uint32_t priority{};
@@ -595,6 +600,14 @@ struct CueInfo {
     bool sound{}, truncated{};
     double time{};
 };
+struct ResolutionInfo {
+    unsigned source{}, width{}, cooked{};
+    float world{}, sourcePitch{}, pitch{};
+    std::array<unsigned, 6> divisors{}; // world, height, ecotope, density, coverage, nav
+    bool dirty{};
+    const char* job = "idle";
+    std::string terrain, sceneAsset;
+};
 struct LayoutInfo {
     bool quad, panels;
     int active;
@@ -687,6 +700,7 @@ struct Result {
                  CueInfo,
                  WorkspaceInfo,
                  LayoutInfo,
+                 ResolutionInfo,
                  PanelInfo,
                  WorkInfo,
                  ChangeInfo,

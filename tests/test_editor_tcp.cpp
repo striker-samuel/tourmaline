@@ -411,6 +411,34 @@ void protocol() {
     assert(action("v2 view 1").action->view == View::Current);
     assert(action("v2 view 1 matcap").action->view == View::MatCap);
     const std::string guid = "0123456789abcdef0123456789abcdef";
+    assert(action("v2 resolution 1").action->resolution == ResolutionOp::Query);
+    assert(action("v2 resolution 1 preset balanced").action->resolution == ResolutionOp::Preset);
+    assert(action("v2 resolution 1 spacing 4.5").action->gridSpacing == 4.5f);
+    assert(action("v2 resolution 1 grid 8192").action->gridWidth == 8192);
+    assert(action("v2 resolution 1 copy").action->resolution == ResolutionOp::Copy);
+    assert(action("v2 resolution 1 assets").action->resolution == ResolutionOp::Assets);
+    {
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& copy = r.data.emplace<ResolutionInfo>();
+        copy.source = copy.width = copy.cooked = 8192;
+        copy.pitch = copy.sourcePitch = copy.world = 12345.678f;
+        copy.divisors.fill(4);
+        copy.job = "building";
+        assert(format(r).size() <= maxReply);
+        copy.job = "ready";
+        copy.terrain = copy.sceneAsset = guid;
+        assert(format(r).size() <= maxReply &&
+               format(r).find("scene_asset=" + guid) != std::string::npos);
+    }
+    assert(action("v2 resolution 1 saved").action->resolution == ResolutionOp::Saved);
+    for (const auto* line : {"v2 resolution 1 grid 0",
+                             "v2 resolution 1 spacing nan",
+                             "v2 resolution 1 spacing -1",
+                             "v2 resolution 1 copy ../scene",
+                             "v2 resolution 1 grid 20.5",
+                             "v2 resolution 1 preset /x"})
+        assert(!action(line).action);
     assert(action("v2 layout 1").action->verb == Verb::Layout);
     assert(action("v2 layout 1 single").action->layout == Layout::Single);
     assert(action("v2 layout 1 quad").action->layout == Layout::Quad);

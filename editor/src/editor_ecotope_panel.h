@@ -33,6 +33,7 @@ class Panel {
     }
     bool bindScene(const std::filesystem::path& directory);
     void channelControls(glm::vec2 point);
+    bool resolutions(bool scene = false, bool busy = false);
     bool applyPreset(const editor::brush::Preset& preset);
     void paintOnly(int layer);
     bool selectRows(int first, int second = -1, float blend = 0);
@@ -103,7 +104,6 @@ class Panel {
     void terrainFilters();
     void ecotopeControls();
     void presets();
-    void resolutions();
     int overlayChannel = 0;
     void controls();
     void open();

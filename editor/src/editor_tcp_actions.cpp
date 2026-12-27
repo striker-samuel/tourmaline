@@ -263,6 +263,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb != Verb::State && (!m_world || m_workspace != Workspace::World))
         return {"not_ready"};
+    if (a.verb == Verb::Resolution)
+        return TcpResolution(a);
     if (a.verb == Verb::Layout) {
         using tcp::Layout;
         if (a.layout != Layout::Current && a.mode != tcp::WorkMode::Active)

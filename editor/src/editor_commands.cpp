@@ -5544,7 +5544,8 @@ bool EditorApp::SaveTourIncremental() {
 bool EditorApp::SaveTourTo(const std::string& tp,
                            bool becomeTarget,
                            bool allowExternal,
-                           tour::HeightEncoding heights) {
+                           tour::HeightEncoding heights,
+                           const SceneTerrain* terrainCopy) {
     if (tp.empty() || !m_world)
         return false;
     // Project workflow: scenes live inside the project folder. User
@@ -6132,9 +6133,10 @@ bool EditorApp::SaveTourTo(const std::string& tp,
     SaveOverridesToDoc(doc);
     SaveEnvToDoc(doc);           // editor IBL / env nodes — never applied at cook
     SaveDefaultCameraToDoc(doc); // world default camera (typed ref field)
-    doc.terrainGuid = m_landscape.guid;
-    doc.terrainWidth = m_landscape.width;
-    doc.terrainHeights = m_landscape.edited;
+    const auto& terrain = terrainCopy ? *terrainCopy : m_landscape;
+    doc.terrainGuid = terrain.guid;
+    doc.terrainWidth = terrain.width;
+    doc.terrainHeights = terrain.edited;
     SavePlacementToDoc(doc); // scatter graphs — editor-only, never cooked
     SaveImagesToDoc(doc);    // image definitions — editor-only, never cooked
     // (Texture relinks no longer ride the tour: they are INPUT PLUGS on
@@ -7152,8 +7154,8 @@ bool EditorApp::ReplayTourDoc(tour::Doc& doc, const std::string& sourcePath) {
         if (!cl)
             break;
         std::string imErr;
-        const smvk::TextureHandle h =
-            smvk::assets::ImportTextureAssetToCluster(*cl, hp, m_context.get(), imErr, false, nullptr, ta.path);
+        const smvk::TextureHandle h = smvk::assets::ImportTextureAssetToCluster(
+            *cl, hp, m_context.get(), imErr, false, nullptr, ta.path);
         if (h.empty()) {
             Log("tour: textureAsset import failed: '" + ta.path +
                 "': " + (imErr.empty() ? "not found (under the project root, then as-is)" : imErr) +

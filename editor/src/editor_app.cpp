@@ -464,6 +464,10 @@ void EditorApp::OpenScratchScene() {
 
 void EditorApp::Shutdown() {
     m_tcp.stop();
+    if (m_terrainCopy.worker.valid()) {
+        m_terrainCopy.worker.wait();
+        PollTerrainCopy();
+    }
     m_tcpClip = {}; // Join any outstanding parse and discard its staging file.
     StopGamePlay(); // game state dies before authored scene
     EndBrush(m_discardOnExit ? tour::brush::StrokeEnd::Cancel : tour::brush::StrokeEnd::Commit);
@@ -2339,6 +2343,7 @@ void EditorApp::DrawFrame() {
         m_fibers.Pump();
         PollCookProcess();
         PollBakeProcess();
+        PollTerrainCopy();
     }
     if (m_tcpConfig.port)
         PumpTcp();

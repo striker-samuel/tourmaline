@@ -253,6 +253,86 @@ void fixture(const fs::path& dir) {
         write(smvk::terrain::STileName(i % 2, i / 2), 256, m);
 }
 
+void sourceResolution(const fs::path& dir) {
+    using namespace tour::worldchannels;
+    SourceGrid request;
+    check(request.setWidth(4096) && request.pitch(40960) == 10.f && request.setPitch(40960, 5.1f) &&
+              request.width() == 8192 && !request.setWidth(1250) && !request.setWidth(9216) &&
+              !request.setPitch(40960, std::numeric_limits<float>::quiet_NaN()) &&
+              !request.setPitch(40960, 0) && request.width() == 8192,
+          "stable source grid controls");
+    fs::create_directory(dir);
+    fixture(dir);
+    Document d;
+    d.load(dir);
+    auto& r = d.resolution;
+    check(setWorldPreset(r, "balanced") && r.Get(Surface::Coverage) == Resolution::Full &&
+              r.Get(Surface::Height) == Resolution::Full &&
+              r.Get(Surface::Navigation) == Resolution::Full &&
+              r.Get(Surface::Density) == Resolution::Half &&
+              r.Get(Surface::Ecotope) == Resolution::Half,
+          "balanced keeps geometry, holes and navigation");
+    check(setWorldPreset(r, "quarter") && !setWorldPreset(r, "invalid") &&
+              r.Get(Surface::Height) == Resolution::Quarter &&
+              r.Get(Surface::Coverage) == Resolution::Quarter,
+          "presets clear previous overrides and reject unknown names");
+    auto refuses = [](auto fn) {
+        try {
+            fn();
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    check(refuses([&] { d.snapshotGrid({}, 0); }), "save shared settings before copying");
+    d.save();
+    tour::TerrainSource preview;
+    std::string warning;
+    LoadTerrainPreview(dir, preview, {}, warning, "art");
+    smvk::terrain::TerrainHField cooked;
+    std::vector<std::vector<uint8_t>> masks;
+    LoadTerrainSource(dir, cooked, masks);
+    check(preview.hfield.meta.hRes == 1024 && cooked.meta.hRes == 256 && d.grid.width() == 1024,
+          "cook resolution never reindexes the editor sculpt surface");
+    LoadTerrainPreview(dir, preview, {}, warning, "art", 512);
+    check(preview.hfield.meta.hRes == 512 &&
+              refuses([&] { LoadTerrainPreview(dir, preview, {}, warning, "art", 567); }),
+          "only exact existing edit grids are preserved");
+    const std::pair<uint32_t, uint16_t> sculpt[] = {{0, 64000}};
+    check(d.grid.setWidth(2048) && refuses([&] { d.snapshotGrid(sculpt, 567); }),
+          "incompatible sculpt grid rejected");
+    d.snapshotGrid(sculpt, 512).write(dir / "old-grid");
+    Document converted;
+    converted.load(dir / "old-grid");
+    check(converted.elevation({-255.875f, -255.875f}) == 64000 &&
+              // At the sixth new texel centre, X blends 1/8 of the
+              // edited neighbour with 7/8 of 3. Z clamps to the first row.
+              converted.elevation({-254.625f, -255.625f}) == 8003 &&
+              converted.elevation({-254.5f, 0}) == 3,
+          "merge reduced-grid sculpt before resampling");
+    auto copy = d.snapshotGrid(sculpt, 1024);
+    check(refuses([&] { copy.write(dir); }), "no overwrite");
+    copy.write(dir / "larger");
+    Document up;
+    up.load(dir / "larger");
+    check(up.sourceWidth() == 2048 && up.grid.pitch(up.meta.worldSize) == .25f &&
+              up.origin() == d.origin() && up.resolution == r && up.meta.worldSize == 512 &&
+              up.sample({-30, 55}) == d.sample({-30, 55}) &&
+              up.elevation({-255.875f, -255.875f}) == 64000 &&
+              d.elevation({-255.75f, -255.75f}) == 0 && up.elevation({-.125f, 0}) == 511 &&
+              up.elevation({.125f, 0}) == 512,
+          "copy bakes current sculpt, respects source and filters through seams");
+    up.grid.setWidth(1024);
+    up.snapshotGrid({}, 0).write(dir / "smaller");
+    Document down;
+    down.load(dir / "smaller");
+    check(down.sourceWidth() == 1024 && down.elevation({-.25f, 0}) == 511 &&
+              down.elevation({.25f, 0}) == 512 && down.elevation({-255.75f, -255.75f}) == 49000,
+          "area filter covers all four fine samples");
+    std::ofstream(dir / "h_00_00.png", std::ios::app | std::ios::binary) << "changed";
+    check(refuses([&] { copy.write(dir / "stale"); }), "do not use stale height sources");
+}
+
 // Drive a real ImGui gesture through the world-map dock. A nonzero
 // source weight makes the default target observable without relying on
 // any bundled preset or writing a user's preset directory.
@@ -1932,6 +2012,7 @@ int main(int argc, char** argv) {
         test(dir);
         firstMeadowDab(dir / "first_meadow");
         tileLoading(dir / "grid");
+        sourceResolution(dir / "resolution");
         indexedPaint(dir / "palette");
         restoreSource(dir / "restore");
         patchHistory(dir / "patches");

@@ -530,6 +530,48 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
         startup = expect(f"pacing {scene}", requested=args.present, pending=0, benchmark=1)
         print("Startup presentation", startup, flush=True)
 
+    if args.check_resolution or args.copy_resolution:
+        resolution = f"resolution {scene}"
+        assert client.request(f"v2 {resolution} spacing 8") == "v2 error active_required"
+        original = expect(resolution, dirty=0, job="idle")
+        source, world = int(original["source"]), float(original["metres"])
+        assert source == int(original["width"])
+        with client.work(scene):
+            for op, error in (("grid 8193", "invalid_grid"), ("preset unknown", "invalid_preset")):
+                assert client.request(f"v2 {resolution} {op}") == "v2 error " + error
+            for n in (1024, 4096, 8192):
+                result = expect(f"{resolution} grid {n}", source=source, width=n)
+                assert math.isclose(float(result["pitch"])*n, world, rel_tol=1e-6)
+            expect(f"{resolution} spacing {world / 2050}", width=2048)
+            for preset, div, fine in (("half", 2, 2), ("quarter", 4, 4), ("balanced", 2, 1),
+                                      ("full", 1, 1)):
+                expect(f"{resolution} preset {preset}", source=source, width=2048,
+                       world=div, height=fine, coverage=fine, density=div, ecotope=div, nav=fine,
+                       cooked=source // fine)
+            assert expect(f"{resolution} saved") == original
+            if args.copy_resolution:
+                n = 2048 if source != 2048 else 8192
+                expect(f"{resolution} grid {n}")
+                t = time.perf_counter()
+                expect(f"{resolution} copy", job="building")
+                enqueue = time.perf_counter()-t
+                for _ in range(300):
+                    time.sleep(.05)
+                    status = expect(resolution, source=source)
+                    if status["job"] != "building":
+                        break
+                assert status["job"] == "ready", status
+                status = expect(f"{resolution} assets", job="ready")
+                for key in ("asset", "scene_asset"):
+                    expect(f"resolve {scene} {status[key]}", guid=status[key])
+                assert status["asset"] != status["scene_asset"]
+                print("Published source copy", status, "enqueue", round(1000*enqueue, 2),
+                      "ms, ready", round(time.perf_counter()-t, 3), "s", flush=True)
+                expect(f"{resolution} saved", width=source)
+            else:
+                assert client.request(f"v2 {resolution} copy") == "v2 error project_read_only"
+        print("World grid and cook presets restored", original, flush=True)
+
     def registry(term, *, encoded=False):
         cursor = "0"
         for _ in range(128):
@@ -630,7 +672,8 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 if method == "stroke":
                     assert math.isclose(float(changed["height"]), float(ui_value), rel_tol=1e-7)
             elif tool == "scatter":
-                assert original["preview"] == "empty", original
+                if not int(before):
+                    assert original["preview"] == "empty", original
                 assert changed["preview"] == "ready" and float(changed["mask"]) > 0, changed
                 if method == "stroke":
                     mask, accepted, candidates = ui_value.split(",")
@@ -650,7 +693,7 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 assert after == counts[tool], (tool, after, counts)
             pin = None
             if method == "stroke" and tool == "scatter" and mouse_pin:
-                u_pin, v_pin, stable, index, values = mouse_pin
+                u_pin, v_pin, stable, index, undo_index, values = mouse_pin
                 start = expect("state")
                 pin = expect(f"pin {scene} pick {u_pin} {v_pin}", state="ready",
                              stable=stable, index=index)
@@ -691,7 +734,10 @@ def verify(client, token, counts, contacts, mouse_boxes, mouse_pin, args, prefs)
                 assert [expect(q) for q in checks] == (prior if verb == "undo" else samples)
                 if pin:
                     if verb == "undo":
-                        expect(f"pin {scene}", state="missing", stable=pin["stable"])
+                        if undo_index < 0:
+                            expect(f"pin {scene}", state="missing", stable=pin["stable"])
+                        else:
+                            expect(f"pin {scene}", state="ready", stable=pin["stable"], index=undo_index)
                     else:
                         assert expect(f"pin {scene}") == pin
                 if compare_pixels:
@@ -2097,6 +2143,8 @@ def run(args, prefs):
     exe = args.exe.resolve()
     cmd = [exe, "--project", args.project_copy.resolve(), "--scene", args.scene.resolve(),
            "--editor-tcp", "0", "--editor-tcp-actions", "--matcap=clay"]
+    if args.copy_resolution:
+        cmd.append("--editor-tcp-project")
     if args.present:
         cmd.extend(["--present", args.present])
     # Redirect both streams to a fresh log. Never leave a full pipe behind.
@@ -2118,7 +2166,13 @@ def run(args, prefs):
             else:
                 raise TimeoutError("pointer replay did not complete")
             port, = re.findall(r"TOURMALINE_EDITOR_TCP v1 127\.0\.0\.1 (\d+)", text)
-            counts = dict(re.findall(r"tool=(\w+) cycle=0 before=0 after=(\d+) restored=0 ok", text))
+            counts = {}
+            for tool, initial, changed, restored in re.findall(
+                    r"tool=(\w+) cycle=0 before=(\d+) after=(\d+) restored=(\d+) ok", text):
+                assert initial == restored and int(changed) > int(initial)
+                if tool != "scatter" or args.paint:
+                    assert initial == "0", "the map painting fixture must start with no edits"
+                counts[tool] = changed
             assert len(counts) == 3, counts
             if args.check_reopen:
                 opens = text.count("[Editor] Tour opened: " + str(args.scene.resolve()))
@@ -2140,7 +2194,8 @@ def run(args, prefs):
             if markers:
                 rows = re.findall(r"\[BrushValue\] (\d+) (\S+)", text)
                 assert [int(i) for i, _ in rows] == list(range(len(rows))), rows
-                mouse_pin = (*markers[0], *pins[0], [float(v) for _, v in rows])
+                undo_index, = re.findall(r"\[BrushPinUndo\] (-?\d+)", text)
+                mouse_pin = (*markers[0], *pins[0], int(undo_index), [float(v) for _, v in rows])
             if args.check_scatter_focus:
                 assert mouse_pin and mouse_pin[-1], "aim the camera at a visible Scatter stroke"
             with Client(int(port)) as client:
@@ -2183,6 +2238,10 @@ if __name__ == "__main__":
                              "(needs Pillow and a stable preview)")
     parser.add_argument("--present", choices=("fifo", "mailbox", "immediate", "relaxed"),
                         help="request a presentation mode and report the active mode on startup")
+    parser.add_argument("--check-resolution", action="store_true",
+                        help="exercise grid, spacing and channel presets without saving")
+    parser.add_argument("--copy-resolution", action="store_true",
+                        help="also create a new terrain and scene in the disposable project")
     parser.add_argument("--check-layout", action="store_true",
                         help="exercise fullscreen I and quad V, live pixels and picking")
     parser.add_argument("--check-workspaces", action="store_true",

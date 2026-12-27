@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <bit>
 #include <bitset>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -286,7 +287,8 @@ void loadTiles(const fs::path& directory,
                smvk::terrain::TerrainHField& field,
                std::vector<std::vector<uint8_t>>& masks,
                PlacementSource& source,
-               bool preview) {
+               bool preview,
+               uint32_t editedWidth = 0) {
     namespace t = smvk::terrain;
     const auto text = readFile(directory / "terrain.meta");
     std::string err;
@@ -294,8 +296,26 @@ void loadTiles(const fs::path& directory,
     if (!t::ParseTerrainMetaText({reinterpret_cast<const char*>(text.data()), text.size()}, m, err))
         throw std::runtime_error(err);
     const auto n = t::TilesPerAxis(m), blocks = t::BlocksPerAxis(m);
-    if (blocks > maxMaskTilesPerAxis || n > 8 || !std::isfinite(m.baseY + m.range))
+    if (blocks > maxMaskTilesPerAxis || n > SourceGrid::maxTiles ||
+        !std::isfinite(m.baseY + m.range))
         throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
+    // Authoring always uses the source grid. World/channel cook settings
+    // must not reinterpret a saved .tour sculpt index on the next open.
+    // If an existing sculpt was made on a reduced grid, keep that exact grid.
+    if (preview) {
+        auto& height = m.resolution.overrides[size_t(tour::worldchannels::Surface::Height)];
+        using tour::worldchannels::Resolution;
+        height = Resolution::Full;
+        if (editedWidth) {
+            if (editedWidth == n * hSide / 2)
+                height = Resolution::Half;
+            else if (editedWidth == n * hSide / 4)
+                height = Resolution::Quarter;
+            else if (editedWidth != n * hSide)
+                throw std::runtime_error("Height edits do not match the terrain source grid");
+        }
+        m.hRes = m.resolution.HeightTexture().side;
+    }
     auto& paint = source.paint;
     auto& table = source.table;
     paint.resize(blocks * blocks);
@@ -349,10 +369,11 @@ std::shared_ptr<PlacementPreview> LoadTerrainPreview(
     tour::TerrainSource& source,
     const std::vector<const tour::WorldPage*>& pages,
     std::string& placementError,
-    const fs::path& contentDir) {
+    const fs::path& contentDir,
+    uint32_t editedWidth) {
     placementError.clear();
     PlacementSource data;
-    loadTiles(directory, source.hfield, source.masks, data, true);
+    loadTiles(directory, source.hfield, source.masks, data, true, editedWidth);
     source.ecotopes = std::move(data.table);
     source.ecotopePaint = std::move(data.index);
     source.ecotopeCollections.reset();
@@ -419,13 +440,17 @@ void Document::load(const fs::path& directory) {
     blocks = int(smvk::terrain::BlocksPerAxis(meta));
     const int n = int(smvk::terrain::TilesPerAxis(meta));
     heightWidth = n * hSide;
+    grid.tiles = unsigned(n);
     // The full 40 km test source uses 432 MiB. Bound eager loading
     // independently of the much larger paged runtime limit.
-    if (blocks > 48 || n > 8 || !std::isfinite(meta.baseY + meta.range))
+    if (blocks > maxMaskTilesPerAxis || n > int(SourceGrid::maxTiles) ||
+        !std::isfinite(meta.baseY + meta.range))
         throw std::runtime_error("Editor limit is 48 x 48 masks and 8 x 8 height tiles");
     heights.resize(size_t(heightWidth) * heightWidth);
-    loadGrid(n, heightReaders, [&](unsigned, unsigned x, unsigned z) {
-        const auto pixels = decode(root / (smvk::terrain::HTileName(x, z) + ".png"), hSide);
+    heightStamps.resize(n * n);
+    loadGrid(n, heightReaders, [&](unsigned tile, unsigned x, unsigned z) {
+        const auto pixels =
+            decode(root / (smvk::terrain::HTileName(x, z) + ".png"), hSide, &heightStamps[tile]);
         for (int j = 0; j < hSide; ++j)
             for (int i = 0; i < hSide; ++i) {
                 const auto p = pixels[j * hSide + i];
@@ -434,6 +459,7 @@ void Document::load(const fs::path& directory) {
     });
     tiles.resize(blocks * blocks);
     savedEcotopeBytes = EcotopeTable::Read(root);
+    savedPaintStamp = fingerprint(savedEcotopeBytes);
     const auto& data = savedEcotopeBytes;
     if (!data.empty())
         ecotopes = EcotopeTable::Decode(data, blocks, side, [&](unsigned i, auto t) {
@@ -450,6 +476,214 @@ void Document::load(const fs::path& directory) {
         tiles[i].live.pixels = decode(mask(i), side, &tiles[i].fingerprint);
         tiles[i].savedStamp = tiles[i].live.stamp(ecotopes, layout);
     });
+}
+
+GridCopy Document::snapshotGrid(std::span<const std::pair<uint32_t, uint16_t>> sculpt,
+                                unsigned editWidth) const {
+    if (drawing() || dirtyCount() || profileChanged())
+        throw std::runtime_error("Save the world channel source before creating a copy");
+    if (grid.tiles == 0 || grid.tiles > SourceGrid::maxTiles)
+        throw std::runtime_error("Invalid target height grid");
+    GridCopy copy;
+    if (!sculpt.empty()) {
+        if (editWidth != sourceWidth() && editWidth != sourceWidth() / 2 &&
+            editWidth != sourceWidth() / 4)
+            throw std::runtime_error("Height edits do not match the terrain source grid");
+        copy.editStep = sourceWidth() / editWidth;
+    }
+    copy.root = root;
+    copy.original = {sourceWidth() / hSide};
+    copy.target = grid;
+    copy.sculpt.assign(sculpt.begin(), sculpt.end());
+    copy.metaStamp = metaFingerprint;
+    copy.paintStamp = savedPaintStamp;
+    copy.heightStamps = heightStamps;
+    for (const auto& tile : tiles)
+        copy.maskStamps.push_back(tile.fingerprint);
+    return copy;
+}
+
+namespace {
+// Separable filters with integer weights. Derive indices on the whole
+// field so bilinear taps on tile edges read the neighbouring source PNG.
+// For reductions integrate the exact overlap with each source cell.
+struct GridFilter {
+    struct Tap {
+        unsigned index, weight;
+    };
+    std::array<Tap, SourceGrid::maxTiles + 1> taps{};
+    unsigned count = 0, sum = 0;
+
+    GridFilter(int cell, int from, int to) {
+        auto add = [&](int i, int weight) {
+            if (weight) {
+                taps[count++] = {unsigned(std::clamp(i, 0, from - 1)), unsigned(weight)};
+                sum += unsigned(weight);
+            }
+        };
+        if (to >= from) {
+            const int center = (2 * cell + 1) * from - to;
+            const int first = center < 0 ? -1 : center / (2 * to);
+            const int remainder = center - first * (2 * to);
+            add(first, 2 * to - remainder);
+            add(first + 1, remainder);
+        } else {
+            const int lo = cell * from, hi = lo + from;
+            for (int i = lo / to; i * to < hi; ++i)
+                add(i, std::min((i + 1) * to, hi) - std::max(i * to, lo));
+        }
+    }
+};
+
+std::string resizeMeta(const std::vector<uint8_t>& bytes,
+                       unsigned targetTiles,
+                       smvk::terrain::TerrainMeta& m) {
+    std::string input(bytes.begin(), bytes.end()), result, error;
+    if (!smvk::terrain::ParseTerrainMetaText(input, m, error))
+        throw std::runtime_error(error);
+    char text[48]{};
+    auto size = std::to_chars(text, text + sizeof(text), m.worldSize / targetTiles);
+    if (size.ec != std::errc{})
+        throw std::runtime_error("Invalid height tile dimensions");
+    for (size_t start = 0; start < input.size();) {
+        auto end = input.find('\n', start);
+        end = end == std::string::npos ? input.size() : end + 1;
+        const auto line = std::string_view(input).substr(start, end - start);
+        auto key = line.substr(0, line.find('='));
+        const auto first = key.find_first_not_of(" \t");
+        if (first != std::string_view::npos &&
+            key.substr(first, key.find_last_not_of(" \t") - first + 1) == "hTileSize") {
+            result += "hTileSize=";
+            result.append(text, size.ptr);
+            if (line.ends_with("\r\n"))
+                result += "\r\n";
+            else if (line.ends_with("\n"))
+                result += '\n';
+        } else
+            result += line;
+        start = end;
+    }
+    smvk::terrain::TerrainMeta check;
+    if (!smvk::terrain::ParseTerrainMetaText(result, check, error) ||
+        smvk::terrain::TilesPerAxis(check) != targetTiles)
+        throw std::runtime_error("Invalid output terrain metadata: " + error);
+    return result;
+}
+} // namespace
+
+void GridCopy::write(const fs::path& output) const {
+    namespace t = smvk::terrain;
+    if (!original.tiles || original.tiles > SourceGrid::maxTiles || !target.tiles ||
+        target.tiles > SourceGrid::maxTiles || (editStep != 1 && editStep != 2 && editStep != 4) ||
+        heightStamps.size() != original.tiles * original.tiles)
+        throw std::runtime_error("Invalid height grid");
+    // Reserve a new staging directory. Never replace a source file.
+    if (!fs::create_directory(output))
+        throw std::runtime_error("The grid output folder already exists");
+    const auto sourceFile = [&](const fs::path& name) {
+        const auto path = root / name;
+        if (!fs::is_regular_file(fs::symlink_status(path)))
+            throw std::runtime_error("Expected a regular terrain file: " + name.string());
+        return path;
+    };
+    const auto text = readFile(sourceFile("terrain.meta"));
+    if (fingerprint(text) != metaStamp)
+        throw std::runtime_error("The terrain settings changed outside the editor");
+    t::TerrainMeta meta;
+    const auto updated = resizeMeta(text, target.tiles, meta);
+    const auto blocks = t::BlocksPerAxis(meta);
+    if (t::TilesPerAxis(meta) != original.tiles || maskStamps.size() != size_t(blocks) * blocks)
+        throw std::runtime_error("The source grid changed");
+    const unsigned from = original.width() / editStep, to = target.width(),
+                   sideIn = hSide / editStep;
+    std::vector<Pixel> samples(size_t(from) * from);
+    loadGrid(original.tiles, heightReaders, [&](unsigned i, unsigned tx, unsigned tz) {
+        uint64_t stamp;
+        auto pixels = decode(sourceFile(t::HTileName(tx, tz) + ".png"), hSide, &stamp);
+        if (stamp != heightStamps[i])
+            throw std::runtime_error("A height tile changed outside the editor");
+        if (editStep > 1) {
+            // Reconstruct exactly the grid the older scene was sculpted on
+            // before applying overrides. A new cook preset must not affect it.
+            tour::worldchannels::ResolutionProfile reduced;
+            reduced.world = tour::worldchannels::Resolution(editStep);
+            const auto bytes = terraincook::CookHeights(
+                {reinterpret_cast<const uint8_t*>(pixels.data()), pixels.size() * sizeof(Pixel)},
+                hSide,
+                reduced);
+            std::memcpy(pixels.data(), bytes.data(), bytes.size());
+        }
+        for (unsigned z = 0; z < sideIn; ++z)
+            std::copy_n(
+                &pixels[z * sideIn], sideIn, &samples[(tz * sideIn + z) * from + tx * sideIn]);
+    });
+    for (const auto& [index, value] : sculpt) {
+        auto& sample = samples.at(index);
+        sample.r = uint8_t(value >> 8);
+        sample.g = uint8_t(value);
+    }
+    const auto nearest = [from, to](unsigned i) { return (2 * i + 1) * from / (2 * to); };
+    std::vector<GridFilter> axis;
+    axis.reserve(to);
+    for (unsigned i = 0; i < to; ++i)
+        axis.emplace_back(i, from, to);
+    loadGrid(target.tiles, heightReaders, [&](unsigned, unsigned tx, unsigned tz) {
+        std::vector<Pixel> tile(size_t(hSide) * hSide);
+        for (int z = 0; z < hSide; ++z) {
+            const auto& row = axis[tz * hSide + z];
+            for (int x = 0; x < hSide; ++x) {
+                const auto& col = axis[tx * hSide + x];
+                uint64_t total = 0;
+                for (unsigned j = 0; j < row.count; ++j) {
+                    const auto [v, wz] = row.taps[j];
+                    for (unsigned k = 0; k < col.count; ++k) {
+                        const auto [u, wx] = col.taps[k];
+                        const auto p = samples[v * from + u];
+                        total += uint64_t(p.r * 256u + p.g) * wz * wx;
+                    }
+                }
+                const auto area = col.sum * row.sum;
+                const auto height = (total + area / 2) / area;
+                // Keep the reserved B/A lanes from the nearest source sample.
+                const auto p = samples[nearest(tz * hSide + z) * from + nearest(tx * hSide + x)];
+                tile[z * hSide + x] = Pixel(uint8_t(height >> 8), uint8_t(height), p.b, p.a);
+            }
+        }
+        const auto path = output / (t::HTileName(tx, tz) + ".png");
+        auto write = [](void* context, void* data, int n) {
+            static_cast<std::ofstream*>(context)->write(static_cast<char*>(data), n);
+        };
+        std::ofstream out(path, std::ios::binary);
+        const auto encoded =
+            stbi_write_png_to_func(write, &out, hSide, hSide, 4, tile.data(), hSide * 4);
+        out.close();
+        if (!encoded || !out || decode(path, hSide) != tile)
+            throw std::runtime_error("Cannot verify " + path.filename().string());
+    });
+    loadGrid(blocks, maskReaders, [&](unsigned i, unsigned x, unsigned z) {
+        const auto file = t::STileName(x, z) + ".png";
+        fs::copy_file(sourceFile(file), output / file);
+        if (fingerprint(readFile(output / file)) != maskStamps[i])
+            throw std::runtime_error("A mask changed outside the editor");
+    });
+    // These are the terrain cook inputs. The graphs referenced by
+    // world.effects keep their registry IDs and are shared with the source.
+    for (const auto* name : {EcotopeTable::File,
+                             "ecotopes.placement",
+                             "spline.placement",
+                             "world.effects",
+                             "surfaces.bin",
+                             "rivers.bin"}) {
+        if (fs::exists(root / name))
+            fs::copy_file(sourceFile(name), output / name);
+    }
+    if (fingerprint(EcotopeTable::Read(output)) != paintStamp)
+        throw std::runtime_error("The ecotope table changed outside the editor");
+    std::ofstream out(output / "terrain.meta", std::ios::binary);
+    out.write(updated.data(), std::streamsize(updated.size()));
+    out.close();
+    if (!out)
+        throw std::runtime_error("Cannot write terrain metadata");
 }
 
 void Document::save() {
@@ -586,6 +820,7 @@ void Document::save() {
     }
     if (savePaint) {
         savedEcotopeBytes = std::move(data);
+        savedPaintStamp = fingerprint(savedEcotopeBytes);
         savedTable = std::move(nextTable);
     }
     for (size_t k = 0; k < dirty.size(); ++k) {
