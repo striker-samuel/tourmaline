@@ -358,6 +358,67 @@ separate ecotope repaint hid the ground without advancing its generation.
 Undo restored the sampled source values. An explicit rebuild brought
 the mesh back.
 
+### Moving Highlands comparison, 28 December 2026
+
+The Release build at f3eba4b62 used the private 480 m woodland bake
+with 15% openings. Run Benchmark with `--disable_control --bench 356
+--bench-passes --present immediate --bench-move=31 --bench-turn=3`.
+Start at (-244, 1020, -9030) facing (-0.54, -0.27, 1). The ten warmup
+frames hold the camera still. The last eye was (-352.542, 978.164,
+-8888.481) in every launch. The hidden Vulkan window used 3840×2160
+output and 2880×1620 internal rendering via the tonemap linear sampler.
+The GPU was an RTX 5070 Ti. Live DDGI, RT sun, SSR and volumetric fog
+were enabled. AA and DLSS were off. Seed 42 and the shared pipeline
+cache were fixed. Ground only uses the 4 m package with hulls disabled.
+
+Five rounds rotated launch order. First is the first launch of each
+case. Repeat is the median of the next four per-run results. Loop
+times include presentation and all 356 measured frames. GPU and pass
+times use the last 300 of 354 retired frames. Trace sums both cascades
+per frame. AS includes the CPU work and wait for the initial build of
+the entire ray scene. It is outside the measured flight.
+
+| Canopy | Triangles | First loop / GPU p95 (ms) | Repeat loop p50 / p95 / p99 (ms) | Repeat GPU p50 / p95 (ms) | RT sun / trace p50 (µs) | Initial AS (ms) | Worst crossing (ms) |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| Ground only | 0 | 32.01 / 23.62 | 30.04 / 31.57 / 32.33 | 22.57 / 23.49 | 141 / 14 | 46.44 | 32.89 |
+| 2 m | 223,004 | 31.87 / 23.57 | 30.23 / 31.90 / 32.90 | 22.59 / 23.49 | 102 / 23 | 46.06 | 33.54 |
+| 4 m | 58,348 | 31.99 / 23.63 | 30.10 / 31.81 / 32.47 | 22.60 / 23.54 | 127 / 23 | 47.96 | 32.67 |
+| 8 m | 15,472 | 31.80 / 23.52 | 29.96 / 31.66 / 32.31 | 22.42 / 23.40 | 96 / 22 | 43.53 | 32.86 |
+| Auto | 72,252 | 31.58 / 23.50 | 30.00 / 31.70 / 32.85 | 22.58 / 23.50 | 101 / 23 | 43.19 | 37.02 |
+
+Worst crossing is the maximum loop time across repeat runs within two
+frames of each 32 m boundary, clipped to the measured window. The
+crossings occur at measured frames 14, 49, 88, 163, 166, 248, 264, 335
+and 355. Each launch built the ray scene once and logged six cache
+hits. No ecotope tiles exited. This does not measure eviction or
+replacement. The streaming pool peaked at 895 MiB. A separate 4 m
+diagnostic sampled 5,548 MiB of device-local usage at frame 315.
+That single reading is insufficient to establish peak VRAM use.
+
+#### Isolating the forest cost
+
+Three runs per row used the same path and settings as above. The first
+two replayed the same December 26 ForestDescent-gi package on the
+archived 2793518d5 executable and its matching shaders, then on the
+December 28 build. The last two used a pair of private Highlands cooks
+on the new build. Only the optional edge recipe changed in that pair.
+These controls have no ray hulls or coarse ground mesh.
+
+| Build and content | Median loop p50 / p95 (ms) | GPU p50 (ms) | Four raster cascades p50 (ms) | Placement depth p50 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Dec 26, common release | 27.34 / 29.06 | 19.83 | 4.94 | 2.43 |
+| Dec 28, common release | 27.05 / 28.71 | 19.69 | 4.94 | 2.46 |
+| Dec 28, original stand mix | 26.89 / 28.45 | 19.40 | 4.94 | 2.46 |
+| Dec 28, test edge mix | 30.19 / 31.63 | 22.71 | 6.65 | 3.88 |
+
+The test mix puts seven of eight edge tickets on species 5 and the
+other on species 4 across rows 3 through 6. This stress recipe changes
+the mesh at existing sites. It is confined to the lab. Its two largest
+pass increases are 1.72 ms of raster shadows and 1.42 ms of placement
+depth. The same-package runs show no comparable slowdown from changing
+the executable and shaders alone. These numbers apply to this forest
+flight and cannot establish the performance of the full descent.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the
