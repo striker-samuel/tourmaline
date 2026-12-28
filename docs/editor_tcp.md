@@ -529,6 +529,7 @@ workspace. `asset` and `resolve` remain available in all workspaces.
 
 | Command | Behavior |
 | --- | --- |
+| `theme S [graphite/light/midnight/evergreen]` | Inspect or change the editor palette. Returns the selected theme and the loaded and expected SVG counts. The next frame adopts the colors. The editor saves the preference on exit. Available without a world. |
 | `workspace S [assets/animation/graph/particles/world]` | Return or change workspace. Reports whether a world or prefab exists, selected GUID and graph dirtiness. World requires an open scene. |
 | `openasset S GUID` | Select a registered project file. Clips open Animation, state machines open Graph and effects open Particles. |
 | `openprefab S GUID` | Request an existing project `.tour` as a separate preview at the next frame boundary. Check `workspace` for completion. |

@@ -979,6 +979,7 @@ class EditorApp : public tour::App {
     void DrawUI(smvk::Extent2D targetExtent);
     void DrawMenuBar();
     void DrawThemeMenu();
+    void SetEditorTheme(size_t index);
     void ApplyEditorColors();
     bool IsLightTheme() const;
     void DrawMenuDialogs();
@@ -2791,6 +2792,7 @@ class EditorApp : public tour::App {
     std::string m_pendingGltf; // CLI or UI open queued for a safe scene boundary
     bool m_worldBoundary = false;
     size_t m_theme = 0;
+    bool m_palettePending = false;
     std::string m_prefsPath;   // Documents/tourmalineEditor/editor.prefs
     std::string m_dockIniPath; // Layout persistence, separate from .tour
     ImGuiID m_labelFontId = 0;

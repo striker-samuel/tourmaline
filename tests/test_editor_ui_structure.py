@@ -6,6 +6,7 @@ Compilation and interactive Vulkan testing must be performed separately.
 """
 from pathlib import Path
 import re
+from xml.etree import ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 src = root / "editor" / "src"
@@ -69,6 +70,18 @@ panel_header = (src / "ui" / "panel_registry.h").read_text(encoding="utf-8")
 assert '"Hierarchy"' not in panel_header and "InputTextWithHint" in registry
 assert "%zu nodes" not in outliner and " [locator]" not in outliner
 assert "globals:World" in outliner
+# Every registered image must ship on case-sensitive installations as well.
+icons = (src / "svg_icons.cpp").read_text(encoding="utf-8")
+registered_icons = re.findall(r'\{IconType::\w+, "([\w-]+\.svg)"\}', icons)
+icon_files = {p.name: p for p in (src.parent / "icons").glob("*.svg")}
+assert registered_icons and len(registered_icons) == len(set(registered_icons))
+assert set(registered_icons) <= icon_files.keys(), set(registered_icons) - icon_files.keys()
+for name in registered_icons:
+    svg = ET.parse(icon_files[name]).getroot()
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg" and len(svg), name
+assert "I::BrushInactive" in main and "I::TransposeInactive" in main
+assert "IconType::Spot" in outliner and "IconType::Prefab" in outliner
+assert "DrawThemeMenu()" in main and "m_palettePending" in main
 assert "ImGuiListClipper" in outliner and "IncludeItemByIndex" in outliner
 # Mesh selection must never decode a whole source image or immediately
 # free a descriptor referenced by in-flight preview draw data.

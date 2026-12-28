@@ -147,6 +147,8 @@ class EditorClientTests(unittest.TestCase):
             ("particle 3 stage pixels", "v2 particle 3 stage pixels"),
             ("effect 3", "v2 effect 3"),
             ("effect 3 reload", "v2 effect 3 reload"),
+            ("theme 3", "v2 theme 3"),
+            ("theme 3 evergreen", "v2 theme 3 evergreen"),
             ("workspace 3 particles", "v2 workspace 3 particles"),
             ("particle 3 node 2", "v2 particle 3 node 2"),
             ("particle 3 param 4 height -50 12.5", "v2 particle 3 param 4 height -50 12.5"),

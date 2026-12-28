@@ -154,6 +154,15 @@ bool EditorApp::EnsureSvgIcons() {
         {IconType::BrushInactive, "brush_inactive.svg"},
         {IconType::TransposeInactive, "tool_transpose_inactive.svg"},
     };
+    static_assert(std::size(kIcons) == size_t(IconType::Count));
+    static_assert(
+        [] {
+            for (size_t i = 0; i < std::size(kIcons); ++i)
+                if (size_t(kIcons[i].t) != i)
+                    return false;
+            return true;
+        }(),
+        "SVG slots must be registered once each, in IconType order");
     // The user-texture sampler: linear + clamp-to-edge.
     const uint32_t samplerIdx = m_context->GetOrCreateSampler(
         smvk::SamplerCreateInfo{.magFilter = smvk::Filter::Linear,
@@ -177,12 +186,20 @@ bool EditorApp::EnsureSvgIcons() {
             continue;
         svg.resize(svg.size() + 1, '\0');
         NSVGimage* img = nsvgParse(svg.data(), "px", 96.0f);
-        if (!img || !(img->width > 0.0f) || !(img->height > 0.0f))
+        if (!img)
             continue;
+        if (!(img->width > 0.0f) || !(img->height > 0.0f)) {
+            nsvgDelete(img);
+            continue;
+        }
         constexpr int kSize = 64;
         std::vector<unsigned char> px(size_t(kSize) * size_t(kSize) * 4, 0);
         {
             NSVGrasterizer* rast = nsvgCreateRasterizer();
+            if (!rast) {
+                nsvgDelete(img);
+                continue;
+            }
             nsvgRasterize(rast,
                           img,
                           0.0f,

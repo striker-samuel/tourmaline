@@ -1015,16 +1015,11 @@ void EditorApp::DrawAssetsPanel() {
         } else {
             const IconTex& icon = m_icons[size_t(e.icon)];
             if (icon.imgui != 0) {
-                ImU32 tint = e.dir ? IM_COL32(255, 168, 65, 255) : IM_COL32_WHITE;
-                if (IsLightTheme())
-                    tint = e.dir ? ImGui::GetColorU32(ui::changeColors.pending)
-                                 : ImGui::GetColorU32(ImGuiCol_Text);
-                dl->AddImage(icon.imgui,
-                             ico,
-                             ImVec2(ico.x + iconS, ico.y + iconS),
-                             {0, 0},
-                             {1, 1},
-                             tint);
+                const ImU32 tint = e.dir            ? ImGui::GetColorU32(ImGuiCol_CheckMark)
+                                   : IsLightTheme() ? ImGui::GetColorU32(ImGuiCol_Text)
+                                                    : IM_COL32_WHITE;
+                dl->AddImage(
+                    icon.imgui, ico, ImVec2(ico.x + iconS, ico.y + iconS), {0, 0}, {1, 1}, tint);
             } else {
                 DrawAssetIconFallback(dl, ico, iconS, e.icon);
             }

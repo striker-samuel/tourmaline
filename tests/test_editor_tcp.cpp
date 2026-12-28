@@ -804,6 +804,12 @@ void workspaceProtocol(const auto& action, const std::string& guid) {
     assert(dock && dock->separateWindow == false && !dock->panelOpen);
     assert(!action("v2 panel 1 viewport detach extra").action);
     assert(!action("v2 panel 1 tools toggle").action && !action("v2 panel 1 ../x").action);
+    assert(!action("v2 theme 1").action->theme);
+    for (size_t i = 0; i < editor::themeNames.size(); ++i) {
+        const auto theme = action("v2 theme 1 " + std::string(editor::themeNames[i])).action;
+        assert(theme && theme->verb == Verb::Theme && theme->theme == i);
+    }
+    assert(!action("v2 theme 1 blue").action && !action("v2 theme 1 graphite 2").action);
     const auto workspace = action("v2 workspace 1 animation").action;
     assert(workspace && workspace->verb == Verb::WorkspaceMode &&
            workspace->workspace == editor::Workspace::Animation);
@@ -1756,8 +1762,12 @@ void workSessions() {
     bg.session = 5;
     bg.project = 1;
     assert(!bg.prepare(*add, 3) && add->session == 5 && add->project == 1);
-    for (auto cmd :
-         {"v2 select 1 2", "v2 workspace 1 graph", "v2 undo 1", "v2 clear 1", "v2 clip 1"}) {
+    for (auto cmd : {"v2 select 1 2",
+                     "v2 workspace 1 graph",
+                     "v2 theme 1 light",
+                     "v2 undo 1",
+                     "v2 clear 1",
+                     "v2 clip 1"}) {
         auto a = parse(cmd);
         assert(a && std::string_view(bg.prepare(*a, 3)) == "background_only");
     }

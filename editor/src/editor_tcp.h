@@ -102,6 +102,7 @@ enum class Verb {
     Asset,
     AssetId,
     WorkspaceMode,
+    Theme,
     Layout,
     Console,
     SelectMode,
@@ -417,6 +418,7 @@ struct Action {
     int64_t cursor = 0;
     uint64_t gpuFrame = 0; // zero requests a new retired-frame snapshot
     std::optional<Workspace> workspace;
+    std::optional<size_t> theme;
     Probe probe = Probe::Status;
     ConsoleOp consoleOp{};
     LayerOp layerOp{};
@@ -899,6 +901,9 @@ struct PanelInfo {
     const char* key;
     bool open, visible, pending, separate;
 };
+struct ThemeInfo {
+    size_t index{}, loaded{}, total{};
+};
 struct WorkspaceInfo {
     Workspace mode;
     bool world, prefab, graphDirty;
@@ -992,6 +997,7 @@ struct Result {
                  TakeInfo,
                  CueInfo,
                  WorkspaceInfo,
+                 ThemeInfo,
                  ProbeInfo,
                  ConsoleInfo,
                  LayerInfo,

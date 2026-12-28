@@ -1377,6 +1377,14 @@ Request control(Text rest, Text token, bool& authorized) {
             else
                 return {bad, {}};
         }
+    } else if (cmd == "theme" && (n == 2 || n == 3)) {
+        a.verb = Verb::Theme;
+        if (n == 3) {
+            const auto it = std::find(themeNames.begin(), themeNames.end(), args[2]);
+            if (it == themeNames.end())
+                return {bad, {}};
+            a.theme = size_t(it - themeNames.begin());
+        }
     } else if (cmd == "workspace" && (n == 2 || n == 3)) {
         a.verb = Verb::WorkspaceMode;
         if (n == 3) {
@@ -2344,6 +2352,9 @@ std::string format(const Result& r) {
         return prefix + " panel=" + p->key + " open=" + std::to_string(p->open) +
                " visible=" + std::to_string(p->visible) + " pending=" + std::to_string(p->pending) +
                " separate=" + std::to_string(p->separate) + "\n";
+    if (auto* t = std::get_if<ThemeInfo>(&r.data))
+        return prefix + " theme=" + std::string(themeNames.at(t->index)) +
+               " icons=" + std::to_string(t->loaded) + " total=" + std::to_string(t->total) + "\n";
     if (auto* w = std::get_if<WorkspaceInfo>(&r.data)) {
         return prefix + " workspace=" + std::string(workspaceNames[size_t(w->mode)]) +
                " world=" + std::to_string(w->world) + " prefab=" + std::to_string(w->prefab) +

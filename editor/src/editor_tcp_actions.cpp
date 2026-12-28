@@ -303,6 +303,21 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
             return {"busy"};
         return TcpAnimation(a);
     }
+    if (a.verb == Verb::Theme) {
+        if (a.theme) {
+            if (*a.theme >= themeNames.size())
+                return {"invalid_theme"};
+            SetEditorTheme(*a.theme);
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::ThemeInfo>();
+        info.index = m_theme;
+        info.total = std::size(m_icons);
+        for (const auto& icon : m_icons)
+            info.loaded += icon.imgui != 0;
+        return result;
+    }
     if (a.verb == Verb::WorkspaceMode || a.verb == Verb::OpenAsset || a.verb == Verb::OpenPrefab) {
         if (a.workspace && !SetWorkspace(*a.workspace))
             return {"not_ready"};

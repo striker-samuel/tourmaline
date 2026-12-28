@@ -12,6 +12,24 @@ The Workspace menu switches between these tools and an open scene.
 The Outliner supports [prefab overrides and variants](editor_prefab_overrides.md)
 on loaded scene references.
 
+Choose **Workspace → Theme** in any workspace. Graphite is the default.
+Light, Midnight and Evergreen also apply to floating panels and controls
+over the scene. The palette changes on the next frame and the editor
+remembers it on exit. This is a local preference. It does not dirty the
+project or change the light in the scene.
+
+| Meaning | Visual cue |
+| --- | --- |
+| Selected tool | Tinted button with an underline in the theme accent |
+| Pending change | Orange edge or asterisk beside the edited value |
+| Inherited value | Violet text in the override comparison |
+| Conflict or error | Red text with a reason |
+| Warning | Yellow in dark themes, ochre on Light |
+
+The [editor TCP protocol](editor_tcp.md) exposes the same palette choice
+and reports how many SVG icons loaded. Missing icons fall back to drawn
+shapes. The background work session cannot change the user interface.
+
 The file version is `kTourVersion = 1`. The loader warns and skips
 unknown verbs. Attribute validation depends on the verb. For example,
 an unknown `setExportAttr` field fails parsing.

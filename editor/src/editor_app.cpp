@@ -75,40 +75,32 @@ struct EditorTheme {
 
 // The first entry is the fallback for new and unknown preferences.
 constexpr EditorTheme kThemes[] = {
-    {"Graphite", false,
-     0xF5F6F7, 0x9CA6AE, 0x25282B, 0x1C1F22, 0x41464B,
-     0x191B1D, 0x31363B, 0x1A1D20,
-     0x15181B, 0x353C42, 0x424B52,
-     0x3A4046, 0x505A63, 0x515C66,
-     0x3F5163, 0x47515B, 0x566879,
-     0x191C1F, 0x34393E, 0x41474D, 0x494F55,
-     0xFFFFFF, 0x727D86, 0xADB6BE, 0xCCD4DA, 0x141619, 0x06080B},
-    {"Light", true,
-     0x182637, 0x526173, 0xF2F4F7, 0xE6EAF0, 0xB3BFCD,
-     0xDDE4EC, 0xD2E2F2, 0xE8ECF2,
-     0xFFFFFF, 0xE3EFFC, 0xD1E4F9,
-     0xDDE5EF, 0xC8DDF4, 0xBDD6F1,
-     0xC3DBF5, 0xD6E7F9, 0xBCD5F0,
-     0xDDE4EC, 0xECF0F6, 0xFFFFFF, 0xCEDFF3,
-     0x094779, 0x526D89, 0x436786, 0x357BC0, 0xD3DAE4, 0x162332},
-    {"Midnight", false,
-     0xEEF4FF, 0xA1B2CD, 0x182239, 0x111A2D, 0x394C68,
-     0x10182A, 0x263859, 0x121B30,
-     0x0D1425, 0x243A58, 0x30496B,
-     0x283C5D, 0x354F74, 0x405B80,
-     0x254B73, 0x2D4466, 0x375A80,
-     0x10192C, 0x243654, 0x2D4467, 0x374F71,
-     0xA3DBFF, 0x628CB7, 0x83BBEA, 0x7FC7FF, 0x0B1120, 0x050B17},
-    {"Evergreen", false,
-     0xEAF6EF, 0xA2BCB0, 0x192D2A, 0x132321, 0x38534A,
-     0x10211E, 0x28463D, 0x132622,
-     0x0C1C19, 0x26433C, 0x32554B,
-     0x2B463F, 0x375A4E, 0x3B6254,
-     0x235645, 0x305044, 0x376450,
-     0x10221E, 0x233F37, 0x2D4D43, 0x35594D,
-     0xA3F4CC, 0x619F85, 0x83CCAA, 0x7ADCAF, 0x091916, 0x06120F},
+    {"Graphite", false,    0xF5F6F7, 0x9CA6AE, 0x25282B, 0x1C1F22, 0x41464B, 0x191B1D,
+     0x31363B,   0x1A1D20, 0x15181B, 0x353C42, 0x424B52, 0x3A4046, 0x505A63, 0x515C66,
+     0x3F5163,   0x47515B, 0x566879, 0x191C1F, 0x34393E, 0x41474D, 0x494F55, 0xFFFFFF,
+     0x727D86,   0xADB6BE, 0xCCD4DA, 0x141619, 0x06080B},
+    {"Light",  true,     0x182637, 0x526173, 0xF2F4F7, 0xE6EAF0, 0xB3BFCD, 0xDDE4EC,
+     0xD2E2F2, 0xE8ECF2, 0xFFFFFF, 0xE3EFFC, 0xD1E4F9, 0xDDE5EF, 0xC8DDF4, 0xBDD6F1,
+     0xC3DBF5, 0xD6E7F9, 0xBCD5F0, 0xDDE4EC, 0xECF0F6, 0xFFFFFF, 0xCEDFF3, 0x094779,
+     0x526D89, 0x436786, 0x357BC0, 0xD3DAE4, 0x162332},
+    {"Midnight", false,    0xEEF4FF, 0xA1B2CD, 0x182239, 0x111A2D, 0x394C68, 0x10182A,
+     0x263859,   0x121B30, 0x0D1425, 0x243A58, 0x30496B, 0x283C5D, 0x354F74, 0x405B80,
+     0x254B73,   0x2D4466, 0x375A80, 0x10192C, 0x243654, 0x2D4467, 0x374F71, 0xA3DBFF,
+     0x628CB7,   0x83BBEA, 0x7FC7FF, 0x0B1120, 0x050B17},
+    {"Evergreen", false,    0xEAF6EF, 0xA2BCB0, 0x192D2A, 0x132321, 0x38534A, 0x10211E,
+     0x28463D,    0x132622, 0x0C1C19, 0x26433C, 0x32554B, 0x2B463F, 0x375A4E, 0x3B6254,
+     0x235645,    0x305044, 0x376450, 0x10221E, 0x233F37, 0x2D4D43, 0x35594D, 0xA3F4CC,
+     0x619F85,    0x83CCAA, 0x7ADCAF, 0x091916, 0x06120F},
 };
+static_assert(std::size(kThemes) == themeNames.size());
 } // namespace
+
+void EditorApp::SetEditorTheme(size_t index) {
+    if (index >= std::size(kThemes) || index == m_theme)
+        return;
+    m_theme = index;
+    m_palettePending = true;
+}
 
 void EditorApp::DrawThemeMenu() {
     if (!ImGui::BeginMenu("Theme"))
@@ -116,7 +108,7 @@ void EditorApp::DrawThemeMenu() {
     for (size_t i = 0; i < std::size(kThemes); ++i) {
         const char* label = i == 0 ? "Graphite (default)" : kThemes[i].name;
         if (ImGui::MenuItem(label, nullptr, m_theme == i))
-            m_theme = i;
+            SetEditorTheme(i);
     }
     ImGui::EndMenu();
 }
@@ -148,6 +140,8 @@ void EditorApp::ApplyEditorColors() {
         ui::changeColors = {rgb(0x814000), rgb(0x583595), rgb(0xA52322)};
     else
         ui::changeColors = {rgb(0xFFAD54), rgb(0xC4ABFF), rgb(0xFF897F)};
+    ui::feedbackColors = theme.light ? ui::FeedbackColors{rgb(0x655000), rgb(0x16603D)}
+                                     : ui::FeedbackColors{rgb(0xFFDE74), rgb(0x90E7B5)};
     c[ImGuiCol_Text] = rgb(theme.text);
     c[ImGuiCol_TextDisabled] = rgb(theme.muted);
     c[ImGuiCol_WindowBg] = rgb(theme.window);
@@ -707,7 +701,7 @@ void EditorApp::LoadPrefs() {
             if (section == "appearance" && key == "theme") {
                 m_theme = 0;
                 for (size_t i = 0; i < std::size(kThemes); ++i)
-                    if (val == kThemes[i].name)
+                    if (val == themeNames[i] || val == kThemes[i].name)
                         m_theme = i;
             } else if (section == "tools" && key == "sel")
                 m_selMode = SelMode(std::clamp(std::stoi(val), 0, 2));
@@ -755,7 +749,7 @@ void EditorApp::SavePrefs() {
     if (!out)
         return;
     out << "# Tourmaline Editor prefs (dock layout: editor.imgui.ini)\n";
-    out << "[appearance]\ntheme=" << kThemes[m_theme].name << "\n";
+    out << "[appearance]\ntheme=" << themeNames[m_theme] << "\n";
     out << "[tools]\nsel=" << int(m_selMode) << "\ngizmo=" << int(m_gizmoMode)
         << "\nmode=" << int(m_mode) << "\ngridCell=" << m_gridSize
         << "\ngridExtent=" << m_gridExtent << "\ngridVisible=" << int(m_showGrid) << "\n";
