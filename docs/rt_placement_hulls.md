@@ -183,6 +183,47 @@ the measured CPU outputs are as follows. These are geometry counts only.
 | 4 m | 197 | 59 | 732 |
 | 8 m | 45 | 19 | 252 |
 
+### Highlands, 28 December 2026
+
+A private Highlands test at 35fc5fc5b used an RTX 5070 Ti, Release,
+3840×2160 output from 2880×1620 via the tonemap linear sampler, AA off,
+DLSS off, immediate presentation, RT sun, live DDGI with three bounces,
+SSR and volumetrics. The shared Vulkan cache was loaded for every run.
+The camera stayed at (-266.9, 1008.3, -8966.2) facing (-60.1, -69.36, 74.2).
+Five rounds rotated the order. The first run of each configuration is
+separate. Repeat values are medians of four per-run results. Frame times
+include all 355 measured frames, GPU timings use the final 300 of 353
+retired samples. Launch seeds were unpinned.
+
+| Cells | Triangles | Asset bytes | First frame-loop p50/p95 (ms) | Repeat loop p50/p95/p99 (ms) | Repeat GPU p50/p95 (ms) | RT sun / DDGI trace p50 (µs) |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| Off | 0 | 0 | 25.34 / 26.66 | 24.66 / 26.15 / 26.89 | 20.18 / 20.63 | 43.3 / 4.7 |
+| Auto | 98,256 | 1,965,924 | 25.45 / 26.73 | 24.43 / 26.03 / 26.95 | 20.27 / 20.84 | 89.9 / 7.7 |
+| 2 m | 233,040 | 4,661,604 | 25.50 / 26.86 | 24.40 / 25.84 / 26.60 | 20.19 / 20.72 | 90.9 / 7.8 |
+| 4 m | 89,184 | 1,784,484 | 25.05 / 26.30 | 23.81 / 25.30 / 26.33 | 19.91 / 20.45 | 88.0 / 7.7 |
+| 8 m | 34,656 | 693,924 | 25.47 / 26.63 | 24.46 / 25.67 / 26.32 | 20.22 / 20.71 | 85.2 / 7.3 |
+
+The 480 m bake included 4,286 placements over 224 occupied tiles, with
+15% openings. A separate editor run with Vulkan synchronization validation
+measured rebuild / installation at 7.60 / 4.08 ms for Auto, 13.56 / 7.65 ms
+at 2 m, 7.35 / 4.24 ms at 4 m and 4.72 / 2.50 ms at 8 m. Installation is
+the time in the editor publication call, excluding later AS work.
+
+In packaged playback the hulls added 12 TLAS instances to 202,766, with
+one install and one initial scene AS build per enabled run. Median repeat
+initial AS time (including all geometry and waits) varied from 47 to 78 ms.
+No further builds appeared. Pass times include shading and dispatch costs.
+The off case lacks placement occluders. Differences in loop time do not
+establish a speedup or a quality ranking. At 4 m placement depth took
+5.07 ms and the four raster shadow cascades together took 6.58 ms.
+The full scene missed 16.67 ms even without these hulls.
+
+The editor also exercised the views above, beside and below the canopy,
+a jump out to sea, return, save, reload, empty-region rejection and
+repeat rebuilds. The 8 m files matched byte for byte. Failed bakes kept
+the previous publication. A moving 4K performance run, a full tree
+geometry reference and peak heap measurement remain separate checks.
+
 ### Required hardware checks before promotion
 
 - Build App, EngineScene_shaders and RendergraphContractTests. Run the
