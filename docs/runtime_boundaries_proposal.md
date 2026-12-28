@@ -55,64 +55,215 @@ Discover RHI headers recursively, retaining the two top-level entry headers and 
 - [ ] For the capability change, test sequential initialization with different mocked feature sets and teardown after partial initialization. Confirm no stale flags.
 - [ ] On hardware, compare selected rendering paths and run rhi_upload_barriers_gpu_tests and retirement_fuzz_tests. Record device and driver.
 
-## 6. Let game code handle Play and Replay for a selected scene
+## 6. Let the game handle Play and Replay
 
-**Decision requested.** Should the editor offer an optional, versioned C entry point for projects that want Play or Replay? The conceptual game operation is `play(scene, context)`. The host supplies the selection and available services. Game code decides whether to clone, translate, ignore or combine the authored data, and how to run it.
+**Decision for maintainers.** Offer an opt-in, statically linked C interface that hands a selected scene to a user function. Keep the existing C++ entry and a generic editor that links no game. A project can ship a standalone executable without implementing either entry. The editor owns the timing of calls into linked code. The game owns everything it builds from the request.
 
-[TourmalineEditorEntry.h](../editor/include/TourmalineEditorEntry.h) already offers a statically linked C++ hook with a borrowed read-only world, host, project root and optional update and stop callbacks. Preserve that path unchanged. Its C++ references, string views and function wrappers tie both sides to compatible C++ builds. [RuntimeC.cpp](../app/src/RuntimeC.cpp) covers packaged content access. Neither requires imposing a game framework to add a C-compatible Play request.
+### What the user writes
 
-### Proposed call shape
+Imagine a racing game previewing a track. A designer moves a checkpoint without saving and clicks Play. The game reads the selected track instance, builds its own physics state and spawns cars using its own rules. A second project can use the same scene to generate a navigation report and return immediately. Neither project needs a shared Game class, component layout, scheduler or replay codec.
 
-The game optionally exports one function. A C++ project can wrap it around any existing game function. This sketch illustrates ownership and dispatch. The final header must specify export visibility, calling convention, result codes and service signatures.
+The following is game-side pseudocode. Only the small adapter translating the C request into these user types depends on the proposed ABI.
 
-```c
-#include <stdint.h>
-
-typedef struct tm_world_view tm_world_view;
-typedef struct tm_scene_view tm_scene_view;
-typedef struct tm_host_api_v1 tm_host_api_v1;
-
-typedef struct {
-    uint32_t abi_version, struct_size;
-    uint32_t mode;  /* 1 = Play, 2 = Replay */
-    const tm_world_view *world;
-    const tm_scene_view *scene;
-    const tm_host_api_v1 *host;
-    const uint8_t *replay_data;
-    uint64_t replay_size;
-} tm_play_context_v1;
-
-typedef struct {
-    uint32_t abi_version, struct_size;
-    void *game_state;
-    void (*tick)(void *game_state, double seconds);
-    void (*stop)(void *game_state);
-} tm_play_session_v1;
-
-#ifdef __cplusplus
-extern "C"
-#endif
-int32_t tourmaline_play_v1(const tm_play_context_v1 *request,
-                           tm_play_session_v1 *out_session);
+```cpp
+auto play(SceneView scene, const MyContext& ctx) {
+    auto race = make_race(copy_track(scene), my_rules());
+    if (ctx.mode == Replay)
+        race.restore(my_recording_decoder(ctx.recording));
+    return race;
+}
 ```
 
-- **Selection.** Resolve the scene explicitly within the authored world, including unsaved edits. A scene view identifies a particular loaded instance even if the same asset appears twice. Reject stale or ambiguous selection before entry. Never silently substitute the first scene.
-- **Access.** Supply opaque, read-only views. The versioned host table must expose scene identity, root enumeration, node transforms and asset identifiers through caller-owned buffers. Make project location, asset reads, input snapshots, logging and a presentation surface discoverable capabilities. A game can ignore any optional service. Keep concrete World, App, renderer and standard-library objects inside their module.
-- **Ownership.** The request, views and replay bytes are borrowed for entry only. The game copies what it retains. The host table remains valid through stop and can expose a separately retained immutable snapshot for deferred reads if needed. The game owns mutable state and destroys it in its own module. No allocation crosses the boundary for another module to free.
-- **Execution.** In editor-hosted mode, entry returns promptly. Tick and stop are optional. A game with its own scheduler can omit tick. Any retained state or background work requires a stop callback that quiesces it before returning. The standalone executable remains free to own its entire loop. A generic editor with no game linked keeps its current behavior.
-- **Replay.** Play carries no recording. Replay passes game-defined bytes with the selected scene. The game decides how to validate the recording, advance time and handle input. Unsupported replay returns a distinct result without starting normal Play. This proposal makes no deterministic simulation guarantee.
-- **Compatibility and failure.** Validate sizes, versions and required function pointers before use. The host initializes output capacity and zeroes callback slots. On entry failure the game cleans up and the host discards output. Never unwind exceptions across C. Invoke callbacks serially on the host thread, reject a second start while active, and stop exactly once before releasing services. Select one entry path explicitly when both are available.
+The project's adapter can keep the returned race in its own allocation and supply tick and stop functions. Another game can run its own scheduler. A standalone main can call the very same game function using data loaded by the application, with no editor or ABI linked.
 
-### Acceptance criteria
+### Why add an interface when the C++ hook already works?
 
-- [ ] Build an unchanged standalone app with its own main and no game hook, an unchanged C++ editor entry, and the generic editor without a linked game. No new required link dependency or base class.
-- [ ] Compile the proposed header as C and C++. Link a plain C fixture and a C++ fixture with different state models. Verify both can inspect the selected scene and create independent state without engine headers.
-- [ ] Load two instances of one scene, edit the second without saving, then play it. Verify the game sees its edited transform, and stopping leaves both authored instances, dirty state and undo history unchanged.
-- [ ] Run entry-only, tick-driven and independently scheduled fixtures. Test repeated Play/Stop, failed entry and duplicate start. Verify no callbacks after stop and no retained borrowed views.
-- [ ] Replay a game-owned fixture and verify exact scene identity and payload bytes. Unsupported and malformed recordings must produce explicit failures with no fallback to Play.
-- [ ] Test truncated or incompatible tables, absent optional services and stale scene selections. Require diagnostics and no live session on failure. Extend [the session runner tests](../tests/test_editor_game_session.cpp) alongside the ABI fixtures.
+[The existing entry](../editor/include/TourmalineEditorEntry.h) already accepts unsaved authored state and permits optional callbacks. Its C++ references, string views and standard-library callables work well for a matched C++ build. They couple a second language binding or separately compiled consumer to C++ types and layout. The current request is a start/stop flag. It carries neither a selected instance nor a game-defined recording.
 
-Start with static linking and a host adapter. Dynamic loading, hot replacement, a standard replay file format and game framework design are outside this proposal.
+[The packaged C runtime](../app/src/RuntimeC.h) opens a release manifest, validates a catalog and reads assets. Starting that path from the editor could substitute cooked content for the user's unsaved edits. Keep those responsibilities separate.
+
+| Approach | Benefit | Cost and decision |
+|---|---|---|
+| Extend only the C++ entry | Smallest change for current users | Still couples bindings to C++ types. Keep it as a supported path. |
+| Call the game's standalone main | Maximum control over boot | May create a second window, block the editor loop or load stale cooked data. Leave it to standalone apps. |
+| Clone every world on Play | Can simplify a tightly integrated runtime | Forces conversion rules, copies unused data and assumes a single simulation model. Let the game choose its conversion. |
+| Link a versioned C function | Explicit data access, no mandated gameplay types, ordinary linker diagnostics | Requires an adapter and ABI tests. Recommended first experiment. |
+| Launch a separate process | Failure isolation and independent rebuilds | Requires scene transport, synchronization and a presentation protocol. Revisit for isolation requirements. |
+
+A C interface alone does not provide crash isolation, hot reload or compatibility across architectures. Statically linked code is trusted native code. Rebuilding it requires a relink. If no independent consumer needs the C boundary, the lower-cost fallback is to keep the C++ hook and add selection there.
+
+### Integration with the current editor
+
+1. Keep the existing [explicit link helper](../editor/CMakeLists.txt#L26-L40). Offer a separate proposed CMake opt-in, `tourmaline_editor_link_play_v1(target)`. Reject ambiguous selection of two backends at configure time. A generic build references neither optional symbol. The top-level Editor build remains the initial integration target.
+2. Replace the boolean request internally with a queued action carrying mode, document generation, selected instance token and owned recording bytes. The UI captures identity at click time. Resolve the token again at the existing [synchronized boundary](../editor/src/editor_render.cpp#L3717-L3720), after reference processing. A stale selection must never start another instance.
+3. At [ApplyGamePlayRequest](../editor/src/editor_game.cpp), construct borrowed views of current authored data, including unsaved edits. Call only the selected entry. A thin adapter can translate valid session callbacks into the existing GameSessionRunner. Preserve the current same-frame first tick for a successful start.
+4. Route Stop through the same cleanup path on [project change](../editor/src/editor_project.cpp#L157-L160), [scene replacement](../editor/src/editor_app.cpp#L862-L867) and [shutdown](../editor/src/editor_app.cpp#L485-L490). Cancel stale queued starts before destroying their source.
+
+```mermaid
+sequenceDiagram
+    participant UI as Editor
+    participant H as Play adapter
+    participant G as User game
+    UI->>H: Queue scene token and mode
+    H->>H: Resolve at update boundary
+    H->>G: Call entry with borrowed views
+    alt Game accepts
+        G-->>H: Game state and optional callbacks
+        H->>H: Expire borrowed views
+        opt Game requests ticks
+            H->>G: Tick with elapsed seconds
+        end
+        UI->>H: Stop or replace scene
+        H->>G: Stop if supplied
+    else Game declines
+        G-->>H: Status and diagnostic
+        H->>H: Discard output and return to idle
+    end
+```
+
+### Scene identity and data model
+
+The **world** is the current authored document and its resolved references. A **scene** is a selected instance within that world. An asset ID alone cannot distinguish two placements of the same scene. A node index alone can be reused after reload.
+
+- Give the main document an explicit root-instance token, including for an unsaved or sourceless document. Validate token ownership against the document generation. Use a separate revision counter for edits within that document. Ordinary edits between click and dispatch appear in the view. A replaced document invalidates the request.
+- In the first prototype, expose only scopes the editor can reliably enumerate. If reference instance membership is unavailable, support the document root only and disable unsupported selections with a reason. Require the two-instance test before advertising reference selection. Never infer ownership from a filename or silently widen the selection.
+- Enumerate the chosen hierarchy once in a stable order for that entry, parents before children. Node IDs are nonzero and unique within the view. Parent zero denotes a root. For a selected subtree, express its root relative to authored world space so placement survives copying. Other transforms are parent-local, column-major 4×4 matrices, with engine coordinates and units. Do not promise durable node IDs across loads.
+- Expose direct catalog asset IDs when available. Loose authored resources may lack a catalog identity. Signal unavailable data explicitly. Do not trigger an implicit cook or substitute a different release. Game code decides whether missing data is acceptable.
+
+### Proposed C11 contract for review
+
+This is a candidate header for an implementation PR. The generic project does not need to include it. Names follow the existing Tourmaline C API prefix. All participants must target the same platform ABI, pointer width, default packing and calling convention.
+
+```c
+#ifndef TOUR_PLAY_V1_H
+#define TOUR_PLAY_V1_H
+#include <stdint.h>
+#if defined(_WIN32)
+#define TOUR_CALL __cdecl
+#else
+#define TOUR_CALL
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define TOUR_PLAY_ABI_V1 1u
+#define TOUR_PLAY 1u
+#define TOUR_REPLAY 2u
+#define TOUR_OK 0
+#define TOUR_UNSUPPORTED 1
+#define TOUR_BAD_REQUEST 2
+#define TOUR_GAME_ERROR 3
+#define TOUR_FINISHED 4
+
+typedef struct tour_world_view tour_world_view;
+typedef struct tour_scene_view tour_scene_view;
+
+typedef struct tour_node_v1 {
+    uint64_t id, parent_id;
+    double local[16];
+} tour_node_v1;
+
+typedef struct tour_host_v1 {
+    uint32_t version, size;
+    void *user;
+    int32_t (TOUR_CALL *node_count)(void *, const tour_scene_view *, uint64_t *);
+    int32_t (TOUR_CALL *node_at)(void *, const tour_scene_view *,
+                                uint64_t, tour_node_v1 *);
+    int32_t (TOUR_CALL *asset_at)(void *, const tour_scene_view *,
+                                 uint64_t, uint64_t, uint64_t *);
+    void (TOUR_CALL *log_utf8)(void *, const char *, uint64_t);
+} tour_host_v1;
+
+typedef struct tour_play_context_v1 {
+    uint32_t version, size, mode, reserved;
+    const tour_host_v1 *host;
+    const tour_world_view *world;
+    const tour_scene_view *scene;
+    uint64_t world_revision, instance_id;
+    const uint8_t *replay_data;
+    uint64_t replay_size;
+} tour_play_context_v1;
+
+typedef struct tour_play_session_v1 {
+    uint32_t version, size;
+    void *game_state;
+    int32_t (TOUR_CALL *tick)(void *, double);
+    void (TOUR_CALL *stop)(void *);
+} tour_play_session_v1;
+
+int32_t TOUR_CALL tourmaline_play_v1(const tour_play_context_v1 *request,
+                                    tour_play_session_v1 *out);
+#ifdef __cplusplus
+}
+#endif
+#endif
+```
+
+### Data access and lifetime rules
+
+| Value | Owner and duration | Allowed use |
+|---|---|---|
+| Request, scene, world, recording | Host, until entry returns | Read synchronously. Copy anything needed later. Never cache a pointer into authored data. |
+| Host table and user cookie | Host, through the end of stop | Call from the editor thread only. Scene queries additionally require a live entry view. Logging can continue through stop. |
+| Query outputs | Caller | Host fills caller-owned fixed-size records. No shared allocator. |
+| Session output record | Host | Game fills supported slots during entry. Host copies the callbacks and state pointer. Never retain the output address. |
+| Game state, worker threads and copied data | Game | Release in the game module. Stop must quiesce workers before returning. |
+
+The opaque world token stays reserved for world-scoped queries. In this version the application receives world revision and instance identity directly. Only selected-scene data is enumerable. A project needing complete engine access can keep the existing C++ entry.
+
+**Version negotiation.** The host initializes version, byte size and zeroed reserved fields, including a zeroed session payload with output capacity. Both parties check the fixed header before accessing subsequent fields. Version 1 requires the full original prefix of each record. Freeze those prefix lengths per target ABI, permit longer records and never read or write unknown trailing bytes. New optional slots are append-only and checked by offset, size and pointer presence. A breaking change gets another symbol. No C++ exception, standard-library type or host memory deallocation crosses the interface.
+
+**Queries.** Require node_count and node_at. The latter takes a zero-based ordinal. The optional asset_at takes a node ID and zero-based asset ordinal, returning a nonzero catalog ID on success, TOUR_FINISHED at the end and TOUR_UNSUPPORTED for an unrepresentable binding. A null optional slot means the capability is absent. Invalid arguments return TOUR_BAD_REQUEST and leave output untouched. The optional logger accepts length-delimited UTF-8 bytes and copies them during the call. The game must never hold the host thread waiting for a worker that needs host queries.
+
+**Further context.** Add project location, asset reads, input snapshots, an immutable retained scene snapshot or presentation only after a real consumer establishes its requirements. Use separately versioned optional service tables with explicit release functions. A future viewport proposal must specify who owns render targets, resizing, synchronization and device loss. This first adapter runs game code without promising to display a second rendered world.
+
+### Execution and failure policy
+
+| State and event | Required behavior |
+|---|---|
+| Idle, Play or Replay queued | Keep an owned request until the next boundary. A duplicate start is rejected. Stop cancels a pending start. |
+| Starting, selection invalid | Do not call game code. Report the reason and return to idle. |
+| Starting, game declines or fails | The game releases partially created state before returning. Ignore every output callback and report the status. |
+| Starting, successful entry | Validate output, then install one active session. Empty callbacks are valid for entry-only games. A non-null state or background work requires stop. |
+| Active, tick returns TOUR_OK | Continue. Seconds are elapsed host time. The game chooses its own simulation steps. |
+| Active, tick returns TOUR_FINISHED or an error | End after the callback returns. Log errors and invoke the same stop path. |
+| Active, user Stop or document teardown | Mark inactive before calling stop. Run stop once, invalidate service access and clear the session. Repeated Stop is harmless. |
+
+Entry returns TOUR_OK, TOUR_UNSUPPORTED, TOUR_BAD_REQUEST or TOUR_GAME_ERROR. Reserve TOUR_FINISHED for iteration and ticks. Reject malformed successful output before ticking. Call a valid supplied stop once if the output prefix was verified and cleanup is safe. A module returning inaccessible state with no cleanup callback has violated the contract. The host cannot safely free it. Report the fault and disable that integration for the session.
+
+Serialize callbacks on the editor thread. Defer requests made inside callbacks until the callback unwinds, with Stop taking priority. An independently scheduled game can omit tick. It must copy input before returning, avoid host access on workers and provide a bounded shutdown path. A blocking or crashing native game can hang or terminate the editor. There is no safe forced thread termination in this design.
+
+### What Replay means
+
+For this proposal Replay means starting a **fresh** game session with a game-defined recording. Restart means stopping and issuing ordinary Play again. If a project uses Replay to mean restart only, it can use that ordinary Play path without adopting a recording format.
+
+- Play sends a null recording pointer and zero length. Replay requires a readable nonempty payload retained through entry. The host validates pointer and length consistency, bounds the input to the configured recording limit and rejects an unknown mode before calling game code.
+- The adapter passes the bytes unchanged. The game owns format versions, scene compatibility, timing, random seeds, input interpolation, seeking and end-of-recording behavior. A project can compare its own durable scene signature with the recording. The editor's transient revision counter is insufficient for that comparison.
+- A game without replay support returns TOUR_UNSUPPORTED. A corrupt or incompatible recording returns TOUR_BAD_REQUEST with a useful diagnostic. Neither starts normal Play. A finished recording may return TOUR_FINISHED from tick.
+- No universal recorder or deterministic simulation guarantee is implied. A fixture with fixed inputs can verify that the host transports the exact bytes and calls the selected game. Determinism is a separate property of that game.
+
+### Implementation sequence and decision gates
+
+| Increment | Deliverable | Evidence required to proceed |
+|---|---|---|
+| A. Prove the boundary | Candidate C header, a plain C game and an unrelated C++ game with its own state model | Both link against a fake host without engine headers. Compare against the simpler C++-only option before freezing v1. |
+| B. Connect Play | Explicit opt-in target, queued selection, scoped scene queries and runner adapter | Generic and existing C++ builds stay green. Unsaved root edits reach the game and survive Stop. |
+| C. Resolve references | Instance membership, placement transforms and stale-selection handling | Two instances of one asset are distinguishable with no cross-instance reads. |
+| D. Transport Replay | Recording selection, owned bytes and status reporting | A game-defined recording reaches the correct instance unchanged. Refusal and corrupt input never start Play. |
+
+Keep implementation changes independent of the runtime refactors above. Each increment can be disabled by removing the new opt-in target. No project file, package schema or existing C++ game source should require migration. Do not freeze the public ABI until the fixture authors agree that the query surface is sufficient.
+
+### Acceptance criteria and evidence
+
+- [ ] **Build independence.** On Linux and Windows build the generic editor, an unchanged linked C++ game, an opt-in C game and a standalone app with its own main. Confirm the generic target has no game symbol dependency and ambiguous registrations fail configuration.
+- [ ] **Binary boundary.** Compile C11 and C++20 consumers separately. Compare sizes and offsets for the same target. Reject truncated records, unknown versions and missing mandatory slots. Accept larger records with sentinel bytes untouched and absent optional services.
+- [ ] **Scene isolation.** Place one scene twice under different parents. Edit the second without saving. Verify instance identity, local and root transforms, referenced assets and no reads from the first instance. Compare document bytes, dirty flag, undo sequence and authored transforms before and after Play. Replace the document between click and dispatch and verify zero launches.
+- [ ] **Lifecycle.** Extend [test_editor_game_session.cpp](../tests/test_editor_game_session.cpp) with entry-only, ticked and worker-owned fixtures. Record ordered events for duplicate starts, queued cancellation, failed entry, tick completion, reentrant Stop, project changes and shutdown. Assert zero callbacks after Stop, exactly one cleanup per accepted stateful session and no surviving workers.
+- [ ] **Replay.** Compare payload bytes including embedded zeros. Test empty, oversized, unsupported, corrupt and wrong-scene recordings. Observe explicit outcomes and zero live sessions after refusal. Verify restart sends no recording.
+- [ ] **Cost and diagnostics.** Compare idle editor behavior with integration disabled and enabled. Record entry duration, copied bytes, peak memory and first tick on a small scene and a representative large document. Verify no per-frame scene traversal by the adapter, no forced cook and no full-world clone. Attach failure logs and fixture results to the implementation PR.
+
+**Evidence available today.** An isolated Linux smoke test compiled the candidate declaration with a C11 game fixture and a C++20 mock host. It exercised a node-count callback, a tick returning completion, explicit cleanup, unsupported Replay and rejection of an undersized request. It did not run the editor, exercise real scene conversion or validate Windows ABI behavior. All acceptance items above remain open.
 
 ## Delivery order
 
