@@ -282,6 +282,7 @@ enum class PakAssetKind : uint32_t {
     Identity = 142,
     IndependentWorlds = 143, // #independent-worlds: scenes are alternatives, never stream siblings
     Settings = 144,          // optional session defaults, stored at kPakSettingsPath
+    CandidateNotes = 145,    // optional editor review overlay, never a release input
 };
 
 // A real wire kind must be assigned explicitly (not Nil or a reserved gap).
@@ -290,6 +291,7 @@ constexpr bool IsPakAssetKind(PakAssetKind kind) {
     case PakAssetKind::Scene:
     case PakAssetKind::Level:
     case PakAssetKind::WorldManifest:
+    case PakAssetKind::CandidateNotes:
     case PakAssetKind::Settings:
     case PakAssetKind::IndependentWorlds:
     case PakAssetKind::Mesh:

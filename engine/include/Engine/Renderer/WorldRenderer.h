@@ -3628,6 +3628,12 @@ class WorldRenderer : public IRenderer {
     tour::GameUiRenderer m_gameUi;
 
   public:
+    const glm::mat4& OverlayViewProjection() const {
+        return m_unjitteredViewProj;
+    }
+    bool UiModeHint() const {
+        return m_uiModeHint;
+    }
     void SetUiModeHint(bool ui) {
         m_uiModeHint = ui;
     }

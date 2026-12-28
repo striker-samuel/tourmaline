@@ -660,6 +660,116 @@ void EditorApp::DrawTerrainHelpers(ImDrawList* dl) {
     }
 }
 
+void EditorApp::DrawWorldNotesPanel() {
+    auto& state = m_notes;
+    auto path = m_world ? TourTarget() : std::string{};
+    if (!path.empty())
+        path += ".notes";
+    if (path != state.path) {
+        state = {};
+        state.path = path;
+        std::error_code ec;
+        if (!path.empty() && std::filesystem::exists(path, ec))
+            state.loadError = !tour::notes::load(path, state.list);
+        state.loadError |= bool(ec);
+    }
+    if (!m_uiMode || !m_showNotes)
+        return;
+    ImGui::SetNextWindowSize({410, 460}, ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("World notes", &m_showNotes)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::Checkbox("Note markers", &m_showMarkers);
+    ImGui::SameLine();
+    ImGui::Checkbox("TCP pointers", &m_showPointers);
+    if (path.empty() || state.loadError) {
+        ImGui::TextWrapped("%s", path.empty() ? "Open a scene to add notes."
+                                             : "Cannot read notes. Repair the file and reload.");
+        if (state.loadError && ImGui::Button("Reload"))
+            state.path.clear();
+        ImGui::End();
+        return;
+    }
+    ImGui::TextWrapped("%s", path.c_str());
+    ImGui::TextDisabled("Hover a marker to read. Saved separately from scene history.");
+    auto reset = [&] {
+        state.selected = -1;
+        state.text[0] = 0;
+        state.point = ActiveCam().target;
+        state.saveError = false;
+    };
+    if (ImGui::Button("New at camera target"))
+        reset();
+    ImGui::SameLine();
+    const bool selected = tour::IsLiveSlot(m_world->m_hierarchy, m_selected);
+    ImGui::BeginDisabled(!selected);
+    if (ImGui::Button("Use selection pivot"))
+        state.point = GizmoPivotPoint();
+    ImGui::EndDisabled();
+    if (ImGui::BeginListBox("##notes", {-1, 5 * ImGui::GetTextLineHeightWithSpacing()})) {
+        for (int i = 0; i < int(state.list.size()); ++i) {
+            const auto& n = state.list[i];
+            ImGui::PushID(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, tour::notes::colors[n.kind]);
+            const auto label = std::to_string(i + 1) + "  " + tour::notes::labels[n.kind] +
+                               "  " + n.text.substr(0, n.text.find('\n'));
+            if (ImGui::Selectable(label.c_str(), state.selected == i)) {
+                state.selected = i;
+                state.point = n.point;
+                state.kind = n.kind;
+                std::snprintf(state.text, sizeof(state.text), "%s", n.text.c_str());
+            }
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::EndListBox();
+    }
+    ImGui::InputFloat3("World XYZ", &state.point.x);
+    ImGui::Combo("Category", &state.kind, tour::notes::labels, int(std::size(tour::notes::labels)));
+    ImGui::InputTextMultiline("##body", state.text, sizeof(state.text),
+                              {-1, 4 * ImGui::GetTextLineHeightWithSpacing()});
+    const bool editing = state.selected >= 0;
+    const tour::notes::Note draft{state.point, state.kind, state.text};
+    auto commit = [&](tour::notes::List next) {
+        state.saveError = !tour::notes::save(path, next);
+        if (!state.saveError) {
+            state.list.swap(next);
+            reset();
+        }
+    };
+    ImGui::BeginDisabled(!draft.valid() || (!editing && state.list.size() >= tour::notes::limit));
+    if (ImGui::Button(editing ? "Save changes" : "Add note")) {
+        auto next = state.list;
+        if (editing)
+            next[state.selected] = draft;
+        else
+            next.push_back(draft);
+        commit(std::move(next));
+    }
+    ImGui::EndDisabled();
+    if (state.selected >= 0) {
+        ImGui::SameLine();
+        if (ImGui::Button("Delete..."))
+            ImGui::OpenPopup("Delete note?");
+        if (ImGui::BeginPopupModal("Delete note?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::Button("Delete permanently")) {
+                auto next = state.list;
+                next.erase(next.begin() + state.selected);
+                commit(std::move(next));
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel"))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+    }
+    if (state.saveError)
+        ImGui::TextWrapped("Save failed. Check folder permissions and try again.");
+    ImGui::End();
+}
+
 void EditorApp::DrawViewportChrome() {
     if (m_uiMode && !m_dockViewportVisible)
         return;
@@ -674,6 +784,28 @@ void EditorApp::DrawViewportChrome() {
     DrawBakeDensityOverlay(dl);
     DrawOctreePreviewOverlay(dl);
     DrawPlacementOverlay(dl);
+    if (m_world && ((m_showMarkers && !m_notes.list.empty()) ||
+                    (m_showPointers && m_presence.scene == m_tcpScene))) {
+        for (int i = 0; i < ViewportCount(); ++i) {
+            const auto& vp = m_viewports[i];
+            const auto& r = vp.rect;
+            if (r.w < 2 || r.h < 2 || vp.viewMode == ViewMode::FlatUv0 ||
+                vp.viewMode == ViewMode::FlatUv1)
+                continue;
+            const auto lo = OverlayScreenPx(r.x, r.y);
+            const auto hi = OverlayScreenPx(r.x + r.w, r.y + r.h);
+            const tour::notes::View view{vp.viewProj, lo, {hi.x - lo.x, hi.y - lo.y}};
+            dl->PushClipRect(lo, hi, true);
+            if (m_showPointers)
+                m_presence.draw(*dl, view, m_tcpScene);
+            if (m_showMarkers) {
+                const auto focus = m_uiMode ? ImGui::GetMousePos()
+                                            : ImVec2((lo.x + hi.x) / 2, (lo.y + hi.y) / 2);
+                tour::notes::draw(*dl, view, m_notes.list, focus, m_notes.reading[i]);
+            }
+            dl->PopClipRect();
+        }
+    }
     if (m_world && m_showSculptChanges && !m_landscape.before.empty()) {
         for (int i = 0; i < ViewportCount(); ++i) {
             const auto& vp = m_viewports[i];

@@ -10,7 +10,7 @@ namespace editor::tcp {
 // Human-readable display labels only. No account data, keys or project
 // names contribute to this pool. A shuffled index picks without replacement.
 // clang-format off
-inline constexpr std::array<std::string_view,1024> givenNames{
+inline constexpr std::array<std::string_view,1056> givenNames{
     "Aaliyah", "Abdul", "Abel", "Abelardo", "Abraham", "Abram", "Adam", "Adela",
     "Aditya", "Adrian", "Adrienne", "Agnes", "Aidan", "Aiden", "Aiko", "Aimee",
     "Aisha", "Akiko", "Akira", "Aksel", "Alba", "Albert", "Albertina", "Alena",
@@ -139,6 +139,10 @@ inline constexpr std::array<std::string_view,1024> givenNames{
     "Ximena", "Yan", "Yara", "Yasmin", "Yi", "Ying", "Yoko", "Youssef",
     "Yu", "Yuki", "Yuna", "Yusuf", "Yvette", "Yvonne", "Zach", "Zack",
     "Zane", "Zara", "Zelda", "Zia", "Zoe", "Zoey", "Zora", "Zoya",
+    "Aster", "Bramble", "Cinder", "Dew", "Echo", "Fable", "Glimmer", "Halo",
+    "Indigo", "Juno", "Kestrel", "Lumen", "Mica", "Nimbus", "Pebble", "Quartz",
+    "Rook", "Sprig", "Tangle", "Umber", "Velvet", "Wisp", "Xylo", "Yarrow",
+    "Zephyr", "Topaz", "Jasper", "Citrine", "Peridot", "Garnet", "Onyx", "Coral",
 };
 // clang-format on
 

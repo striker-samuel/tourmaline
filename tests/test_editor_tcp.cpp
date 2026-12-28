@@ -1699,13 +1699,13 @@ void actions() {
 void workSessions() {
     std::set<std::string> seen;
     assert(sessionName(0) == "none");
-    for (uint64_t session = 1; session <= 1024; ++session) {
+    for (uint64_t session = 1; session <= givenNames.size(); ++session) {
         const auto label = sessionName(session);
         assert(label == sessionName(session) && label.ends_with(" Bot"));
         assert(label.size() > 4 && label.size() < 16 && seen.insert(label).second);
     }
     assert(seen.contains("Raul Bot") && seen.contains("Anne Bot") && seen.contains("Paul Bot"));
-    assert(sessionName(1025) == sessionName(1));
+    assert(sessionName(givenNames.size() + 1) == sessionName(1));
 
     Bridge b;
     auto acquire = [&](uint64_t who, Time now, bool busy = false) {

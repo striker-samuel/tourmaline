@@ -82,6 +82,7 @@
 #include "ktx.h"
 
 #include "pak_tool.h"
+#include <Engine/Asset/candidate_notes.h>
 #include "ray_hull_paths.h"
 #include "terrain_cook.h"
 #include <Engine/App/SettingsRegistry.h>
@@ -2441,6 +2442,11 @@ int Run(const PakArgs& c) {
             tool::err() << "Map tile cook failed: " << mapError << std::endl;
             return 1;
         }
+    }
+    if ((!c.candidateNotes.empty() && (independent || args.tour.empty())) ||
+        !tour::notes::addCandidateNotes(writer, c.candidateNotes)) {
+        tool::err() << "Invalid candidate world notes or unsupported scene layout\n";
+        return 1;
     }
     // Legacy tours use the original singleton. Named worlds own separate sidecars.
     for (size_t wi = 0; wi < definitions.size(); ++wi) {

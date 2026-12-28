@@ -26,6 +26,8 @@
 #include <imgui.h>
 
 #include <Engine/Asset/appmanifest.h>
+#include <Engine/Asset/candidate_notes.h>
+#include <Engine/ImGui/WorldNotes.h>
 #include <Engine/Asset/cluster_serializer.h> // ListPakScenes (the discovery lane's entry pick)
 #include <Engine/Asset/pak_pager.h>
 #include <Engine/Memory/memory.h>
@@ -622,9 +624,18 @@ int RunPakApp(PakAppConfig cfg) {
         element->SetSettingsRegistry(LoadSessionSettings(session->Registry(), cfg.cli.noVfs));
         tour::WorldRenderer& renderer = element->Renderer();
         renderer.SetSceneId(sceneId);
+        auto notes = std::make_shared<tour::notes::List>();
         renderer.SetSettingsUi(
-            [](tour::WorldRenderer& r, const tour::WorldRenderer::DebugUiFrame& frame) {
+            [notes, reading = tour::notes::Reading{}](
+                tour::WorldRenderer& r, const tour::WorldRenderer::DebugUiFrame& frame) mutable {
                 r.DrawAppDebugUi(frame);
+                if (!notes->empty()) {
+                    auto* vp = ImGui::GetMainViewport();
+                    const auto focus = r.UiModeHint() ? ImGui::GetMousePos() : vp->GetCenter();
+                    tour::notes::draw(*ImGui::GetBackgroundDrawList(),
+                                      {r.OverlayViewProjection(), vp->Pos, vp->Size},
+                                      *notes, focus, reading);
+                }
             });
         // Snapshot the COOKED launch identity, not the editor's live
         // world. The benchmark target consumes these same App flags.
@@ -707,6 +718,7 @@ int RunPakApp(PakAppConfig cfg) {
                 cfg.cli.benchFrames > 0 || cfg.cli.benchMoveSpeed > 0 || cfg.cli.benchTurnRate != 0,
                 cfg.cli.descent500);
         renderer.SetWorldSource([preloadFuture,
+                                 notes,
                                  descent,
                                  projectFutures,
                                  entryPakIndex,
@@ -737,10 +749,19 @@ int RunPakApp(PakAppConfig cfg) {
             std::shared_ptr<tour::PakBackend> envPageBackend;
             std::string envPakPath;
             std::string envSceneName;
-            auto captureShapePlacements = [&](const PakPreload& preload) {
+            auto captureSceneOverlays = [&](const PakPreload& preload) {
                 if (!preload.backend)
                     return true; // loader reports this failure
                 const auto& reader = preload.backend->Reader();
+                try {
+                    if (!tour::notes::readCandidateNotes(reader, *notes)) {
+                        std::cerr << "[Scene] invalid candidate notes\n";
+                        return false;
+                    }
+                } catch (const std::exception& ex) {
+                    std::cerr << "[Scene] candidate notes corrupt: " << ex.what() << "\n";
+                    return false;
+                }
                 const auto path = tour::HasIndependentWorlds(reader)
                                       ? tour::ScenePlacementPath(envSceneName)
                                       : std::string(tour::kShapePlacementsPakPath);
@@ -805,7 +826,7 @@ int RunPakApp(PakAppConfig cfg) {
                     }
                 }
                 envSceneName = entryName;
-                if (entryIdx >= preloads.size() || !captureShapePlacements(preloads[entryIdx]))
+                if (entryIdx >= preloads.size() || !captureSceneOverlays(preloads[entryIdx]))
                     return nullptr;
                 // Retain the selected pak pager independently of the
                 // preload vector, for asynchronous env subcell reads.
@@ -831,7 +852,7 @@ int RunPakApp(PakAppConfig cfg) {
                     if (sceneIndex >= 0 && size_t(sceneIndex) < scenes.size())
                         envSceneName = scenes[size_t(sceneIndex)].name;
                 }
-                if (!captureShapePlacements(entryPreload))
+                if (!captureSceneOverlays(entryPreload))
                     return nullptr;
                 world = LoadPakWorld(std::move(entryPreload),
                                      sceneIndex,

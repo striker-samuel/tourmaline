@@ -1591,6 +1591,7 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     if (m_uiMode && m_showComponentTable)
         DrawComponentTable();
     DrawInsetTag();
+    DrawWorldNotesPanel();
     DrawViewportChrome(); // borders, camera chips, box-select rect
     // The live renderer follows the same rectangle as the viewport overlay.
     DrawLiveViewStage();
@@ -2924,6 +2925,7 @@ void EditorApp::DrawMenuBar() {
         }
         if (ImGui::MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
             m_showReferencesPanel = !m_showReferencesPanel;
+        ImGui::MenuItem("World notes...", nullptr, &m_showNotes);
         if (ImGui::MenuItem("Path editor...", nullptr, m_showPathsPanel))
             m_showPathsPanel = !m_showPathsPanel;
         if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))

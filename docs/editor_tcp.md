@@ -59,9 +59,16 @@ server assigns these numbers. They do not grant access.
 The editor also assigns a display name to each connection. The `work`
 reply includes `name` and `owner_name` (or `none`). Start and end replies
 include `name`. The wire uses percent encoding, such as `Anne%20Bot`.
-The Python work context decodes the name. The editor shuffles 1,024
+The Python work context decodes the name. The editor shuffles 1,056
 first names and appends Bot. Names repeat after one pass and have no
 role in authentication. Use the session number to distinguish owners.
+
+In the 3D view, a colored, named pointer shows the most recent selection,
+hierarchy change, transform, snap or brush endpoint for each of up to eight
+connections. It fades after 3.5 seconds and disappears at five seconds.
+Pointers show successful actions, including recently disconnected clients.
+They do not grant editing rights. Use **Window > World notes > TCP pointers**
+to hide them. See [World notes](world_notes.md) for the candidate cook workflow.
 
 | Request | Scope |
 | --- | --- |

@@ -28,6 +28,7 @@
 #include <Engine/App/static_merge.h>
 #include <Engine/App/world.h>
 #include <Engine/App/world_page.h>
+#include <Engine/Asset/candidate_notes.h>
 #include <Engine/Asset/asset_plan.h>
 #include <Engine/Asset/asset_registry.h>
 #include <Engine/Asset/cluster_serializer.h>
@@ -249,6 +250,28 @@ void TestTextureSourceLifetime() {
     stored = cluster->GetTextureSource("textures/pinned.ktx2");
     Check(stored && stored->data() == pinned && stored->size() == 4096 && (*stored)[0] == 0xAB,
           "texture.source.rehash-preserves-streaming-pointer");
+}
+
+void TestCandidateNotes() {
+    using namespace tour::notes;
+    const List source{{{1, 2, 3}, 1, "Review only"}};
+    for (bool candidate : {false, true}) {
+        tour::PakWriter writer;
+        Check(writer.AddBlob(tour::PakAssetKind::Shape, "a.shape", {1}), "notes.common-asset");
+        Check(addCandidateNotes(writer, candidate ? serialize(source) : ""), "notes.write");
+        const auto image = writer.Finalize();
+        std::string error;
+        auto reader = tour::PakReader::Open(std::span<const uint8_t>(image), error);
+        Check(reader.has_value(), "notes.open");
+        if (!reader)
+            continue;
+        Check(bool(reader->Find(tour::PakAssetKind::CandidateNotes, candidatePath)) == candidate,
+              "notes.candidate-only");
+        List loaded = source;
+        Check(readCandidateNotes(*reader, loaded), "notes.read");
+        Check(candidate ? loaded.size() == 1 && loaded[0].text == "Review only" : loaded.empty(),
+              "notes.release-clears-candidate");
+    }
 }
 
 void TestShapePakBlobs() {
@@ -4809,6 +4832,7 @@ int main() {
     run("TestPakStreamingWrite", TestPakStreamingWrite);
     run("TestWorldManifestBlob", TestWorldManifestBlob);
     run("TestPakStreamingCapacity", TestPakStreamingCapacity);
+    run("TestCandidateNotes", TestCandidateNotes);
     run("TestShapePakBlobs", TestShapePakBlobs);
     run("TestPakCrcCombine", TestPakCrcCombine);
     run("TestPakCrcParallel", TestPakCrcParallel);
