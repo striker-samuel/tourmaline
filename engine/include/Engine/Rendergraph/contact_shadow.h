@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
@@ -82,6 +83,20 @@ static_assert(sizeof(ContactShadowPush) == 56);
 
 // ---- desc ----
 
+// Hardware-only suffix. The screen-space march keeps its 56-byte ABI.
+// Never dereference the three addresses unless a material view was selected.
+struct RayCameraParams {
+    uint64_t rayMaterials = 0, positions = 0, indices = 0;
+    uint32_t mode = 0, bounces = 0;
+    float indirectScale = 1.f, sunScale = 1.f;
+};
+struct RayShadowPush {
+    ContactShadowPush common{};
+    RayCameraParams camera{};
+};
+static_assert(sizeof(RayShadowPush) == 96 && offsetof(RayShadowPush, camera) == 56);
+static_assert(offsetof(RayCameraParams, mode) == 24 && offsetof(RayCameraParams, sunScale) == 36);
+
 struct ContactShadowDesc {
     // The initial tuning table (meter-scale worlds): 0.35 m distance,
     // 12 samples, 0.03 m thickness, 0.01 m start bias, HALF resolution.
@@ -94,6 +109,9 @@ struct ContactShadowDesc {
     uint32_t steps = 12;            // 4..32
     uint32_t resolutionDivisor = 2; // 1 = full, 2 = half (benchmark both)
     bool continuousSurface = false;
+    uint32_t cameraFirstHull = UINT32_MAX;
+    uint32_t cameraFirstUpper = UINT32_MAX;
+    RayCameraParams camera{};
 };
 
 inline constexpr const char* kContactShadowCsPath = "content/shaders/contact_shadow.cs.hlsl.spv";
@@ -129,13 +147,14 @@ struct SunContactShadows {
 
     struct Frame {
         ShaderProgram* program = nullptr;
-        ContactShadowPush push{};
+        RayShadowPush push{};
+        uint32_t pushBytes = sizeof(ContactShadowPush);
         uint32_t w = 0, h = 0;
     };
     static void Record(CommandBuffer& cmd, const FrameContext& fc, const PassData& pd) {
         const Frame& f = fc.rg->FrameData().Get<Frame>(pd.frameSlot);
         cmd.BindComputePipeline(*f.program);
-        cmd.PushConstants(0, sizeof(ContactShadowPush), &f.push, ShaderStage::Compute);
+        cmd.PushConstants(0, f.pushBytes, &f.push, ShaderStage::Compute);
         cmd.Dispatch((f.w + 7) / 8, (f.h + 7) / 8, 1);
     }
 
@@ -388,6 +407,12 @@ struct SunContactShadows {
         push.steps = std::clamp(d.steps, 4u, 32u);
         push.samplerIndex = pointSamplerIndex;
         push.continuousSurface = d.continuousSurface ? 1u : 0u;
+        // The hardware shader needs neither march count nor continuity.
+        // Reuse both words for diagnostic range boundaries without ABI drift.
+        if (rayTraced && d.cameraFirstHull != UINT32_MAX) {
+            push.continuousSurface = 2u + d.cameraFirstHull;
+            push.steps = d.cameraFirstUpper;
+        }
 
         RenderPass& pass = rg.AddComputePass(name ? name : "SunContactShadows");
         {
@@ -411,7 +436,8 @@ struct SunContactShadows {
 
         Frame& frame = rg.PassFrameData<Frame>(pass);
         frame.program = const_cast<ShaderProgram*>(rayTraced ? &rayProgram : &program);
-        frame.push = push;
+        frame.push = {push, d.camera};
+        frame.pushBytes = rayTraced ? sizeof(RayShadowPush) : sizeof(ContactShadowPush);
         frame.w = visExtent.width;
         frame.h = visExtent.height;
         pass.SetRecordFn(&Record);

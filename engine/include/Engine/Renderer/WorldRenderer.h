@@ -76,6 +76,8 @@
 #include <Engine/Renderer/gpu_scene_world.h>
 #include <Engine/Renderer/gpu_visibility_runtime.h>
 #include <Engine/Renderer/ray_tracing_debug.h>
+#include <Engine/Renderer/ray_hulls.h>
+#include <Engine/Renderer/static_vertex_heap.h>
 #include <Engine/Renderer/renderview.h>
 #include <Engine/Renderer/skin_output_span.h>
 #include <Engine/Renderer/texture_streamer.h>
@@ -2332,6 +2334,7 @@ class WorldRenderer : public IRenderer {
     // env-parse pin (TOURMALINE_DEBUGVIEW) assigns the member raw —
     // startup, no overlays exist yet.
     void SetDebugView(ViewMode v) {
+        m_rayCamera = false;
         m_debugView = v;
         m_giDebug = 0;
 #if defined(DS_DEBUG_VIZ)
@@ -4846,14 +4849,14 @@ class WorldRenderer : public IRenderer {
     // under it (the Ssgi-views-keep-their-inputs pattern; the SSR
     // contribution view chose re-tracing instead - this is cheaper).
     bool RayTracedSunShadowsActive() const {
-        return m_rayTracedSunShadowsEnabled && m_context && m_context->SupportsRayQueries() &&
+        return (m_rayTracedSunShadowsEnabled || RayCamera()) && m_context && m_context->SupportsRayQueries() &&
                m_context->RayTracingWorldReady() &&
                m_viewportResources.contactShadows.RayShadersValid();
     }
     smvk::ContactShadowDesc SunShadowTraceDesc() const {
         smvk::ContactShadowDesc d{};
         const bool ray = RayTracedSunShadowsActive();
-        const bool wantsRay = m_rayTracedSunShadowsEnabled && m_context &&
+        const bool wantsRay = (m_rayTracedSunShadowsEnabled || RayCamera()) && m_context &&
                               m_context->SupportsRayQueries() &&
                               m_viewportResources.contactShadows.RayShadersValid();
         d.maxDistance = ray ? m_rayTracedSunShadowDistance : m_contactShadowMaxDistance;
@@ -4871,7 +4874,7 @@ class WorldRenderer : public IRenderer {
     bool ContactShadowsActive() const {
         return m_passes.contactShadows &&
                (m_contactShadowsEnabled ||
-                (m_rayTracedSunShadowsEnabled && m_context && m_context->SupportsRayQueries() &&
+                ((m_rayTracedSunShadowsEnabled || RayCamera()) && m_context && m_context->SupportsRayQueries() &&
                  m_viewportResources.contactShadows.RayShadersValid())) &&
                m_viewportResources.contactShadows.Valid() &&
                m_viewportResources.renderDepth.bindlessIndex != UINT32_MAX &&
@@ -6127,6 +6130,25 @@ class WorldRenderer : public IRenderer {
     std::vector<smvk::RayTracingInstance> m_rayTracingCachedInstances;
     // Derived only when RT caster candidates change; editor inspection is free per frame.
     smvk::RayTracingDebugSummary m_rayTracingDebugSummary;
+    // Only the placement source and LOD policy invalidate the hull mesh.
+    // Rigid actors can still refit without rebuilding the placement field.
+    struct HullInputs {
+        int lod = -1, breach = 0, x = 0, z = 0;
+        uint64_t residency = 0;
+        bool operator==(const HullInputs&) const = default;
+    };
+    bool m_hullsEnabled = false, m_hullsFailed = false, m_rayCamera = false;
+    int m_hullLod = 0, m_hullBreach = 15;
+    int m_rayCameraMode = 1; // 0 layers, 1 resolved base colour, 2 probe lighting, 3..6 channels
+    bool m_rayCameraFallback = false;
+    uint32_t m_hullFirst = 0, m_hullLowerCount = 0;
+    ray_hulls::Bake m_hullBake;
+    smvk::StaticMeshAllocation m_hullAllocation{};
+    std::vector<smvk::RayTracingInstance> m_hullInstances;
+    std::vector<uint32_t> m_hullMaterials;
+    bool RayCamera() const {
+        return m_rayCamera && m_debugView == ViewMode::ContactShadows;
+    }
     struct RaySceneInputs {
         const tour::World* world = nullptr;
         uint64_t topology = 0, geometry = 0, transforms = 0;
@@ -6134,6 +6156,7 @@ class WorldRenderer : public IRenderer {
         bool micromaps = false;
         uint64_t acceleration = 0;
         tour::gi::DdgiRegion region{};
+        HullInputs hull{};
         bool operator==(const RaySceneInputs&) const = default;
     };
     RaySceneInputs m_rayTracingInputs{};
