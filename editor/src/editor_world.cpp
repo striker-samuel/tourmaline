@@ -14,7 +14,7 @@
 #include <cstring>
 
 #include <Engine/Asset/tour.h>
-#include <source_import/gltf.h>
+#include <Engine/Scene/light_orientation.h>
 
 namespace editor {
 
@@ -118,7 +118,7 @@ void EditorApp::RefreshMaterialNodes(uint32_t mat) {
 
 // Definition + world aim for a light node (null when the node has none).
 // Aim resolves through the node's global transform with the glTF -Z
-// axis (see GltfPunctualAimAxis): raw locals (the coordFix basis rides
+// axis (see tour::PunctualAimAxis): raw locals (the coordFix basis rides
 // the imported chain's top node), so the plain -Z read is exact in
 // every mode.
 const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* outAimWs) const {
@@ -140,8 +140,7 @@ const ::tour::SceneLight* EditorApp::FindNodeLight(uint32_t node, glm::vec3* out
         (l->type == ::tour::SceneLight::Type::Directional ||
          l->type == ::tour::SceneLight::Type::Spot) &&
         node < scene.globalTransform.size()) {
-        const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
-        const glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
+        const glm::vec3 emis = tour::PunctualEmission(scene.globalTransform[node]);
         if (glm::length(emis) > 1e-9f)
             *outAimWs = glm::normalize(emis);
     }

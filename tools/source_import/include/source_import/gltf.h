@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <Engine/Scene/light_orientation.h>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -458,23 +459,10 @@ bool LoadObjFileAsModel(tinygltf::Model& model,
                         const std::filesystem::path& objPath,
                         std::vector<std::string>& mtlDeps);
 
-// glTF punctual aim axis (KHR_lights_punctual: the light node's -Z
-// direction). Raw locals (the coordFix basis rides the chain top):
-// resolve world aims as globalTransform * (0,0,-1) in every mode.
-// glTF punctual lights aim along their node's -Z axis. Raw locals
-// (the basis rides the chain top): the world aim reads straight off
-// the node's global transform - globalTransform * (0,0,-1) - in
-// every coordFix mode. (The old per-node conjugation needed the
-// coordFix-0 special case +Z read; the chain-top basis kills it.)
-// INLINE BY DESIGN: the ENGINE's WorldRenderer consumes this too, and
-// an out-of-line definition in source_import made libengine carry an
-// unresolved source_import symbol - every host then had to link
-// source_import AFTER engine (MSVC tolerates any order; GNU ld scans
-// archives once and the apphost-mediated order emitted source_import
-// first -> undefined reference). Header-defined = no link dependency,
-// the layering debt dies here.
+// Keep the importer helper for its existing callers. The coordinate
+// conversion lives at the hierarchy root, independent of the import mode.
 inline glm::vec3 GltfPunctualAimAxis(int) {
-    return glm::vec3(0.0f, 0.0f, -1.0f);
+    return tour::PunctualAimAxis();
 }
 
 // The node's RAW local as authored (matrix verbatim, else T*R*S from

@@ -10,8 +10,8 @@
 #include <Engine/Scene/scene.h>
 #include <Engine/Scene/scene_tables.h>
 
+#include <Engine/Scene/light_orientation.h>
 #include <glm/glm.hpp>
-#include <source_import/gltf.h>
 
 #include <algorithm>
 #include <cmath>
@@ -83,8 +83,7 @@ bool PrepareSpotCookieCapture(World& world,
     }
 
     const auto origin = glm::vec3(scene.globalTransform[lightNode][3]);
-    glm::vec3 aim =
-        glm::vec3(scene.globalTransform[lightNode] * glm::vec4(GltfPunctualAimAxis(0), 0.0f));
+    glm::vec3 aim = tour::PunctualEmission(scene.globalTransform[lightNode]);
     const float aimLen = glm::length(aim);
     if (!(aimLen > 1e-6f)) {
         err = "light cookie bake: degenerate light aim";

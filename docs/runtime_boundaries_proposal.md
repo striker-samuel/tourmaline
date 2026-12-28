@@ -47,9 +47,19 @@ separate output directly from the page.
 
 Move the shared coordinate convention into a small neutral header used by importer, renderer and cooking tools. Remove the private importer include path. Review public apphost dependencies separately before changing their visibility.
 
-- [ ] Build engine without the source_import include directory and compile a minimal engine-only consumer.
-- [ ] Compare spot and directional light orientation for identity, rotated and parented fixtures before and after the change. Verify cooked and live results agree.
-- [ ] Build App, Editor, Cook and Pak. Run architecture_tests and add a guard against reintroducing importer includes in engine sources.
+- [x] Build engine without the source_import include directory and compile a minimal engine-only consumer.
+- [x] Compare spot and directional light orientation for identity, rotated and parented fixtures before and after the change. Verify cooked and live results agree.
+- [x] Build App, Editor, Cook and Pak. Run architecture_tests and add a guard against reintroducing importer includes in engine sources.
+
+The live renderer, light cookies, GI, editor, import tooling and
+cookers share `Engine/Scene/light_orientation.h`. The conversion at the
+hierarchy root leaves the punctual light's local emission axis at -Z.
+An engine-only probe compiled, linked and ran without importer headers
+or libraries. The new source guard identified both previous dependencies
+before the change. Afterwards all 14 architecture checks and 363 GI
+checks passed, including identity, rotation and a translated and rotated
+parent. Windows also built App, Benchmark, Editor, Cook, Pak and
+CubemapBaker. Apphost dependency visibility is unchanged.
 
 ## 3. Type the World asset-service boundary
 

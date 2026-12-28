@@ -359,6 +359,38 @@ int main() {
     if (headers.empty())
         return 1;
 
+    // The engine must remain buildable without the model importer. Check
+    // implementation files too, including relative and quoted includes.
+    {
+        const auto engine = fs::path(TOURMALINE_SOURCE_ROOT) / "engine";
+        const std::regex importer(R"re(#\s*include\s*[<"]([^>"]*[/\\])?source_import[/\\])re");
+        const auto importsTool = [&](const std::string& code) {
+            return std::regex_search(StripCommentsKeepStrings(code), importer);
+        };
+        Check(
+            importsTool("#include <source_import/gltf.h>") &&
+                importsTool(
+                    "# include \"../../tools/source_import/include/source_import/gltf.h\"") &&
+                !importsTool("// #include <source_import/unused.h>\n#include <Engine/App/world.h>"),
+            "arch.importer-guard-fixture");
+        size_t count = 0;
+        for (const auto& dir : {engine / "src", engine / "include"}) {
+            for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+                const auto& p = entry.path();
+                const auto ext = p.extension();
+                if (ext != ".cpp" && ext != ".h" && ext != ".hpp" && ext != ".inl" && ext != ".cc")
+                    continue;
+                const auto source = ReadText(p);
+                if (source.find("source_import") != std::string::npos && importsTool(source)) {
+                    std::cerr << "engine includes source_import: " << p.lexically_relative(engine)
+                              << '\n';
+                    ++count;
+                }
+            }
+        }
+        Check(count == 0, "arch.engine-independent-of-source-import");
+    }
+
     // Engine-relative paths (the baselines are written against these,
     // e.g. "App/world.h" for engine/include/Engine/App/world.h).
     const fs::path incRoot = fs::path(TOURMALINE_SOURCE_ROOT) / "engine" / "include" / "Engine";

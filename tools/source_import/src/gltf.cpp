@@ -1672,10 +1672,6 @@ std::string TextureConversionHash(const void* data, size_t size, bool srgb) {
     return TextureConversionHashImpl(data, size, srgb);
 }
 
-// (GltfPunctualAimAxis moved INLINE into gltf.h — the engine consumes
-// it too and an out-of-line definition here made every engine consumer
-// order-dependent on linking source_import; see the header note.)
-
 tour::WorldPageMaterialHandle SourceSceneImporter::getOrCreateMaterial(int gltfMaterialIndex) {
     if (gltfMaterialIndex < 0) {
         if (!defaultMaterialHandle.empty())

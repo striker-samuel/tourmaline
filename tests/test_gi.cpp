@@ -2369,11 +2369,11 @@ void TestStaticBakeLights() {
                  ts.sunIntensity == 20000.0f;
     Check(sunOk, "static.collect.sun.firstwins");
 
-    // Aim axis convention (GltfPunctualAimAxis): raw locals (the coordFix
+    // Aim axis convention (tour::PunctualAimAxis): raw locals (the coordFix
     // basis rides the imported chain's TOP node), so the glTF -Z aim
     // reads (0,0,-1) in engine-local space. A 90-degree Y rotation aims
     // the default (0,0,-1) axis at -X; an explicit (0,0,1) axis at +X.
-    // ::tour::config::Runtime + bake share the convention.
+    // Live rendering and baking share the convention.
     {
         auto cluster2 = std::make_unique<tour::WorldPage>(nullptr);
         cluster2->SetOfflineMode(true);
@@ -2415,6 +2415,31 @@ void TestStaticBakeLights() {
                   glm::all(glm::lessThan(glm::abs(tsB.sunDirection - glm::vec3(-1.0f, 0.0f, 0.0f)),
                                          glm::vec3(1e-6f))),
               "static.aimaxis.sun.direction");
+        // A parent contributes the second quarter turn and a translation.
+        // The global direction here points along +Z and the sun vector is
+        // the opposite. Translation must have no influence.
+        glm::mat4 parent = g;
+        parent[3] = glm::vec4(31, -19, 7, 1);
+        scene2.localTransform[0] = scene2.globalTransform[0] = parent;
+        for (int i = 1; i <= 2; ++i)
+            scene2.globalTransform[i] = parent * scene2.localTransform[i];
+        tour::GiTraceScene parented;
+        tour::CollectStaticBakeLights(*cluster2, parented);
+        Check(parented.spots.size() == 1 &&
+                  glm::length(parented.spots[0].direction - glm::vec3(0, 0, 1)) < 1e-5f &&
+                  glm::length(parented.sunDirection - glm::vec3(0, 0, -1)) < 1e-5f,
+              "static.aimaxis.parent-transform");
+        for (const auto& transform : {glm::mat4(1), g, parent * g}) {
+            scene2.globalTransform[1] = transform;
+            scene2.globalTransform[2] = transform;
+            tour::GiTraceScene baked;
+            tour::CollectStaticBakeLights(*cluster2, baked);
+            const auto live = glm::normalize(tour::PunctualEmission(transform));
+            Check(baked.spots.size() == 1 &&
+                      glm::length(baked.spots.front().direction - live) < 1e-6f &&
+                      glm::length(baked.sunDirection + live) < 1e-6f,
+                  "static.aimaxis.cook-live-parity");
+        }
     }
 
     // Numeric: the converted point behaves EXACTLY like a point light —

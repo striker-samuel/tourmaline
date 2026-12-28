@@ -118,6 +118,7 @@
 #include <Engine/Renderer/cubemap_prefilter.h>
 #include <Engine/Rendergraph/forwardplus.h>
 #include <Engine/Scene/day_night.h>
+#include <Engine/Scene/light_orientation.h>
 #include <Engine/Scene/scene.h>
 #include <Engine/Utils/thread_pool.h>
 #include <Engine/Vfs/vfs.h>
@@ -448,7 +449,7 @@ bool EnsureWorldSun(tour::WorldPage& cluster, const BakeEnv& be) {
     const float ce = std::cos(el);
     const glm::vec3 toSun{std::sin(az) * ce, std::sin(el), std::cos(az) * ce};
     // Node frame: the aim reads G*(0,0,-1) in EVERY coordFix mode
-    // (GltfPunctualAimAxis; raw locals, the basis rides the chain top),
+    // (tour::PunctualAimAxis; raw locals, the basis rides the chain top),
     // so local -Z maps to the emission direction -toSun — local +Z =
     // toSun (orthonormal basis, det +1). Under the conjugated Sponza
     // root the plain +Z read flips (az/el inverted on the seed — the
@@ -655,7 +656,7 @@ bool BakeAuthoredGiVolumes(std::vector<std::unique_ptr<tour::WorldPage>>& sceneP
                 ++textured;
             }
         }
-        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.punctualAimAxis = tour::PunctualAimAxis();
         buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
         buildOpts.env.sunElevationDeg = be.sunElevation;
         buildOpts.env.sunIntensity = be.sunIntensity;
@@ -2023,7 +2024,7 @@ bool BakePreconvolvedCubemaps(tour::WorldPage& cluster, Args& args, const auto& 
         // coordFix 0 read punctual aims with the conjugated -Z axis. The
         // sun/sky record comes from the scene's env block (EnvForBake — ONE
         // authored sun/sky everywhere, matching every other bake stage).
-        buildOpts.punctualAimAxis = GltfPunctualAimAxis(0);
+        buildOpts.punctualAimAxis = tour::PunctualAimAxis();
         buildOpts.env.sunAzimuthDeg = be.sunAzimuth;
         buildOpts.env.sunElevationDeg = be.sunElevation;
         buildOpts.env.sunIntensity = be.sunIntensity;
@@ -4558,7 +4559,6 @@ int Run(const CookArgs& c) {
         for (const ::tour::LightRow& row : scene.tables.lights)
             nodes.push_back(row.node);
         std::sort(nodes.begin(), nodes.end());
-        const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
         for (uint32_t node : nodes) {
             if (node >= scene.globalTransform.size())
                 continue;
@@ -4581,7 +4581,7 @@ int Run(const CookArgs& c) {
             // no-op - skip it, keep the authored env bits intact.
             if (sc->GetLightUri(handle) == "sun/world")
                 continue;
-            glm::vec3 emis = glm::vec3(scene.globalTransform[node] * glm::vec4(aimAxis, 0.0f));
+            glm::vec3 emis = tour::PunctualEmission(scene.globalTransform[node]);
             if (glm::length(emis) < 1e-6f)
                 continue;
             toSun = -glm::normalize(emis);

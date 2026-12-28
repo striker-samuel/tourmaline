@@ -889,7 +889,7 @@ GiStaticLightCounts CollectStaticBakeLightsImpl(const ::tour::TransformHierarchy
         // imported chain's top node), so the plain -Z read is exact.
         // Same convention as the runtime resolved-light path
         // (ResolveSceneLights).
-        glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
+        glm::vec3 emis = tour::PunctualEmission(G, aimAxis);
         const glm::vec3 pos = glm::vec3(G[3]);
 
         if (L.type == ::tour::SceneLight::Type::Directional) {

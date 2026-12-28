@@ -66,10 +66,10 @@
 #include <Engine/Rendergraph/stencil_bits.h>
 #include <Engine/Rendergraph/tonemap.h>
 #include <Engine/Rendergraph/ui.h>
+#include <Engine/Scene/light_orientation.h>
 #include <Engine/core.h>
 #include <Engine/debug_log.h> // SMVK_TRACE_LOG ([exposure] dashboards)
 #include <Engine/platform.h>  // readFile (exe-relative SPV loads)
-#include <source_import/gltf.h>
 
 #include <Engine/Renderer/GfxRenderer.h>
 #include <Engine/Renderer/gpu_scene_admission.h> // GpuSceneAdmissionFailure histogram (Epoch 0)
@@ -10162,11 +10162,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
     float electedSunIntensity = 10000.0f;
     bool sunTaken = false;
     uint32_t staticBakeOnly = 0;
-    // glTF aim axis after the coordFix basis change (cooked content
-    // is baked at coordFix 0, which flips Z; a plain -Z read off the
-    // conjugated transform aims 180 degrees off - the Bistro sun
-    // seeded the env underground).
-    const glm::vec3 aimAxis = GltfPunctualAimAxis(0);
+    // The global transform already carries the imported coordinate basis.
     for (uint32_t node : nodes) {
         const ::tour::LightRow* lit = FindLight(scene, node);
         if (!lit)
@@ -10195,7 +10191,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
         if (L.type == ::tour::SceneLight::Type::Directional) {
             if (sunTaken)
                 continue; // single-sun renderer: first directional wins
-            glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
+            glm::vec3 emis = tour::PunctualEmission(G);
             if (glm::length(emis) < 1e-6f)
                 continue;
             emis = glm::normalize(emis);
@@ -10232,7 +10228,7 @@ void WorldRenderer::RefreshSceneLights(bool log, bool seedEnvSun) {
 #endif
             points[pointCount++] = pl;
         } else if (L.type == ::tour::SceneLight::Type::Spot) {
-            glm::vec3 emis = glm::vec3(G * glm::vec4(aimAxis, 0.0f));
+            glm::vec3 emis = tour::PunctualEmission(G);
             if (glm::length(emis) < 1e-6f)
                 continue;
             emis = glm::normalize(emis);
