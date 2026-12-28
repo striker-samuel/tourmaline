@@ -578,11 +578,13 @@ def stage_effects(base, terrain, zone, weather=None, *, waterways=False):
 
 def build(base, forest, out, tools, bake=True, weather=None, waterways=True, library=None, roads=None,
           scanned_trees=False, canopy_roundness=1., grass_coverage_min=4, scale_reference=None,
-          erosion=None, erosion_region=None, trace=None):
+          erosion=None, erosion_region=None, trace=None, canopy_iso=0., export_crowns=False):
     if erosion_region is not None and not erosion:
         raise ValueError("An erosion region requires a seed and an erosion export")
     if not 0 <= grass_coverage_min <= 512:
         raise ValueError("Grass coverage minimum must be 0..512 texels per cell")
+    if not 0. <= canopy_iso <= 1. or ((canopy_iso or export_crowns) and not scanned_trees):
+        raise ValueError("Crown export and canopy iso blend [0,1] require scanned trees")
     if not 0. <= canopy_roundness <= 1.:
         raise ValueError("Canopy roundness must be in [0,1]")
     if out.exists():
@@ -614,7 +616,8 @@ def build(base, forest, out, tools, bake=True, weather=None, waterways=True, lib
         if not library:
             raise ValueError("Scanned trees require a prepared library")
         import island_trees
-        island_trees.emit(content / "models/Trees", library, roundness=canopy_roundness)
+        island_trees.emit(content / "models/Trees", library, roundness=canopy_roundness,
+                          iso_blend=canopy_iso, iso_folder=out / "crowns" if export_crowns else None)
         rules = 'ecotopes1\nrule "GPU canopy" 3 4 5 6\n' + island_trees.canopy_rules()
     else:
         rules = trees(forest, content / "models/Trees")
@@ -660,6 +663,10 @@ if __name__ == "__main__":
     parser.add_argument("--library", type=Path, help="Local island scan library with prototypes/ and sources/")
     parser.add_argument("--grass-coverage-min-cell", type=int, default=4, metavar="TEXELS",
                         help="Smallest grass mip cell to correct (default 4, 0 disables, 1 includes 1x1)")
+    parser.add_argument("--canopy-iso", type=float, default=0.,
+                        help="Blend scanned foliage normals toward the detailed crown hull [0,1]")
+    parser.add_argument("--export-crowns", action="store_true",
+                        help="Write one isosurface bundle per scanned tree species under crowns/")
     parser.add_argument("--canopy-roundness", type=float, default=1.,
                         help="Baked leaf normal blend, 0 for individual sprigs to 1 for rounded crowns")
     parser.add_argument("--scanned-trees", action="store_true",
@@ -686,5 +693,6 @@ if __name__ == "__main__":
     build(args.base.resolve(), args.forest.resolve(), args.out.resolve(), args.bin.resolve(),
           bake=not args.skip_probes, weather=args.weather, waterways=not args.dry_valleys,
           library=args.library, roads=args.roads, scanned_trees=args.scanned_trees,
+          canopy_iso=args.canopy_iso, export_crowns=args.export_crowns,
           canopy_roundness=args.canopy_roundness, grass_coverage_min=args.grass_coverage_min_cell,
           scale_reference=args.scale_reference, erosion=args.wm_erosion, erosion_region=args.erosion_region, trace=trace)

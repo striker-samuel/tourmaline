@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -16,6 +17,10 @@ struct Stamp {
     float x, z, bottom, top, rx, rz;
     uint32_t material;
     bool crown;
+    bool measured{}; // Explicit vertical interval, already cropped in asset space.
+};
+struct Column {
+    float x, z, bottom, top, radius;
 };
 struct Point { float x, y, z; };
 struct Run {
@@ -80,6 +85,22 @@ struct Bake {
             }
     }
 
+    // tools/touriso.py columns.inc initializer. Use for selected detailed
+    // prototypes only. Every column consumes the normal tile entry budget.
+    void AddColumns(std::span<const Column> columns, Point origin, float yaw,
+                    float scale, uint32_t material, bool crown) {
+        if (!(scale > 0) || !std::isfinite(scale) || !std::isfinite(yaw))
+            return;
+        const float c = std::cos(yaw), s = std::sin(yaw);
+        for (auto v : columns) {
+            if (overflow)
+                break;
+            Add({origin.x + scale*(c*v.x + s*v.z), origin.z + scale*(c*v.z - s*v.x),
+                 origin.y + scale*v.bottom, origin.y + scale*v.top,
+                 scale*v.radius, scale*v.radius, material, crown, true});
+        }
+    }
+
     // Fixed LOD pins make comparisons repeatable. Auto uses the centre of
     // the camera's 32 m bucket so sub-cell movement never rebuilds geometry.
     bool Build(int lod, int breach, int eyeX = 0, int eyeZ = 0) {
@@ -87,7 +108,7 @@ struct Bake {
             return false;
         const auto key = [](const Entry& e) {
             const auto& s = e.s;
-            return std::tuple(e.x, e.z, s.top, s.bottom, s.material, s.x, s.z, s.rx, s.rz, s.crown);
+            return std::tuple(e.x, e.z, s.top, s.bottom, s.material, s.x, s.z, s.rx, s.rz, s.crown, s.measured);
         };
         std::sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
             return key(a) < key(b);
@@ -136,6 +157,8 @@ struct Bake {
         float a = 1.e9f, b = 0;
         for (size_t i = first; i < end; ++i) {
             const auto& s = entries[i].s;
+            if (s.measured)
+                continue;
             a = std::min(a, s.top - s.bottom);
             b = std::max(b, s.top - s.bottom);
         }
@@ -144,6 +167,8 @@ struct Bake {
             unsigned n[2]{};
             for (size_t i = first; i < end; ++i) {
                 const auto& s = entries[i].s;
+                if (s.measured)
+                    continue;
                 const float h = s.top - s.bottom;
                 const int k = h > (a + b) * .5f;
                 sums[k] += h;
@@ -162,7 +187,7 @@ struct Bake {
         for (size_t i = first; i < end; ++i) {
             const auto& s = entries[i].s;
             const float h = s.top - s.bottom;
-            const bool upper = split ? h > (a + b) * .5f : s.crown;
+            const bool upper = split && !s.measured ? h > (a + b) * .5f : s.crown;
             const auto from = [&](float p) { return std::clamp(int(std::floor(p / step)), 0, n); };
             const int x0 = from(s.x - s.rx - ox), z0 = from(s.z - s.rz - oz);
             for (int z = z0; z < n && oz + z * step < s.z + s.rz; ++z)
@@ -172,7 +197,12 @@ struct Bake {
                     const float dz = std::max(0.f, std::abs(oz + (z+.5f)*step - s.z) - .5f*step);
                     if (dx*dx/(s.rx*s.rx) + dz*dz/(s.rz*s.rz) >= 1.f)
                         continue;
-                    const float bottom = s.bottom + (s.crown ? .55f * h : 0.f);
+                    float bottom = s.bottom + (s.crown && !s.measured ? .55f * h : 0.f);
+                    // Several sub-cell samples cover one output prism. The
+                    // sorted last sample owns its top, retain the lowest base.
+                    const auto prev = grid[upper][z*n+x];
+                    if (s.measured && prev.valid() && prev.material == s.material && prev.crown == s.crown)
+                        bottom = std::min(bottom, prev.lo);
                     grid[upper][z*n+x] = {std::floor(bottom/q)*q, std::ceil(s.top/q)*q,
                                          s.material, s.crown};
                 }

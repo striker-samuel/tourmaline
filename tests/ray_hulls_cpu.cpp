@@ -35,6 +35,17 @@ int main() {
     b.Add({0,0,0,std::numeric_limits<float>::quiet_NaN(),1,1,0,false});
     assert(b.Build(0,0) && b.indices.empty());
     assert(!b.Build(4,0) && !b.Build(0,101));
+    constexpr Column crown[] = {{2,0,1,3,.1f}, {2,0,2,7,.1f}};
+    b.Reset();
+    b.AddColumns(crown, {5,10,9}, 1.57079633f, 2, 23, true);
+    assert(b.Build(1,0));
+    Validate(b);
+    assert(b.stats.upper == 1 && !b.stats.lower && b.runs.front().material == 23);
+    assert(b.vertices[0].x == 4 && b.vertices[0].z == 4);
+    assert(b.vertices[0].y == 12 && b.vertices[6].y == 24);
+    b.Reset();
+    b.AddColumns(crown, {5,10,9}, 0, 1, 23, true);
+    assert(b.Build(1,100) && b.stats.holes == 1 && b.indices.empty());
     const Stamp tree{16,16,0,14,7,7,42,true}, rock{16,16,0,3,6,6,9,false};
     b.Reset();
     b.Add(tree);

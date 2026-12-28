@@ -4,6 +4,8 @@ This is the discoverable CLI entry point for coding agents. Read it before
 inspecting cooked content or interpreting rendering regression results.
 Commands are run from the **repository root**. Paths below are examples.
 
+For offline asset hulls, tree normals and placement stamps, see the [isosurface baker](isosurface_baker.md).
+
 ## Principles
 
 - Prefer headless queries. Do not launch the editor, GUI pak browser, or
