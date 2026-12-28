@@ -1,0 +1,101 @@
+# Terrain bridge for Gaea, Houdini and bitmap editors
+
+Use `tools/terrain_bridge.py` to stitch Tourmaline's source tiles into continuous
+images, sculpt or paint across seams, then write the changes back to the same
+source asset. The bridge runs outside the editor and needs Python 3.10+,
+NumPy and Pillow. No DCC plug-in or engine build is required.
+
+## First round trip
+
+Save your work, close the terrain in the editor and commit or back up your
+source. Use the directory containing **terrain.meta**, **h_XX_ZZ.png** and
+**m_XX_ZZ.png**. Pick a new exchange directory outside the project. From
+the repository root, run
+
+```sh
+python -m pip install numpy "Pillow>=10"
+python tools/terrain_bridge.py export content/terrain_src ../valley-edit
+```
+
+Open the images in your DCC as **linear data**. Keep the original file names,
+dimensions, bit depths and orientation. Disable color transforms, automatic
+level stretching, dithering, premultiplication and resampling. Leave
+`terrain-bridge.json` alongside the images. It records the world transform,
+grid, channel depths and last synchronized samples as per-tile hashes.
+
+| Image | Value | How to edit |
+|---|---|---|
+| height.png | 16-bit unsigned grayscale | Black is baseY, white is baseY + range |
+| blend.png | 8-bit mask R | Default surface blend |
+| attribute_g.png | 8-bit mask G | Material-specific attribute |
+| attribute_b.png | 8-bit mask B | Material-specific attribute |
+| coverage.png | 8-bit mask A | 0 opens a hole, 255 is solid |
+
+For example, save a new heightmap and paint a hole in coverage. Preview the
+affected tiles and pixel counts, then apply those two layers only.
+
+```sh
+python tools/terrain_bridge.py import content/terrain_src ../valley-edit --layers height coverage --dry-run
+python tools/terrain_bridge.py import content/terrain_src ../valley-edit --layers height coverage
+```
+
+Omit `--layers` to process all exported maps. Repeat the edit and import cycle
+with the same folder. An unchanged import writes no tiles. Reopen the terrain
+and recook any deployed packages to see the result.
+
+**Scope.** This edits the saved base PNGs. Scene sculpt overrides in a
+`.tour` and ecotope paint may still override those pixels at load or cook time.
+The bridge leaves these layers, placement, rivers, asset IDs, terrain.meta
+and the reserved height B/A bytes intact. It does not read cooked packages.
+
+## Matching your DCC
+
+- **Gaea or a grayscale editor** — use height.png as a normalized height
+  input. Set the horizontal extent to the exported width times metres per
+  pixel, and the vertical span to `range`. Keep the same elevation reference
+  on output. Save a single-channel 16-bit PNG. A conversion to RGB or 8 bits
+  will fail validation.
+- **Houdini or another heightfield tool** — for absolute Y values, start with
+  `python tools/terrain_bridge.py export content/terrain_src ../valley-y --metres`.
+  Load height.tif as a single float32 plane in metres, without normalization.
+  Export a single-page float32 grayscale TIFF over the same footprint.
+  The importer rounds to the nearest source sample and rejects non-finite
+  values and elevations outside the representable range. Masks stay PNG.
+- **Orientation** — columns increase along +X and rows along +Z. Add
+  `--flip-z` on export if the top of your image should face +Z. The bridge
+  reverses that choice during import. Check an asymmetric landmark first.
+
+Every sample is cell-centred. For pixel (i, j), use the layer's `min_x`,
+`min_z`, `width` and pitch `p = metres_per_pixel` from the manifest.
+X = min_x + (i + 0.5) × p and Z = min_z + (j + 0.5) × p.
+With `--flip-z`, replace j by width − 1 − j. For PNG heights,
+Y = baseY + range × sample / 65535. Height and mask grids can have
+different dimensions over the same area. Source resolution stays full even
+when a lower cook resolution is configured.
+
+## Large terrains and recovery
+
+For a 1024 m square starting 1024 m east of the low X/Z corner, on a terrain
+with 1024 m height tiles and 256 m mask blocks, use
+
+```sh
+python tools/terrain_bridge.py export content/terrain_src ../east --region 1024 0 1024 --layers height blend
+```
+
+The three numbers are X offset, Z offset and side length in metres.
+The region must align with every selected grid. Each map is limited to
+10240 pixels per side. Use smaller regions or fewer layers to reduce memory.
+
+The bridge compares each edited tile channel with its previous baseline.
+Edits to other channels or tiles survive. If both sides changed the same
+channel in one tile, import stops. Export to a fresh folder and reconcile
+the two images there. A changed terrain.meta also requires a fresh export.
+Avoid simultaneous writers, including another bridge process.
+
+Imports stage and decode-check changed tiles before replacing them.
+Each successful change reports a `backup-*` directory in the exchange folder.
+It contains the previous source PNGs and manifest. If a replacement fails,
+the bridge attempts to roll back. A power loss can interrupt a multi-file
+update. To undo or recover, restore the backed-up PNGs to the source directory
+and the matching manifest to the exchange folder. Restore multiple batches
+in reverse order. Your DCC images remain edited.

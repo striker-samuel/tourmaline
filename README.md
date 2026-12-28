@@ -385,6 +385,8 @@ A separate native C++ game repository can embed Tourmaline using `add_subdirecto
 
 ## Content and authoring formats
 
+Use the [terrain bridge](docs/terrain_bridge.md) to edit heightfields and masks in Gaea, Houdini or a bitmap editor and reimport the changed tiles.
+
 | Format | Purpose |
 |---|---|
 | `.tour` | Human-readable scene edits layered on source content: references, node changes, overrides, and authoring state |
