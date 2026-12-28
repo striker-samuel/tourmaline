@@ -652,6 +652,23 @@ set_target_properties(TourTests PROPERTIES
 add_test(NAME tour_tests COMMAND TourTests)
 
 if(TARGET EditorCore)
+    # Exercise both real entry points in the default Linux and Windows CI
+    # builds. Share EditorCore and link only main.cpp twice. No GPU at test time.
+    add_library(EditorProofC STATIC play_v1/game.c)
+    target_link_libraries(EditorProofC PRIVATE tourmaline::editor_entry)
+    set_target_properties(EditorProofC PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    add_library(EditorProofCpp STATIC play_v1/linked.cpp)
+    target_link_libraries(EditorProofCpp PRIVATE tourmaline::editor_entry engine)
+    foreach(host EditorPlayLinkCheck EditorCppLinkCheck)
+        add_executable(${host} "${CMAKE_SOURCE_DIR}/editor/src/main.cpp")
+        target_link_libraries(${host} PRIVATE EditorCore)
+        if(WIN32)
+            target_link_libraries(${host} PRIVATE Dbghelp)
+        endif()
+    endforeach()
+    _tourmaline_editor_link(EditorPlayLinkCheck EditorProofC TOURMALINE_EDITOR_PLAY_V1_LINKED)
+    _tourmaline_editor_link(EditorCppLinkCheck EditorProofCpp TOURMALINE_EDITOR_GAME_LINKED)
+
     add_executable(EditorPersistenceTests test_editor_persistence.cpp)
     target_link_libraries(EditorPersistenceTests PRIVATE EditorCore)
     set_target_properties(EditorPersistenceTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

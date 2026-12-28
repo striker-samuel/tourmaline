@@ -56,6 +56,7 @@
 #include "editor_content_server.h"
 #include "editor_fibers.h" // EDITOR-ONLY job pool (see editor_fibers.cpp)
 #include "editor_live_preview_policy.h"
+#include "editor_play_v1.h"
 #include <Engine/App/Element.h> // the synchronized-tick element contract (WorldLayer)
 #include <Engine/App/app.h>
 #include <Engine/App/world.h>
@@ -80,7 +81,6 @@
 #include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/tonemap.h>
 #include <Engine/Vfs/vfs.h>
-#include <TourmalineEditorEntry.h>
 #include <artifact_cache/artifact_cache.h>
 #include <artifact_cache/assetdb.h>
 #include <artifact_cache/store_adapter.h>
@@ -409,6 +409,13 @@ class EditorApp : public tour::App {
   public:
     EditorApp();
     ~EditorApp() override;
+
+    void SetGameEntry(CPlayEntry game) {
+        m_playEntry = game;
+    }
+    void SetGameEntry(CppGameEntry game) {
+        m_cppEntry = game;
+    }
 
     // Source-scene open (paks are refused — they run in the App; the
     // editor is the WYSIWYG authoring tool over sources/assets).
@@ -2142,9 +2149,24 @@ class EditorApp : public tour::App {
     // extent-change flag) and the LAYER half (onRender: between acquire
     // and present at the between-rounds position — the record only).
     void ApplyGamePlayRequest();
+    void TickGamePlay(float dt);
     void StopGamePlay();
+    void DrawPlayMenu();
+    PlayTarget GameTarget(uint64_t instance) const;
+    bool QueueGamePlay(uint64_t instance,
+                       bool restart = false,
+                       const std::filesystem::path* recording = nullptr,
+                       std::span<const uint8_t> bytes = {});
+    void ReportPlay(std::string text);
     GameSessionRunner m_gameSession;
-    std::optional<bool> m_gamePlayRequest;                                 // true=start, false=stop
+    PlayBridge m_playBridge;
+    PlayQueue m_playQueue;
+    CPlayEntry m_playEntry = nullptr;
+    CppGameEntry m_cppEntry = nullptr;
+    uint64_t m_playDocument = 1;
+    uint64_t m_playChoice = 1;
+    PlayTarget m_playActive;
+    std::string m_playMessage;
     void UpdateWysiwygBoundary(float dt);                                  // WorldLayer::onUpdate
     void RenderWysiwygLayer(smvk::Framebuffer& fb, smvk::Extent2D extent); // WorldLayer::onRender
     void RecordLiveViewComposePass(

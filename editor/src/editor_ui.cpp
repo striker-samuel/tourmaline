@@ -2864,15 +2864,7 @@ void EditorApp::DrawMenuBar() {
             if (ImGui::MenuItem(EditorModeName(e.m), e.key, m_mode == e.m))
                 SetMode(e.m);
         ImGui::Separator();
-#if defined(TOURMALINE_EDITOR_GAME_LINKED)
-        if (ImGui::MenuItem(
-                "Run linked game code", nullptr, false, m_world && !m_gameSession.Active()))
-            m_gamePlayRequest = true;
-        if (ImGui::MenuItem("Stop linked game code", nullptr, false, m_gameSession.Active()))
-            m_gamePlayRequest = false;
-#else
-        ImGui::TextDisabled("Game entry: not statically linked");
-#endif
+        DrawPlayMenu();
         ImGui::EndMenu();
     }
 #if 0 // DCC menu parked while the authoring workflow is revised.

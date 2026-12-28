@@ -49,6 +49,155 @@ struct CommandPersistenceFixture {
         return app;
     }
 
+    static inline int starts = 0, stops = 0, ticks = 0;
+    static inline std::vector<tour_node_v1> captured;
+    static inline std::vector<uint8_t> recording;
+    static inline uint64_t instance = 0, asset = 0;
+
+    static int32_t TOUR_CALL linked(const tour_play_context_v1* in, tour_play_session_v1* out) {
+        if (!tour_play_valid_v1(in, out))
+            return TOUR_BAD_REQUEST;
+        ++starts;
+        const auto& api = *in->host;
+        instance = in->instance_id;
+        uint64_t count = 0;
+        if (api.node_count(api.user, in->scene, &count) != TOUR_OK)
+            return TOUR_GAME_ERROR;
+        captured.resize(size_t(count));
+        for (size_t i = 0; i < count; ++i)
+            if (api.node_at(api.user, in->scene, i, &captured[i]) != TOUR_OK)
+                return TOUR_GAME_ERROR;
+        recording.clear();
+        if (in->mode == TOUR_REPLAY) {
+            recording.assign(in->replay_data, in->replay_data + in->replay_size);
+            if (recording.size() != 3 || recording[0] != instance || recording[1] != 0 ||
+                recording[2] != 42)
+                return TOUR_BAD_REQUEST;
+        }
+        if (instance != 1) {
+            if (count != 2 || api.asset_at(api.user, in->scene, 2, 0, &asset) != TOUR_OK ||
+                api.asset_at(api.user, in->scene, 1, 0, &asset) != TOUR_UNSUPPORTED ||
+                api.asset_at(api.user, in->scene, 3, 0, &asset) != TOUR_BAD_REQUEST)
+                return TOUR_GAME_ERROR;
+        }
+        out->tick = [](void*, double) -> int32_t {
+            ++ticks;
+            return TOUR_OK;
+        };
+        out->stop = [](void*) { ++stops; };
+        return TOUR_OK;
+    }
+
+    static void play(const fs::path& path) {
+        auto app = open(path);
+        app->SetGameEntry(&linked);
+        auto& world = *app->m_world;
+        auto& scene = world.m_hierarchy;
+        auto append = [&](int parent, int level) {
+            const int node = addNode(scene, parent, level);
+            scene.localTransform[node] = glm::mat4(1);
+            world.pageMergedNodes[0].push_back(node);
+            app->m_sourceSlots.push_back(node);
+            return node;
+        };
+        // Same actor, two placements under different parent transforms.
+        append(1, 2);
+        append(2, 2);
+        append(3, 3);
+        append(4, 3);
+        for (uint32_t i = 0; i < 2; ++i) {
+            auto& ref = app->m_references.emplace_back();
+            ref.name = i == 0 ? "West" : "East";
+            ref.source = "content/actor.tour";
+            app->m_refPlaceholders.push_back(i + 3);
+            tour::SceneAudioSource audio{};
+            audio.sounds.push_back(tour::AudioSoundRef{"step", "step.wav", 4001 + i, 1.0f, true});
+            SetAudioSource(scene, 5 + i, audio);
+        }
+        scene.localTransform[0][3].x = 1000;
+        scene.localTransform[1][3].x = -20;
+        scene.localTransform[2][3].x = 20;
+        scene.localTransform[3][3].x = -2;
+        scene.localTransform[4][3].x = 2;
+        std::ofstream(path, std::ios::binary) << "original";
+        const auto disk = bytes(path);
+        require(app->QueueGamePlay(3), "queue right instance");
+        EditCmd move;
+        move.verb = EditVerb::Translate;
+        move.node = 6;
+        move.afterVec = {7.f, 8.f, 9.f};
+        app->Do(move);
+        const auto cursor = app->m_historyCursor;
+        const auto position = scene.localTransform[6];
+        require(cursor && app->m_tourDirty && position[3].x == 7, "unsaved edit before dispatch");
+        app->ApplyGamePlayRequest();
+        app->TickGamePlay(.016f);
+        require(app->m_gameSession.Active() && starts == 1 && ticks == 1 && instance == 3 &&
+                    captured.size() == 2 && captured[0].parent_id == 0 &&
+                    captured[0].local[12] == 1022 && captured[1].parent_id == 1 &&
+                    captured[1].local[12] == 7 && asset == 4002,
+                "only right instance, including unsaved edits, world placement and scoped assets");
+        app->m_playQueue.Stop();
+        app->ApplyGamePlayRequest();
+        app->TickGamePlay(.016f);
+        require(stops == 1 && ticks == 1 && !app->m_gameSession.Active() && bytes(path) == disk &&
+                    app->m_tourDirty && cursor == app->m_historyCursor &&
+                    position == scene.localTransform[6],
+                "stop preserves scene, disk, dirty state and history");
+        require(app->QueueGamePlay(2), "queue left instance");
+        app->ApplyGamePlayRequest();
+        require(instance == 2 && captured.size() == 2 && captured[0].local[12] == 978 &&
+                    captured[1].local[12] == 0 && asset == 4001,
+                "same source resolves independently on the left");
+        app->StopGamePlay();
+        require(stops == 2 && app->Undo() && scene.localTransform[6][3].x == 0 && app->Redo() &&
+                    scene.localTransform[6] == position,
+                "undo and redo still operate on right instance");
+
+        const auto file = path.parent_path() / "play.bin";
+        std::ofstream(file, std::ios::binary).write("\x03\0\x2a", 3);
+        require(app->QueueGamePlay(2, false, &file), "queue recording for wrong scene");
+        app->ApplyGamePlayRequest();
+        require(!app->m_gameSession.Active() && stops == 2,
+                "wrong instance refuses replay with no fallback");
+        std::ofstream(file, std::ios::binary).write("bad", 3);
+        require(app->QueueGamePlay(3, false, &file), "queue corrupt recording");
+        app->ApplyGamePlayRequest();
+        require(!app->m_gameSession.Active() && stops == 2, "corrupt replay does not fall back");
+        std::ofstream(file, std::ios::binary).write("\x03\0\x2a", 3);
+        require(app->QueueGamePlay(3, false, &file), "queue compatible recording");
+        fs::remove(file);
+        app->ApplyGamePlayRequest();
+        require(app->m_gameSession.Active() && recording == std::vector<uint8_t>{3, 0, 42},
+                "replay owns embedded zero bytes through entry");
+        require(app->QueueGamePlay(3, true), "queue restart");
+        app->ApplyGamePlayRequest();
+        require(app->m_gameSession.Active() && recording.empty() && stops == 3,
+                "restart is fresh play");
+        app->StopGamePlay();
+        const int before = starts;
+        require(app->QueueGamePlay(3), "queue before document replacement");
+        app->StopGamePlay();
+        app->ApplyGamePlayRequest();
+        require(starts == before && stops == 4 && !app->m_playBridge.metrics.nodes &&
+                    !app->m_playBridge.metrics.recordingBytes,
+                "document replacement cancels queued entry and retires old metrics");
+        app->StopGamePlay();
+        require(app->m_playMessage.empty(), "idle replacement retires stale game messages");
+        require(app->QueueGamePlay(3), "queue before reference replacement");
+        std::swap(app->m_refPlaceholders[0], app->m_refPlaceholders[1]);
+        app->ApplyGamePlayRequest();
+        require(starts == before, "ordinal reuse cannot launch another reference");
+        app->m_referenceLayout.unloaded.insert(0);
+        require(!app->QueueGamePlay(2), "unloaded reference is not widened to root");
+        app->m_tourPath.clear();
+        app->m_gltfPath.clear();
+        require(app->QueueGamePlay(1), "sourceless root allowed");
+        app->ApplyGamePlayRequest();
+        require(instance == 1 && captured.size() == 7, "root enumerates the authored hierarchy");
+        app->StopGamePlay();
+    }
+
     static void orphan(const fs::path& path) {
         auto app = open(path);
         tour::Doc doc;
@@ -296,6 +445,7 @@ int main() {
     try {
         if (result != 0)
             throw std::runtime_error("could not isolate recovery slot");
+        editor::CommandPersistenceFixture::play(root / "Play.tour");
         editor::CommandPersistenceFixture::run(root / "RoundTrip.tour");
         editor::CommandPersistenceFixture::orphan(root / "Orphan.tour");
         editor::CommandPersistenceFixture::structural(root / "Structural.tour");

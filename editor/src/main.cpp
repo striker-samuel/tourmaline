@@ -646,6 +646,11 @@ int main(int argc, const char* argv[]) {
     }
 
     editor::EditorApp app;
+#if defined(TOURMALINE_EDITOR_PLAY_V1_LINKED)
+    app.SetGameEntry(&tourmaline_play_v1);
+#elif defined(TOURMALINE_EDITOR_GAME_LINKED)
+    app.SetGameEntry(&TourmalineEditorEntry);
+#endif
     app.SetEditorGpuProfile(memory.gpuProfile == tour::config::GpuMemoryProfile::Editor);
     app.ConfigureTcp(std::move(tcp));
     if (unlit || matCap)

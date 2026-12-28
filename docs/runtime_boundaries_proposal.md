@@ -128,7 +128,7 @@ experiment in #519 independent.
 
 ## 6. Let the game handle Play and Replay
 
-**Decision for maintainers.** Offer an opt-in, statically linked C interface that hands a selected scene to a user function. Keep the existing C++ entry and a generic editor that links no game. A project can ship a standalone executable without implementing either entry. The editor owns the timing of calls into linked code. The game owns everything it builds from the request.
+**Implemented in the [editor](editor_game_entry.md).** Projects can select an opt-in, statically linked C interface that hands a selected scene to a user function. Keep the existing C++ entry and a generic editor that links no game. A project can ship a standalone executable without implementing either entry. The editor owns the timing of calls into linked code. The game owns everything it builds from the request.
 
 ### What the user writes
 
@@ -165,7 +165,7 @@ A C interface alone does not provide crash isolation, hot reload or compatibilit
 
 ### Integration with the current editor
 
-1. Keep the existing [explicit link helper](../editor/CMakeLists.txt#L26-L40). Offer a separate proposed CMake opt-in, `tourmaline_editor_link_play_v1(target)`. Reject ambiguous selection of two backends at configure time. A generic build references neither optional symbol. The top-level Editor build remains the initial integration target.
+1. Keep the existing [explicit link helper](../editor/CMakeLists.txt). Offer a separate CMake opt-in, `tourmaline_editor_link_play_v1(target)`. Reject ambiguous selection of two backends at configure time. A generic build references neither optional symbol. The top-level Editor build remains the initial integration target.
 2. Replace the boolean request internally with a queued action carrying mode, document generation, selected instance token and owned recording bytes. The UI captures identity at click time. Resolve the token again at the existing [synchronized boundary](../editor/src/editor_render.cpp#L3717-L3720), after reference processing. A stale selection must never start another instance.
 3. At [ApplyGamePlayRequest](../editor/src/editor_game.cpp), construct borrowed views of current authored data, including unsaved edits. Call only the selected entry. A thin adapter can translate valid session callbacks into the existing GameSessionRunner. Preserve the current same-frame first tick for a successful start.
 4. Route Stop through the same cleanup path on [project change](../editor/src/editor_project.cpp#L157-L160), [scene replacement](../editor/src/editor_app.cpp#L862-L867) and [shutdown](../editor/src/editor_app.cpp#L485-L490). Cancel stale queued starts before destroying their source.
@@ -273,15 +273,43 @@ Keep implementation changes independent of the runtime refactors above. Each inc
 
 - [ ] **Build independence.** On Linux and Windows build the generic editor, an unchanged linked C++ game, an opt-in C game and a standalone app with its own main. Confirm the generic target has no game symbol dependency and ambiguous registrations fail configuration.
 - [x] **Binary boundary.** Compile C11 and C++20 consumers separately. Compare sizes and offsets for the same target. Reject truncated records, unknown versions and missing mandatory slots. Accept larger records with sentinel bytes untouched and absent optional services.
-- [ ] **Scene isolation.** Place one scene twice under different parents. Edit the second without saving. Verify instance identity, local and root transforms, referenced assets and no reads from the first instance. Compare document bytes, dirty flag, undo sequence and authored transforms before and after Play. Replace the document between click and dispatch and verify zero launches.
-- [ ] **Lifecycle.** Extend [test_editor_game_session.cpp](../tests/test_editor_game_session.cpp) with entry-only, ticked and worker-owned fixtures. Record ordered events for duplicate starts, queued cancellation, failed entry, tick completion, reentrant Stop, project changes and shutdown. Assert zero callbacks after Stop, exactly one cleanup per accepted stateful session and no surviving workers.
-- [ ] **Replay.** Compare payload bytes including embedded zeros. Test empty, oversized, unsupported, corrupt and wrong-scene recordings. Observe explicit outcomes and zero live sessions after refusal. Verify restart sends no recording.
-- [ ] **Cost and diagnostics.** Compare idle editor behavior with integration disabled and enabled. Record entry duration, copied bytes, peak memory and first tick on a small scene and a representative large document. Verify no per-frame scene traversal by the adapter, no forced cook and no full-world clone. Attach failure logs and fixture results to the implementation PR.
+- [x] **Scene isolation.** Place one scene twice under different parents. Edit the second without saving. Verify instance identity, local and root transforms, referenced assets and no reads from the first instance. Compare document bytes, dirty flag, undo sequence and authored transforms before and after Play. Replace the document between click and dispatch and verify zero launches.
+- [x] **Lifecycle.** Extend [test_editor_game_session.cpp](../tests/test_editor_game_session.cpp) with entry-only, ticked and worker-owned fixtures. Record ordered events for duplicate starts, queued cancellation, failed entry, tick completion, reentrant Stop, project changes and shutdown. Assert zero callbacks after Stop, exactly one cleanup per accepted stateful session and no surviving workers.
+- [x] **Replay.** Compare payload bytes including embedded zeros. Test empty, oversized, unsupported, corrupt and wrong-scene recordings. Observe explicit outcomes and zero live sessions after refusal. Verify restart sends no recording.
+- [x] **Cost and diagnostics.** Compare idle editor behavior with integration disabled and enabled. Record entry duration, copied bytes, peak memory and first tick on a small scene and a representative large document. Verify no per-frame scene traversal by the adapter, no forced cook and no full-world clone. Attach failure logs and fixture results to the implementation PR.
 
 The C11 and C++20 fixture passed in Release on Windows with MSVC and Ubuntu 24.04
 with GCC 14. All 30 sizes and offsets match within each x64 build. Host, context
 and session are 48, 72 and 32 bytes respectively. The tests cover the original
 v1 prefixes, absent optional slots, rejected versions and preserved tail bytes.
+
+The Windows Release build linked the generic editor and each game separately.
+Selecting both entries failed at configuration. The generic Mode menu reported
+no game and rejected a TCP start. The standalone sample kept its own main.
+The default build includes EditorPlayLinkCheck and EditorCppLinkCheck so both
+host links also run in Linux CI. EditorGameSessionTests covers worker shutdown
+and the callback contract. EditorPersistenceTests uses two placements, distinct
+transforms, a live unsaved edit and byte comparisons through Stop and Replay.
+
+### Windows editor measurements
+
+The C11 fixture ran through the Mode menu and authenticated TCP in the unlit
+editor. Each TCP measurement covers three whole-document starts. The index
+holds pairs of node and parent ordinals, released after entry. Play copied
+zero recording bytes. A separate three-byte Replay included an embedded zero.
+
+| Document | Nodes | Index bytes | Prepare ms | Entry ms | First tick ms | Peak process working set |
+|---|---:|---:|---:|---:|---:|---:|
+| Two actors | 192 | 1,536 | 0.002 | 0.001–0.002 | 0.0001 | 911 MiB |
+| Highlands | 405,541 | 3,244,328 | 1.364–1.534 | 0.001–0.002 | 0–0.0001 | 6,919 MiB |
+
+Peak includes the whole editor and renderer. Neither process exceeded its
+pre-Play high water mark during the sample. The trivial fixture tick is at
+timer resolution. The index is built once on entry. The adapter does no
+per-frame traversal, world clone or cook. In two separate idle Highlands
+runs, median editor update time over frames 102–192 was 0.004 ms generic
+and 0.005 ms linked. Both p95 values were 0.007 ms. These are local
+observations, not a budget for game code.
 
 ## Delivery order
 

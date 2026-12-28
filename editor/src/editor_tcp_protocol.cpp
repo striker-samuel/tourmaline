@@ -857,6 +857,32 @@ Request control(Text rest, Text token, bool& authorized) {
         if (a.points[0] < 0 || a.points[1] < 0 || a.points[2] > 1 || a.points[3] > 1 ||
             a.points[0] >= a.points[2] || a.points[1] >= a.points[3])
             return {bad, {}};
+    } else if (cmd == "game") {
+        a.verb = Verb::Game;
+        if (n == 2 || (n == 3 && args[2] == "status"))
+            a.game = GameOp::Status;
+        else if (n == 3 && args[2] == "stop")
+            a.game = GameOp::Stop;
+        else if (n == 3 && args[2] == "restart")
+            a.game = GameOp::Restart;
+        else if (((n == 4 && args[2] == "play") || (n == 5 && args[2] == "replay")) &&
+                 number(args[3], a.gameInstance) && a.gameInstance &&
+                 a.gameInstance <= UINT32_MAX) {
+            a.game = n == 4 ? GameOp::Play : GameOp::Replay;
+            if (n == 5) {
+                const Text hex = args[4];
+                if (hex.empty() || hex.size() % 2 || hex.size() > 2 * a.recording.size())
+                    return {bad, {}};
+                for (size_t i = 0; i < hex.size(); i += 2) {
+                    const char* start = hex.data() + i;
+                    auto [end, ec] =
+                        std::from_chars(start, start + 2, a.recording[a.recordingBytes++], 16);
+                    if (ec != std::errc{} || end != start + 2)
+                        return {bad, {}};
+                }
+            }
+        } else
+            return {bad, {}};
     } else if (cmd == "pacing" && (n == 2 || n == 4)) {
         a.verb = Verb::Pacing;
         if (n == 4) {
@@ -1735,6 +1761,15 @@ std::string format(const Result& r) {
             line += surface(region->samples[i]);
         }
         return line + "\n";
+    }
+    if (auto* v = std::get_if<GameInfo>(&r.data)) {
+        auto line = prefix + " entry=" + v->entry + " active=" + std::to_string(v->active) +
+                    " pending=" + std::to_string(v->pending) +
+                    " instance=" + std::to_string(v->instance) +
+                    " nodes=" + std::to_string(v->nodes) + " bytes=" + std::to_string(v->bytes) +
+                    " message=";
+        bool cut = false;
+        return line + field(v->message.data(), maxReply - line.size() - 1, cut) + "\n";
     }
     if (auto* v = std::get_if<PacingInfo>(&r.data)) {
         if (v->requested >= presentation::names.size() || v->active >= presentation::names.size())

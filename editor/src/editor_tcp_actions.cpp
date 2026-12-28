@@ -197,7 +197,9 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         if (a.scene != m_tcpScene)
             return {"stale_scene"};
         const auto* doc = m_ecotopes.bound(m_landscape.directory);
-        if (m_dialogUp || m_recoverArmed || m_recoverRequested || m_gameSession.Active() ||
+        if (m_dialogUp || m_recoverArmed || m_recoverRequested ||
+            ((m_gameSession.Active() || m_playQueue.pending || m_playQueue.stop) &&
+             a.verb != Verb::Game && a.verb != Verb::Start) ||
             m_pending.active || m_gizmoDragging || m_transposeDrag || m_volumeBrushStage ||
             m_volumeBrushDragging || m_vpBoxDragging || m_mapPainting || m_brushPressed ||
             m_interaction || (doc && doc->drawing()) ||
@@ -220,6 +222,39 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
     }
     if (a.verb == Verb::Changes)
         return TcpProject(a);
+    if (a.verb == Verb::Game) {
+        using Op = tcp::GameOp;
+        if (a.game != Op::Status && !m_playEntry && !m_cppEntry)
+            return {"no_game"};
+        if (a.game == Op::Stop) {
+            m_playQueue.Stop();
+        } else if (a.game != Op::Status) {
+            const bool restart = a.game == Op::Restart;
+            const auto instance = restart ? m_playActive.instance : a.gameInstance;
+            if (a.game == Op::Replay &&
+                (!m_playEntry || !a.recordingBytes || a.recordingBytes > a.recording.size()))
+                return {"unsupported_replay"};
+            if (!GameTarget(instance).document)
+                return {"invalid_instance"};
+            if (!QueueGamePlay(
+                    instance, restart, nullptr, std::span(a.recording).first(a.recordingBytes)))
+                return {"busy"};
+        }
+        tcp::Result result;
+        result.scene = m_tcpScene;
+        auto& info = result.data.emplace<tcp::GameInfo>();
+        info.entry = m_playEntry ? "v1" : m_cppEntry ? "cpp" : "none";
+        info.active = m_gameSession.Active();
+        info.pending = m_playQueue.stop || m_playQueue.pending.has_value();
+        info.instance =
+            m_playQueue.pending ? m_playQueue.pending->target.instance : m_playActive.instance;
+        info.nodes = m_playBridge.metrics.nodes;
+        info.bytes = m_playBridge.metrics.recordingBytes;
+        std::copy_n(m_playMessage.data(),
+                    std::min(m_playMessage.size(), info.message.size() - 1),
+                    info.message.begin());
+        return result;
+    }
     if (a.verb == Verb::Orient)
         return OrientCamera(a.cameraTarget, m_activeVp, a.cameraCommand);
     if (a.verb == Verb::LayerPaint)

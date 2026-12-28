@@ -31,6 +31,11 @@ class EditorClientTests(unittest.TestCase):
                 client.authenticate.assert_called_once_with("a" * 64)
             self.assertNotIn("a" * 64, output.getvalue())
 
+    def test_linked_game(self):
+        for command in ("game 7", "game 7 status", "game 7 play 1", "game 7 replay 3 520003",
+                        "game 7 restart", "game 7 stop"):
+            self.invoke(command, "v2 " + command)
+
     def test_work(self):
         self.invoke("work", "v2 work")
         client = editor_tcp.Client.__new__(editor_tcp.Client)

@@ -318,7 +318,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -332,6 +332,9 @@ def main():
                 "reset | tick | stop | set NAME VALUE | refresh | take GUID INDEX | bind STATE GUID CLIP loop|once RATE | unbind STATE | undo | redo"
                 if name == "machine" else
                 "select INDEX | reload | play | pause | prev | next | prevkey | nextkey | track INDEX | range START END | fit | seek SECONDS | rate FACTOR | loop 0|1 | cue INDEX | add sound/effect NAME | set INDEX sound/effect NAME | remove INDEX | save | discard | prefab 0|1 | follow 0|1 | joint INDEX"))
+        elif name == "game":
+            cmd.add_argument("operation", nargs="*", help=(
+                "status | play INSTANCE | replay INSTANCE HEX (1 to 32 bytes) | restart | stop"))
         elif name == "pages":
             cmd.add_argument("operation", nargs="*", help=(
                 "plan|start pivot|terrain|pins CASCADE RADIUS solar|fixed ITERATIONS MIB | "
@@ -517,6 +520,14 @@ def main():
                    "pivot": ("node", "bounds")}[args.mode]
         if args.value not in allowed:
             parser.error(f"gizmo {args.mode} requires one of {', '.join(allowed)}")
+    if args.command == "game":
+        parts = args.operation
+        if parts not in ([], ["status"], ["restart"], ["stop"]):
+            if (not ((len(parts) == 2 and parts[0] == "play") or
+                     (len(parts) == 3 and parts[0] == "replay" and
+                      re.fullmatch(r"(?:[a-fA-F0-9]{2}){1,32}", parts[2]))) or
+                    not re.fullmatch(r"[1-9][0-9]{0,9}", parts[1]) or int(parts[1]) > 0xffffffff):
+                parser.error("game expects play INSTANCE, replay INSTANCE HEX, status, stop or restart")
     if args.command in ("machine", "clip", "particle", "effect", "probe", "pages"):
         if args.command == "clip" and args.operation[:1] in (["add"], ["set"]) and len(args.operation) >= 3:
             label = args.operation[-1]
@@ -821,7 +832,7 @@ def main():
                     fields = search.split()
                 if args.command=="orient":
                     fields.extend((args.target, args.direction))
-                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages"):
+                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

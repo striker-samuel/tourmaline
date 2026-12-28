@@ -3714,7 +3714,7 @@ void WorldLayer::onUpdate(float dt) {
     }
     m_app->ProcessReferenceRequest();
     m_app->ApplyGamePlayRequest();
-    m_app->m_gameSession.Tick(dt);
+    m_app->TickGamePlay(dt);
     m_app->UpdateWysiwygBoundary(dt);
     m_app->m_worldBoundary = false;
 }

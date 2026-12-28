@@ -18,6 +18,7 @@ using CppGameEntry = decltype(&TourmalineEditorEntry);
 
 struct PlayTarget {
     uint64_t document{}, instance{}; // instance 1 = document, 2 + ordinal = reference
+    uint32_t anchor = UINT32_MAX;    // detects ordinal reuse before a document reload
     bool operator==(const PlayTarget&) const = default;
 };
 

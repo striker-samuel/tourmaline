@@ -86,6 +86,22 @@ void protocol() {
     assert(action("v2 toggle 1 233").action->verb == Verb::Toggle);
     assert(action("v2 undo 1").action->verb == Verb::Undo);
     assert(action("v2 redo 1").action->verb == Verb::Redo);
+    assert(action("v2 game 7").action->game == GameOp::Status);
+    assert(action("v2 game 7 play 1").action->gameInstance == 1);
+    assert(action("v2 game 7 restart").action->game == GameOp::Restart);
+    assert(action("v2 game 7 stop").action->game == GameOp::Stop);
+    const auto replay = action("v2 game 7 replay 3 5200ff").action;
+    assert(replay && replay->verb == Verb::Game && replay->recordingBytes == 3 &&
+           replay->recording[0] == 82 && !replay->recording[1] && replay->recording[2] == 255);
+    for (auto bad :
+         {"v2 game 7 play 0",
+          "v2 game 7 play",
+          "v2 game 7 replay 1",
+          "v2 game 7 replay 1 123",
+          "v2 game 7 replay 1 1z",
+          "v2 game 7 stop 1",
+          "v2 game 7 replay 3 012345678901234567890123456789012345678901234567890123456789012345"})
+        assert(!action(bad).action);
     const auto pacing = action("v2 pacing 7").action;
     assert(pacing && pacing->verb == Verb::Pacing && !pacing->present);
     const auto uncapped = action("v2 pacing 7 fifo 0").action;

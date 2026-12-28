@@ -214,6 +214,25 @@ primary live camera frustum. `layout S helpers-main` selects this mode.
 occlusion or change the full live renderer. UV and meshlet views are
 unaffected. Use independent views for positioning outside the shot.
 
+### Linked game control
+
+Use an authenticated live session. Background work cannot start or affect a
+game. The editor must already have been built with the chosen static game.
+There is no code loading or filesystem path on this interface.
+
+| Request | Action |
+| --- | --- |
+| `game S` or `game S status` | Read entry type, queued and active flags, current instance, last entry counts and a percent-encoded message. |
+| `game S play I` | Start the document (I = 1) or a loaded occurrence from **Mode > Play scene** (I = 2 + zero-based reference ordinal). The C++ hook accepts only the document. |
+| `game S replay I HEX` | Pass a recording to the C entry, including embedded zero bytes. Supply 1–32 bytes as pairs of hex digits. Use the editor's file picker for longer recordings. |
+| `game S restart` | Stop the active instance and start it again with no recording. |
+| `game S stop` | Cancel a queued start or stop the running game. |
+
+Wait for `pending=0` and check `active` and `message`. A successful enqueue
+does not guarantee acceptance by the game. With a game running, other live
+editing actions return `busy`. Instance numbers belong to the current document.
+Request the current scene generation after a rebind.
+
 ### Camera orientation
 
 Use `orient S scene|prefab|particles [command]` in an active session. Omit

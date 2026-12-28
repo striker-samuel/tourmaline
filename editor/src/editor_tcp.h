@@ -119,6 +119,7 @@ enum class Verb {
     Gpu,
     Preview,
     Pacing,
+    Game,
     Orient,
     View,
     Group,
@@ -168,6 +169,7 @@ enum class BrushSetting {
 };
 enum class ExchangeOp { Query, Export, Review, Copy };
 enum class ResolutionOp { Query, Assets, Grid, Spacing, Preset, Saved, Copy };
+enum class GameOp { Status, Play, Replay, Restart, Stop };
 enum class PageOp { Status, Plan, Start, Pause, Resume, Refresh, Hour, Export };
 enum class PageArea { Pivot, Terrain, Pins };
 struct PagePlan {
@@ -341,6 +343,10 @@ struct Action {
     Selection selection{};
     Lighting lighting{};
     uint32_t tileX{}, tileY{};
+    GameOp game = GameOp::Status;
+    uint64_t gameInstance = 0;
+    std::array<uint8_t, 32> recording{};
+    size_t recordingBytes = 0;
     PageOp pages = PageOp::Status;
     PagePlan plan{};
     Layout layout = Layout::Current;
@@ -647,6 +653,12 @@ struct RenderInfo {
     bool shadows{}, detail{}, placement{}, motion{}, bloom{}, blur{}, dof{}, ssr{}, fog{},
         particles{};
 };
+struct GameInfo {
+    const char* entry = "none";
+    bool active{}, pending{};
+    uint64_t instance{}, nodes{}, bytes{};
+    std::array<char, 80> message{};
+};
 struct PacingInfo {
     unsigned requested{}, active{}, limit{};
     bool benchmark{}, pending{};
@@ -852,6 +864,7 @@ struct Result {
                  RenderInfo,
                  PreviewInfo,
                  PacingInfo,
+                 GameInfo,
                  PixelInfo,
                  AnimationInfo,
                  TransitionInfo,
