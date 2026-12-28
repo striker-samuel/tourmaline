@@ -269,7 +269,14 @@ add_test(NAME editor_particle_tests COMMAND EditorParticleTests)
 # The .audiograph authored-format parser + the miniaudio instance
 # engine (deviceless, deterministic offline rendering — no device, no
 # thread, no wall clock).
+# Routing policy is testable without an audio device, engine or GPU.
+add_executable(AudioEventTests test_audio_events.cpp ../engine/src/Asset/audiograph.cpp)
+target_include_directories(AudioEventTests PRIVATE ../app/src ../engine/include)
+target_compile_features(AudioEventTests PRIVATE cxx_std_20)
+add_test(NAME audio_event_tests COMMAND AudioEventTests)
+
 add_executable(AudioGraphTests test_audiograph.cpp)
+target_include_directories(AudioGraphTests PRIVATE ../app/src)
 
 target_link_libraries(AudioGraphTests
     PRIVATE

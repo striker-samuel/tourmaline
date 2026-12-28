@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/GraphBackend.h"
 #include <Engine/Asset/audiograph.h>
 #include <Engine/Audio/audio.h>
 
@@ -410,6 +411,31 @@ void TestInstances() {
         }
         return last;
     };
+
+    // Exercise the same interface the game uses through to offline PCM.
+    // The original instance is still idle and must survive emitter teardown.
+    {
+        using namespace app::audio;
+        const char* names[] = {"calm", "storm"};
+        const Route routes[] = {{"Weather", "", "", names, 2, Selection::Sequence, 0.1f}};
+        const Profile profile{"forest", 1, routes, 1};
+        Program program;
+        Check(program.bind(profile, doc, 42, err), "ag.events.bind");
+        const auto h = audio.CreateInstance(doc, ResolveClip, &resolver, &err);
+        {
+            GraphEmitter owner(audio, AudioInstance(audio, h), std::move(program));
+            IEmitter& emitter = owner;
+            Check(emitter.post("Weather"), "ag.events.start");
+            const float calm = pump(4);
+            Check(!emitter.post("Missing") && emitter.post("Weather"), "ag.events.advance");
+            Check(owner.lastDispatch() && owner.lastDispatch()->cue == 1 &&
+                  Near(owner.lastDispatch()->fadeSeconds, 0.1f), "ag.events.diagnostic");
+            Check(pump(12) > calm + 0.05f, "ag.events.audible-transition");
+            Check(emitter.stop() && pump(4) < 0.001f, "ag.events.stop");
+        }
+        Check(!audio.IsInstanceAlive(h) && audio.IsInstanceAlive(handle), "ag.events.ownership");
+        pump(1);
+    }
 
     // The default cue: the wind bed ramps 0 -> 0.8 over 3 s. Early
     // chunks are near-silent; chunks past the ramp are loud. 3 s at
