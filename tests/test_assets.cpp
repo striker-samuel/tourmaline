@@ -47,6 +47,8 @@
 #include <Engine/Vfs/vfs.h>
 #include <Engine/WorldPartition/env_tile_pak.h>
 #include <Engine/platform.h> // readFile (exe-relative shader loads)
+#include <manifest_inspection.h>
+#include <sstream>
 
 namespace {
 
@@ -677,6 +679,22 @@ void TestWorldManifestBlob() {
     auto reader = ::tour::PakReader::Open(std::span<const uint8_t>(img), openErr);
     Check(reader.has_value(), "worldman.open");
     if (reader) {
+        const uint32_t nodes[] = {1};
+        for (const auto style :
+             {tool::NodeDetail::Translation, tool::NodeDetail::TransformColumns}) {
+            std::ostringstream report;
+            tool::DumpManifestFromPak(report, *reader, style, nodes);
+            const auto text = report.str();
+            Check(text.find("truncated") == std::string::npos &&
+                      text.find("mesh m#a verts=4") != std::string::npos &&
+                      text.find("mesh m#b verts=4") != std::string::npos,
+                  "worldman.dump-current-mesh-layout");
+            Check(text.find("Alpha") != std::string::npos &&
+                      text.find("Beta") != std::string::npos &&
+                      (text.find(" cols=(") != std::string::npos) ==
+                          (style == tool::NodeDetail::TransformColumns),
+                  "worldman.dump-distinct-node-detail");
+        }
         const auto* wm =
             reader->Find(::tour::PakAssetKind::WorldManifest, ::tour::kPakWorldManifestPath);
         Check(wm != nullptr, "worldman.blob-present");

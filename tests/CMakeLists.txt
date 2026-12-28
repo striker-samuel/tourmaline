@@ -171,6 +171,7 @@ add_executable(AssetTests test_assets.cpp)
 
 target_link_libraries(AssetTests
     PRIVATE
+        tourmaline_manifest
         engine
 )
 

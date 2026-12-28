@@ -83,6 +83,12 @@ These fixtures did not exercise the previously divergent physical
 camera or digested texture paths. The old mesh cursor also reported
 valid meshes as truncated in both baselines.
 
+A separate follow-up reads the serialized shadow-only flag before the
+lightmap fields. Only the four previously misreported mesh rows changed
+in each valid fixture. The remaining lines, errors, statuses and input
+hashes still matched. `asset_tests` exercises both output modes on a
+freshly serialized two-scene package.
+
 ## 4. Share asset metadata interpretation
 
 [assetdb.cpp L70-100](https://github.com/striker-samuel/tourmaline/blob/4ffe6677142a96bc53d16ed8fef0a546bb71c841/tools/artifact_cache/src/assetdb.cpp#L70-L100) reads importer manifest sidecars independently to keep artifact_cache independent of source_import. Divergent interpretations can cause a rescan to assign identities differently from import.

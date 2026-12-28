@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <ostream>
@@ -25,7 +26,7 @@ namespace tool {
 //   str uri | u32 vertCount | u32 indexCount | u32 surfCount | surfaces |
 //   vec3 aabbMin | vec3 aabbMax | f32 sphere | u32 topology |
 //   LodInfo{groupId,lodIndex,candidateCount,f32 simplifyError,
-//           f32 screenThreshold,triCount,f32 acmr} | vertex/index payloads
+//           f32 screenThreshold,triCount,f32 acmr,shadowOnly} | lightmap | streams
 namespace {
 struct DumpCursor {
     std::span<const uint8_t> img;
@@ -118,12 +119,14 @@ void DumpManifestFromPak(std::ostream& out,
         (void)c.f32(); // screenThreshold
         const uint32_t tris = c.u32();
         const float acmr = c.f32();
+        const bool shadowOnly = c.u32() != 0;
         const uint32_t lmChunk = c.u32();
         const uint32_t lmXforms = c.u32();
         std::vector<float> lmXf;
         if (c.ok && lmXforms <= 1024 * 1024 && c.off + (size_t)lmXforms * 16 <= c.img.size()) {
             lmXf.resize((size_t)lmXforms * 4);
-            memcpy(lmXf.data(), c.img.data() + c.off, (size_t)lmXforms * 16);
+            if (lmXforms)
+                memcpy(lmXf.data(), c.img.data() + c.off, (size_t)lmXforms * 16);
             c.off += (size_t)lmXforms * 16;
         } else {
             // Stale (pre-lightmap-transform) or corrupt blob: the count
@@ -149,18 +152,33 @@ void DumpManifestFromPak(std::ostream& out,
             const uint64_t shadeOff = c.u64();
             const uint64_t lmOff = c.u64();
             const uint64_t idxOff = c.u64();
+            const auto fits = [&](uint64_t off, size_t size) {
+                return off <= c.img.size() && size <= c.img.size() - off;
+            };
             if (!c.ok || layout != 2u ||
-                (size_t)posOff + (size_t)vc * sizeof(tour::PackedVertexPosition) > c.img.size() ||
-                (size_t)shadeOff + (size_t)vc * sizeof(tour::PackedVertexShading) > c.img.size() ||
-                lmOff + size_t(lmOff != 0) * vc * sizeof(tour::PackedVertexLightmap) >
-                    c.img.size() ||
-                (size_t)idxOff + (size_t)ic * 4 > c.img.size()) {
+                !fits(posOff, size_t(vc) * sizeof(tour::PackedVertexPosition)) ||
+                !fits(shadeOff, size_t(vc) * sizeof(tour::PackedVertexShading)) ||
+                (lmOff && !fits(lmOff, size_t(vc) * sizeof(tour::PackedVertexLightmap))) ||
+                !fits(idxOff, size_t(ic) * sizeof(uint32_t))) {
                 out << "    [truncated mesh blob: " << e->path << "]\n";
                 continue;
             }
             posBase = (size_t)posOff;
             lmBase = (size_t)lmOff;
             idxBase = (size_t)idxOff;
+        }
+        // The density and UV audits dereference the classic indices directly.
+        for (size_t i = 0; i < ic; ++i) {
+            uint32_t index;
+            memcpy(&index, c.img.data() + idxBase + i * sizeof(index), sizeof(index));
+            if (index >= vc) {
+                c.ok = false;
+                break;
+            }
+        }
+        if (!c.ok) {
+            out << "    [invalid mesh index: " << e->path << "]\n";
+            continue;
         }
         // chart-local uv + chart id probe (the optional lightmap
         // stream; lmBase 0 = the blob carries no chart data).
@@ -194,14 +212,21 @@ void DumpManifestFromPak(std::ostream& out,
         // genuine cross-rect sweeps.
         float maxUv2Span = 0.0f;
         uint32_t bigUv2Tris = 0;
-        // Canonical (sorted) triangle key for set comparison.
-        auto triKey = [](uint32_t a, uint32_t b, uint32_t d) {
-            uint32_t mn = std::min({a, b, d});
-            uint32_t mx = std::max({a, b, d});
-            uint32_t mid = a + b + d - mn - mx;
-            return uint64_t(mn) * 4294967296ull + uint64_t(mid) * 65536ull + mx;
+        // Vertex ids can exceed 16 bits. Keep all three instead of packing
+        // overlapping bit fields into a single integer.
+        using Triangle = std::array<uint32_t, 3>;
+        struct TriangleHash {
+            size_t operator()(const Triangle& tri) const {
+                return (size_t(tri[0]) * 73856093u) ^ (size_t(tri[1]) * 19349663u) ^
+                       (size_t(tri[2]) * 83492791u);
+            }
         };
-        std::unordered_set<uint64_t> classicTris;
+        auto triKey = [](uint32_t a, uint32_t b, uint32_t d) {
+            Triangle key{a, b, d};
+            std::sort(key.begin(), key.end());
+            return key;
+        };
+        std::unordered_set<Triangle, TriangleHash> classicTris;
         // ---- chart-id slice audit (stale-id detector) ----
         // The runtime resolves xforms[chartOffset + chartId] with NO
         // bounds check (gfxfilter.hlsli): a vertex whose chartId is
@@ -225,7 +250,7 @@ void DumpManifestFromPak(std::ostream& out,
                 chartIdMax = std::max(chartIdMax, cid);
             }
         }
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
+        if (lmChunk != 0xFFFFFFFFu) {
             for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
                 uint32_t ix[3] = {};
                 memcpy(ix, c.img.data() + idxBase + (size_t)t * 12, 12);
@@ -259,7 +284,7 @@ void DumpManifestFromPak(std::ostream& out,
         std::vector<DensTri> densTris;
         uint32_t densDegenerateUv = 0, densClampVerts = 0;
         std::unordered_map<uint32_t, uint32_t> chartOut, chartDeg;
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
+        if (lmChunk != 0xFFFFFFFFu) {
             auto posAt = [&](size_t v) {
                 float p[3];
                 memcpy(p, c.img.data() + posBase + v * sizeof(tour::PackedVertexPosition), 12);
@@ -326,7 +351,7 @@ void DumpManifestFromPak(std::ostream& out,
                 }
             }
         }
-        if (lmChunk != 0xFFFFFFFFu && idxBase + (size_t)ic * 4 <= c.img.size()) {
+        if (lmChunk != 0xFFFFFFFFu) {
             for (uint32_t t = 0; t * 3 + 3 <= ic; ++t) {
                 uint32_t ix[3] = {};
                 memcpy(ix, c.img.data() + idxBase + (size_t)t * 12, 12);
@@ -384,6 +409,11 @@ void DumpManifestFromPak(std::ostream& out,
             struct MlRec {
                 uint32_t vertexOffset, vertexCount, triangleOffset, triangleCount;
             };
+            constexpr size_t recordSize = 4 * sizeof(uint32_t) + 11 * sizeof(float);
+            if (meshlets > (c.img.size() - c.off) / recordSize) {
+                out << "    [truncated meshlet trailer: " << e->path << "]\n";
+                continue;
+            }
             std::vector<MlRec> recs(meshlets);
             for (uint32_t m = 0; m < meshlets && c.ok; ++m) {
                 recs[m].vertexOffset = c.u32();
@@ -426,8 +456,13 @@ void DumpManifestFromPak(std::ostream& out,
             if (!c.ok) {
                 mlTruncated = true;
             } else {
-                std::unordered_set<uint64_t> mlTriSet;
+                std::unordered_set<Triangle, TriangleHash> mlTriSet;
                 for (const MlRec& m : recs) {
+                    if (m.triangleOffset > mlTris.size() ||
+                        m.triangleCount > (mlTris.size() - m.triangleOffset) / 3) {
+                        mlTruncated = true;
+                        break;
+                    }
                     for (uint32_t t = 0; t < m.triangleCount; ++t) {
                         const size_t base = (size_t)m.triangleOffset + (size_t)t * 3;
                         if (base + 3 > mlTris.size()) {
@@ -459,8 +494,8 @@ void DumpManifestFromPak(std::ostream& out,
                             ++mlBadLocal;
                             continue;
                         }
-                        mlTriSet.insert(triKey(g[0], g[1], g[2]));
                         if (lmChunk != 0xFFFFFFFFu) {
+                            mlTriSet.insert(triKey(g[0], g[1], g[2]));
                             const auto a = atlasAt(g[0]);
                             const auto b = atlasAt(g[1]);
                             const auto d = atlasAt(g[2]);
@@ -478,10 +513,10 @@ void DumpManifestFromPak(std::ostream& out,
                 // Symmetric set difference: classic-tris missing from
                 // the meshlet walk + meshlet tris absent classically.
                 if (lmChunk != 0xFFFFFFFFu) {
-                    for (uint64_t key : classicTris)
+                    for (const auto& key : classicTris)
                         if (mlTriSet.count(key) == 0)
                             ++mlSetDiff;
-                    for (uint64_t key : mlTriSet)
+                    for (const auto& key : mlTriSet)
                         if (classicTris.count(key) == 0)
                             ++mlSetDiff;
                 }
@@ -494,7 +529,7 @@ void DumpManifestFromPak(std::ostream& out,
         out << "    mesh " << uri << " verts=" << vc << " idx=" << ic << " lod{g=" << groupId
             << " i=" << lodIndex << " n=" << candidates << " tris=" << tris
             << " err=" << simplifyError << " acmr=" << acmr << "}"
-            << " meshlets=" << meshlets
+            << (shadowOnly ? " shadowOnly=1" : "") << " meshlets=" << meshlets
             << " lmChunk=" << (lmChunk == 0xFFFFFFFFu ? -1 : int(lmChunk));
         if (lmChunk != 0xFFFFFFFFu)
             out << " charts=" << lmXforms << " uv2span=" << maxUv2Span << " bigtris=" << bigUv2Tris
