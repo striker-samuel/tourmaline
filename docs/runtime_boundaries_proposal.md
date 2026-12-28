@@ -102,8 +102,13 @@ As before, 32-bit voice handles are transient and may wrap.
   calls stay on the main thread. The mixer alone retires decoded samples after
   unbinding all dependent cursors. The public clip handle becomes invalid at
   unload, and its slot is unavailable until the drain.
-- Windows Release passed 334 host checks and 109 graph checks, including immediate
-  unload and reload. Both test programs also passed 30 consecutive runs each.
+- Miniaudio retains both a sound pointer and its private cursor address.
+  Voice slots stay in place as the pool grows. Linux AddressSanitizer reproduced
+  a use-after-free with the old relocating pool. Growing to 64 simultaneous
+  voices, stopping alternate voices and retiring their shared clip passed
+  ten runs with leak detection after the fix.
+- Windows Release passed 334 host and 112 graph checks, including immediate
+  unload and reload. Both test programs passed 50 consecutive runs each.
 
 ## 5. Enforce RHI boundaries before extending backends
 

@@ -101,6 +101,10 @@ struct ClipData {
 // cursor. (The instance lane's per-voice seek-to-0 masked this for
 // sequential instances; overlapping same-clip instances still raced.)
 struct Voice {
+    Voice() = default;
+    Voice(const Voice&) = delete;
+    Voice& operator=(const Voice&) = delete;
+
     bool inUse = false;
     uint32_t id = 0;
     uint32_t clipIndex = UINT32_MAX;
@@ -234,7 +238,10 @@ struct AudioEngine::Core {
         SDL_UnlockMutex(static_cast<SDL_Mutex*>(mutex));
         return clip;
     }
-    std::vector<Voice> voices; // legacy fire-and-forget lane
+    // A live ma_sound is an intrusive graph node. Its peers retain the
+    // sound address and it retains &dataSource. Append only, and reuse
+    // inactive slots in place so growing the pool cannot move either.
+    std::deque<Voice> voices;
     // Instance states by slot index (null/absent when never built or
     // torn down; validated by generation at every use).
     std::vector<GraphInstanceState*> instances;

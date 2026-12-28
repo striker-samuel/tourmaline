@@ -318,6 +318,35 @@ void TestClipRetirement() {
         audio.PumpOffline(chunk, 64);
     }
 
+    // miniaudio stores pointers to each active sound and its private
+    // cursor. Growing the pool while mixing must never relocate either.
+    {
+        const auto clip = audio.LoadWavFromMemory(windWav.data(), windWav.size());
+        std::vector<VoiceHandle> voices;
+        float chunk[128]{};
+        bool valid = true;
+        for (int i = 0; i < cfg.maxVoices; ++i) {
+            voices.push_back(audio.Play(
+                clip, .01f, true, 1.f, i % 2 ? AudioRoute::Direct : AudioRoute::WorldSfx));
+            valid = audio.PumpOffline(chunk, 64) && valid;
+            for (const auto voice : voices)
+                valid = valid && audio.IsVoicePlaying(voice);
+        }
+        Check(valid, "ag.retire.active-sounds-survive-pool-growth");
+        for (size_t i = 0; i < voices.size(); i += 2)
+            audio.Stop(voices[i]);
+        audio.PumpOffline(chunk, 64);
+        bool independent = true;
+        for (size_t i = 0; i < voices.size(); ++i)
+            independent = independent && audio.IsVoicePlaying(voices[i]) == bool(i % 2);
+        Check(independent, "ag.retire.stopping-alternate-voices-preserves-the-rest");
+        audio.UnloadClip(clip);
+        audio.PumpOffline(chunk, 64);
+        bool stopped = true;
+        for (auto voice : voices)
+            stopped = stopped && !audio.IsVoicePlaying(voice);
+        Check(stopped, "ag.retire.unload-retires-overlapping-voices");
+    }
     audio.Shutdown();
 }
 
