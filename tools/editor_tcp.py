@@ -318,7 +318,7 @@ def main():
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
               "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
-    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "levelpages", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
+    for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "levelpages", "thumbnail", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
                  "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
@@ -416,6 +416,9 @@ def main():
             cmd.add_argument("mode", nargs="?", choices=("clear", "pick", "map", "id", "value"))
             cmd.add_argument("points", nargs="*", metavar="ARG",
                              help="pick U V, map X Z PX_PER_M, id HEX32, or value SLOT")
+        elif name == "thumbnail":
+            cmd.add_argument("operation", nargs="*", help=(
+                "show GUID sphere|cube, save GUID sphere|cube, close or omit to inspect"))
         elif name == "levelpages":
             cmd.add_argument("operation", nargs="*", help=(
                 "open | close | refresh | selection | service | workspace GUID | compare ATTEMPT | page WS X Z | "
@@ -559,6 +562,12 @@ def main():
                 len(op) == 3 and op[0] == "variant" and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", op[1])
                 and (rows(op[2]) or op[2] == "empty"))):
             parser.error("prefab expects INDEX [row N | layer L | revert N|all | apply L N|all | variant NAME N|all|empty]")
+    if args.command == "thumbnail":
+        parts = args.operation
+        if parts not in ([], ["close"]) and not (
+                len(parts) == 3 and parts[0] in ("show", "save") and
+                re.fullmatch(r"[a-f0-9]{32}", parts[1]) and parts[2] in ("sphere", "cube")):
+            parser.error("thumbnail expects show|save GUID sphere|cube, close or no arguments")
     if args.command == "game":
         parts = args.operation
         if parts not in ([], ["status"], ["restart"], ["stop"]):
@@ -885,7 +894,7 @@ def main():
                     fields = search.split()
                 if args.command=="orient":
                     fields.extend((args.target, args.direction))
-                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game", "levelpages"):
+                elif args.command in ("machine", "clip", "exchange", "resolution", "particle", "effect", "probe", "pages", "game", "levelpages", "thumbnail"):
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)

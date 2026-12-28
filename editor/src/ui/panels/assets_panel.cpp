@@ -1000,8 +1000,8 @@ void EditorApp::DrawAssetsPanel() {
         // replace its generic icon. AssetSidecarThumb tracks file changes.
         ImTextureID sidecar = 0;
         if (!e.dir) {
-            const std::string name = e.name.Str();
-            std::string ext = fs::path(name).extension().string();
+            // Manifest rows use friendly display names without a suffix.
+            std::string ext = fs::path(e.abs.Str()).extension().string();
             for (char& c : ext)
                 c = char(std::tolower((unsigned char)c));
             if (ext == ".material")
@@ -1189,6 +1189,15 @@ void EditorApp::DrawAssetsPanel() {
                     clearAssetSelection();
                 } else if (e.dir) {
                     navigateAssetDirectory(e.abs.Str());
+                } else if (e.dragMaterial && m_workspace == Workspace::World) {
+                    std::string guid;
+                    const int index = m_assetDb.GuidForPath(e.abs.Str(), guid)
+                                          ? MatWorldForUri("asset://" + guid)
+                                          : -1;
+                    if (index >= 0)
+                        OpenMaterialPreview(uint32_t(index));
+                    else
+                        Log("Open a scene that uses this material to preview its textures.");
                 } else if (std::filesystem::path(e.abs.Str()).extension() == ".tourfx" ||
                            std::filesystem::path(e.abs.Str()).extension() == ".statemachine" ||
                            ClassifyBrowserInspector(e.abs.Str()) ==

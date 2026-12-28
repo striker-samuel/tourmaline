@@ -3963,11 +3963,22 @@ class EditorApp : public tour::App {
     void StartReferenceRender();
     void CancelReferenceRender();
     void DrawReferencePanel();
-    app::ThumbnailGenerator m_thumbnails;
+    std::optional<app::ThumbnailGenerator> m_thumbnails;
     uint32_t m_matBallQueuedMat = UINT32_MAX; // live preview material
     bool m_showMaterialPreview = false;
     int m_materialPreviewPrimitive = 0; // 0 sphere, 1 cube
     ImTextureID m_matBallPreviewTex = 0;
+    bool RecordMaterialPreview();
+    const tour::Material* PreviewMaterial() const;
+    void OpenMaterialPreview(uint32_t mat);
+    void CloseMaterialPreview();
+    bool QueueMaterialThumbnail();
+    tcp::Result TcpThumbnail(const tcp::Action& request);
+    uint64_t m_previewTopology = 0;
+    std::string m_previewGuid;
+    const char* m_thumbnailSave = "none";
+    bool m_previewReady = false;
+    bool m_thumbnailSidecar = false;
     void DrawMaterialPreview();
     ImTextureID MaterialPreviewTexture();
     std::string m_matBallOutPath;

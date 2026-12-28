@@ -20,20 +20,15 @@
 
 namespace app {
 
-// Mirrors matball.vert.hlsl / matball.frag.hlsl's MatBallPush EXACTLY —
-// the layout-identity contract (check the static_assert).
-struct MatBallPush {
-    glm::mat4 viewProj;        // 0   fixed preview camera (reversed-Z, Y-flipped)
-    glm::vec4 eye;             // 64  xyz camera
-    glm::vec4 baseColorFactor; // 80  rgba
-    glm::vec4 emissiveFactor;  // 96  rgb, w = strength
-    glm::vec4 params;          // 112 x metallic, y perceptual roughness
-    uint32_t baseTex;          // 128 bindless (0xffffffffu = unbound)
-    uint32_t mrTex;            // 132
-    uint32_t normalTex;        // 136
-    uint32_t occlTex;          // 140
+// Match both shader stages. MaterialValues already owns the complete
+// channel layout, including custom scalar packing and two-channel normals.
+struct alignas(16) MatBallPush {
+    glm::mat4 viewProj;
+    glm::vec4 eye;
+    tour::MaterialValues material;
 };
-static_assert(sizeof(MatBallPush) == 144);
+static_assert(offsetof(MatBallPush, eye) == 64 && offsetof(MatBallPush, material) == 80);
+static_assert(sizeof(MatBallPush) == 208 && sizeof(MatBallPush) <= smvk::kEnginePushConstantSize);
 
 namespace {
 // TerrainFull uses a normalized tangent. This pass reuses its first two
@@ -71,6 +66,11 @@ void RecordMatBall(smvk::CommandBuffer& cmd,
     cmd.DrawIndexed(f.sphereIdx, 1, 0, 0, 0);
 }
 } // namespace
+
+ThumbnailGenerator::~ThumbnailGenerator() {
+    if (!m_matBallLogical.empty())
+        m_rendergraph->FreeImageView(m_matBallLogical);
+}
 
 bool ThumbnailGenerator::Prepare(smvk::ResourceManager& context, smvk::RenderGraph& graph) {
     if (m_matBallReady)
@@ -204,9 +204,9 @@ bool ThumbnailGenerator::Prepare(smvk::ResourceManager& context, smvk::RenderGra
                 const float x = (k == 0 || k == 3) ? -1.0f : 1.0f;
                 const float y = (k < 2) ? -1.0f : 1.0f;
                 tour::TerrainVertexSrc src{};
-                src.pos = 0.8f * (n + right * x + up * y);
+                src.pos = 0.66f * (n + right * x + up * y);
                 src.normal = n;
-                src.tangent = glm::vec3((x + 1.0f) * 0.5f, (y + 1.0f) * 0.5f, 0.0f);
+                src.tangent = glm::vec3((x + 1.0f) * 0.5f, (1.0f - y) * 0.5f, 0.0f);
                 src.color = glm::vec4(1.0f);
                 tour::TerrainVertex packed{};
                 PackPreviewVertex(src, packed);
@@ -236,7 +236,8 @@ bool ThumbnailGenerator::Prepare(smvk::ResourceManager& context, smvk::RenderGra
     }
     // ---- The sky triangle: NDC corners + the CPU-built world RAYS in
     // the normal slot. Leave a margin around both primitives.
-    glm::vec3 eye(0.65f, 0.65f, 3.65f);
+    // Position the eye beyond all three visible faces of the cube.
+    glm::vec3 eye(2.0f, 1.52f, 2.9f);
     glm::vec3 at(0.0f, 0.0f, 0.0f);
     glm::vec3 up(0.0f, 1.0f, 0.0f);
     const glm::mat4 view = glm::lookAtRH(eye, at, up);
@@ -307,18 +308,7 @@ bool ThumbnailGenerator::Record(const tour::Material& material, Primitive primit
     MatBallPush push{};
     push.viewProj = m_matBallViewProj;
     push.eye = glm::vec4(m_matBallEye, 1.0f);
-    push.baseColorFactor = material.values.diffuse;
-    push.emissiveFactor =
-        glm::vec4(glm::vec3(material.values.emissiveFactor), material.values.params2.z);
-    push.params = glm::vec4(material.values.params.y, // metallic
-                            material.values.params.z,
-                            0.0f,
-                            0.0f); // roughness
-    const auto slotOrNone = [](int s) -> uint32_t { return s >= 0 ? uint32_t(s) : 0xffffffffu; };
-    push.baseTex = slotOrNone(material.values.textures.x);
-    push.mrTex = slotOrNone(material.values.textures.y);
-    push.normalTex = slotOrNone(material.values.textures.z);
-    push.occlTex = slotOrNone(material.values.textures.w);
+    push.material = material.values;
 
     // The recorded pass borrows these handles from the generator.
     const smvk::BufferHandle skyVB = m_matBallSkyVB;
@@ -360,8 +350,10 @@ bool ThumbnailGenerator::Readback(std::vector<uint8_t>& pixels) const {
     if (!m_recorded)
         return false;
     pixels.resize(Size * Size * 4);
-    if (!m_context->DownloadDataFromImage(
-            m_matBallImage, smvk::ImageLayout::ShaderReadOnlyOptimal, pixels.data(), pixels.size())) {
+    if (!m_context->DownloadDataFromImage(m_matBallImage,
+                                          smvk::ImageLayout::ShaderReadOnlyOptimal,
+                                          pixels.data(),
+                                          pixels.size())) {
         pixels.clear();
         return false;
     }

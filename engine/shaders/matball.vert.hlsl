@@ -8,7 +8,7 @@
 //   draw 1 — a fullscreen triangle: the DEFAULT SKY background (the
 //     analytic EvaluateSkyColor over the pixel's view ray, the fixed
 //     default env below — "a ball in a default sky setting")
-//   draw 2 — the UV sphere: the material's PBR look (bindless texture
+//   draw 2 — the sphere or cube: the material's PBR look (bindless texture
 //     slots + scalar factors) under the SAME default env's analytic sun
 //     + sky/ground hemisphere ambient + a fresnel sky reflection term.
 // TerrainFull attributes carry position, normal, UV in tangent.xy and flag in color.a.
@@ -17,20 +17,12 @@
 #include "environment.hlsli"
 #include "gpu_platform.hlsli"
 
-// Mirrors app::MatBallPush (ThumbnailGenerator.cpp) exactly — layout-identical,
-// check the static_assert(sizeof(...)) there.
+// Mirrors app::MatBallPush in ThumbnailGenerator.cpp.
 struct MatBallPush
 {
-    float4x4 viewProj;     // 0   the fixed preview camera's VP (reversed-Z)
-    float4 eye;            // 64  xyz camera, w unused
-    float4 baseColorFactor; // 80  rgba (the material's factor)
-    float4 emissiveFactor;  // 96  rgb, w = emissive strength
-    float4 params;          // 112 x metallic, y perceptual roughness, zw unused
-    uint baseTex;           // 128 bindless slot (0xffffffffu = unbound)
-    uint mrTex;             // 132 (G = roughness, B = metallic — glTF)
-    uint normalTex;         // 136 (unused yet — reserved for the tangent-free
-                            //      perturbation follow-up)
-    uint occlTex;           // 140 (applied as a diffuse multiplier)
+    float4x4 viewProj;       // 0
+    float4 eye;              // 64
+    MaterialValues material; // 80
 };
 
 GPU_PUSH(MatBallPush, mb);
@@ -57,7 +49,7 @@ VSOut mainVS(VSIn IN)
 {
     VSOut OUT;
     if (IN.color.a > 0.5f) {
-        // The sphere draw: world transform is identity (the camera is
+        // The primitive draw: world transform is identity (the camera is
         // framed around the unit ball at the origin — the push owns it).
         OUT.worldPos = IN.position;
         OUT.normal = IN.normal;

@@ -10,25 +10,19 @@
 //     (EvaluateSkyGradient at N and at the fresnel reflection R, blended
 //     by SchlickFresnel — a cheap stand-in for the 1-integral prefiltered
 //     IBL the runtime chain bakes; honest for a thumbnail's glance read)
-//     + the bindless texture slots (base/MR/occlusion, glTF channels).
+//     + the bindless texture slots (packed scalar channels, normals and emission).
 // Tonemap in linear space. The sRGB attachment applies the transfer curve.
 #define MATBALL_PASS
 #include "common.hlsli"
 #include "environment.hlsli"
 #include "gpu_platform.hlsli"
 
-// Mirrors app::MatBallPush (ThumbnailGenerator.cpp) exactly.
+// Mirrors app::MatBallPush in ThumbnailGenerator.cpp.
 struct MatBallPush
 {
-    float4x4 viewProj;      // 0
-    float4 eye;             // 64
-    float4 baseColorFactor; // 80
-    float4 emissiveFactor;  // 96
-    float4 params;          // 112 x metallic, y perceptual roughness
-    uint baseTex;           // 128
-    uint mrTex;             // 132
-    uint normalTex;         // 136
-    uint occlTex;           // 140
+    float4x4 viewProj;       // 0
+    float4 eye;              // 64
+    MaterialValues material; // 80
 };
 
 GPU_PUSH(MatBallPush, mb);
@@ -91,35 +85,74 @@ float4 mainPS(VSOut IN) : SV_Target0
             EvaluateSkyColor(dir, kDefaultEnv)), 1.0f);
     }
 
-    // ---- The BALL --------------------------------------------------
-    const float3 N = normalize(IN.normal);
+    const MaterialValues m = mb.material;
+    float3 N = normalize(IN.normal);
     const float3 V = normalize(mb.eye.xyz - IN.worldPos);
-    // Both primitives are convex. Reject their far surfaces without a depth target.
+    // Evaluate gradients before any discard, including on the silhouette.
+    const float2 dx = ddx(IN.uv);
+    const float2 dy = ddy(IN.uv);
+    const float3 px = ddx(IN.worldPos);
+    const float3 py = ddy(IN.worldPos);
     if (dot(N, V) <= 0.0f)
         discard;
+
+    float4 base = m.diffuse;
+    if (m.tex.x >= 0)
+        base *= textures[NonUniformResourceIndex((uint)m.tex.x)]
+            .SampleGrad(samplers[0], IN.uv, dx, dy);
+    if (m.params2.w == 1.0f && base.a < m.params.x)
+        discard;
+    float3 emissive = m.emissiveFactor.rgb * max(m.params2.z, 0.0f);
+    if (m.tex2.x >= 0)
+        emissive *= textures[NonUniformResourceIndex((uint)m.tex2.x)]
+            .SampleGrad(samplers[0], IN.uv, dx, dy).rgb;
+    if (m.params.w == 1.0f)
+        return float4(TonemapFilmic(base.rgb + emissive), 1.0f);
+
+    float metal = m.params.y;
+    float rough = m.params.z;
+    if (m.tex.y >= 0) {
+        const float4 mr = textures[NonUniformResourceIndex((uint)m.tex.y)]
+            .SampleGrad(samplers[0], IN.uv, dx, dy);
+        rough *= MaterialChannelSample(mr, MaterialChannelIndex(m.tex2.w, 4u, 1));
+        metal *= MaterialChannelSample(mr, MaterialChannelIndex(m.tex2.w, 6u, 2));
+    }
+    rough = clamp(rough, 0.045f, 1.0f);
+    float ambient = 1.0f;
+    if (m.tex.w >= 0) {
+        const float4 ao = textures[NonUniformResourceIndex((uint)m.tex.w)]
+            .SampleGrad(samplers[0], IN.uv, dx, dy);
+        ambient = lerp(1.0f, MaterialChannelSample(ao, MaterialChannelIndex(m.tex2.w, 0u, 0)),
+                       saturate(m.params2.x));
+    }
+    if (m.tex2.y >= 0) {
+        const float4 cavity = textures[NonUniformResourceIndex((uint)m.tex2.y)]
+            .SampleGrad(samplers[0], IN.uv, dx, dy);
+        ambient *= lerp(1.0f, MaterialChannelSample(cavity, MaterialChannelIndex(m.tex2.w, 2u, 0)),
+                        m.tex2.z < 0 ? 1.0f : saturate(float(m.tex2.z) * 0.001f));
+    }
+
+    // Recover tangent orientation from the primitive UVs. Degenerate
+    // triangles near the sphere poles retain the geometric normal.
+    const float det = dx.x * dy.y - dx.y * dy.x;
+    if (m.tex.z >= 0 && abs(det) > 1e-10f) {
+        const float3 du = (px * dy.y - py * dx.y) * sign(det);
+        const float3 dv = (py * dx.x - px * dy.x) * sign(det);
+        float3 T = du - N * dot(N, du);
+        const float tt = dot(T, T);
+        if (tt > 1e-18f) {
+            T *= rsqrt(tt);
+            const float3 B = cross(N, T) * (dot(cross(N,T),dv) < 0.0f ? -1.0f : 1.0f);
+            const float2 xy = (textures[NonUniformResourceIndex((uint)m.tex.z)]
+                .SampleGrad(samplers[0], IN.uv, dx, dy).xy * 2.0f - 1.0f) * m.params2.y;
+            N = normalize(T * xy.x + B * xy.y + N * sqrt(saturate(1.0f - dot(xy, xy))));
+        }
+    }
     const float3 L = normalize(kDefaultEnv.sunDirection.xyz);
     const float3 H = normalize(V + L);
     const float NdotV = max(dot(N, V), 1e-4f);
     const float NdotL = saturate(dot(N, L));
     const float NdotH = saturate(dot(N, H));
-
-    // Material slots (bindless; unbound -> the factor alone).
-    float4 base = mb.baseColorFactor;
-    if (mb.baseTex != 0xffffffffu)
-        base *= textures[NonUniformResourceIndex(mb.baseTex)]
-            .SampleLevel(samplers[NonUniformResourceIndex(0)], IN.uv, 0.0f);
-    float rough = mb.params.y;
-    float metal = mb.params.x;
-    if (mb.mrTex != 0xffffffffu) {
-        const float4 mr = textures[NonUniformResourceIndex(mb.mrTex)]
-            .SampleLevel(samplers[NonUniformResourceIndex(0)], IN.uv, 0.0f);
-        rough *= mr.g;
-        metal *= mr.b;
-    }
-    if (mb.occlTex != 0xffffffffu)
-        base.rgb *= textures[NonUniformResourceIndex(mb.occlTex)]
-            .SampleLevel(samplers[NonUniformResourceIndex(0)], IN.uv, 0.0f).r;
-    rough = max(rough, 0.045f);
 
     // Direct sun (GGX).
     const float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f),
@@ -144,9 +177,6 @@ float4 mainPS(VSOut IN) : SV_Target0
     const float3 ambSpec = EvaluateSkyGradient(R, kDefaultEnv)
         * (F0 + (1.0f - F0) * pow(1.0f - NdotV, 5.0f)) * 0.5f;
 
-    const float3 emissive = mb.emissiveFactor.rgb
-        * max(mb.emissiveFactor.w, 0.0f);
-
-    const float3 hdr = diffuse + spec + ambDiff + ambSpec + emissive;
+    const float3 hdr = diffuse + spec + (ambDiff + ambSpec) * ambient + emissive;
     return float4(TonemapFilmic(hdr), 1.0f);
 }

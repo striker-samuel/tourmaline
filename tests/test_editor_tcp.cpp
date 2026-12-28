@@ -511,6 +511,29 @@ void renderProtocol(const auto& action, const std::string& guid) {
     assert(action("v2 levelpages 1 watch 00000000000000000000000000000001 -1 0 notify")
                .action->level.x == -1);
     assert(!action("v2 levelpages 1 watch 00000000000000000000000000000001 0 0 invalid").action);
+    {
+        using Op = Action::ThumbnailOp;
+        assert(action("v2 thumbnail 1").action->thumbnail == Op::Inspect);
+        assert(action("v2 thumbnail 1 close").action->thumbnail == Op::Close);
+        const auto preview = action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef cube");
+        assert(preview.action->thumbnail == Op::Cube);
+        assert(std::string(preview.action->term.data()) == "0123456789abcdef0123456789abcdef");
+        assert(action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef sphere")
+                   .action->thumbnail == Op::SaveSphere);
+        assert(!action("v2 thumbnail 1 save ../out.png sphere").action);
+        assert(!action("v2 thumbnail 1 show 0123456789abcdef0123456789abcdef grid").action);
+        assert(!action("v2 thumbnail 1 save 0123456789abcdef0123456789abcdef").action);
+        assert(!action("v2 thumbnail 1 close now").action);
+        Result r;
+        r.scene = UINT64_MAX;
+        auto& info = r.data.emplace<ThumbnailInfo>();
+        std::copy_n(preview.action->term.begin(), 32, info.guid.begin());
+        info.open = info.cube = info.ready = true;
+        info.save = "pending";
+        assert(format(r).size() <= maxReply);
+        assert(format(r).ends_with(
+            " open=1 material=0123456789abcdef0123456789abcdef shape=cube ready=1 save=pending\n"));
+    }
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
     assert(action("v2 rayscene 1 inspect").action->rayOp == Action::RayOp::Status);

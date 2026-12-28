@@ -12,20 +12,23 @@ struct Material;
 
 namespace app {
 
-// One reusable material target per generator. Keep it alive for the lifetime
-// of its graph and finish pending GPU work before destruction. Render thread only.
+// One reusable material target per generator. Destroy after pending GPU work
+// completes, before destroying the graph or context. Render thread only.
 class ThumbnailGenerator {
   public:
     enum class Primitive { Sphere, Cube };
     static constexpr uint32_t Size = 256;
 
     ThumbnailGenerator() = default;
+    ~ThumbnailGenerator();
     ThumbnailGenerator(const ThumbnailGenerator&) = delete;
     ThumbnailGenerator& operator=(const ThumbnailGenerator&) = delete;
 
     // Lazy setup allows a UI to register the view before recording its first frame.
     bool Prepare(smvk::ResourceManager& context, smvk::RenderGraph& graph);
-    smvk::ImageViewHandle View() const { return m_matBallView; }
+    smvk::ImageViewHandle View() const {
+        return m_matBallView;
+    }
 
     // After Prepare, append once per frame before sampling View(). Material
     // texture indices must belong to this context. Lighting is scene-independent.

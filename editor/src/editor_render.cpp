@@ -2867,22 +2867,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             if (!lmExportThisFrame)
                 Log("Lightmap export skipped. Check atlas, UV shaders and render targets.");
         }
-        // A live preview uses only the GPU view. Read back only on explicit save.
-        const bool saveThumbnail = !m_matBallOutPath.empty();
-        const auto* previewMaterial =
-            (m_showMaterialPreview || saveThumbnail) && m_world && m_matBallQueuedMat != UINT32_MAX
-                ? m_world->GetMaterial(m_matBallQueuedMat)
-                : nullptr;
-        using Primitive = app::ThumbnailGenerator::Primitive;
-        const bool recordedThumbnail =
-            previewMaterial && m_thumbnails.Prepare(*m_context, *m_rendergraph) &&
-            m_thumbnails.Record(*previewMaterial,
-                                m_materialPreviewPrimitive == 1 ? Primitive::Cube : Primitive::Sphere);
-        if (saveThumbnail && !recordedThumbnail) {
-            Log("Thumbnail unavailable.");
-            m_matBallOutPath.clear();
-        }
-
+        bool saveThumbnail = false;
         if (legacyImageLane) {
             if (m_tcpActions && liveVp != 0)
                 m_tcpPreview = {m_legacyStageImage,
@@ -2909,6 +2894,7 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
             m_imgui->NewFrame(extent);
             DrawUI(extent);
             RecordParticleStage(fb.frameIndex);
+            saveThumbnail = RecordMaterialPreview();
             if (m_cookieRequest)
                 RecordFixtureCookie();
             // The docked live viewport now draws the inline target as a
@@ -2937,11 +2923,11 @@ void EditorApp::RenderFrame(smvk::Framebuffer& fb) {
         fc.rg = m_rendergraph.get();
         m_rendergraph->Execute(fb, &fc);
         m_context->ProcessDeferredTasks();
-        if (lmExportThisFrame || (saveThumbnail && recordedThumbnail))
+        if (lmExportThisFrame || saveThumbnail)
             WaitForDeviceIdle();
         if (lmExportThisFrame)
             ExportLightmapPng();
-        if (saveThumbnail && recordedThumbnail)
+        if (saveThumbnail)
             ExportMatBallPng();
     } // Editor_Round2Scene
     ++m_frameCounter;

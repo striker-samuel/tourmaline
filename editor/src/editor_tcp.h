@@ -120,6 +120,7 @@ enum class Verb {
     Render,
     RayScene,
     LevelPages,
+    Thumbnail,
     Memory,
     Gpu,
     Preview,
@@ -400,6 +401,7 @@ struct Action {
     PrefabRequest prefab;
     ReferenceOp reference = ReferenceOp::Inspect;
     GizmoSetting gizmo = GizmoSetting::Current;
+    enum class ThumbnailOp { Inspect, Sphere, Cube, SaveSphere, SaveCube, Close } thumbnail{};
     PreviewSetting preview = PreviewSetting::Current;
     Finish finish = Finish::Clay;
     History history = History::Focus;
@@ -762,6 +764,11 @@ struct PacingInfo {
     unsigned requested{}, active{}, limit{};
     bool benchmark{}, pending{};
 };
+struct ThumbnailInfo {
+    std::array<char, 33> guid{};
+    bool open{}, cube{}, ready{};
+    const char* save = "none";
+};
 struct PreviewInfo {
     float scale;
     bool detail, overlay;
@@ -965,6 +972,7 @@ struct Result {
                  GpuInfo,
                  GpuPassInfo,
                  RenderInfo,
+                 ThumbnailInfo,
                  PreviewInfo,
                  PacingInfo,
                  GameInfo,

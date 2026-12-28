@@ -977,6 +977,10 @@ stays the same.
 | `view S` | Read the viewport mode, UI rectangle size and authored scene postprocessing settings. A preview mode can override those settings. |
 | `pacing S [MODE FPS]` | Read or change window presentation and the interactive frame limit in any workspace. No scene required. |
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
+| `thumbnail S` | Inspect the live material preview. Returns `open`, `material` (GUID or `none`), `shape`, `ready` and `save`. |
+| `thumbnail S show GUID SHAPE` | Preview a loaded project material in the World workspace. Use an active work unit. |
+| `thumbnail S save GUID SHAPE` | Publish the current preview to the material's Assets tile. Requires an active work unit and `--editor-tcp-project`. |
+| `thumbnail S close` | Close the preview in an active work unit. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `rayscene S inspect` | Inspect the live ray panel, requested settings, published generation and save state. |
 | `rayscene S stats` | Read the published anchor tile, stamps, occupied cells, holes, splits and triangles. |
@@ -1519,6 +1523,18 @@ geometry has not been saved. A load refuses to discard it. The `generation`
 on both replies identifies the uploaded asset in this renderer instance.
 After a forced rebuild, wait for the next rendered frame before checking
 the device's `world_rev`. See [offline placement hulls](rt_placement_hulls.md).
+
+For thumbnails choose `sphere` or `cube` as `SHAPE`. Find the project material
+GUID with `asset`. The material must be loaded in the current scene. In the
+Material panel, **Open preview** and **Save thumbnail** perform the same
+operations. The preview uses fixed lighting and a 256 × 256 sRGB target.
+Only saving downloads pixels. After `show`, poll `thumbnail S` until
+`ready=1`. A save request must match the displayed GUID and shape. Poll
+again after `save=pending` until `save=saved` or `save=failed`.
+The editor resolves the destination from the registry and checks the
+source GUID before replacing `<name>.material.png`. A changed material
+mapping invalidates the preview. The UI also offers **Save as...** for
+a manually chosen PNG. The TCP command takes no filename.
 
 Use `rayscene` before and after a view switch to detect ray-scene updates.
 `world_rev` advances on builds, transform updates and clears. `texture_rev`

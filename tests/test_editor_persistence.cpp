@@ -88,6 +88,64 @@ struct CommandPersistenceFixture {
         return TOUR_OK;
     }
 
+    static void thumbnails(const fs::path& path) {
+        auto page = std::make_unique<tour::WorldPage>(nullptr);
+        auto app = open(path);
+        auto& world = *app->m_world;
+        const auto guid = tour::GenerateUuid();
+        const auto material = page->materials.create(tour::Material{});
+        page->RegisterMaterialUri("asset://" + guid, material);
+        world.materialLocations.push_back({page.get(), material});
+        app->m_workspace = Workspace::World;
+        app->m_projectRoot = path.parent_path().string();
+        std::string err;
+        std::ofstream(path) << "guid=" << guid << "\n";
+        const auto thumb = path.string() + ".png";
+        std::ofstream(thumb) << "previous";
+        require(app->m_assetDb.Open(app->m_projectRoot, app->m_projectRoot, err) &&
+                    app->m_assetDb.AdoptFile(path.string(), guid, "material", err),
+                "thumbnail registry");
+        const auto revision = world.materialValueRevision;
+        using Op = tcp::Action::ThumbnailOp;
+        tcp::Action a{};
+        a.verb = tcp::Verb::Thumbnail;
+        std::copy(guid.begin(), guid.end(), a.term.begin());
+        auto run = [&](Op op) {
+            a.thumbnail = op;
+            return app->TcpThumbnail(a);
+        };
+        auto error = [&](Op op, std::string_view code) {
+            const auto response = run(op);
+            return response.error && code == response.error;
+        };
+        require(error(Op::Sphere, "active_required"), "thumbnail requires an active work unit");
+        a.mode = tcp::WorkMode::Active;
+        require(!run(Op::Cube).error && app->PreviewMaterial() && app->m_previewGuid == guid,
+                "material preview round trips an imported asset URI");
+        require(revision == world.materialValueRevision && world.TakeMaterialDirtySlots().empty(),
+                "material preview does not invalidate texture demand");
+        require(error(Op::SaveCube, "project_read_only"), "thumbnail requires project permission");
+        app->m_tcpConfig.projectWrites = true;
+        require(error(Op::SaveCube, "stale_preview"), "no export before first render");
+        app->m_previewReady = true;
+        require(error(Op::SaveSphere, "stale_preview"), "thumbnail rejects a stale shape");
+        require(!run(Op::SaveCube).error && fs::equivalent(app->m_matBallOutPath, thumb),
+                "thumbnail queues only the registered sidecar");
+        app->ExportMatBallPng();
+        require(bytes(thumb) == "previous" && std::string_view(app->m_thumbnailSave) == "failed",
+                "failed GPU readback preserves previous thumbnail");
+        std::ofstream(path) << "guid=" << tour::GenerateUuid() << "\n";
+        require(error(Op::SaveCube, "invalid_asset"), "thumbnail rejects replaced source");
+        std::ofstream(path) << "guid=" << guid << "\n";
+        ++world.materialTopologyRevision;
+        require(!app->PreviewMaterial() && error(Op::SaveCube, "stale_preview"),
+                "thumbnail never follows a recycled material slot");
+        app->DropTextureThumbs();
+        require(!app->m_showMaterialPreview && app->m_previewGuid.empty() &&
+                    app->m_matBallOutPath.empty(),
+                "thumbnail resets with its scene");
+    }
+
     static void play(const fs::path& path) {
         auto app = open(path);
         app->SetGameEntry(&linked);
@@ -445,6 +503,7 @@ int main() {
     try {
         if (result != 0)
             throw std::runtime_error("could not isolate recovery slot");
+        editor::CommandPersistenceFixture::thumbnails(root / "Rock.material");
         editor::CommandPersistenceFixture::play(root / "Play.tour");
         editor::CommandPersistenceFixture::run(root / "RoundTrip.tour");
         editor::CommandPersistenceFixture::orphan(root / "Orphan.tour");

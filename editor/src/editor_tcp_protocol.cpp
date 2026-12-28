@@ -1066,6 +1066,22 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
+    } else if (cmd == "thumbnail") {
+        using Op = Action::ThumbnailOp;
+        a.verb = Verb::Thumbnail;
+        if (n == 3 && args[2] == "close")
+            a.thumbnail = Op::Close;
+        else if (n == 5 && projectGuid(args[3]) && (args[4] == "sphere" || args[4] == "cube")) {
+            const bool cube = args[4] == "cube";
+            if (args[2] == "show")
+                a.thumbnail = cube ? Op::Cube : Op::Sphere;
+            else if (args[2] == "save")
+                a.thumbnail = cube ? Op::SaveCube : Op::SaveSphere;
+            else
+                return {bad, {}};
+            std::copy(args[3].begin(), args[3].end(), a.term.begin());
+        } else if (n != 2)
+            return {bad, {}};
     } else if (cmd == "levelpages") {
         if (!levelAction(args, n, a.level))
             return {bad, {}};
@@ -1995,6 +2011,11 @@ std::string format(const Result& r) {
                " limit=" + std::to_string(v->limit) + " benchmark=" + std::to_string(v->benchmark) +
                " pending=" + std::to_string(v->pending) + "\n";
     }
+    if (auto* v = std::get_if<ThumbnailInfo>(&r.data))
+        return prefix + " open=" + std::to_string(v->open) +
+               " material=" + (v->guid[0] ? v->guid.data() : "none") +
+               " shape=" + (v->cube ? "cube" : "sphere") + " ready=" + std::to_string(v->ready) +
+               " save=" + v->save + "\n";
     if (auto* v = std::get_if<PreviewInfo>(&r.data))
         return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
                " overlay=" + std::to_string(v->overlay) +

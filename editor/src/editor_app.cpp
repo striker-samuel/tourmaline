@@ -527,6 +527,8 @@ void EditorApp::Shutdown() {
     WaitForDeviceIdle();
     // ImGui owns the descriptor; release it while the backend still lives.
     DropParticleStage();
+    DropPrefabTexture(m_matBallPreviewTex);
+    m_thumbnails.reset();
     DropLegacyStageTexture();
     if (!m_legacyStageLogical.empty()) {
         m_rendergraph->FreeImageView(m_legacyStageLogical);

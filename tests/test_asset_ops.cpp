@@ -374,6 +374,11 @@ void TestAssetBrowserHiddenArtifacts() {
     Check(HideAssetBrowserFile("content/captures.CUBEMANIFEST"), "browser.hidden.cubemanifest");
     Check(HideAssetBrowserFile("content/legacy.bin", "cubemap"), "browser.hidden.db-kind-cubemap");
     Check(HideAssetBrowserFile("content/legacy.bin", "GICOOK"), "browser.hidden.db-kind-gicook");
+    Check(HideAssetBrowserFile("content/oak.material.png"), "browser.hidden.material-thumbnail");
+    Check(HideAssetBrowserFile("content/ROCK.MATERIAL.PNG"),
+          "browser.hidden.material-thumbnail-case");
+    Check(!HideAssetBrowserFile("content/oak.material"), "browser.visible.material");
+    Check(!HideAssetBrowserFile("content/oak.material.base.png"), "browser.visible.material-base");
     Check(!HideAssetBrowserFile("content/scene.tour"), "browser.visible.tour");
     Check(!HideAssetBrowserFile("content/readme.txt"), "browser.visible.text");
     Check(!HideAssetBrowserFile("content/scene.lmcook", "lmcook"), "browser.visible.lightmap-cook");

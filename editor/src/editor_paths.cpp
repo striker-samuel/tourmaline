@@ -31,6 +31,7 @@
 
 #include <imgui.h>
 
+#include <Engine/Asset/asset_registry.h>
 #include <artifact_cache/assetdb.h>
 
 namespace editor {
@@ -59,13 +60,14 @@ bool IsEmbeddedUri(const std::string& uri) {
 // FULL material uri — "<source>#mat.N" — so the resolution is exact,
 // unlike the old gltf-material-index suffix matching).
 int EditorApp::MatWorldForUri(const std::string& uri) const {
-    if (!m_world || uri.empty())
+    const auto key = smvk::NormalizeAssetUri(uri);
+    if (!m_world || key.empty())
         return -1;
     for (uint32_t i = 0; i < uint32_t(m_world->materialLocations.size()); ++i) {
         const auto& loc = m_world->materialLocations[i];
         if (!loc.cluster || !loc.handle.valid())
             continue;
-        if (std::string(loc.cluster->GetMaterialUri(loc.handle).Str()) == uri)
+        if (loc.cluster->FindMaterialByUri(key) == loc.handle)
             return int(i);
     }
     return -1;
