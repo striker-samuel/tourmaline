@@ -2096,6 +2096,7 @@ class EditorApp : public tour::App {
     smvk::LogicalImageViewHandle m_wysiwygComposeLogical{};
     smvk::ImageViewHandle m_wysiwygComposePhysical{}; // the view the logical import was made from
                                                       // (re-import on recreate)
+    void PublishLandscapeMasks();
     void LaunchWysiwyg();
     bool BindTerrain(const std::string& guid, const tour::Doc* scene = nullptr);
     void AttachTerrainAsset(const std::string& path);

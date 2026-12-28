@@ -3096,6 +3096,35 @@ void EditorApp::StopWysiwyg() {
     m_wysiwygParticleTick = 0;
 }
 
+// A map-only editor can request a CPU canopy sample with the live viewport
+// parked. Bring only changed tiles up to date using the same publication
+// path and invalidations as the next live frame.
+void EditorApp::PublishLandscapeMasks() {
+    if (m_world && m_landscape.loaded()) {
+        auto& source = m_world->terrainSource;
+        if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
+            std::vector<uint32_t> changed;
+            SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
+            brush_trace::Span publish(&brush_trace::Sample::masks);
+            auto* placement = m_landscape.placement.get();
+            d->publish(source.masks,
+                       source.hfield.meta.resolution,
+                       m_landscape.maskRevisions,
+                       changed,
+                       placement);
+            if (brush_trace::current)
+                brush_trace::current->tiles += changed.size();
+            if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
+                !m_terrainRefreshPending)
+                m_wysiwyg->InvalidateTerrainMasks(
+                    changed,
+                    placement ? std::span<const uint32_t>(placement->changedStands)
+                              : std::span<const uint32_t>{},
+                    placement && placement->membershipChanged);
+        }
+    }
+}
+
 // ---- The synchronized-tick halves (WorldLayer's phases — see
 // editor_app.h's WorldLayer). The OLD monolithic DriveWysiwygLive ran
 // everything MID-FRAME (between the editor's recording rounds, the
@@ -3143,29 +3172,8 @@ void EditorApp::UpdateWysiwygBoundary(float dt) {
     const int liveVp = LiveViewViewport();
     const bool wantLive = m_workspace == Workspace::World && liveVp >= 0 && m_world &&
                           (!m_uiMode || m_dockViewportVisible);
-    if (wantLive && m_landscape.loaded()) {
-        auto& source = m_world->terrainSource;
-        if (const auto* d = m_ecotopes.bound(m_landscape.directory)) {
-            std::vector<uint32_t> changed;
-            SMVK_PROFILE_SCOPE("Editor_PublishWorldChannels");
-            brush_trace::Span publish(&brush_trace::Sample::masks);
-            auto* placement = m_landscape.placement.get();
-            d->publish(source.masks,
-                       source.hfield.meta.resolution,
-                       m_landscape.maskRevisions,
-                       changed,
-                       placement);
-            if (brush_trace::current)
-                brush_trace::current->tiles += changed.size();
-            if (!changed.empty() && m_wysiwyg && m_wysiwygWorld == m_world.get() &&
-                !m_terrainRefreshPending)
-                m_wysiwyg->InvalidateTerrainMasks(
-                    changed,
-                    placement ? std::span<const uint32_t>(placement->changedStands)
-                              : std::span<const uint32_t>{},
-                    placement && placement->membershipChanged);
-        }
-    }
+    if (wantLive)
+        PublishLandscapeMasks();
     if (wantLive) {
         auto& dirty = m_landscape.dirtyHeights;
         // Newly attached terrain also installs world effects and placement layers.

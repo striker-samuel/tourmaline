@@ -710,10 +710,98 @@ void RecordFieldBatch(smvk::CommandBuffer& cmd,
         PlacementScatterPrograms::PushAndDispatchScatter(cmd, *f.program, f.pushes[i]);
 }
 
+// Pair two cooks of the same terrain to isolate changes to the stand mix.
+// This is outside the GPU timing loop. Only the collision prototype may change.
+static std::unique_ptr<World> LoadCanopyWorld(const char* path) {
+    std::string err;
+    auto image = PakImage::MapFile(path, err);
+    if (!image) {
+        std::fprintf(stderr, "%s: %s\n", path, err.c_str());
+        return {};
+    }
+    auto reader = PakReader::Open({image->data(), image->size()}, err);
+    auto world = std::make_unique<World>();
+    const auto& src = world->terrainSource;
+    if (!reader || !world->LoadTerrainFromPak(*reader, err, image) || !src.hasTerrain ||
+        !src.ecotopeCollections || src.ecotopeCollections->canopy.size() != 8) {
+        std::fprintf(
+            stderr, "%s: expected the eight-species island canopy: %s\n", path, err.c_str());
+        return {};
+    }
+    return world;
+}
+
+static WorldMaskGrid CanopyMasks(const TerrainSource& src) {
+    const auto& meta = src.hfield.meta;
+    return {&src.masks,
+            smvk::terrain::BlocksPerAxis(meta),
+            smvk::terrain::kMaskTileRes,
+            src.maskPages,
+            meta.resolution,
+            src.ecotopeCollections};
+}
+
+struct CanopyComparison {
+    unsigned changedStands{}, changedTrunks{};
+
+    bool Compare(const TerrainSource& before,
+                 TileID tile,
+                 const WorldTileData& current,
+                 std::span<const TrunkShape> shapes,
+                 const std::vector<TreeCylinder>& trees) {
+        const auto& meta = before.hfield.meta;
+        WorldTileData control;
+        if (!BuildWorldTileDomain(before.hfield,
+                                  CanopyMasks(before),
+                                  CanopyConfig::TileSize(meta),
+                                  tile.x,
+                                  tile.z,
+                                  WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes)),
+                                  control,
+                                  CanopyConfig::Stride(meta)) ||
+            current.domain.extentMin != control.domain.extentMin ||
+            current.domain.extentMax != control.domain.extentMax ||
+            current.stands.size() != control.stands.size())
+            return false;
+        for (size_t i = 0; i < control.stands.size(); ++i) {
+            const auto delta = current.stands[i] ^ control.stands[i];
+            if (delta >> 24)
+                return false;
+            changedStands += delta != 0;
+        }
+        std::vector<TreeCylinder> old;
+        QueryCanopy(control,
+                    tile,
+                    shapes,
+                    control.domain.extentMin,
+                    control.domain.extentMax + glm::vec2(1.f),
+                    old);
+        if (old.size() != trees.size())
+            return false;
+        // QueryCanopy visits cells in lattice order, before the GPU join sorts by ID.
+        for (size_t i = 0; i < trees.size(); ++i) {
+            const auto& a = old[i];
+            const auto& b = trees[i];
+            if (a.id != b.id || a.root != b.root || a.scale != b.scale)
+                return false;
+            for (const auto* t : {&a, &b})
+                if (t->species >= shapes.size() ||
+                    t->radius != shapes[t->species].radius * t->scale ||
+                    t->height != shapes[t->species].height * t->scale)
+                    return false;
+            changedTrunks += a.species != b.species;
+        }
+        return true;
+    }
+};
+
 // Reuse the production terrain pager, stand resolver, tile activation and
 // scatter pass. The 8x8 window matches the island flight after its first
 // column streams in. HEAD and the field module consume the very same BDAs.
-bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
+bool BenchmarkCanopy(GpuHost& host,
+                     const char* headPath,
+                     const char* pakPath,
+                     const char* controlPath) {
     constexpr unsigned tiles = 64, batches = tiles / fieldBatch;
     constexpr unsigned cells = CanopyConfig::Side * CanopyConfig::Side;
     constexpr unsigned samples = 200;
@@ -721,25 +809,14 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
     static_assert((batches - 1) * 2 >= smvk::limits::MaxFramesInFlight);
     auto& rm = *host.rm;
     auto& rg = *host.rg;
-    std::string err;
-    auto image = PakImage::MapFile(pakPath, err);
-    if (!image)
+    auto world = LoadCanopyWorld(pakPath);
+    auto control = controlPath ? LoadCanopyWorld(controlPath) : nullptr;
+    if (!world || (controlPath && !control))
         return false;
-    auto reader = PakReader::Open({image->data(), image->size()}, err);
-    auto world = std::make_unique<World>();
+    CanopyComparison comparison;
     const auto& src = world->terrainSource;
-    if (!reader || !world->LoadTerrainFromPak(*reader, err, image) || !src.hasTerrain ||
-        !src.ecotopeCollections || src.ecotopeCollections->canopy.size() != 8) {
-        std::fprintf(stderr, "expected the eight-species island canopy: %s\n", err.c_str());
-        return false;
-    }
     const auto& meta = src.hfield.meta;
-    WorldMaskGrid masks{&src.masks,
-                        smvk::terrain::BlocksPerAxis(meta),
-                        smvk::terrain::kMaskTileRes,
-                        src.maskPages,
-                        meta.resolution,
-                        src.ecotopeCollections};
+    auto masks = CanopyMasks(src);
     PlacementSystem::LayerBinding layer;
     layer.domainKind = DomainKind::Heightfield;
     layer.programId = layer.program.graphSeed = CanopyConfig::Seed;
@@ -932,7 +1009,9 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
                                   rt->harvestStride) ||
             source.eco.channels != 4)
             return false;
-        const TrunkShape shapes[8]{};
+        TrunkShape shapes[8]{};
+        for (unsigned j = 0; j < 8; ++j)
+            shapes[j] = {.20f + .05f * j, 3.f + j};
         std::vector<TreeCylinder> trees;
         QueryCanopy(source,
                     tile,
@@ -947,6 +1026,13 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
                          tile.z,
                          trees.size(),
                          live.size());
+            return false;
+        }
+        if (control && !comparison.Compare(control->terrainSource, tile, source, shapes, trees)) {
+            std::fprintf(stderr,
+                         "canopy (%d,%d) control changed site, scale, tint or collision\n",
+                         tile.x,
+                         tile.z);
             return false;
         }
         // Low ID alone can collide. XZ disambiguates the actual cells.
@@ -990,6 +1076,11 @@ bool BenchmarkCanopy(GpuHost& host, const char* headPath, const char* pakPath) {
             speciesMask |= 1u << tree.prototypeId;
         }
     }
+    if (control)
+        std::fprintf(stderr,
+                     "canopy control changed stands=%u species/trunks=%u\n",
+                     comparison.changedStands,
+                     comparison.changedTrunks);
     std::fprintf(stderr, "canopy CPU trunks=%u max root error=%.9g m\n", survivors, maxRootError);
     std::printf("CANOPY_WORK %u %u %u %u %u %u %u %u\n",
                 tiles,
@@ -1253,7 +1344,7 @@ int main(int argc, char** argv) {
     const bool motionBench = argc == 2 && (!std::strcmp(argv[1], "--bench-motion") ||
                                            !std::strcmp(argv[1], "--bench-screen"));
     const bool strictReplay = argc == 2 && std::strcmp(argv[1], "--strict-replay") == 0;
-    const bool canopyBench = argc == 4 && !std::strcmp(argv[1], "--bench-canopy");
+    const bool canopyBench = (argc == 4 || argc == 5) && !std::strcmp(argv[1], "--bench-canopy");
     const bool island = argc == 5 && !std::strcmp(argv[3], "island");
     const bool bench = (island || (argc == 4 && (!std::strcmp(argv[3], "sparse") ||
                                                  !std::strcmp(argv[3], "dense") ||
@@ -1265,7 +1356,7 @@ int main(int argc, char** argv) {
             stderr,
             "Usage: PlacementGpuTests [--motion | --effect-pak PAK | --bench-motion | --screen | "
             "--bench-screen | --strict-replay | "
-            "--bench-canopy HEAD.spv PAK | "
+            "--bench-canopy HEAD.spv PAK [CONTROL.pak] | "
             "--bench-fields HEAD.spv "
             "sparse|dense|small|island PAK]\n");
         return 64;
@@ -1307,7 +1398,8 @@ int main(int argc, char** argv) {
     if (motion || motionBench || screen || packed)
         return TestParticleMotionGpu(rm, rg, swap, motionBench, screen, packed);
     if (canopyBench) {
-        Check(BenchmarkCanopy(host, argv[2], argv[3]), "gpu.canopy-benchmark");
+        Check(BenchmarkCanopy(host, argv[2], argv[3], argc == 5 ? argv[4] : nullptr),
+              "gpu.canopy-benchmark");
         return g_failures ? 1 : 0;
     }
     if (bench) {

@@ -86,6 +86,17 @@ bool InspectCanopyCell(const WorldTileData& data,
                        uint32_t index,
                        CanopyDecision& out);
 
+struct TerrainSource;
+struct CanopyInspection {
+    TileID tile{};
+    uint32_t cell{}, speciesCount{};
+    CanopyDecision candidate;
+};
+
+// On demand only. Reconstruct the containing cell from the same packed
+// mask, stand and halo as placement. This does not query visibility.
+bool InspectCanopyPoint(const TerrainSource& source, glm::vec2 point, CanopyInspection& out);
+
 // Reconstruct only cells intersecting the requested XZ rectangle. The caller
 // can accumulate neighboring tiles without duplicates (half-open extents).
 void QueryCanopy(const WorldTileData& data,

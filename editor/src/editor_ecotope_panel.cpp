@@ -76,6 +76,7 @@ bool Panel::attach(std::unique_ptr<Document> source) {
     if (!source || dirty() || loading.valid() || viewportStroke || (doc && doc->drawing()))
         return false;
     doc = std::move(source);
+    canopy = {};
     active = true;
     map = {};
     paintChange.reset();

@@ -317,9 +317,9 @@ def main():
     nodes = ("select", "toggle", "range", "node", "textures", "children", "transform", "matrix", "ground", "translate", "rotate", "scale")
     counts = {"offset": 3, "spin": 4, "resize": 1,
               "translate": 3, "rotate": 3, "scale": 3, "ray": 2, "trace": 6, "project": 3,
-              "terrain": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
+              "terrain": 2, "canopy": 2, "scatter": 2, "nearby": 3, "region": 4, "markers": 4, "pixels": 4, "box": 4, "marquee": 4}
     for name in (*nodes, "screen", "bounds", "frame", "reference", "prefab", "gizmo", "snap", "offset", "spin", "resize", "group", "parent", "unparent", "clear", "tool", "brush", "stroke", "paint", "undo", "redo", "orient", "view", "game", "render", "memory", "gpu", "rayscene", "preview", "pacing", "asset", "resolve", "workspace", "layout", "map", "exchange", "resolution", "particle", "effect", "probe", "pages", "panel", "openasset", "openprefab", "clip", "machine", "inspect",
-                 "ray", "trace", "project", "terrain", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
+                 "ray", "trace", "project", "terrain", "canopy", "footprint", "scatter", "nearby", "pin", "graph", "knob", "source", "prototype", "wire", "ecotope", "region", "markers", "pixels", "box", "selection", "marquee"):
         cmd = sub.add_parser(name)
         cmd.add_argument("scene", type=int, help="scene generation reported by state")
         if name == "orient":
@@ -386,6 +386,8 @@ def main():
                                     help="set an absolute placement node position on the canvas")
         if name == "marquee":
             cmd.add_argument("mode", choices=("replace", "add"))
+        if name == "canopy":
+            cmd.add_argument("--stand", action="store_true", help="inspect the packed species mix and tint")
         if name in counts:
             cmd.add_argument("points", type=float, nargs=counts[name])
         elif name == "prototype":
@@ -864,6 +866,8 @@ def main():
                     fields.extend(args.operation)
                 if args.command in ("resolve", "openasset", "openprefab"):
                     fields.append(args.guid)
+                if args.command == "canopy" and args.stand:
+                    fields.append("stand")
                 if hasattr(args, "points"):
                     fields.extend(map(str, args.points))
                 reply = client.request(" ".join(fields))

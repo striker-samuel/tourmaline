@@ -1445,6 +1445,32 @@ or `none`. The unpainted source contributes the remainder out of 255.
 Use the returned `rows` count to enumerate the palette. Names are display
 labels. Preserve the ordinal as the identity.
 
+### Inspect a canopy cell
+
+Use the active scene generation from `state` in place of 4. Both requests
+require an authenticated action session and use the same point lookup
+as **World Channels → Source → Canopy candidate**.
+
+```text
+v2 canopy 4 -327.60 -8892.54
+v2 canopy 4 stand -327.60 -8892.54
+```
+
+The Python CLI equivalents are `canopy 4 -327.60 -8892.54` and
+`canopy 4 --stand -327.60 -8892.54`. Each reply identifies the containing
+generation tile, cell and stable ID. The first reports the jittered point,
+density, threshold and random draw. A rejection is a successful query
+with `accepted=0 reason=density`. For accepted sites both replies include
+species and scale. The stand query adds the mask channel, stand index,
+packed word, crown tint and relative tickets in palette order. A zero
+ticket word selects uniformly. Match the stable ID across the two replies
+and repeat both queries after painting.
+
+This lookup brings pending CPU mask tiles up to date if the scene brush
+is open. It leaves the cursor, selection, history and files untouched.
+It never requests a graphics readback. A scene without a canopy returns
+`no_canopy`. Map bounds include the minimum and exclude the maximum.
+
 ### Editing quality and debug views
 
 `preview S` reads the live editor controls. The following requests change

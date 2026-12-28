@@ -28,8 +28,14 @@ void EditorApp::DrawWorldChannels() {
     m_ecotopes.channelControls(m_landscape.samplePoint, map);
     ImGui::SeparatorText("Source");
     auto& copy = m_terrainCopy;
-    if (scene)
+    if (scene) {
+        m_ecotopes.canopy.draw(m_world->terrainSource,
+                               source->previewRevision(),
+                               map ? m_ecotopes.lastMapPoint() : m_landscape.samplePoint,
+                               "At cursor",
+                               [this] { PublishLandscapeMasks(); });
         DrawTerrainExchange();
+    }
     if (m_ecotopes.resolutions(scene, copy.worker.valid() || m_terrainExchange.worker.valid()) &&
         scene)
         StartTerrainCopy();

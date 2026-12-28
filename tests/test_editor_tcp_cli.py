@@ -237,6 +237,8 @@ class EditorClientTests(unittest.TestCase):
             ("pin 3 id " + "2b"*16, "v2 pin 3 id " + "2b"*16),
             ("pin 3 value 0", "v2 pin 3 value 0"),
             ("nearby 3 -415 -8801 4.5", "v2 nearby 3 -415.0 -8801.0 4.5"),
+            ("canopy 3 --stand -415 -8801", "v2 canopy 3 stand -415.0 -8801.0"),
+            ("canopy 3 -415 -8801", "v2 canopy 3 -415.0 -8801.0"),
             ("terrain 3 -415 -8801", "v2 terrain 3 -415.0 -8801.0"),
             ("ecotope 3 4", "v2 ecotope 3 4"),
             ("ray 3 .5 .5", "v2 ray 3 0.5 0.5"),

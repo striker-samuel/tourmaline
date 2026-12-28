@@ -770,8 +770,9 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                      m_showSculptChanges};
         return result;
     }
-    if (a.verb == Verb::Terrain || a.verb == Verb::Ecotope || a.verb == Verb::Scatter ||
-        a.verb == Verb::Nearby || a.verb == Verb::Footprint) {
+    if (a.verb == Verb::Terrain || a.verb == Verb::Canopy || a.verb == Verb::CanopyStand ||
+        a.verb == Verb::Ecotope || a.verb == Verb::Scatter || a.verb == Verb::Nearby ||
+        a.verb == Verb::Footprint) {
         const auto& source = m_world->terrainSource;
         if (!m_landscape.loaded() || !source.hasTerrain)
             return {"no_terrain"};
@@ -797,6 +798,34 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         if (x < m.originX || x > m.originX + m.worldSize || z < m.originZ ||
             z > m.originZ + m.worldSize)
             return {"outside_map"};
+        if (a.verb == Verb::Canopy || a.verb == Verb::CanopyStand) {
+            if (x >= m.originX + m.worldSize || z >= m.originZ + m.worldSize)
+                return {"outside_map"};
+            PublishLandscapeMasks();
+            tour::CanopyInspection hit;
+            if (!tour::InspectCanopyPoint(source, {x, z}, hit))
+                return {"no_canopy"};
+            const auto& c = hit.candidate;
+            auto& out = result.data.emplace<tcp::CanopyInfo>();
+            out.tileX = hit.tile.x;
+            out.tileZ = hit.tile.z;
+            out.cell = hit.cell;
+            out.standOnly = a.verb == Verb::CanopyStand;
+            out.speciesCount = hit.speciesCount;
+            std::copy_n(c.id.w, out.stable.size(), out.stable.begin());
+            out.x = c.xz.x;
+            out.z = c.xz.y;
+            out.channel = c.channel;
+            out.density = c.density;
+            out.threshold = c.threshold;
+            out.draw = c.draw;
+            out.accepted = c.accepted;
+            out.standIndex = c.standIndex;
+            out.stand = c.stand;
+            out.species = c.species;
+            out.scale = c.scale;
+            return result;
+        }
         if (a.verb == Verb::Footprint) {
             if (m_tool == Tool::Channels) {
                 if (!doc || !BrushOnLandscape())

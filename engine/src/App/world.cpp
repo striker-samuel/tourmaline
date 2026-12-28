@@ -22,6 +22,7 @@
 #include <Engine/Asset/pak.h>
 #include <Engine/Graph/world_effects.h>
 #include <Engine/Placement/baked_placement_pak.h>
+#include <Engine/Placement/placement_canopy.h>
 #include <Engine/Placement/spline_placement_asset.h>
 #include <Engine/Renderer/geometry_streamer.h>
 #include <Engine/Renderer/mesh.h>
@@ -202,6 +203,38 @@ void WorldEffects::BindTerrain(smvk::terrain::TerrainMeta& meta,
     // The installed channels now own the decoded grids.
     wind.reset();
     cloud.reset();
+}
+
+bool InspectCanopyPoint(const TerrainSource& source, glm::vec2 point, CanopyInspection& out) {
+    out = {};
+    const auto& field = source.hfield;
+    const auto& meta = field.meta;
+    const auto& collections = source.ecotopeCollections;
+    const float size = CanopyConfig::TileSize(meta);
+    const glm::vec2 origin(meta.originX, meta.originZ);
+    if (!collections || collections->canopy.empty() || !field.valid() || !(size > 0) ||
+        !glm::all(glm::greaterThanEqual(point, origin)) ||
+        !glm::all(glm::lessThan(point, origin + float(meta.worldSize))))
+        return false;
+    const auto tile = glm::ivec2(glm::floor(point / size));
+    const WorldMaskGrid masks{&source.masks,
+                              smvk::terrain::BlocksPerAxis(meta),
+                              smvk::terrain::kMaskTileRes,
+                              source.maskPages,
+                              meta.resolution,
+                              collections};
+    WorldTileData data;
+    const auto halo = WorldTileHaloMeters(0, meta.hTileSize / float(meta.hRes));
+    if (!BuildWorldTileDomain(
+            field, masks, size, tile.x, tile.y, halo, data, CanopyConfig::Stride(meta)))
+        return false;
+    constexpr auto side = CanopyConfig::Side;
+    const auto uv = (point - data.domain.extentMin) / size;
+    const auto cell = glm::uvec2(glm::clamp(uv * float(side), 0.f, float(side - 1)));
+    out.tile = {tile.x, 0, tile.y};
+    out.cell = cell.y * side + cell.x;
+    out.speciesCount = uint32_t(collections->canopy.size());
+    return InspectCanopyCell(data, out.tile, out.speciesCount, out.cell, out.candidate);
 }
 
 std::optional<glm::vec4> TerrainSource::SamplePalette(worldchannels::PaletteBank bank,

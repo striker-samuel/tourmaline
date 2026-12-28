@@ -87,6 +87,8 @@ enum class Verb {
     Screen,
     Trace,
     Terrain,
+    Canopy,
+    CanopyStand,
     Footprint,
     Ecotope,
     Region,
@@ -588,6 +590,13 @@ struct FootprintInfo {
     float peakUp{}, peakDown{};
     std::array<float, 4> bounds{}; // min XZ, max XZ of changed sample centers
 };
+struct CanopyInfo {
+    int32_t tileX{}, tileZ{};
+    uint32_t cell{}, channel{}, standIndex{}, stand{}, species{}, speciesCount{};
+    std::array<uint32_t, 4> stable{};
+    float x{}, z{}, density{}, threshold{}, draw{}, scale{};
+    bool accepted{}, standOnly{};
+};
 struct TerrainInfo {
     float height, spacing;
     Triple normal;
@@ -866,6 +875,7 @@ struct Result {
                  FootprintInfo,
                  ChannelFootprint,
                  TerrainInfo,
+                 CanopyInfo,
                  EcotopeInfo,
                  RegionInfo,
                  MarkerInfo,

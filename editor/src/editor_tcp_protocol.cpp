@@ -857,6 +857,10 @@ Request control(Text rest, Text token, bool& authorized) {
         a.verb = Verb::Nearby;
     } else if (cmd == "terrain" && coords(2, 2)) {
         a.verb = Verb::Terrain;
+    } else if (cmd == "canopy" && coords(2, 2)) {
+        a.verb = Verb::Canopy;
+    } else if (cmd == "canopy" && n == 5 && args[2] == "stand" && coords(3, 2)) {
+        a.verb = Verb::CanopyStand;
     } else if (cmd == "ecotope" && n == 3 && number(args[2], a.cursor) && a.cursor >= 0) {
         a.verb = Verb::Ecotope;
     } else if (cmd == "ray" && coords(2, 2, true)) {
@@ -1729,6 +1733,30 @@ std::string format(const Result& r) {
             return line + "none\n";
         return line + decimal(f->bounds[0]) + "," + decimal(f->bounds[1]) + "," +
                decimal(f->bounds[2]) + "," + decimal(f->bounds[3]) + "\n";
+    }
+    if (auto* c = std::get_if<CanopyInfo>(&r.data)) {
+        // Both views include the stable ID so a client can join them without
+        // relaxing the fixed 256-byte reply budget.
+        auto line = prefix + " tile=" + decimal(c->tileX) + "," + decimal(c->tileZ) +
+                    " cell=" + decimal(c->cell) + " stable=" + stableId(c->stable);
+        if (c->standOnly)
+            line += " channel=" + decimal(c->channel);
+        else
+            line += " xz=" + decimal(c->x) + "," + decimal(c->z) +
+                    " density=" + decimal(c->density) + " threshold=" + decimal(c->threshold) +
+                    " draw=" + decimal(c->draw);
+        if (!c->accepted)
+            return line + " accepted=0 reason=density\n";
+        line += " accepted=1 species=" + decimal(c->species) + " scale=" + decimal(c->scale);
+        if (!c->standOnly)
+            return line + "\n";
+        line += " stand_index=" + decimal(c->standIndex) + " stand=" + decimal(c->stand) +
+                " tint=" + decimal(c->stand >> 24) + " tickets=";
+        if (!(c->stand & 0x00ffffffu))
+            return line + "uniform\n";
+        for (uint32_t i = 0; i < c->speciesCount && i < 8; ++i)
+            line += (i ? "," : "") + decimal((c->stand >> (3 * i)) & 7u);
+        return line + "\n";
     }
     if (auto* t = std::get_if<TerrainInfo>(&r.data)) {
         auto line = prefix + " height=" + decimal(t->height) + " normal=" + vec(t->normal) +

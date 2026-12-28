@@ -4,6 +4,7 @@
 #pragma once
 #include "editor_ecotope.h"
 #include <Engine/App/world_map_view.h>
+#include <Engine/ImGui/canopy_inspector.h>
 #include <Engine/ImGui/pen_sample.h>
 #include <Engine/WorldPartition/ChannelResolution.h>
 #include <future>
@@ -54,6 +55,10 @@ class Panel {
         return doc.get();
     }
     void channelControls(glm::vec2 point, bool onMap);
+    tour::ui::CanopyInspector canopy;
+    glm::vec2 lastMapPoint() const {
+        return mapSample;
+    }
     void sourceControls();
     bool resolutions(bool scene = false, bool busy = false);
     bool applyPreset(const editor::brush::Preset& preset);

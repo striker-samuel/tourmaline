@@ -1071,7 +1071,10 @@ void WorldRenderer::DrawAppSettingsUi(const DebugUiFrame& frame) {
                     DrawTerrainQuality(
                         m_terrain, m_terrainHfShadow, m_terrainHfSteps, m_headlessPins);
                     if (m_world)
-                        ::app::DrawCanopyInspector(*m_world, m_gpuPlacementTerrainRevision);
+                        ::app::DrawCanopyInspector(*m_world,
+                                                   m_gpuPlacementTerrainRevision,
+                                                   {m_cameraPositioner.cameraPosition_.x,
+                                                    m_cameraPositioner.cameraPosition_.z});
                     ImGui::PopID();
                 }
                 ImGui::EndTabItem();

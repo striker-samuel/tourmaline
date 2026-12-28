@@ -362,15 +362,37 @@ acceptance and scale intact, but a different species may have a wider
 collision shape. Reload the rules for preview and recook before packaging.
 Existing stand words and the GPU path are unchanged.
 
+To check a recipe change, cook the same island twice with identical masks.
+Pass the unmodified package last. Run this from the build directory.
+
+```text
+PlacementGpuTests --bench-canopy content/shaders/placement_hf_tile.cs.hlsl.spv edges.pak original.pak
+```
+
+The optional control uses the same 64 tiles as the GPU comparison. It
+rejects changes in accepted IDs, roots, scales and stand tint. It counts
+changed stands and species and checks that collision dimensions follow
+the selected species using distinct test cylinders. It does not measure
+the accuracy of a particular tree's authored collision shape. An unchanged
+recipe should report zero changes. Omit the control for shader timing.
+
 ## Diagnosing a missing tree
 
-In the standalone App, expand **Canopy candidate** under terrain settings,
-enter world XZ and click **Inspect**. The probe reconstructs one generation
-tile on demand. It reports the jittered site in the containing cell, which
-can differ from the nearest trunk. West and East step one cell at a time.
-**Copy JSON** captures the query and decision. Stand, species and scale
-fields are meaningful only for accepted candidates. Acceptance does not
-guarantee residency or visibility.
+In the editor, open **World Channels** on the active scene. Expand
+**Source → Canopy candidate** and press **At cursor** to inspect the last
+map or viewport contact. The standalone App has the same panel under
+terrain settings and can start at the camera. Enter world XZ and press
+**Inspect** to query a particular cell. Use West, East, North or South
+to inspect a neighbor, including across a generation tile boundary.
+
+The panel reconstructs one generation tile only when requested. A changed
+brush revision clears the previous result. The sample is the jittered
+site in the containing cell, which can differ from the nearest trunk.
+Compare the density threshold with the random draw before investigating
+rendering. An accepted candidate shows the species asset, scale, tint and
+packed stand tickets. Acceptance does not guarantee visibility or residency.
+**Copy JSON** captures the decision. For automation, see the
+[canopy queries](editor_tcp.md#inspect-a-canopy-cell).
 
 To investigate the source data, add both options to the usual
 `tools/forest_descent.py` build command.

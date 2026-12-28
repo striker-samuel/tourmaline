@@ -333,6 +333,11 @@ void nodeProtocol(const auto& action) {
     assert(action("v2 footprint 1 erase -1 0 0").action->stroke == Stroke::Erase);
     assert(action("v2 footprint 1 rake -1 0 1").action->sculptOperation(0) == 4);
     assert(action("v2 terrain 1 -415 -8801").action->verb == Verb::Terrain);
+    assert(action("v2 canopy 1 -415 -8801").action->verb == Verb::Canopy);
+    assert(action("v2 canopy 1 stand -415 -8801").action->verb == Verb::CanopyStand);
+    assert(!action("v2 canopy 1 stand 0").action);
+    assert(!action("v2 canopy 1 nan 0").action);
+    assert(!action("v2 canopy 1 1 2 3").action);
     assert(action("v2 scatter 1 -415 -8801").action->verb == Verb::Scatter);
     assert(!action("v2 scatter 1 nan 0").action);
     assert(action("v2 graph 4").action->verb == Verb::Graph);
@@ -1213,6 +1218,28 @@ void queries() {
                             " prototype=7 candidate=311 position=0,1,-2\n"));
     r.data = NearbyInfo{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, true, extreme, {}};
     assert(format(r).size() <= maxReply);
+    {
+        const auto saved = r.scene;
+        r.scene = UINT64_MAX;
+        auto& tree = r.data.emplace<CanopyInfo>();
+        tree.tileX = tree.tileZ = INT32_MIN;
+        tree.cell = 36863;
+        tree.x = tree.z = extreme[0];
+        tree.density = tree.threshold = tree.draw = -extreme[0];
+        assert(format(r).size() <= maxReply && format(r).ends_with(" accepted=0 reason=density\n"));
+        tree.accepted = true;
+        tree.species = 7;
+        tree.scale = .72345678f;
+        assert(format(r).size() <= maxReply && format(r).find(" species=7 ") != std::string::npos);
+        tree.standOnly = true;
+        tree.standIndex = 1023;
+        tree.speciesCount = 8;
+        assert(format(r).ends_with(" tickets=uniform\n"));
+        tree.stand = UINT32_MAX;
+        assert(format(r).size() <= maxReply &&
+               format(r).ends_with(" tint=255 tickets=7,7,7,7,7,7,7,7\n"));
+        r.scene = saved;
+    }
     r.data = ScatterInfo{-1, 0, .75f, 19, 4096, false};
     assert(format(r).ends_with(" tile=-1,0 preview=ready mask=0.75 accepted=19 candidates=4096\n"));
     r.data = ScatterInfo{-1, 0, .375f, 0, 0, true};
