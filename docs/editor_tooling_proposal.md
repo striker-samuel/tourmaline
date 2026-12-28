@@ -95,9 +95,25 @@ freshly serialized two-scene package.
 
 Extract only the sidecar schema and parsing logic into a dependency-light module. Keep SQLite writes, source conversion and registry policy with their current owners.
 
-- [ ] Compare importer and rescan results for geometry, multiple materials, animation clips, names with spaces and older supported sidecars. Require matching GUIDs and relative paths.
-- [ ] Exercise malformed rows and duplicate identities. Specify the diagnostic and confirm a failed scan cannot silently replace a valid identity.
-- [ ] Run project_pipeline_tests and project_e2e_tests. Verify artifact_cache still builds without linking source_import.
+- [x] Compare importer and rescan results for geometry, multiple materials, animation clips, names with spaces and older supported sidecars. Require matching GUIDs and relative paths.
+- [x] Exercise malformed rows and duplicate identities. Specify the diagnostic and confirm a failed scan cannot silently replace a valid identity.
+- [x] Run project_pipeline_tests and project_e2e_tests. Verify artifact_cache still builds without linking source_import.
+
+Both tools now use the standard-library-only reader in
+`tools/common/import_manifest.h`. The two libraries consume the header
+privately. The Ninja dependency list for `artifact_cache` still has no
+`source_import` dependency. Registry policy and conversion stay separate.
+
+Before the change, `TestManifestRescan` lost the numbered geometry
+parts and split filenames at spaces. The same fixture now matches all
+six derived files across two families, including an older `mesh=` row.
+A malformed entry reports its line and, on rescan, its sidecar path.
+Two live files claiming the same identity report both paths. Discovery
+precedes a single transaction. A fixture aborts the second insert,
+checks that neither row exists, retries, then verifies an unchanged
+rescan performs no writes. Missing outputs remain eligible for a later
+scan. Cache, importer, asset operations, assets, tour, editor persistence,
+pipeline and end-to-end project tests passed on Windows.
 
 ## Rollout
 

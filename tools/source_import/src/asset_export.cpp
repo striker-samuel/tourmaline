@@ -12,6 +12,7 @@
 // the live import) + the packed SoA GPU heap streams (the exact layout the
 // pak cooker stores — direct upload, no per-vertex work at load).
 
+#include "import_manifest.h"
 #include <source_import/asset_export.h>
 
 #include <algorithm>
@@ -391,97 +392,38 @@ void WriteTourAnimAsset(const std::filesystem::path& path,
 // gltf.meta manifest (ASCII, stable-GUID registry)
 // ---------------------------------------------------------------------------
 
-// Key=value lines; sections by kind:
-//   guid=<32hex>            the glTF asset GUID
-//   source=<file name>      the glTF (display/reimport)
-//   sourcedigest=<32hex>     the ORIGINAL SOURCE content identity (from-zero
-//                           re-imports reproduce it; see SourceAssetGuid)
-//   fingerprint=<32hex>     the IMPORT fingerprint (settings + revisions —
-//                           see ImportFingerprintFor; a settings/revision
-//                           change re-derives on byte-identical sources)
-//   geometry=<file> <guid> <name>   (legacy "mesh=" rows still parse —
-//                                   pre-10/6 manifests wrote that key)
-//   material.<idx>=<file> <guid> <name>
-//   anim.<idx>=<file> <guid> <name>
-bool ParseManifestLine(const std::string& key, const std::string& val, AssetManifest& m) {
-    if (key == "guid") {
-        m.guid = val;
-        return true;
-    }
-    if (key == "source") {
-        m.source = val;
-        return true;
-    }
-    if (key == "sourcedigest") {
-        m.sourceDigest = val;
-        return true;
-    }
-    if (key == "fingerprint") {
-        m.importFingerprint = val;
-        return true;
-    }
-    if (key == "stem") {
-        m.stem = val;
-        return true;
-    }
-    AssetEntry e{};
-    bool have = false;
-    if (key == "geometry" || key == "mesh") {
-        // ".geometry" is the data blob's name now (the pre-10/6 ".mesh"
-        // derived asset renamed; ".mesh" is the higher placeable asset).
-        // Both keys parse; only "geometry" is written. A partitioned family
-        // (P1) writes "geometry.<part>" per part.
-        e.kind = AssetKind::Geometry;
-        have = true;
-    } else if (key.rfind("geometry.", 0) == 0) {
-        e.kind = AssetKind::Geometry;
-        e.sourceIndex = std::atoi(key.c_str() + 9);
-        have = true;
-    } else if (key.rfind("material.", 0) == 0) {
-        e.kind = AssetKind::Material;
-        e.sourceIndex = std::atoi(key.c_str() + 9);
-        have = true;
-    } else if (key.rfind("anim.", 0) == 0) {
-        e.kind = AssetKind::Anim;
-        e.sourceIndex = std::atoi(key.c_str() + 5);
-        have = true;
-    }
-    if (!have)
-        return false; // unknown key: caller warns
-    std::istringstream is(val);
-    std::string file, guid, name;
-    is >> file >> guid;
-    std::getline(is, name);
-    // trim the name
-    size_t b = name.find_first_not_of(" \t");
-    size_t epos = name.find_last_not_of(" \t\r\n");
-    name = (b == std::string::npos) ? std::string() : name.substr(b, epos - b + 1);
-    e.file = file;
-    e.guid = guid;
-    e.name = name;
-    m.entries.push_back(std::move(e));
-    return true;
-}
-
 } // namespace
 
 bool LoadAssetManifestText(const std::string& text, AssetManifest& out, std::string& err) {
-    out = AssetManifest{};
+    out = {};
     std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty() || line[0] == '#')
-            continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos)
-            continue;
-        ParseManifestLine(line.substr(0, eq), line.substr(eq + 1), out);
-    }
-    if (out.guid.empty()) {
-        err = "manifest carries no guid";
+    tour::sidecar::Manifest m;
+    if (!tour::sidecar::Read(in, m, err))
         return false;
+    out.guid = std::move(m.guid);
+    out.source = std::move(m.source);
+    out.stem = std::move(m.stem);
+    out.sourceDigest = std::move(m.sourceDigest);
+    out.importFingerprint = std::move(m.importFingerprint);
+    out.entries.reserve(m.entries.size());
+    for (auto& row : m.entries) {
+        AssetEntry entry;
+        switch (row.kind) {
+        case tour::sidecar::Kind::Geometry:
+            entry.kind = AssetKind::Geometry;
+            break;
+        case tour::sidecar::Kind::Material:
+            entry.kind = AssetKind::Material;
+            break;
+        case tour::sidecar::Kind::Animation:
+            entry.kind = AssetKind::Anim;
+            break;
+        }
+        entry.file = std::move(row.file);
+        entry.name = std::move(row.name);
+        entry.guid = std::move(row.guid);
+        entry.sourceIndex = row.sourceIndex;
+        out.entries.push_back(std::move(entry));
     }
     return true;
 }
@@ -2386,7 +2328,7 @@ bool DeriveNativeAssets(const smvk::source::Scene& native,
                 if (e.kind == AssetKind::Anim && e.sourceIndex == ai) {
                     e.file = file;
                     e.name = doc.clips.front().name; // the fallback-named key (never
-                                        // empty — the ledger's name group)
+                                                     // empty — the ledger's name group)
                 }
             ++stats.anims;
         }

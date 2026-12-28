@@ -15,6 +15,8 @@ add_library(artifact_cache STATIC
 target_include_directories(artifact_cache
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE
+        ${TOURMALINE_SOURCE_DIR}/tools/common
 )
 
 target_link_libraries(artifact_cache

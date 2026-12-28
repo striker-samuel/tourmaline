@@ -5,6 +5,7 @@
 // the assets.db directory (SQLiteCpp RAII, same pimpl/WAL pattern as
 // CacheDb). See assetdb.h for the layering contract.
 
+#include "import_manifest.h"
 #include <artifact_cache/assetdb.h>
 
 #include <chrono>
@@ -20,10 +21,6 @@ namespace fs = std::filesystem;
 namespace smvk::cache {
 
 namespace {
-
-bool IsHexLower(char c) {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-}
 
 // Normalized absolute generic path (no existence requirement).
 std::string Normalized(const std::string& p) {
@@ -66,59 +63,6 @@ int64_t FileMtime(const fs::path& p) {
     return std::chrono::duration_cast<std::chrono::seconds>(ft.time_since_epoch()).count();
 }
 
-// Manifest-registered derived assets (glTF derivation; see
-// source_import/asset_export.h): the <stem>.gltf.meta sidecar carries the
-// glTF's own guid PLUS its derived-asset table — "mesh=", "material.N=",
-// "anim.N=" lines with "file guid name" values. Parsed here (inline —
-// artifact_cache never depends on source_import) so the rescan registers
-// the derived files into the same table (kind mesh/material/anim).
-struct ManifestEntry {
-    std::string kind; // "mesh" | "material" | "anim"
-    std::string file; // beside the gltf
-    std::string guid;
-};
-void ParseManifestSidecar(const fs::path& metaPath, std::vector<ManifestEntry>& out) {
-    out.clear();
-    std::ifstream in(metaPath, std::ios::binary);
-    if (!in)
-        return;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty() || line[0] == '#')
-            continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos)
-            continue;
-        const std::string key = line.substr(0, eq);
-        const std::string val = line.substr(eq + 1);
-        const char* kind = nullptr;
-        // "geometry" is the post-10/6 rename of the derived data blob
-        // (".mesh" -> ".geometry"); BOTH keys are the same asset class and
-        // must register under the manifest guid — the parser skipping the
-        // renamed key made the DB adopt the blob under a FRESH guid while
-        // tours/AddSceneReference recorded the MANIFEST guid, so the
-        // guid-first reference resolution never matched (Add to scene
-        // broken, references skipped after a reimport).
-        if (key == "mesh" || key == "geometry")
-            kind = "mesh";
-        else if (key.rfind("material.", 0) == 0)
-            kind = "material";
-        else if (key.rfind("anim.", 0) == 0)
-            kind = "anim";
-        if (!kind)
-            continue; // guid/source/stem/unknown: not a derived entry
-        // "file guid name..." — the name tail (spaces) is display-only.
-        std::istringstream is(val);
-        ManifestEntry e;
-        e.kind = kind;
-        if (!(is >> e.file >> e.guid) || !IsValidAssetGuid(e.guid))
-            continue;
-        out.push_back(std::move(e));
-    }
-}
-
 // The sidecar's kind= line ("" when the sidecar predates the field):
 // bake outputs declare "gi"/"cubemap" here (see
 // Engine/Asset/bake_asset.h); cook assets declare "gicook"/"lmcook"
@@ -126,43 +70,21 @@ void ParseManifestSidecar(const fs::path& metaPath, std::vector<ManifestEntry>& 
 // sidecars carry importer=model and keep the legacy "model" kind at
 // adoption. The importer fallback keeps cook assets collection-addressable
 // through rescans (WriteAssetMeta only writes importer=, never kind=).
-std::string SidecarKind(const std::string& assetPath) {
-    std::ifstream in(MetaPathFor(assetPath), std::ios::binary);
-    if (!in)
-        return {};
-    std::string kind, importer;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r')
-            line.pop_back();
-        if (line.empty() || line[0] == '#')
-            continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos)
-            continue;
-        if (line.substr(0, eq) == "kind")
-            kind = line.substr(eq + 1);
-        else if (line.substr(0, eq) == "importer")
-            importer = line.substr(eq + 1);
-    }
-    if (!kind.empty())
-        return kind;
+std::string SidecarKind(const tour::sidecar::Manifest& m) {
+    if (!m.kind.empty())
+        return m.kind;
+    const auto& importer = m.importer;
     // Only importers that double as registered asset kinds belong here.
     if (importer == "gicook" || importer == "lmcook" || importer == "terrain" ||
         importer == "anim" || importer == "statemachine")
         return importer;
-    return {};
+    return "model";
 }
 
 } // namespace
 
 bool IsValidAssetGuid(const std::string& guid) {
-    if (guid.size() != 32)
-        return false;
-    for (char c : guid)
-        if (!IsHexLower(c))
-            return false;
-    return true;
+    return tour::sidecar::ValidGuid(guid);
 }
 
 std::string MetaPathFor(const std::string& assetPath) {
@@ -587,125 +509,111 @@ bool AssetDatabase::RescanProject(RescanStats& stats, std::string& err) {
         err = "asset db not open";
         return false;
     }
-    // Snapshot known GUIDs so moves (same guid, new path) update the
-    // row instead of duplicating it.
-    std::unordered_map<std::string, std::string> known; // guid -> path
-    try {
-        SQLite::Statement all(*m_impl->db, "SELECT guid, path FROM assets");
-        while (all.executeStep()) {
-            known[all.getColumn(0).getString()] = all.getColumn(1).getString();
+    err.clear();
+    struct Candidate {
+        std::string path, kind;
+        bool derived;
+    };
+    // Validate the entire set before changing the registry. A moved file
+    // has just one live claimant. Two live claimants are not a move.
+    std::unordered_map<std::string, Candidate> byGuid;
+    std::unordered_map<std::string, std::string> byPath;
+    const auto collect = [&](const std::string& path,
+                             const std::string& guid,
+                             const std::string& kind,
+                             bool derived) {
+        const auto [it, fresh] = byGuid.try_emplace(guid, Candidate{path, kind, derived});
+        if (!fresh && it->second.path != path) {
+            err = "duplicate GUID " + guid + " in " + it->second.path + " and " + path;
+            return false;
         }
-    } catch (const SQLite::Exception& e) {
-        err = e.what();
-        return false;
-    }
-    // Walk the project tree; every sidecar-carrying file (re)registers.
+        const auto [pt, newPath] = byPath.try_emplace(path, guid);
+        if (!newPath && pt->second != guid) {
+            err = "duplicate asset path " + path + " for " + pt->second + " and " + guid;
+            return false;
+        }
+        // An imported clip can also carry its own matching sidecar.
+        if (!fresh && derived)
+            it->second = {path, kind, true};
+        return true;
+    };
     std::error_code ec;
     for (fs::recursive_directory_iterator it(m_projectRoot, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (ec)
-            break;
-        const fs::path& p = it->path();
-        std::error_code fec;
-        if (!it->is_regular_file(fec) || fec)
+        const auto& meta = it->path();
+        if (meta.parent_path() == m_projectRoot &&
+            (meta.filename() == "scratch" || meta.filename() == "artifacts" ||
+             meta.filename() == ".tourmaline" || meta.filename() == "paks")) {
+            it.disable_recursion_pending();
             continue;
-        if (p.extension() == ".meta")
-            continue; // sidecars register through their asset
-        if (p.filename() == "project.tourproj")
-            continue;
-        // Skip the owned caches (identity is project content, not
-        // scratch/pak outputs). gi/ is NOT skipped: bake outputs carry
-        // .meta sidecars there (see Engine/Asset/bake_asset.h) and adopt
-        // like any other sidecar-carrying file — files WITHOUT sidecars
-        // never reach adoption (see below), so debug PNGs/charts stay out.
-        // (scratch/ + artifacts/ tolerated: pre-schema-rename projects,
-        // ignored in place — caches rebuild under .tourmaline/.)
-        const std::string rel = ToStoredPath(m_projectRoot, Normalized(p.generic_string()));
-        if (rel.compare(0, 8, "scratch/") == 0 || rel.compare(0, 9, "artifacts/") == 0 ||
-            rel.compare(0, 12, ".tourmaline/") == 0 || rel.compare(0, 5, "paks/") == 0)
-            continue;
-        std::string guid, merr;
-        if (!ReadAssetMeta(p.generic_string(), guid, merr))
-            continue; // no (valid) sidecar: adopted on import/open
-        // Sidecar-declared kind wins (bake outputs: "gi"/"cubemap");
-        // source sidecars predate the field and keep "model".
-        std::string kind = SidecarKind(p.generic_string());
-        if (kind.empty())
-            kind = "model";
-        const auto kt = known.find(guid);
-        if (kt == known.end()) {
-            std::string aerr;
-            if (AdoptFile(p.generic_string(), guid, kind, aerr))
-                ++stats.adopted;
-            known[guid] = rel;
-        } else if (kt->second != rel) {
-            std::string aerr;
-            if (AdoptFile(p.generic_string(), guid, kind, aerr))
-                ++stats.moved;
-            kt->second = rel;
-        } else if (kind == "anim" || kind == "statemachine") {
-            // Repair rows previously classified as models in place. The
-            // conditional upsert avoids WAL writes for unchanged assets.
-            if (!AdoptFile(p.generic_string(), guid, kind, err))
-                return false;
         }
-        // DERIVED ASSETS (the gltf.meta manifest): the sidecar's
-        // mesh/material/anim entries register into the same table (no
-        // per-file sidecars — identity is manifest-driven). Kinds
-        // "mesh"/"material"/"anim"; moves with the gltf heal here the
-        // same way (GUID-stable re-registration).
-        {
-            std::vector<ManifestEntry> entries;
-            // THE SIDECAR, not the asset itself: this call passed the
-            // walked .gltf straight through, so the parser read glTF
-            // JSON as a manifest - zero entries ever parsed, zero
-            // derived guids ever registered, and the importer's own
-            // adoption minted FRESH guids instead (manifest guid vs DB
-            // guid mismatch: tours/AddSceneReference record the manifest
-            // guid, the loader resolves through the DB - never matched,
-            // references skipped, Add to scene broken).
-            ParseManifestSidecar(MetaPathFor(p.generic_string()), entries);
-            for (const ManifestEntry& e : entries) {
-                const fs::path derived = p.parent_path() / e.file;
-                std::error_code dec;
-                if (!fs::is_regular_file(derived, dec))
-                    continue;
-                const std::string derivedRel =
-                    ToStoredPath(m_projectRoot, Normalized(derived.generic_string()));
-                const auto dt = known.find(e.guid);
-                bool registered = false;
-                if (dt == known.end()) {
-                    std::string aerr;
-                    registered = AdoptFile(derived.generic_string(), e.guid, e.kind, aerr);
-                    if (registered) {
-                        known[e.guid] = derivedRel;
-                        ++stats.derived;
-                    }
-                } else if (dt->second != derivedRel) {
-                    std::string aerr;
-                    registered = AdoptFile(derived.generic_string(), e.guid, e.kind, aerr);
-                    if (registered) {
-                        dt->second = derivedRel;
-                        ++stats.derived;
-                    }
-                }
-            }
+        if (meta.extension() != ".meta" || !it->is_regular_file(ec))
+            continue;
+        auto asset = meta;
+        asset.replace_extension();
+        std::error_code fec;
+        if (asset.filename() == "project.tourproj" || !fs::is_regular_file(asset, fec))
+            continue;
+        std::ifstream in(meta, std::ios::binary);
+        tour::sidecar::Manifest m;
+        if (!tour::sidecar::Read(in, m, err)) {
+            err = meta.generic_string() + ": " + err;
+            return false;
+        }
+        const auto rel = ToStoredPath(m_projectRoot, Normalized(asset.generic_string()));
+        if (!collect(rel, m.guid, SidecarKind(m), false))
+            return false;
+        for (const auto& entry : m.entries) {
+            const auto file = asset.parent_path() / entry.file;
+            if (!fs::is_regular_file(file, fec))
+                continue;
+            const auto path = ToStoredPath(m_projectRoot, Normalized(file.generic_string()));
+            const auto kind = entry.kind == tour::sidecar::Kind::Geometry   ? "mesh"
+                              : entry.kind == tour::sidecar::Kind::Material ? "material"
+                                                                            : "anim";
+            if (!collect(path, entry.guid, kind, true))
+                return false;
         }
     }
     if (ec) {
         err = ec.message();
         return false;
     }
-    // Count rows whose file is gone (kept — a retarget, not a delete).
     try {
+        SQLite::Transaction transaction(*m_impl->db);
+        RescanStats next{};
+        SQLite::Statement lookup(*m_impl->db, "SELECT path, kind FROM assets WHERE guid=?");
+        for (const auto& [guid, row] : byGuid) {
+            lookup.bind(1, guid);
+            const bool known = lookup.executeStep();
+            const bool moved = known && lookup.getColumn(0).getString() != row.path;
+            const bool repair =
+                known && row.kind != "model" && lookup.getColumn(1).getString() != row.kind;
+            lookup.reset();
+            if (known && !moved && !repair)
+                continue;
+            if (!AdoptFile(FromStoredPath(m_projectRoot, row.path), guid, row.kind, err))
+                return false;
+            if (!known || moved) {
+                if (row.derived)
+                    ++next.derived;
+                else if (moved)
+                    ++next.moved;
+                else
+                    ++next.adopted;
+            }
+        }
+        // Keep missing rows so references can resolve again after a move.
         SQLite::Statement all(*m_impl->db, "SELECT path FROM assets");
         while (all.executeStep()) {
-            const std::string resolved =
-                FromStoredPath(m_projectRoot, all.getColumn(0).getString());
+            const auto path = all.getColumn(0).getString();
             std::error_code fec;
-            if (!fs::is_regular_file(resolved, fec))
-                ++stats.missing;
+            if (byPath.find(path) == byPath.end() &&
+                !fs::is_regular_file(FromStoredPath(m_projectRoot, path), fec))
+                ++next.missing;
         }
+        transaction.commit();
+        stats = next;
     } catch (const SQLite::Exception& e) {
         err = e.what();
         return false;

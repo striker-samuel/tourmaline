@@ -11,10 +11,12 @@
 #include <string>
 #include <vector>
 
+#include <SQLiteCpp/SQLiteCpp.h>
 #include <artifact_cache/artifact_cache.h>
 #include <artifact_cache/artifact_kind.h>
 #include <artifact_cache/assetdb.h>
 #include <artifact_cache/store_adapter.h>
+#include <source_import/asset_export.h>
 
 #include <Engine/Asset/pak.h>
 #include <Engine/Vfs/vfs.h>
@@ -491,12 +493,122 @@ void TestBakeAssetDatabase() {
     fs::remove_all(dir, ec);
 }
 
+// Compare the importer's interpretation and an independent SQLite rescan.
+// The cache must not take ownership of conversion or silently adopt partial rows.
+void TestManifestRescan() {
+    namespace fs = std::filesystem;
+    using namespace smvk::cache;
+    const auto root = fs::path(TempDir()) / "families";
+    const auto folder = root / "content" / "props";
+    fs::create_directories(folder);
+    const auto source = folder / "Ash Tree.gltf";
+    const auto meta = source.string() + ".meta";
+    std::ofstream(source) << "{}";
+    const auto id = [](char c) { return std::string(32, c); };
+    const auto row =
+        [&](const std::string& key, const std::string& file, char guid, const std::string& name) {
+            std::ofstream(folder / file) << "fixture";
+            return key + "=" + file + " " + id(guid) + " " + name + "\r\n";
+        };
+    const std::string text = "# test\r\nguid=" + id('a') + "\r\nsource=Ash Tree.gltf\r\n" +
+                             row("geometry.0", "Ash Tree.part0.geometry", '1', "Main trunk") +
+                             row("geometry.1", "Ash Tree.part1.geometry", '2', "Leaves") +
+                             row("material.0", "bark.material", '3', "Weathered tree bark") +
+                             row("material.1", "leaves.material", '4', "Spring leaves") +
+                             row("anim.3", "sway.anim", '5', "Breeze loop") +
+                             "plug.0.kind=texture\n";
+    std::ofstream(meta, std::ios::binary) << text;
+    const auto old = folder / "old.gltf";
+    std::ofstream(old) << "{}";
+    std::ofstream(old.string() + ".meta", std::ios::binary)
+        << "guid=" + id('b') + "\n" + row("mesh", "old.mesh", '6', "Old model");
+    const auto registry = root / ".tourmaline";
+    fs::create_directories(registry);
+    std::string err;
+    AssetDatabase db;
+    RescanStats stats;
+    Check(db.Open(registry.generic_string(), root.generic_string(), err), "manifest.db-open");
+    Check(db.RescanProject(stats, err) && stats.adopted == 2 && stats.derived == 6,
+          "manifest.rescan-complete");
+    for (const auto& asset : {source, old}) {
+        smvk::assets::AssetManifest m;
+        Check(smvk::assets::LoadAssetManifest(asset, m, err), "manifest.import-read");
+        if (asset == source)
+            Check(m.entries.size() == 5 && m.entries[0].file == "Ash Tree.part0.geometry" &&
+                      m.entries[2].name == "Weathered tree bark" && m.entries[4].sourceIndex == 3,
+                  "manifest.indices-and-spaces");
+        for (const auto& e : m.entries) {
+            AssetRecord found;
+            const auto* kind = e.kind == smvk::assets::AssetKind::Geometry
+                                   ? "mesh"
+                                   : smvk::assets::AssetKindName(e.kind);
+            Check(db.FindGuid(e.guid, found) && found.kind == kind &&
+                      found.path == "content/props/" + e.file,
+                  "manifest.same-identity-and-path");
+        }
+    }
+    const std::vector<std::string> malformed{"anim.bad=bad.anim " + id('7'),
+                                             "material.7=bad.material nope",
+                                             "geometry.0=third.geometry " + id('7'),
+                                             "anim.9=other.anim " + id('5'),
+                                             "anim.7=sway.anim " + id('7'),
+                                             "anim.7=../other.anim " + id('7'),
+                                             "geometry=single.geometry " + id('7'),
+                                             "guid=" + id('7')};
+    for (const auto& bad : malformed) {
+        smvk::assets::AssetManifest manifest;
+        const auto invalid = text + bad + "\n";
+        std::ofstream(meta, std::ios::binary) << invalid;
+        Check(!smvk::assets::LoadAssetManifestText(invalid, manifest, err) &&
+                  manifest.entries.empty() && err.find("line ") != std::string::npos,
+              "manifest.import-reject-with-line");
+        Check(!db.RescanProject(stats, err) &&
+                  err.find("Ash Tree.gltf.meta") != std::string::npos &&
+                  err.find("line ") != std::string::npos,
+              "manifest.rescan-reject-with-file-and-line");
+        AssetRecord original;
+        Check(db.FindGuid(id('5'), original) && original.path == "content/props/sway.anim" &&
+                  db.FindGuid(id('7'), original) && original.guid.empty(),
+              "manifest.failed-scan-retains-identity");
+    }
+    // Reject the second write regardless of traversal order. The first
+    // must roll back together with the caller's partial counters.
+    SQLite::Database other((registry / "assets.db").generic_string(), SQLite::OPEN_READWRITE);
+    other.exec("CREATE TRIGGER reject_second BEFORE INSERT ON assets "
+               "WHEN EXISTS(SELECT 1 FROM assets WHERE guid IN ('" +
+               id('7') + "','" + id('8') +
+               "')) "
+               "BEGIN SELECT RAISE(ABORT,'second insert refused'); END");
+    std::ofstream(meta, std::ios::binary)
+        << text + row("anim.4", "fall.anim", '7', "Fall") + row("anim.5", "rise.anim", '8', "Rise");
+    AssetRecord rolledBack;
+    Check(!db.RescanProject(stats, err) && err.find("second insert refused") != std::string::npos &&
+              stats.derived == 0 && db.FindGuid(id('7'), rolledBack) && rolledBack.guid.empty() &&
+              db.FindGuid(id('8'), rolledBack) && rolledBack.guid.empty(),
+          "manifest.transaction-rollback");
+    other.exec("DROP TRIGGER reject_second");
+    Check(db.RescanProject(stats, err) && stats.derived == 2, "manifest.retry-after-rollback");
+    uint64_t before{}, after{};
+    Check(db.ChangeToken(before) && db.RescanProject(stats, err) && db.ChangeToken(after) &&
+              before == after && stats.derived == 0 && stats.adopted == 0,
+          "manifest.rescan-no-write-on-unchanged");
+    std::ofstream(meta, std::ios::binary) << text;
+    // Two extant source families cannot both claim the same identity.
+    std::ofstream(old.string() + ".meta", std::ios::binary)
+        << "guid=" + id('b') + "\n" + row("mesh", "old.mesh", '5', "Conflict");
+    AssetRecord original;
+    Check(!db.RescanProject(stats, err) && err.find("duplicate") != std::string::npos &&
+              db.FindGuid(id('5'), original) && original.path == "content/props/sway.anim",
+          "manifest.cross-family-duplicate-refused");
+}
+
 int main() {
     TestRegistryRootAndRegistry();
     TestKindsAndIdentity();
     TestStore();
     TestStoreAdapter();
     TestAssetDatabase();
+    TestManifestRescan();
     TestBakeAssetDatabase();
     std::cout << g_checks - g_failures << "/" << g_checks << " passed\n";
     return g_failures == 0 ? 0 : 1;
