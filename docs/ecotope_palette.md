@@ -333,3 +333,55 @@ to HLSL and C++. `QueryCanopy` samples the corresponding harvested CPU
 window for a bounded XZ rectangle. Its static cylinders are independent of
 camera visibility and GPU append order. The Vulkan placement suite splits
 a tile into two CPU requests and matches the union against GPU readback.
+
+## Forest edges
+
+To favour a different species mix in sparse woodland, put an optional
+`canopyEdgeMix` after the corresponding `canopyMix` in `ecotopes.placement`.
+For a palette with exactly two canopy species, both allowed on row 5,
+try the following after declaring the meshes.
+
+```text
+canopyMix 5 90 1 7
+canopyEdgeMix 5 64 192 7 1
+```
+
+The edge directive takes the row, lower and upper green bytes and one
+ticket count per species in mesh order. The bounds must increase within
+0–255. Tickets range from 0 to 7, with at least one positive entry.
+The original tint remains 90. At or below 64 the relative weights are
+7 to 1. At or above 192 they are 1 to 7. Between them the cooker
+linearly blends normalized distributions per painted texel, then averages
+and packs each 8 × 8 stand. A uniform green value of 128 gives equal odds.
+
+A sparse interior can look like an edge. Start with one row and check
+the result on slopes, around rocks and along roads. The editor and cooker
+use the resolved source green byte before mask filtering. Only painted
+rows participate. Changing the recipe alone leaves candidate positions,
+acceptance and scale intact, but a different species may have a wider
+collision shape. Reload the rules for preview and recook before packaging.
+Existing stand words and the GPU path are unchanged.
+
+## Diagnosing a missing tree
+
+In the standalone App, expand **Canopy candidate** under terrain settings,
+enter world XZ and click **Inspect**. The probe reconstructs one generation
+tile on demand. It reports the jittered site in the containing cell, which
+can differ from the nearest trunk. West and East step one cell at a time.
+**Copy JSON** captures the query and decision. Stand, species and scale
+fields are meaningful only for accepted candidates. Acceptance does not
+guarantee residency or visibility.
+
+To investigate the source data, add both options to the usual
+`tools/forest_descent.py` build command.
+
+```text
+--woodland-trace-dir ../trace-20-19 --woodland-trace-tile 20 19
+```
+
+Choose a new directory outside the output tree and source indices from
+0 to 39. In this example X spans 0 to 1000 m and Z spans −1000 to 0 m.
+Compare the grayscale PNGs in manifest order. The first includes altitude
+and route thinning. Disabled passes have no image. The final population
+snapshot reads the persisted mask and can include rock clearance alongside
+other population changes. Deltas count source texels, not accepted trees.

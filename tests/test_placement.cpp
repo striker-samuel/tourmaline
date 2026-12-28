@@ -3687,6 +3687,49 @@ static void TestCanopyAnchor() {
         Check(hits.size() == 1 && hits[0].id.w[0] == 0xa03bcbfbu,
               "canopy.anchor-reciprocal-density-boundary");
     }
+    {
+        auto source = forest(-1, stand);
+        const TileID tile{-1, 0, 0};
+        CanopyDecision decision;
+        constexpr uint32_t cells = CanopyConfig::Side * CanopyConfig::Side;
+        Check(!InspectCanopyCell(source, tile, 0, 0, decision) &&
+                  !InspectCanopyCell(source, tile, 2, cells, decision),
+              "canopy.inspect-invalid-input");
+        const TrunkShape shape[] = {{.3f, 10.f}, {.15f, 5.f}};
+        std::vector<TreeCylinder> hits;
+        source.eco.weights.assign(4, .5f);
+        QueryCanopy(source, tile, shape, {-1000, 0}, {0, 1000}, hits);
+        size_t next = 0;
+        bool match = true;
+        for (uint32_t i = 0; i < cells; ++i) {
+            if (!InspectCanopyCell(source, tile, 2, i, decision) ||
+                decision.accepted != (decision.draw < decision.threshold)) {
+                match = false;
+                break;
+            }
+            if (!decision.accepted)
+                continue;
+            if (next >= hits.size() || hits[next].id != decision.id ||
+                hits[next].species != decision.species || hits[next].scale != decision.scale ||
+                hits[next].root.x != decision.xz.x || hits[next].root.z != decision.xz.y) {
+                match = false;
+                break;
+            }
+            ++next;
+        }
+        Check(match && next && next < cells && next == hits.size(), "canopy.inspect-query-parity");
+        source.eco.weights.assign(4, 0.f);
+        Check(InspectCanopyCell(source, tile, 2, 0, decision) && !decision.accepted &&
+                  decision.threshold == 0.f, "canopy.inspect-rejection");
+        source.eco.channels = 4;
+        source.eco.weights.assign(16, 0.f);
+        std::fill_n(source.eco.weights.begin() + 4, 4, 1.f);
+        source.stands.clear();
+        Check(InspectCanopyCell(source, tile, 2, 0, decision) && decision.accepted &&
+                  decision.channel == 1 && decision.stand == 0, "canopy.inspect-green-fallback");
+        source.stands.push_back(1);
+        Check(!InspectCanopyCell(source, tile, 2, 0, decision), "canopy.inspect-malformed-stands");
+    }
     auto left = forest(-1, stand);
     auto right = forest(0, stand);
     const CanopyAnchor sample{{0, 62, 500}, 1u, 76u, 94u, 35.f};

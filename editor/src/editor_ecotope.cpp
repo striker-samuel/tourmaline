@@ -285,6 +285,8 @@ uint32_t maskLayout(const tour::worldchannels::ResolutionProfile& profile) {
 }
 
 struct PlacementSource {
+    std::string rules;
+    std::vector<std::vector<uint8_t>> green;
     tour::worldchannels::EcotopeCollections collections;
     std::vector<EcotopeTable::Tile> paint;
     tour::worldchannels::EcotopePaint index;
@@ -348,8 +350,13 @@ void loadTiles(const fs::path& directory,
             source.index.Load(data, blocks, side);
     }
     auto& tiles = source.collections.tiles;
-    if (preview && fs::exists(directory / "ecotopes.placement"))
+    if (preview && fs::exists(directory / "ecotopes.placement")) {
         tiles.resize(blocks * blocks);
+        const auto text = readFile(directory / "ecotopes.placement");
+        source.rules.assign(text.begin(), text.end());
+        if (source.rules.find("canopyEdgeMix") != std::string::npos)
+            source.green.resize(tiles.size());
+    }
     const auto read = [&](std::string name, int size, bool height, unsigned tileId = 0) {
         auto pixels = decode(directory / (name + ".png"), size);
         if (!height) {
@@ -358,6 +365,8 @@ void loadTiles(const fs::path& directory,
             if (!tiles.empty())
                 tiles[tileId].rows = terraincook::ContributingRows(rgba, paint[tileId], table);
             table.Apply(rgba, paint[tileId]);
+            if (!source.green.empty() && !paint[tileId].empty())
+                source.green[tileId] = terraincook::CanopyMixtures::Green(rgba);
         }
         const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(pixels.data()),
                                              pixels.size() * sizeof(Pixel));
@@ -404,15 +413,15 @@ std::shared_ptr<PlacementPreview> LoadTerrainPreview(
     try {
         auto placement = std::make_shared<PlacementPreview>();
         placement->plan = std::make_shared<terraincook::PlacementPlan>();
-        const auto text = readFile(directory / "ecotopes.placement");
         terraincook::BuildEcotopeCollections(data.collections,
-                                             std::string(text.begin(), text.end()),
+                                             data.rules,
                                              source.hfield.meta,
                                              source.ecotopes.rows.size(),
                                              pages,
                                              data.paint,
                                              (contentDir / "").generic_string(),
-                                             placement->plan.get());
+                                             placement->plan.get(),
+                                             data.green);
         placement->collections =
             std::make_shared<tour::worldchannels::EcotopeCollections>(std::move(data.collections));
         source.ecotopeCollections = placement->collections;
@@ -970,13 +979,20 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
             const auto& tile = tiles[i].live;
             const auto* rgba = reinterpret_cast<const uint8_t*>(tile.pixels.data());
             std::span<const uint8_t> pixels(rgba, tile.pixels.size() * sizeof(Pixel));
+            const auto original = pixels;
+            std::vector<uint8_t> resolved;
+            if (!tile.paint.empty()) {
+                resolved.assign(pixels.begin(), pixels.end());
+                ecotopes.Apply(resolved, tile.paint);
+                pixels = resolved;
+            }
             // The renderer reads the same collection object during placement
             // harvest. All jobs join before this pre-frame publication point.
             if (placement) {
                 auto& c = *placement->collections;
                 auto& dst = c.tiles[i];
                 const auto& plan = *placement->plan;
-                const auto rows = terraincook::ContributingRows(pixels, tile.paint, ecotopes);
+                const auto rows = terraincook::ContributingRows(original, tile.paint, ecotopes);
                 if (dst.rows != rows) {
                     auto oldAssets = std::move(dst.assets);
                     plan.Rebuild(c, uint32_t(i), rows);
@@ -985,15 +1001,12 @@ size_t Document::publish(std::vector<std::vector<uint8_t>>& masks,
                 if (plan.mixtures.active) {
                     std::vector<uint32_t> previous;
                     previous.swap(dst.stands);
-                    plan.mixtures.Bake(dst, tile.paint);
+                    std::vector<uint8_t> green;
+                    if (plan.mixtures.edgeRows && !tile.paint.empty())
+                        green = terraincook::CanopyMixtures::Green(pixels);
+                    plan.mixtures.Bake(dst, tile.paint, green);
                     effects[index].stands = previous != dst.stands;
                 }
-            }
-            std::vector<uint8_t> resolved;
-            if (!tile.paint.empty()) {
-                resolved.assign(pixels.begin(), pixels.end());
-                ecotopes.Apply(resolved, tile.paint);
-                pixels = resolved;
             }
             masks[i] = terraincook::CookMasks(pixels, side, profile);
         }
