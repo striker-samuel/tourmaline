@@ -1336,6 +1336,7 @@ current camera, active tool, selection, terrain and scene render settings.
 | --- | --- |
 | `preview S quality SCALE DETAIL` | Linear scale 0.5, 0.75 or 1. Set procedural detail to 0 or 1. Applies to Unlit, MatCap and LODs. |
 | `preview S matcap FINISH ANGLE RELIEF` | `clay`, `silver` or `terracotta`. Light angle from -180 to 180 degrees. Relief from 0.5 to 4. |
+| `preview S grid VISIBLE CELL EXTENT` | Active session only. Set the ground grid visibility (0 or 1), cell size in metres (0.05 to 50) and half-extent in cells (2 to 512). Cell size also sets move snapping. These workspace preferences persist across launches. |
 | `preview S overlay FLAG` | Set to 0 to see the surface while painting, or 1 to show the active channel. |
 
 To inspect the same surface under a different light, save the original

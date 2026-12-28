@@ -93,6 +93,8 @@ void protocol() {
     assert(action("v2 pacing 7 relaxed 1").action->present == 3);
     assert(action("v2 preview 7").action->verb == Verb::Preview);
     assert(action("v2 preview 7 overlay 0").action->preview == PreviewSetting::Overlay);
+    assert(action("v2 preview 7 grid 1 .05 2").action->preview == PreviewSetting::Grid);
+    assert(action("v2 preview 7 grid 0 50 512").action->points[2] == 512);
     const auto quality = action("v2 preview 7 quality .5 1").action;
     assert(quality && quality->preview == PreviewSetting::Quality && quality->points[0] == .5f &&
            quality->points[1] == 1.f);
@@ -679,6 +681,10 @@ void protocol() {
                          "v2 preview 7 matcap silver 0 nan",
                          "v2 preview 7 quality .6 0",
                          "v2 preview 7 quality .5 1.1",
+                         "v2 preview 7 grid 1 0 2",
+                         "v2 preview 7 grid 1 1 513",
+                         "v2 preview 7 grid 1 2 3.5",
+                         "v2 preview 7 grid 2 1 100",
                          "v2 preview 7 overlay -1",
                          "v2 preview 7 overlay 1 0",
                          "v2 brush 7 tip 0",
@@ -1129,9 +1135,10 @@ void queries() {
     region.view = View::Cascades;
     region.samples.fill({Surface::Bounds, UINT32_MAX - 1});
     assert(format(r).size() <= maxReply);
-    r.data = PreviewInfo{.75f, false, true, Finish::Terracotta, -35, 2.25f};
-    assert(format(r).ends_with(
-        " scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25\n"));
+    r.data = PreviewInfo{.75f, false, true, Finish::Terracotta, -35, 2.25f, true, .5f, 64};
+    assert(
+        format(r).ends_with(" scale=0.75 detail=0 overlay=1 finish=terracotta angle=-35 relief=2.25"
+                            " grid_visible=1 grid_cell=0.5 grid_extent=64\n"));
     r.data = RaySceneInfo{10, 5, 6, 43, true, false, true};
     assert(format(r).ends_with(" frame=10 supported=1 omm_supported=0 ready=1 world_rev=5 "
                                "texture_rev=6 binding_rev=43\n"));

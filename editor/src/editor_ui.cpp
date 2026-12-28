@@ -1178,8 +1178,44 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
                     ImGui::EndTabItem();
                 }
                 if (ImGui::BeginTabItem("Workspace")) {
-                    ImGui::SeparatorText("Editor workspace");
+                    ImGui::SeparatorText("Grid and snapping");
                     attr::Check("Ground grid", &m_showGrid, "Show the viewport ground grid");
+                    attr::Float("Grid cell",
+                                &m_gridSize,
+                                .05f,
+                                .05f,
+                                50.f,
+                                "%.2f m",
+                                "Shift-drag to move by this distance.");
+                    int extent = int(m_gridExtent);
+                    if (attr::Int("Grid half-extent",
+                                  &extent,
+                                  2,
+                                  512,
+                                  "Cells on either side of the origin."))
+                        m_gridExtent = uint32_t(std::clamp(extent, 2, 512));
+                    attr::Float("Rotate snap",
+                                &m_snapRotateDeg,
+                                1.f,
+                                1.f,
+                                90.f,
+                                "%.1f deg",
+                                "Shift-drag to rotate in steps.");
+                    attr::Float("Scale snap",
+                                &m_snapScaleStep,
+                                .01f,
+                                .01f,
+                                1.f,
+                                "%.2f",
+                                "Shift-drag to scale in steps.");
+                    ImGui::SeparatorText("Viewport guides");
+                    attr::Float("Gizmo size",
+                                &m_gizmoScale,
+                                .001f,
+                                .02f,
+                                .3f,
+                                "%.3f",
+                                "Relative to the camera distance.");
                     attr::Check(
                         "Selection wire overlay", &m_wireOverlay, "Show selected mesh outlines");
                     attr::Check("Light gizmos", &m_showLightGizmos, "Show light icons");
@@ -2810,6 +2846,24 @@ void EditorApp::DrawMenuBar() {
         ImGui::MenuItem("Import Asset", nullptr, &m_showImportWindow);
         if (ImGui::MenuItem("Particle Lab", nullptr, m_showParticleSourcePanel, bool(m_world)))
             m_showParticleSourcePanel = !m_showParticleSourcePanel;
+        if (ImGui::MenuItem("Placement graph", nullptr, m_placement.showGraph))
+            m_placement.showGraph = !m_placement.showGraph;
+        if (ImGui::MenuItem("State machine graph..."))
+            SetWorkspace(Workspace::Graph);
+        ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
+        if (ImGui::MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
+            if (m_showPrefabWindow && m_prefab.dirty)
+                m_prefab.error = "Save or Revert unsaved prefab edits before closing.";
+            else
+                m_showPrefabWindow = !m_showPrefabWindow;
+        }
+        if (ImGui::MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
+            m_showReferencesPanel = !m_showReferencesPanel;
+        if (ImGui::MenuItem("Path editor...", nullptr, m_showPathsPanel))
+            m_showPathsPanel = !m_showPathsPanel;
+        if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))
+            m_showCookWindow = !m_showCookWindow;
+        ImGui::Separator();
         DrawPanelMenu();
         ImGui::Separator();
         if (ImGui::MenuItem("Reset dock layout"))
@@ -2817,26 +2871,11 @@ void EditorApp::DrawMenuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
-        ImGui::TextDisabled("Debug views: F1..F6, F8..F11. P parents"
-                            " the selection; Z toggles wireframe in Layout.");
-        // Shading: the GI tri-view (the bake workflow's three looks),
-        // ONE block — the old F1/F2 pair ("Unlit"/"Lit") duplicated
-        // these (same ViewMode targets; the tri-view adds the ambient
-        // split below). Unlit (albedo) = pure albedo; Fully Lit
-        // renders the baked GI sources (world field + convex volumes
-        // + cubemaps); Realtime Lit = the analytic look (direct sun +
-        // sky IBL, no bake). The latter two both ride the Lit frame;
-        // the difference is the ambient source (SetAmbientMode All vs
-        // SkyIbl, driven every frame with the debug views).
         if (ImGui::MenuItem("Unlit editing", "F2", ActiveViewMode() == ViewMode::Unlit))
             ModalViewUnlit();
         if (ImGui::MenuItem(
                 "Terrain MatCap", "Shift+F2", m_viewports[0].viewMode == ViewMode::MatCap))
             ModalViewMatCap();
-        if (ImGui::BeginMenu("Viewport performance")) {
-            DrawPreviewSettings();
-            ImGui::EndMenu();
-        }
         if (ImGui::MenuItem(
                 "Fully Lit (with GI)", "F1", ActiveViewMode() == ViewMode::Lit && m_litView == 0))
             ModalViewLit();
@@ -2846,21 +2885,39 @@ void EditorApp::DrawMenuBar() {
             m_litView = 1;
         }
         ImGui::Separator();
-        if (ImGui::MenuItem("Meshlets", "F3", ActiveViewMode() == ViewMode::Meshlets))
-            ModalViewMeshlets();
-        if (ImGui::MenuItem(
-                "Shadow cascade coverage", "F4", ActiveViewMode() == ViewMode::Cascades))
-            ActiveViewMode() = ViewMode::Cascades;
-        if (ImGui::MenuItem("LODs", "F5", ActiveViewMode() == ViewMode::Lods))
-            ModalViewLods();
-        if (ImGui::MenuItem("Vertex colors", "F6", ActiveViewMode() == ViewMode::VertexColors))
-            ActiveViewMode() = ViewMode::VertexColors;
-        if (ImGui::MenuItem("Parallax (POM)", "F11", ActiveViewMode() == ViewMode::Pom))
-            ActiveViewMode() = ViewMode::Pom;
-        if (ImGui::MenuItem(
-                "Baked irradiance", "F8", ActiveViewMode() == ViewMode::Baked, m_world != nullptr))
-            ModalViewBaked();
+        if (ImGui::BeginMenu("Diagnostic views")) {
+            if (ImGui::MenuItem("Meshlets", "F3", ActiveViewMode() == ViewMode::Meshlets))
+                ModalViewMeshlets();
+            if (ImGui::MenuItem(
+                    "Shadow cascade coverage", "F4", ActiveViewMode() == ViewMode::Cascades))
+                ActiveViewMode() = ViewMode::Cascades;
+            if (ImGui::MenuItem("LODs", "F5", ActiveViewMode() == ViewMode::Lods))
+                ModalViewLods();
+            if (ImGui::MenuItem("Vertex colors", "F6", ActiveViewMode() == ViewMode::VertexColors))
+                ActiveViewMode() = ViewMode::VertexColors;
+            if (ImGui::MenuItem("Parallax (POM)", "F11", ActiveViewMode() == ViewMode::Pom))
+                ActiveViewMode() = ViewMode::Pom;
+            if (ImGui::MenuItem("Baked irradiance",
+                                "F8",
+                                ActiveViewMode() == ViewMode::Baked,
+                                m_world != nullptr))
+                ModalViewBaked();
 
+            if (ActiveViewMode() == ViewMode::Meshlets) {
+                const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
+                ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("UV0", "F9", ActiveViewMode() == ViewMode::Uv0))
+                ActiveViewMode() = ViewMode::Uv0;
+            if (ImGui::MenuItem("UV1 (lightmap)", "F10", ActiveViewMode() == ViewMode::Uv1))
+                ActiveViewMode() = ViewMode::Uv1;
+            ImGui::Separator();
+            if (ImGui::MenuItem(("UV inset: " + std::string(SecondViewName(m_secondView))).c_str(),
+                                "Shift+F5 (LIGHTING)"))
+                ModalUvInsetCycle();
+            ImGui::EndMenu();
+        }
         // The retained engine visualizers inspect the actual deferred-
         // shadow tile lists (which also consume Forward+ lights). Their
         // GPU reads are available only in DS_DEBUG_VIZ builds, and only
@@ -2922,9 +2979,67 @@ void EditorApp::DrawMenuBar() {
             ImGui::EndMenu();
         }
 #endif
-        if (ActiveViewMode() == ViewMode::Meshlets) {
-            const char* meshletModes[] = {"Random per meshlet", "Cone-cutoff heat"};
-            ImGui::Combo("Meshlet color mode", &m_debugMeshletMode, meshletModes, 2);
+        if (ImGui::BeginMenu("Overlays")) {
+            ImGui::MenuItem("Selection wire overlay", nullptr, &m_wireOverlay);
+            if (ImGui::MenuItem("Light gizmos", "L", m_showLightGizmos))
+                m_showLightGizmos = !m_showLightGizmos;
+            if (ImGui::MenuItem("GI volume boxes", nullptr, m_showGiVolumeGizmos))
+                m_showGiVolumeGizmos = !m_showGiVolumeGizmos;
+            if (ImGui::MenuItem("Audio room boxes", nullptr, m_showAudioRoomGizmos))
+                m_showAudioRoomGizmos = !m_showAudioRoomGizmos;
+            if (ImGui::MenuItem("Cubemap capture markers", nullptr, m_showCubemapGizmos))
+                m_showCubemapGizmos = !m_showCubemapGizmos;
+            // GI VISUALIZATION CLUSTER — ONE entry: the probe-viz window
+            // owns every probe/density toggle (overlay on/off, octahedra
+            // markers, rings, labels, density previews, sizes, distances).
+            // The individual items used to live here too — that was the
+            // duplicated-entries state; the window is the single control
+            // surface for this cluster now.
+            if (ImGui::MenuItem("GI probe viz...", nullptr, m_showGiVizWindow))
+                m_showGiVizWindow = !m_showGiVizWindow;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Legend + controls: the probe overlay,\n"
+                                  "octahedra markers, labels, density previews,\n"
+                                  "and probe counts in the level and current view.");
+            // (The WYSIWYG live view needs NO toggle anymore: it IS the Lit
+            // view mode (F1) — the active viewport in Lit renders through the
+            // engine's full pipeline. Every other mode (F2 Unlit, F3..) is
+            // the editor's own approximation pass, exactly as before.)
+            if (ImGui::MenuItem("Camera frustums", nullptr, m_showCameraGizmos))
+                m_showCameraGizmos = !m_showCameraGizmos;
+            ImGui::Separator();
+            {
+                // Convex GI volume preview (LIGHTING 'J'): off/wire/
+                // solid/probes/lattice (the probe mode draws the dense
+                // bake lattice — coverage: green = baked nonzero, red =
+                // zero/invalid; the lattice mode draws the AUTHORED
+                // defs' would-be grids as instanced 3D spheres —
+                // location/density BEFORE any bake).
+                const char* cvNames[5] = {
+                    "Off", "Wireframe", "Solid", "Probes", "Lattice (pre-bake)"};
+                if (ImGui::BeginCombo("GI volumes (J)", cvNames[m_giVolumePreviewMode])) {
+                    for (int i = 0; i < 5; ++i)
+                        if (ImGui::Selectable(cvNames[i], m_giVolumePreviewMode == i))
+                            m_giVolumePreviewMode = i;
+                    ImGui::EndCombo();
+                }
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Viewport performance")) {
+            DrawPreviewSettings();
+            ImGui::Separator();
+            // Frame-time histogram (View menu only; F12 stays unbound — a
+            // debugger breakpoint hotkey): the shared profiler state + a
+            // separate full-width bottom strip drawn at the end of DrawUI.
+            // Zero cost while disabled.
+            if (ImGui::MenuItem(
+                    "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
+                ModalFrameHistogramToggle();
+            ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
+                                  " frames): a full-width horizontal bucket graph pinned to the"
+                                  " bottom of the viewport, with avg/p50/p95/p99/max.");
+            ImGui::EndMenu();
         }
         ImGui::Separator();
         if (ImGui::MenuItem(
@@ -2933,175 +3048,28 @@ void EditorApp::DrawMenuBar() {
         ImGui::SetItemTooltip("Temporarily show only selected nodes and "
                               "their descendants. Ctrl+1 again (or with no selection) "
                               "restores authored visibility; not saved to the scene.");
-        if (ImGui::MenuItem("Wireframe (hidden-line)", "Z (Layout)", m_wireframeAll))
+        if (ImGui::MenuItem("Wireframe (hidden-line)", "Z", m_wireframeAll))
             ModalWireframeToggle();
         ImGui::SetItemTooltip("Line polygon mode over the Fill depth"
                               "prepass — lines never draw over the objects in front.");
-        ImGui::Separator();
-        // Frame-time histogram (View menu only; F12 stays unbound — a
-        // debugger breakpoint hotkey): the shared profiler state + a
-        // separate full-width bottom strip drawn at the end of DrawUI.
-        // Zero cost while disabled.
-        if (ImGui::MenuItem(
-                "Frame-time histogram", nullptr, tour::profiler::FrameHistogramEnabled()))
-            ModalFrameHistogramToggle();
-        ImGui::SetItemTooltip("Live frame-time distribution (last 1024"
-                              " frames): a full-width horizontal bucket graph pinned to the"
-                              " bottom of the viewport, with avg/p50/p95/p99/max.");
+        ImGui::MenuItem("Ground grid", nullptr, &m_showGrid);
+        if (ImGui::MenuItem("Frame selection", "F"))
+            FrameSelection();
+        if (ImGui::MenuItem("Frame all", "Shift+F"))
+            FrameAll();
         ImGui::Separator();
         if (ImGui::MenuItem("Single viewport", "V", m_vpLayout == 0) && m_vpLayout != 0)
             SetViewportLayout(0);
         if (ImGui::MenuItem(
-                "Dual view  /  Look through light", nullptr, m_vpLayout == 2, m_world != nullptr))
+                "Dual view / Look through light", nullptr, m_vpLayout == 2, m_world != nullptr))
             SetViewportLayout(m_vpLayout == 2 ? 0 : 2);
-        if (ImGui::MenuItem("Quad viewports (4 panels)", "V", m_vpLayout == 1) && m_vpLayout != 1)
+        if (ImGui::MenuItem("Quad viewports", "V", m_vpLayout == 1) && m_vpLayout != 1)
             SetViewportLayout(1);
         ImGui::MenuItem("Limit helpers to main camera", nullptr, &m_helpersMainOnly);
         ImGui::SetItemTooltip("Clip orthographic meshes and picks to the main camera frustum. "
                               "Disable to place objects beyond the current shot.");
-        if (ImGui::BeginMenu("Panels")) {
-            DrawPanelMenu();
-            ImGui::EndMenu();
-        }
-        if (ImGui::MenuItem("Reset dock layout"))
-            ResetWorkspace();
-        ImGui::Separator();
-        ImGui::MenuItem("Ground grid", nullptr, &m_showGrid);
-        {
-            float cell = m_gridSize;
-            if (ImGui::DragFloat("Grid cell (m)", &cell, 0.05f, 0.05f, 50.0f))
-                m_gridSize = std::max(cell, 0.05f);
-            ImGui::SetItemTooltip("Also the Shift-drag translate snap step.");
-            int ext = int(m_gridExtent);
-            if (ImGui::DragInt("Grid half-extent (cells)", &ext, 1, 2, 512))
-                m_gridExtent = uint32_t(std::clamp(ext, 2, 512));
-        }
-        ImGui::Separator();
-        {
-            float gs = m_gizmoScale;
-            if (ImGui::SliderFloat("Gizmo size", &gs, 0.02f, 0.3f, "%.3f"))
-                m_gizmoScale = std::clamp(gs, 0.02f, 0.3f);
-            ImGui::SetItemTooltip("Screen-size factor of the camera distance (default 0.07, "
-                                  "half the original 0.14).");
-            ImGui::DragFloat("Rotate snap (deg)", &m_snapRotateDeg, 1.0f, 1.0f, 90.0f);
-            ImGui::DragFloat("Scale snap", &m_snapScaleStep, 0.01f, 0.01f, 1.0f);
-            ImGui::TextDisabled("Shift while dragging = snap "
-                                "(translate: grid cell)");
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("UV0", "F9", ActiveViewMode() == ViewMode::Uv0))
-            ActiveViewMode() = ViewMode::Uv0;
-        if (ImGui::MenuItem("UV1 (lightmap)", "F10", ActiveViewMode() == ViewMode::Uv1))
-            ActiveViewMode() = ViewMode::Uv1;
-        ImGui::Separator();
-        if (ImGui::MenuItem(("UV inset: " + std::string(SecondViewName(m_secondView))).c_str(),
-                            "Shift+F5 (LIGHTING)"))
-            ModalUvInsetCycle();
-        ImGui::Separator();
-        if (ImGui::MenuItem(
-                "Translate gizmo", "W (Layout/Lighting)", m_gizmoMode == GizmoMode::Translate))
-            ChooseTransform(GizmoMode::Translate);
-        if (ImGui::MenuItem(
-                "Rotate gizmo", "E (Layout/Lighting)", m_gizmoMode == GizmoMode::Rotate))
-            ChooseTransform(GizmoMode::Rotate);
-        if (ImGui::MenuItem("Scale gizmo", "R (Layout/Lighting)", m_gizmoMode == GizmoMode::Scale))
-            ChooseTransform(GizmoMode::Scale);
-        ImGui::Separator();
-        if (ImGui::MenuItem("Transpose action line", nullptr, m_tool == Tool::Transpose))
-            RunCommandPaletteAction(PaletteAction::Transpose);
-        if ((m_tool == Tool::Transpose) && ImGui::MenuItem("Reset Transpose line") &&
-            !m_transposeDrag)
-            m_transposeOwner = UINT32_MAX;
-        ImGui::Separator();
-        if (ImGui::MenuItem("Selection radial...", "Q"))
-            m_showSelRadial = true;
-        if (ImGui::MenuItem("Select: Mesh", "Q > 1", m_selMode == SelMode::Mesh)) {
-            ActivateTool(Tool::Select);
-            m_selMode = SelMode::Mesh;
-            ClearSubSelection();
-        }
-        if (ImGui::MenuItem("Select: Face", "Q > 2", m_selMode == SelMode::Face)) {
-            ActivateTool(Tool::Select);
-            m_selMode = SelMode::Face;
-            ClearSubSelection();
-        }
-        if (ImGui::MenuItem("Select: Vertex", "Q > 3", m_selMode == SelMode::Vertex)) {
-            ActivateTool(Tool::Select);
-            m_selMode = SelMode::Vertex;
-            ClearSubSelection();
-        }
-        ImGui::TextDisabled("mode: %s (highlight only)", SelModeName(m_selMode));
-        ImGui::Separator();
-        if (ImGui::MenuItem("Frame selection", "F (Layout/Lighting)"))
-            FrameSelection();
-        if (ImGui::MenuItem("Frame all", "Shift+F (Layout/Lighting)"))
-            FrameAll();
-        // The old floating UV editor is retired; UV0/UV1 use the
-        // current viewport modes and the integrated inset.
-        ImGui::Separator();
-        if (ImGui::MenuItem("Placement graph", nullptr, m_placement.showGraph))
-            m_placement.showGraph = !m_placement.showGraph;
-        if (ImGui::MenuItem("State machine graph..."))
-            SetWorkspace(Workspace::Graph);
-        ImGui::MenuItem("Component Spreadsheet...", nullptr, &m_showComponentTable);
-        if (ImGui::MenuItem("Prefab World...", nullptr, m_showPrefabWindow)) {
-            if (m_showPrefabWindow && m_prefab.dirty)
-                m_prefab.error = "Save or Revert unsaved prefab edits before closing.";
-            else
-                m_showPrefabWindow = !m_showPrefabWindow;
-        }
-        if (ImGui::MenuItem("Reference editor...", nullptr, m_showReferencesPanel))
-            m_showReferencesPanel = !m_showReferencesPanel;
-        if (ImGui::MenuItem("Path editor...", nullptr, m_showPathsPanel))
-            m_showPathsPanel = !m_showPathsPanel;
-        ImGui::Separator();
-        ImGui::MenuItem("Selection wire overlay", nullptr, &m_wireOverlay);
-        if (ImGui::MenuItem("Light gizmos", "L", m_showLightGizmos))
-            m_showLightGizmos = !m_showLightGizmos;
-        if (ImGui::MenuItem("GI volume boxes", nullptr, m_showGiVolumeGizmos))
-            m_showGiVolumeGizmos = !m_showGiVolumeGizmos;
-        if (ImGui::MenuItem("Audio room boxes", nullptr, m_showAudioRoomGizmos))
-            m_showAudioRoomGizmos = !m_showAudioRoomGizmos;
-        if (ImGui::MenuItem("Cubemap capture markers", nullptr, m_showCubemapGizmos))
-            m_showCubemapGizmos = !m_showCubemapGizmos;
-        // GI VISUALIZATION CLUSTER — ONE entry: the probe-viz window
-        // owns every probe/density toggle (overlay on/off, octahedra
-        // markers, rings, labels, density previews, sizes, distances).
-        // The individual items used to live here too — that was the
-        // duplicated-entries state; the window is the single control
-        // surface for this cluster now.
-        if (ImGui::MenuItem("GI probe viz...", nullptr, m_showGiVizWindow))
-            m_showGiVizWindow = !m_showGiVizWindow;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Legend + controls: the probe overlay,\n"
-                              "octahedra markers, labels, density previews,\n"
-                              "and probe counts in the level and current view.");
-        // (The WYSIWYG live view needs NO toggle anymore: it IS the Lit
-        // view mode (F1) — the active viewport in Lit renders through the
-        // engine's full pipeline. Every other mode (F2 Unlit, F3..) is
-        // the editor's own approximation pass, exactly as before.)
-        if (ImGui::MenuItem("Camera frustums", nullptr, m_showCameraGizmos))
-            m_showCameraGizmos = !m_showCameraGizmos;
-        ImGui::Separator();
-        {
-            // Convex GI volume preview (LIGHTING 'J'): off/wire/
-            // solid/probes/lattice (the probe mode draws the dense
-            // bake lattice — coverage: green = baked nonzero, red =
-            // zero/invalid; the lattice mode draws the AUTHORED
-            // defs' would-be grids as instanced 3D spheres —
-            // location/density BEFORE any bake).
-            const char* cvNames[5] = {"Off", "Wireframe", "Solid", "Probes", "Lattice (pre-bake)"};
-            if (ImGui::BeginCombo("GI volumes (J)", cvNames[m_giVolumePreviewMode])) {
-                for (int i = 0; i < 5; ++i)
-                    if (ImGui::Selectable(cvNames[i], m_giVolumePreviewMode == i))
-                        m_giVolumePreviewMode = i;
-                ImGui::EndCombo();
-            }
-        }
         if (ImGui::MenuItem("Workspace panels", "I", m_uiMode))
             ModalUiToggle();
-        if (ImGui::MenuItem("Cook & bake window", nullptr, m_showCookWindow))
-            m_showCookWindow = !m_showCookWindow;
         ImGui::EndMenu();
     }
 

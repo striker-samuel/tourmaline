@@ -59,6 +59,63 @@
 
 namespace editor {
 namespace {
+enum class AssetGlyph { Parent, Create, Refresh, History, More, Collapse };
+
+bool AssetIconButton(const char* id, AssetGlyph glyph, float size, const char* tip) {
+    const bool clicked = ImGui::Button(id, {size, size});
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", tip);
+    if (!ImGui::IsItemVisible())
+        return clicked;
+    // Keep the glyphs independent of the desktop font and use the button's
+    // current alpha, including the disabled state at the project root.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const auto a = ImGui::GetItemRectMin();
+    const ImVec2 center{a.x + size * .5f, a.y + size * .5f};
+    const auto c = ImGui::GetColorU32(ImGuiCol_Text);
+    const float stroke = std::max(1.5f, size * .068f);
+    const float r = size * .24f;
+    const auto p = [&](float x, float y) { return ImVec2{center.x + x * r, center.y + y * r}; };
+    switch (glyph) {
+    case AssetGlyph::Parent:
+        dl->AddLine(p(0, 1), p(0, -1), c, stroke);
+        dl->AddLine(p(-.86f, -.1f), p(0, -1), c, stroke);
+        dl->AddLine(p(.86f, -.1f), p(0, -1), c, stroke);
+        break;
+    case AssetGlyph::Create:
+        dl->AddLine(p(-1, 0), p(1, 0), c, stroke);
+        dl->AddLine(p(0, -1), p(0, 1), c, stroke);
+        break;
+    case AssetGlyph::History:
+        dl->AddCircle(center, r, c, 20, stroke);
+        dl->AddLine(p(0, -.62f), center, c, stroke);
+        dl->AddLine(center, p(.5f, .29f), c, stroke);
+        break;
+    case AssetGlyph::More:
+        for (int i = -1; i <= 1; ++i)
+            dl->AddCircleFilled(p(float(i), 0), r * .24f, c, 8);
+        break;
+    case AssetGlyph::Collapse:
+        dl->AddLine(p(-.8f, -.8f), p(.8f, .8f), c, stroke);
+        dl->AddLine(p(-.8f, .8f), p(.8f, -.8f), c, stroke);
+        break;
+    case AssetGlyph::Refresh:
+        constexpr float pi = 3.14159265f;
+        for (int half = 0; half < 2; ++half) {
+            const float start = half * pi + .25f, finish = start + pi - .50f;
+            dl->PathArcTo(center, r, start, finish, 12);
+            dl->PathStroke(c, 0, stroke);
+            const float x = std::cos(finish), y = std::sin(finish);
+            dl->AddTriangleFilled(p(x, y),
+                                  p(x * 1.35f + .55f * y, y * 1.35f - .55f * x),
+                                  p(x * .65f + .55f * y, y * .65f - .55f * x),
+                                  c);
+        }
+        break;
+    }
+    return clicked;
+}
+
 // Resolve visible rows by identity only while the popup is open. An old
 // notification follows a renamed asset and never replays an old document.
 std::string DrawAssetChanges(const AssetUpdates& updates, smvk::cache::AssetDatabase& db) {
@@ -187,147 +244,50 @@ void EditorApp::DrawAssetsPanel() {
         m_pendingDropFiles.clear();
     }
 
-    // A compact header reserves the rest of the dock for the scrolling tiles.
-    const auto headerRoom = ImGui::GetContentRegionAvail();
-    const bool compact = headerRoom.x < 530 || headerRoom.y < 330;
-    auto SameLineIfFits = [](const char* nextLabel) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float width =
-            ImGui::CalcTextSize(nextLabel, nullptr, true).x + style.FramePadding.x * 2.0f;
-        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
-            ImGui::SameLine();
+    // Reserve fixed actions before sizing the path. Long folder names and
+    // a selected asset must not push the grid down on a narrow dock.
+    const auto& style = ImGui::GetStyle();
+    const float room = ImGui::GetContentRegionAvail().x;
+    const float gap = style.ItemSpacing.x;
+    const bool database = m_assetDb.IsOpen();
+    const int icons = database ? 5 : 3;
+    const float side = std::clamp((room - icons * gap) / (icons + 2), 1.f, ImGui::GetFrameHeight());
+    const auto buttonWidth = [&](const char* text) {
+        return ImGui::CalcTextSize(text).x + style.FramePadding.x * 2;
     };
-    // Wrap a group of neighboring widgets as one unit (breadcrumb arrow
-    // and the button after it must stay together).
-    auto SameLineIfWidthFits = [](float width) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
-            ImGui::SameLine();
-    };
-    // Truncate status text so paths/UUIDs cannot escape the dock's width.
-    auto FitLabel = [](const std::string& text, float maxWidth) {
-        if (ImGui::CalcTextSize(text.c_str()).x <= maxWidth)
-            return text;
-        std::string shown = text;
-        while (!shown.empty() && ImGui::CalcTextSize(("..." + shown).c_str()).x > maxWidth)
-            shown.erase(shown.begin());
-        return "..." + shown;
-    };
-
-    // ---- header row 1: navigation breadcrumb (wrapping) ------------
-    ImGui::BeginDisabled(ProjectRelativePath(m_assetsDir).empty());
-    if (ImGui::SmallButton("^ Up")) {
-        const std::string rel = ProjectRelativePath(m_assetsDir);
-        const size_t slash = rel.find_last_of('/');
+    const float labels = buttonWidth("Actions") + (database ? buttonWidth("Changes") : 0.f);
+    const float fixed = (database ? 3 : 2) * side + icons * gap;
+    const bool named = room >= fixed + labels + side * 4;
+    const float pathWidth =
+        std::max(1.f, room - fixed - (named ? labels : (database ? 2 : 1) * side));
+    const auto relative = ProjectRelativePath(m_assetsDir);
+    ImGui::BeginDisabled(relative.empty());
+    if (AssetIconButton("##asset_parent", AssetGlyph::Parent, side, "Go up one folder")) {
+        const size_t slash = relative.find_last_of('/');
         navigateAssetDirectory(
-            (slash == std::string::npos)
+            slash == std::string::npos
                 ? m_projectRoot
-                : (fs::path(m_projectRoot) / rel.substr(0, slash)).generic_string());
+                : (fs::path(m_projectRoot) / relative.substr(0, slash)).generic_string());
     }
     ImGui::EndDisabled();
-    if (compact) {
-        ImGui::SameLine();
-        const auto dir = fs::path(m_assetsDir);
-        const auto caption = dir.filename().string();
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##asset_path", caption.c_str())) {
-            auto current = fs::path(m_projectRoot);
-            if (ImGui::Selectable(m_projectName.c_str()))
-                navigateAssetDirectory(m_projectRoot);
-            const fs::path relative = ProjectRelativePath(m_assetsDir);
-            for (const auto& segment : relative) {
-                current /= segment;
-                ImGui::PushID(current.generic_string().c_str());
-                if (ImGui::Selectable(segment.string().c_str(), current == dir))
-                    navigateAssetDirectory(current.generic_string());
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("%s", m_assetsDir.c_str());
-    } else {
-        SameLineIfFits(m_projectName.c_str());
-        if (ImGui::SmallButton(m_projectName.c_str())) {
+    ImGui::SameLine();
+    const auto dir = fs::path(m_assetsDir);
+    const auto caption = dir.filename().string();
+    ImGui::SetNextItemWidth(pathWidth);
+    if (ImGui::BeginCombo("##asset_path", caption.c_str())) {
+        auto current = fs::path(m_projectRoot);
+        if (ImGui::Selectable(m_projectName.c_str(), current == dir))
             navigateAssetDirectory(m_projectRoot);
+        for (const auto& segment : fs::path(relative)) {
+            current /= segment;
+            ImGui::PushID(current.generic_string().c_str());
+            if (ImGui::Selectable(segment.string().c_str(), current == dir))
+                navigateAssetDirectory(current.generic_string());
+            ImGui::PopID();
         }
-        {
-            fs::path acc = fs::path(m_projectRoot);
-            std::string rel = ProjectRelativePath(m_assetsDir);
-            int depth = 0;
-            while (!rel.empty()) {
-                const size_t slash = rel.find('/');
-                const std::string comp = (slash == std::string::npos) ? rel : rel.substr(0, slash);
-                acc /= comp;
-                const std::string shown = comp.size() > 22 ? comp.substr(0, 19) + "..." : comp;
-                const ImGuiStyle& style = ImGui::GetStyle();
-                const float width = ImGui::CalcTextSize(">").x + style.ItemSpacing.x +
-                                    ImGui::CalcTextSize(shown.c_str()).x +
-                                    style.FramePadding.x * 2.0f;
-                SameLineIfWidthFits(width);
-                ImGui::TextDisabled(">");
-                ImGui::SameLine();
-                ImGui::PushID(depth++);
-                if (ImGui::SmallButton(shown.c_str())) {
-                    navigateAssetDirectory(acc.generic_string());
-                }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", acc.generic_string().c_str());
-                ImGui::PopID();
-                rel = (slash == std::string::npos) ? std::string() : rel.substr(slash + 1);
-            }
-        }
-
-        // ---- header row 2: collection filter and expanded views --------
-        // Internal cubemap / GI-cook artifacts are not browsable collections.
+        ImGui::EndCombo();
     }
-    if (m_assetSearchDirectory != m_assetsDir) {
-        m_assetSearchDirectory = m_assetsDir;
-        m_assetSearch.Clear();
-    }
-    const float available = ImGui::GetContentRegionAvail().x;
-    const bool inlineFilter = available > 285;
-    ImGui::SetNextItemWidth(inlineFilter ? -145.f : -1.f);
-    if (ImGui::InputTextWithHint("##asset_search",
-                                 "Search assets...",
-                                 m_assetSearch.InputBuf,
-                                 sizeof(m_assetSearch.InputBuf),
-                                 ImGuiInputTextFlags_EscapeClearsAll)) {
-        m_assetSearch.Build();
-        clearAssetSelection();
-    }
-    ImGui::SetItemTooltip("Filter this folder by name. Separate alternatives with commas or prefix "
-                          "exclusions with a minus.");
-    if (inlineFilter)
-        ImGui::SameLine();
-    const char* filters[7] = {"All items",
-                              "Meshes",
-                              "Materials",
-                              "Animation Clips",
-                              "GI bakes",
-                              "Lightmap cooks",
-                              "GI volumes"};
-    ImGui::SetNextItemWidth(std::min(180.0f, std::max(1.0f, ImGui::GetContentRegionAvail().x)));
-    if (ImGui::Combo("##assetsfilter", &m_assetsFilter, filters, 7)) {
-        m_assetSearch.Clear();
-        clearAssetSelection();
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Show files and folders, or browse assets by type.");
-    if (!m_assetsExpandGltf.empty()) {
-        const std::string stem = fs::path(m_assetsExpandGltf).stem().string();
-        const std::string btn = stem + " X##expand";
-        SameLineIfFits(btn.c_str());
-        if (ImGui::SmallButton(btn.c_str())) {
-            m_assetSearch.Clear();
-            m_assetsExpandGltf.clear();
-            clearAssetSelection();
-        }
-    }
-
-    // ---- header row 3: actions (responsive, not scrolling) ----------
-    ImGui::Separator();
+    ImGui::SetItemTooltip("%s", m_assetsDir.c_str());
     // The toolbar and grid context menu share the same creation
     // actions; new assets are placed in the browsed directory.
     const auto drawNewAssetMenu = [&]() {
@@ -418,46 +378,19 @@ void EditorApp::DrawAssetsPanel() {
                 CreateTextureAsset(picked, m_assetsDir);
         }
     };
-    if (!compact)
-        SameLineIfFits("New...");
-    if (ImGui::Button("New..."))
+    ImGui::SameLine();
+    if (AssetIconButton("##new_asset", AssetGlyph::Create, side, "Create an asset or folder"))
         ImGui::OpenPopup("##newcookasset");
     if (ImGui::BeginPopup("##newcookasset")) {
         drawNewAssetMenu();
         ImGui::EndPopup();
     }
-    if (m_assetDb.IsOpen()) {
-        SameLineIfWidthFits(ImGui::GetFrameHeight());
-        const float refreshSize = ImGui::GetFrameHeight();
-        const bool rescan = ImGui::Button("##rescan_assets", ImVec2(refreshSize, refreshSize));
-        // Two curved arrows drawn in the current UI font-independent style.
-        {
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImVec2 a = ImGui::GetItemRectMin();
-            const ImVec2 center(a.x + refreshSize * 0.5f, a.y + refreshSize * 0.5f);
-            const float radius = refreshSize * 0.22f;
-            const ImU32 c = ImGui::GetColorU32(ImGuiCol_Text);
-            constexpr float pi = 3.14159265f;
-            for (int half = 0; half < 2; ++half) {
-                const float start = half * pi + 0.25f;
-                const float finish = start + pi - 0.50f;
-                dl->PathArcTo(center, radius, start, finish, 12);
-                dl->PathStroke(c, 0, 1.5f);
-                const ImVec2 end(center.x + radius * std::cos(finish),
-                                 center.y + radius * std::sin(finish));
-                const ImVec2 tangent(-std::sin(finish), std::cos(finish));
-                const ImVec2 normal(std::cos(finish), std::sin(finish));
-                const float head = refreshSize * 0.13f;
-                dl->AddTriangleFilled(end,
-                                      ImVec2(end.x - tangent.x * head + normal.x * head * 0.65f,
-                                             end.y - tangent.y * head + normal.y * head * 0.65f),
-                                      ImVec2(end.x - tangent.x * head - normal.x * head * 0.65f,
-                                             end.y - tangent.y * head - normal.y * head * 0.65f),
-                                      c);
-            }
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Rescan project assets and refresh identity mappings");
+    if (database) {
+        ImGui::SameLine();
+        const bool rescan = AssetIconButton("##rescan_assets",
+                                            AssetGlyph::Refresh,
+                                            side,
+                                            "Rescan project assets and refresh identity mappings");
         if (rescan) {
             smvk::cache::RescanStats stats;
             std::string rerr;
@@ -468,11 +401,11 @@ void EditorApp::DrawAssetsPanel() {
             else
                 Log("Asset rescan failed: " + rerr);
         }
-        SameLineIfFits("Changes");
-        if (ImGui::Button("Changes"))
+        ImGui::SameLine();
+        if (named
+                ? ImGui::Button("Changes")
+                : AssetIconButton("##changes", AssetGlyph::History, side, "Recent project changes"))
             ImGui::OpenPopup("##asset_changes");
-        ImGui::SetItemTooltip(
-            "Show recent saves from the editor, background sessions and project watcher.");
         auto chosen = DrawAssetChanges(m_assetChanges, m_assetDb);
         if (!chosen.empty()) {
             std::error_code error;
@@ -493,20 +426,14 @@ void EditorApp::DrawAssetsPanel() {
             c = char(std::tolower((unsigned char)c));
         return smvk::assets::IsMeshSourceExtension(e) || e == ".tour";
     };
-    if (compact) {
-        SameLineIfFits("Actions");
-        if (ImGui::Button("Actions"))
-            ImGui::OpenPopup("##asset_actions");
-    }
-    const auto action = [compact](const char* title) {
-        return compact ? ImGui::MenuItem(title) : ImGui::SmallButton(title);
-    };
-    if (!compact || ImGui::BeginPopup("##asset_actions")) {
+    ImGui::SameLine();
+    if (named ? ImGui::Button("Actions")
+              : AssetIconButton("##actions", AssetGlyph::More, side, "Selection actions"))
+        ImGui::OpenPopup("##asset_actions");
+    if (ImGui::BeginPopup("##asset_actions")) {
         const bool selFile = !m_assetsSel.empty() && fs::is_regular_file(fs::path(m_assetsSel), ec);
-        if (!compact)
-            SameLineIfFits("Open");
         ImGui::BeginDisabled(!(selFile && isOpenable(m_assetsSel)));
-        if (action("Open##sel")) {
+        if (ImGui::MenuItem("Open##sel")) {
             if (!m_cookRunning)
                 OpenAnySceneFile(m_assetsSel);
             else
@@ -514,20 +441,16 @@ void EditorApp::DrawAssetsPanel() {
                     "finish.");
         }
         ImGui::EndDisabled();
-        if (!compact)
-            SameLineIfFits("Reimport");
         const std::string selectedExt = fs::path(m_assetsSel).extension().string();
         const bool canReimport =
             selFile && !m_cookRunning &&
             (smvk::assets::IsMeshSourceFile(fs::path(m_assetsSel)) || selectedExt == ".texture");
         ImGui::BeginDisabled(!canReimport);
-        if (action("Reimport##sel"))
+        if (ImGui::MenuItem("Reimport##sel"))
             ReimportAsset(m_assetsSel);
         ImGui::EndDisabled();
-        if (!compact)
-            SameLineIfFits("Reveal");
         ImGui::BeginDisabled(m_assetsSel.empty());
-        if (action("Reveal##sel"))
+        if (ImGui::MenuItem("Reveal##sel"))
             RevealInExplorer(m_assetsSel);
         ImGui::EndDisabled();
         // Add-to-scene (mesh/geometry selection): the click twin of the
@@ -550,10 +473,8 @@ void EditorApp::DrawAssetsPanel() {
             };
             const bool canAdd = selFile && m_world != nullptr && !m_cookRunning &&
                                 (isMeshAsset(m_assetsSel) || isGltfContainer(m_assetsSel));
-            if (!compact)
-                SameLineIfFits("Add to scene");
             ImGui::BeginDisabled(!canAdd);
-            if (action("Add to scene##sel")) {
+            if (ImGui::MenuItem("Add to scene##sel")) {
                 std::string target = m_assetsSel;
                 if (isGltfContainer(target) && !isMeshAsset(target)) {
                     // Resolve the container's first derived geometry.
@@ -585,44 +506,79 @@ void EditorApp::DrawAssetsPanel() {
         // Delete (selection action): plans + confirms through the modal
         // (refusals — open scene, derived assets, cache — log + no-op).
         // MULTI: the set deletes as one request when >1.
-        if (!compact)
-            SameLineIfFits("Delete");
         ImGui::BeginDisabled(m_assetsSel.empty());
         const std::string deleteLabel =
             m_assetsSelSet.size() > 1
                 ? "Delete (" + std::to_string(m_assetsSelSet.size()) + ")##sel"
                 : "Delete##sel";
-        if (action(deleteLabel.c_str())) {
+        if (ImGui::MenuItem(deleteLabel.c_str())) {
             if (m_assetsSelSet.size() > 1)
                 RequestAssetDelete(m_assetsSelSet.data(), m_assetsSelSet.size());
             else
                 RequestAssetDelete(&m_assetsSel, 1);
         }
         ImGui::EndDisabled();
-        // Selected file is informational and has its OWN line. Never
-        // put a potentially long filename/UUID beside the action buttons.
         if (!m_assetsSel.empty()) {
             std::string selGuid;
-            if (m_assetDb.IsOpen())
+            if (database)
                 m_assetDb.GuidForPath(m_assetsSel, selGuid);
-            const std::string selected = fs::path(m_assetsSel).filename().string();
-            const std::string label = FitLabel("Selected: " + selected,
-                                               compact ? 240.f : ImGui::GetContentRegionAvail().x);
-            ImGui::TextDisabled("%s", label.c_str());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", m_assetsSel.c_str());
+            const auto selected = fs::path(m_assetsSel).filename().string();
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 240.f);
+            ImGui::TextDisabled("%s", selected.c_str());
+            ImGui::PopTextWrapPos();
+            ImGui::SetItemTooltip("%s", m_assetsSel.c_str());
             if (!selGuid.empty()) {
-                if (!compact)
-                    SameLineIfFits("Copy UUID");
-                if (action("Copy UUID##sel"))
+                if (ImGui::MenuItem("Copy UUID##sel"))
                     ImGui::SetClipboardText(selGuid.c_str());
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", selGuid.c_str());
             }
         }
-        if (compact)
-            ImGui::EndPopup();
+        ImGui::EndPopup();
     }
+    // The second row stays in place in normal, collection and glTF views.
+    if (m_assetSearchDirectory != m_assetsDir) {
+        m_assetSearchDirectory = m_assetsDir;
+        m_assetSearch.Clear();
+    }
+    if (!m_assetsExpandGltf.empty()) {
+        const auto tip = "Close " + fs::path(m_assetsExpandGltf).filename().string();
+        if (AssetIconButton("##expand", AssetGlyph::Collapse, side, tip.c_str())) {
+            m_assetSearch.Clear();
+            m_assetsExpandGltf.clear();
+            clearAssetSelection();
+        }
+        ImGui::SameLine();
+    }
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float filterWidth = std::min(buttonWidth("Animation Clips") + ImGui::GetFrameHeight(),
+                                       std::max(1.f, (available - gap) * .43f));
+    ImGui::SetNextItemWidth(std::max(1.f, available - filterWidth - gap));
+    if (ImGui::InputTextWithHint("##asset_search",
+                                 "Search assets...",
+                                 m_assetSearch.InputBuf,
+                                 sizeof(m_assetSearch.InputBuf),
+                                 ImGuiInputTextFlags_EscapeClearsAll)) {
+        m_assetSearch.Build();
+        clearAssetSelection();
+    }
+    ImGui::SetItemTooltip("Filter this folder by name. Separate alternatives with commas or prefix "
+                          "exclusions with a minus.");
+    ImGui::SameLine();
+    const char* filters[] = {"All items",
+                             "Meshes",
+                             "Materials",
+                             "Animation Clips",
+                             "GI bakes",
+                             "Lightmap cooks",
+                             "GI volumes"};
+    ImGui::SetNextItemWidth(filterWidth);
+    if (ImGui::Combo("##assetsfilter", &m_assetsFilter, filters, IM_ARRAYSIZE(filters))) {
+        m_assetSearch.Clear();
+        clearAssetSelection();
+    }
+    ImGui::SetItemTooltip("Show files and folders, or browse assets by type.");
 
     // ---- scrollable grid --------------------------------------------
     // Defer tile-context deletes until after the grid child has ended:

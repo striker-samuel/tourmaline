@@ -630,6 +630,14 @@ void EditorApp::LoadPrefs() {
                 m_gizmoMode = GizmoMode(std::clamp(std::stoi(val), 0, 2));
             else if (section == "tools" && key == "mode")
                 m_mode = std::stoi(val) == 1 ? EditorMode::Lighting : EditorMode::Layout;
+            else if (section == "tools" && key == "gridCell") {
+                const float cell = std::stof(val);
+                if (std::isfinite(cell))
+                    m_gridSize = std::clamp(cell, .05f, 50.f);
+            } else if (section == "tools" && key == "gridExtent")
+                m_gridExtent = uint32_t(std::clamp(std::stoi(val), 2, 512));
+            else if (section == "tools" && key == "gridVisible")
+                m_showGrid = std::stoi(val) != 0;
             // [scratch] dir retired: no scratch disk anymore (the cache
             // is project-owned) — a stale entry is ignored.
             else if (section == "project" && key == "dir")
@@ -663,7 +671,8 @@ void EditorApp::SavePrefs() {
         return;
     out << "# Tourmaline Editor prefs (dock layout: editor.imgui.ini)\n";
     out << "[tools]\nsel=" << int(m_selMode) << "\ngizmo=" << int(m_gizmoMode)
-        << "\nmode=" << int(m_mode) << "\n";
+        << "\nmode=" << int(m_mode) << "\ngridCell=" << m_gridSize
+        << "\ngridExtent=" << m_gridExtent << "\ngridVisible=" << int(m_showGrid) << "\n";
 
     if (!m_projectRoot.empty())
         out << "[project]\ndir=" << m_projectRoot << "\n";

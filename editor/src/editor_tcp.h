@@ -121,7 +121,7 @@ enum class Verb {
     Children
 };
 enum class GizmoSetting { Current, Node, Bounds, Local, World, Move, Rotate, Scale };
-enum class PreviewSetting { Current, Quality, MatCap, Overlay };
+enum class PreviewSetting { Current, Quality, MatCap, Overlay, Grid };
 enum class Finish { Clay, Silver, Terracotta };
 enum class BrushSetting {
     Current,
@@ -620,6 +620,9 @@ struct PreviewInfo {
     bool detail, overlay;
     Finish finish;
     float angle, relief;
+    bool gridVisible{};
+    float gridCell{};
+    uint32_t gridExtent{};
 };
 struct PixelInfo {
     View view;

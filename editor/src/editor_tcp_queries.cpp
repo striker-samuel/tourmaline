@@ -434,6 +434,15 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
         case tcp::PreviewSetting::MatCap:
             m_matCap = {Finish(a.finish), p[0], p[1]};
             break;
+        case tcp::PreviewSetting::Grid:
+            if (a.mode != tcp::WorkMode::Active)
+                return {"active_required"};
+            if (m_gizmoDragging || m_transposeDrag)
+                return {"busy"};
+            m_showGrid = p[0] != 0;
+            m_gridSize = p[1];
+            m_gridExtent = uint32_t(p[2]);
+            break;
         case tcp::PreviewSetting::Overlay:
             m_ecotopes.showOverlay = p[0] != 0;
             break;
@@ -443,7 +452,10 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
                                        m_ecotopes.showOverlay,
                                        tcp::Finish(m_matCap.finish),
                                        m_matCap.angle,
-                                       m_matCap.relief};
+                                       m_matCap.relief,
+                                       m_showGrid,
+                                       m_gridSize,
+                                       m_gridExtent};
         return result;
     }
     if (a.verb == Verb::Brush && a.setting >= tcp::BrushSetting::Presets) {

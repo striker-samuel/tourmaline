@@ -70,6 +70,12 @@ assert "maxMaterialThumbs" in thumbs and "GetTextureVkImageView" in thumbs
 options = main.split('ImGui::Begin("Options"', 1)[1].split('ImGui::EndTabBar()', 1)[0]
 assert 'BeginTabItem("Rendering")' in options and 'DrawRenderSettingsPanel()' in options
 
+view_menu = main.split('ImGui::BeginMenu("View")', 1)[1].split('ImGui::BeginMenu("Options")', 1)[0]
+assert 'BeginMenu("Diagnostic views")' in view_menu and 'BeginMenu("Overlays")' in view_menu
+assert "m_gizmoMode" not in view_menu and "m_selMode" not in view_menu
+for size in ("m_gridSize", "m_gridExtent"):
+    assert size in options and size not in view_menu
+
 sections = (src / "ui" / "panels" / "inspector_panel.cpp").read_text(encoding="utf-8")
 assert "sections.DrawAll(node)" in sections
 for section in ("gi_volume", "physics", "trigger", "audio_room",

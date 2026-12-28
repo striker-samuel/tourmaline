@@ -798,6 +798,12 @@ Request control(Text rest, Text token, bool& authorized) {
             a.preview = PreviewSetting::MatCap;
             if (a.points[0] < -180 || a.points[0] > 180 || a.points[1] < .5f || a.points[1] > 4)
                 return {bad, {}};
+        } else if (args[2] == "grid" && coords(3, 3)) {
+            a.preview = PreviewSetting::Grid;
+            if ((a.points[0] != 0 && a.points[0] != 1) || a.points[1] < .05f ||
+                a.points[1] > 50.f || a.points[2] < 2 || a.points[2] > 512 ||
+                std::floor(a.points[2]) != a.points[2])
+                return {bad, {}};
         } else if (args[2] == "overlay" && coords(3, 1)) {
             a.preview = PreviewSetting::Overlay;
             if (a.points[0] != 0 && a.points[0] != 1)
@@ -1599,7 +1605,10 @@ std::string format(const Result& r) {
         return prefix + " scale=" + decimal(v->scale) + " detail=" + std::to_string(v->detail) +
                " overlay=" + std::to_string(v->overlay) +
                " finish=" + std::string(finishes[size_t(v->finish)]) +
-               " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) + "\n";
+               " angle=" + decimal(v->angle) + " relief=" + decimal(v->relief) +
+               " grid_visible=" + std::to_string(v->gridVisible) +
+               " grid_cell=" + decimal(v->gridCell) +
+               " grid_extent=" + std::to_string(v->gridExtent) + "\n";
     if (auto* gpu = std::get_if<GpuInfo>(&r.data))
         return prefix + " frame=" + std::to_string(gpu->frame) +
                " read_at=" + std::to_string(gpu->readAt) +
