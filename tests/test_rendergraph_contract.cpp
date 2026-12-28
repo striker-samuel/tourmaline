@@ -371,8 +371,13 @@ int main() {
           "contract.placement-ground-and-snow-contact-offsets");
     const smvk::cortao::CortaoComposePush ambient{};
     Check(sizeof(ambient) == 24 && offsetof(smvk::cortao::CortaoComposePush, intensity) == 12 &&
-              ambient.envSpecIndex == UINT32_MAX && !ambient.diffuseAmbientOn,
+              ambient.envSpecIndex == UINT32_MAX && !ambient.reserved,
           "contract.cortao-hdr-only-default");
+    const std::string ao = "test.frag.hlsl.spv";
+    Check(tour::AoComposeShaders::Path(ao, 0) == "test.frag.hlsl.hdr.spv" &&
+              tour::AoComposeShaders::Path(ao, 1) == "test.frag.hlsl.spec.spv" &&
+              tour::AoComposeShaders::Path(ao, 2) == ao,
+          "contract.ao-compose-output-signatures");
     Check(tour::kPlacementVsPushOffset + sizeof(tour::PlacementVsPush) <= kScratchEnd,
           "contract.placement-fits-scratch");
     // The filtered MOTION pass's prev-model tail owns the LAST scratch

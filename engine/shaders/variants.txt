@@ -42,3 +42,9 @@ default_pbr_debug.frag.hlsl|.f0|PBR_MODE=5
 gpu_scene_raster_work_drawbuild.cs.hlsl|.sentinel|GS_RASTER_DEBUG_EMPTY_COMMAND_SENTINEL=1
 # Opt-in brute-force per-triangle backface culling (docs/gpu_scene_triangle_backface_proposal.md).
 gpu_scene_meshlet.mesh.hlsl|.bf|GPU_SCENE_TRIANGLE_BACKFACE=1
+# AO output locations must match the active HDR, SSR and diffuse GI attachments.
+# The base module writes all three.
+ssao_compose.frag.hlsl|.hdr|AO_OUTPUTS=1
+ssao_compose.frag.hlsl|.spec|AO_OUTPUTS=2
+cortao_compose.frag.hlsl|.hdr|AO_OUTPUTS=1
+cortao_compose.frag.hlsl|.spec|AO_OUTPUTS=2

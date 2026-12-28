@@ -13,6 +13,7 @@
 
 #include <Engine/RHI/resource_manager.h>
 #include <Engine/Rendergraph/CORTAOParameters.h>
+#include <Engine/Rendergraph/ao_compose.h>
 #include <Engine/Rendergraph/cortao_occluder_lut.h>
 #include <Engine/Rendergraph/hdr.h>
 #include <Engine/Rendergraph/renderer.h>
@@ -120,10 +121,10 @@ struct CortaoComposePush {
     uint32_t hdrIndex = UINT32_MAX;
     float intensity = 1.0f;
     uint32_t envSpecIndex = UINT32_MAX;
-    uint32_t diffuseAmbientOn = 0;
+    uint32_t reserved = 0;
 };
 static_assert(sizeof(CortaoComposePush) == 24 && offsetof(CortaoComposePush, envSpecIndex) == 16 &&
-              offsetof(CortaoComposePush, diffuseAmbientOn) == 20);
+              offsetof(CortaoComposePush, reserved) == 20);
 
 struct Cortao {
     // Packed data buffer (R32_FLOAT, mipmapped).
@@ -155,8 +156,8 @@ struct Cortao {
 
     Holder<ShaderModuleHandle> prepassModule, mainModule, filterModule;
     ShaderProgram prepassProgram{}, mainProgram{}, filterProgram{};
-    Holder<ShaderModuleHandle> composeVsModule, composePsModule;
-    ShaderProgram composeProgram{};
+    Holder<ShaderModuleHandle> composeVsModule;
+    tour::AoComposeShaders compose;
 
     // Composed HDR (the compose output): full-res RGBA16F, ping-pong with the
     // scene HDR.
@@ -400,25 +401,16 @@ struct Cortao {
     }
 
     bool EnsureComposeShader(ResourceManager& ctx) {
-        if (composeProgram.shaderCount != 0)
+        if (compose.Ready())
             return true;
         try {
             if (composeVsModule.empty())
                 composeVsModule =
                     ctx.CreateShaderModule(tour::Read(kComposeVsPath), "cortaoComposeVert");
-            if (composePsModule.empty())
-                composePsModule =
-                    ctx.CreateShaderModule(tour::Read(kComposePsPath), "cortaoComposeFrag");
+            return compose.Ensure(ctx, kComposePsPath, composeVsModule);
         } catch (...) {
             return false;
         }
-        if (composeVsModule.empty() || composePsModule.empty())
-            return false;
-        Shader vs{.module = composeVsModule, .entryPoint = "mainVS", .stage = ShaderStage::Vertex};
-        Shader ps{
-            .module = composePsModule, .entryPoint = "mainPS", .stage = ShaderStage::Fragment};
-        composeProgram = {.shaders = {vs, ps}, .shaderCount = 2};
-        return true;
     }
 
     // Emits prepass + main + filter. The caller fills the CORTAO config and
@@ -584,8 +576,8 @@ struct Cortao {
                         uint32_t envSpecIndex = UINT32_MAX,
                         LogicalImageViewHandle specOut = {},
                         LogicalImageViewHandle diffuseOut = {}) {
-        if (composeProgram.shaderCount == 0 || !postHdr.Valid() || hdrView.empty() ||
-            hdrBindless == UINT32_MAX || aoTermView.empty() || aoTermBindless == UINT32_MAX ||
+        if (!compose.Ready() || !postHdr.Valid() || hdrView.empty() || hdrBindless == UINT32_MAX ||
+            aoTermView.empty() || aoTermBindless == UINT32_MAX ||
             occlusionFilteredIndex == UINT32_MAX ||
             (!specOut.empty() && (envSpecView.empty() || envSpecIndex == UINT32_MAX)) ||
             (!diffuseOut.empty() && specOut.empty()))
@@ -617,9 +609,8 @@ struct Cortao {
         push.hdrIndex = hdrBindless;
         push.intensity = intensity;
         push.envSpecIndex = specOut.empty() ? UINT32_MAX : envSpecIndex;
-        push.diffuseAmbientOn = diffuseOut.empty() ? 0u : 1u;
         auto& f = rg.PassFrameData<ComposeFrame>(pass);
-        f.program = &composeProgram;
+        f.program = const_cast<ShaderProgram*>(compose.Select(outputs.size()));
         f.push = push;
         pass.SetRecordFn(&RecordCompose);
         return true;
@@ -636,7 +627,7 @@ struct Cortao {
         return packedIndex != UINT32_MAX && occluderLutIndex != UINT32_MAX &&
                occlusionRawIndex != UINT32_MAX && occlusionFilteredIndex != UINT32_MAX &&
                prepassProgram.shaderCount != 0 && mainProgram.shaderCount != 0 &&
-               filterProgram.shaderCount != 0 && composeProgram.shaderCount != 0 && postHdr.Valid();
+               filterProgram.shaderCount != 0 && compose.Ready() && postHdr.Valid();
     }
 };
 
