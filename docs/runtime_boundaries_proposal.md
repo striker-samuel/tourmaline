@@ -4,7 +4,7 @@ Should the engine build independently of source import and concrete app services
 
 **The user owns the application and game.** A standalone project chooses its own main, loop, state, scene interpretation, scheduling, simulation and replay format. It can use individual Tourmaline systems without adopting an apphost, an ECS, GameBehaviour, a plugin loader or any Play entry point. The service boundaries below are internal to Tourmaline. They impose no interfaces on game objects.
 
-This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. They have not been run as part of this proposal.
+This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourmaline/tree/4ffe6677142a96bc53d16ed8fef0a546bb71c841) as its baseline. Each numbered section describes a separate implementation PR. The checkboxes are acceptance criteria for those changes. Checked items below record subsequent implementation and validation.
 
 ## 1. Resolve geometry settings once
 
@@ -12,9 +12,23 @@ This proposal uses [master at 4ffe6677](https://github.com/striker-samuel/tourma
 
 Pass resolved settings to one streamer setup helper. Proposed precedence is explicit CLI, valid environment setting, then automatic sizing. Preserve the CLI's separate supported range. Include the effective value and source in startup diagnostics.
 
-- [ ] In runconfig_tests and pak_host_tests, cover unset, 0, 1, 4096, 4097, 8192, malformed values and conflicting CLI/environment input.
-- [ ] For both loading paths, verify effective vertex limits match the logged setting. Retain the existing 6144 MB CLI case and coarse-only behavior.
-- [ ] Check that neither loader reparses the environment. Avoid changing unrelated rendering defaults.
+- [x] In runconfig_tests and pak_host_tests, cover unset, 0, 1, 4096, 4097, 8192, malformed values and conflicting CLI/environment input.
+- [x] For both loading paths, verify effective vertex limits match the logged setting. Retain the existing 6144 MB CLI case and coarse-only behavior.
+- [x] Check that neither loader reparses the environment. Avoid changing unrelated rendering defaults.
+
+The CLI sizes the aggregate position, shading and index arenas. It takes
+precedence over the separate environment stress limit. Both loaders now
+use `ConfigurePageStreamer`, which logs the source, requested MiB,
+actual vertex limit and capacity. CLI and automatic sizing reserve 15%
+for queued uploads. A valid environment limit uses 16 bytes per vertex
+and cannot exceed actual capacity. Promotions use the same validated
+snapshot. The coarse switch retains its original presence-based behavior.
+
+Windows Release passed 268 run configuration checks and 311 host checks.
+An isolated three-page package with an invalid 8192 MiB environment
+setting logged 28,521,267 vertices out of 33,554,432 through both loader
+paths. Those first runs failed later in GPU rendering after two skinned
+pages streamed in. The limits were verified independently of drawing.
 
 ## 2. Remove the renderer's importer include
 

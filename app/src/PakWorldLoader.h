@@ -11,9 +11,11 @@
 // backend into the content VFS.
 #include "PakPreload.h"
 
+#include <Engine/App/geometry_budget.h>
 #include <Engine/Memory/memory.h> // ::tour::LinearPtr
 
 #include <cstddef>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,24 @@ namespace app {
 
 class ProjectRuntime; // the content session (ProjectRuntime.h)
 
+// Both single and multi-package loaders use these exact values for
+// diagnostics and admission. The streamer's own arena clamp remains active.
+template <class Streamer>
+void ConfigurePageStreamer(Streamer& streamer,
+                           const tour::GeometryBudget& budget,
+                           uint64_t capacity,
+                           uint32_t entryMeshes,
+                           uint32_t meshLimit,
+                           std::ostream& log) {
+    const auto vertices = budget.PageVertices(capacity);
+    const auto meshes = budget.coarseOnly ? entryMeshes : meshLimit;
+    streamer.SetMaxLoadedMeshes(meshes);
+    streamer.SetMaxLoadedVertices(vertices);
+    log << "[Geometry] source=" << budget.SourceName() << " requestedMiB=" << budget.mib
+        << " pageVertices=" << vertices << " capacity=" << capacity << " meshes=" << meshes
+        << " coarseOnly=" << (budget.coarseOnly ? 1 : 0) << '\n';
+}
+
 // Loads scene `sceneIndex` (0 = default) from the preloaded pak into a
 // fresh tour::World (uploads issued to ctx; everything renders by
 // handles). Null on any failure (logged). The pak's backend mounts
@@ -41,12 +61,13 @@ class ProjectRuntime; // the content session (ProjectRuntime.h)
 // world-source callback a vfs; hosts mount their paks into it),
 // the CONTENT reads ride the session.
 tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
-                                               int sceneIndex,
-                                               smvk::ResourceManager& ctx,
-                                               smvk::OverlayVfs& contentVfs,
-                                               tour::TextureStreamer* sceneStreamer,
-                                               app::ProjectRuntime& session,
-                                               size_t nodeBudget);
+                                          int sceneIndex,
+                                          smvk::ResourceManager& ctx,
+                                          smvk::OverlayVfs& contentVfs,
+                                          tour::TextureStreamer* sceneStreamer,
+                                          app::ProjectRuntime& session,
+                                          size_t nodeBudget,
+                                          const tour::GeometryBudget& geometry);
 
 // The --project + multi-pak launch (the session flows): EVERY listed
 // pak preloaded + mounted (manifest order) BEFORE the cluster load —
@@ -60,13 +81,14 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
 // `entryPakIndex` indexes into it; `session` is the launch's content
 // session (REQUIRED — every content read on this path rides it).
 tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
-                                                   size_t entryPakIndex,
-                                                   const std::string& entrySceneName,
-                                                   smvk::ResourceManager& ctx,
-                                                   smvk::OverlayVfs& contentVfs,
-                                                   tour::TextureStreamer* sceneStreamer,
-                                                   app::ProjectRuntime* session,
-                                                   size_t nodeBudget);
+                                              size_t entryPakIndex,
+                                              const std::string& entrySceneName,
+                                              smvk::ResourceManager& ctx,
+                                              smvk::OverlayVfs& contentVfs,
+                                              tour::TextureStreamer* sceneStreamer,
+                                              app::ProjectRuntime* session,
+                                              size_t nodeBudget,
+                                              const tour::GeometryBudget& geometry);
 
 // STATIC-FLAG APPLICATION (the loader's decision seam — public for
 // PakHostTests, which drives it on hand-built value worlds). Cooked

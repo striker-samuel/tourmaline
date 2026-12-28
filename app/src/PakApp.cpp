@@ -285,7 +285,12 @@ int RunPakApp(PakAppConfig cfg) {
     // Reserve linear-allocator virtual address space FIRST, before worker
     // threads, Vulkan, or asset loading (see Engine/Memory/memory.h). An
     // unsatisfiable reservation fails fast here with the OOM diagnostic.
+    cfg.run.geometryArenaMb = static_cast<uint32_t>(cfg.cli.geometryBudgetMb);
+    const auto geometry = cfg.run.Geometry();
     tour::InitMemory();
+    std::cerr << "[Geometry] source=" << geometry.SourceName() << " requestedMiB=" << geometry.mib
+              << " promotionBytes="
+              << geometry.PromotionBytes(tour::config::Runtime().GeometryBytes()) << "\n";
 
     // Node names are AUTHORING-ONLY (cluster_serializer.h's contract):
     // the runtime render lanes consume ZERO node names (the cooked
@@ -710,6 +715,7 @@ int RunPakApp(PakAppConfig cfg) {
                                  discoveryScene,
                                  sceneIndex,
                                  nodeBudget = cfg.cli.sceneNodeBudget,
+                                 geometry,
                                  rendererRaw,
                                  placement = terrainPlacement.get(),
                                  placementShadows = cfg.run.bistroTerrainShadows,
@@ -813,7 +819,8 @@ int RunPakApp(PakAppConfig cfg) {
                                          contentVfs,
                                          rendererRaw->GetTextureStreamer(),
                                          session.get(),
-                                         nodeBudget);
+                                         nodeBudget,
+                                         geometry);
             } else {
                 PakPreload entryPreload = preloadFuture->get();
 
@@ -832,7 +839,8 @@ int RunPakApp(PakAppConfig cfg) {
                                      contentVfs,
                                      rendererRaw->GetTextureStreamer(),
                                      *session,
-                                     nodeBudget);
+                                     nodeBudget,
+                                     geometry);
             }
             // Cooked static environment volumes: Pak owns the pages,
             // renderer owns GPU residency. The reader is held alive by

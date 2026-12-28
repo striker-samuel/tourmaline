@@ -315,7 +315,8 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                           smvk::OverlayVfs& contentVfs,
                                           tour::TextureStreamer* sceneStreamer,
                                           app::ProjectRuntime& session,
-                                          size_t nodeBudget) {
+                                          size_t nodeBudget,
+                                          const tour::GeometryBudget& geometry) {
     // Optick: the synchronous scene-load path (startup / scene-switch
     // latency, not steady frame cost) — stage scopes below.
     SMVK_PROFILE_IO("PakWorld_Load");
@@ -414,23 +415,12 @@ tour::LinearPtr<tour::World> LoadPakWorld(PakPreload pre,
                                                                   uint32_t(sceneIndex),
                                                                   pre.cameraPos,
                                                                   pre.viewDir);
-        // Bound streaming to the GPU-scene mesh budget so a dense area never
-        // oversubscribes the GPU-driven path (and spills to the legacy direct).
-        // TOURMALINE_COARSE_ONLY=1 (correctness-first): load only the entry
-        // scene's coarse LOD - no fine pages stream in - so the island renders
-        // at coarse detail while the representation issues are worked through.
-        const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
-                                    ? uint32_t(world->meshLocations.size())
-                                    : tour::kMaxMeshes;
-        streamer->SetMaxLoadedMeshes(budget);
-        // Configurable geometry memory budget (resident VERTICES). 0 = auto
-        // (85% of the static vertex arena). The vertex stride is 16 B (the
-        // shading stream is the binding constraint), so MB -> vertices / 16.
-        if (const char* gEnv = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
-            const long long mb = std::atoll(gEnv);
-            if (mb > 0)
-                streamer->SetMaxLoadedVertices(uint64_t(mb) * 1024ull * 1024ull / 16ull);
-        }
+        ConfigurePageStreamer(*streamer,
+                              geometry,
+                              smvk::staticVertexFmtHeap.m_staticVertexBlock.Capacity(),
+                              uint32_t(world->meshLocations.size()),
+                              tour::kMaxMeshes,
+                              std::cerr);
         world->SetPageStreamer(std::move(streamer));
     }
     std::cerr << "[App] entry scene loaded (" << (scenes.size() - 1)
@@ -458,7 +448,8 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                               smvk::OverlayVfs& contentVfs,
                                               tour::TextureStreamer* sceneStreamer,
                                               app::ProjectRuntime* session,
-                                              size_t nodeBudget) {
+                                              size_t nodeBudget,
+                                              const tour::GeometryBudget& geometry) {
     SMVK_PROFILE_IO("ProjectWorld_Load");
     // EVERY listed pak must have preloaded clean — one missing or
     // corrupt archive fails the launch, NAMED, before anything loads
@@ -617,23 +608,12 @@ tour::LinearPtr<tour::World> LoadProjectWorld(std::vector<PakPreload> preloads,
                                                                   uint32_t(entryIdx),
                                                                   entry.cameraPos,
                                                                   entry.viewDir);
-        // Bound streaming to the GPU-scene mesh budget so a dense area never
-        // oversubscribes the GPU-driven path (and spills to the legacy direct).
-        // TOURMALINE_COARSE_ONLY=1 (correctness-first): load only the entry
-        // scene's coarse LOD - no fine pages stream in - so the island renders
-        // at coarse detail while the representation issues are worked through.
-        const uint32_t budget = std::getenv("TOURMALINE_COARSE_ONLY")
-                                    ? uint32_t(world->meshLocations.size())
-                                    : tour::kMaxMeshes;
-        streamer->SetMaxLoadedMeshes(budget);
-        // Configurable geometry memory budget (resident VERTICES). 0 = auto
-        // (85% of the static vertex arena). The vertex stride is 16 B (the
-        // shading stream is the binding constraint), so MB -> vertices / 16.
-        if (const char* gEnv = std::getenv("TOURMALINE_GEOMETRY_BUDGET_MB")) {
-            const long long mb = std::atoll(gEnv);
-            if (mb > 0)
-                streamer->SetMaxLoadedVertices(uint64_t(mb) * 1024ull * 1024ull / 16ull);
-        }
+        ConfigurePageStreamer(*streamer,
+                              geometry,
+                              smvk::staticVertexFmtHeap.m_staticVertexBlock.Capacity(),
+                              uint32_t(world->meshLocations.size()),
+                              tour::kMaxMeshes,
+                              std::cerr);
         world->SetPageStreamer(std::move(streamer));
     }
     std::cerr << "[App] project entry scene loaded (" << (scenes.size() - 1)

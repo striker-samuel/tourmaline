@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -331,6 +332,78 @@ void TestDescentStress() {
     pack.Step(ground, paint);
     Check(pack.bodies.size() == 500 && pack.subjects.back().center == initial,
           "descent.stress-restart");
+}
+
+void TestPageAdmission() {
+    struct Streamer {
+        uint32_t meshes = 0;
+        uint64_t vertices = 0;
+        void SetMaxLoadedMeshes(uint32_t n) {
+            meshes = n;
+        }
+        void SetMaxLoadedVertices(uint64_t n) {
+            vertices = n;
+        }
+    };
+    constexpr auto key = "TOURMALINE_GEOMETRY_BUDGET_MB";
+    const auto set = [](const char* name, const char* value) {
+#ifdef _WIN32
+        _putenv_s(name, value ? value : "");
+#else
+        if (value)
+            setenv(name, value, 1);
+        else
+            unsetenv(name);
+#endif
+    };
+    constexpr uint64_t cap = 512ull << 16;
+    constexpr uint64_t autoLimit = cap * 85 / 100;
+    struct Case {
+        const char* env;
+        uint64_t limit;
+        const char* source;
+    };
+    for (const Case& c : {Case{nullptr, autoLimit, "automatic"},
+                          {"0", autoLimit, "automatic"},
+                          {"1", 65536, "environment"},
+                          {"4096", cap, "environment"},
+                          {"4097", autoLimit, "automatic"},
+                          {"8192", autoLimit, "automatic"},
+                          {"23xyz", autoLimit, "automatic"}}) {
+        set(key, c.env);
+        set("TOURMALINE_COARSE_ONLY", nullptr);
+        auto run = tour::RunConfig::Parse();
+        // Mutating the environment after parse must not affect either path.
+        set(key, "3");
+        set("TOURMALINE_COARSE_ONLY", "1");
+        Streamer single, project;
+        std::ostringstream a, b;
+        const auto budget = run.Geometry();
+        app::ConfigurePageStreamer(single, budget, cap, 17, 1000, a);
+        app::ConfigurePageStreamer(project, budget, cap, 31, 1000, b);
+        Check(single.vertices == c.limit && project.vertices == c.limit && single.meshes == 1000 &&
+                  project.meshes == 1000 && a.str() == b.str() &&
+                  a.str().find(std::string("source=") + c.source + " ") != std::string::npos &&
+                  a.str().find("pageVertices=" + std::to_string(c.limit) + " ") !=
+                      std::string::npos,
+              "pakhost.geometry.same-limit-and-log");
+    }
+    app::ViewerOptions opts;
+    Check(ParseOk({"App", "--pak", "x.pak", "--geometry-budget-mb=6144"}, opts),
+          "pakhost.geometry.aggregate-cli");
+    auto run = tour::RunConfig::Parse();
+    run.geometryArenaMb = uint32_t(opts.geometryBudgetMb);
+    const auto budget = run.Geometry();
+    Streamer coarse;
+    std::ostringstream log;
+    constexpr uint64_t bigCap = 2048ull << 16;
+    app::ConfigurePageStreamer(coarse, budget, bigCap, 17, 1000, log);
+    Check(coarse.vertices == bigCap * 85 / 100 && coarse.meshes == 17 &&
+              log.str().find("source=cli requestedMiB=6144 ") != std::string::npos &&
+              budget.PromotionBytes(6144ull << 20) == (2048ull << 20),
+          "pakhost.geometry.cli-wins-coarse");
+    set(key, nullptr);
+    set("TOURMALINE_COARSE_ONLY", nullptr);
 }
 
 void TestCliParse() {
@@ -2407,6 +2480,7 @@ int main() {
     TestParallelCrcFirstUse();
     TestDescentStress();
     TestCliParse();
+    TestPageAdmission();
     TestBistroValley();
     TestEcotopeLighting();
     TestRuntime();

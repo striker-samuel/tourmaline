@@ -3738,7 +3738,8 @@ bool WorldRenderer::onAttach() {
             // promoted). Pinned coarsest fallbacks + bases are
             // already resident.
             m_geometryStreamer = tour::GeometryStreamer{};
-            m_geometryStreamer.config = tour::GeometryStreamingRuntimeConfig();
+            m_geometryStreamer.config =
+                tour::GeometryStreamingRuntimeConfig(m_headlessPins.Geometry());
             m_geometryStreamer.stats.deferredAtLoad = 0;
             m_geometryStreamer.stats.deferredBytesAtLoad = 0;
             for (const auto& clusterPtr : m_world->pages) {

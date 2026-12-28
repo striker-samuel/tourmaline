@@ -666,6 +666,36 @@ int main() {
     UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
     UnsetVar("TOURMALINE_GEOMETRY_EVICT_IDLE");
 
+    for (const char* invalid :
+         {"0", "4097", "8192", "oops", "42mb", "1.5", "-4", "9999999999999999999999"}) {
+        SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", invalid);
+        Check(!tour::RunConfig::Parse().geometryBudgetMb, "runconfig.geometry.invalid-or-partial");
+    }
+    for (const unsigned valid : {1u, 4096u}) {
+        SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", std::to_string(valid).c_str());
+        Check(tour::RunConfig::Parse().geometryBudgetMb == valid, "runconfig.geometry.boundary");
+    }
+    UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
+    Check(!tour::RunConfig::Parse().geometryBudgetMb, "runconfig.geometry.automatic");
+
+    SetVar("TOURMALINE_GEOMETRY_BUDGET_MB", "1");
+    SetVar("TOURMALINE_GEOMETRY_EVICT_IDLE", "9frames");
+    SetVar("TOURMALINE_COARSE_ONLY", "0");
+    {
+        auto run = tour::RunConfig::Parse();
+        Check(run.Geometry().PromotionBytes(1536ull << 20) == (1ull << 20) &&
+                  !run.geometryEvictIdle && run.coarseOnly,
+              "runconfig.geometry.environment");
+        run.geometryArenaMb = 6144;
+        Check(run.Geometry().source == tour::GeometryBudget::Source::CommandLine &&
+                  run.Geometry().mib == 6144 &&
+                  run.Geometry().PromotionBytes(6144ull << 20) == (2048ull << 20),
+              "runconfig.geometry.cli-precedes-environment");
+    }
+    UnsetVar("TOURMALINE_GEOMETRY_BUDGET_MB");
+    UnsetVar("TOURMALINE_GEOMETRY_EVICT_IDLE");
+    UnsetVar("TOURMALINE_COARSE_ONLY");
+
     // Gfx temporal seed-split kill pin: exact "0" kills (the disocclusion
     // diagnostic), anything else keeps the split (histories default on).
     SetVar("TOURMALINE_GFX_SEED_HISTORY", "0");

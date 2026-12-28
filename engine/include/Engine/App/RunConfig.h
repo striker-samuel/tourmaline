@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <Engine/App/geometry_budget.h>
 #include <Engine/Placement/placement_ir.h>
 #include <Engine/Scene/atmosphere_settings.h>
 #include <Engine/Scene/water_settings.h>
@@ -287,10 +288,19 @@ struct RunConfig {
     // parse time what defers - this field only carries the log/known-
     // list plumbing) ----
     std::optional<OnOffPin> geometryStreaming;
-    // geometryBudgetMb: the promoted working-set ceiling (small values
-    // force eviction churn for headless testing; read directly by
-    // GeometryStreamingRuntimeConfig).
+    // The host supplies the validated aggregate CLI allocation before setup.
+    // The environment budget is a separate, optional working-set stress pin.
     std::optional<uint32_t> geometryBudgetMb;
+    uint32_t geometryArenaMb = 0;
+    bool coarseOnly = false;
+    GeometryBudget Geometry() const {
+        using Source = GeometryBudget::Source;
+        if (geometryArenaMb)
+            return {Source::CommandLine, geometryArenaMb, coarseOnly, geometryEvictIdle};
+        if (geometryBudgetMb)
+            return {Source::Environment, *geometryBudgetMb, coarseOnly, geometryEvictIdle};
+        return {Source::Automatic, 0, coarseOnly, geometryEvictIdle};
+    }
     // geometryEvictIdle: frames a promoted sibling must stay untouched
     // (neither drawn nor demanded) before it is eviction-eligible.
     std::optional<uint32_t> geometryEvictIdle;

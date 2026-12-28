@@ -686,20 +686,28 @@ RunConfig RunConfig::Parse() {
             std::fprintf(
                 stderr, "[RunConfig] bad TOURMALINE_GEOMETRY_STREAMING (want 1|on|0|off): %s\n", v);
     }
+    // Preserve the presence-based coarse-only switch, including "0".
+    c.coarseOnly = std::getenv("TOURMALINE_COARSE_ONLY") != nullptr;
+    const auto geometryPin =
+        [](const char* text, uint32_t low, uint32_t high) -> std::optional<uint32_t> {
+        const std::string_view raw(text);
+        uint32_t value{};
+        const auto end = raw.data() + raw.size();
+        const auto parsed = std::from_chars(raw.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value < low || value > high)
+            return std::nullopt;
+        return value;
+    };
     if ((v = Get("TOURMALINE_GEOMETRY_BUDGET_MB")) != nullptr) {
-        const long mb = std::atol(v);
-        if (mb > 0 && mb <= 4096)
-            c.geometryBudgetMb = uint32_t(mb);
-        else
+        c.geometryBudgetMb = geometryPin(v, 1, 4096);
+        if (!c.geometryBudgetMb)
             std::fprintf(stderr,
                          "[RunConfig] TOURMALINE_GEOMETRY_BUDGET_MB out of range (1..4096): %s\n",
                          v);
     }
     if ((v = Get("TOURMALINE_GEOMETRY_EVICT_IDLE")) != nullptr) {
-        const long f = std::atol(v);
-        if (f >= 0 && f <= 100000)
-            c.geometryEvictIdle = uint32_t(f);
-        else
+        c.geometryEvictIdle = geometryPin(v, 0, 100000);
+        if (!c.geometryEvictIdle)
             std::fprintf(
                 stderr,
                 "[RunConfig] TOURMALINE_GEOMETRY_EVICT_IDLE out of range (0..100000): %s\n",
@@ -1138,7 +1146,7 @@ void RunConfig::Log() const {
     if (geometryStreaming)
         std::fprintf(stderr, " GEO_STREAMING=%s", onOffStr(*geometryStreaming));
     if (geometryBudgetMb)
-        std::fprintf(stderr, " GEO_BUDGET=%uMB", *geometryBudgetMb);
+        std::fprintf(stderr, " GEO_ENV_LIMIT=%uMiB", *geometryBudgetMb);
     if (geometryEvictIdle)
         std::fprintf(stderr, " GEO_EVICT_IDLE=%u", *geometryEvictIdle);
     if (normalFix)
@@ -1323,6 +1331,7 @@ void RunConfig::WarnUnknown() {
         "TOURMALINE_CONTACT_SHADOWS_THICKNESS",
         "TOURMALINE_CONTACT_SHADOWS_RES",
         "TOURMALINE_GEOMETRY_STREAMING",
+        "TOURMALINE_COARSE_ONLY",
         "TOURMALINE_GEOMETRY_BUDGET_MB",
         "TOURMALINE_GEOMETRY_EVICT_IDLE",
         "TOURMALINE_LIGHT_CROWD",
