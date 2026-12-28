@@ -405,9 +405,8 @@ tour::config::GpuMemoryProfile EditorGpuProfile() {
     if (!value || !*value || std::strcmp(value, "editor") == 0)
         return GpuMemoryProfile::Editor;
     if (std::strcmp(value, "runtime") != 0)
-        std::fprintf(stderr,
-                     "[Editor] Unknown TOURMALINE_EDITOR_GPU_PROFILE='%s', using runtime\n",
-                     value);
+        std::fprintf(
+            stderr, "[Editor] Unknown TOURMALINE_EDITOR_GPU_PROFILE='%s', using runtime\n", value);
     return GpuMemoryProfile::Runtime;
 }
 
@@ -647,6 +646,7 @@ int main(int argc, const char* argv[]) {
     }
 
     editor::EditorApp app;
+    app.SetEditorGpuProfile(memory.gpuProfile == tour::config::GpuMemoryProfile::Editor);
     app.ConfigureTcp(std::move(tcp));
     if (unlit || matCap)
         app.StartEditingView(matCap);

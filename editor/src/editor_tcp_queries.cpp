@@ -70,6 +70,10 @@ tcp::Result EditorApp::TcpInspect(const tcp::Action& a) {
     const auto& p = a.points;
     tcp::Result result;
     result.scene = m_tcpScene;
+    if (a.verb == Verb::Memory) {
+        result.data = ReadGpuMemory();
+        return result;
+    }
     if (a.verb == Verb::Graph || a.verb == Verb::Wire || a.verb == Verb::Knob ||
         a.verb == Verb::Source || a.verb == Verb::Prototype) {
         const auto* graph = m_placement.current();

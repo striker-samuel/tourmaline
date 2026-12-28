@@ -175,6 +175,7 @@ class EditorClientTests(unittest.TestCase):
             ("node 3 0", "v2 node 3 0"),
             ("textures 3 19", "v2 textures 3 19"),
             ("render 3", "v2 render 3"),
+            ("memory 3", "v2 memory 3"),
             ("gpu 3", "v2 gpu 3"),
             ("rayscene 3", "v2 rayscene 3"),
             ("pacing 3", "v2 pacing 3"),

@@ -254,7 +254,8 @@ tcp::Result EditorApp::RunTcpAction(const tcp::Action& a) {
         return result;
     }
     // Project operations and window pacing are available without a world.
-    if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing)
+    if (a.verb == Verb::Asset || a.verb == Verb::AssetId || a.verb == Verb::Pacing ||
+        a.verb == Verb::Memory)
         return TcpInspect(a);
     if (a.verb == Verb::Clip || a.verb == Verb::Machine) {
         if (m_prefabRequestClose || !m_prefabRequestedPath.empty())

@@ -350,6 +350,9 @@ The editor defaults to the larger profile without detecting GPU capacity. On an 
 `TOURMALINE_EDITOR_GPU_PROFILE=runtime` before starting EditorLauncher or Editor to use the smaller heaps.
 Unset it or select `editor` to restore the larger defaults. The App ignores this variable.
 `TOURMALINE_MEM_GEOMETRY_MB` and `TOURMALINE_MEM_TEXTURE_MB` override the selected defaults in MiB at startup.
+Open **Window → GPU Memory** or press **Ctrl+M** to see those effective limits alongside
+device usage and the streamed texture working set. The texture target is part of the texture pool.
+The live usage figure also includes other allocations and can change with the view.
 
 **Inspect published content without launching Vulkan:** the current headless inspection CLI is `tools/tourinfo.py`, which supports SMPA `.pak` archives and appmanifest v2 `.tapp` files. Metadata queries and deep stored-CRC validation do not require Vulkan or Qt; decoding compressed LZ4 payloads additionally requires Python `lz4`:
 

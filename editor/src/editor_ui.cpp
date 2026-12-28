@@ -1115,6 +1115,8 @@ void EditorApp::DrawUI(smvk::Extent2D targetExtent) {
     // nested in ImGui's main menu-bar window stack.
     DrawProjectExportWindow();
     DrawImportWindow();
+    if (m_uiMode || m_workspace != Workspace::World)
+        DrawGpuMemoryPanel();
     if (m_workspace != Workspace::World) {
         DrawAssetWorkspace();
         return;
@@ -2395,7 +2397,7 @@ void EditorApp::ResetWorkspace() {
     m_requestedPanel = "Viewport";
 }
 
-std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
+std::array<EditorApp::PanelBinding, 24> EditorApp::WorkspacePanels() {
     return {{{"viewport", "Viewport", m_showViewportPanel},
              {"map", "World Map", m_showWorldMapPanel, "C"},
              {"outliner", "Outliner", m_showOutlinerPanel},
@@ -2406,6 +2408,7 @@ std::array<EditorApp::PanelBinding, 23> EditorApp::WorkspacePanels() {
              {"reference", "Reference", m_showReferencePanel},
              {"overrides", "Overrides", m_showOverridesPanel},
              {"console", "Console", m_showConsolePanel},
+             {"memory", "GPU Memory", m_showGpuMemory, "Ctrl+M"},
              {"placement", "Placement Graph", m_placement.showGraph},
              {"particles", "Particle Lab", m_showParticleSourcePanel},
              {"stage", "Particle Preview", ActiveParticleLab().showStage},

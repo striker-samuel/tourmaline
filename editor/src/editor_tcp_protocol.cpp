@@ -860,6 +860,8 @@ Request control(Text rest, Text token, bool& authorized) {
                 return {bad, {}};
         } else
             return {bad, {}};
+    } else if (cmd == "memory" && n == 2) {
+        a.verb = Verb::Memory;
     } else if (cmd == "gpu" && (n == 2 || n == 4)) {
         if (n == 4 && (!number(args[2], a.gpuFrame) || !a.gpuFrame || !number(args[3], a.cursor) ||
                        a.cursor < 0 || a.cursor > UINT32_MAX))
@@ -1680,6 +1682,15 @@ std::string format(const Result& r) {
                " grid_visible=" + std::to_string(v->gridVisible) +
                " grid_cell=" + decimal(v->gridCell) +
                " grid_extent=" + std::to_string(v->gridExtent) + "\n";
+    if (auto* m = std::get_if<MemoryInfo>(&r.data))
+        return prefix + " profile=" + (m->editorProfile ? "editor" : "runtime") +
+               " geometry=" + std::to_string(m->geometry) +
+               " textures=" + std::to_string(m->textures) +
+               " working_set=" + std::to_string(m->workingSet) +
+               " capacity=" + std::to_string(m->capacity) + " budget=" + std::to_string(m->budget) +
+               " usage=" + std::to_string(m->usage) + " streaming=" + std::to_string(m->streaming) +
+               " resident=" + std::to_string(m->resident) + " full=" + std::to_string(m->full) +
+               "\n";
     if (auto* gpu = std::get_if<GpuInfo>(&r.data))
         return prefix + " frame=" + std::to_string(gpu->frame) +
                " read_at=" + std::to_string(gpu->readAt) +

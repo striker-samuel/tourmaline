@@ -113,6 +113,7 @@ enum class Verb {
     Machine,
     Render,
     RayScene,
+    Memory,
     Gpu,
     Preview,
     Pacing,
@@ -600,6 +601,12 @@ struct ViewInfo {
     float exposureEv;
     const char* terrain = "none"; // static layer labels only
 };
+struct MemoryInfo {
+    bool editorProfile{}, streaming{};
+    uint64_t geometry{}, textures{}, workingSet{};
+    uint64_t capacity{}, budget{}, usage{};
+    uint64_t resident{}, full{};
+};
 struct GpuInfo {
     uint64_t frame{}, readAt{};
     View view{};
@@ -822,6 +829,7 @@ struct Result {
                  NodePage,
                  ViewInfo,
                  RaySceneInfo,
+                 MemoryInfo,
                  GpuInfo,
                  GpuPassInfo,
                  RenderInfo,

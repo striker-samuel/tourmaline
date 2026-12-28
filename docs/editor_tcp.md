@@ -184,6 +184,9 @@ unaffected. Use independent views for positioning outside the shot.
 
 ### Live panels
 
+Use `panel S memory show` for the live GPU Memory window. Its meters refresh twice per second.
+The independent `memory S` query takes a fresh sample without opening a window.
+
 In the world workspace, query `panel S KEY`. The `open` field matches
 the Window menu checkmark. The `visible` field reports the last submitted
 frame, so a docked tab can be open and hidden behind another tab. A tab
@@ -883,6 +886,7 @@ stays the same.
 | `preview S` | Read or change editing quality, MatCap material and channel overlay. See the controls below. |
 | `rayscene S` | Read the shared device's ray-query and opacity micromap capabilities, acceleration readiness and revision counters. |
 | `render S` | Read the current preview profile, enabled features, scale, offscreen target size, view, terrain layer and editor frame without downloading pixels. |
+| `memory S` | Return the startup profile and effective `geometry`, `textures` and `working_set` limits. `capacity`, `budget` and `usage` refer to the largest device-local heap. A zero budget means unavailable. When `streaming=1`, `resident` counts resident mips and `full` counts all mip levels. Sizes are bytes. |
 | `gpu S` | Snapshot the last retired GPU frame, returning its submission number, readback frame, primary view, profile, scale, milliseconds and number of valid pass timers. |
 | `gpu S FRAME INDEX` | Fetch one pass timer by zero-based index from that snapshot. |
 | `view S MODE` | Use the primary viewport's keyboard handler for lit, unlit, matcap, baked, meshlets, cascades, lods, colors, uv0, uv1 or pom. |

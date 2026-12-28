@@ -412,6 +412,8 @@ void protocol() {
     assert(!action("v2 pixels 1 0 0 2 1").action);
     assert(action("v2 rayscene 1").action->verb == Verb::RayScene);
     assert(!action("v2 rayscene 1 on").action);
+    assert(action("v2 memory 1").action->verb == Verb::Memory);
+    assert(!action("v2 memory 1 extra").action);
     assert(action("v2 gpu 1").action->verb == Verb::Gpu);
     assert(action("v2 gpu 1").action->gpuFrame == 0);
     const auto pass = action("v2 gpu 1 18446744073709551615 0").action;
@@ -935,6 +937,10 @@ void pixels() {
 }
 void queries() {
     Result r{.scene = UINT64_MAX};
+    r.data = MemoryInfo{true, false, 3221225472ULL, 2, 3, 17179869184ULL, 5, 6};
+    assert(format(r).ends_with(
+        " profile=editor geometry=3221225472 textures=2 working_set=3 capacity=17179869184"
+        " budget=5 usage=6 streaming=0 resident=0 full=0\n"));
     r.data = GpuInfo{123, 126, View::MatCap, "editing", .75f, 3.125f, 5};
     assert(format(r).ends_with(
         " frame=123 read_at=126 view=matcap profile=editing scale=0.75 ms=3.125 passes=5\n"));

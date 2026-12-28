@@ -416,6 +416,9 @@ class EditorApp : public tour::App {
     void RequestFullPrefabEdit(const std::string& path);
     void RequestReturnFromPrefab(bool save);
     bool LoadSglm(const std::string& sglmPath); // manual lightmap atlas inspect
+    void SetEditorGpuProfile(bool editor) {
+        m_editorGpuProfile = editor;
+    }
     void ConfigureTcp(tcp::Config config) {
         m_tcpActions = !config.token.empty();
         m_tcpConfig = std::move(config);
@@ -980,7 +983,7 @@ class EditorApp : public tour::App {
         bool& open;
         const char* shortcut = nullptr;
     };
-    std::array<PanelBinding, 23> WorkspacePanels();
+    std::array<PanelBinding, 24> WorkspacePanels();
     ui::PanelWindows m_panelWindows;
     void SetPanelSeparate(const PanelBinding& panel, bool separate);
     ImGuiID m_stagePlatformId{};
@@ -1442,6 +1445,12 @@ class EditorApp : public tour::App {
     bool m_showImportWindow = false;
     char m_importSourceBuf[1024]{};
     bool m_importOpenAfter = false;
+    bool m_editorGpuProfile = false;
+    bool m_showGpuMemory = false;
+    tcp::MemoryInfo m_memorySample{};
+    double m_nextMemorySample = 0;
+    tcp::MemoryInfo ReadGpuMemory();
+    void DrawGpuMemoryPanel();
     void DrawImportWindow();
     std::string m_projectExportRecipeName = "game.tourrecipe";
     char m_projectExportRecipeNameBuf[256] = "game.tourrecipe";
